@@ -14,7 +14,7 @@ import {
 } from './types';
 import { SettingsNavModeSwitcher } from './SettingsTabBar';
 
-export const SETTINGS_VERTICAL_RAIL_WIDTH = 216;
+export const SETTINGS_VERTICAL_RAIL_WIDTH = 244;
 
 export interface SettingsVerticalRailProps {
   tabs: SettingsTabItem[];
@@ -64,7 +64,7 @@ export default function SettingsVerticalRail({
   }, [tabMap, filterQuery]);
 
   return (
-    <View style={[styles.rail, { ...theme.shadows.sm }]} testID="settings-vertical-rail">
+    <View style={styles.rail} testID="settings-vertical-rail">
       {/* Top Bar: Minimalist Icon-Only Layout Switcher anchored at Top-Left + Full-Width Instant Filter */}
       <View style={styles.topBar}>
         <View style={styles.topHeaderRow}>
@@ -218,7 +218,6 @@ const styles = StyleSheet.create({
     borderRightColor: theme.colors.border,
     flexDirection: 'column',
     zIndex: 1,
-    ...theme.shadows.sm,
   },
   topBar: {
     paddingHorizontal: theme.spacing.md,
@@ -296,12 +295,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.spacing.sm,
     borderRadius: theme.radii.md,
     minHeight: 36,
+    ...(Platform.OS === 'web'
+      ? ({
+          cursor: 'pointer',
+          transition: 'background-color 130ms ease, color 130ms ease',
+        } as any)
+      : {}),
   },
   railItemHover: {
     backgroundColor: theme.colors.primarySubtle,
   },
   railItemActive: {
-    backgroundColor: theme.colors.primaryLight,
+    backgroundColor: theme.colors.primarySubtle,
     ...theme.shadows.brandSubtle,
   },
   activeAccentBar: {

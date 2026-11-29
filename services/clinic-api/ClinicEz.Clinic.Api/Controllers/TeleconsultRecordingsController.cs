@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -10,10 +12,12 @@ using ClinicEz.Clinic.Application.Features.TeleconsultRecordings.Commands;
 using ClinicEz.Clinic.Application.Features.TeleconsultRecordings.DTOs;
 using ClinicEz.Clinic.Application.Features.TeleconsultRecordings.Queries;
 using ClinicEz.Clinic.Domain.Constants;
+using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Common;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -125,12 +129,12 @@ public sealed class TeleconsultRecordingsController : ControllerBase
         Guid id,
         CancellationToken ct)
     {
-        if (!Request.Headers.TryGetValue("X-Segment-Index", out var idxVal) || !int.TryParse(idxVal, out var segmentIndex))
+        if (!Request.Headers.TryGetValue("X-Segment-Index", out var idxVal) || !int.TryParse(idxVal, out var segmentIndex) || segmentIndex < 0)
         {
             return BadRequest(ApiResponse<RecordingSegmentDto>.Fail("Missing or invalid X-Segment-Index header."));
         }
 
-        if (!Request.Headers.TryGetValue("X-Segment-Duration-Ms", out var durVal) || !int.TryParse(durVal, out var durationMs))
+        if (!Request.Headers.TryGetValue("X-Segment-Duration-Ms", out var durVal) || !int.TryParse(durVal, out var durationMs) || durationMs < 0)
         {
             return BadRequest(ApiResponse<RecordingSegmentDto>.Fail("Missing or invalid X-Segment-Duration-Ms header."));
         }
@@ -141,6 +145,44 @@ public sealed class TeleconsultRecordingsController : ControllerBase
         var tenantId = _clinicContext.TenantId ?? "default";
         var clinicId = _clinicContext.ClinicId;
         var storageKey = $"{tenantId}/{clinicId}/{id}/seg_{segmentIndex:D5}.cez";
+        var sidecarKey = $"{storageKey}.key";
+
+        // Pre-flight guard before writing to vault storage so rejected/duplicate uploads never overwrite intact ciphertext or .key sidecars.
+        var existingSession = await _db.TeleconsultRecordingSessions
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == id && s.ClinicId == clinicId, ct);
+
+        if (existingSession != null)
+        {
+            if (string.Equals(existingSession.ConsentStatus, "Rejected", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(existingSession.RecordingState, "Blocked", StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(403, ApiResponse<RecordingSegmentDto>.Fail(
+                    "Recording consent was declined by patient. Segment uploads are blocked. CONSENT_REJECTED_RECORDING_BLOCKED."));
+            }
+
+            if (!string.Equals(existingSession.ConsentStatus, "Consented", StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(403, ApiResponse<RecordingSegmentDto>.Fail(
+                    "Recording consent has not been granted by patient. CONSENT_NOT_GRANTED."));
+            }
+
+            if (existingSession.IsPurged || string.Equals(existingSession.RecordingState, "Purged", StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(403, ApiResponse<RecordingSegmentDto>.Fail(
+                    "Recording session has already been purged."));
+            }
+
+            var duplicateExists = await _db.TeleconsultRecordingSegments
+                .AsNoTracking()
+                .AnyAsync(s => s.SessionId == id && s.SegmentIndex == segmentIndex, ct);
+
+            if (duplicateExists)
+            {
+                return Conflict(ApiResponse<RecordingSegmentDto>.Fail(
+                    $"Segment with index {segmentIndex} already uploaded for session {id}."));
+            }
+        }
 
         Stream inputStream;
         if (Request.HasFormContentType && Request.Form.Files.Count > 0)
@@ -156,6 +198,8 @@ public sealed class TeleconsultRecordingsController : ControllerBase
         string tag;
         string sha256;
         long sizeBytes;
+        var wroteCiphertext = false;
+        var wroteSidecar = false;
 
         if (!string.IsNullOrWhiteSpace(clientIv) && !string.IsNullOrWhiteSpace(clientTag))
         {
@@ -165,6 +209,7 @@ public sealed class TeleconsultRecordingsController : ControllerBase
 
             using var hashingStream = new HashingReadStream(inputStream);
             await _storage.SaveEncryptedStreamAsync(storageKey, hashingStream, ct);
+            wroteCiphertext = true;
 
             sha256 = hashingStream.GetSha256Hex();
             sizeBytes = hashingStream.TotalBytesRead;
@@ -181,10 +226,11 @@ public sealed class TeleconsultRecordingsController : ControllerBase
 
             // 1. Save ciphertext segment file
             await _storage.SaveEncryptedFileAsync(storageKey, encrypted.Ciphertext, ct);
+            wroteCiphertext = true;
 
             // 2. Save wrapped DEK sidecar file ({storageKey}.key) containing WrappedKeyJson
-            var sidecarKey = $"{storageKey}.key";
             await _storage.SaveEncryptedFileAsync(sidecarKey, Encoding.UTF8.GetBytes(encrypted.WrappedKeyJson), ct);
+            wroteSidecar = true;
         }
 
         var command = new UploadRecordingSegmentCommand(
@@ -198,8 +244,25 @@ public sealed class TeleconsultRecordingsController : ControllerBase
             tag
         );
 
-        var result = await _sender.Send(command, ct);
-        return Ok(ApiResponse<RecordingSegmentDto>.Success(result, $"Segment {segmentIndex} uploaded successfully."));
+        try
+        {
+            var result = await _sender.Send(command, ct);
+            return Ok(ApiResponse<RecordingSegmentDto>.Success(result, $"Segment {segmentIndex} uploaded successfully."));
+        }
+        catch
+        {
+            // Roll back newly written vault files if DB commit failed (e.g. policy disabled or race condition)
+            try
+            {
+                if (wroteCiphertext) await _storage.DeleteEncryptedFileAsync(storageKey, CancellationToken.None);
+                if (wroteSidecar) await _storage.DeleteEncryptedFileAsync(sidecarKey, CancellationToken.None);
+            }
+            catch (Exception cleanupEx)
+            {
+                _logger.LogWarning(cleanupEx, "[RecordingVault] Failed to roll back vault files for session {SessionId}, segment {SegmentIndex}.", id, segmentIndex);
+            }
+            throw;
+        }
     }
 
     /// <summary>
@@ -259,25 +322,20 @@ public sealed class TeleconsultRecordingsController : ControllerBase
         return Ok(ApiResponse<PlaybackTicketDto>.Success(result, "Playback ticket generated."));
     }
 
-    /// <summary>
-    /// Streams encrypted recording media (manifest or segment chunk) verified by a 15-minute playback ticket.
-    /// </summary>
-    [HttpGet("sessions/{id:guid}/stream")]
-    public async Task<IActionResult> StreamRecording(
+    private async Task<(TeleconsultRecordingSession? Session, IActionResult? ErrorResult)> ValidatePlaybackTicketAndLoadSessionAsync(
         Guid id,
-        [FromQuery] string ticket,
-        [FromQuery] int? segmentIndex,
+        string ticket,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(ticket))
         {
-            return Unauthorized("Playback ticket is required.");
+            return (null, Unauthorized("Playback ticket is required."));
         }
 
         var parts = ticket.Split('.');
         if (parts.Length != 2)
         {
-            return BadRequest("Invalid ticket format.");
+            return (null, BadRequest("Invalid ticket format."));
         }
 
         var payload = parts[0];
@@ -290,32 +348,76 @@ public sealed class TeleconsultRecordingsController : ControllerBase
 
         if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(signature), Encoding.UTF8.GetBytes(expectedSig)))
         {
-            return Unauthorized("Playback ticket signature verification failed.");
+            return (null, Unauthorized("Playback ticket signature verification failed."));
         }
 
         var payloadParts = payload.Split(':');
         if (payloadParts.Length != 4)
         {
-            return BadRequest("Invalid ticket payload structure.");
+            return (null, BadRequest("Invalid ticket payload structure."));
         }
 
         if (!Guid.TryParse(payloadParts[0], out var ticketSessionId) || ticketSessionId != id)
         {
-            return Unauthorized("Playback ticket does not match the requested recording session.");
+            return (null, Unauthorized("Playback ticket does not match the requested recording session."));
+        }
+
+        if (!Guid.TryParse(payloadParts[1], out var ticketClinicId))
+        {
+            return (null, Unauthorized("Playback ticket clinic scope is invalid."));
         }
 
         if (!long.TryParse(payloadParts[2], out var ticks) || DateTime.UtcNow.Ticks > ticks)
         {
-            return Unauthorized("Playback ticket has expired.");
+            return (null, Unauthorized("Playback ticket has expired."));
         }
 
+        // Native <video src> requests carry no JWT bearer header (only the signed 15-minute HMAC ticket),
+        // so bypass the JWT-bound ClinicId query filter and strictly enforce the HMAC-verified ticketClinicId instead.
         var session = await _db.TeleconsultRecordingSessions
+            .IgnoreQueryFilters()
             .AsNoTracking()
-            .FirstOrDefaultAsync(s => s.Id == id, ct);
+            .FirstOrDefaultAsync(s => s.Id == id && s.ClinicId == ticketClinicId && !s.IsDeleted, ct);
 
         if (session == null || session.IsPurged)
         {
-            return NotFound("Recording session not found or already purged.");
+            return (null, NotFound("Recording session not found or already purged."));
+        }
+
+        return (session, null);
+    }
+
+    private static bool StartsMediaContainerClip(byte[] data)
+    {
+        // WebM / Matroska EBML header magic: 0x1A 0x45 0xDF 0xA3
+        if (data.Length >= 4 && data[0] == 0x1A && data[1] == 0x45 && data[2] == 0xDF && data[3] == 0xA3)
+        {
+            return true;
+        }
+        // MP4 ftyp box header: bytes [4..7] == "ftyp"
+        if (data.Length >= 8 && data[4] == (byte)'f' && data[5] == (byte)'t' && data[6] == (byte)'y' && data[7] == (byte)'p')
+        {
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Streams encrypted recording media (manifest or segment chunk) verified by a 15-minute playback ticket.
+    /// Authorized exclusively via the short-lived HMAC-signed playback ticket so browser media elements can stream without cookies/JWT.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpGet("sessions/{id:guid}/stream")]
+    public async Task<IActionResult> StreamRecording(
+        Guid id,
+        [FromQuery] string ticket,
+        [FromQuery] int? segmentIndex,
+        CancellationToken ct)
+    {
+        var (session, errorResult) = await ValidatePlaybackTicketAndLoadSessionAsync(id, ticket, ct);
+        if (errorResult != null || session == null)
+        {
+            return errorResult!;
         }
 
         var containerFormat = !string.IsNullOrWhiteSpace(session.ContainerFormat)
@@ -325,8 +427,11 @@ public sealed class TeleconsultRecordingsController : ControllerBase
         if (segmentIndex.HasValue)
         {
             var segment = await _db.TeleconsultRecordingSegments
+                .IgnoreQueryFilters()
                 .AsNoTracking()
-                .FirstOrDefaultAsync(s => s.SessionId == id && s.SegmentIndex == segmentIndex.Value, ct);
+                .FirstOrDefaultAsync(
+                    s => s.SessionId == id && s.ClinicId == session.ClinicId && !s.IsDeleted && s.SegmentIndex == segmentIndex.Value,
+                    ct);
 
             if (segment == null || string.IsNullOrWhiteSpace(segment.StorageKey))
             {
@@ -364,6 +469,136 @@ public sealed class TeleconsultRecordingsController : ControllerBase
 
         var manifestStream = await _storage.OpenReadEncryptedStreamAsync(session.ManifestStorageKey, ct);
         return File(manifestStream, "application/json");
+    }
+
+    /// <summary>
+    /// Decrypts and assembles ordered recording segments into a range-seekable playable media stream (WebM/MP4)
+    /// verified by a 15-minute signed HMAC playback ticket.
+    /// Authorized exclusively via the short-lived HMAC-signed playback ticket so browser &lt;video src&gt; requests work without JWT headers.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpGet("sessions/{id:guid}/stream/media")]
+    public async Task<IActionResult> StreamRecordingMedia(
+        Guid id,
+        [FromQuery] string ticket,
+        [FromQuery] int? clip,
+        CancellationToken ct)
+    {
+        var (session, errorResult) = await ValidatePlaybackTicketAndLoadSessionAsync(id, ticket, ct);
+        if (errorResult != null || session == null)
+        {
+            return errorResult!;
+        }
+
+        var segments = await _db.TeleconsultRecordingSegments
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(s => s.SessionId == id && s.ClinicId == session.ClinicId && !s.IsDeleted)
+            .OrderBy(s => s.SegmentIndex)
+            .ToListAsync(ct);
+
+        if (segments.Count == 0)
+        {
+            return NotFound("No media segments found for recording session.");
+        }
+
+        var clips = new List<List<byte[]>>();
+        foreach (var segment in segments)
+        {
+            if (string.IsNullOrWhiteSpace(segment.StorageKey)) continue;
+            if (!await _storage.FileExistsAsync(segment.StorageKey, ct))
+            {
+                _logger.LogWarning(
+                    "[RecordingVault] Missing ciphertext file for session {SessionId}, segment {SegmentIndex}: {StorageKey}",
+                    id, segment.SegmentIndex, segment.StorageKey);
+                continue;
+            }
+
+            byte[] plainBytes;
+            try
+            {
+                var sidecarKey = segment.StorageKey + ".key";
+                if (await _storage.FileExistsAsync(sidecarKey, ct))
+                {
+                    var wrappedKeyBytes = await _storage.ReadEncryptedFileAsync(sidecarKey, ct);
+                    var wrappedKeyJson = Encoding.UTF8.GetString(wrappedKeyBytes);
+
+                    await using var cipherStream = await _storage.OpenReadEncryptedStreamAsync(segment.StorageKey, ct);
+                    await using var decryptedStream = await _encryptionService.DecryptToStreamAsync(
+                        cipherStream,
+                        segment.IvBase64,
+                        segment.TagBase64,
+                        wrappedKeyJson,
+                        session.TenantId,
+                        session.ClinicId,
+                        ct);
+
+                    decryptedStream.Position = 0;
+                    using var copyMs = new MemoryStream();
+                    await decryptedStream.CopyToAsync(copyMs, ct);
+                    plainBytes = copyMs.ToArray();
+                }
+                else
+                {
+                    plainBytes = await _storage.ReadEncryptedFileAsync(segment.StorageKey, ct);
+                }
+            }
+            catch (Exception ex) when (ex is CryptographicException or IOException)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "[RecordingVault] Skipping unreadable/corrupted segment {SegmentIndex} for session {SessionId}.",
+                    segment.SegmentIndex, id);
+                continue;
+            }
+
+            if (plainBytes.Length == 0) continue;
+
+            if (clips.Count == 0 || StartsMediaContainerClip(plainBytes))
+            {
+                clips.Add(new List<byte[]> { plainBytes });
+            }
+            else
+            {
+                clips[^1].Add(plainBytes);
+            }
+        }
+
+        if (clips.Count == 0)
+        {
+            return NotFound("No playable media segments could be decrypted for this recording session.");
+        }
+
+        var selectedClipIndex = clip.HasValue
+            ? Math.Clamp(clip.Value, 0, clips.Count - 1)
+            : clips.Count - 1;
+        var selectedSegments = clips[selectedClipIndex];
+
+        var totalBytes = selectedSegments.Sum(b => b.Length);
+        var assembledStream = new MemoryStream(totalBytes);
+        foreach (var chunk in selectedSegments)
+        {
+            assembledStream.Write(chunk, 0, chunk.Length);
+        }
+        assembledStream.Position = 0;
+
+        var rawFormat = !string.IsNullOrWhiteSpace(session.ContainerFormat)
+            ? session.ContainerFormat
+            : "video/webm";
+        var baseMimeType = rawFormat.Split(';')[0].Trim();
+        if (string.IsNullOrWhiteSpace(baseMimeType))
+        {
+            baseMimeType = "video/webm";
+        }
+
+        if (HttpContext?.Response != null)
+        {
+            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+            Response.Headers["X-Recording-Clip-Count"] = clips.Count.ToString();
+            Response.Headers["X-Recording-Segments-Streamed"] = selectedSegments.Count.ToString();
+        }
+
+        return File(assembledStream, baseMimeType, enableRangeProcessing: true);
     }
 
     /// <summary>
@@ -416,7 +651,58 @@ public sealed class TeleconsultRecordingsController : ControllerBase
                 s.ExpiresAtUtc,
                 s.IsLegalHold,
                 s.LegalHoldReason,
-                s.IsPurged
+                s.IsPurged,
+                s.StartedAtUtc ?? s.CreatedAt,
+                s.StoppedAtUtc
+            ))
+            .ToListAsync(ct);
+
+        return Ok(ApiResponse<IReadOnlyList<RecordingSessionDto>>.Success(sessions));
+    }
+
+    /// <summary>
+    /// Retrieves all saved, non-purged teleconsultation recordings for a patient chart.
+    /// Guarded by consultations:read permission.
+    /// </summary>
+    [HttpGet("patients/{patientId:guid}")]
+    [HasPermission(ClinicPermissions.ConsultationsRead)]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<RecordingSessionDto>>>> GetPatientRecordings(
+        Guid patientId,
+        CancellationToken ct)
+    {
+        var sessions = await _db.TeleconsultRecordingSessions
+            .AsNoTracking()
+            .Where(s => s.PatientId == patientId
+                        && s.ClinicId == _clinicContext.ClinicId
+                        && !s.IsPurged
+                        && s.SegmentCount > 0)
+            .OrderByDescending(s => s.StoppedAtUtc ?? s.StartedAtUtc ?? s.CreatedAt)
+            .Select(s => new RecordingSessionDto(
+                s.Id,
+                s.ClinicId,
+                s.CallId,
+                s.AppointmentId,
+                s.ConsultationId,
+                s.PatientId,
+                s.PatientName,
+                s.DoctorId,
+                s.DoctorName,
+                s.ConsentStatus,
+                s.RecordingState,
+                s.StoragePolicy,
+                s.TotalDurationSeconds,
+                s.SegmentCount,
+                s.TotalSizeBytes,
+                s.ContainerFormat,
+                s.ManifestStorageKey,
+                s.HasGaps,
+                s.RetentionPolicyDays,
+                s.ExpiresAtUtc,
+                s.IsLegalHold,
+                s.LegalHoldReason,
+                s.IsPurged,
+                s.StartedAtUtc ?? s.CreatedAt,
+                s.StoppedAtUtc
             ))
             .ToListAsync(ct);
 
@@ -465,7 +751,9 @@ public sealed class TeleconsultRecordingsController : ControllerBase
             session.ExpiresAtUtc,
             session.IsLegalHold,
             session.LegalHoldReason,
-            session.IsPurged
+            session.IsPurged,
+            session.StartedAtUtc ?? session.CreatedAt,
+            session.StoppedAtUtc
         );
 
         return Ok(ApiResponse<RecordingSessionDto>.Success(dto));

@@ -46,6 +46,35 @@ function formatPeso(value: number): string {
   return `₱${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+function formatServiceCategory(cat?: string | null): string {
+  if (!cat) return 'General';
+  const map: Record<string, string> = {
+    all: 'All',
+    Consultation: 'Consultations',
+    Procedure: 'Procedures',
+    Diagnostic: 'Diagnostics',
+    Dental: 'Dental',
+    Medicine: 'Medicines',
+    NursingService: 'Nursing Services',
+  };
+  return map[cat] ?? cat.replace(/([a-z])([A-Z])/g, '$1 $2');
+}
+
+function formatPsgcLevel(level?: string | null): string {
+  if (!level) return '';
+  const map: Record<string, string> = {
+    Region: 'Region',
+    Province: 'Province',
+    CityMunicipality: 'City / Municipality',
+    City: 'City',
+    Municipality: 'Municipality',
+    SubMunicipality: 'Sub-Municipality',
+    Barangay: 'Barangay',
+    SpecialGeographicArea: 'Special Geographic Area',
+  };
+  return map[level] ?? level.replace(/([a-z])([A-Z])/g, '$1 $2');
+}
+
 async function copyText(text: string, label: string) {
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -432,7 +461,7 @@ export default function MedicalLookupsSection({
           icon="tag"
           rightAction={
             servicesLoading || servicesError ? undefined : (
-              <Badge label={`${filteredServices.length} items`} variant="neutral" size="sm" />
+              <Badge label={`${filteredServices.length} ${filteredServices.length === 1 ? 'item' : 'items'}`} variant="neutral" size="sm" />
             )
           }
         />
@@ -466,7 +495,7 @@ export default function MedicalLookupsSection({
               {serviceCategories.map((cat) => (
                 <FilterChip
                   key={cat}
-                  label={cat === 'all' ? 'All' : cat}
+                  label={formatServiceCategory(cat)}
                   active={serviceCategory === cat}
                   onPress={() => setServiceCategory(cat)}
                 />
@@ -491,7 +520,7 @@ export default function MedicalLookupsSection({
                         </ThemedText>
                       </View>
                       <ThemedText variant="caption" color={theme.colors.textMuted}>
-                        {svc.category || 'General'}
+                        {formatServiceCategory(svc.category)}
                         {svc.philHealthCode ? ` · PhilHealth: ${svc.philHealthCode}` : ''}
                       </ThemedText>
                     </View>
@@ -554,7 +583,7 @@ export default function MedicalLookupsSection({
                   <View style={styles.flexFill}>
                     <View style={styles.codeHeaderRow}>
                       <ThemedText variant="bodyBold">{loc.name}</ThemedText>
-                      {loc.level ? <Badge label={loc.level} variant="info" size="xs" /> : null}
+                      {loc.level ? <Badge label={formatPsgcLevel(loc.level)} variant="info" size="xs" /> : null}
                     </View>
                     <ThemedText variant="caption" color={theme.colors.textMuted}>
                       PSGC {loc.psgcCode}
@@ -645,7 +674,7 @@ export default function MedicalLookupsSection({
                     <ThemedText variant="bodyBold">{activeBrowseItem.name}</ThemedText>
                     <ThemedText variant="caption" color={theme.colors.textMuted}>
                       Official PSGC Code: {activeBrowseItem.psgcCode}
-                      {activeBrowseItem.level ? ` · ${activeBrowseItem.level}` : ''}
+                      {activeBrowseItem.level ? ` · ${formatPsgcLevel(activeBrowseItem.level)}` : ''}
                       {activeBrowseItem.zipCode ? ` · ZIP ${activeBrowseItem.zipCode}` : ''}
                     </ThemedText>
                   </View>

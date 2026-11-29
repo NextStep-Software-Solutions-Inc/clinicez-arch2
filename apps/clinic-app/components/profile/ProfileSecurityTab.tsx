@@ -452,7 +452,7 @@ export default function ProfileSecurityTab({
                   </ThemedText>
                   {planTier ? (
                     <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                      {planTier} Plan
+                      {`${planTier.charAt(0).toUpperCase()}${planTier.slice(1).toLowerCase()} Plan`}
                     </ThemedText>
                   ) : null}
                 </>

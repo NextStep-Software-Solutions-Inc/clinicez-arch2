@@ -131,12 +131,11 @@ describe('Milestone 3 Adversarial Challenge: Clinical Safety & Teleconsultation 
       return !isFinalStatus && (serviceType === 'teleconsult' || serviceType === 'virtual');
     }
 
-    test('codebase enforces strict guard {!isFinalStatus && (item.serviceType === "teleconsult" || item.serviceType === "virtual")}', () => {
-      expect(
-        detailContent.includes(
-          "{!isFinalStatus && (item.serviceType === 'teleconsult' || item.serviceType === 'virtual') && ("
-        )
-      ).toBe(true);
+    test('codebase enforces strict guard for non-final teleconsult/virtual visits', () => {
+      expect(detailContent.includes('{!isFinalStatus && (')).toBe(true);
+      expect(detailContent.includes('item.isTeleconsult')).toBe(true);
+      expect(detailContent.includes("item.appointmentType?.toLowerCase() === 'teleconsult'")).toBe(true);
+      expect(detailContent.includes('/^(teleconsult(ation)?|virtual)$/i')).toBe(true);
     });
 
     test('exhaustive service type matrix: in-person visits NEVER render teleconsultation entry card', () => {

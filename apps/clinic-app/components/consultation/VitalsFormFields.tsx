@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Input from '../ui/Input';
 import Icon from '../ui/Icon';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
+import Chip from '../ui/Chip';
 import SegmentedControl from '../ui/SegmentedControl';
 import { theme } from '../../constants/theme';
 import type { ApiError } from '@shared/safe';
@@ -1102,8 +1103,8 @@ export function StandardVitalsSection({
         ) : null}
       </View>
 
-      <View style={styles.formGrid}>
-        <View style={styles.gridItem}>
+      <View style={styles.vitalsGrid}>
+        <View style={styles.vitalCell}>
           <Input
             label={cohort.isInfant ? 'Systolic BP (optional)' : 'Systolic BP (mmHg)'}
             placeholder={cohort.isInfant ? 'Optional for infants' : 'e.g. 120'}
@@ -1114,7 +1115,7 @@ export function StandardVitalsSection({
             helperText={!errors?.bpSys ? (cohort.isInfant ? undefined : 'Range: 50–300') : undefined}
           />
         </View>
-        <View style={styles.gridItem}>
+        <View style={styles.vitalCell}>
           <Input
             label={cohort.isInfant ? 'Diastolic BP (optional)' : 'Diastolic BP (mmHg)'}
             placeholder={cohort.isInfant ? 'Optional for infants' : 'e.g. 80'}
@@ -1125,7 +1126,7 @@ export function StandardVitalsSection({
             helperText={!errors?.bpDia ? (cohort.isInfant ? undefined : 'Range: 30–200') : undefined}
           />
         </View>
-        <View style={styles.gridItem}>
+        <View style={styles.vitalCell}>
           <Input
             label="Heart rate (bpm)"
             placeholder="e.g. 72"
@@ -1136,9 +1137,10 @@ export function StandardVitalsSection({
             helperText={!errors?.hr ? 'Range: 30–250' : undefined}
           />
         </View>
-        <View style={styles.gridItem}>
+        <View style={styles.vitalCell}>
           <Input
-            label="Respiratory rate (/min) *"
+            label="Respiratory rate (/min)"
+            required
             placeholder="e.g. 18"
             value={form.rr}
             onChangeText={(txt) => updateField('rr', txt)}
@@ -1147,7 +1149,7 @@ export function StandardVitalsSection({
             helperText={!errors?.rr ? 'Range: 8–60' : undefined}
           />
         </View>
-        <View style={styles.gridItem}>
+        <View style={styles.vitalCell}>
           <Input
             label="Temperature (°C)"
             placeholder="e.g. 36.5"
@@ -1158,7 +1160,7 @@ export function StandardVitalsSection({
             helperText={!errors?.temp ? 'Range: 30–45' : undefined}
           />
         </View>
-        <View style={styles.gridItem}>
+        <View style={styles.vitalCell}>
           <Input
             label="Oxygen Saturation (%)"
             placeholder="e.g. 98"
@@ -1169,7 +1171,7 @@ export function StandardVitalsSection({
             helperText={!errors?.spo2 ? 'Range: 50–100' : undefined}
           />
         </View>
-        <View style={styles.gridItem}>
+        <View style={styles.vitalCell}>
           <Input
             label="Pain score (0–10)"
             placeholder="0 = None, 10 = Severe"
@@ -1225,7 +1227,7 @@ export function AnthropometricsSection({
   return (
     <View style={styles.sectionCard}>
       <View style={styles.sectionHeader}>
-        <Icon name="activity" size={theme.sizes.iconSm} color={theme.colors.primary} />
+        <Icon name="scale" size={theme.sizes.iconSm} color={theme.colors.primary} />
         <ThemedText variant="smallBold" color={theme.colors.text}>
           {cohort.isInfant
             ? 'Infant Anthropometrics (0–24 Months)'
@@ -1247,7 +1249,8 @@ export function AnthropometricsSection({
           <>
             <View style={styles.gridItem}>
               <Input
-                label="Recumbent Body Length (cm) *"
+                label="Recumbent Body Length (cm)"
+                required
                 placeholder="e.g. 52.5"
                 value={form.bodyLength}
                 onChangeText={(txt) => {
@@ -1260,7 +1263,8 @@ export function AnthropometricsSection({
             </View>
             <View style={styles.gridItem}>
               <Input
-                label="Weight (kg) *"
+                label="Weight (kg)"
+                required
                 placeholder="e.g. 4.2"
                 value={form.weight}
                 onChangeText={(txt) => updateField('weight', txt)}
@@ -1270,7 +1274,8 @@ export function AnthropometricsSection({
             </View>
             <View style={styles.gridItem}>
               <Input
-                label="Head Circumference (cm) *"
+                label="Head Circumference (cm)"
+                required
                 placeholder="e.g. 36.5"
                 value={form.headCircumference}
                 onChangeText={(txt) => updateField('headCircumference', txt)}
@@ -1280,7 +1285,8 @@ export function AnthropometricsSection({
             </View>
             <View style={styles.gridItem}>
               <Input
-                label="MUAC Mid-Upper Arm (cm) *"
+                label="Mid-Upper Arm Circumference (cm)"
+                required
                 placeholder="e.g. 11.5"
                 value={form.midUpperArmCircumference}
                 onChangeText={(txt) => updateField('midUpperArmCircumference', txt)}
@@ -1377,7 +1383,7 @@ export function AnthropometricsSection({
           </>
         ) : (
           <>
-            <View style={styles.gridItem}>
+            <View style={styles.vitalCell}>
               <Input
                 label="Height (cm)"
                 placeholder="e.g. 165"
@@ -1387,7 +1393,7 @@ export function AnthropometricsSection({
                 error={errors?.height}
               />
             </View>
-            <View style={styles.gridItem}>
+            <View style={styles.vitalCell}>
               <Input
                 label="Weight (kg)"
                 placeholder="e.g. 62.5"
@@ -1397,9 +1403,9 @@ export function AnthropometricsSection({
                 error={errors?.weight}
               />
             </View>
-            <View style={styles.gridItem}>
+            <View style={styles.vitalCell}>
               <Input
-                label={`Waist Circumference (cm)${cohort.isAdult ? ` [${cohort.isFemale ? 'F < 80' : 'M < 90'}]` : ''}`}
+                label="Waist Circumference (cm)"
                 placeholder={cohort.isFemale ? 'Target < 80 cm' : 'Target < 90 cm'}
                 value={form.waistCircumference}
                 onChangeText={(txt) => updateField('waistCircumference', txt)}
@@ -1407,7 +1413,7 @@ export function AnthropometricsSection({
                 error={errors?.waistCircumference}
               />
             </View>
-            <View style={styles.gridItem}>
+            <View style={styles.vitalCell}>
               <Input
                 label="Hip Circumference (cm)"
                 placeholder="e.g. 96"
@@ -1424,28 +1430,19 @@ export function AnthropometricsSection({
       {/* Optional Advanced Anthropometrics Disclosure for Pediatric Patients */}
       {cohort.isPediatric ? (
         <View style={styles.advancedAnthropometricsContainer}>
-          <Pressable
+          <Button
             testID="toggle-advanced-anthropometrics"
-            accessibilityRole="button"
-            accessibilityLabel={
+            title={
               showAdvancedAnthropometrics
-                ? 'Hide advanced anthropometrics'
-                : 'Show advanced anthropometrics'
+                ? 'Hide Waist & Hip Measurements'
+                : 'Add Waist & Hip Measurements (Optional)'
             }
+            variant="ghost"
+            size="sm"
+            icon={showAdvancedAnthropometrics ? 'chevronUp' : 'chevronDown'}
             onPress={() => setShowAdvancedAnthropometrics((prev) => !prev)}
             style={styles.advancedDisclosureButton}
-          >
-            <Icon
-              name={showAdvancedAnthropometrics ? 'chevronUp' : 'chevronDown'}
-              size={theme.sizes.iconSm}
-              color={theme.colors.primary}
-            />
-            <ThemedText variant="captionBold" color={theme.colors.primary}>
-              {showAdvancedAnthropometrics
-                ? 'Hide Advanced Anthropometrics (Waist & Hip)'
-                : 'Advanced Anthropometrics (Waist & Hip)'}
-            </ThemedText>
-          </Pressable>
+          />
 
           {showAdvancedAnthropometrics ? (
             <View style={styles.advancedFormGrid}>
@@ -1559,7 +1556,7 @@ export function AnthropometricsSection({
               </ThemedText>
             </View>
             <View style={styles.zScoreItem}>
-              <ThemedText variant="caption" color={theme.colors.textSecondary}>Statutory Code</ThemedText>
+              <ThemedText variant="caption" color={theme.colors.textSecondary}>Growth Code</ThemedText>
               <ThemedText variant="smallBold" color={theme.colors.text}>
                 {zScorePreview.philHealthZScoreCode || '01'}
               </ThemedText>
@@ -1645,7 +1642,7 @@ export function PreAssessmentSection({
   return (
     <View style={styles.sectionCard}>
       <View style={styles.sectionHeader}>
-        <Icon name="consultations" size={theme.sizes.iconSm} color={theme.colors.primary} />
+        <Icon name="clipboardCheck" size={theme.sizes.iconSm} color={theme.colors.primary} />
         <ThemedText variant="smallBold" color={theme.colors.text}>
           Nursing Pre-Assessment &amp; Acuity
         </ThemedText>
@@ -1659,9 +1656,9 @@ export function PreAssessmentSection({
           value={form.triagePriority}
           onChange={(val) => updateField('triagePriority', val)}
           options={[
-            { value: 'Routine', label: 'Routine' },
-            { value: 'Urgent', label: 'Urgent' },
-            { value: 'Emergency', label: 'STAT / Emergency' },
+            { value: 'Routine', label: 'Routine', icon: 'clock' },
+            { value: 'Urgent', label: 'Urgent', icon: 'alert' },
+            { value: 'Emergency', label: 'STAT / Emergency', icon: 'emergency' },
           ]}
         />
       </View>
@@ -1674,34 +1671,19 @@ export function PreAssessmentSection({
           {chips.map((chip) => {
             const isActive = form.preAssessmentRemarks.includes(chip);
             return (
-              <Pressable
+              <Chip
                 key={chip}
                 testID={`observation-chip-${chip.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                label={chip}
+                selected={isActive}
+                tone="primary"
+                size="md"
+                icon={isActive ? 'check' : 'plus'}
                 onPress={() => {
                   const updated = togglePreAssessmentChip(form.preAssessmentRemarks, chip);
                   updateField('preAssessmentRemarks', updated);
                 }}
-                style={[
-                  styles.observationChip,
-                  isActive && styles.observationChipActive,
-                ]}
-              >
-                <View style={styles.chipContent}>
-                  {isActive ? (
-                    <Icon name="check" size={theme.sizes.iconSm - 4} color={theme.colors.primaryDark} />
-                  ) : (
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                      +
-                    </ThemedText>
-                  )}
-                  <ThemedText
-                    variant="caption"
-                    color={isActive ? theme.colors.primaryDark : theme.colors.textSecondary}
-                  >
-                    {chip}
-                  </ThemedText>
-                </View>
-              </Pressable>
+              />
             );
           })}
         </View>
@@ -1793,47 +1775,18 @@ export function RosCategorySelectorSection({
               : !isEssentiallyNormalLocked && selectedMultiple.includes(opt.code)
             : normalizedSingle === opt.code;
           return (
-            <Pressable
+            <Chip
               key={opt.code}
               testID={`ros-category-chip-${opt.code}`}
+              label={opt.shortLabel}
+              selected={isActive}
               disabled={isDisabled}
-              accessibilityRole={multiple ? 'checkbox' : 'radio'}
-              accessibilityState={{
-                checked: isActive,
-                selected: isActive,
-                disabled: isDisabled,
-              }}
+              tone={isNormalOption ? 'success' : 'primary'}
+              size="md"
+              icon={isActive ? 'check' : undefined}
+              accessibilityRole={multiple ? 'button' : 'radio'}
               onPress={() => handlePressOption(opt.code)}
-              style={[
-                styles.observationChip,
-                isActive && (isNormalOption ? styles.observationChipNormalActive : styles.observationChipActive),
-                isDisabled && styles.observationChipDisabled,
-              ]}
-            >
-              <View style={styles.chipContent}>
-                {isActive ? (
-                  <Icon
-                    name="check"
-                    size={theme.sizes.iconSm - 4}
-                    color={isNormalOption ? theme.colors.successText : theme.colors.primaryDark}
-                  />
-                ) : null}
-                <ThemedText
-                  variant="caption"
-                  color={
-                    isDisabled
-                      ? theme.colors.textMuted
-                      : isActive
-                        ? isNormalOption
-                          ? theme.colors.successText
-                          : theme.colors.primaryDark
-                        : theme.colors.textSecondary
-                  }
-                >
-                  {opt.shortLabel}
-                </ThemedText>
-              </View>
-            </Pressable>
+            />
           );
         })}
       </View>
@@ -2004,30 +1957,15 @@ export function NurseCareAndOtcDispensingSection({
             {NURSE_HOME_CARE_CHIPS.map((chip) => {
               const isActive = homeInstructions.includes(chip);
               return (
-                <Pressable
+                <Chip
                   key={chip}
+                  label={chip}
+                  selected={isActive}
+                  tone="primary"
+                  size="md"
+                  icon={isActive ? 'check' : 'plus'}
                   onPress={() => onChangeHomeInstructions(togglePreAssessmentChip(homeInstructions, chip))}
-                  style={[
-                    styles.observationChip,
-                    isActive && styles.observationChipActive,
-                  ]}
-                >
-                  <View style={styles.chipContent}>
-                    {isActive ? (
-                      <Icon name="check" size={theme.sizes.iconSm - 4} color={theme.colors.primaryDark} />
-                    ) : (
-                      <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                        +
-                      </ThemedText>
-                    )}
-                    <ThemedText
-                      variant="caption"
-                      color={isActive ? theme.colors.primaryDark : theme.colors.textSecondary}
-                    >
-                      {chip}
-                    </ThemedText>
-                  </View>
-                </Pressable>
+                />
               );
             })}
           </View>
@@ -2070,22 +2008,14 @@ export function NurseCareAndOtcDispensingSection({
           </ThemedText>
           <View style={styles.chipsRow}>
             {NURSE_ROUTINE_OTC_PRESETS.map((preset) => (
-              <Pressable
+              <Chip
                 key={`${preset.itemName}-${preset.dosageOrSpec}`}
+                label={`${preset.itemName} ${preset.dosageOrSpec} (+${preset.defaultQty})`}
+                tone="primary"
+                size="md"
+                icon={preset.itemCategory === 'MedicalSupply' ? 'bandage' : 'pill'}
                 onPress={() => handleQuickAddPreset(preset)}
-                style={styles.observationChip}
-              >
-                <View style={styles.chipContent}>
-                  <Icon
-                    name={preset.itemCategory === 'MedicalSupply' ? 'medical' : 'pill'}
-                    size={theme.sizes.iconSm - 4}
-                    color={theme.colors.primary}
-                  />
-                  <ThemedText variant="caption" color={theme.colors.text}>
-                    {preset.itemName} {preset.dosageOrSpec} (+{preset.defaultQty})
-                  </ThemedText>
-                </View>
-              </Pressable>
+              />
             ))}
           </View>
         </View>
@@ -2292,6 +2222,18 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 160,
   },
+  vitalsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
+  },
+  vitalCell: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 170,
+    maxWidth: 215,
+    minWidth: 150,
+  },
   centralObesityContainer: {
     marginTop: theme.spacing.xs,
     marginBottom: theme.spacing.xs,
@@ -2342,7 +2284,7 @@ const styles = StyleSheet.create({
   chipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: theme.spacing.xs,
+    gap: theme.spacing.sm,
   },
   observationChip: {
     paddingHorizontal: theme.spacing.sm,

@@ -42,9 +42,11 @@ function TenantDetailPage() {
   const [apiLimitVal, setApiLimitVal] = useState(0);
   const [savingUsage, setSavingUsage] = useState(false);
 
-  const loadData = async () => {
+  const loadData = async (options?: { silent?: boolean }) => {
     try {
-      setLoading(true);
+      if (!options?.silent) {
+        setLoading(true);
+      }
       setError(null);
       const t = await adminService.getTenantBySlug(slug);
       if (!t) {
@@ -58,9 +60,13 @@ function TenantDetailPage() {
       setApiUsedVal(t.monthlyApiQuotaUsed ?? 0);
       setApiLimitVal(t.monthlyApiQuotaLimit ?? 0);
     } catch (err: any) {
-      setError(err?.message || 'Failed to load tenant workstation.');
+      if (!options?.silent) {
+        setError(err?.message || 'Failed to load tenant workstation.');
+      }
     } finally {
-      setLoading(false);
+      if (!options?.silent) {
+        setLoading(false);
+      }
     }
   };
 
@@ -82,7 +88,7 @@ function TenantDetailPage() {
         monthlyApiQuotaLimit: apiLimitVal,
       });
       toast.success('Workspace usage telemetry updated.');
-      await loadData();
+      await loadData({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || err.message || 'Failed to update usage telemetry');
     } finally {
@@ -120,7 +126,7 @@ function TenantDetailPage() {
           <Button
             variant="dangerSubtle"
             size="md"
-            onClick={loadData}
+            onClick={() => void loadData()}
           >
             Retry
           </Button>
@@ -145,38 +151,46 @@ function TenantDetailPage() {
       </div>
 
       {/* Header Banner */}
-      <div className="p-6 rounded-2xl bg-surface border border-border flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4 min-w-0">
+      <div className="p-6 rounded-2xl bg-surface border border-border flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-4 min-w-0">
           <div className="p-3.5 rounded-2xl bg-primary-subtle text-primary shrink-0">
             <IconBuildingHospital className="h-8 w-8" />
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-3 min-w-0">
-              <Text as="h1" className="text-xl font-bold text-text">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+              <Text
+                as="h1"
+                truncate={false}
+                className="text-xl font-bold text-text leading-tight break-words"
+              >
                 {tenant.clinicName}
               </Text>
               <Chip tone={isActive ? 'success' : 'warning'} size="xs" className="px-2.5 shrink-0">
                 {tenant.subscriptionStatus}
               </Chip>
             </div>
-            <p className="text-xs text-text-muted mt-1 font-mono flex items-center gap-2 flex-wrap">
-              <span>Slug: {tenant.tenantSlug}</span>
-              <span>•</span>
-              <span>ID: {tenant.id}</span>
-              <Button
-                variant="ghost"
-                size="custom"
-                onClick={() => {
-                  navigator.clipboard.writeText(getTenantWorkspaceUrl(tenant.tenantSlug));
-                  toast.success('Workspace portal URL copied to clipboard');
-                }}
-                className="p-0.5 rounded text-text-muted hover:text-text hover:bg-transparent shrink-0"
-                title="Copy Workspace URL"
-                aria-label="Copy Workspace URL"
-              >
-                <IconCopy className="h-3 w-3" />
-              </Button>
-            </p>
+            <div className="text-xs text-text-muted mt-1.5 font-mono flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span>Slug: {tenant.tenantSlug}</span>
+                <Button
+                  variant="ghost"
+                  size="custom"
+                  onClick={() => {
+                    navigator.clipboard.writeText(getTenantWorkspaceUrl(tenant.tenantSlug));
+                    toast.success('Workspace portal URL copied to clipboard');
+                  }}
+                  className="p-0.5 rounded text-text-muted hover:text-text hover:bg-transparent shrink-0"
+                  title="Copy Workspace URL"
+                  aria-label="Copy Workspace URL"
+                >
+                  <IconCopy className="h-3.5 w-3.5" />
+                </Button>
+              </span>
+              <span className="text-border hidden sm:inline">•</span>
+              <span className="inline-flex items-center gap-1.5 break-all">
+                <span>ID: {tenant.id}</span>
+              </span>
+            </div>
           </div>
         </div>
 
@@ -274,7 +288,7 @@ function TenantDetailPage() {
         <TenantEntitlementsCard
           tenantId={tenant.id}
           tenantSlug={tenant.tenantSlug}
-          onSaved={loadData}
+          onSaved={() => void loadData({ silent: true })}
           embedded={true}
         />
       )}
@@ -399,7 +413,7 @@ function TenantDetailPage() {
         <RecordPaymentDialog
           isOpen={isPaymentOpen}
           onClose={() => setIsPaymentOpen(false)}
-          onSuccess={loadData}
+          onSuccess={() => void loadData({ silent: true })}
           tenantId={tenant.id}
           tenantSlug={tenant.tenantSlug}
           clinicName={tenant.clinicName}

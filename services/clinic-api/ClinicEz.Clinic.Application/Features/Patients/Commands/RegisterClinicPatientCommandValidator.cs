@@ -27,7 +27,15 @@ public sealed class RegisterClinicPatientCommandValidator : AbstractValidator<Re
 
         RuleFor(x => x.ContactNumber)
             .NotEmpty().WithMessage("Contact number is required.")
-            .MaximumLength(30).WithMessage("Contact number must not exceed 30 characters.");
+            .MaximumLength(30).WithMessage("Contact number must not exceed 30 characters.")
+            .Must(BeValidPhoneNumber).WithMessage("Enter a valid phone number (7–15 digits).");
+
+        When(x => !string.IsNullOrWhiteSpace(x.Email), () =>
+        {
+            RuleFor(x => x.Email!)
+                .MaximumLength(255).WithMessage("Email must not exceed 255 characters.")
+                .EmailAddress().WithMessage("Enter a valid email address (e.g. patient@example.com).");
+        });
 
         RuleFor(x => x.Sex)
             .NotEmpty().WithMessage("Sex is required.")
@@ -81,6 +89,13 @@ public sealed class RegisterClinicPatientCommandValidator : AbstractValidator<Re
                 .Must(s => BloodTypeParser.TryParse(s, out _))
                 .WithMessage("Blood type must be a valid ABO/Rh blood group (e.g., A+, A-, B+, B-, AB+, AB-, O+, O-, Unknown).");
         });
+    }
+
+    public static bool BeValidPhoneNumber(string? phone)
+    {
+        if (string.IsNullOrWhiteSpace(phone)) return false;
+        var digitCount = phone.Count(char.IsAsciiDigit);
+        return digitCount is >= 7 and <= 15;
     }
 
     public static bool BeValidPhilHealthSex(string? sex)

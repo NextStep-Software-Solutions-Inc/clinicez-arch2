@@ -206,10 +206,31 @@ public sealed class AdmitTeleconsultPatientCommandHandler : IRequestHandler<Admi
 
         // 4. Finalize Admission
         var callId = appointment.CallId ?? Guid.NewGuid();
+        var admittedAtUtc = DateTime.UtcNow;
         appointment.CallId = callId;
-        appointment.AdmittedAtUtc = DateTime.UtcNow;
+        appointment.AdmittedAtUtc = admittedAtUtc;
         appointment.AdmittedByDoctorId = _clinicContext.StaffId;
         appointment.Status = AppointmentStatus.InConsultation;
+
+        // Notify Portal API (zero-PHI) so guest waiting rooms unlock "Join Video Call" only after clinician admission
+        _publisher.Enqueue(
+            InteropTypes.CommsCallStateChanged,
+            Party.ForFacility(_clinicContext.TenantId, _clinicContext.ClinicId.ToString(), FacilityType.Clinic),
+            Party.Portal,
+            callId,
+            new CommsCallStateChangedPayload(
+                CallId: callId,
+                ConversationId: null,
+                TenantId: _clinicContext.TenantId,
+                FacilityId: _clinicContext.ClinicId.ToString(),
+                Kind: CallKind.Teleconsult,
+                Status: "Admitted",
+                RoomName: $"call-{callId:N}",
+                JoinToken: null,
+                StateVersion: 1,
+                ChangedAtUtc: admittedAtUtc,
+                RelayUrl: null
+            ));
 
         await _unitOfWork.SaveChangesAsync(ct);
 

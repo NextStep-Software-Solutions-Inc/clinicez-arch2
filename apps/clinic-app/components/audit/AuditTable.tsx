@@ -66,7 +66,8 @@ export function AuditTable({
   const effectiveTimeFormat = propTimeFormat || clinic?.timeFormat;
   const effectiveTimeZoneId = propTimeZoneId || clinic?.timeZoneId;
 
-  const { isCompact } = useBreakpoint();
+  const { isCompact, width } = useBreakpoint();
+  const fitsWithoutHorizontalScroll = !isCompact && width >= 1100;
   const [internalViewMode, setInternalViewMode] = useState<'cards' | 'table'>(
     isCompact ? 'cards' : 'table'
   );
@@ -163,8 +164,20 @@ export function AuditTable({
 
       {/* Table Mode (9-Column Workstation Layout) */}
       {isTable ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={styles.tableScrollContent}>
-          <View style={styles.tableWrapper}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator
+          contentContainerStyle={[
+            styles.tableScrollContent,
+            fitsWithoutHorizontalScroll && styles.tableScrollContentFit,
+          ]}
+        >
+          <View
+            style={[
+              styles.tableWrapper,
+              fitsWithoutHorizontalScroll && styles.tableWrapperFit,
+            ]}
+          >
             {/* Table Header */}
             <View style={styles.headerRow}>
               <View style={[styles.headerCell, styles.colTimestamp]}>
@@ -321,10 +334,19 @@ const styles = StyleSheet.create({
     minWidth: '100%',
     flexGrow: 1,
   },
+  tableScrollContentFit: {
+    width: '100%',
+    maxWidth: '100%',
+  },
   tableWrapper: {
-    minWidth: 1100,
+    minWidth: 880,
     width: '100%',
     flex: 1,
+  },
+  tableWrapperFit: {
+    minWidth: 0,
+    width: '100%',
+    maxWidth: '100%',
   },
   headerRow: {
     flexDirection: 'row',
@@ -349,39 +371,43 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   colTimestamp: {
-    width: 175,
+    width: 112,
     flexShrink: 0,
   },
   colCategory: {
-    width: 110,
+    width: 82,
     flexShrink: 0,
   },
   colSeverity: {
-    width: 100,
+    width: 72,
     flexShrink: 0,
   },
   colAction: {
-    flex: 2.5,
-    minWidth: 200,
+    flex: 2.0,
+    minWidth: 0,
+    overflow: 'hidden',
   },
   colActor: {
-    flex: 1.5,
-    minWidth: 160,
+    flex: 1.4,
+    minWidth: 0,
+    overflow: 'hidden',
   },
   colTarget: {
-    flex: 2,
-    minWidth: 150,
+    flex: 1.4,
+    minWidth: 0,
+    overflow: 'hidden',
   },
   colPatient: {
-    flex: 1.5,
-    minWidth: 140,
+    flex: 1.2,
+    minWidth: 0,
+    overflow: 'hidden',
   },
   colOutcome: {
-    width: 90,
+    width: 74,
     flexShrink: 0,
   },
   colInspect: {
-    width: 90,
+    width: 100,
     flexShrink: 0,
   },
   body: {

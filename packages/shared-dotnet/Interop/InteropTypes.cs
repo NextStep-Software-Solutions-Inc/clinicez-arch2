@@ -168,6 +168,10 @@ public static class InteropTypes
     public const string CommsThreadStateChanged = "comms.thread.state.changed";
     /// <summary>Comms <-> patient-api / guest relay. Payload: <c>CommsCallStateChangedPayload</c>.</summary>
     public const string CommsCallStateChanged = "comms.call.state.changed";
+    /// <summary>Patient-api -> clinic. Requests a fresh patient LiveKit join token when the cached token is expired or near expiry. Payload: <c>CommsCallTokenRefreshRequestedPayload</c>. Reply type: <see cref="CommsCallTokenRefreshResponded"/>.</summary>
+    public const string CommsCallTokenRefreshRequested = "comms.call.token.refresh.requested";
+    /// <summary>Clinic -> patient-api. Returns a refreshed patient LiveKit join token or reports that the call has ended. Payload: <c>CommsCallTokenRefreshRespondedPayload</c>.</summary>
+    public const string CommsCallTokenRefreshResponded = "comms.call.token.refresh.responded";
     /// <summary>Patient-api -> comms. Payload: <c>CommsCallEventPayload</c>.</summary>
     public const string CommsCallEvent = "comms.call.event";
     /// <summary>Clinic -> comms. Payload: <c>CommsCallPaymentClearedPayload</c>.</summary>

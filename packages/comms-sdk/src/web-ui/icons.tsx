@@ -282,6 +282,29 @@ export const RotateCwIcon: React.FC<IconProps> = ({ size = 18, className, style 
   </svg>
 );
 
+export const FlipHorizontalIcon: React.FC<IconProps> = ({ size = 18, className, style }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    style={style}
+    aria-hidden="true"
+  >
+    <path d="m3 7 5 5-5 5V7" />
+    <path d="m21 7-5 5 5 5V7" />
+    <path d="M12 20v2" />
+    <path d="M12 14v2" />
+    <path d="M12 8v2" />
+    <path d="M12 2v2" />
+  </svg>
+);
+
 export const ShareIcon: React.FC<IconProps> = ({ size = 18, className, style }) => (
   <svg
     width={size}

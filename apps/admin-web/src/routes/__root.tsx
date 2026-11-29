@@ -28,7 +28,7 @@ function RootComponent() {
     <IdleSessionGuard>
       <Outlet />
       <GlobalUiTooltip />
-      <Toaster position="top-right" richColors theme={theme} />
+      <Toaster position="bottom-right" richColors theme={theme} />
     </IdleSessionGuard>
   );
 }

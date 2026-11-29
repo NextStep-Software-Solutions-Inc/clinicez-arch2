@@ -609,13 +609,13 @@ export default function DisplayErgonomicsCard({
                   ]}
                   accessibilityRole="radio"
                   accessibilityState={{ checked: isSelected }}
-                  accessibilityLabel={opt.label}
+                  accessibilityLabel={`Text size: ${opt.label}`}
                 >
                   <ThemedText
                     variant={isSelected ? 'captionBold' : 'caption'}
                     color={isSelected ? theme.colors.primary : theme.colors.textSecondary}
                   >
-                    {opt.label}
+                    {opt.label.replace(/\s*\(/, ' · ').replace(/\)$/, '')}
                   </ThemedText>
                 </Pressable>
               );
@@ -780,7 +780,8 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
   },
   accentPresetTile: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: '31%',
     minWidth: 160,
     flexDirection: 'row',
     alignItems: 'center',

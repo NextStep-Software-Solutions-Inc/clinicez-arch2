@@ -331,18 +331,18 @@ describe('Task 5: Unified Brand-Responsive <Toast /> & FeedbackHost Live Theme C
     expect(barrelGetToastStyle).toBe(getToastStyle);
   });
 
-  test('5.2 success and info toasts dynamically respond to Clinic Brand Color, Personal Accent Color, and Dark Mode while warning/error keep clinical semantics', () => {
-    // 1. Clinic Brand Color: Rose (#E11D48)
+  test('5.2 info toasts dynamically respond to Clinic Brand Color, Personal Accent Color, and Dark Mode while success/warning/error keep clinical semantics', () => {
+    // 1. Clinic Brand Color: Rose (#E11D48) — success stays emerald so Rose never looks like a red error
     syncActiveTheme({ brandColorHex: '#E11D48', scheme: 'light' });
     const roseLight = deriveBrandPalette('#E11D48', 'light');
 
     const successRose = getToastStyle('success');
     expect(successRose.icon).toBe('checkCircle');
-    expect(successRose.color).toBe(roseLight.primaryDark);
-    expect(successRose.accent).toBe(roseLight.primary);
-    expect(successRose.bg).toBe(roseLight.primaryLight);
-    expect(successRose.border).toBe(roseLight.primaryBorder);
-    expect(successRose.shadow).toEqual(theme.shadows.brandMd);
+    expect(successRose.color).toBe(theme.colors.successText);
+    expect(successRose.accent).toBe(theme.colors.success);
+    expect(successRose.bg).toBe(theme.colors.successBg);
+    expect(successRose.border).toBe(theme.colors.successBorder);
+    expect(successRose.shadow).toEqual(theme.shadows.md);
 
     const infoRose = getToastStyle('info');
     expect(infoRose.icon).toBe('info');
@@ -355,15 +355,17 @@ describe('Task 5: Unified Brand-Responsive <Toast /> & FeedbackHost Live Theme C
     // 2. Personal Accent Color Override: Purple (#7C3AED)
     syncActiveTheme({ userBrandColorHex: '#7C3AED', scheme: 'light' });
     const purpleLight = deriveBrandPalette('#7C3AED', 'light');
-    expect(getToastStyle('success').accent).toBe('#7C3AED');
-    expect(getToastStyle('success').bg).toBe(purpleLight.primaryLight);
+    expect(getToastStyle('success').accent).toBe(theme.colors.success);
+    expect(getToastStyle('success').bg).toBe(theme.colors.successBg);
     expect(getToastStyle('info').accent).toBe('#7C3AED');
-    expect(getToastStyle('info').shadow.shadowColor).toBe('rgba(124, 58, 237, 0.46)');
+    expect(getToastStyle('info').bg).toBe(purpleLight.primaryLight);
+    expect(getToastStyle('info').shadow.shadowColor).toBe('rgba(124, 58, 237, 0.22)');
 
-    // 3. Dark Mode updates brand palette & shadow while preserving semantic warning/error
+    // 3. Dark Mode updates brand palette & shadow while preserving semantic success/warning/error
     syncActiveTheme({ scheme: 'dark' });
     const purpleDark = deriveBrandPalette('#7C3AED', 'dark');
-    expect(getToastStyle('success').bg).toBe(purpleDark.primaryLight);
+    expect(getToastStyle('info').bg).toBe(purpleDark.primaryLight);
+    expect(getToastStyle('success').bg).toBe(theme.colors.successBg);
     expect(getToastStyle('warning').accent).toBe(theme.colors.warning);
     expect(getToastStyle('warning').shadow).toEqual(theme.shadows.md);
     expect(getToastStyle('error').accent).toBe(theme.colors.emergency);

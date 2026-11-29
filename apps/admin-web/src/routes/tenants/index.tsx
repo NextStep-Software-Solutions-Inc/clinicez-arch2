@@ -332,9 +332,13 @@ function TenantsPage() {
                         </Text>
                       </td>
                       <td className="px-5 py-4 text-text-secondary">
-                        <div>{tenant.facilitiesCount} branches</div>
+                        <div>
+                          {tenant.facilitiesCount}{' '}
+                          {tenant.facilitiesCount === 1 ? 'branch' : 'branches'}
+                        </div>
                         <div className="text-[11px] text-text-muted">
-                          {tenant.staffAccountsCount} staff logins
+                          {tenant.staffAccountsCount}{' '}
+                          {tenant.staffAccountsCount === 1 ? 'staff login' : 'staff logins'}
                         </div>
                       </td>
                       <td className="px-5 py-4 text-right">

@@ -3,6 +3,7 @@ import { View, StyleSheet, Pressable, Linking, Platform } from 'react-native';
 import { Modal, ThemedText, Button, Icon, Badge, Input, Select } from '@ui';
 import { theme } from '@constants/theme';
 import { notify } from '../../utils/feedback';
+import { useSingleFlight } from '../../hooks/useSingleFlight';
 import { useClinic } from '../../context/ClinicContext';
 import {
   formatPhilHealthServerError,
@@ -50,6 +51,7 @@ export default function PatientIdentityCheckModal({
   onVerified,
 }: PatientIdentityCheckModalProps) {
   const { settings: clinicSettings } = useClinic();
+  const submitFlight = useSingleFlight();
   const [method, setMethod] = useState<IdentityCheckMethod>(initialMethod);
   const [consent, setConsent] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -78,6 +80,7 @@ export default function PatientIdentityCheckModal({
   }, [visible, initialMethod]);
 
   const handleStartFaceScan = async () => {
+    await submitFlight.run(async () => {
     if (!consent) {
       setErrorText('Please confirm patient consent before continuing.');
       return;
@@ -101,13 +104,15 @@ export default function PatientIdentityCheckModal({
         return;
       }
       setScanSession(started);
-      notify.info('Face scan link is ready. Open it for the patient, then tap Confirm Face Scan.');
+      notify.info('Face scan link is ready. Open it for the patient, then tap Check Face Scan Result.');
     } finally {
       setSubmitting(false);
     }
+    });
   };
 
   const handleConfirmFaceScan = async () => {
+    await submitFlight.run(async () => {
     if (!consent) {
       setErrorText('Please confirm patient consent before continuing.');
       return;
@@ -139,9 +144,11 @@ export default function PatientIdentityCheckModal({
     } finally {
       setSubmitting(false);
     }
+    });
   };
 
   const handleConfirmTextCode = async () => {
+    await submitFlight.run(async () => {
     if (!consent) {
       setErrorText('Please confirm patient consent before continuing.');
       return;
@@ -178,9 +185,11 @@ export default function PatientIdentityCheckModal({
     } finally {
       setSubmitting(false);
     }
+    });
   };
 
   const handleSavePhotoId = async () => {
+    await submitFlight.run(async () => {
     if (!consent) {
       setErrorText('Please confirm patient consent before continuing.');
       return;
@@ -207,6 +216,7 @@ export default function PatientIdentityCheckModal({
     } finally {
       setSubmitting(false);
     }
+    });
   };
 
   const handleOpenScanUrl = () => {
@@ -239,6 +249,7 @@ export default function PatientIdentityCheckModal({
             scanSession ? (
               <Button
                 title={submitting ? 'Checking...' : 'Check Face Scan Result'}
+                icon="checkCircle"
                 variant="primary"
                 onPress={handleConfirmFaceScan}
                 disabled={submitting}
@@ -247,6 +258,7 @@ export default function PatientIdentityCheckModal({
             ) : (
               <Button
                 title={submitting ? 'Starting...' : 'Start Face Scan'}
+                icon="camera"
                 variant="primary"
                 onPress={handleStartFaceScan}
                 disabled={submitting}
@@ -256,6 +268,7 @@ export default function PatientIdentityCheckModal({
           ) : method === 'otp' ? (
             <Button
               title={submitting ? 'Checking...' : 'Confirm Code'}
+              icon="checkCircle"
               variant="primary"
               onPress={handleConfirmTextCode}
               disabled={submitting}
@@ -264,6 +277,7 @@ export default function PatientIdentityCheckModal({
           ) : (
             <Button
               title={submitting ? 'Saving...' : 'Save Photo ID Check'}
+              icon="fileBadge"
               variant="primary"
               onPress={handleSavePhotoId}
               disabled={submitting}
@@ -282,9 +296,9 @@ export default function PatientIdentityCheckModal({
         <View style={styles.methodGrid}>
           {(
             [
-              { key: 'pcu', label: 'Face Scan', hint: 'Camera check', icon: 'camera' as const },
-              { key: 'otp', label: 'Text Code (OTP)', hint: '6-digit SMS code', icon: 'phone' as const },
-              { key: 'valid_id', label: 'Photo ID', hint: 'In-person fallback', icon: 'patientVerified' as const },
+              { key: 'pcu', label: 'Face Scan', hint: 'Camera check', icon: 'scan' as const },
+              { key: 'otp', label: 'Text Code (OTP)', hint: '6-digit SMS code', icon: 'messageSquare' as const },
+              { key: 'valid_id', label: 'Photo ID', hint: 'In-person fallback', icon: 'fileBadge' as const },
             ] as const
           ).map((item) => {
             const active = method === item.key;
@@ -360,6 +374,7 @@ export default function PatientIdentityCheckModal({
                 </ThemedText>
                 <Button
                   title="Open Face Scan Link"
+                  icon="externalLink"
                   variant="outline"
                   size="sm"
                   onPress={handleOpenScanUrl}
@@ -463,15 +478,15 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
   },
   checkbox: {
-    width: 20,
-    height: 20,
-    borderRadius: theme.radii.xs,
+    width: theme.sizes.iconMd,
+    height: theme.sizes.iconMd,
+    borderRadius: theme.radii.sm,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderDark,
     backgroundColor: theme.colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 2,
+    marginTop: theme.spacing.xs,
   },
   checkboxChecked: {
     backgroundColor: theme.colors.primary,

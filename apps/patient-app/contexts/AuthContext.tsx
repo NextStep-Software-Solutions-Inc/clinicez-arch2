@@ -325,10 +325,22 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               setIsReauthenticating(false);
               // Non-blocking background sync of profile and documents when online
               getPatientByClerkId(getTokenRef.current, userId)
-                .then((patient) => {
+                .then(async (patient) => {
                   if (patient?.id && patient.id === storedId) {
-                    return upsertPatientSummary(patient, userId);
+                    await upsertPatientSummary(patient, userId);
+                    return;
                   }
+                  // Authoritative server response (404 null or different patient ID for this Clerk user):
+                  // clear stale cached vault so bootstrap / JIT provisioning links the active Clerk user.
+                  console.warn(
+                    '[AuthContext] Cached patient ID does not match active Clerk account; resetting local vault to re-sync.'
+                  );
+                  await clearLocalVaultData();
+                  setHasPIN(false);
+                  setIsLocked(false);
+                  setIsInitialized(false);
+                  setInternalPatientId(null);
+                  setRetryCount((prev) => prev + 1);
                 })
                 .catch((err) =>
                   console.warn('[AuthContext] Background refresh of patient summary failed:', err)

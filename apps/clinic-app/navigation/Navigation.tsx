@@ -198,8 +198,8 @@ const Tab = createBottomTabNavigator({
       screen: ShareImportScreen,
       linking: 'scan-patient',
       options: {
-        title: 'Scan patient QR',
-        tabBarLabel: 'Scan QR',
+        title: 'Import Patient',
+        tabBarLabel: 'Import',
         tabBarIcon: tabIcon('scan'),
       },
     },

@@ -141,7 +141,7 @@ export function DayView({
       <View style={styles.mobileContainer}>
         <DateCarousel currentDate={currentDate} onSelectDate={onSelectDate} />
 
-        <ScrollView contentContainerStyle={styles.mobileTimeline}>
+        <View style={styles.mobileTimeline}>
           {dayAppointments.length === 0 ? (
             <View style={styles.emptyDayNotice}>
               <ThemedText variant="body" color={theme.colors.textMuted}>
@@ -158,7 +158,7 @@ export function DayView({
               />
             ))
           )}
-        </ScrollView>
+        </View>
       </View>
     );
   }
@@ -168,6 +168,7 @@ export function DayView({
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
+      style={styles.horizontalScroll}
       contentContainerStyle={styles.scrollContent}
     >
       <View
@@ -189,7 +190,7 @@ export function DayView({
           {slots.map((s) => (
             <View key={s.timeStr} style={styles.timeLabelCell}>
               <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                {s.minute === 0 ? formatTime12(s.timeStr) : s.timeStr}
+                {formatTime12(s.timeStr)}
               </ThemedText>
             </View>
           ))}
@@ -214,12 +215,19 @@ export function DayView({
 }
 
 const styles = StyleSheet.create({
+  horizontalScroll: {
+    width: '100%',
+    maxWidth: '100%',
+  },
   scrollContent: {
     flexGrow: 1,
+    minWidth: '100%',
   },
   desktopContainer: {
     flexDirection: 'row',
-    minWidth: 700,
+    flex: 1,
+    width: '100%',
+    minWidth: 0,
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radii.lg,
     borderWidth: theme.sizes.borderWidth,
@@ -227,7 +235,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   timeAxis: {
-    width: 72,
+    width: 68,
+    flexShrink: 0,
     borderRightWidth: theme.sizes.borderWidth,
     borderRightColor: theme.colors.border,
     backgroundColor: theme.colors.surfaceSubtle,
@@ -247,10 +256,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   mobileContainer: {
-    flex: 1,
+    width: '100%',
+    minWidth: 0,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radii.lg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
+    overflow: 'hidden',
   },
   mobileTimeline: {
     padding: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
   emptyDayNotice: {
     padding: theme.spacing['2xl'],

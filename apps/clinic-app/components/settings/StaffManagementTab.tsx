@@ -2203,12 +2203,7 @@ export default function StaffManagementTab({
               <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                 Standard Roles
               </ThemedText>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                nestedScrollEnabled
-                contentContainerStyle={styles.chipScrollRow}
-              >
+              <View style={styles.chipWrapRow}>
                 {systemRoleOptions.map((r) => (
                   <Chip
                     key={r.id}
@@ -2217,7 +2212,7 @@ export default function StaffManagementTab({
                     onPress={() => handleSelectRole(r)}
                   />
                 ))}
-              </ScrollView>
+              </View>
             </View>
 
             {/* Custom Roles */}
@@ -2229,12 +2224,7 @@ export default function StaffManagementTab({
                   </ThemedText>
                   <Badge label={`${customRoleOptions.length} Custom`} variant="purple" size="sm" />
                 </View>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  nestedScrollEnabled
-                  contentContainerStyle={styles.chipScrollRow}
-                >
+                <View style={styles.chipWrapRow}>
                   {customRoleOptions.map((r) => (
                     <Chip
                       key={r.id}
@@ -2243,7 +2233,7 @@ export default function StaffManagementTab({
                       onPress={() => handleSelectRole(r)}
                     />
                   ))}
-                </ScrollView>
+                </View>
               </View>
             ) : null}
 
@@ -2746,12 +2736,7 @@ export default function StaffManagementTab({
                 <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                   Standard Roles
                 </ThemedText>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  nestedScrollEnabled
-                  contentContainerStyle={styles.chipScrollRow}
-                >
+                <View style={styles.chipWrapRow}>
                   {systemRoleOptions.map((r) => (
                     <Chip
                       key={r.id}
@@ -2761,7 +2746,7 @@ export default function StaffManagementTab({
                       onPress={() => handleSelectRole(r)}
                     />
                   ))}
-                </ScrollView>
+                </View>
               </View>
 
               {/* Custom Roles */}
@@ -2773,12 +2758,7 @@ export default function StaffManagementTab({
                     </ThemedText>
                     <Badge label={`${customRoleOptions.length} Custom`} variant="purple" size="sm" />
                   </View>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    nestedScrollEnabled
-                    contentContainerStyle={styles.chipScrollRow}
-                  >
+                  <View style={styles.chipWrapRow}>
                     {customRoleOptions.map((r) => (
                       <Chip
                         key={r.id}
@@ -2788,7 +2768,7 @@ export default function StaffManagementTab({
                         onPress={() => handleSelectRole(r)}
                       />
                     ))}
-                  </ScrollView>
+                  </View>
                 </View>
               ) : null}
 
@@ -3685,6 +3665,13 @@ const styles = StyleSheet.create({
   },
   chipScrollRow: {
     flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    paddingVertical: theme.spacing.xs,
+  },
+  chipWrapRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing.xs,
     paddingVertical: theme.spacing.xs,

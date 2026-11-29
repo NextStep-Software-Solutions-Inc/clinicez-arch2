@@ -18,8 +18,11 @@ import Svg, {
   Text as SvgText,
   G,
 } from 'react-native-svg';
-import { lightColors } from '@clinicez/design-tokens';
 import { theme } from '../../constants/theme';
+import {
+  buildCleanNumericTicks,
+  useResolvedThemeColors,
+} from '../../hooks/useResolvedThemeColors';
 import { DailyTrendPoint } from '../../services/clinicService';
 import ThemedText from '../ui/ThemedText';
 import SegmentedControl from '../ui/SegmentedControl';
@@ -70,6 +73,7 @@ export default function TrendLineChart({
   initialMetric = 'revenue',
 }: TrendLineChartProps) {
   const { isCompact } = useBreakpoint();
+  const resolvedColors = useResolvedThemeColors();
   const [selectedMetric, setSelectedMetric] = useState<TrendMetric>(initialMetric);
   const [activePointIndex, setActivePointIndex] = useState<number | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(560);
@@ -174,20 +178,14 @@ export default function TrendLineChart({
     areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${bottomY} L ${points[0].x.toFixed(1)} ${bottomY} Z`;
   }
 
-  // Horizontal Grid Ticks (4 ticks)
-  const gridTicks = [0, 0.33, 0.66, 1].map((ratio) => {
-    const val = effectiveMin + ratio * valueRange;
-    const y = paddingTop + plotHeight - ratio * plotHeight;
-    let label = '';
-    if (selectedMetric === 'revenue') {
-      if (val >= 1000000) label = `₱${(val / 1000000).toFixed(1)}M`;
-      else if (val >= 1000) label = `₱${Math.round(val / 1000)}k`;
-      else label = `₱${Math.round(val)}`;
-    } else {
-      label = `${Math.round(val)}`;
-    }
-    return { val, y, label };
-  });
+  // Horizontal Grid Ticks (clean deduplicated integers for small visit counts)
+  const gridTicks = buildCleanNumericTicks(effectiveMax, {
+    isCurrency: selectedMetric === 'revenue',
+    tickCount: 4,
+  }).map((tick) => ({
+    ...tick,
+    y: paddingTop + plotHeight - tick.ratio * plotHeight,
+  }));
 
   // Visible X Axis Labels
   const step = data.length > 12 ? Math.ceil(data.length / 6) : 1;
@@ -233,8 +231,8 @@ export default function TrendLineChart({
         <Svg width={chartWidth} height={chartHeight}>
           <Defs>
             <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor={lightColors.primaryLight} stopOpacity="0.85" />
-              <Stop offset="100%" stopColor={lightColors.primaryLight} stopOpacity="0.05" />
+              <Stop offset="0%" stopColor={resolvedColors.primaryLight} stopOpacity="0.85" />
+              <Stop offset="100%" stopColor={resolvedColors.primaryLight} stopOpacity="0.05" />
             </LinearGradient>
           </Defs>
 
@@ -246,7 +244,7 @@ export default function TrendLineChart({
                 y1={tick.y}
                 x2={paddingLeft + plotWidth}
                 y2={tick.y}
-                stroke={lightColors.borderLight}
+                stroke={resolvedColors.borderLight}
                 strokeDasharray="4 4"
                 strokeWidth={1}
               />
@@ -254,7 +252,7 @@ export default function TrendLineChart({
                 x={paddingLeft - 8}
                 y={tick.y + 4}
                 textAnchor="end"
-                fill={lightColors.textMuted}
+                fill={resolvedColors.textMuted}
                 fontSize={theme.fontSizes.xs}
               >
                 {tick.label}
@@ -268,7 +266,7 @@ export default function TrendLineChart({
             y1={bottomY}
             x2={paddingLeft + plotWidth}
             y2={bottomY}
-            stroke={lightColors.border}
+            stroke={resolvedColors.border}
             strokeWidth={1}
           />
 
@@ -280,7 +278,7 @@ export default function TrendLineChart({
             <Path
               d={linePath}
               fill="none"
-              stroke={lightColors.primary}
+              stroke={resolvedColors.primary}
               strokeWidth={3}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -294,7 +292,7 @@ export default function TrendLineChart({
               y1={paddingTop}
               x2={activePoint.x}
               y2={bottomY}
-              stroke={lightColors.primary}
+              stroke={resolvedColors.primary}
               strokeDasharray="3 3"
               strokeWidth={1}
             />
@@ -309,8 +307,8 @@ export default function TrendLineChart({
                 cx={p.x}
                 cy={p.y}
                 r={isActive ? 7 : 4}
-                fill={isActive ? lightColors.primaryDark : lightColors.surface}
-                stroke={lightColors.primary}
+                fill={isActive ? resolvedColors.primaryDark : resolvedColors.surface}
+                stroke={resolvedColors.primary}
                 strokeWidth={isActive ? 2 : 1.5}
               />
             );
@@ -325,30 +323,11 @@ export default function TrendLineChart({
                 x={p.x}
                 y={chartHeight - paddingBottom + 20}
                 textAnchor="middle"
-                fill={lightColors.textMuted}
+                fill={resolvedColors.textMuted}
                 fontSize={theme.fontSizes.xs}
               >
                 {p.item.dateLabel}
               </SvgText>
-            );
-          })}
-
-          {/* Invisible Interactive Hit Targets */}
-          {points.map((p) => {
-            const hitWidth =
-              points.length > 1 ? plotWidth / (points.length - 1) : plotWidth;
-            const hitX = Math.max(paddingLeft, p.x - hitWidth / 2);
-            return (
-              <Rect
-                key={`hit-${p.index}`}
-                x={hitX}
-                y={paddingTop}
-                width={Math.max(20, hitWidth)}
-                height={plotHeight + paddingBottom}
-                fill={lightColors.transparent}
-                onPress={() => setActivePointIndex(p.index)}
-                onPressIn={() => setActivePointIndex(p.index)}
-              />
             );
           })}
         </Svg>

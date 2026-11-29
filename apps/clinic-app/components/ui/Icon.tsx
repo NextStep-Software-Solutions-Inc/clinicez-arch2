@@ -1,6 +1,7 @@
 // token-guard:ignore-file (contains the legacy emoji -> icon lookup table)
 import React, { useEffect, useRef } from 'react';
 import { Animated, Platform } from 'react-native';
+import { Svg, Path } from 'react-native-svg';
 import {
   Accessibility,
   Activity,
@@ -14,6 +15,7 @@ import {
   AppWindow,
   Archive,
   Baby,
+  Bandage,
   Banknote,
   BarChart3,
   Bell,
@@ -24,7 +26,9 @@ import {
   Building2,
   Calculator,
   Calendar,
+  CalendarCheck,
   CalendarDays,
+  CalendarSync,
   Camera,
   CameraOff,
   Check,
@@ -33,8 +37,10 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Cigarette,
   Circle,
   CircleDot,
+  ClipboardCheck,
   ClipboardList,
   Clock,
   Cloud,
@@ -43,15 +49,24 @@ import {
   Crop,
   Download,
   Droplet,
+  EarOff,
   ExternalLink,
   Eye,
   EyeOff,
+  FileBadge,
+  FileHeart,
   FileText,
+  // lucide-react-native v1.52+ maps FlipVertical2 to triangles-centerline-dashed-vertical
+  // (left/right triangles across a vertical mirror axis), matching horizontal video mirroring.
+  FlipVertical2,
   FlaskConical,
   Folder,
+  FolderOpen,
+  Gauge,
   Globe,
   GraduationCap,
   GripVertical,
+  HeartHandshake,
   HeartPulse,
   HelpCircle,
   Hourglass,
@@ -85,27 +100,35 @@ import {
   PanelTop,
   Paperclip,
   Palette,
+  Pause,
   Pencil,
   Phone,
   PhoneOff,
   Pill,
+  Play,
   Plus,
   Printer,
   QrCode,
   Radio,
   Receipt,
   RefreshCw,
+  RotateCcw,
+  RotateCw,
   Ruler,
   Save,
   Scale,
   ScanLine,
+  Scissors,
   ScrollText,
   Search,
   Send,
   Settings,
   Shield,
+  ShieldAlert,
   ShieldCheck,
+  ShieldPlus,
   Siren,
+  SlidersHorizontal,
   Smartphone,
   Star,
   Stethoscope,
@@ -114,7 +137,10 @@ import {
   Syringe,
   Table2,
   Tag,
+  Thermometer,
   Ticket,
+  TicketCheck,
+  TicketPlus,
   Timer,
   Trash2,
   Tv,
@@ -134,8 +160,32 @@ import {
   ZoomIn,
   ZoomOut,
   type LucideIcon,
+  type LucideProps,
 } from 'lucide-react-native';
 import { theme } from '../../constants/theme';
+
+/**
+ * Custom Lucide-style tooth icon (Lucide core does not ship a molar/tooth glyph).
+ * Matches Lucide's 24×24 grid, 2px stroke, round linecaps/linejoins, and prop contract.
+ */
+const ToothIcon: LucideIcon = React.forwardRef(
+  ({ size = 24, color = 'currentColor', strokeWidth = 2, ...rest }: LucideProps, _ref) => (
+    <Svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...rest}
+    >
+      <Path d="M12 5.2C14.2 3.2 19 3.6 19.3 8.2C19.5 11.4 17.8 13.8 17.1 17.6C16.7 19.8 15.8 21 14.8 21C13.8 21 13.3 19.2 12.8 17.4C12.6 16.5 12.3 16 12 16C11.7 16 11.4 16.5 11.2 17.4C10.7 19.2 10.2 21 9.2 21C8.2 21 7.3 19.8 6.9 17.6C6.2 13.8 4.5 11.4 4.7 8.2C5 3.6 9.8 3.2 12 5.2Z" />
+    </Svg>
+  )
+);
+ToothIcon.displayName = 'ToothIcon';
 
 /**
  * Semantic icon registry. Screens refer to icons by meaning (`patients`, `billing`)
@@ -148,10 +198,13 @@ export const ICONS = {
   patients: Users,
   patient: User,
   patientVerified: UserCheck,
+  physician: User,
   staff: Users,
   users: Users,
   appointments: CalendarDays,
   calendar: Calendar,
+  calendarCheck: CalendarCheck,
+  calendarSync: CalendarSync,
   consultations: Stethoscope,
   billing: CreditCard,
   yakap: ShieldCheck,
@@ -164,7 +217,9 @@ export const ICONS = {
   ruler: Ruler,
   externalLink: ExternalLink,
   shield: Shield,
+  shieldAlert: ShieldAlert,
   shieldCheck: ShieldCheck,
+  shieldPlus: ShieldPlus,
   settings: Settings,
   chart: BarChart3,
   clinic: Building2,
@@ -186,6 +241,7 @@ export const ICONS = {
   download: Download,
   upload: Upload,
   refresh: RefreshCw,
+  flipHorizontal: FlipVertical2,
   undo: Undo,
   palette: Palette,
   maximize: Maximize2,
@@ -212,6 +268,8 @@ export const ICONS = {
   grid: LayoutGrid,
   list: List,
   table: Table2,
+  filter: SlidersHorizontal,
+  sliders: SlidersHorizontal,
 
   // Direction
   arrowRight: ArrowRight,
@@ -242,30 +300,48 @@ export const ICONS = {
 
   // Clinical
   heartPulse: HeartPulse,
+  heartHandshake: HeartHandshake,
   activity: Activity,
   droplet: Droplet,
   pill: Pill,
   syringe: Syringe,
+  bandage: Bandage,
+  scissors: Scissors,
+  cigarette: Cigarette,
+  gauge: Gauge,
   lab: FlaskConical,
   microscope: Microscope,
   bug: Bug,
   scan: ScanLine,
   stethoscope: Stethoscope,
+  thermometer: Thermometer,
   mapPin: MapPin,
   medical: BriefcaseMedical,
+  tooth: ToothIcon,
   accessibility: Accessibility,
+  earOff: EarOff,
   baby: Baby,
 
   // Documents / misc
   file: FileText,
+  fileHeart: FileHeart,
+  fileBadge: FileBadge,
   scroll: ScrollText,
   clipboard: ClipboardList,
+  clipboardCheck: ClipboardCheck,
   receipt: Receipt,
   cash: Banknote,
   tag: Tag,
   ticket: Ticket,
+  ticketPlus: TicketPlus,
+  ticketCheck: TicketCheck,
   paperclip: Paperclip,
   folder: Folder,
+  folderOpen: FolderOpen,
+  play: Play,
+  pause: Pause,
+  rotateCcw: RotateCcw,
+  rotateCw: RotateCw,
   archive: Archive,
   camera: Camera,
   cameraOff: CameraOff,

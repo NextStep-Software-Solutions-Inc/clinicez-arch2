@@ -275,8 +275,8 @@ describe('Adversarial Review Round 2: Medical Chart Workstation Layouts Robustne
       expect(markup).toContain('aria-label="Medical Chart Drawer for Juanita Dela Cruz"');
       expect(markup).toContain('aria-label="Close Drawer"');
       // Backdrop dismiss hint must NOT render on mobile (drawer takes 100% of viewport)
-      expect(markup).not.toContain('Click to close &amp; return to queue');
-      expect(markup).not.toContain('aria-label="Dismiss drawer and return to queue"');
+      expect(markup).not.toContain('Click to close chart');
+      expect(markup).not.toContain('aria-label="Dismiss chart drawer"');
     });
 
     test('R2-VP-4: SlideOverDrawerChartLayout on desktop/tablet (>=768px) includes interactive backdrop dismiss', () => {
@@ -296,8 +296,8 @@ describe('Adversarial Review Round 2: Medical Chart Workstation Layouts Robustne
         })
       );
 
-      expect(markup).toContain('aria-label="Dismiss drawer and return to queue"');
-      expect(markup).toContain('Click to close &amp; return to queue');
+      expect(markup).toContain('aria-label="Dismiss chart drawer"');
+      expect(markup).toContain('Click to close chart');
       expect(markup).toContain('role="button"');
     });
 
@@ -364,7 +364,7 @@ describe('Adversarial Review Round 2: Medical Chart Workstation Layouts Robustne
       );
 
       expect(markup).toContain('role="button"');
-      expect(markup).toContain('aria-label="Dismiss drawer and return to queue"');
+      expect(markup).toContain('aria-label="Dismiss chart drawer"');
     });
 
     test('R2-A11Y-2: Chart layout switcher announces role=toolbar with distinct selection states', () => {

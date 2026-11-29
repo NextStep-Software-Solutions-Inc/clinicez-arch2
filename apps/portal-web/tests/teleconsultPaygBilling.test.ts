@@ -118,14 +118,16 @@ describe("Milestone 13: Portal Web Teleconsultation PAYG Billing & Cost Allocati
     expect(fs.existsSync(cardPath)).toBe(true);
     const content = fs.readFileSync(cardPath, "utf-8");
 
-    // Master activation toggle with testID and off-by-default initial state
-    expect(content).toContain('testID: "toggle-teleconsult-payg"');
+    // Master activation toggle with data-testid and off-by-default initial state
     expect(content).toContain('data-testid="toggle-teleconsult-payg"');
     expect(content).toContain("useState(false)");
 
-    // Save changes button with testID
-    expect(content).toContain('testID: "btn-save-teleconsult-payg"');
+    // Save changes button with data-testid
     expect(content).toContain('data-testid="btn-save-teleconsult-payg"');
+
+    // Prepaid ₱0 top-up clarity
+    expect(content).toContain("Active — Top up required");
+    expect(content).toContain('data-testid="banner-prepaid-topup-required"');
 
     // Separate billing and clinic access notice
     expect(content).toContain("How Billing &amp; Clinic Access Work");

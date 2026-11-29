@@ -582,17 +582,21 @@ function AuthLayout() {
 
                 {/* Dynamic Breadcrumbs Trail */}
                 <nav
-                  className="hidden sm:flex items-center gap-1.5 text-xs text-text-muted min-w-0 shrink-0 max-w-[170px] xl:max-w-[260px]"
+                  className="hidden sm:flex items-center gap-1.5 text-xs text-text-muted min-w-0 shrink-0 max-w-[220px] lg:max-w-[300px] xl:max-w-[360px]"
                   aria-label="Breadcrumb"
                 >
                   {breadcrumbItems.map((item, idx) => {
                     const isLast = idx === breadcrumbItems.length - 1;
+                    const isImmediateParent = idx === breadcrumbItems.length - 2;
+                    const showBeforeXl = isLast || isImmediateParent;
+                    const showSeparatorBeforeXl =
+                      idx > 0 && showBeforeXl && idx - 1 >= breadcrumbItems.length - 2;
                     return (
                       <React.Fragment key={item.to}>
                         {idx > 0 && (
                           <span
                             className={`text-text-muted/60 shrink-0 ${
-                              idx === 1 && breadcrumbItems.length > 1 ? 'hidden xl:inline' : ''
+                              showSeparatorBeforeXl ? 'inline' : 'hidden xl:inline'
                             }`}
                           >
                             /
@@ -604,7 +608,9 @@ function AuthLayout() {
                           className={`truncate whitespace-nowrap ${
                             isLast
                               ? 'font-semibold text-text'
-                              : 'hover:text-text hidden xl:inline'
+                              : showBeforeXl
+                                ? 'hover:text-text inline'
+                                : 'hover:text-text hidden xl:inline'
                           }`}
                         >
                           {item.label}

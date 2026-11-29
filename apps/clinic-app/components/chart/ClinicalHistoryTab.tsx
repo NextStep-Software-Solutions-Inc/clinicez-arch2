@@ -1633,7 +1633,7 @@ export default function ClinicalHistoryTab({
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
           <View style={styles.iconTitleRow}>
-            <Icon name="activity" size={theme.sizes.iconMd} color={theme.colors.primary} />
+            <Icon name="clipboard" size={theme.sizes.iconMd} color={theme.colors.primary} />
             <ThemedText variant="h3">Structured Problem List</ThemedText>
           </View>
           <Button
@@ -2063,7 +2063,7 @@ export default function ClinicalHistoryTab({
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
           <View style={styles.iconTitleRow}>
-            <Icon name="file" size={theme.sizes.iconMd} color={theme.colors.primary} />
+            <Icon name="scissors" size={theme.sizes.iconMd} color={theme.colors.primary} />
             <ThemedText variant="h3">Surgical Procedures History</ThemedText>
           </View>
           <Button
@@ -2409,7 +2409,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: theme.spacing.sm,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    gap: theme.spacing.xs,
   },
   badgeRow: {
     flexDirection: 'row',

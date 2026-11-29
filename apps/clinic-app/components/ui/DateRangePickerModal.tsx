@@ -20,6 +20,7 @@ const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
 const QUICK_PRESETS = [
   { key: 'today', label: 'Today' },
+  { key: 'yesterday', label: 'Yesterday' },
   { key: '7d', label: 'Last 7 Days' },
   { key: '30d', label: 'This Month' },
   { key: 'all', label: 'All Time' },
@@ -34,13 +35,18 @@ function getManilaTodayStr(): string {
   }
 }
 
-function computePresetRange(preset: 'today' | '7d' | '30d' | 'this_month' | 'all'): { start: string; end: string } {
+function computePresetRange(preset: 'today' | 'yesterday' | '7d' | '30d' | 'this_month' | 'all'): { start: string; end: string } {
   const todayStr = getManilaTodayStr();
   const [ty, tm, td] = todayStr.split('-').map(Number);
   const todayDate = new Date(ty, tm - 1, td);
 
   if (preset === 'today') {
     return { start: todayStr, end: todayStr };
+  }
+  if (preset === 'yesterday') {
+    const yDate = new Date(todayDate.getTime() - 24 * 60 * 60 * 1000);
+    const yStr = `${yDate.getFullYear()}-${String(yDate.getMonth() + 1).padStart(2, '0')}-${String(yDate.getDate()).padStart(2, '0')}`;
+    return { start: yStr, end: yStr };
   }
   if (preset === '7d') {
     const sevenDaysAgo = new Date(todayDate.getTime() - 6 * 24 * 60 * 60 * 1000);
@@ -198,7 +204,7 @@ export default function DateRangePickerModal({
   };
 
   // Quick preset click
-  const handleApplyPreset = (preset: 'today' | '7d' | '30d' | 'this_month' | 'all') => {
+  const handleApplyPreset = (preset: 'today' | 'yesterday' | '7d' | '30d' | 'this_month' | 'all') => {
     const { start, end } = computePresetRange(preset);
     setDraftStart(start);
     setDraftEnd(end);

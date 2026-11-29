@@ -56,58 +56,62 @@ export const AuditTableRow = React.memo(function AuditTableRow({
 
   if (mode === 'card') {
     return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Inspect audit entry ${entry.action} by ${entry.actorName}`}
-        onPress={() => onInspect(entry)}
+      <View
         style={[
           styles.card,
           isEven ? styles.cardEven : styles.cardOdd,
         ]}
       >
-        {/* Card Header: Severity + Category + Outcome */}
-        <View style={styles.cardHeader}>
-          <View style={styles.cardHeaderLeft}>
-            <Badge variant={severityVariant} label={severityLabel} size="sm" />
-            <ThemedText style={styles.cardCategory} numberOfLines={1}>
-              {entry.category}
-            </ThemedText>
-          </View>
-          <Badge variant={outcomeVariant} label={entry.outcome} size="sm" />
-        </View>
-
-        {/* Card Action */}
-        <ThemedText style={styles.cardAction} numberOfLines={2}>
-          {entry.action}
-        </ThemedText>
-
-        {/* Card Metadata Details */}
-        <View style={styles.cardMetaGrid}>
-          <View style={styles.cardMetaRow}>
-            <ThemedText style={styles.cardMetaKey}>Actor:</ThemedText>
-            <ThemedText style={styles.cardMetaVal} numberOfLines={1}>
-              {entry.actorName} ({entry.actorRole})
-            </ThemedText>
-          </View>
-
-          <View style={styles.cardMetaRow}>
-            <ThemedText style={styles.cardMetaKey}>Target:</ThemedText>
-            <ThemedText style={styles.cardMetaVal} numberOfLines={1}>
-              {entry.targetEntityType}{entry.targetEntityId ? ` (${entry.targetEntityId})` : ''}
-            </ThemedText>
-          </View>
-
-          {entry.patientNameMasked ? (
-            <View style={styles.cardMetaRow}>
-              <ThemedText style={styles.cardMetaKey}>Patient:</ThemedText>
-              <ThemedText style={styles.cardMetaVal} numberOfLines={1}>
-                {entry.patientNameMasked}{entry.patientPinMasked ? ` [${entry.patientPinMasked}]` : ''}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Inspect audit entry ${entry.action} by ${entry.actorName}`}
+          onPress={() => onInspect(entry)}
+          style={styles.cardBodyPressable}
+        >
+          {/* Card Header: Severity + Category + Outcome */}
+          <View style={styles.cardHeader}>
+            <View style={styles.cardHeaderLeft}>
+              <Badge variant={severityVariant} label={severityLabel} size="sm" />
+              <ThemedText style={styles.cardCategory} numberOfLines={1}>
+                {entry.category}
               </ThemedText>
             </View>
-          ) : null}
-        </View>
+            <Badge variant={outcomeVariant} label={entry.outcome} size="sm" />
+          </View>
 
-        {/* Card Footer: Timestamp + Inspect CTA */}
+          {/* Card Action */}
+          <ThemedText style={styles.cardAction} numberOfLines={2}>
+            {entry.action}
+          </ThemedText>
+
+          {/* Card Metadata Details */}
+          <View style={styles.cardMetaGrid}>
+            <View style={styles.cardMetaRow}>
+              <ThemedText style={styles.cardMetaKey}>Actor:</ThemedText>
+              <ThemedText style={styles.cardMetaVal} numberOfLines={1}>
+                {entry.actorName} ({entry.actorRole})
+              </ThemedText>
+            </View>
+
+            <View style={styles.cardMetaRow}>
+              <ThemedText style={styles.cardMetaKey}>Target:</ThemedText>
+              <ThemedText style={styles.cardMetaVal} numberOfLines={1}>
+                {entry.targetEntityType}{entry.targetEntityId ? ` (${entry.targetEntityId})` : ''}
+              </ThemedText>
+            </View>
+
+            {entry.patientNameMasked ? (
+              <View style={styles.cardMetaRow}>
+                <ThemedText style={styles.cardMetaKey}>Patient:</ThemedText>
+                <ThemedText style={styles.cardMetaVal} numberOfLines={1}>
+                  {entry.patientNameMasked}{entry.patientPinMasked ? ` [${entry.patientPinMasked}]` : ''}
+                </ThemedText>
+              </View>
+            ) : null}
+          </View>
+        </Pressable>
+
+        {/* Card Footer: Timestamp + Inspect CTA (sibling to avoid nested <button>) */}
         <View style={styles.cardFooter}>
           <ThemedText style={styles.cardTimestamp}>
             {formattedTimestamp}
@@ -120,90 +124,94 @@ export const AuditTableRow = React.memo(function AuditTableRow({
             onPress={() => onInspect(entry)}
           />
         </View>
-      </Pressable>
+      </View>
     );
   }
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Inspect audit entry ${entry.action} by ${entry.actorName}`}
-      onPress={() => onInspect(entry)}
+    <View
       style={[
         styles.row,
         isEven ? styles.rowEven : styles.rowOdd,
       ]}
     >
-      {/* 1. Timestamp */}
-      <View style={[styles.cell, styles.colTimestamp]}>
-        <ThemedText style={styles.timestampText}>{formattedTimestamp}</ThemedText>
-      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Inspect audit entry ${entry.action} by ${entry.actorName}`}
+        onPress={() => onInspect(entry)}
+        style={styles.rowClickableCells}
+      >
+        {/* 1. Timestamp */}
+        <View style={[styles.cell, styles.colTimestamp]}>
+          <ThemedText style={styles.timestampText}>{formattedTimestamp}</ThemedText>
+        </View>
 
-      {/* 2. Category */}
-      <View style={[styles.cell, styles.colCategory]}>
-        <ThemedText style={styles.categoryText} numberOfLines={1}>
-          {entry.category}
-        </ThemedText>
-      </View>
-
-      {/* 3. Severity Badge (Dual visual + textual encoding) */}
-      <View style={[styles.cell, styles.colSeverity, styles.cellCenter]}>
-        <Badge variant={severityVariant} label={severityLabel} size="sm" />
-      </View>
-
-      {/* 4. Action */}
-      <View style={[styles.cell, styles.colAction]}>
-        <ThemedText style={styles.actionText} numberOfLines={1}>
-          {entry.action}
-        </ThemedText>
-      </View>
-
-      {/* 5. Actor */}
-      <View style={[styles.cell, styles.colActor]}>
-        <ThemedText style={styles.actorNameText} numberOfLines={1}>
-          {entry.actorName}
-        </ThemedText>
-        <ThemedText style={styles.actorRoleText} numberOfLines={1}>
-          {entry.actorRole}
-        </ThemedText>
-      </View>
-
-      {/* 6. Target */}
-      <View style={[styles.cell, styles.colTarget]}>
-        <ThemedText style={styles.targetTypeText} numberOfLines={1}>
-          {entry.targetEntityType}
-        </ThemedText>
-        {entry.targetEntityId ? (
-          <ThemedText style={styles.targetIdText} numberOfLines={1}>
-            {entry.targetEntityId}
+        {/* 2. Category */}
+        <View style={[styles.cell, styles.colCategory]}>
+          <ThemedText style={styles.categoryText} numberOfLines={1}>
+            {entry.category}
           </ThemedText>
-        ) : null}
-      </View>
+        </View>
 
-      {/* 7. Patient (Masked) */}
-      <View style={[styles.cell, styles.colPatient]}>
-        {entry.patientNameMasked ? (
-          <>
-            <ThemedText style={styles.patientNameText} numberOfLines={1}>
-              {entry.patientNameMasked}
+        {/* 3. Severity Badge (Dual visual + textual encoding) */}
+        <View style={[styles.cell, styles.colSeverity, styles.cellCenter]}>
+          <Badge variant={severityVariant} label={severityLabel} size="sm" />
+        </View>
+
+        {/* 4. Action */}
+        <View style={[styles.cell, styles.colAction]}>
+          <ThemedText style={styles.actionText} numberOfLines={1}>
+            {entry.action}
+          </ThemedText>
+        </View>
+
+        {/* 5. Actor */}
+        <View style={[styles.cell, styles.colActor]}>
+          <ThemedText style={styles.actorNameText} numberOfLines={1}>
+            {entry.actorName}
+          </ThemedText>
+          <ThemedText style={styles.actorRoleText} numberOfLines={1}>
+            {entry.actorRole}
+          </ThemedText>
+        </View>
+
+        {/* 6. Target */}
+        <View style={[styles.cell, styles.colTarget]}>
+          <ThemedText style={styles.targetTypeText} numberOfLines={1}>
+            {entry.targetEntityType}
+          </ThemedText>
+          {entry.targetEntityId ? (
+            <ThemedText style={styles.targetIdText} numberOfLines={1}>
+              {entry.targetEntityId}
             </ThemedText>
-            {entry.patientPinMasked ? (
-              <ThemedText style={styles.patientPinText} numberOfLines={1}>
-                {entry.patientPinMasked}
+          ) : null}
+        </View>
+
+        {/* 7. Patient (Masked) */}
+        <View style={[styles.cell, styles.colPatient]}>
+          {entry.patientNameMasked ? (
+            <>
+              <ThemedText style={styles.patientNameText} numberOfLines={1}>
+                {entry.patientNameMasked}
               </ThemedText>
-            ) : null}
-          </>
-        ) : (
-          <ThemedText style={styles.patientFallbackText}>—</ThemedText>
-        )}
-      </View>
+              {entry.patientPinMasked ? (
+                <ThemedText style={styles.patientPinText} numberOfLines={1}>
+                  {entry.patientPinMasked}
+                </ThemedText>
+              ) : null}
+            </>
+          ) : (
+            <ThemedText style={styles.patientFallbackText}>—</ThemedText>
+          )}
+        </View>
 
-      {/* 8. Outcome */}
-      <View style={[styles.cell, styles.colOutcome, styles.cellCenter]}>
-        <Badge variant={outcomeVariant} label={entry.outcome} size="sm" />
-      </View>
+        {/* 8. Outcome */}
+        <View style={[styles.cell, styles.colOutcome, styles.cellCenter]}>
+          <Badge variant={outcomeVariant} label={entry.outcome} size="sm" />
+        </View>
+      </Pressable>
 
-      {/* 9. Inspect CTA */}
+      {/* 9. Inspect CTA (sibling outside row Pressable to avoid nested <button>) */}
       <View style={[styles.cell, styles.colInspect, styles.cellCenter]}>
         <Button
           size="sm"
@@ -213,7 +221,7 @@ export const AuditTableRow = React.memo(function AuditTableRow({
           onPress={() => onInspect(entry)}
         />
       </View>
-    </Pressable>
+    </View>
   );
 });
 
@@ -248,6 +256,15 @@ const styles = StyleSheet.create({
     borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.borderLight,
   },
+  rowClickableCells: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    minWidth: 0,
+  },
+  cardBodyPressable: {
+    gap: theme.spacing.xs,
+  },
   rowEven: {
     backgroundColor: theme.colors.surfaceMuted,
   },
@@ -262,39 +279,43 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   colTimestamp: {
-    width: 175,
+    width: 112,
     flexShrink: 0,
   },
   colCategory: {
-    width: 110,
+    width: 82,
     flexShrink: 0,
   },
   colSeverity: {
-    width: 100,
+    width: 72,
     flexShrink: 0,
   },
   colAction: {
-    flex: 2.5,
-    minWidth: 200,
+    flex: 2.0,
+    minWidth: 0,
+    overflow: 'hidden',
   },
   colActor: {
-    flex: 1.5,
-    minWidth: 160,
+    flex: 1.4,
+    minWidth: 0,
+    overflow: 'hidden',
   },
   colTarget: {
-    flex: 2,
-    minWidth: 150,
+    flex: 1.4,
+    minWidth: 0,
+    overflow: 'hidden',
   },
   colPatient: {
-    flex: 1.5,
-    minWidth: 140,
+    flex: 1.2,
+    minWidth: 0,
+    overflow: 'hidden',
   },
   colOutcome: {
-    width: 90,
+    width: 74,
     flexShrink: 0,
   },
   colInspect: {
-    width: 90,
+    width: 100,
     flexShrink: 0,
   },
   timestampText: {

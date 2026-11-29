@@ -76,12 +76,17 @@ export function resetFeedbackState() {
   emit(state);
 }
 
+function sanitizeToastMessage(raw: string): string {
+  // Collapse accidental trailing double periods like "Santos-Audit, Maria C.."
+  return (raw || '').replace(/\.{2}(?!\.)/g, '.').trim();
+}
+
 function showToast(
   kind: ToastKind,
-  message: string,
+  rawMessage: string,
   options?: number | ToastOptions | string
 ) {
-  const id = nextId++;
+  const message = sanitizeToastMessage(rawMessage);
   let durationMs = kind === 'error' ? 10000 : 4000;
   let traceId: string | undefined;
   let action: ToastAction | undefined;
@@ -96,6 +101,13 @@ function showToast(
     if (options.action) action = options.action;
   }
 
+  // Deduplicate identical active toast message+kind so sequential flows don't stack duplicate notifications
+  const existing = state.toasts.find((t) => t.kind === kind && t.message === message);
+  if (existing) {
+    return existing.id;
+  }
+
+  const id = nextId++;
   emit({
     ...state,
     toasts: [

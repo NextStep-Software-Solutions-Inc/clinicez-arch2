@@ -13,8 +13,11 @@ import Svg, {
   Text as SvgText,
   G,
 } from 'react-native-svg';
-import { lightColors } from '@clinicez/design-tokens';
 import { theme } from '../../constants/theme';
+import {
+  buildCleanNumericTicks,
+  useResolvedThemeColors,
+} from '../../hooks/useResolvedThemeColors';
 import { HourlyFlowPoint } from '../../services/clinicService';
 import ThemedText from '../ui/ThemedText';
 import Skeleton from '../ui/Skeleton';
@@ -42,6 +45,7 @@ export default function HourlyFlowBarChart({
   style,
 }: HourlyFlowBarChartProps) {
   const { isCompact } = useBreakpoint();
+  const resolvedColors = useResolvedThemeColors();
   const [activeBarIndex, setActiveBarIndex] = useState<number | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(560);
 
@@ -132,8 +136,8 @@ export default function HourlyFlowBarChart({
   const slotWidth = plotWidth / numBars;
   const barWidth = Math.max(Math.min(slotWidth * 0.72, 34), 10);
 
-  // Y-axis ticks
-  const yTicks = [0, Math.ceil(maxCount * 0.5), maxCount];
+  // Y-axis ticks (deduplicated clean integers)
+  const yTicks = buildCleanNumericTicks(maxCount, { tickCount: 3 }).map((t) => Math.round(t.val));
 
   const activeItem = activeBarIndex !== null ? data[activeBarIndex] : null;
 
@@ -201,14 +205,14 @@ export default function HourlyFlowBarChart({
                   y1={y}
                   x2={containerWidth - paddingRight}
                   y2={y}
-                  stroke={theme.colors.borderLight}
+                  stroke={resolvedColors.borderLight}
                   strokeDasharray="4 4"
                   strokeWidth={1}
                 />
                 <SvgText
                   x={paddingLeft - 8}
                   y={y + 4}
-                  fill={theme.colors.textMuted}
+                  fill={resolvedColors.textMuted}
                   fontSize={theme.fontSizes.xs}
                   textAnchor="end"
                 >
@@ -227,10 +231,10 @@ export default function HourlyFlowBarChart({
             const isActive = activeBarIndex === idx;
 
             const fillColor = isPeak
-              ? lightColors.primary
+              ? resolvedColors.primary
               : isActive
-              ? lightColors.primaryHover
-              : lightColors.routine;
+              ? resolvedColors.primaryHover
+              : resolvedColors.routine;
 
             return (
               <G key={`hourly-bar-${item.hour}-${idx}`}>
@@ -249,7 +253,7 @@ export default function HourlyFlowBarChart({
                 <SvgText
                   x={cx}
                   y={chartHeight - 10}
-                  fill={isActive ? theme.colors.primary : theme.colors.textSecondary}
+                  fill={isActive ? resolvedColors.primary : resolvedColors.textSecondary}
                   fontSize={theme.fontSizes.xs}
                   fontWeight={isActive || isPeak ? 'bold' : 'normal'}
                   textAnchor="middle"
@@ -262,7 +266,7 @@ export default function HourlyFlowBarChart({
                   <SvgText
                     x={cx}
                     y={y - 6}
-                    fill={isPeak ? theme.colors.primary : theme.colors.text}
+                    fill={isPeak ? resolvedColors.primary : resolvedColors.text}
                     fontSize={theme.fontSizes.xs}
                     fontWeight="bold"
                     textAnchor="middle"

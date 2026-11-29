@@ -2,6 +2,7 @@ import React from 'react';
 import { View, StyleSheet, Pressable } from 'react-native';
 import { theme } from '../../constants/theme';
 import ThemedText from '../ui/ThemedText';
+import Badge from '../ui/Badge';
 import { AppointmentCard } from './AppointmentCard';
 import type {
   DoctorShiftOverlay,
@@ -66,15 +67,14 @@ export function DoctorTimelineColumn({
         {isDoctorOnLeave ? (
           <View
             data-testid="doctor-leave-badge"
+            testID="doctor-leave-badge"
             style={styles.leaveBadge}
           >
-            <ThemedText
-              variant="caption"
-              color={theme.colors.emergencyText}
-              style={{ fontWeight: '700' }}
-            >
-              ({doctor.leave?.reason || 'On Leave'})
-            </ThemedText>
+            <Badge
+              variant="emergency"
+              size="xs"
+              label={doctor.leave?.reason || 'On Leave'}
+            />
           </View>
         ) : null}
       </View>
@@ -179,7 +179,7 @@ export function DoctorTimelineColumn({
 const styles = StyleSheet.create({
   columnContainer: {
     flex: 1,
-    minWidth: 150,
+    minWidth: 180,
     borderRightWidth: theme.sizes.borderWidth,
     borderRightColor: theme.colors.borderLight,
   },
@@ -194,9 +194,6 @@ const styles = StyleSheet.create({
   },
   leaveBadge: {
     marginTop: 2,
-    paddingHorizontal: 4,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.emergencyBg,
   },
   slotCell: {
     height: 48,

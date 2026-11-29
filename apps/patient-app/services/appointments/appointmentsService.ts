@@ -123,6 +123,15 @@ function remoteToLocalItem(remote: RemoteAppointment, patientId = ''): Appointme
         doctorPlan: remote.doctorPlan ?? null,
         prescriptionsSummary: remote.prescriptionsSummary ?? null,
         prescriptionPublicVerificationUrl: remote.prescriptionPublicVerificationUrl ?? null,
+        appointmentType: remote.appointmentType ?? null,
+        isTeleconsult: Boolean(
+            remote.isTeleconsult ||
+            remote.appointmentType?.toLowerCase() === 'teleconsult' ||
+            /^teleconsult(ation)?|virtual$/i.test((remote.serviceType ?? '').trim())
+        ),
+        callId: remote.callId ?? null,
+        teleconsultPaymentPolicy: remote.paymentPolicy ?? null,
+        teleconsultPaymentStatus: remote.paymentStatus ?? null,
         attachedDocuments: [],
         cachedAt: new Date().toISOString(),
         paymentStatus: null,
@@ -253,7 +262,7 @@ export async function fetchAppointments(
 ): Promise<FetchAppointmentsResult> {
     const localBookings = await loadLocalBookings(db, patientId);
     const netInfo = await NetInfo.fetch();
-    const isOnline = netInfo.isConnected && netInfo.isInternetReachable;
+    const isOnline = Boolean(netInfo.isConnected && netInfo.isInternetReachable !== false);
 
     if (!isOnline) {
         const cached = await readFromCache(db, patientId);
@@ -481,7 +490,7 @@ export async function cancelAppointment(
     }
 
     const netInfo = await NetInfo.fetch();
-    const isOnline = netInfo.isConnected && netInfo.isInternetReachable;
+    const isOnline = Boolean(netInfo.isConnected && netInfo.isInternetReachable !== false);
 
     if (isOnline && getToken && resolvedPatientId) {
         try {
@@ -545,7 +554,7 @@ export async function checkInAppointment(
     }
 
     const netInfo = await NetInfo.fetch();
-    const isOnline = netInfo.isConnected && netInfo.isInternetReachable;
+    const isOnline = Boolean(netInfo.isConnected && netInfo.isInternetReachable !== false);
     const now = new Date().toISOString();
 
     if (isOnline && getToken && resolvedPatientId) {

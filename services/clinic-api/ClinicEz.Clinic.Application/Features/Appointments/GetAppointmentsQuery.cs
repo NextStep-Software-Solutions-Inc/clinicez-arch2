@@ -54,7 +54,8 @@ public sealed record AppointmentDto(
     DateTime? UpdatedAt = null,
     string? UpdatedBy = null,
     DateTime? StaffPreSlotNotifiedAt = null,
-    DateTime? StaffOverdueNotifiedAt = null)
+    DateTime? StaffOverdueNotifiedAt = null,
+    bool? PatientHasDateOfBirth = null)
 {
     public static AppointmentDto From(Appointment a) => new(
         a.Id,
@@ -95,7 +96,8 @@ public sealed record AppointmentDto(
         a.UpdatedAt,
         a.UpdatedBy,
         a.StaffPreSlotNotifiedAt,
-        a.StaffOverdueNotifiedAt);
+        a.StaffOverdueNotifiedAt,
+        a.Patient != null ? a.Patient.DateOfBirth.HasValue : (bool?)null);
 
     private static IReadOnlyList<ShareItemDto> ParseItems(string? json) =>
         string.IsNullOrWhiteSpace(json)
@@ -126,6 +128,7 @@ public sealed class GetAppointmentsQueryHandler : IRequestHandler<GetAppointment
     public async Task<IReadOnlyList<AppointmentDto>> Handle(GetAppointmentsQuery request, CancellationToken cancellationToken)
     {
         var query = _appointmentRepository.Query(a => a.ClinicId == _clinicContext.ClinicId)
+            .Include(a => a.Patient)
             .AsQueryable();
 
         if (request.StartDate.HasValue || request.EndDate.HasValue)

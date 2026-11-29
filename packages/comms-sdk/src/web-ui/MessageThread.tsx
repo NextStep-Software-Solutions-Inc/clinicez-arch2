@@ -254,10 +254,10 @@ export const MessageThread: React.FC<WebMessageThreadProps> = ({
                 )}
 
                 <div
-                  className={`p-3.5 rounded-lg shadow-sm transition-all ${
+                  className={`px-3.5 py-2.5 rounded-2xl transition-all ${
                     isMe
-                      ? 'bg-teal-700 text-white rounded-br-none'
-                      : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-bl-none'
+                      ? 'bg-teal-700 text-white rounded-br-sm'
+                      : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-bl-sm'
                   } ${isPeeking ? 'ring-2 ring-teal-700' : ''}`}
                 >
                   <p className={`text-sm leading-relaxed whitespace-pre-wrap ${isObscured ? 'blur-sm select-none' : ''}`}>
@@ -312,8 +312,8 @@ export const MessageThread: React.FC<WebMessageThreadProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center justify-end gap-2 mt-2 pt-1 border-t border-black/5 dark:border-white/5">
-                    <span className={`text-xs ${isMe ? 'text-white/80' : 'text-slate-400'}`}>
+                  <div className="flex items-center justify-end gap-1.5 mt-1.5">
+                    <span className={`text-[11px] ${isMe ? 'text-white/80' : 'text-slate-400'}`}>
                       {new Date(msg.clientSentAtUtc).toLocaleTimeString([], {
                         hour: '2-digit',
                         minute: '2-digit'

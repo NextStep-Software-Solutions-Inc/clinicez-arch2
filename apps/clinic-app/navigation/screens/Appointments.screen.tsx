@@ -12,6 +12,7 @@ import {
   ThemedText,
   Badge,
   Button,
+  Chip,
   Input,
   Card,
   Icon,
@@ -28,6 +29,8 @@ import {
 import type { BadgeVariant } from '@ui';
 import { ResponsiveLayout } from '@layout';
 import { theme } from '@constants/theme';
+import { motionDurations, motionEasings, webTransition } from '../../constants/motion';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 import { useClinic } from '../../context/ClinicContext';
 import { useClinicComms } from '../../context/ClinicCommsContext';
 import PatientSearchResultRow, {
@@ -49,6 +52,7 @@ import {
 } from '../../services/clinicService';
 import { SlotPicker } from '../../components/roster/SlotPicker';
 import { DoctorRosterCalendarModal } from '../../components/roster/DoctorRosterCalendarModal';
+import { DoctorChipAvatar, DOCTOR_AVATAR_CHIP_STYLE } from '../../components/calendar/DoctorChipAvatar';
 import QueueConflictModal from '../../components/queue/QueueConflictModal';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
 import {
@@ -64,6 +68,7 @@ import {
   getManilaTimeParts,
   getAppointmentLocalDateTime,
   isAppointmentOverdue,
+  isAppointmentScheduledInPast,
   toDateString,
   parseDateOnly,
   formatDateString,
@@ -242,7 +247,7 @@ export function AppointmentBookedSuccessView({ appointment }: AppointmentBookedS
       </View>
 
       <ThemedText variant="small" color={theme.colors.textSecondary}>
-        Would you like to book a new appointment or close this dialog?
+        Would you like to schedule a new appointment or close this dialog?
       </ThemedText>
     </View>
   );
@@ -250,6 +255,7 @@ export function AppointmentBookedSuccessView({ appointment }: AppointmentBookedS
 
 export default function AppointmentsScreen({ route }: Partial<AppointmentsScreenProps> = {}) {
   const navigation = useNavigation<any>();
+  const { isCompact } = useBreakpoint();
   const incomingPatientId = route?.params?.patientId;
   const incomingPatientName = route?.params?.patientName;
   const incomingPatientCode = route?.params?.patientCode;
@@ -325,6 +331,13 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
     navigation,
     pathnameMatcher: (p) => (p || '').includes('appointments'),
   });
+  const hasExplicitInitialDateRef = useRef<boolean>(
+    Boolean(
+      route?.params?.date ||
+        (typeof window !== 'undefined' &&
+          new URLSearchParams(window.location?.search ?? '').has('date'))
+    )
+  );
   const [currentDate, setCurrentDate] = usePersistedTab<string>({
     storageKey: 'clinicez_appointments_selected_date',
     defaultValue: getManilaTodayStr(),
@@ -333,6 +346,18 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
     navigation,
     pathnameMatcher: (p) => (p || '').includes('appointments'),
   });
+
+  // Prevent stale past-month localStorage dates from trapping sidebar navigation in old months
+  useEffect(() => {
+    if (hasExplicitInitialDateRef.current) return;
+    const todayStr = getManilaTodayStr();
+    const isMalformed = !/^\d{4}-\d{2}-\d{2}$/.test(currentDate);
+    const isStalePastMonth = !isMalformed && currentDate.slice(0, 7) < todayStr.slice(0, 7);
+    if (isMalformed || isStalePastMonth) {
+      setCurrentDate(todayStr);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [calendarDoctorId, setCalendarDoctorId] = usePersistedTab<string>({
     storageKey: 'clinicez_appointments_doctor_id',
     defaultValue: 'ALL',
@@ -397,10 +422,28 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
   const [formTime, setFormTime] = useState<string>(() => (initialPreselected ? defaultSlot().time : ''));
   const [formServiceTypes, setFormServiceTypes] = useState<string[]>(['Consultation']);
   const [formModality, setFormModality] = useState<'InPerson' | 'Teleconsult'>('InPerson');
-  const [formPaymentPolicy, setFormPaymentPolicy] = useState<TeleconsultPaymentPolicy>('Prepaid');
+  const [modalityLayouts, setModalityLayouts] = useState<
+    Partial<Record<'InPerson' | 'Teleconsult', { x: number; width: number }>>
+  >({});
+  const defaultTeleconsultPaymentPolicy: TeleconsultPaymentPolicy =
+    settings?.teleconsultPaymentPolicy === 'Postpaid' ||
+    settings?.teleconsultPaymentPolicy === 'Exempt' ||
+    settings?.teleconsultPaymentPolicy === 'Prepaid'
+      ? settings.teleconsultPaymentPolicy
+      : 'Prepaid';
+
+  const [formPaymentPolicy, setFormPaymentPolicy] = useState<TeleconsultPaymentPolicy>(
+    () => defaultTeleconsultPaymentPolicy
+  );
   const [formReason, setFormReason] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [bookingError, setBookingError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!bookModalVisible) {
+      setFormPaymentPolicy(defaultTeleconsultPaymentPolicy);
+    }
+  }, [bookModalVisible, defaultTeleconsultPaymentPolicy]);
 
   const bookDateValidation = useMemo(
     () => validateDateString(formDate, { boundaryMode: 'futureOrToday' }),
@@ -523,11 +566,11 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
     setFormDoctorId(null);
     setFormServiceTypes(['Consultation']);
     setFormModality('InPerson');
-    setFormPaymentPolicy('Prepaid');
+    setFormPaymentPolicy(defaultTeleconsultPaymentPolicy);
     setFormReason('');
     setFormNotes('');
     setBookingError(null);
-  }, []);
+  }, [defaultTeleconsultPaymentPolicy]);
 
   const openBookModal = useCallback((preselectedPatient?: ClinicPatient | null) => {
     const slot = defaultSlot();
@@ -549,11 +592,11 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
     setFormTime(slot.time);
     setFormServiceTypes(['Consultation']);
     setFormModality('InPerson');
-    setFormPaymentPolicy('Prepaid');
+    setFormPaymentPolicy(defaultTeleconsultPaymentPolicy);
     setFormReason('');
     setFormNotes('');
     setBookModalVisible(true);
-  }, []);
+  }, [defaultTeleconsultPaymentPolicy]);
 
   const closeBookModal = useCallback(() => {
     setBookModalVisible(false);
@@ -721,12 +764,12 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
       setFormTime(timeStr);
       setFormServiceTypes(['Consultation']);
       setFormModality('InPerson');
-      setFormPaymentPolicy('Prepaid');
+      setFormPaymentPolicy(defaultTeleconsultPaymentPolicy);
       setFormReason('');
       setFormNotes('');
       setBookModalVisible(true);
     },
-    []
+    [defaultTeleconsultPaymentPolicy]
   );
 
   const handleBookAppointment = async () => {
@@ -735,7 +778,9 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
     setBookingError(null);
 
     if (!formPatient) {
-      notify.error('Select a patient for this appointment.');
+      const msg = 'Select a patient for this appointment.';
+      setBookingError(msg);
+      notify.error(msg);
       return;
     }
     const dateCheck = validateDateString(formDate, { boundaryMode: 'futureOrToday' });
@@ -769,7 +814,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
         doctorId: doctor?.id,
         doctorName: doctor ? formatStaffName(doctor) : undefined,
         scheduledAt,
-        serviceType: formModality === 'Teleconsult' ? 'Teleconsult' : selectedServices || undefined,
+        serviceType: selectedServices || (formModality === 'Teleconsult' ? 'Teleconsult' : undefined),
         reason: formReason.trim() || selectedServices || 'General Consultation',
         notes: formNotes.trim() || undefined,
         appointmentType: formModality === 'Teleconsult' ? 'Teleconsult' : 'InPerson',
@@ -803,7 +848,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
 
       setAppointments((prev) => [createdApt, ...prev]);
       setBookedAppointment(createdApt);
-      notify.success(`Appointment booked for ${formPatient.fullName}.`);
+      notify.success(`Appointment scheduled for ${formPatient.fullName}.`);
     } finally {
       setBooking(false);
       isBookingRef.current = false;
@@ -1034,19 +1079,12 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
       headerTitle="Appointments"
       actions={[
         {
-          id: 'rosters',
-          label: 'Doctor Rosters',
-          shortLabel: 'Rosters',
-          icon: 'calendar' as const,
-          variant: 'outline' as const,
-          onPress: () => setRosterModalVisible(true),
-        },
-        {
           id: 'book',
-          label: 'Book appointment',
-          shortLabel: 'Book',
+          label: 'New appointment',
+          shortLabel: 'New',
           icon: 'plus' as const,
           variant: 'primary' as const,
+          size: isCompact ? ('xs' as const) : ('sm' as const),
           primary: true,
           onPress: () => openBookModal(null),
         },
@@ -1054,7 +1092,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
     >
       <ScrollView
         style={styles.container}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, isCompact && styles.contentCompact]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
       >
         <CalendarHeader
@@ -1067,24 +1105,38 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
           onSelectDate={handleSelectDate}
           activeDoctorId={calendarDoctorId === 'ALL' ? undefined : calendarDoctorId}
           onDoctorChange={(docId) => setCalendarDoctorId(docId || 'ALL')}
-          doctors={activeDoctors.map((d) => ({ id: d.id, name: formatStaffName(d) }))}
+          doctors={activeDoctors.map((d) => ({
+            id: d.id,
+            name: formatStaffName(d),
+            avatarUrl: d.avatarUrl,
+          }))}
+          onOpenRosters={() => setRosterModalVisible(true)}
         />
 
         {renderCalendarView()}
       </ScrollView>
 
-      {/* Book Appointment Modal */}
+      {/* New Appointment Modal */}
       <Modal
         visible={bookModalVisible}
         onClose={closeBookModal}
-        title={bookedAppointment ? 'Appointment booked' : 'Book appointment'}
+        title={bookedAppointment ? 'Appointment scheduled' : 'New appointment'}
+        subtitle={
+          bookedAppointment
+            ? bookedAppointment.patientName
+            : formPatient
+              ? formPatient.patientCode
+                ? `${formPatient.fullName} · ${formPatient.patientCode}`
+                : formPatient.fullName
+              : 'Schedule a patient visit on the clinic calendar'
+        }
         testID="book-appointment-modal"
         footer={
           bookedAppointment ? (
             <View style={styles.modalFooter}>
               <Button title="Close" variant="secondary" onPress={closeBookModal} />
               <Button
-                title="Book new appointment"
+                title="New appointment"
                 variant="primary"
                 icon="plus"
                 onPress={() => openBookModal(null)}
@@ -1187,32 +1239,58 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
                 Visit modality
               </ThemedText>
               <View style={styles.modalityToggleGroup} testID="book-modality-toggle-group">
+                {modalityLayouts[formModality] ? (
+                  <View
+                    pointerEvents="none"
+                    testID="book-modality-sliding-indicator"
+                    style={[
+                      styles.modalitySlidingPill,
+                      {
+                        width: modalityLayouts[formModality]!.width,
+                        transform: [{ translateX: modalityLayouts[formModality]!.x }],
+                      },
+                    ]}
+                  />
+                ) : null}
                 <Pressable
                   testID="book-modality-in-person"
                   accessibilityRole="button"
                   accessibilityLabel="In-Person Consultation"
+                  onLayout={(e) => {
+                    const { x, width } = e.nativeEvent.layout;
+                    setModalityLayouts((prev) =>
+                      prev.InPerson &&
+                      Math.abs(prev.InPerson.x - x) < 0.5 &&
+                      Math.abs(prev.InPerson.width - width) < 0.5
+                        ? prev
+                        : { ...prev, InPerson: { x, width } }
+                    );
+                  }}
                   onPress={() => setFormModality('InPerson')}
                   style={[
                     styles.modalityOptionBtn,
-                    formModality === 'InPerson'
+                    !modalityLayouts[formModality] && formModality === 'InPerson'
                       ? styles.modalityChipSelected
                       : styles.modalityChipUnselected,
                   ]}
                 >
                   <Icon
-                    name="patient"
+                    name="clinic"
                     size={theme.sizes.iconSm}
                     color={
                       formModality === 'InPerson'
-                        ? theme.colors.routineText
-                        : theme.colors.textMuted
+                        ? theme.colors.primaryDark
+                        : theme.colors.textSecondary
                     }
                   />
                   <ThemedText
                     variant="smallBold"
                     color={
-                      formModality === 'InPerson' ? theme.colors.routineText : theme.colors.text
+                      formModality === 'InPerson'
+                        ? theme.colors.primaryDark
+                        : theme.colors.textSecondary
                     }
+                    numberOfLines={1}
                   >
                     In-Person
                   </ThemedText>
@@ -1224,6 +1302,16 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
                   accessibilityLabel="Virtual Teleconsultation"
                   accessibilityState={{ disabled: !isEffectiveTeleconsultEnabled }}
                   disabled={!isEffectiveTeleconsultEnabled}
+                  onLayout={(e) => {
+                    const { x, width } = e.nativeEvent.layout;
+                    setModalityLayouts((prev) =>
+                      prev.Teleconsult &&
+                      Math.abs(prev.Teleconsult.x - x) < 0.5 &&
+                      Math.abs(prev.Teleconsult.width - width) < 0.5
+                        ? prev
+                        : { ...prev, Teleconsult: { x, width } }
+                    );
+                  }}
                   onPress={() => {
                     if (isEffectiveTeleconsultEnabled) {
                       setFormModality('Teleconsult');
@@ -1233,21 +1321,21 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
                   }}
                   style={[
                     styles.modalityOptionBtn,
-                    formModality === 'Teleconsult'
+                    !modalityLayouts[formModality] && formModality === 'Teleconsult'
                       ? styles.modalityChipSelected
                       : styles.modalityChipUnselected,
                     !isEffectiveTeleconsultEnabled && styles.modalityChipDisabled,
                   ]}
                 >
                   <Icon
-                    name={!isEffectiveTeleconsultEnabled ? 'lock' : 'consultations'}
+                    name={!isEffectiveTeleconsultEnabled ? 'lock' : 'video'}
                     size={theme.sizes.iconSm}
                     color={
                       !isEffectiveTeleconsultEnabled
                         ? theme.colors.textMuted
                         : formModality === 'Teleconsult'
-                        ? theme.colors.routineText
-                        : theme.colors.textMuted
+                        ? theme.colors.primaryDark
+                        : theme.colors.textSecondary
                     }
                   />
                   <ThemedText
@@ -1256,12 +1344,16 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
                       !isEffectiveTeleconsultEnabled
                         ? theme.colors.textMuted
                         : formModality === 'Teleconsult'
-                        ? theme.colors.routineText
-                        : theme.colors.text
+                        ? theme.colors.primaryDark
+                        : theme.colors.textSecondary
                     }
+                    numberOfLines={1}
                   >
-                    {!isEffectiveTeleconsultEnabled ? 'Teleconsult (Disabled)' : 'Teleconsultation'}
+                    Teleconsult
                   </ThemedText>
+                  {!isEffectiveTeleconsultEnabled ? (
+                    <Badge variant="neutral" size="xs" label="Disabled" />
+                  ) : null}
                 </Pressable>
               </View>
             </View>
@@ -1275,26 +1367,15 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
                   {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((pol) => {
                     const isSelected = formPaymentPolicy === pol;
                     return (
-                      <Pressable
+                      <Chip
                         key={pol}
+                        label={pol}
+                        size="md"
+                        active={isSelected}
                         testID={`book-policy-option-${pol.toLowerCase()}`}
-                        accessibilityRole="button"
                         accessibilityLabel={`${pol} Policy`}
                         onPress={() => setFormPaymentPolicy(pol)}
-                        style={[
-                          styles.policyOptionBtn,
-                          isSelected
-                            ? styles.modalityChipSelected
-                            : styles.modalityChipUnselected,
-                        ]}
-                      >
-                        <ThemedText
-                          variant="smallBold"
-                          color={isSelected ? theme.colors.routineText : theme.colors.text}
-                        >
-                          {pol}
-                        </ThemedText>
-                      </Pressable>
+                      />
                     );
                   })}
                 </View>
@@ -1307,26 +1388,39 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
                   Attending physician
                 </ThemedText>
                 <View style={styles.chipRow}>
-                  <Button
+                  <Chip
+                    label="Any"
+                    icon="staff"
                     size="sm"
-                    variant={formDoctorId === null ? 'primary' : 'secondary'}
-                    title="Any"
+                    active={formDoctorId === null}
                     onPress={() => setFormDoctorId(null)}
                   />
-                  {doctors.map((d) => (
-                    <Button
-                      key={d.id}
-                      size="sm"
-                      variant={formDoctorId === d.id ? 'primary' : 'secondary'}
-                      title={formatStaffName(d)}
-                      onPress={() => setFormDoctorId(d.id)}
-                    />
-                  ))}
+                  {doctors.map((d) => {
+                    const docName = formatStaffName(d);
+                    const isSelected = formDoctorId === d.id;
+                    return (
+                      <Chip
+                        key={d.id}
+                        label={docName}
+                        leftElement={
+                          <DoctorChipAvatar
+                            name={docName}
+                            avatarUrl={d.avatarUrl}
+                            active={isSelected}
+                          />
+                        }
+                        size="sm"
+                        active={isSelected}
+                        style={DOCTOR_AVATAR_CHIP_STYLE}
+                        onPress={() => setFormDoctorId(d.id)}
+                      />
+                    );
+                  })}
                 </View>
               </View>
             ) : null}
 
-            <View style={styles.fieldRow}>
+            <View style={[styles.fieldRow, isCompact && styles.fieldRowCompact]}>
               <View style={styles.flexFill}>
                 <ValidatedDateInput
                   label="Appointment Date"
@@ -1516,8 +1610,16 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
       <AppointmentRescheduleModal
         visible={!!rescheduleAppointment}
         appointment={rescheduleAppointment}
-        defaultToToday={isAppointmentOverdue(rescheduleAppointment)}
-        doctors={activeDoctors.map((d) => ({ id: d.id, name: formatStaffName(d) }))}
+        defaultToToday={Boolean(
+          rescheduleAppointment &&
+            (isAppointmentOverdue(rescheduleAppointment) ||
+              isAppointmentScheduledInPast(rescheduleAppointment))
+        )}
+        doctors={activeDoctors.map((d) => ({
+          id: d.id,
+          name: formatStaffName(d),
+          avatarUrl: d.avatarUrl,
+        }))}
         onClose={() => setRescheduleAppointment(null)}
         onSuccess={(updated) => {
           setAppointments((prev) =>
@@ -1571,6 +1673,8 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    width: '100%',
+    maxWidth: '100%',
     backgroundColor: theme.colors.surfaceMuted,
   },
   headerActionRow: {
@@ -1579,8 +1683,15 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
   },
   content: {
+    width: '100%',
+    maxWidth: '100%',
+    minWidth: 0,
     padding: theme.spacing.xl,
     gap: theme.spacing.lg,
+  },
+  contentCompact: {
+    padding: theme.spacing.md,
+    gap: theme.spacing.md,
   },
   flexFill: {
     flex: 1,
@@ -1649,51 +1760,65 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: theme.spacing.md,
   },
+  fieldRowCompact: {
+    flexDirection: 'column',
+    gap: theme.spacing.sm,
+  },
   chipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
   modalityToggleGroup: {
+    position: 'relative',
     flexDirection: 'row',
-    gap: theme.spacing.sm,
+    alignItems: 'center',
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderRadius: theme.radii.lg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
+    padding: 3,
+    gap: 2,
+  },
+  modalitySlidingPill: {
+    position: 'absolute',
+    left: 0,
+    top: 3,
+    bottom: 3,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.surface,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
+    zIndex: 0,
+    ...theme.shadows.brandSubtle,
+    ...(webTransition(['transform', 'width'], motionDurations.drawer, motionEasings.out) as any),
   },
   modalityOptionBtn: {
     flex: 1,
+    zIndex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: theme.spacing.xs,
-    minHeight: theme.sizes.touchTarget,
-    minWidth: theme.sizes.touchTarget,
+    minHeight: theme.sizes.controlSm,
+    minWidth: 0,
     paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
+    paddingVertical: theme.spacing.xs,
     borderRadius: theme.radii.md,
     borderWidth: theme.sizes.borderWidth,
-  },
-  policyOptionBtn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: theme.sizes.touchTarget,
-    minWidth: theme.sizes.touchTarget,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
+    borderColor: 'transparent',
   },
   modalityChipSelected: {
-    backgroundColor: theme.colors.routineBg,
-    borderColor: theme.colors.routineBorder,
-  },
-  modalityChipUnselected: {
     backgroundColor: theme.colors.surface,
     borderColor: theme.colors.border,
+    ...theme.shadows.brandSubtle,
+  },
+  modalityChipUnselected: {
+    backgroundColor: 'transparent',
+    borderColor: 'transparent',
   },
   modalityChipDisabled: {
-    opacity: 0.5,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderColor: theme.colors.borderLight,
+    opacity: 0.55,
   },
   successContainer: {
     gap: theme.spacing.md,

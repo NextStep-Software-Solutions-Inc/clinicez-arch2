@@ -334,7 +334,7 @@ export default function OperationsUtilitiesSection({
                   <Button
                     title="Copy Link"
                     icon="copy"
-                    variant="outline"
+                    variant="secondary"
                     size="sm"
                     onPress={() => void copyUrlToClipboard(localLanTvUrl, 'Local TV Display link')}
                   />

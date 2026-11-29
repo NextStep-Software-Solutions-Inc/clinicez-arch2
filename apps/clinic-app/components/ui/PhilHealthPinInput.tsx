@@ -267,7 +267,10 @@ export default function PhilHealthPinInput({
         <View style={styles.feedbackRow}>
           <IconSlot value="alertCircle" size={theme.fontSizes.xs} color={theme.colors.emergency} />
           <ThemedText variant="caption" color={theme.colors.emergency}>
-            {externalError || validation.errorMessage}
+            {externalError ||
+              (validation.isComplete && !validation.isValid
+                ? 'Invalid PhilHealth PIN — please check the 12 digits on the patient’s card.'
+                : validation.errorMessage)}
           </ThemedText>
         </View>
       ) : verificationStatus === 'checking' ? (

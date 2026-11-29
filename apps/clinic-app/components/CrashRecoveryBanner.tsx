@@ -1,9 +1,10 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, StyleSheet, Modal, ScrollView, TextInput } from 'react-native';
+import { View, StyleSheet, ScrollView } from 'react-native';
 import ThemedText from './ui/ThemedText';
 import Button from './ui/Button';
 import Icon from './ui/Icon';
 import Badge from './ui/Badge';
+import Modal from './ui/Modal';
 import { theme } from '../constants/theme';
 import {
   CrashReport,
@@ -67,23 +68,30 @@ export function CrashRecoveryBanner() {
 
   return (
     <>
-      {/* Floating Alert Bar */}
-      <View style={styles.bannerContainer}>
+      {/* Edge-to-Edge Slim Alert Strip */}
+      <View testID="crash-recovery-banner" style={styles.bannerContainer}>
         <View style={styles.bannerInner}>
-          <Icon name="alertCircle" size={theme.sizes.iconMd} color={theme.colors.emergencyText} />
+          <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
           <View style={styles.bannerTextBlock}>
-            <ThemedText variant="smallBold" color={theme.colors.emergencyText} numberOfLines={1}>
+            <ThemedText variant="captionBold" color={theme.colors.emergencyText} numberOfLines={1}>
               Previous crash recovered: {report.name}
             </ThemedText>
-            <ThemedText variant="caption" color={theme.colors.textSecondary} numberOfLines={1}>
-              {report.message}
-            </ThemedText>
+            {report.message ? (
+              <ThemedText
+                variant="caption"
+                color={theme.colors.textSecondary}
+                numberOfLines={1}
+                style={styles.bannerMessage}
+              >
+                — {report.message}
+              </ThemedText>
+            ) : null}
           </View>
           <View style={styles.bannerActions}>
             <Button
               title="View log"
-              size="sm"
-              variant="secondary"
+              size="xs"
+              variant="ghost"
               onPress={() => setModalVisible(true)}
             />
             <Button
@@ -98,80 +106,62 @@ export function CrashRecoveryBanner() {
         </View>
       </View>
 
-      {/* Modal with full diagnostic details */}
+      {/* Canonical Modal with full diagnostic details */}
       <Modal
         visible={modalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setModalVisible(false)}
+        onClose={() => setModalVisible(false)}
+        title="Crash Diagnostics"
+        subtitle="Share this technical report with support to resolve and patch the issue quickly."
+        headerExtra={<Badge label="Diagnostic Report" variant="emergency" icon="alertCircle" />}
+        maxWidth={760}
+        testID="crash-diagnostics-modal"
+        footer={
+          <View style={styles.modalActions}>
+            <Button
+              title="Dismiss & clear"
+              variant="secondary"
+              onPress={handleDismiss}
+            />
+            <Button
+              title={copied ? 'Copied to clipboard' : 'Copy / Share Diagnostic Report'}
+              variant="primary"
+              icon="copy"
+              onPress={handleShare}
+            />
+          </View>
+        }
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            {/* Modal Header */}
-            <View style={styles.modalHeader}>
-              <View style={styles.modalTitleBlock}>
-                <Badge label="Diagnostic Report" variant="emergency" icon="alertCircle" />
-                <ThemedText variant="h2">Crash Diagnostics</ThemedText>
-                <ThemedText variant="small" color={theme.colors.textSecondary}>
-                  Share this technical report with support to resolve and patch the issue quickly.
-                </ThemedText>
-              </View>
-              <Button
-                variant="ghost"
-                size="sm"
-                icon="close"
-                iconOnly
-                onPress={() => setModalVisible(false)}
-                accessibilityLabel="Close dialog"
-              />
+        <View style={styles.modalBody}>
+          {/* Error metadata */}
+          <View style={styles.metaRow}>
+            <View style={styles.metaCol}>
+              <ThemedText variant="caption" color={theme.colors.textMuted}>Error Name:</ThemedText>
+              <ThemedText variant="captionBold">{report.name}</ThemedText>
             </View>
-
-            {/* Error metadata */}
-            <View style={styles.metaRow}>
-              <View style={styles.metaCol}>
-                <ThemedText variant="caption" color={theme.colors.textMuted}>Error Name:</ThemedText>
-                <ThemedText variant="captionBold">{report.name}</ThemedText>
-              </View>
-              <View style={styles.metaCol}>
-                <ThemedText variant="caption" color={theme.colors.textMuted}>Platform:</ThemedText>
-                <ThemedText variant="captionBold">{report.platform} (OS {report.osVersion})</ThemedText>
-              </View>
-              <View style={styles.metaCol}>
-                <ThemedText variant="caption" color={theme.colors.textMuted}>Workspace:</ThemedText>
-                <ThemedText variant="captionBold">{report.workspace || '(none)'}</ThemedText>
-              </View>
-              <View style={styles.metaCol}>
-                <ThemedText variant="caption" color={theme.colors.textMuted}>Time:</ThemedText>
-                <ThemedText variant="captionBold">{report.formattedTime}</ThemedText>
-              </View>
+            <View style={styles.metaCol}>
+              <ThemedText variant="caption" color={theme.colors.textMuted}>Platform:</ThemedText>
+              <ThemedText variant="captionBold">{report.platform} (OS {report.osVersion})</ThemedText>
             </View>
-
-            {/* Log view */}
-            <ScrollView style={styles.logContainer}>
-              <TextInput
-                style={styles.logText}
-                multiline
-                editable={false}
-                value={formattedLog}
-                selectTextOnFocus
-              />
-            </ScrollView>
-
-            {/* Modal Actions */}
-            <View style={styles.modalActions}>
-              <Button
-                title={copied ? 'Report copied to clipboard!' : 'Copy / Share Diagnostic Report'}
-                icon="copy"
-                size="lg"
-                onPress={handleShare}
-              />
-              <Button
-                title="Dismiss & clear"
-                variant="ghost"
-                onPress={handleDismiss}
-              />
+            <View style={styles.metaCol}>
+              <ThemedText variant="caption" color={theme.colors.textMuted}>Workspace:</ThemedText>
+              <ThemedText variant="captionBold">{report.workspace || '(none)'}</ThemedText>
+            </View>
+            <View style={styles.metaCol}>
+              <ThemedText variant="caption" color={theme.colors.textMuted}>Time:</ThemedText>
+              <ThemedText variant="captionBold">{report.formattedTime}</ThemedText>
             </View>
           </View>
+
+          {/* Diagnostic Log Viewer */}
+          <ScrollView
+            testID="crash-diagnostics-log"
+            style={styles.logContainer}
+            contentContainerStyle={styles.logContent}
+          >
+            <ThemedText selectable style={styles.logText}>
+              {formattedLog}
+            </ThemedText>
+          </ScrollView>
         </View>
       </Modal>
     </>
@@ -180,56 +170,41 @@ export function CrashRecoveryBanner() {
 
 const styles = StyleSheet.create({
   bannerContainer: {
-    paddingHorizontal: theme.spacing.md,
-    paddingTop: theme.spacing.xs,
-    paddingBottom: theme.spacing.xs,
-    backgroundColor: theme.colors.background,
+    width: '100%',
+    backgroundColor: theme.colors.emergencyBg,
+    borderBottomColor: theme.colors.emergencyBorder,
+    borderBottomWidth: theme.sizes.borderWidth,
+    borderRadius: 0,
   },
   bannerInner: {
-    backgroundColor: theme.colors.emergencyBg,
-    borderColor: theme.colors.emergencyBorder,
-    borderWidth: theme.sizes.borderWidth,
-    borderRadius: theme.radii.md,
+    width: '100%',
     paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.md,
-  },
-  bannerTextBlock: {
-    flex: 1,
-    minWidth: 0,
-    gap: theme.spacing.xs / 2,
-  },
-  bannerActions: {
+    paddingVertical: theme.spacing.xs,
+    minHeight: 36,
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
   },
-  modalBackdrop: {
+  bannerTextBlock: {
     flex: 1,
-    backgroundColor: theme.colors.overlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: theme.spacing.xl,
-  },
-  modalCard: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.lg,
-    padding: theme.spacing['2xl'],
-    width: '100%',
-    maxWidth: 680,
-    maxHeight: '90%',
-    gap: theme.spacing.lg,
-  },
-  modalHeader: {
+    minWidth: 0,
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-  },
-  modalTitleBlock: {
-    flex: 1,
+    alignItems: 'center',
     gap: theme.spacing.xs,
+  },
+  bannerMessage: {
+    flex: 1,
+    minWidth: 0,
+  },
+  bannerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flexShrink: 0,
+  },
+  modalBody: {
+    width: '100%',
+    gap: theme.spacing.lg,
   },
   metaRow: {
     flexDirection: 'row',
@@ -240,23 +215,29 @@ const styles = StyleSheet.create({
     padding: theme.spacing.md,
   },
   metaCol: {
-    minWidth: 120,
+    minWidth: 140,
     gap: theme.spacing.xs / 2,
   },
   logContainer: {
+    width: '100%',
+    height: 320,
     backgroundColor: theme.colors.surfaceInverse,
     borderRadius: theme.radii.md,
-    padding: theme.spacing.md,
-    maxHeight: 280,
+  },
+  logContent: {
+    padding: theme.spacing.lg,
   },
   logText: {
     fontFamily: theme.fonts.mono['400'],
     fontSize: theme.fontSizes.xs,
+    lineHeight: 19,
     color: theme.colors.textInverted,
   },
   modalActions: {
+    width: '100%',
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
 });

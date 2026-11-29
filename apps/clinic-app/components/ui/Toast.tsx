@@ -32,20 +32,21 @@ export interface ToastProps {
 
 /**
  * Resolves brand-cohesive and semantic visual tokens for unified `<Toast />` notifications:
- * - `success` & `info`: dynamically track the active Clinic / Personal Brand Palette + `shadows.brandMd`
- * - `warning`: semantic clinical amber + `shadows.md`
- * - `error`: semantic clinical crimson + `shadows.dangerMd`
+ * - `success`: semantic clinical emerald (unambiguous even when clinic brand color is Rose/Red)
+ * - `info`: dynamically tracks the active Clinic / Personal Brand Palette
+ * - `warning`: semantic clinical amber
+ * - `error`: semantic clinical crimson
  */
 export function getToastStyle(kind: ToastKind): ToastVisualStyle {
   switch (kind) {
     case 'success':
       return {
         icon: 'checkCircle',
-        color: theme.colors.primaryDark,
-        accent: theme.colors.primary,
-        bg: theme.colors.primaryLight,
-        border: theme.colors.primaryBorder,
-        shadow: theme.shadows.brandMd,
+        color: theme.colors.successText,
+        accent: theme.colors.success,
+        bg: theme.colors.successBg,
+        border: theme.colors.successBorder,
+        shadow: theme.shadows.md,
       };
     case 'error':
       return {
@@ -81,7 +82,8 @@ export function getToastStyle(kind: ToastKind): ToastVisualStyle {
 export default function Toast({ toast, onDismiss }: ToastProps) {
   useSyncExternalStore(subscribeActiveTheme, getActiveThemeSnapshot, getActiveThemeSnapshot);
   const [copied, setCopied] = useState(false);
-  const slideAnim = useRef(new Animated.Value(-16)).current;
+  const initialOffset = Platform.OS === 'web' ? 16 : -16;
+  const slideAnim = useRef(new Animated.Value(initialOffset)).current;
   const opacityAnim = useRef(new Animated.Value(0)).current;
 
   const finalizeDismiss = useCallback(() => {
@@ -96,13 +98,13 @@ export default function Toast({ toast, onDismiss }: ToastProps) {
     if (typeof Animated.parallel === 'function') {
       Animated.parallel([
         Animated.timing(slideAnim, {
-          toValue: -16,
-          duration: 180,
+          toValue: initialOffset,
+          duration: 160,
           useNativeDriver: Platform.OS !== 'web',
         }),
         Animated.timing(opacityAnim, {
           toValue: 0,
-          duration: 180,
+          duration: 160,
           useNativeDriver: Platform.OS !== 'web',
         }),
       ]).start(() => {
@@ -111,7 +113,7 @@ export default function Toast({ toast, onDismiss }: ToastProps) {
     } else {
       finalizeDismiss();
     }
-  }, [finalizeDismiss, opacityAnim, slideAnim]);
+  }, [finalizeDismiss, initialOffset, opacityAnim, slideAnim]);
 
   useEffect(() => {
     if (typeof Animated.parallel === 'function') {
@@ -219,7 +221,7 @@ const styles = StyleSheet.create({
   toast: {
     position: 'relative',
     overflow: 'hidden',
-    maxWidth: 540,
+    maxWidth: 420,
     width: '100%',
     paddingVertical: theme.spacing.md,
     paddingLeft: theme.spacing.lg + 4,

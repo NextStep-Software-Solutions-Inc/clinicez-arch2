@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, StyleSheet, Alert } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
 import { theme } from '../../constants/theme';
@@ -14,6 +14,7 @@ import {
   type TriageDispensedItemInput,
 } from '../../services/clinicService';
 import { notify } from '../../utils/feedback';
+import { useSingleFlight } from '../../hooks/useSingleFlight';
 import {
   type MeasurementPosture,
   type VitalsFormState,
@@ -71,6 +72,7 @@ export default function RecordVitalsModal({
   const [form, setForm] = useState<VitalsFormState>(EMPTY_VITALS_FORM);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof VitalsFormState, string>>>({});
   const [saving, setSaving] = useState(false);
+  const saveFlight = useSingleFlight();
   const [zScorePreview, setZScorePreview] = useState<PediatricZScoreResult | null>(null);
 
   // Demographic cohort resolution: age brackets and gender awareness
@@ -154,6 +156,12 @@ export default function RecordVitalsModal({
   };
 
   const handleSave = async (completeVisitOnly: boolean = false, escalateToDoctor: boolean = false) => {
+    await saveFlight.run(async () => {
+      await handleSaveCore(completeVisitOnly, escalateToDoctor);
+    });
+  };
+
+  const handleSaveCore = async (completeVisitOnly: boolean = false, escalateToDoctor: boolean = false) => {
     const systolicBp = parseOptionalInt(form.bpSys);
     const diastolicBp = parseOptionalInt(form.bpDia);
     const heartRateBpm = parseOptionalInt(form.hr);
@@ -199,7 +207,7 @@ export default function RecordVitalsModal({
     ].some((v) => v !== undefined) || !!visualAcuityLeft || !!visualAcuityRight;
 
     if (!hasAnyVital) {
-      Alert.alert('No vitals entered', 'Enter at least one vital sign before saving.');
+      notify.warning('Enter at least one vital sign before saving.');
       return;
     }
 
@@ -207,7 +215,7 @@ export default function RecordVitalsModal({
 
     if (!effectiveQueueItemId) {
       if (!patient) {
-        Alert.alert('Cannot record vitals', 'Patient details are missing.');
+        notify.error('Patient details are missing.');
         return;
       }
       setSaving(true);
@@ -327,13 +335,13 @@ export default function RecordVitalsModal({
         <View style={styles.modalFooter}>
           <Button
             title="Cancel"
-            variant="outline"
+            variant="ghost"
             onPress={onClose}
             disabled={saving}
           />
           {(visitType === 'PreventiveHealthAssessment' || form.triagePriority === 'Emergency') && (
             <Button
-              title="Save & Escalate to MD"
+              title="Save & Escalate to Doctor"
               variant="dangerOutline"
               icon="emergency"
               onPress={() => handleSave(false, true)}
@@ -344,6 +352,7 @@ export default function RecordVitalsModal({
             <Button
               title="Save & Complete Vitals-Only"
               variant="outline"
+              icon="checkCircle"
               onPress={() => handleSave(true, false)}
               disabled={saving}
             />
@@ -351,7 +360,7 @@ export default function RecordVitalsModal({
           <Button
             title="Save vitals"
             variant="primary"
-            icon="check"
+            icon="save"
             onPress={() => handleSave(false, false)}
             loading={saving}
           />

@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
-import { View, StyleSheet, Pressable, ScrollView } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Platform, View, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
-import { ThemedText, Icon, Badge } from '../ui';
+import { motionDurations, prefersReducedMotion } from '../../constants/motion';
+import { ThemedText, Icon, Badge, Tabs, type TabOption } from '../ui';
+import { ensureChartMotionStyles } from './chartMotion';
 import { getSessionItem, setSessionItem } from '../../utils/deviceStorage';
 import { useAuth, usePermission } from '../../context/AuthContext';
 import { PERMISSIONS } from '../../constants/permissions';
@@ -129,93 +131,214 @@ export default function HealthProfilesTab({
     }
   };
 
+  const subTabOptions = useMemo<TabOption<ProfileSubTab>[]>(() => {
+    const opts: TabOption<ProfileSubTab>[] = [
+      { value: 'surgical', label: 'Surgical & Clinical', icon: 'clipboard' },
+      { value: 'lifestyle', label: 'Lifestyle & Social', icon: 'heartHandshake' },
+    ];
+    if (showReproductiveTab) {
+      opts.push({ value: 'reproductive', label: 'Reproductive / OB-GYN', icon: 'baby' });
+    }
+    opts.push({ value: 'cardiometabolic', label: 'Cardiometabolic & NCD', icon: 'gauge' });
+    return opts;
+  }, [showReproductiveTab]);
+
+  // Keep visited sub-tabs mounted (hidden when inactive) to prevent skeleton re-fetch flashes,
+  // and smoothly cross-slide/fade between outgoing and incoming sub-tabs.
+  const [visitedSubTabs, setVisitedSubTabs] = useState<ProfileSubTab[]>(() => [effectiveSubTab]);
+  const [displayedSubTab, setDisplayedSubTab] = useState<ProfileSubTab>(effectiveSubTab);
+  const displayedSubTabRef = useRef<ProfileSubTab>(effectiveSubTab);
+  const [subTabPhase, setSubTabPhase] = useState<
+    'idle' | 'exiting-left' | 'exiting-right' | 'entering-left' | 'entering-right'
+  >('idle');
+  const nativeOpacity = useRef(new Animated.Value(1)).current;
+  const nativeTranslateX = useRef(new Animated.Value(0)).current;
+  const subTabOrderRef = useRef<ProfileSubTab[]>(subTabOptions.map((o) => o.value));
+  subTabOrderRef.current = subTabOptions.map((o) => o.value);
+
+  useEffect(() => {
+    ensureChartMotionStyles();
+  }, []);
+
+  // Reset keep-alive cache when switching to a different patient
+  useEffect(() => {
+    setVisitedSubTabs([effectiveSubTab]);
+    displayedSubTabRef.current = effectiveSubTab;
+    setDisplayedSubTab(effectiveSubTab);
+    setSubTabPhase('idle');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patient?.id]);
+
+  // Smooth directional entrance/exit whenever active sub-tab changes
+  useEffect(() => {
+    // Pre-warm the target sub-tab in the background while the outgoing sub-tab glides out
+    setVisitedSubTabs((prev) => (prev.includes(effectiveSubTab) ? prev : [...prev, effectiveSubTab]));
+
+    const prevTab = displayedSubTabRef.current;
+    if (effectiveSubTab === prevTab) {
+      setSubTabPhase('idle');
+      return;
+    }
+
+    const order = subTabOrderRef.current;
+    const prevIdx = order.indexOf(prevTab);
+    const nextIdx = order.indexOf(effectiveSubTab);
+    const movingRight = nextIdx >= prevIdx;
+    const reduced = prefersReducedMotion();
+
+    if (reduced) {
+      displayedSubTabRef.current = effectiveSubTab;
+      setDisplayedSubTab(effectiveSubTab);
+      setSubTabPhase('idle');
+      return;
+    }
+
+    if (Platform.OS === 'web') {
+      setSubTabPhase(movingRight ? 'exiting-left' : 'exiting-right');
+      let raf1 = 0;
+      let raf2 = 0;
+
+      const swapTimer = setTimeout(() => {
+        displayedSubTabRef.current = effectiveSubTab;
+        setDisplayedSubTab(effectiveSubTab);
+        setSubTabPhase(movingRight ? 'entering-right' : 'entering-left');
+
+        if (typeof requestAnimationFrame === 'function') {
+          raf1 = requestAnimationFrame(() => {
+            raf2 = requestAnimationFrame(() => {
+              setSubTabPhase('idle');
+            });
+          });
+        } else {
+          setSubTabPhase('idle');
+        }
+      }, 115);
+
+      return () => {
+        clearTimeout(swapTimer);
+        if (typeof cancelAnimationFrame === 'function') {
+          if (raf1) cancelAnimationFrame(raf1);
+          if (raf2) cancelAnimationFrame(raf2);
+        }
+      };
+    }
+
+    // Native iOS / Android directional slide + fade
+    if (typeof Animated.parallel === 'function' && typeof Animated.timing === 'function') {
+      const exitX = movingRight ? -14 : 14;
+      const enterX = movingRight ? 14 : -14;
+      Animated.parallel([
+        Animated.timing(nativeOpacity, {
+          toValue: 0,
+          duration: motionDurations.fast,
+          useNativeDriver: true,
+        }),
+        Animated.timing(nativeTranslateX, {
+          toValue: exitX,
+          duration: motionDurations.fast,
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        displayedSubTabRef.current = effectiveSubTab;
+        setDisplayedSubTab(effectiveSubTab);
+        nativeTranslateX.setValue(enterX);
+        Animated.parallel([
+          Animated.timing(nativeOpacity, {
+            toValue: 1,
+            duration: motionDurations.base,
+            useNativeDriver: true,
+          }),
+          Animated.timing(nativeTranslateX, {
+            toValue: 0,
+            duration: motionDurations.base,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      });
+    } else {
+      displayedSubTabRef.current = effectiveSubTab;
+      setDisplayedSubTab(effectiveSubTab);
+    }
+  }, [effectiveSubTab, nativeOpacity, nativeTranslateX]);
+
+  const subTabPanels = (
+    <>
+      {visitedSubTabs.includes('surgical') && (
+        <View
+          style={[
+            styles.subTabPane,
+            displayedSubTab !== 'surgical' && styles.subTabPaneHidden,
+          ]}
+        >
+          <ClinicalHistoryTab
+            patient={patient}
+            initialSurgicalHistories={surg}
+            initialProfile={profile || initialProfile}
+            onRefreshChart={onRefreshChart}
+            readOnly={!canWritePatients}
+          />
+        </View>
+      )}
+      {visitedSubTabs.includes('lifestyle') && (
+        <View
+          style={[
+            styles.subTabPane,
+            displayedSubTab !== 'lifestyle' && styles.subTabPaneHidden,
+          ]}
+        >
+          <LifestyleSocialTab
+            patient={patient}
+            initialSocialHistory={soc}
+            onRefreshChart={onRefreshChart}
+            readOnly={!canWritePatients}
+          />
+        </View>
+      )}
+      {showReproductiveTab && visitedSubTabs.includes('reproductive') && (
+        <View
+          style={[
+            styles.subTabPane,
+            displayedSubTab !== 'reproductive' && styles.subTabPaneHidden,
+          ]}
+        >
+          <ReproductiveHealthTab
+            patient={patient}
+            initialReproductiveHistory={rep}
+            onRefreshChart={onRefreshChart}
+            readOnly={!canWritePatients}
+          />
+        </View>
+      )}
+      {visitedSubTabs.includes('cardiometabolic') && (
+        <View
+          style={[
+            styles.subTabPane,
+            displayedSubTab !== 'cardiometabolic' && styles.subTabPaneHidden,
+          ]}
+        >
+          <CardiometabolicRiskTab
+            patient={patient}
+            initialLatestAssessment={ncd}
+            onRefreshChart={onRefreshChart}
+            readOnly={!canWritePatients}
+          />
+        </View>
+      )}
+    </>
+  );
+
   return (
     <View style={styles.container}>
-      {/* Sub-Tab Navigation Bar */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.subTabScroll}
-        contentContainerStyle={styles.subTabBar}
-      >
-        <Pressable
-          onPress={() => handleSubTabChange('surgical')}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: effectiveSubTab === 'surgical' }}
-          style={[styles.subTabBtn, effectiveSubTab === 'surgical' && styles.subTabBtn_active]}
-        >
-          <Icon
-            name="activity"
-            size={14}
-            color={effectiveSubTab === 'surgical' ? theme.colors.primaryDark : theme.colors.textSecondary}
-          />
-          <ThemedText
-            variant="captionBold"
-            color={effectiveSubTab === 'surgical' ? theme.colors.primaryDark : theme.colors.textSecondary}
-          >
-            Surgical & Clinical
-          </ThemedText>
-        </Pressable>
-
-        <Pressable
-          onPress={() => handleSubTabChange('lifestyle')}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: effectiveSubTab === 'lifestyle' }}
-          style={[styles.subTabBtn, effectiveSubTab === 'lifestyle' && styles.subTabBtn_active]}
-        >
-          <Icon
-            name="heartPulse"
-            size={14}
-            color={effectiveSubTab === 'lifestyle' ? theme.colors.primaryDark : theme.colors.textSecondary}
-          />
-          <ThemedText
-            variant="captionBold"
-            color={effectiveSubTab === 'lifestyle' ? theme.colors.primaryDark : theme.colors.textSecondary}
-          >
-            Lifestyle & Social
-          </ThemedText>
-        </Pressable>
-
-        {showReproductiveTab ? (
-          <Pressable
-            onPress={() => handleSubTabChange('reproductive')}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: effectiveSubTab === 'reproductive' }}
-            style={[styles.subTabBtn, effectiveSubTab === 'reproductive' && styles.subTabBtn_active]}
-          >
-            <Icon
-              name="baby"
-              size={14}
-              color={effectiveSubTab === 'reproductive' ? theme.colors.primaryDark : theme.colors.textSecondary}
-            />
-            <ThemedText
-              variant="captionBold"
-              color={effectiveSubTab === 'reproductive' ? theme.colors.primaryDark : theme.colors.textSecondary}
-            >
-              Reproductive / OB-GYN
-            </ThemedText>
-          </Pressable>
-        ) : null}
-
-        <Pressable
-          onPress={() => handleSubTabChange('cardiometabolic')}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: effectiveSubTab === 'cardiometabolic' }}
-          style={[styles.subTabBtn, effectiveSubTab === 'cardiometabolic' && styles.subTabBtn_active]}
-        >
-          <Icon
-            name="yakap"
-            size={14}
-            color={effectiveSubTab === 'cardiometabolic' ? theme.colors.primaryDark : theme.colors.textSecondary}
-          />
-          <ThemedText
-            variant="captionBold"
-            color={effectiveSubTab === 'cardiometabolic' ? theme.colors.primaryDark : theme.colors.textSecondary}
-          >
-            Cardiometabolic & NCD
-          </ThemedText>
-        </Pressable>
-      </ScrollView>
+      {/* Sub-Tab Navigation Bar (Canonical Segmented Tabs) */}
+      <View style={styles.subTabBarWrap}>
+        <Tabs<ProfileSubTab>
+          variant="segmented"
+          size="sm"
+          value={effectiveSubTab}
+          onChange={handleSubTabChange}
+          options={subTabOptions}
+        />
+      </View>
 
       {!canWritePatients ? (
         <View style={styles.readOnlyBanner} accessibilityRole="alert">
@@ -232,42 +355,34 @@ export default function HealthProfilesTab({
         </View>
       ) : null}
 
-      {/* Sub-Tab Content View */}
-      <View style={styles.subTabContent}>
-        {effectiveSubTab === 'surgical' && (
-          <ClinicalHistoryTab
-            patient={patient}
-            initialSurgicalHistories={surg}
-            initialProfile={profile || initialProfile}
-            onRefreshChart={onRefreshChart}
-            readOnly={!canWritePatients}
-          />
-        )}
-        {effectiveSubTab === 'lifestyle' && (
-          <LifestyleSocialTab
-            patient={patient}
-            initialSocialHistory={soc}
-            onRefreshChart={onRefreshChart}
-            readOnly={!canWritePatients}
-          />
-        )}
-        {effectiveSubTab === 'reproductive' && showReproductiveTab && (
-          <ReproductiveHealthTab
-            patient={patient}
-            initialReproductiveHistory={rep}
-            onRefreshChart={onRefreshChart}
-            readOnly={!canWritePatients}
-          />
-        )}
-        {effectiveSubTab === 'cardiometabolic' && (
-          <CardiometabolicRiskTab
-            patient={patient}
-            initialLatestAssessment={ncd}
-            onRefreshChart={onRefreshChart}
-            readOnly={!canWritePatients}
-          />
-        )}
-      </View>
+      {/* Sub-Tab Content View (Keep-Alive + Directional Entrance/Exit Stage) */}
+      {Platform.OS === 'web' ? (
+        <View
+          style={styles.subTabContent}
+          testID="health-profiles-subtab-stage"
+          {...({
+            dataSet: {
+              chartSlideStage: 'true',
+              phase: subTabPhase,
+            },
+          } as Record<string, unknown>)}
+        >
+          {subTabPanels}
+        </View>
+      ) : (
+        <Animated.View
+          style={[
+            styles.subTabContent,
+            {
+              opacity: nativeOpacity,
+              transform: [{ translateX: nativeTranslateX }],
+            },
+          ]}
+          testID="health-profiles-subtab-stage"
+        >
+          {subTabPanels}
+        </Animated.View>
+      )}
     </View>
   );
 }
@@ -276,34 +391,8 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  subTabScroll: {
-    flexGrow: 0,
+  subTabBarWrap: {
     marginBottom: theme.spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.borderLight,
-  },
-  subTabBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'nowrap',
-    gap: theme.spacing.xs,
-    paddingBottom: 6,
-  },
-  subTabBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
-    flexShrink: 0,
-  },
-  subTabBtn_active: {
-    backgroundColor: theme.colors.primarySubtle,
-    borderColor: theme.colors.primaryBorder,
   },
   readOnlyBanner: {
     flexDirection: 'row',
@@ -311,12 +400,18 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
     backgroundColor: theme.colors.warningBg,
     borderColor: theme.colors.warningBorder,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderRadius: theme.radii.md,
     padding: theme.spacing.sm,
     marginBottom: theme.spacing.sm,
   },
   subTabContent: {
     flex: 1,
+  },
+  subTabPane: {
+    flex: 1,
+  },
+  subTabPaneHidden: {
+    display: 'none',
   },
 });

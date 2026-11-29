@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { View, StyleSheet, ScrollView, Pressable, TextInput } from 'react-native';
+import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
 import { theme } from '../../constants/theme';
-import { ThemedText, Badge, Icon, EmptyState, Button, Modal, Input } from '../ui';
+import { useBreakpoint } from '../../utils/useBreakpoint';
+import { ThemedText, Badge, Chip, Icon, EmptyState, Button, Modal, Input } from '../ui';
 import { notify } from '@utils/feedback';
 import { clinicService } from '../../services/clinicService';
 import { openDocument } from '../../services/documentOpener';
@@ -77,6 +78,7 @@ export default function DiagnosticLabTab({
   onAcknowledgePanic,
   onRefreshChart,
 }: DiagnosticLabTabProps) {
+  const { isCompact } = useBreakpoint();
   const { user } = useAuth();
   const staffCtx = useStaff();
   const currentStaff = staffCtx?.current || (staffCtx as any)?.currentStaff;
@@ -203,7 +205,7 @@ export default function DiagnosticLabTab({
                     Order #{pOrder.orderNumber} • Reported: {new Date(pOrder.panicAlertTriggeredAt || pOrder.orderDate).toLocaleString()}
                   </ThemedText>
                   {pOrder.criticalFindings ? (
-                    <ThemedText variant="captionBold" color={theme.colors.emergencyText} style={{ marginTop: 2 }}>
+                    <ThemedText variant="smallBold" color={theme.colors.emergencyText} style={{ marginTop: 2 }}>
                       Critical Findings: {pOrder.criticalFindings}
                     </ThemedText>
                   ) : null}
@@ -225,74 +227,49 @@ export default function DiagnosticLabTab({
       {/* ========================================================================= */}
       {/* FILTER BUTTONS & ACTION BAR                                               */}
       {/* ========================================================================= */}
-      <View style={styles.topBar}>
-        <View style={styles.filterScrollWrap}>
+      <View style={[styles.topBar, isCompact && styles.topBarCompact]}>
+        <View style={[styles.filterScrollWrap, isCompact && styles.filterScrollWrapCompact]}>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             style={styles.filterScroll}
             contentContainerStyle={styles.filterRow}
           >
-            <Pressable
+            <Chip
+              label={`All Orders (${labOrders.length})`}
+              selected={selectedFilter === 'ALL'}
+              tone="primary"
+              size="sm"
               onPress={() => setSelectedFilter('ALL')}
-              style={[styles.filterBtn, selectedFilter === 'ALL' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'ALL' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                All Orders ({labOrders.length})
-              </ThemedText>
-            </Pressable>
-            <Pressable
+            />
+            <Chip
+              label="Pending"
+              selected={selectedFilter === 'PENDING'}
+              tone="primary"
+              size="sm"
               onPress={() => setSelectedFilter('PENDING')}
-              style={[styles.filterBtn, selectedFilter === 'PENDING' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'PENDING' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                Pending
-              </ThemedText>
-            </Pressable>
-            <Pressable
+            />
+            <Chip
+              label="Completed"
+              selected={selectedFilter === 'COMPLETED'}
+              tone="primary"
+              size="sm"
               onPress={() => setSelectedFilter('COMPLETED')}
-              style={[styles.filterBtn, selectedFilter === 'COMPLETED' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'COMPLETED' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                Completed
-              </ThemedText>
-            </Pressable>
-            <Pressable
+            />
+            <Chip
+              label="External Reports"
+              selected={selectedFilter === 'EXTERNAL'}
+              tone="primary"
+              size="sm"
               onPress={() => setSelectedFilter('EXTERNAL')}
-              style={[styles.filterBtn, selectedFilter === 'EXTERNAL' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'EXTERNAL' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                External Reports
-              </ThemedText>
-            </Pressable>
-            <Pressable
+            />
+            <Chip
+              label={`Critical / Panic (${activePanicOrders.length})`}
+              selected={selectedFilter === 'PANIC'}
+              tone={activePanicOrders.length > 0 || selectedFilter === 'PANIC' ? 'danger' : 'primary'}
+              size="sm"
               onPress={() => setSelectedFilter('PANIC')}
-              style={[styles.filterBtn, selectedFilter === 'PANIC' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'PANIC' ? theme.colors.emergencyText : theme.colors.textSecondary}
-              >
-                Critical / Panic ({activePanicOrders.length})
-              </ThemedText>
-            </Pressable>
+            />
           </ScrollView>
         </View>
 
@@ -343,17 +320,17 @@ export default function DiagnosticLabTab({
                       <ThemedText variant="bodyBold" color={theme.colors.text}>
                         Order #{order.orderNumber}
                       </ThemedText>
-                      <ThemedText variant="caption" color={theme.colors.textMuted}>
+                      <ThemedText variant="small" color={theme.colors.textMuted}>
                         {new Date(order.orderDate).toLocaleDateString()}
                       </ThemedText>
                       {order.orderedByDoctorName ? (
-                        <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                        <ThemedText variant="small" color={theme.colors.textSecondary}>
                           • Dr. {order.orderedByDoctorName}
                         </ThemedText>
                       ) : null}
                     </View>
                     {order.clinicalDiagnosis ? (
-                      <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                      <ThemedText variant="small" color={theme.colors.textSecondary}>
                         Diagnosis: {order.clinicalDiagnosis}
                       </ThemedText>
                     ) : null}
@@ -364,7 +341,19 @@ export default function DiagnosticLabTab({
                       <Badge label="Panic Value" variant="emergency" size="sm" icon="emergency" />
                     ) : null}
                     <Badge
-                      label={order.status === 'SpecimenCollected' ? 'Specimen Collected' : order.status}
+                      label={
+                        order.status === 'CompletedWithExternalReport'
+                          ? 'Completed (External)'
+                          : order.status === 'SpecimenCollected'
+                          ? 'Specimen Collected'
+                          : order.status === 'ResultsReceived'
+                          ? 'Results Received'
+                          : order.status === 'InTesting'
+                          ? 'In Testing'
+                          : order.status === 'SentToLab'
+                          ? 'Sent to Lab'
+                          : order.status
+                      }
                       variant={isCompleted ? 'success' : order.status === 'SpecimenCollected' ? 'info' : order.status === 'Draft' ? 'neutral' : 'info'}
                       size="sm"
                     />
@@ -374,14 +363,14 @@ export default function DiagnosticLabTab({
 
                 {/* Test Items */}
                 <View style={styles.itemsBlock}>
-                  <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                  <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
                     Ordered Diagnostics:
                   </ThemedText>
                   <View style={styles.testChipsRow}>
                     {(order.items || []).map((item: any) => {
                       return (
                         <View key={item.id || item.testName} style={styles.testChip}>
-                          <ThemedText variant="captionBold" color={theme.colors.text}>
+                          <ThemedText variant="smallBold" color={theme.colors.text}>
                             {item.testName}
                           </ThemedText>
                           {item.category ? (
@@ -400,17 +389,17 @@ export default function DiagnosticLabTab({
                   <View style={styles.resultsBlock}>
                     <View style={styles.resultBanner}>
                       <Icon name="checkCircle" size={14} color={theme.colors.successText} />
-                      <ThemedText variant="captionBold" color={theme.colors.successText}>
+                      <ThemedText variant="smallBold" color={theme.colors.successText}>
                         Results Verified & Available
                       </ThemedText>
                       {order.verifiedByPathologist ? (
-                        <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                        <ThemedText variant="small" color={theme.colors.textSecondary}>
                           • Pathologist: {order.verifiedByPathologist}
                         </ThemedText>
                       ) : null}
                     </View>
                     {order.pathologistImpression ? (
-                      <ThemedText variant="caption" color={theme.colors.text} style={{ marginTop: 2 }}>
+                      <ThemedText variant="small" color={theme.colors.text} style={{ marginTop: 2 }}>
                         Impression: {order.pathologistImpression}
                       </ThemedText>
                     ) : null}
@@ -420,7 +409,7 @@ export default function DiagnosticLabTab({
                 {/* Actions */}
                 <View style={styles.orderFooter}>
                   <Button
-                    variant="outline"
+                    variant="secondary"
                     size="xs"
                     icon="file"
                     title="View Lab Slip & QR"
@@ -430,7 +419,7 @@ export default function DiagnosticLabTab({
                   {!isCompleted && order.status !== 'Cancelled' ? (
                     <Button
                       testID={`attach-external-result-${order.id}`}
-                      variant="outline"
+                      variant="secondary"
                       size="xs"
                       icon="upload"
                       title="Attach External Result"
@@ -479,7 +468,7 @@ export default function DiagnosticLabTab({
           <View style={styles.modalBox}>
             <View style={styles.modalHeader}>
               <Icon name="emergency" size={theme.sizes.iconMd} color={theme.colors.emergencyText} />
-              <ThemedText variant="h3" color={theme.colors.text}>
+              <ThemedText variant="title" color={theme.colors.text}>
                 Verbal Readback Acknowledgment
               </ThemedText>
             </View>
@@ -488,17 +477,13 @@ export default function DiagnosticLabTab({
               Order #{targetPanicOrder?.orderNumber} contains critical panic findings that require clinician verbal confirmation with the reporting pathologist / laboratory technician.
             </ThemedText>
 
-            <ThemedText variant="captionBold" color={theme.colors.text} style={{ marginBottom: 4 }}>
-              Verbal Readback Verification Notes:
-            </ThemedText>
-            <TextInput
-              style={styles.readbackInput}
+            <Input
+              label="Verbal Readback Verification Notes"
               multiline
               numberOfLines={3}
               value={readbackNotes}
               onChangeText={setReadbackNotes}
               placeholder="Document verbal readback details, clinician name, time, and patient action taken..."
-              placeholderTextColor={theme.colors.textMuted}
             />
 
             <View style={styles.modalActions}>
@@ -568,12 +553,12 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   filterScrollWrap: {
-    flexDirection: 'row',
     flex: 1,
     minWidth: 0,
+    overflow: 'hidden',
   },
   filterScroll: {
-    flexGrow: 0,
+    width: '100%',
     flexShrink: 1,
     minWidth: 0,
     maxWidth: '100%',
@@ -620,17 +605,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    paddingBottom: 4,
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    paddingBottom: 6,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.borderLight,
   },
   orderHeaderLeft: {
     flex: 1,
+    minWidth: 180,
+    maxWidth: '100%',
     gap: 2,
   },
   orderHeaderRight: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    maxWidth: '100%',
     gap: theme.spacing.xs,
   },
   orderNumberRow: {
@@ -727,6 +718,13 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.md,
     width: '100%',
     minWidth: 0,
+  },
+  topBarCompact: {
+    flexWrap: 'wrap',
+  },
+  filterScrollWrapCompact: {
+    flexBasis: '100%',
+    width: '100%',
   },
   orderDiagnosticBtn: {
     flexShrink: 0,
@@ -963,10 +961,10 @@ export function AttachExternalLabModal({
           <View style={styles.orderSummaryBox}>
             <Icon name="lab" size={16} color={theme.colors.primaryDark} />
             <View style={{ flex: 1 }}>
-              <ThemedText variant="captionBold" color={theme.colors.text}>
+              <ThemedText variant="bodyBold" color={theme.colors.text}>
                 Requisition #{activeTargetOrder.orderNumber}
               </ThemedText>
-              <ThemedText variant="caption" color={theme.colors.textSecondary}>
+              <ThemedText variant="small" color={theme.colors.textSecondary}>
                 {(activeTargetOrder.items || []).map((i: any) => i.testName).join(', ') || 'Diagnostic Panel'}
               </ThemedText>
             </View>
@@ -975,7 +973,7 @@ export function AttachExternalLabModal({
 
         {!orderId && pendingOrders.length > 1 ? (
           <View style={{ marginBottom: theme.spacing.sm }}>
-            <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={{ marginBottom: 4 }}>
+            <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={{ marginBottom: 4 }}>
               Select Requisition to Attach to:
             </ThemedText>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
@@ -1011,7 +1009,7 @@ export function AttachExternalLabModal({
         />
 
         <View style={styles.fieldBlock}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+          <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
             Result File Attachment * (PDF, JPEG, PNG)
           </ThemedText>
           {pickedFile ? (
@@ -1035,7 +1033,7 @@ export function AttachExternalLabModal({
                 </View>
                 <View style={styles.pickedFileActions}>
                   <Button
-                    variant="outline"
+                    variant="secondary"
                     size="xs"
                     title="Change"
                     disabled={picking || saving}
@@ -1057,21 +1055,14 @@ export function AttachExternalLabModal({
                 </ThemedText>
                 <View style={styles.formatChipRow}>
                   {(['PDF', 'Photo'] as const).map((fmt) => (
-                    <Pressable
+                    <Chip
                       key={fmt}
-                      style={[
-                        styles.formatChip,
-                        docType === fmt && styles.formatChip_active,
-                      ]}
+                      label={fmt === 'PDF' ? 'Official PDF' : 'Scanned Photo'}
+                      selected={docType === fmt}
+                      tone="primary"
+                      size="sm"
                       onPress={() => setDocType(fmt)}
-                    >
-                      <ThemedText
-                        variant="captionBold"
-                        color={docType === fmt ? theme.colors.primaryDark : theme.colors.textSecondary}
-                      >
-                        {fmt === 'PDF' ? 'Official PDF' : 'Scanned Photo'}
-                      </ThemedText>
-                    </Pressable>
+                    />
                   ))}
                 </View>
               </View>

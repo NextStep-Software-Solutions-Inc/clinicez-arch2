@@ -30,6 +30,11 @@ export const remoteAppointmentSchema = z.object({
     doctorPlan: z.string().nullish(),
     prescriptionsSummary: z.string().nullish(),
     prescriptionPublicVerificationUrl: z.string().nullish(),
+    appointmentType: z.string().nullish(),
+    isTeleconsult: z.boolean().nullish(),
+    callId: z.string().nullish(),
+    paymentPolicy: z.string().nullish(),
+    paymentStatus: z.string().nullish(),
 });
 export type RemoteAppointment = z.infer<typeof remoteAppointmentSchema>;
 

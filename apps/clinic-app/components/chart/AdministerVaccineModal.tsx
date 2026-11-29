@@ -4,13 +4,14 @@ import {
   StyleSheet,
   ScrollView,
   Pressable,
-  TextInput,
 } from 'react-native';
 import { theme } from '../../constants/theme';
 import {
   ThemedText,
   Button,
+  Chip,
   Icon,
+  Input,
   ValidatedDateInput,
   validateDateString,
   Modal,
@@ -350,7 +351,7 @@ export default function AdministerVaccineModal({
       {validationError ? (
         <View style={styles.errorBanner}>
           <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
-          <ThemedText variant="captionBold" color={theme.colors.emergencyText} style={styles.flex1}>
+          <ThemedText variant="smallBold" color={theme.colors.emergencyText} style={styles.flex1}>
             {validationError}
           </ThemedText>
         </View>
@@ -358,7 +359,7 @@ export default function AdministerVaccineModal({
 
       {/* Vaccine Category Selector */}
       <View style={styles.fieldSection}>
-        <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+        <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
           1. Vaccine Category *
         </ThemedText>
         <View style={styles.chipRow}>
@@ -369,7 +370,7 @@ export default function AdministerVaccineModal({
               style={[styles.cohortChip, selectedCohort === c.key && styles.cohortChip_active]}
             >
               <ThemedText
-                variant="captionBold"
+                variant="smallBold"
                 color={selectedCohort === c.key ? theme.colors.onPrimary : theme.colors.textSecondary}
               >
                 {c.modalLabel}
@@ -382,7 +383,7 @@ export default function AdministerVaccineModal({
       {/* Vaccine Selection + Custom Unlisted Entry */}
       <View style={styles.fieldSection}>
         <View style={styles.sectionHeaderRow}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+          <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
             2. Select Vaccine ({vaccinesLoading && currentVaccineList.length === 0 ? 'Loading...' : `${currentVaccineList.length} available`}) *
           </ThemedText>
           <Pressable
@@ -407,14 +408,10 @@ export default function AdministerVaccineModal({
 
         {isCustomVaccine ? (
           <View style={styles.customVaccineBox}>
-            <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-              Vaccine Name (Not in Category List) *
-            </ThemedText>
-            <TextInput
+            <Input
               testID="custom-vaccine-name-input"
-              style={styles.textInput}
+              label="Vaccine Name (Not in Category List) *"
               placeholder="Enter vaccine name..."
-              placeholderTextColor={theme.colors.textMuted}
               maxLength={150}
               value={customVaccineName}
               onChangeText={setCustomVaccineName}
@@ -472,7 +469,7 @@ export default function AdministerVaccineModal({
                       <View style={styles.checkSpacer} />
                     )}
                     <ThemedText
-                      variant="captionBold"
+                      variant="smallBold"
                       color={isSelected ? theme.colors.primaryDark : theme.colors.text}
                       style={styles.flex1}
                     >
@@ -487,7 +484,7 @@ export default function AdministerVaccineModal({
                 style={styles.vaccineItemCustomRow}
               >
                 <Icon name="plus" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                <ThemedText variant="captionBold" color={theme.colors.primary} style={styles.flex1}>
+                <ThemedText variant="smallBold" color={theme.colors.primary} style={styles.flex1}>
                   Other / Unlisted Vaccine (Specify name)
                 </ThemedText>
               </Pressable>
@@ -499,13 +496,9 @@ export default function AdministerVaccineModal({
       {/* Lot & Expiration Row */}
       <View style={styles.twoColumnRow}>
         <View style={styles.halfCol}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-            Lot / Batch Number *
-          </ThemedText>
-          <TextInput
-            style={styles.textInput}
+          <Input
+            label="Lot / Batch Number *"
             placeholder="e.g. LOT-2026-X99"
-            placeholderTextColor={theme.colors.textMuted}
             value={lotBatchNumber}
             onChangeText={setLotBatchNumber}
           />
@@ -526,26 +519,18 @@ export default function AdministerVaccineModal({
       {/* Brand & Manufacturer Row */}
       <View style={styles.twoColumnRow}>
         <View style={styles.halfCol}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-            Brand Name (Optional)
-          </ThemedText>
-          <TextInput
-            style={styles.textInput}
+          <Input
+            label="Brand Name (Optional)"
             placeholder="Manufacturer brand name"
-            placeholderTextColor={theme.colors.textMuted}
             value={brandName}
             onChangeText={setBrandName}
           />
         </View>
 
         <View style={styles.halfCol}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-            Manufacturer (Optional)
-          </ThemedText>
-          <TextInput
-            style={styles.textInput}
+          <Input
+            label="Manufacturer (Optional)"
             placeholder="Vaccine manufacturer"
-            placeholderTextColor={theme.colors.textMuted}
             value={manufacturer}
             onChangeText={setManufacturer}
           />
@@ -555,13 +540,9 @@ export default function AdministerVaccineModal({
       {/* Dose Sequence & Series Completed */}
       <View style={styles.twoColumnRow}>
         <View style={styles.halfCol}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-            Dose Sequence Number *
-          </ThemedText>
-          <TextInput
-            style={styles.textInput}
+          <Input
+            label="Dose Sequence Number *"
             placeholder="1"
-            placeholderTextColor={theme.colors.textMuted}
             keyboardType="numeric"
             value={doseSequence}
             onChangeText={setDoseSequence}
@@ -570,7 +551,7 @@ export default function AdministerVaccineModal({
 
         <View style={[styles.halfCol, styles.switchContainer]}>
           <View style={styles.flex1}>
-            <ThemedText variant="captionBold" color={theme.colors.text}>
+            <ThemedText variant="smallBold" color={theme.colors.text}>
               Series Completed?
             </ThemedText>
             <ThemedText variant="caption" color={theme.colors.textSecondary}>
@@ -582,7 +563,7 @@ export default function AdministerVaccineModal({
             onPress={() => setIsSeriesCompleted(!isSeriesCompleted)}
           >
             <ThemedText
-              variant="captionBold"
+              variant="smallBold"
               color={isSeriesCompleted ? theme.colors.onPrimary : theme.colors.textSecondary}
             >
               {isSeriesCompleted ? 'Yes' : 'No'}
@@ -593,31 +574,25 @@ export default function AdministerVaccineModal({
 
       {/* Route & Injection Site */}
       <View style={styles.fieldSection}>
-        <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+        <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
           Administration Route *
         </ThemedText>
         {availableRoutes.length > 0 ? (
           <View style={styles.chipRow}>
             {availableRoutes.map((r) => (
-              <Pressable
+              <Chip
                 key={r}
+                label={r}
+                selected={effectiveRoute === r}
+                tone="primary"
+                size="sm"
                 onPress={() => handleSelectRoute(r)}
-                style={[styles.smallChip, effectiveRoute === r && styles.smallChip_active]}
-              >
-                <ThemedText
-                  variant="caption"
-                  color={effectiveRoute === r ? theme.colors.onPrimary : theme.colors.text}
-                >
-                  {r}
-                </ThemedText>
-              </Pressable>
+              />
             ))}
           </View>
         ) : (
-          <TextInput
-            style={styles.textInput}
+          <Input
             placeholder="Enter administration route"
-            placeholderTextColor={theme.colors.textMuted}
             value={route}
             onChangeText={handleSelectRoute}
           />
@@ -626,31 +601,25 @@ export default function AdministerVaccineModal({
 
       {requiresInjectionSite ? (
         <View style={styles.fieldSection}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+          <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
             Injection Site *
           </ThemedText>
           {availableSites.length > 0 ? (
             <View style={styles.chipRow}>
               {availableSites.map((s) => (
-                <Pressable
+                <Chip
                   key={s}
+                  label={s}
+                  selected={effectiveSite === s}
+                  tone="primary"
+                  size="sm"
                   onPress={() => setInjectionSite(s)}
-                  style={[styles.smallChip, effectiveSite === s && styles.smallChip_active]}
-                >
-                  <ThemedText
-                    variant="caption"
-                    color={effectiveSite === s ? theme.colors.onPrimary : theme.colors.text}
-                  >
-                    {s}
-                  </ThemedText>
-                </Pressable>
+                />
               ))}
             </View>
           ) : (
-            <TextInput
-              style={styles.textInput}
+            <Input
               placeholder="Enter anatomical injection site"
-              placeholderTextColor={theme.colors.textMuted}
               value={injectionSite}
               onChangeText={setInjectionSite}
             />
@@ -661,26 +630,18 @@ export default function AdministerVaccineModal({
       {/* Clinician Credentials */}
       <View style={styles.twoColumnRow}>
         <View style={styles.halfCol}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-            Administering Staff Name *
-          </ThemedText>
-          <TextInput
-            style={styles.textInput}
+          <Input
+            label="Administering Staff Name *"
             placeholder="Nurse / Physician Name"
-            placeholderTextColor={theme.colors.textMuted}
             value={staffName}
             onChangeText={setStaffName}
           />
         </View>
 
         <View style={styles.halfCol}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-            PRC License Number
-          </ThemedText>
-          <TextInput
-            style={styles.textInput}
+          <Input
+            label="PRC License Number"
             placeholder="e.g. 0123456"
-            placeholderTextColor={theme.colors.textMuted}
             value={prcLicense}
             onChangeText={setPrcLicense}
           />
@@ -689,13 +650,9 @@ export default function AdministerVaccineModal({
 
       {/* Remarks */}
       <View style={styles.fieldSection}>
-        <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-          Clinical Remarks (Optional)
-        </ThemedText>
-        <TextInput
-          style={[styles.textInput, styles.textArea]}
+        <Input
+          label="Clinical Remarks (Optional)"
           placeholder="Tolerance noted, patient monitored for 15 minutes post-vaccination..."
-          placeholderTextColor={theme.colors.textMuted}
           multiline
           numberOfLines={2}
           value={remarks}
@@ -707,7 +664,7 @@ export default function AdministerVaccineModal({
       <View style={styles.fieldSection}>
         <View style={styles.switchContainer}>
           <View style={styles.switchTextWrap}>
-            <ThemedText variant="captionBold" color={theme.colors.text}>
+            <ThemedText variant="smallBold" color={theme.colors.text}>
               Complete & Discharge Visit?
             </ThemedText>
             <ThemedText variant="caption" color={theme.colors.textSecondary}>
@@ -720,7 +677,7 @@ export default function AdministerVaccineModal({
             onPress={() => setCompleteVisit(!completeVisit)}
           >
             <ThemedText
-              variant="captionBold"
+              variant="smallBold"
               color={completeVisit ? theme.colors.onPrimary : theme.colors.textSecondary}
             >
               {completeVisit ? 'Yes' : 'No'}

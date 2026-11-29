@@ -32,6 +32,16 @@ public record ClinicAppointmentSnapshotDto
     public string? PrescriptionPublicVerificationUrl { get; init; }
     /// <summary>The patient's booking draft this appointment was created from, when it originated from a patient booking.</summary>
     public Guid? DraftId { get; init; }
+    /// <summary>Visit modality (e.g. "InPerson" or "Teleconsult").</summary>
+    public string? AppointmentType { get; init; }
+    /// <summary>True when this appointment is a teleconsultation visit.</summary>
+    public bool? IsTeleconsult { get; init; }
+    /// <summary>Teleconsultation call identifier when applicable.</summary>
+    public Guid? CallId { get; init; }
+    /// <summary>Teleconsultation payment policy (Prepaid, Postpaid, Exempt).</summary>
+    public string? PaymentPolicy { get; init; }
+    /// <summary>Teleconsultation payment status (Pending, Paid, Exempt, Overridden).</summary>
+    public string? PaymentStatus { get; init; }
 }
 
 /// <summary>

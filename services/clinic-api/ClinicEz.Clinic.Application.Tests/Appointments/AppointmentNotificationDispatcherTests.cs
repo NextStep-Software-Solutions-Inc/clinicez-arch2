@@ -474,4 +474,74 @@ public sealed class AppointmentNotificationDispatcherTests
         created!.Title.Should().StartWith(expectedTitlePrefix);
         created.Body.Should().Contain("Clara Santos");
     }
+
+    [Fact]
+    public async Task DispatchAlertAsync_ConvertsScheduledAtUtcToClinicLocalTimeZone_ForPatientNotifications()
+    {
+        // Arrange: 02:00 UTC on Nov 29, 2026 == 10:00 AM Asia/Manila (UTC+8)
+        var (context, _, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+        var settingsRepo = TestDbHelper.CreateRepository<FacilitySettings>(context, sieve);
+        var staffNotificationRepo = TestDbHelper.CreateRepository<StaffNotification>(context, sieve);
+        var publisher = Substitute.For<IInteropPublisher>();
+        var logger = NullLogger<AppointmentNotificationDispatcher>.Instance;
+
+        var syncPatientId = Guid.NewGuid();
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            FirstName = "Wave",
+            LastName = "Ambray",
+            PatientCode = "P-TZ1",
+            DateOfBirth = new DateOnly(1996, 8, 29),
+            ContactNumber = "09170000000",
+            CloudPatientId = syncPatientId
+        };
+        await patientRepo.AddAsync(patient);
+
+        var settings = new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            ClinicName = "Nextstep Outpatient Clinic",
+            TimeZoneId = "Asia/Manila"
+        };
+        await settingsRepo.AddAsync(settings);
+        await context.SaveChangesAsync();
+
+        var appointment = new Appointment
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            PatientId = patient.Id,
+            PatientName = "Ambray, Wave",
+            DoctorId = Guid.NewGuid(),
+            DoctorName = "Dr. Justine Mae Tabasan",
+            ServiceType = "Consultation",
+            ScheduledAt = new DateTime(2026, 11, 29, 2, 0, 0, DateTimeKind.Utc),
+            DurationMinutes = 30,
+            Status = AppointmentStatus.Confirmed
+        };
+
+        var dispatcher = new AppointmentNotificationDispatcher(
+            patientRepo, settingsRepo, staffNotificationRepo, publisher, logger);
+
+        // Act
+        await dispatcher.DispatchAlertAsync(appointment, AppointmentAlertKinds.ManualReminder, CancellationToken.None);
+
+        // Assert
+        publisher.Received(1).Enqueue(
+            InteropTypes.PatientAppointmentAlert,
+            Arg.Any<Party>(),
+            Arg.Is<Party>(p => p.PatientId == syncPatientId.ToString()),
+            appointment.Id,
+            Arg.Is<PatientAppointmentAlertPayload>(payload =>
+                payload.ScheduledAtUtc == new DateTime(2026, 11, 29, 2, 0, 0, DateTimeKind.Utc) &&
+                payload.Message.Contains("Nov 29, 2026 at 10:00 AM") &&
+                !payload.Message.Contains("2:00 AM")));
+    }
 }

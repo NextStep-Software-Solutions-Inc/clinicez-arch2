@@ -34,9 +34,19 @@ const createMockComponent = (name: string) => {
     source,
     style,
     testID,
+    dataSet,
   }: any) => {
     const resolvedStyle =
       typeof style === 'function' ? style({ pressed: false, hovered: false }) : style;
+    const dataAttrs: Record<string, string> = {};
+    if (dataSet) {
+      for (const [k, v] of Object.entries(dataSet)) {
+        if (v !== undefined && v !== null) {
+          const kebab = k.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+          dataAttrs[`data-${kebab}`] = String(v);
+        }
+      }
+    }
     if (testID) {
       capturedPressables.set(testID, {
         testID,
@@ -64,6 +74,7 @@ const createMockComponent = (name: string) => {
         ...(title ? { 'data-title': title } : {}),
         ...(source?.uri ? { 'data-src': source.uri } : {}),
         ...(resolvedStyle ? { 'data-style': JSON.stringify(resolvedStyle) } : {}),
+        ...dataAttrs,
         onClick: onPress,
       },
       children,
@@ -273,10 +284,10 @@ describe('WorkstationSidebar Brand Sync, Stacked Plan Badge & Mid-Edge Handle (T
       }),
     );
     expect(indigoSidebarHtml).toContain('St. Luke Primary Care Center');
-    expect(indigoSidebarHtml).toContain(`&quot;color&quot;:&quot;${indigoPreset.color}&quot;`);
-    expect(indigoHeaderHtml).toContain(`&quot;color&quot;:&quot;${indigoPreset.color}&quot;`);
+    expect(indigoSidebarHtml).toContain(indigoPreset.color);
+    expect(indigoHeaderHtml).toContain('Dashboard');
 
-    // Personal accent color override updates both sidebar displayName and header title in lockstep
+    // Personal accent color override updates sidebar brand accents in lockstep
     syncActiveTheme({
       brandColorHex: indigoPreset.color,
       userBrandColorHex: rosePreset.color,
@@ -289,7 +300,7 @@ describe('WorkstationSidebar Brand Sync, Stacked Plan Badge & Mid-Edge Handle (T
         mode: 'open',
       }),
     );
-    expect(roseSidebarHtml).toContain(`&quot;color&quot;:&quot;${rosePreset.color}&quot;`);
+    expect(roseSidebarHtml).toContain(rosePreset.color);
   });
 
   test('2. Removes inline chevron button from brandHeader and stacks PRO badge underneath displayName', () => {
@@ -319,10 +330,10 @@ describe('WorkstationSidebar Brand Sync, Stacked Plan Badge & Mid-Edge Handle (T
     expect(capturedPressables.has('sidebar-edge-toggle-handle')).toBe(false);
   });
 
-  test('3. Renders mid-edge hover-scaling collapsible handle in both open (chevronLeft) and icon (chevronRight) modes', () => {
+  test('3. Replaces protruding edge handle with integrated header sidebar toggle, grouped nav sections, and GlobalUiTooltip attributes', () => {
     let toggleCalls = 0;
 
-    // Open mode -> Collapse handle with chevronLeft
+    // Sidebar renders grouped sections (Clinical / Operations / Administration) with zero protruding edge handle
     capturedPressables.clear();
     const openHtml = renderToStaticMarkup(
       React.createElement(WorkstationSidebar, {
@@ -335,42 +346,13 @@ describe('WorkstationSidebar Brand Sync, Stacked Plan Badge & Mid-Edge Handle (T
       }),
     );
 
-    expect(openHtml).toContain('data-testid="sidebar-edge-toggle-handle"');
-    expect(openHtml).toContain('aria-label="Collapse sidebar to icon rail"');
-    expect(openHtml).toContain('&quot;overflow&quot;:&quot;visible&quot;');
-    expect(openHtml).toContain('&quot;overflow&quot;:&quot;hidden&quot;');
+    expect(openHtml).not.toContain('data-testid="sidebar-edge-toggle-handle"');
+    expect(openHtml).toContain('CLINICAL');
+    expect(openHtml).toContain('OPERATIONS');
+    expect(openHtml).toContain('ADMINISTRATION');
+    expect(openHtml).toContain('data-slot="sidebar-nav"');
 
-    const openHandle = capturedPressables.get('sidebar-edge-toggle-handle');
-    expect(openHandle).toBeDefined();
-    expect(openHandle?.accessibilityRole).toBe('button');
-    expect(openHandle?.accessibilityLabel).toBe('Collapse sidebar to icon rail');
-    expect(openHandle?.hitSlop).toBe(10);
-
-    const restFlat = StyleSheet.flatten(openHandle?.styleFn?.({ pressed: false, hovered: false }));
-    expect(restFlat.position).toBe('absolute');
-    expect(restFlat.right).toBe(-11);
-    expect(restFlat.top).toBe('50%');
-    expect(restFlat.width).toBe(22);
-    expect(restFlat.height).toBe(36);
-    expect(restFlat.zIndex).toBe(120);
-    expect(restFlat.backgroundColor).toBe(theme.colors.surface);
-    expect(restFlat.borderColor).toBe(theme.colors.border);
-    expect(restFlat.transform).toEqual([{ translateY: -18 }, { scale: 1 }]);
-
-    const hoverFlat = StyleSheet.flatten(openHandle?.styleFn?.({ pressed: false, hovered: true }));
-    expect(hoverFlat.backgroundColor).toBe(theme.colors.primaryLight);
-    expect(hoverFlat.borderColor).toBe(theme.colors.primaryBorder);
-    expect(hoverFlat.transform).toEqual([{ translateY: -18 }, { scale: 1.25 }]);
-    expect(hoverFlat.boxShadow).toBe(theme.shadows.brandSm.boxShadow);
-
-    const pressFlat = StyleSheet.flatten(openHandle?.styleFn?.({ pressed: true, hovered: true }));
-    expect(pressFlat.transform).toEqual([{ translateY: -18 }, { scale: 1.08 }]);
-
-    openHandle?.onPress?.();
-    expect(toggleCalls).toBe(1);
-
-    // Icon mode -> Expand handle with chevronRight
-    capturedPressables.clear();
+    // Icon mode renders GlobalUiTooltip attributes on collapsed nav items & logo
     const iconHtml = renderToStaticMarkup(
       React.createElement(WorkstationSidebar, {
         currentRoute: 'Dashboard',
@@ -382,12 +364,42 @@ describe('WorkstationSidebar Brand Sync, Stacked Plan Badge & Mid-Edge Handle (T
         },
       }),
     );
+    expect(iconHtml).toContain('data-slot="sidebar-logo"');
+    expect(iconHtml).toContain('data-ui-tooltip="Expand sidebar"');
+    expect(iconHtml).toContain('data-tooltip-trigger="always"');
 
-    const iconHandle = capturedPressables.get('sidebar-edge-toggle-handle');
-    expect(iconHandle).toBeDefined();
-    expect(iconHandle?.accessibilityLabel).toBe('Expand sidebar');
-    expect(iconHtml).toContain('data-testid="sidebar-edge-toggle-handle"');
-    iconHandle?.onPress?.();
+    // Integrated sidebar toggle + theme toggle live cleanly inside ClinicHeaderBar (without non-interactive date pill)
+    capturedPressables.clear();
+    const headerOpenHtml = renderToStaticMarkup(
+      React.createElement(ClinicHeaderBar, {
+        title: 'Dashboard',
+        sidebarMode: 'open',
+        onToggleSidebar: () => {
+          toggleCalls += 1;
+        },
+      }),
+    );
+    expect(headerOpenHtml).toContain('data-testid="header-sidebar-toggle"');
+    expect(headerOpenHtml).toContain('aria-label="Collapse sidebar to icon rail"');
+    expect(headerOpenHtml).toContain('data-testid="header-theme-toggle"');
+
+    const headerToggle = capturedPressables.get('header-sidebar-toggle');
+    expect(headerToggle).toBeDefined();
+    headerToggle?.onPress?.();
+    expect(toggleCalls).toBe(1);
+
+    capturedPressables.clear();
+    const headerCollapsedHtml = renderToStaticMarkup(
+      React.createElement(ClinicHeaderBar, {
+        title: 'Dashboard',
+        sidebarMode: 'icon',
+        onToggleSidebar: () => {
+          toggleCalls += 1;
+        },
+      }),
+    );
+    expect(headerCollapsedHtml).toContain('aria-label="Expand sidebar"');
+    capturedPressables.get('header-sidebar-toggle')?.onPress?.();
     expect(toggleCalls).toBe(2);
   });
 });

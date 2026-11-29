@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Features.Dispensing.DTOs;
 using ClinicEz.Clinic.Application.Features.Triage.DTOs;
 using ClinicEz.Clinic.Domain.Common;
@@ -99,7 +100,13 @@ public sealed class RecordTriageVitalsCommandHandler : IRequestHandler<RecordTri
         _dispensingLogRepository = dispensingLogRepository;
     }
 
-    public async Task<TriageVitalsDto> Handle(RecordTriageVitalsCommand request, CancellationToken cancellationToken)
+    public Task<TriageVitalsDto> Handle(RecordTriageVitalsCommand request, CancellationToken cancellationToken)
+    {
+        var key = ClinicConcurrencyGate.QueueItemWriteKey(_clinicContext.ClinicId, request.QueueItemId);
+        return ClinicConcurrencyGate.ExecuteAsync(key, () => HandleCoreAsync(request, cancellationToken), cancellationToken);
+    }
+
+    private async Task<TriageVitalsDto> HandleCoreAsync(RecordTriageVitalsCommand request, CancellationToken cancellationToken)
     {
         var queueItem = await _queueRepository.Query(q => q.Id == request.QueueItemId && q.ClinicId == _clinicContext.ClinicId)
             .Include(q => q.PatientVitals)

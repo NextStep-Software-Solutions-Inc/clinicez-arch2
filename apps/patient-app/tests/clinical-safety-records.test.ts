@@ -76,8 +76,9 @@ describe('Part 1 Requirement R3: Clinical Safety & UI/UX Expert Compliance', () 
   describe('Teleconsultation clinical visit gating & demo flag isolation', () => {
     test('AppointmentDetail gates teleconsultation entry strictly to teleconsult visit types', () => {
       const content = readApp('navigation/screens/appointments/AppointmentDetail.screen.tsx');
-      expect(content.includes("item.serviceType === 'teleconsult'")).toBe(true);
-      expect(content.includes("item.serviceType === 'virtual'")).toBe(true);
+      expect(content.includes('item.isTeleconsult')).toBe(true);
+      expect(content.includes("item.appointmentType?.toLowerCase() === 'teleconsult'")).toBe(true);
+      expect(content.includes('/^(teleconsult(ation)?|virtual)$/i')).toBe(true);
       expect(content.includes('Virtual Teleconsultation')).toBe(true);
     });
 

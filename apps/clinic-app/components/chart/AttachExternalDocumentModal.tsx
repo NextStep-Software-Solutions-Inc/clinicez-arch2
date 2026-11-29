@@ -3,11 +3,9 @@ import {
   View,
   StyleSheet,
   ScrollView,
-  Pressable,
 } from 'react-native';
-import { TextInput } from '../ui/Text';
 import { Alert, notify } from '../../utils/feedback';
-import { ThemedText, Icon, ValidatedDateInput, validateDateString, Modal, Button } from '../ui';
+import { ThemedText, Icon, Input, Chip, ValidatedDateInput, validateDateString, Modal, Button } from '../ui';
 import { theme } from '../../constants/theme';
 import { useStaff } from '../../context/StaffContext';
 import { useAuth } from '../../context/AuthContext';
@@ -258,7 +256,9 @@ export default function AttachExternalDocumentModal({
       <View style={styles.modalOverlay}>
         <View style={[styles.modalContent, { maxWidth: 500 }]}>
           <View style={styles.modalHeader}>
-            <ThemedText style={styles.modalTitle}>Attach External Physical Document</ThemedText>
+            <ThemedText variant="title" color={theme.colors.text}>
+              Attach External Physical Document
+            </ThemedText>
             <Button
               variant="ghost"
               size="xs"
@@ -268,7 +268,7 @@ export default function AttachExternalDocumentModal({
               onPress={onClose}
             />
           </View>
-          <ThemedText style={styles.modalSub}>
+          <ThemedText variant="small" color={theme.colors.textMuted}>
             Ingest scanned physical documents (outside Chest X-Ray films, lab sheets, or med certs) directly into {patientDisplayName}&apos;s profile.
           </ThemedText>
 
@@ -278,16 +278,12 @@ export default function AttachExternalDocumentModal({
             showsVerticalScrollIndicator={true}
             keyboardShouldPersistTaps="handled"
           >
-            <View>
-              <ThemedText style={styles.inputLabel}>Document Title *</ThemedText>
-              <TextInput
-                style={styles.textInput}
-                placeholder="e.g. Chest X-ray (outside clinic)"
-                placeholderTextColor={theme.colors.textMuted}
-                value={docTitle}
-                onChangeText={setDocTitle}
-              />
-            </View>
+            <Input
+              label="Document Title *"
+              placeholder="e.g. Chest X-ray (outside clinic)"
+              value={docTitle}
+              onChangeText={setDocTitle}
+            />
 
             <ValidatedDateInput
               label="Document Date (YYYY-MM-DD)"
@@ -299,7 +295,9 @@ export default function AttachExternalDocumentModal({
             />
 
             <View>
-              <ThemedText style={styles.inputLabel}>Document / Record Classification</ThemedText>
+              <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
+                Document / Record Classification
+              </ThemedText>
               <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                 {[
                   { key: 'OutsideChestXRay', label: 'Chest X-Ray' },
@@ -307,38 +305,40 @@ export default function AttachExternalDocumentModal({
                   { key: 'LabResult', label: 'Lab Sheet' },
                   { key: 'Other', label: 'Other' },
                 ].map((t) => (
-                  <Pressable
+                  <Chip
                     key={t.key}
-                    style={[styles.formatChip, docRecordType === t.key && styles.formatChipActive]}
+                    label={t.label}
+                    selected={docRecordType === t.key}
+                    tone="primary"
+                    size="sm"
                     onPress={() => setDocRecordType(t.key)}
-                  >
-                    <ThemedText style={[styles.formatChipText, docRecordType === t.key && styles.formatChipTextActive]}>
-                      {t.label}
-                    </ThemedText>
-                  </Pressable>
+                  />
                 ))}
               </View>
             </View>
 
             <View>
-              <ThemedText style={styles.inputLabel}>Ingestion Source / Format</ThemedText>
-              <View style={{ flexDirection: 'row', gap: 10 }}>
+              <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
+                Ingestion Source / Format
+              </ThemedText>
+              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {(['PDF', 'Photo'] as const).map((fmt) => (
-                  <Pressable
+                  <Chip
                     key={fmt}
-                    style={[styles.formatChip, docFileType === fmt && styles.formatChipActive]}
+                    label={fmt === 'PDF' ? 'Scanned PDF' : 'Flatbed / Camera Scan'}
+                    selected={docFileType === fmt}
+                    tone="primary"
+                    size="sm"
                     onPress={() => setDocFileType(fmt)}
-                  >
-                    <ThemedText style={[styles.formatChipText, docFileType === fmt && styles.formatChipTextActive]}>
-                      {fmt === 'PDF' ? 'Scanned PDF' : 'Flatbed / Camera Scan'}
-                    </ThemedText>
-                  </Pressable>
+                  />
                 ))}
               </View>
             </View>
 
             <View>
-              <ThemedText style={styles.inputLabel}>File Attachment (PDF, JPEG, PNG)</ThemedText>
+              <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
+                File Attachment (PDF, JPEG, PNG)
+              </ThemedText>
               {pickedDocFile ? (
                 <View style={styles.pickedFileContainer}>
                   <View style={styles.pickedFileBox}>
@@ -349,7 +349,7 @@ export default function AttachExternalDocumentModal({
                         color={theme.colors.primary}
                       />
                       <View style={{ flex: 1 }}>
-                        <ThemedText variant="captionBold" color={theme.colors.text} numberOfLines={1}>
+                        <ThemedText variant="bodyBold" color={theme.colors.text} numberOfLines={1}>
                           {pickedDocFile.name}
                         </ThemedText>
                         <ThemedText variant="caption" color={theme.colors.textMuted}>
@@ -359,7 +359,7 @@ export default function AttachExternalDocumentModal({
                     </View>
                     <View style={{ flexDirection: 'row', gap: 6 }}>
                       <Button
-                        variant="outline"
+                        variant="secondary"
                         size="xs"
                         title="Change"
                         onPress={handlePickDocument}
@@ -378,12 +378,13 @@ export default function AttachExternalDocumentModal({
                   </View>
 
                   <View style={styles.renameFieldWrap}>
-                    <ThemedText style={styles.inputLabel}>Attachment Display Name (Renaming)</ThemedText>
+                    <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
+                      Attachment Display Name (Renaming)
+                    </ThemedText>
                     <View style={styles.renameInputRow}>
-                      <TextInput
-                        style={[styles.textInput, styles.renameInput]}
+                      <Input
+                        containerStyle={styles.renameInput}
                         placeholder="e.g. Chest_XRay_Nov2026"
-                        placeholderTextColor={theme.colors.textMuted}
                         value={customFileName}
                         onChangeText={setCustomFileName}
                         accessibilityLabel="Attachment Display Name"
@@ -403,7 +404,7 @@ export default function AttachExternalDocumentModal({
                 </View>
               ) : (
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   icon="upload"
                   title="Select Document File (PDF, JPEG, PNG)"
@@ -412,22 +413,18 @@ export default function AttachExternalDocumentModal({
               )}
             </View>
 
-            <View>
-              <ThemedText style={styles.inputLabel}>Clinical Review Findings & Notes</ThemedText>
-              <TextInput
-                style={[styles.textInput, { height: 60 }]}
-                multiline
-                placeholder="e.g. Clean chest PA film, no active pulmonary disease seen."
-                placeholderTextColor={theme.colors.textMuted}
-                value={docNotes}
-                onChangeText={setDocNotes}
-              />
-            </View>
+            <Input
+              label="Clinical Review Findings & Notes"
+              multiline
+              placeholder="e.g. Clean chest PA film, no active pulmonary disease seen."
+              value={docNotes}
+              onChangeText={setDocNotes}
+            />
           </ScrollView>
 
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 14 }}>
             <Button
-              variant="subtle"
+              variant="secondary"
               size="sm"
               title="Cancel"
               disabled={uploadingDoc}
@@ -458,7 +455,7 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.xl,
+    borderRadius: theme.radii.lg,
     padding: theme.spacing.xl,
     gap: theme.spacing.lg,
     width: '100%',
@@ -477,51 +474,8 @@ const styles = StyleSheet.create({
     borderBottomColor: theme.colors.borderLight,
     paddingBottom: theme.spacing.md,
   },
-  modalTitle: {
-    fontSize: theme.fontSizes.xl,
-    fontWeight: '600',
-    color: theme.colors.text,
-  },
-  modalSub: {
-    fontSize: theme.fontSizes.xs,
-    color: theme.colors.textMuted,
-    lineHeight: 18,
-  },
   inputLabel: {
-    fontSize: theme.fontSizes.xs,
-    fontWeight: '600',
-    color: theme.colors.textSecondary,
     marginBottom: 4,
-  },
-  textInput: {
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radii.md,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: theme.fontSizes.sm,
-    color: theme.colors.text,
-    backgroundColor: theme.colors.surface,
-  },
-  formatChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  formatChipActive: {
-    backgroundColor: theme.colors.infoBg,
-    borderColor: theme.colors.info,
-  },
-  formatChipText: {
-    fontSize: theme.fontSizes.xs,
-    fontWeight: '600',
-    color: theme.colors.textSecondary,
-  },
-  formatChipTextActive: {
-    color: theme.colors.infoText,
   },
   pickedFileBox: {
     flexDirection: 'row',

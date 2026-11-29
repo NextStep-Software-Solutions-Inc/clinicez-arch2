@@ -2,6 +2,7 @@ import React from 'react';
 import { View, StyleSheet, Pressable, type StyleProp, type ViewStyle } from 'react-native';
 import { ThemedText, Badge, Button, Card, Icon, ActionMenu, type ActionMenuItem } from '@ui';
 import { theme } from '@constants/theme';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 import { formatBloodTypeLabel } from '../../constants/bloodTypes';
 import { formatLongAge } from '../../utils/age';
 import type { ClinicPatient, StaffMember, VisitType } from '../../services/clinicService';
@@ -64,9 +65,29 @@ export function isMyPatient(
 
 export type PatientDirectoryViewMode = 'cards' | 'table';
 
+/**
+ * Shared icon mapping for primary patient actions so inline buttons (card & table)
+ * and the overflow ActionMenu always stay visually aligned.
+ */
+export const PATIENT_ACTION_ICONS = {
+  viewChart: 'fileHeart',
+  scheduleVisit: 'calendar',
+  queuePatient: 'ticketPlus',
+  queuedPatient: 'ticketCheck',
+} as const;
+
+/**
+ * Minimum viewport width required to render the 3 inline action buttons in table mode
+ * alongside the 4 data columns without cramping text; narrower widths collapse actions
+ * into the right-aligned overflow ActionMenu.
+ */
+export const TABLE_INLINE_ACTIONS_MIN_WIDTH = 1600;
+
 export interface PatientDirectoryCardProps {
   patient: ClinicPatient;
   mode?: 'card' | 'table';
+  /** When true in table mode, hides the 3 inline action buttons and shrinks the Actions column to the overflow ActionMenu so data columns have room to breathe. */
+  compactActions?: boolean;
   /** When true in card mode, constrains width to a strict 2-column layout so odd last-row cards do not stretch 100%. */
   isDesktopGrid?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -179,6 +200,7 @@ export function buildPatientOverflowMenuItems(
     onPerformProcedure?: (p: ClinicPatient) => void;
     onIssueClearance?: (p: ClinicPatient) => void;
     hasPhilHealthAccreditation?: boolean;
+    disableCheckIn?: boolean;
   }
 ): ActionMenuItem[] {
   const items: ActionMenuItem[] = [];
@@ -202,7 +224,7 @@ export function buildPatientOverflowMenuItems(
     items.push({
       id: 'view-chart',
       label: 'View chart',
-      icon: 'clipboard',
+      icon: PATIENT_ACTION_ICONS.viewChart,
       dividerBefore: true,
       onPress: () => handlers.onOpenChart!(patient),
     });
@@ -212,7 +234,7 @@ export function buildPatientOverflowMenuItems(
     items.push({
       id: 'schedule-visit',
       label: 'Schedule visit',
-      icon: 'calendar',
+      icon: PATIENT_ACTION_ICONS.scheduleVisit,
       onPress: () => scheduleHandler(patient),
     });
   }
@@ -225,6 +247,24 @@ export function buildPatientOverflowMenuItems(
     handlers.onPerformProcedure ||
     handlers.onIssueClearance
   );
+
+  const directQueueHandler = handlers.onQueuePatient || handlers.onAddToQueue;
+  if (hasDirectClinicalActions && directQueueHandler) {
+    const isQueued = Boolean(patient.activeQueueTicket);
+    const activeTicketCount = patient.activeQueueTickets?.length ?? (isQueued ? 1 : 0);
+    const queueLabel = isQueued
+      ? activeTicketCount > 1
+        ? `Queued (${patient.activeQueueTicket} +${activeTicketCount - 1})`
+        : `Queued (${patient.activeQueueTicket})`
+      : 'Queue Patient';
+    items.push({
+      id: 'queue-patient',
+      label: queueLabel,
+      icon: isQueued ? PATIENT_ACTION_ICONS.queuedPatient : PATIENT_ACTION_ICONS.queuePatient,
+      disabled: handlers.disableCheckIn,
+      onPress: () => directQueueHandler(patient),
+    });
+  }
 
   if (hasDirectClinicalActions) {
     if (handlers.onStartConsultation) {
@@ -282,19 +322,19 @@ export function buildPatientOverflowMenuItems(
       items.push({
         id: 'visit-acute-illness',
         label: 'Acute Illness Consultation',
-        icon: 'activity',
+        icon: 'thermometer',
         onPress: () => queueHandler(patient, 'AcuteIllnessConsultation'),
       });
       items.push({
         id: 'visit-chronic-followup',
         label: 'Chronic Disease Follow-Up',
-        icon: 'refresh',
+        icon: 'calendarSync',
         onPress: () => queueHandler(patient, 'ChronicDiseaseFollowUp'),
       });
       items.push({
         id: 'visit-preventive-assessment',
         label: 'Preventive Health Assessment',
-        icon: 'heartPulse',
+        icon: 'shieldPlus',
         onPress: () => queueHandler(patient, 'PreventiveHealthAssessment'),
       });
       items.push({
@@ -308,7 +348,11 @@ export function buildPatientOverflowMenuItems(
   return items;
 }
 
-export function PatientDirectoryTableHeader() {
+export function PatientDirectoryTableHeader({
+  compactActions = false,
+}: {
+  compactActions?: boolean;
+} = {}) {
   return (
     <View style={styles.tableHeaderRow} accessibilityRole="header">
       <View style={styles.tableColIdentity}>
@@ -331,7 +375,7 @@ export function PatientDirectoryTableHeader() {
           CLINICAL ALERTS
         </ThemedText>
       </View>
-      <View style={styles.tableColActions}>
+      <View style={[styles.tableColActions, compactActions && styles.tableColActionsCompact]}>
         <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.tableHeaderLabelRight}>
           ACTIONS
         </ThemedText>
@@ -343,6 +387,7 @@ export function PatientDirectoryTableHeader() {
 function PatientDirectoryCard({
   patient,
   mode = 'card',
+  compactActions = false,
   isDesktopGrid = false,
   style,
   checkingIn = false,
@@ -363,6 +408,7 @@ function PatientDirectoryCard({
   onIssueClearance,
   hasPhilHealthAccreditation,
 }: PatientDirectoryCardProps) {
+  const { isCompact } = useBreakpoint();
   const initials = getPatientInitials(patient);
   const demographics = formatPatientDemographicsLine(patient);
   const location = computePatientLocation(patient);
@@ -374,6 +420,18 @@ function PatientDirectoryCard({
   const queuedButtonLabel = isMultiTicket
     ? `Queued (${patient.activeQueueTicket} +${activeTicketCount - 1})`
     : `Queued (${patient.activeQueueTicket})`;
+  const compactQueuedLabel = isMultiTicket
+    ? `${patient.activeQueueTicket} +${activeTicketCount - 1}`
+    : `${patient.activeQueueTicket}`;
+  const chartBtnTitle = isCompact ? 'Chart' : 'View chart';
+  const scheduleBtnTitle = isCompact ? 'Schedule' : 'Schedule visit';
+  const queueBtnTitle = isQueued
+    ? isCompact
+      ? compactQueuedLabel
+      : queuedButtonLabel
+    : isCompact
+    ? 'Queue'
+    : 'Queue Patient';
 
   const handleScheduleVisit = onScheduleVisit || onBookAppointment;
   const handleQueuePatient = onQueuePatient || onAddToQueue;
@@ -384,6 +442,8 @@ function PatientDirectoryCard({
     onOpenChart,
     onScheduleVisit: handleScheduleVisit,
     onBookAppointment: handleScheduleVisit,
+    onQueuePatient: handleQueuePatient,
+    onAddToQueue: handleQueuePatient,
     onStartConsultation,
     onStartHealthScreening,
     onStartProfiling,
@@ -391,6 +451,7 @@ function PatientDirectoryCard({
     onPerformProcedure,
     onIssueClearance,
     hasPhilHealthAccreditation,
+    disableCheckIn,
     onSelectService: onSelectService || (handleQueuePatient ? (p, s) => handleQueuePatient(p, s) : undefined),
   });
 
@@ -419,6 +480,14 @@ function PatientDirectoryCard({
                 <Badge label={patient.patientCode} variant="neutral" size="sm" />
                 {patient.clinicEzId ? (
                   <Badge label={patient.clinicEzId} variant="primary" size="sm" />
+                ) : null}
+                {compactActions && isQueued ? (
+                  <Badge
+                    label={compactQueuedLabel}
+                    variant="primary"
+                    size="sm"
+                    icon={PATIENT_ACTION_ICONS.queuedPatient}
+                  />
                 ) : null}
                 {patient.verificationStatus === 'PendingVerification' ? (
                   <Badge label="Pending" variant="warning" size="sm" icon="hourglass" />
@@ -474,7 +543,7 @@ function PatientDirectoryCard({
                 accessibilityRole="button"
                 accessibilityLabel={`Open PhilHealth profile for ${patient.fullName}`}
               >
-                <Badge label={`PhilHealth ${patient.philHealthNumber}`} variant="primary" size="sm" icon="shield" />
+                <Badge label={`PhilHealth ${patient.philHealthNumber}`} variant="primary" size="sm" icon="shieldCheck" />
               </Pressable>
             ) : null}
             {patient.seniorCitizenId ? (
@@ -524,44 +593,48 @@ function PatientDirectoryCard({
         </View>
 
         {/* Column 5: Actions */}
-        <View style={styles.tableColActions}>
-          {onOpenChart ? (
-            <Button
-              title="View chart"
-              variant="outline"
-              size="sm"
-              icon="clipboard"
-              numberOfLines={1}
-              style={styles.tableActionBtn}
-              textStyle={styles.actionBtnText}
-              onPress={() => onOpenChart(patient)}
-            />
-          ) : null}
-          {handleScheduleVisit ? (
-            <Button
-              title="Schedule visit"
-              variant="secondary"
-              size="sm"
-              icon="calendar"
-              numberOfLines={1}
-              style={styles.tableActionBtn}
-              textStyle={styles.actionBtnText}
-              onPress={() => handleScheduleVisit(patient)}
-            />
-          ) : null}
-          {handleQueuePatient ? (
-            <Button
-              title={isQueued ? queuedButtonLabel : 'Queue Patient'}
-              variant="primary"
-              size="sm"
-              icon={isQueued ? 'checkCircle' : 'plus'}
-              numberOfLines={1}
-              loading={checkingIn}
-              disabled={disableCheckIn}
-              style={styles.tableActionBtn}
-              textStyle={styles.actionBtnText}
-              onPress={() => handleQueuePatient(patient)}
-            />
+        <View style={[styles.tableColActions, compactActions && styles.tableColActionsCompact]}>
+          {!compactActions ? (
+            <>
+              {onOpenChart ? (
+                <Button
+                  title="View chart"
+                  variant="secondary"
+                  size="sm"
+                  icon={PATIENT_ACTION_ICONS.viewChart}
+                  numberOfLines={1}
+                  style={styles.tableActionBtn}
+                  textStyle={styles.actionBtnText}
+                  onPress={() => onOpenChart(patient)}
+                />
+              ) : null}
+              {handleScheduleVisit ? (
+                <Button
+                  title="Schedule visit"
+                  variant="secondary"
+                  size="sm"
+                  icon={PATIENT_ACTION_ICONS.scheduleVisit}
+                  numberOfLines={1}
+                  style={styles.tableActionBtn}
+                  textStyle={styles.actionBtnText}
+                  onPress={() => handleScheduleVisit(patient)}
+                />
+              ) : null}
+              {handleQueuePatient ? (
+                <Button
+                  title={isQueued ? queuedButtonLabel : 'Queue Patient'}
+                  variant={isQueued ? 'primarySubtle' : 'primary'}
+                  size="sm"
+                  icon={isQueued ? PATIENT_ACTION_ICONS.queuedPatient : PATIENT_ACTION_ICONS.queuePatient}
+                  numberOfLines={1}
+                  loading={checkingIn}
+                  disabled={disableCheckIn}
+                  style={styles.tableActionBtn}
+                  textStyle={styles.actionBtnText}
+                  onPress={() => handleQueuePatient(patient)}
+                />
+              ) : null}
+            </>
           ) : null}
           <ActionMenu
             triggerAriaLabel={`More actions for ${patient.fullName}`}
@@ -651,15 +724,10 @@ function PatientDirectoryCard({
                 </ThemedText>
               </View>
             ) : null}
-            {patient.contactNumber && location ? (
-              <ThemedText variant="small" color={theme.colors.textLight}>
-                •
-              </ThemedText>
-            ) : null}
             {location ? (
               <View style={styles.iconMetaItem}>
-                <Icon name="globe" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-                <ThemedText variant="small" color={theme.colors.textMuted}>
+                <Icon name="mapPin" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
+                <ThemedText variant="small" color={theme.colors.textMuted} style={styles.locationText}>
                   {location}
                 </ThemedText>
               </View>
@@ -676,7 +744,7 @@ function PatientDirectoryCard({
                 accessibilityRole="button"
                 accessibilityLabel={`Open PhilHealth profile for ${patient.fullName}`}
               >
-                <Badge label={`PhilHealth ${patient.philHealthNumber}`} variant="primary" icon="shield" />
+                <Badge label={`PhilHealth ${patient.philHealthNumber}`} variant="primary" icon="shieldCheck" />
               </Pressable>
             ) : null}
             {patient.seniorCitizenId ? (
@@ -712,10 +780,11 @@ function PatientDirectoryCard({
         <View style={styles.actionRow}>
           {onOpenChart ? (
             <Button
-              title="View chart"
-              variant="outline"
+              title={chartBtnTitle}
+              accessibilityLabel="View chart"
+              variant="secondary"
               size="sm"
-              icon="clipboard"
+              icon={PATIENT_ACTION_ICONS.viewChart}
               numberOfLines={1}
               style={styles.actionBtn}
               textStyle={styles.actionBtnText}
@@ -724,10 +793,11 @@ function PatientDirectoryCard({
           ) : null}
           {handleScheduleVisit ? (
             <Button
-              title="Schedule visit"
+              title={scheduleBtnTitle}
+              accessibilityLabel="Schedule visit"
               variant="secondary"
               size="sm"
-              icon="calendar"
+              icon={PATIENT_ACTION_ICONS.scheduleVisit}
               numberOfLines={1}
               style={styles.actionBtn}
               textStyle={styles.actionBtnText}
@@ -736,10 +806,11 @@ function PatientDirectoryCard({
           ) : null}
           {handleQueuePatient ? (
             <Button
-              title={isQueued ? queuedButtonLabel : 'Queue Patient'}
-              variant="primary"
+              title={queueBtnTitle}
+              accessibilityLabel={isQueued ? queuedButtonLabel : 'Queue Patient'}
+              variant={isQueued ? 'primarySubtle' : 'primary'}
               size="sm"
-              icon={isQueued ? 'checkCircle' : 'plus'}
+              icon={isQueued ? PATIENT_ACTION_ICONS.queuedPatient : PATIENT_ACTION_ICONS.queuePatient}
               numberOfLines={1}
               loading={checkingIn}
               disabled={disableCheckIn}
@@ -818,12 +889,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: theme.spacing.sm,
+    columnGap: theme.spacing.md,
+    rowGap: theme.spacing.xs,
   },
   iconMetaItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.xs,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  locationText: {
+    flexShrink: 1,
   },
   badgeRow: {
     flexDirection: 'row',
@@ -883,7 +960,7 @@ const styles = StyleSheet.create({
     borderBottomColor: theme.colors.border,
     paddingVertical: theme.spacing.sm,
     paddingHorizontal: theme.spacing.md,
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
   tableHeaderLabel: {
     letterSpacing: 0.4,
@@ -900,24 +977,16 @@ const styles = StyleSheet.create({
     borderBottomColor: theme.colors.borderLight,
     paddingVertical: theme.spacing.md,
     paddingHorizontal: theme.spacing.md,
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
   tableColIdentity: {
-    flexGrow: 2.2,
+    flexGrow: 2.6,
     flexShrink: 1,
     flexBasis: 0,
     minWidth: 0,
     overflow: 'hidden',
   },
   tableColDemographics: {
-    flexGrow: 2.1,
-    flexShrink: 1,
-    flexBasis: 0,
-    minWidth: 0,
-    overflow: 'hidden',
-    gap: theme.spacing.xs,
-  },
-  tableColContact: {
     flexGrow: 2.0,
     flexShrink: 1,
     flexBasis: 0,
@@ -925,8 +994,16 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     gap: theme.spacing.xs,
   },
+  tableColContact: {
+    flexGrow: 1.9,
+    flexShrink: 1,
+    flexBasis: 0,
+    minWidth: 0,
+    overflow: 'hidden',
+    gap: theme.spacing.xs,
+  },
   tableColAlerts: {
-    flexGrow: 1.7,
+    flexGrow: 1.4,
     flexShrink: 1,
     flexBasis: 0,
     minWidth: 0,
@@ -942,9 +1019,13 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     gap: theme.spacing.xs,
   },
+  tableColActionsCompact: {
+    width: 72,
+    flexBasis: 72,
+  },
   tableActionBtn: {
     flexShrink: 0,
-    paddingHorizontal: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.xs + 2,
     gap: theme.spacing.xs,
   },
   identityRow: {

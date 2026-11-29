@@ -3,6 +3,7 @@ import { View, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { theme } from '../../constants/theme';
 import ThemedText from '../ui/ThemedText';
 import ErrorState from '../ui/ErrorState';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 import { CalendarSkeleton } from './CalendarSkeleton';
 import { AppointmentCard } from './AppointmentCard';
 import type { CalendarViewProps, ExtendedAppointmentItem } from './types';
@@ -24,6 +25,8 @@ export function WeekView({
   onSelectSlot,
   onSelectAppointment,
 }: CalendarViewProps) {
+  const { isDesktop } = useBreakpoint();
+
   if (isLoading) {
     return <CalendarSkeleton viewMode="week" />;
   }
@@ -50,13 +53,20 @@ export function WeekView({
   return (
     <ScrollView
       horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.scrollContent}
+      showsHorizontalScrollIndicator={!isDesktop}
+      style={styles.horizontalScroll}
+      contentContainerStyle={[
+        styles.scrollContent,
+        isDesktop && styles.desktopScrollContent,
+      ]}
     >
       <View
         data-testid="calendar-week-matrix"
         testID="calendar-week-matrix"
-        style={styles.matrixContainer}
+        style={[
+          styles.matrixContainer,
+          isDesktop && styles.desktopMatrixContainer,
+        ]}
       >
         {/* Time axis column */}
         <View
@@ -77,8 +87,12 @@ export function WeekView({
               testID={`time-label-${s.timeStr}`}
               style={styles.timeSlotLabel}
             >
-              <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                {s.minute === 0 ? formatTime12(s.timeStr) : s.timeStr}
+              <ThemedText
+                variant="caption"
+                color={theme.colors.textSecondary}
+                numberOfLines={1}
+              >
+                {formatTime12(s.timeStr)}
               </ThemedText>
             </View>
           ))}
@@ -127,19 +141,35 @@ export function WeekView({
                 );
                 const appt = slotAppts[0];
 
+                if (slotAppts.length > 0) {
+                  return (
+                    <View
+                      key={slot.timeStr}
+                      data-testid={`week-slot-${col.dateString}-${slot.timeStr}`}
+                      testID={`week-slot-${col.dateString}-${slot.timeStr}`}
+                      style={styles.slotCell}
+                    >
+                      {slotAppts.map((slotAppt) => (
+                        <AppointmentCard
+                          key={slotAppt.id}
+                          appointment={slotAppt}
+                          variant="timeline"
+                          onSelect={onSelectAppointment}
+                        />
+                      ))}
+                    </View>
+                  );
+                }
+
                 return (
                   <Pressable
                     key={slot.timeStr}
                     data-testid={`week-slot-${col.dateString}-${slot.timeStr}`}
                     testID={`week-slot-${col.dateString}-${slot.timeStr}`}
                     accessibilityRole="button"
-                    accessibilityLabel={`${col.dayName} ${slot.timeStr}${
-                      appt ? `, ${appt.patientName}` : ', available slot'
-                    }`}
+                    accessibilityLabel={`${col.dayName} ${slot.timeStr}, available slot`}
                     onPress={() => {
-                      if (appt) {
-                        onSelectAppointment(appt);
-                      } else if (onSelectSlot) {
+                      if (onSelectSlot) {
                         onSelectSlot(col.date, slot.timeStr);
                       }
                     }}
@@ -147,18 +177,7 @@ export function WeekView({
                       styles.slotCell,
                       pressed && styles.pressed,
                     ]}
-                  >
-                    {slotAppts.length > 0
-                      ? slotAppts.map((slotAppt) => (
-                          <AppointmentCard
-                            key={slotAppt.id}
-                            appointment={slotAppt}
-                            variant="timeline"
-                            onSelect={onSelectAppointment}
-                          />
-                        ))
-                      : null}
-                  </Pressable>
+                  />
                 );
               })}
             </View>
@@ -170,20 +189,35 @@ export function WeekView({
 }
 
 const styles = StyleSheet.create({
+  horizontalScroll: {
+    width: '100%',
+    maxWidth: '100%',
+  },
   scrollContent: {
     flexGrow: 1,
   },
+  desktopScrollContent: {
+    width: '100%',
+    maxWidth: '100%',
+  },
   matrixContainer: {
     flexDirection: 'row',
-    minWidth: 850,
+    flex: 1,
+    minWidth: 720,
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radii.lg,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     overflow: 'hidden',
   },
+  desktopMatrixContainer: {
+    width: '100%',
+    minWidth: 0,
+    maxWidth: '100%',
+  },
   timeAxis: {
-    width: 72,
+    width: 68,
+    flexShrink: 0,
     borderRightWidth: theme.sizes.borderWidth,
     borderRightColor: theme.colors.border,
     backgroundColor: theme.colors.surfaceSubtle,
@@ -205,6 +239,7 @@ const styles = StyleSheet.create({
   },
   dayColumn: {
     flex: 1,
+    minWidth: 0,
     borderRightWidth: theme.sizes.borderWidth,
     borderRightColor: theme.colors.borderLight,
   },

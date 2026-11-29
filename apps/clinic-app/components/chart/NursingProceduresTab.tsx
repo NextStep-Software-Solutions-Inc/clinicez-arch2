@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
 import { theme } from '../../constants/theme';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 import {
   ThemedText,
   Badge,
@@ -92,6 +93,7 @@ export default function NursingProceduresTab({
   onExecuteProcedure,
   onRefreshChart,
 }: NursingProceduresTabProps) {
+  const { isCompact } = useBreakpoint();
   const { user } = useAuth();
   const clinic = useClinic();
   const { current: currentStaff, staff = [], currentName } = useStaff();
@@ -303,8 +305,8 @@ export default function NursingProceduresTab({
       {/* ========================================================================= */}
       {/* FILTER BUTTONS & ACTION BAR                                               */}
       {/* ========================================================================= */}
-      <View style={styles.topBar}>
-        <View style={styles.filterScrollWrap}>
+      <View style={[styles.topBar, isCompact && styles.topBarCompact]}>
+        <View style={[styles.filterScrollWrap, isCompact && styles.filterScrollWrapCompact]}>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -410,7 +412,7 @@ export default function NursingProceduresTab({
                         <Badge label="PhilHealth Covered" variant="purple" size="sm" />
                       ) : null}
                     </View>
-                    <ThemedText variant="caption" color={theme.colors.textMuted}>
+                    <ThemedText variant="small" color={theme.colors.textSecondary}>
                       Scheduled:{' '}
                       {formatClinicDateTime(proc.scheduledAt, {
                         dateFormat,
@@ -442,7 +444,7 @@ export default function NursingProceduresTab({
                 {/* Indication / Notes */}
                 {proc.clinicalNotes ? (
                   <View style={styles.detailRow}>
-                    <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                    <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
                       Clinical Notes / Indication:
                     </ThemedText>
                     <ThemedText variant="body" color={theme.colors.text}>
@@ -456,13 +458,13 @@ export default function NursingProceduresTab({
                   {proc.medicationAdministered ? (
                     <View style={styles.detailPill}>
                       <ThemedText variant="caption" color={theme.colors.textSecondary}>Medication / Consumable:</ThemedText>
-                      <ThemedText variant="captionBold" color={theme.colors.text}>{proc.medicationAdministered}</ThemedText>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>{proc.medicationAdministered}</ThemedText>
                     </View>
                   ) : null}
                   {proc.lotNumber ? (
                     <View style={styles.detailPill}>
                       <ThemedText variant="caption" color={theme.colors.textSecondary}>Lot #:</ThemedText>
-                      <ThemedText variant="captionBold" color={theme.colors.text}>{proc.lotNumber}</ThemedText>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>{proc.lotNumber}</ThemedText>
                       {proc.expirationDate ? (
                         <ThemedText variant="caption" color={theme.colors.textMuted}>Exp: {proc.expirationDate}</ThemedText>
                       ) : null}
@@ -471,7 +473,7 @@ export default function NursingProceduresTab({
                   {proc.siteRoute ? (
                     <View style={styles.detailPill}>
                       <ThemedText variant="caption" color={theme.colors.textSecondary}>Route / Site:</ThemedText>
-                      <ThemedText variant="captionBold" color={theme.colors.text}>{proc.siteRoute}</ThemedText>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>{proc.siteRoute}</ThemedText>
                     </View>
                   ) : null}
                 </View>
@@ -482,13 +484,13 @@ export default function NursingProceduresTab({
                     {preVitals ? (
                       <View style={styles.vitalsCol}>
                         <ThemedText variant="captionBold" color={theme.colors.textSecondary}>Pre-Procedure Vitals</ThemedText>
-                        <ThemedText variant="caption" color={theme.colors.text}>{preVitals}</ThemedText>
+                        <ThemedText variant="small" color={theme.colors.text}>{preVitals}</ThemedText>
                       </View>
                     ) : null}
                     {postVitals ? (
                       <View style={styles.vitalsCol}>
                         <ThemedText variant="captionBold" color={theme.colors.textSecondary}>Post-Procedure Vitals</ThemedText>
-                        <ThemedText variant="caption" color={theme.colors.text}>{postVitals}</ThemedText>
+                        <ThemedText variant="small" color={theme.colors.text}>{postVitals}</ThemedText>
                       </View>
                     ) : null}
                   </View>
@@ -498,7 +500,7 @@ export default function NursingProceduresTab({
                 {proc.complications ? (
                   <View style={styles.complicationsBanner}>
                     <Icon name="alert" size={14} color={theme.colors.warningText} />
-                    <ThemedText variant="caption" color={theme.colors.warningText}>
+                    <ThemedText variant="smallBold" color={theme.colors.warningText}>
                       Complications: {proc.complications}
                     </ThemedText>
                   </View>
@@ -509,7 +511,7 @@ export default function NursingProceduresTab({
                   <View style={styles.procedureFooter}>
                     <Button
                       testID="execute-procedure-action"
-                      variant="outline"
+                      variant="secondary"
                       size="xs"
                       icon="check"
                       title="Execute / Document Procedure"
@@ -540,7 +542,7 @@ export default function NursingProceduresTab({
         </View>
       ) : (
         <EmptyState
-          icon="medical"
+          icon="bandage"
           title="No in-clinic procedures recorded"
           description="Zero nursing procedures ordered or executed for this patient."
         />
@@ -598,13 +600,20 @@ const styles = StyleSheet.create({
     width: '100%',
     minWidth: 0,
   },
+  topBarCompact: {
+    flexWrap: 'wrap',
+  },
+  filterScrollWrapCompact: {
+    flexBasis: '100%',
+    width: '100%',
+  },
   filterScrollWrap: {
-    flexDirection: 'row',
     flex: 1,
     minWidth: 0,
+    overflow: 'hidden',
   },
   filterScroll: {
-    flexGrow: 0,
+    width: '100%',
     flexShrink: 1,
     minWidth: 0,
     maxWidth: '100%',
@@ -651,12 +660,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    paddingBottom: 4,
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    paddingBottom: 6,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.borderLight,
   },
   procedureHeaderLeft: {
     flex: 1,
+    minWidth: 180,
+    maxWidth: '100%',
     gap: 2,
   },
   titleRow: {
@@ -1159,10 +1172,10 @@ export function ProcedureExecutionModal({
           </ThemedText>
           <View style={styles.reEvalContainer}>
             <View style={{ flex: 1, paddingRight: theme.spacing.sm }}>
-              <ThemedText variant="captionBold" color={theme.colors.text}>
+              <ThemedText variant="smallBold" color={theme.colors.text}>
                 Requires Doctor Re-Evaluation?
               </ThemedText>
-              <ThemedText variant="caption" color={theme.colors.textSecondary}>
+              <ThemedText variant="small" color={theme.colors.textSecondary}>
                 {requiresDoctorReEvaluation
                   ? 'Patient will be returned to Doctor queue for re-evaluation upon completion.'
                   : 'Standalone procedure: complete and discharge patient visit directly.'}

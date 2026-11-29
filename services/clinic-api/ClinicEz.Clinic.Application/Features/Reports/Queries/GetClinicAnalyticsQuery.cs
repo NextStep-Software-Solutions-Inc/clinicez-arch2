@@ -27,6 +27,7 @@ public class GetClinicAnalyticsQueryHandler : IRequestHandler<GetClinicAnalytics
     private readonly IRepository<Procedure> _procedureRepo;
     private readonly IRepository<LabOrder> _labOrderRepo;
     private readonly IRepository<Patient>? _patientRepo;
+    private readonly IRepository<FacilitySettings>? _settingsRepo;
     private readonly IClinicContext _clinicContext;
 
     public GetClinicAnalyticsQueryHandler(
@@ -37,7 +38,8 @@ public class GetClinicAnalyticsQueryHandler : IRequestHandler<GetClinicAnalytics
         IRepository<Procedure> procedureRepo,
         IRepository<LabOrder> labOrderRepo,
         IClinicContext clinicContext,
-        IRepository<Patient>? patientRepo = null)
+        IRepository<Patient>? patientRepo = null,
+        IRepository<FacilitySettings>? settingsRepo = null)
     {
         _queueRepo = queueRepo;
         _invoiceRepo = invoiceRepo;
@@ -47,6 +49,31 @@ public class GetClinicAnalyticsQueryHandler : IRequestHandler<GetClinicAnalytics
         _labOrderRepo = labOrderRepo;
         _clinicContext = clinicContext;
         _patientRepo = patientRepo;
+        _settingsRepo = settingsRepo;
+    }
+
+    private static TimeZoneInfo ResolveClinicTimeZone(string? timeZoneId)
+    {
+        var candidates = new[] { timeZoneId, "Asia/Manila", "Singapore Standard Time" };
+        foreach (var id in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(id)) continue;
+            try
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById(id.Trim());
+            }
+            catch (TimeZoneNotFoundException) { }
+            catch (InvalidTimeZoneException) { }
+        }
+        return TimeZoneInfo.CreateCustomTimeZone("Asia/Manila", TimeSpan.FromHours(8), "Philippine Time", "Philippine Standard Time");
+    }
+
+    private static DateTime ToClinicLocalTime(DateTime utcTimestamp, TimeZoneInfo tz)
+    {
+        var utc = utcTimestamp.Kind == DateTimeKind.Utc
+            ? utcTimestamp
+            : DateTime.SpecifyKind(utcTimestamp, DateTimeKind.Utc);
+        return TimeZoneInfo.ConvertTimeFromUtc(utc, tz);
     }
 
     public async Task<ClinicAnalyticsDto> Handle(GetClinicAnalyticsQuery request, CancellationToken cancellationToken)
@@ -246,11 +273,20 @@ public class GetClinicAnalyticsQueryHandler : IRequestHandler<GetClinicAnalytics
 
         int totalWindowQueue = windowQueue.Count;
 
-        // Hourly Arrival Velocity (Operating hours 07:00 through 18:00)
+        // Hourly Arrival Velocity (Operating hours 07:00 through 18:00 in clinic local time)
+        string? configuredTimeZoneId = null;
+        if (_settingsRepo != null)
+        {
+            configuredTimeZoneId = await _settingsRepo.Query()
+                .Select(s => s.TimeZoneId)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+        var clinicTz = ResolveClinicTimeZone(configuredTimeZoneId);
+
         var hourlyFlow = new List<HourlyFlowPointDto>();
         for (int h = 7; h <= 18; h++)
         {
-            int hourCount = windowQueue.Count(q => q.CheckInTime.Hour == h);
+            int hourCount = windowQueue.Count(q => ToClinicLocalTime(q.CheckInTime, clinicTz).Hour == h);
             double pct = totalWindowQueue > 0 ? Math.Round(((double)hourCount / totalWindowQueue) * 100, 1) : 0.0;
             hourlyFlow.Add(new HourlyFlowPointDto(h, $"{h:D2}:00", hourCount, pct));
         }

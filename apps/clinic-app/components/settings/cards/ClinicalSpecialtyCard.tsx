@@ -25,7 +25,7 @@ export interface SpecialtyOption {
   id: ClinicSpecialtyMode;
   label: string;
   badge: string;
-  icon: 'medical' | 'scan' | 'clinic';
+  icon: 'medical' | 'tooth' | 'clinic';
   description: string;
 }
 
@@ -42,7 +42,7 @@ export const CLINIC_SPECIALTY_OPTIONS: SpecialtyOption[] = [
     id: 'Dental',
     label: 'Dental Practice',
     badge: 'Exclusive Dentistry',
-    icon: 'scan',
+    icon: 'tooth',
     description:
       'Full dental care with adult (11–48) and child (51–85) dental tooth charts, surface notes, and dental procedures. Dental tooth chart is always on.',
   },
@@ -281,7 +281,7 @@ export default function ClinicalSpecialtyCard({
               <View style={styles.dentalModuleHeader}>
                 <View style={styles.dentalModuleTitleGroup}>
                   <View style={styles.dentalModuleIconBadgeRow}>
-                    <Icon name="scan" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
+                    <Icon name="tooth" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
                     <ThemedText variant="bodyBold" color={theme.colors.text}>
                       Dental Tooth Chart
                     </ThemedText>

@@ -381,8 +381,9 @@ describe('Challenger M8.2: Comms SDK Adversarial Verification Suite', () => {
         })
       );
       const contentText = getTextContent(harnessContent.result.current);
-      expect(contentText).toContain('Doctor / Clinician:');
       expect(contentText).not.toContain('Attending Clinician:');
+      expect(contentText).not.toContain('Doctor / Clinician:');
+      expect(contentText).toContain('Patient Maria');
       expect(contentText).toContain('Payment Required Before Consultation');
       harnessContent.unmount();
     });

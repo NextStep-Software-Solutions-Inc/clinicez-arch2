@@ -156,7 +156,7 @@ describe('Legal Guardian Section & Secondary Address Cutover', () => {
     );
     expect(adultMarkup).toContain('Legal Guardian');
     expect(adultMarkup).toContain('Optional');
-    expect(adultMarkup).toContain('+ Add Guardian');
+    expect(adultMarkup).toContain('Add Guardian');
     expect(adultMarkup).not.toContain('Guardian First Name');
 
     const minorMarkup = renderToStaticMarkup(
@@ -490,7 +490,7 @@ describe('Legal Guardian Section & Secondary Address Cutover', () => {
 
     expect(collapsedMarkup).toContain('Home Address');
     expect(collapsedMarkup).toContain('Optional');
-    expect(collapsedMarkup).toContain('+ Add Address');
+    expect(collapsedMarkup).toContain('Add Address');
     expect(collapsedMarkup).not.toContain('Select Region');
 
     const populatedAddress = {

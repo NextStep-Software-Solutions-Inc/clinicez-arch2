@@ -9,6 +9,7 @@ import {
   scopeLabel,
   toApiScopes,
 } from '../services/sharing/scopes';
+import { formatAccessActor } from '../services/sharing/presentation';
 
 describe('sharing scopes', () => {
   test('exposes the eight PascalCase API scopes', () => {
@@ -62,5 +63,13 @@ describe('sharing scopes', () => {
     expect(isSharingScope('billing')).toBe(false);
     expect(scopeLabel('billing')).toBe('billing');
     expect(scopeLabel('LabResults')).toBe('Lab results');
+  });
+
+  test('formatAccessActor humanizes internal facility/patient/system identifiers', () => {
+    expect(formatAccessActor('facility:bbbbbbbb-0001-4000-8000-000000000001/44444444-0001-4000-8000-000000000004')).toBe('Clinic staff');
+    expect(formatAccessActor('patient:f235dfae-cddd-419c-8988-c19f0f08a737')).toBe('You');
+    expect(formatAccessActor('system')).toBe('System');
+    expect(formatAccessActor('')).toBe('Clinic staff');
+    expect(formatAccessActor('Dr. Santos')).toBe('Dr. Santos');
   });
 });

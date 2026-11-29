@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Appointments.Services;
 using ClinicEz.Clinic.Domain.Entities;
@@ -76,6 +77,7 @@ public sealed class CreateAppointmentCommandHandler : IRequestHandler<CreateAppo
     private readonly IFacilityLicenseValidator? _licenseValidator;
     private readonly IRepository<Patient>? _patientRepo;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly IPatientAppointmentPublisher? _appointmentPublisher;
 
     public CreateAppointmentCommandHandler(
         IRepository<Appointment> appointmentRepo,
@@ -88,7 +90,8 @@ public sealed class CreateAppointmentCommandHandler : IRequestHandler<CreateAppo
         IBillingRequestPublisher? billingPublisher = null,
         IFacilityLicenseValidator? licenseValidator = null,
         IRepository<Patient>? patientRepo = null,
-        ICommsEligibilityPublisher? eligibilityPublisher = null)
+        ICommsEligibilityPublisher? eligibilityPublisher = null,
+        IPatientAppointmentPublisher? appointmentPublisher = null)
     {
         _appointmentRepo = appointmentRepo;
         _unitOfWork = unitOfWork;
@@ -101,9 +104,26 @@ public sealed class CreateAppointmentCommandHandler : IRequestHandler<CreateAppo
         _licenseValidator = licenseValidator;
         _patientRepo = patientRepo;
         _eligibilityPublisher = eligibilityPublisher;
+        _appointmentPublisher = appointmentPublisher;
     }
 
-    public async Task<AppointmentDto> Handle(CreateAppointmentCommand request, CancellationToken ct)
+    public Task<AppointmentDto> Handle(CreateAppointmentCommand request, CancellationToken ct)
+    {
+        if (!request.DoctorId.HasValue)
+        {
+            return HandleCoreAsync(request, ct);
+        }
+
+        var scheduledStartUtc = AppointmentScheduleValidation.NormalizeToUtc(request.ScheduledAt);
+        var key = ClinicConcurrencyGate.DoctorScheduleKey(
+            _clinicContext.ClinicId,
+            request.DoctorId.Value,
+            DateOnly.FromDateTime(scheduledStartUtc));
+
+        return ClinicConcurrencyGate.ExecuteAsync(key, () => HandleCoreAsync(request, ct), ct);
+    }
+
+    private async Task<AppointmentDto> HandleCoreAsync(CreateAppointmentCommand request, CancellationToken ct)
     {
         var duration = request.DurationMinutes > 0 ? request.DurationMinutes : 30;
         var scheduledStartUtc = AppointmentScheduleValidation.NormalizeToUtc(request.ScheduledAt);
@@ -293,6 +313,13 @@ public sealed class CreateAppointmentCommandHandler : IRequestHandler<CreateAppo
             {
                 await _dispatcher.DispatchAlertAsync(appointment, AppointmentAlertKinds.Booked, ct);
                 await _dispatcher.DispatchStaffNotificationAsync(appointment, "booked", ct);
+            }
+
+            if (_appointmentPublisher != null)
+            {
+                await _appointmentPublisher.PublishAppointmentUpdatedAsync(
+                    AppointmentSyncPayloadFactory.Create(appointment, settings?.ClinicName),
+                    ct);
             }
 
             var grantNow = DateTime.UtcNow;

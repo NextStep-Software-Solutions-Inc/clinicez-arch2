@@ -56,9 +56,9 @@ export function CardHeader({
       : null;
   const iconTileDim =
     multiplier !== 1
-      ? Math.max(26, Math.round((theme.sizes.controlMd - theme.spacing.xs) * multiplier))
-      : theme.sizes.controlMd - theme.spacing.xs;
-  const iconSize = multiplier < 0.8 ? theme.sizes.iconSm : theme.sizes.iconMd;
+      ? Math.max(24, Math.round(theme.sizes.controlSm * multiplier))
+      : theme.sizes.controlSm;
+  const iconSize = multiplier < 0.8 ? theme.sizes.iconSm - 2 : theme.sizes.iconSm;
 
   return (
     <View style={[styles.header, densityHeaderStyle, style]}>
@@ -155,7 +155,6 @@ function getCardVariantStyles(variant: 'default' | 'elevated' | 'outlined' | 'su
         backgroundColor: theme.colors.surface,
         borderWidth: theme.sizes.borderWidth,
         borderColor: theme.colors.border,
-        ...theme.shadows.sm,
       };
   }
 }
@@ -172,7 +171,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.borderLight,
-    paddingBottom: theme.spacing.md,
+    paddingBottom: theme.spacing.sm + 2,
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
@@ -181,11 +180,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flex: 1,
     minWidth: 200,
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm + 2,
   },
   headerIcon: {
-    width: theme.sizes.controlMd - theme.spacing.xs,
-    height: theme.sizes.controlMd - theme.spacing.xs,
+    width: theme.sizes.controlSm,
+    height: theme.sizes.controlSm,
     borderRadius: theme.radii.md,
     backgroundColor: theme.colors.primarySubtle,
     alignItems: 'center',

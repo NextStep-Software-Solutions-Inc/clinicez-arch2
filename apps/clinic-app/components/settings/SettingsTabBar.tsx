@@ -294,7 +294,7 @@ export default function SettingsTabBar({
 
   return (
     <View
-      style={[styles.container, { ...theme.shadows.sm }]}
+      style={styles.container}
       testID="settings-horizontal-tab-bar"
     >
       {/* Left Anchor: Icon-Only Layout Mode Switcher */}
@@ -477,7 +477,6 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
     minHeight: theme.sizes.controlLg,
     zIndex: 1,
-    ...theme.shadows.sm,
   },
   filterShell: {
     height: COLLAPSED_FILTER_WIDTH,
@@ -566,12 +565,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.spacing.md,
     borderRadius: theme.radii.md,
     backgroundColor: theme.colors.transparent,
+    ...(Platform.OS === 'web'
+      ? ({
+          cursor: 'pointer',
+          transition: 'background-color 130ms ease, color 130ms ease',
+        } as any)
+      : {}),
   },
   tabItemHover: {
     backgroundColor: theme.colors.primarySubtle,
   },
   tabItemActive: {
-    backgroundColor: theme.colors.primaryLight,
+    backgroundColor: theme.colors.primarySubtle,
     ...theme.shadows.brandSubtle,
   },
   tabLabelText: {

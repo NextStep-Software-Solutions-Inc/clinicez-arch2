@@ -15,6 +15,7 @@ export type PreflightInviteResult =
       clinicSupportPhone?: string;
       clinicianName?: string;
       scheduledAtUtc?: string;
+      isClinicianAdmitted?: boolean;
     }
   | {
       outcome: "ended";
@@ -47,6 +48,7 @@ interface PreflightStatusPayload {
   clinicSupportPhone?: string;
   clinicianName?: string;
   scheduledAtUtc?: string;
+  isClinicianAdmitted?: boolean;
   errorCode?: string;
 }
 
@@ -143,6 +145,8 @@ export async function parsePreflightStatusResponse(
     clinicSupportPhone: data.clinicSupportPhone,
     clinicianName: data.clinicianName,
     scheduledAtUtc: data.scheduledAtUtc,
+    isClinicianAdmitted:
+      typeof data.isClinicianAdmitted === "boolean" ? data.isClinicianAdmitted : undefined,
   };
 }
 

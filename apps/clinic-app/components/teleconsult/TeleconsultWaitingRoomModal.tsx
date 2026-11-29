@@ -17,10 +17,13 @@ const PanResponder =
 import {
   CallWaitingRoom,
   CallStage,
-  MessageThread,
   type CommsCallIconName,
   type ThreadMessage,
 } from '@clinicez/comms-sdk/native-ui';
+import {
+  ClinicInCallChatPanel,
+  ClinicParticipantsSidebar,
+} from './TeleconsultInCallDrawers';
 import {
   CommsContext,
   useAutoVideoOrientation,
@@ -45,10 +48,11 @@ import { useClinicComms, type TeleconsultSessionParams } from '../../context/Cli
 import { useAuth } from '../../context/AuthContext';
 import { clinicService, type TeleconsultStatusDto, type TeleconsultGuestInviteDto } from '../../services/clinicService';
 import { notify } from '../../utils/feedback';
-import { createShadows } from '@clinicez/design-tokens';
+import { createShadows, darkColors } from '@clinicez/design-tokens';
 import { getActiveThemeSnapshot, getActiveThemeState, subscribeActiveTheme, theme } from '../../constants/theme';
 import CustomModal from '../ui/Modal';
 import Button from '../ui/Button';
+import SegmentedControl from '../ui/SegmentedControl';
 import ThemedText from '../ui/ThemedText';
 import Icon, { type IconName } from '../ui/Icon';
 
@@ -162,6 +166,16 @@ class WorkstationMediaAdapter implements IMediaRoomAdapter {
     return this.activeAdapter.getRemoteParticipants();
   }
 
+  getActiveSpeakerIdentities(): string[] {
+    return this.activeAdapter.getActiveSpeakerIdentities
+      ? this.activeAdapter.getActiveSpeakerIdentities()
+      : [];
+  }
+
+  isLocalSpeaking(): boolean {
+    return this.activeAdapter.isLocalSpeaking ? this.activeAdapter.isLocalSpeaking() : false;
+  }
+
   getRecordingStream(): MediaStream | null {
     return this.activeAdapter.getRecordingStream();
   }
@@ -208,6 +222,7 @@ class WorkstationMediaAdapter implements IMediaRoomAdapter {
       'trackSubscribed',
       'trackUnsubscribed',
       'localTrackChanged',
+      'activeSpeakersChanged',
       'networkQualityChanged',
       'dataMessageReceived',
       'error',
@@ -219,6 +234,7 @@ class WorkstationMediaAdapter implements IMediaRoomAdapter {
             evt === 'trackSubscribed' ||
             evt === 'trackUnsubscribed' ||
             evt === 'localTrackChanged' ||
+            evt === 'activeSpeakersChanged' ||
             evt === 'networkQualityChanged' ||
             evt === 'reconnecting' ||
             evt === 'reconnected' ||
@@ -458,6 +474,53 @@ const WebVideoTrackView: React.FC<WebVideoTrackViewProps> = React.memo(
     });
   },
 );
+
+const WebAudioTrackView: React.FC<{ track: unknown }> = React.memo(({ track }) => {
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    const el = audioElRef.current;
+    if (!el || !track) return;
+    const attachable = track as {
+      attach?: (element: HTMLMediaElement) => void;
+      detach?: (element?: HTMLMediaElement) => void;
+    };
+    if (typeof attachable.attach === 'function') {
+      attachable.attach(el);
+      return () => {
+        attachable.detach?.(el);
+      };
+    }
+    if (typeof MediaStream !== 'undefined' && track instanceof MediaStreamTrack) {
+      el.srcObject = new MediaStream([track]);
+      return () => {
+        if (el.srcObject) {
+          el.srcObject = null;
+        }
+      };
+    }
+    return undefined;
+  }, [track]);
+
+  if (Platform.OS !== 'web' || !track) return null;
+  return React.createElement('audio', {
+    ref: audioElRef,
+    autoPlay: true,
+    playsInline: true,
+  });
+});
+
+function extractStageInitials(name?: string | null): string {
+  if (!name) return '??';
+  const cleaned = name
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/^(dr|dra|prof|mr|mrs|ms|mx)\.\s+/i, '')
+    .trim();
+  const parts = cleaned.split(/[\s,]+/).filter(Boolean);
+  if (parts.length === 0) return '??';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
 
 function generateClientMessageUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -770,10 +833,9 @@ const SyncedPatientThreadChat: React.FC<TeleconsultInCallChatDrawerProps> = ({
     : undefined;
 
   return (
-    <MessageThread
-      conversationId={activeConvId || callId || 'teleconsult-chat'}
-      conversationTitle={`Chat • ${patientName}`}
-      conversationScope={matchedConv?.scope === 'PatientFacility' ? 'PatientFacility' : 'In-Call Chat'}
+    <ClinicInCallChatPanel
+      conversationTitle={patientName}
+      scopeLabel={matchedConv?.scope === 'PatientFacility' ? 'Patient Request' : 'In-Call'}
       messages={mergedMessages}
       currentUserId={currentUserId}
       onSendMessage={handleSend}
@@ -788,17 +850,10 @@ const SyncedPatientThreadChat: React.FC<TeleconsultInCallChatDrawerProps> = ({
       noticeBannerText={preJoinNoticeText}
       privacyBlurEnabled={privacyBlur}
       onTogglePrivacyBlur={() => setPrivacyBlur((prev) => !prev)}
-      renderPrivacyIcon={(enabled) => renderPrivacyEyeIcon(enabled, activeTheme.resolvedColors)}
       onClose={onClose}
-      renderCloseIcon={() => (
-        <Icon name="close" size={theme.sizes.iconSm} color={activeTheme.resolvedColors.textSecondary} />
-      )}
       canWriteInternalNotes={true}
       isLoading={Boolean(activeConvId && isLoading)}
       error={error?.message ?? null}
-      colors={activeTheme.resolvedColors}
-      shadows={activeCommsShadows}
-      style={staticChatStyles.chatThreadFill}
     />
   );
 };
@@ -806,21 +861,18 @@ const SyncedPatientThreadChat: React.FC<TeleconsultInCallChatDrawerProps> = ({
 export const TeleconsultInCallChatDrawer: React.FC<TeleconsultInCallChatDrawerProps> = (props) => {
   const commsCtx = useContext(CommsContext);
   const [privacyBlur, setPrivacyBlur] = useState(false);
-  const { activeTheme, activeCommsShadows } = useActiveCommsTheme();
 
   if (commsCtx) {
     return <SyncedPatientThreadChat {...props} />;
   }
 
   return (
-    <MessageThread
-      conversationId={props.callId || 'teleconsult-chat'}
-      conversationTitle={`Chat • ${props.patientName}`}
-      conversationScope="In-Call Session"
+    <ClinicInCallChatPanel
+      conversationTitle={props.patientName}
+      scopeLabel="In-Call"
       messages={props.dataChannelMessages}
       currentUserId={props.currentUserId}
       onSendMessage={(text, isInternal) => props.onSendDataChannelMessage(text, isInternal)}
-      onResendMessage={async () => {}}
       noticeBannerText={
         !props.hasRemoteParticipant
           ? 'Patient has not joined the video room yet — public messages will be delivered automatically when they join.'
@@ -828,15 +880,8 @@ export const TeleconsultInCallChatDrawer: React.FC<TeleconsultInCallChatDrawerPr
       }
       privacyBlurEnabled={privacyBlur}
       onTogglePrivacyBlur={() => setPrivacyBlur((prev) => !prev)}
-      renderPrivacyIcon={(enabled) => renderPrivacyEyeIcon(enabled, activeTheme.resolvedColors)}
       onClose={props.onClose}
-      renderCloseIcon={() => (
-        <Icon name="close" size={theme.sizes.iconSm} color={activeTheme.resolvedColors.textSecondary} />
-      )}
       canWriteInternalNotes={true}
-      colors={activeTheme.resolvedColors}
-      shadows={activeCommsShadows}
-      style={staticChatStyles.chatThreadFill}
     />
   );
 };
@@ -965,6 +1010,11 @@ export function ActiveTeleconsultModal({
   const [stagingVideoTrack, setStagingVideoTrack] = useState<MediaStreamTrack | null>(null);
   const [stagingHardwareNote, setStagingHardwareNote] = useState<string>('Initializing camera & mic...');
   const [micLevel, setMicLevel] = useState<number>(0);
+  const [micBands, setMicBands] = useState<readonly number[]>([0, 0, 0, 0]);
+  const [waitingShellHeight, setWaitingShellHeight] = useState<number | null>(null);
+  const [isWaitingShellClamped, setIsWaitingShellClamped] = useState<boolean>(false);
+  const [waitingShellTransitionReady, setWaitingShellTransitionReady] = useState<boolean>(false);
+  const waitingShellContentRef = useRef<any>(null);
 
   const isDoctor = user?.role === 'Doctor' || user?.role === 'Admin';
   const callId = teleconsultSession.callId || '';
@@ -975,7 +1025,6 @@ export function ActiveTeleconsultModal({
   const recordingSessionIdRef = useRef<string | null>(
     teleconsultSession.activeRecordingSessionId ?? null,
   );
-  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const dockWrapperRef = useRef<any>(null);
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const pendingPreJoinDataMessagesRef = useRef<string[]>([]);
@@ -999,6 +1048,10 @@ export function ActiveTeleconsultModal({
   const [dataChannelMessages, setDataChannelMessages] = useState<ThreadMessage[]>([]);
   const [dockedTooltip, setDockedTooltip] = useState<string | null>(null);
   const [isPipActive, setIsPipActive] = useState<boolean>(false);
+  const [isVideoMirrored, setIsVideoMirrored] = useState<boolean>(false);
+  const handleToggleMirror = useCallback(() => {
+    setIsVideoMirrored((prev) => !prev);
+  }, []);
   const {
     videoOrientation,
     toggleOrientation: handleToggleOrientation,
@@ -1075,7 +1128,9 @@ export function ActiveTeleconsultModal({
       setCachedAppointmentInvite(appointmentId, reusableInvite);
       setActiveInvite(reusableInvite);
       setPatientInviteUrl(reusableInvite.inviteUrl);
-    } else {
+    }
+
+    if (teleconsultSession.patientHasDateOfBirth !== false) {
       void clinicService
         .createTeleconsultGuestInvite(appointmentId)
         .then(([invite, inviteErr]) => {
@@ -1091,17 +1146,24 @@ export function ActiveTeleconsultModal({
     return () => {
       isMounted = false;
     };
-  }, [appointmentId, teleconsultSession.initialInvite]);
+  }, [appointmentId, teleconsultSession.initialInvite, teleconsultSession.patientHasDateOfBirth]);
 
   const resolvedClinicianName = useMemo(() => {
+    const isGenericLabel = (val?: string | null) =>
+      !val ||
+      !val.trim() ||
+      val.trim() === 'Clinic Attending' ||
+      val.trim() === 'Attending Physician' ||
+      val.trim() === 'Attending Clinician';
+
+    if (!isGenericLabel(teleconsultSession.clinicianName)) {
+      return teleconsultSession.clinicianName.trim();
+    }
+    if (!isGenericLabel(hydratedStatus?.clinicianName)) {
+      return hydratedStatus!.clinicianName!.trim();
+    }
     if (isDoctor && user?.name) {
       return user.name;
-    }
-    if (teleconsultSession.clinicianName && teleconsultSession.clinicianName !== 'Clinic Attending') {
-      return teleconsultSession.clinicianName;
-    }
-    if (hydratedStatus?.clinicianName) {
-      return hydratedStatus.clinicianName;
     }
     return 'Attending Clinician';
   }, [isDoctor, user?.name, teleconsultSession.clinicianName, hydratedStatus?.clinicianName]);
@@ -1110,6 +1172,12 @@ export function ActiveTeleconsultModal({
     teleconsultSession.patientId || hydratedStatus?.patientId;
   const resolvedPatientName =
     teleconsultSession.patientName || hydratedStatus?.patientName || 'Patient';
+  const authenticatedStaffName = useMemo(
+    () => user?.name?.trim() || resolvedClinicianName,
+    [user?.name, resolvedClinicianName],
+  );
+  const authenticatedStaffRole: 'Clinician' | 'Staff' =
+    user?.role === 'Doctor' ? 'Clinician' : 'Staff';
 
   // Legacy compatibility: handleSharePatientLink = useCallback(async () => {
   //   if (!appointmentId) return;
@@ -1210,6 +1278,17 @@ export function ActiveTeleconsultModal({
     [],
   );
 
+  const renderMirrorIcon = useCallback(
+    (props?: { color?: string; size?: number }) => (
+      <Icon
+        name="flipHorizontal"
+        size={props?.size ?? theme.sizes.iconMd}
+        color={props?.color ?? theme.colors.text}
+      />
+    ),
+    [],
+  );
+
   const stopStagingStream = useCallback(() => {
     const stream = stagingStreamRef.current;
     if (stream) {
@@ -1245,8 +1324,13 @@ export function ActiveTeleconsultModal({
   const session = useCallSession(callId, {
     appointmentId,
     participantIdentity: user?.id ? `staff:${user.id}` : undefined,
-    participantName: resolvedClinicianName,
+    participantName: authenticatedStaffName,
+    participantRole: authenticatedStaffRole,
+    announcePresence: true,
+    isVideoMirrored,
     remoteParticipantDisplayName: resolvedPatientName,
+    clinicianDisplayName: resolvedClinicianName,
+    patientDisplayName: resolvedPatientName,
     isDoctor,
     mediaAdapter,
     initialPaymentState: {
@@ -1257,6 +1341,7 @@ export function ActiveTeleconsultModal({
       ),
       canAdmit:
         teleconsultSession.paymentStatus === 'Paid' ||
+        teleconsultSession.paymentPolicy === 'Postpaid' ||
         teleconsultSession.paymentPolicy === 'Exempt' ||
         teleconsultSession.paymentStatus === 'Overridden',
       isYakapExempt: false,
@@ -1358,14 +1443,23 @@ export function ActiveTeleconsultModal({
           ? 'approved'
           : 'requested';
       void mediaAdapter.sendDataMessage(
-        JSON.stringify({
-          type: 'recording_consent_requested',
-          recordingSessionId: res?.id,
-        }),
+        JSON.stringify(
+          nextStatus === 'approved'
+            ? {
+                type: 'recording_started',
+                recordingSessionId: res?.id,
+                recordingStartedAtUtc: new Date().toISOString(),
+              }
+            : {
+                type: 'recording_consent_requested',
+                recordingSessionId: res?.id,
+              },
+        ),
       );
       return {
         recordingSessionId: res?.id,
         status: nextStatus,
+        initialSegmentIndex: typeof res?.segmentCount === 'number' ? res.segmentCount : 0,
       };
     },
     onRespondRecordingConsent: async (approved, reason) => {
@@ -1376,20 +1470,74 @@ export function ActiveTeleconsultModal({
           rejectionReason: reason,
         });
       }
+      if (!approved) {
+        recordingSessionIdRef.current = null;
+      }
+      void mediaAdapter
+        .sendDataMessage(
+          JSON.stringify(
+            approved
+              ? {
+                  type: 'recording_started',
+                  recordingSessionId: sid,
+                  recordingStartedAtUtc: new Date().toISOString(),
+                }
+              : {
+                  type: 'recording_consent_cancelled',
+                  recordingSessionId: sid,
+                  reason: reason || 'Patient declined recording consent',
+                },
+          ),
+        )
+        .catch(() => {});
+    },
+    onCancelRecordingConsent: async (reason) => {
+      const sid = recordingSessionIdRef.current || session.recordingState.recordingSessionId;
+      recordingSessionIdRef.current = null;
+      if (sid && !sid.startsWith('local-preview-')) {
+        try {
+          await clinicService.revokeRecordingConsent(
+            sid,
+            reason || 'Clinician cancelled recording request',
+          );
+        } catch {
+          // Best-effort cleanup of pending recording session
+        }
+      }
+      void mediaAdapter
+        .sendDataMessage(
+          JSON.stringify({
+            type: 'recording_consent_cancelled',
+            recordingSessionId: sid,
+            reason: reason || 'Clinician cancelled recording request',
+          }),
+        )
+        .catch(() => {});
     },
     onRevokeRecordingConsent: async (reason) => {
       const sid = recordingSessionIdRef.current || session.recordingState.recordingSessionId;
       if (sid && !sid.startsWith('local-preview-')) {
         await clinicService.revokeRecordingConsent(sid, reason);
       }
+      void mediaAdapter
+        .sendDataMessage(
+          JSON.stringify({
+            type: 'recording_stopped',
+            recordingSessionId: sid,
+          }),
+        )
+        .catch(() => {});
     },
     onSegmentUploaded: async (segment) => {
       const sid = recordingSessionIdRef.current || session.recordingState.recordingSessionId;
       if (sid && !sid.startsWith('local-preview-')) {
-        await clinicService.uploadRecordingSegment(sid, segment.bytes, {
+        const [, err] = await clinicService.uploadRecordingSegment(sid, segment.bytes, {
           segmentIndex: segment.segmentIndex,
           durationMs: segment.durationMs,
         });
+        if (err) {
+          throw err;
+        }
       }
     },
     onFinalizeRecording: async (sid) => {
@@ -1427,21 +1575,35 @@ export function ActiveTeleconsultModal({
   }, [closeTeleconsultWaitingRoom, mediaAdapter, stopStagingStream]);
 
   const handleEndCall = useCallback(async () => {
+    const wasRecording = session.recordingState.isRecording;
     try {
       try {
-        await mediaAdapter.sendDataMessage(
-          JSON.stringify({
-            type: 'call_ended_by_clinician',
-            endedAtUtc: new Date().toISOString(),
-          }),
-        );
+        await Promise.race([
+          mediaAdapter.sendDataMessage(
+            JSON.stringify({
+              type: 'call_ended_by_clinician',
+              endedAtUtc: new Date().toISOString(),
+            }),
+          ),
+          new Promise<void>((resolve) => setTimeout(resolve, 500)),
+        ]);
       } catch {
         // Non-blocking fallback
       }
       if (session.endCall) {
-        await session.endCall();
+        await Promise.race([
+          session.endCall(),
+          new Promise<void>((resolve) => setTimeout(resolve, wasRecording ? 12000 : 2500)),
+        ]);
       }
-      notify.success('Consultation ended.');
+      if (wasRecording) {
+        notify.success(
+          'Consultation ended. Recording saved encrypted to Patient Chart → Encounters.',
+          { durationMs: 7000 },
+        );
+      } else {
+        notify.success('Consultation ended.');
+      }
     } catch {
       notify.error('Failed to end teleconsultation call.');
     } finally {
@@ -1481,6 +1643,11 @@ export function ActiveTeleconsultModal({
         const msg =
           err?.message ||
           'Live video server could not be reached. Could not connect to consultation call.';
+        if (/prepaid|unpaid|override reason/i.test(msg)) {
+          notify.error(msg);
+          setIsInCall(false);
+          return;
+        }
         setVideoServerError(msg);
         setIsInCall(false);
       }
@@ -1576,7 +1743,22 @@ export function ActiveTeleconsultModal({
           }
         } else if (parsed.type === 'recording_consent_response') {
           if (typeof parsed.approved === 'boolean') {
-            void session.recordingState.respondToRecordingConsent(parsed.approved, parsed.reason);
+            const approved = parsed.approved;
+            void session.recordingState
+              .respondToRecordingConsent(approved, parsed.reason)
+              .then(() => {
+                if (approved) {
+                  notify.success('Patient approved recording. Encrypted recording has started.', {
+                    durationMs: 4500,
+                  });
+                } else {
+                  notify.info(
+                    'Patient declined the recording request. Consultation continues without recording.',
+                    { durationMs: 6000 },
+                  );
+                }
+              })
+              .catch(() => {});
           }
         }
       } catch {
@@ -1619,6 +1801,17 @@ export function ActiveTeleconsultModal({
     }
   }, [hasRemoteParticipant, session.recordingState]);
 
+  const handleCancelRecordingRequest = useCallback(async () => {
+    try {
+      if (session.recordingState.cancelRecordingConsent) {
+        await session.recordingState.cancelRecordingConsent('Clinician cancelled recording request');
+      }
+      notify.info('Recording consent request cancelled.');
+    } catch (err: any) {
+      notify.error(err?.message || 'Could not cancel the recording consent request.');
+    }
+  }, [session.recordingState]);
+
   const handleSendDataChannelMessage = useCallback(
     async (text: string, isInternal: boolean, clientMessageId?: string) => {
       const id = clientMessageId || `dc-staff-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1631,7 +1824,7 @@ export function ActiveTeleconsultModal({
           conversationId: callId || 'teleconsult-chat',
           senderType: 'Staff',
           senderId: user?.id,
-          senderDisplayName: resolvedClinicianName,
+          senderDisplayName: authenticatedStaffName,
           contentText: text,
           visibility: isInternal ? 'Internal' : 'Public',
           state: 'Received',
@@ -1643,8 +1836,9 @@ export function ActiveTeleconsultModal({
         const payload = JSON.stringify({
           type: 'chat',
           id,
-          senderName: resolvedClinicianName,
-          senderRole: 'Clinician',
+          senderId: user?.id || 'staff-clinician',
+          senderName: authenticatedStaffName,
+          senderRole: authenticatedStaffRole,
           text,
           sentAtUtc,
         });
@@ -1659,7 +1853,7 @@ export function ActiveTeleconsultModal({
         }
       }
     },
-    [callId, commsCtx, mediaAdapter, resolvedClinicianName, user?.id],
+    [authenticatedStaffName, authenticatedStaffRole, callId, commsCtx, mediaAdapter, user?.id],
   );
 
   const handleMessagePatient = useCallback(async () => {
@@ -1707,6 +1901,105 @@ export function ActiveTeleconsultModal({
         setStagingHardwareNote('Browser preview unavailable');
         return;
       }
+
+      // Responsive ~30fps time-domain RMS + 4 vocal-band audio sampler (shared by video+audio & audio-only)
+      let rafId: number | null = null;
+      let unlockAudioCleanup: (() => void) | null = null;
+      const attachAudioMeter = (targetStream: MediaStream) => {
+        const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx || targetStream.getAudioTracks().length === 0) return;
+        const ctx = new AudioCtx() as AudioContext;
+        audioContext = ctx;
+        const tryResume = () => {
+          if (ctx.state === 'suspended') {
+            void ctx.resume().catch(() => {});
+          }
+        };
+        tryResume();
+        if (typeof window !== 'undefined') {
+          window.addEventListener('pointerdown', tryResume, { passive: true });
+          window.addEventListener('keydown', tryResume, { passive: true });
+          unlockAudioCleanup = () => {
+            window.removeEventListener('pointerdown', tryResume);
+            window.removeEventListener('keydown', tryResume);
+          };
+        }
+        const source = ctx.createMediaStreamSource(targetStream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.35;
+        source.connect(analyser);
+
+        const timeData = new Uint8Array(analyser.fftSize);
+        const freqData = new Uint8Array(analyser.frequencyBinCount);
+        let smoothLevel = 0;
+        const smoothBands = [0, 0, 0, 0];
+        let lastEmit = 0;
+
+        const sample = (now: number) => {
+          if (cancelled) return;
+          rafId = requestAnimationFrame(sample);
+          if (now - lastEmit < 33) return;
+          lastEmit = now;
+
+          const audioTrack = targetStream.getAudioTracks()[0];
+          if (!audioTrack || !audioTrack.enabled) {
+            if (smoothLevel > 0) {
+              smoothLevel = 0;
+              smoothBands.fill(0);
+              setMicLevel(0);
+              setMicBands([0, 0, 0, 0]);
+            }
+            return;
+          }
+
+          analyser.getByteTimeDomainData(timeData);
+          let sqSum = 0;
+          for (let i = 0; i < timeData.length; i += 1) {
+            const centered = (timeData[i] - 128) / 128;
+            sqSum += centered * centered;
+          }
+          const rms = Math.sqrt(sqSum / timeData.length);
+          const rawLevel = rms < 0.003 ? 0 : Math.min(100, Math.round(Math.pow(rms * 8.5, 0.58) * 100));
+          smoothLevel = rawLevel > smoothLevel ? rawLevel : Math.round(smoothLevel * 0.72 + rawLevel * 0.28);
+
+          analyser.getByteFrequencyData(freqData);
+          // 4 vocal frequency bands across ~180 Hz – 4.5 kHz
+          const bandRanges: Array<[number, number]> = [
+            [1, 3],
+            [3, 7],
+            [7, 14],
+            [14, 24],
+          ];
+          const nextBands = bandRanges.map(([start, end], idx) => {
+            let peak = 0;
+            for (let b = start; b < Math.min(end, freqData.length); b += 1) {
+              if (freqData[b] > peak) peak = freqData[b];
+            }
+            const freqBoost = Math.min(100, Math.round(Math.pow((peak / 255) * 1.45, 0.7) * 100));
+            const combined =
+              rawLevel === 0
+                ? 0
+                : Math.max(Math.round(rawLevel * (idx === 1 || idx === 2 ? 1.05 : 0.82)), freqBoost);
+            const prev = smoothBands[idx];
+            const next = combined > prev ? combined : Math.round(prev * 0.7 + combined * 0.3);
+            smoothBands[idx] = next;
+            return next;
+          });
+
+          setMicLevel(smoothLevel);
+          setMicBands(nextBands);
+        };
+
+        rafId = requestAnimationFrame(sample);
+        meterTimer = {
+          stop: () => {
+            if (rafId !== null) cancelAnimationFrame(rafId);
+            unlockAudioCleanup?.();
+          },
+        } as any;
+      };
+
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
         if (cancelled) {
@@ -1724,26 +2017,7 @@ export function ActiveTeleconsultModal({
         setStagingVideoTrack(vTrack);
         setStagingHardwareNote(vTrack ? 'Camera & Mic Ready' : 'Mic Ready • No Camera');
 
-        // Start lightweight mic level sampler
-        const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
-        if (AudioCtx && stream.getAudioTracks().length > 0) {
-          const ctx = new AudioCtx() as AudioContext;
-          audioContext = ctx;
-          const source = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 256;
-          source.connect(analyser);
-          const data = new Uint8Array(analyser.frequencyBinCount);
-          meterTimer = setInterval(() => {
-            analyser.getByteFrequencyData(data);
-            let sum = 0;
-            for (let i = 0; i < data.length; i += 1) {
-              sum += data[i];
-            }
-            const avg = sum / Math.max(1, data.length);
-            setMicLevel(Math.min(100, Math.round(avg * 2.2)));
-          }, 150);
-        }
+        attachAudioMeter(stream);
       } catch {
         // Fallback to audio-only when camera hardware is missing or blocked
         try {
@@ -1758,6 +2032,7 @@ export function ActiveTeleconsultModal({
           });
           setStagingVideoTrack(null);
           setStagingHardwareNote('Audio Only • No Camera Detected');
+          attachAudioMeter(audioOnly);
         } catch {
           if (!cancelled) {
             setStagingVideoTrack(null);
@@ -1771,7 +2046,13 @@ export function ActiveTeleconsultModal({
 
     return () => {
       cancelled = true;
-      if (meterTimer) clearInterval(meterTimer);
+      if (meterTimer) {
+        if (typeof (meterTimer as any).stop === 'function') {
+          (meterTimer as any).stop();
+        } else {
+          clearInterval(meterTimer);
+        }
+      }
       if (audioContext) audioContext.close().catch(() => {});
     };
     // Only re-acquire when transitioning into/out of call or callId changes
@@ -1795,6 +2076,7 @@ export function ActiveTeleconsultModal({
     });
     if (!session.mediaTracks.isMicEnabled) {
       setMicLevel(0);
+      setMicBands([0, 0, 0, 0]);
     }
   }, [isActuallyInCall, session.mediaTracks.isMicEnabled]);
 
@@ -1825,6 +2107,24 @@ export function ActiveTeleconsultModal({
     dockCallStage();
     revealPatientChart();
   }, [dockCallStage, revealPatientChart]);
+
+  const handleStopRecordingInStage = useCallback(async () => {
+    try {
+      await session.recordingState.revokeRecordingConsent('Clinician stopped recording');
+      notify.success('Recording stopped and saved encrypted to Patient Chart → Encounters.', {
+        durationMs: 7000,
+        action:
+          onOpenConsultationChart || onNavigateToChart
+            ? {
+                label: 'Open Chart',
+                onPress: handleDockAndOpenChart,
+              }
+            : undefined,
+      });
+    } catch (err: any) {
+      notify.error(err?.message || 'Could not stop the active recording.');
+    }
+  }, [handleDockAndOpenChart, onNavigateToChart, onOpenConsultationChart, session.recordingState]);
 
   const mappedPaymentStatus = mapToCommsPaymentStatus(
     session.paymentState.status || teleconsultSession.paymentStatus,
@@ -1871,43 +2171,19 @@ export function ActiveTeleconsultModal({
     e?.stopPropagation?.();
   }, []);
 
-  // Continuously attach remote patient audio track across both full-screen and docked layouts
-  useEffect(() => {
-    if (Platform.OS !== 'web' || !isActuallyInCall) return;
-    const el = remoteAudioRef.current;
-    if (!el) return;
+  const [callDurationSeconds, setCallDurationSeconds] = useState(0);
 
-    const remoteAudioTrack = mediaAdapter.getRemoteAudioTrack();
-    if (!remoteAudioTrack) {
-      if (el.srcObject) {
-        el.srcObject = null;
-      }
+  // Live Call Duration Timer (persists across dock/maximize transitions for the active call)
+  useEffect(() => {
+    if (!isActuallyInCall) {
+      setCallDurationSeconds(0);
       return;
     }
-
-    const attachable = remoteAudioTrack as {
-      attach?: (element: HTMLMediaElement) => void;
-      detach?: (element?: HTMLMediaElement) => void;
-    };
-
-    if (typeof attachable.attach === 'function') {
-      attachable.attach(el);
-      return () => {
-        attachable.detach?.(el);
-      };
-    }
-
-    if (typeof MediaStream !== 'undefined' && remoteAudioTrack instanceof MediaStreamTrack) {
-      el.srcObject = new MediaStream([remoteAudioTrack]);
-      return () => {
-        if (el.srcObject) {
-          el.srcObject = null;
-        }
-      };
-    }
-
-    return undefined;
-  }, [isActuallyInCall, isCallStageDocked, mediaAdapter, mediaRevision]);
+    const interval = setInterval(() => {
+      setCallDurationSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [isActuallyInCall]);
 
   // MediaSession API Integration on Web
   useEffect(() => {
@@ -2205,6 +2481,52 @@ export function ActiveTeleconsultModal({
     [activeTheme.resolvedColors, isDarkTheme],
   );
 
+  const isLocalSpeaking = Boolean(
+    session.participants.find((p) => p.isLocal)?.isSpeaking || mediaAdapter.isLocalSpeaking(),
+  );
+
+  // Merge live LiveKit remote snapshots with session participant labels so every remote tile has accurate name/role/tracks/speaking state
+  const resolvedRemoteEntries = (() => {
+    void mediaRevision;
+    const sessionRemotesById = new Map(
+      session.participants.filter((p) => !p.isLocal).map((p) => [p.identity, p]),
+    );
+    return remoteParticipants.map((rp) => {
+      const sp = sessionRemotesById.get(rp.identity);
+      const name = sp?.name || rp.name || resolvedPatientName;
+      const role = sp?.role;
+      const videoTrack = rp.videoTrack ?? mediaAdapter.getRemoteVideoTrack(rp.identity);
+      const screenShareTrack = rp.screenShareTrack ?? null;
+      const audioTrack = rp.audioTrack ?? mediaAdapter.getRemoteAudioTrack(rp.identity);
+      return {
+        identity: rp.identity,
+        name,
+        role,
+        isSpeaking: Boolean(rp.isSpeaking || sp?.isSpeaking),
+        isMicActive: Boolean(rp.isAudioEnabled),
+        isCameraActive: Boolean(rp.isVideoEnabled),
+        isScreenSharing: Boolean(rp.isScreenSharing || screenShareTrack),
+        isVideoMirrored: Boolean(sp?.isVideoMirrored),
+        videoTrack,
+        screenShareTrack,
+        audioTrack,
+      };
+    });
+  })();
+
+  const remoteAudioTracks = (() => {
+    const tracks = resolvedRemoteEntries
+      .filter((entry) => Boolean(entry.audioTrack))
+      .map((entry) => ({ identity: entry.identity, track: entry.audioTrack }));
+    if (tracks.length === 0) {
+      const fallbackAudio = mediaAdapter.getRemoteAudioTrack();
+      if (fallbackAudio) {
+        tracks.push({ identity: 'remote-audio-fallback', track: fallbackAudio });
+      }
+    }
+    return tracks;
+  })();
+
   const remoteAudioElement =
     Platform.OS === 'web' && isActuallyInCall ? (
       <View
@@ -2214,11 +2536,9 @@ export function ActiveTeleconsultModal({
         pointerEvents="none"
         aria-hidden={true}
       >
-        {React.createElement('audio', {
-          ref: remoteAudioRef,
-          autoPlay: true,
-          playsInline: true,
-        })}
+        {remoteAudioTracks.map((entry) => (
+          <WebAudioTrackView key={entry.identity} track={entry.track} />
+        ))}
       </View>
     ) : null;
 
@@ -2267,15 +2587,63 @@ export function ActiveTeleconsultModal({
     </View>
   ) : null;
 
+  useEffect(() => {
+    if (Platform.OS !== 'web' || isActuallyInCall || isCallStageDocked) {
+      setWaitingShellHeight(null);
+      setIsWaitingShellClamped(false);
+      setWaitingShellTransitionReady(false);
+      return;
+    }
+    const rawNode = waitingShellContentRef.current;
+    const el: HTMLElement | null =
+      rawNode instanceof HTMLElement ? rawNode : (rawNode?.node as HTMLElement | null) ?? null;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+
+    let rafUnlock: number | null = null;
+    const syncHeight = () => {
+      const naturalHeight = Math.ceil(el.getBoundingClientRect().height);
+      if (naturalHeight <= 0) return;
+      const maxViewportHeight = Math.floor(window.innerHeight * 0.92);
+      const clamped = naturalHeight > maxViewportHeight;
+      const nextHeight = clamped ? maxViewportHeight : naturalHeight;
+      setIsWaitingShellClamped(clamped);
+      setWaitingShellHeight((prev) => (prev !== null && Math.abs(prev - nextHeight) < 2 ? prev : nextHeight));
+      if (rafUnlock === null) {
+        rafUnlock = requestAnimationFrame(() => {
+          setWaitingShellTransitionReady(true);
+        });
+      }
+    };
+
+    syncHeight();
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    window.addEventListener('resize', syncHeight, { passive: true });
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', syncHeight);
+      if (rafUnlock !== null) cancelAnimationFrame(rafUnlock);
+    };
+  }, [isActuallyInCall, isCallStageDocked]);
+
   // Unified Floating Draggable Frame: Coupled PiP Video (Top) + Ultra-Thin ~38px Dock Bar (Bottom)
   if (isActuallyInCall && isCallStageDocked) {
     void mediaRevision;
-    const remoteVideoTrack = Platform.OS === 'web' ? mediaAdapter.getRemoteVideoTrack() : null;
+    const activeScreenRemote = resolvedRemoteEntries.find((entry) => entry.isScreenSharing && entry.screenShareTrack);
+    const activeSpeakerRemote = resolvedRemoteEntries.find((entry) => entry.isSpeaking && entry.videoTrack);
+    const primaryPipEntry = activeScreenRemote ?? activeSpeakerRemote ?? resolvedRemoteEntries[0];
+    const remoteVideoTrack =
+      Platform.OS === 'web'
+        ? (activeScreenRemote?.screenShareTrack ??
+          activeSpeakerRemote?.videoTrack ??
+          mediaAdapter.getRemoteVideoTrack())
+        : null;
     const localVideoTrack =
       Platform.OS === 'web' && (session.mediaTracks.isCameraEnabled || session.mediaTracks.isScreenSharing)
         ? mediaAdapter.getLocalVideoTrack()
         : null;
     const primaryPipTrack = remoteVideoTrack;
+    const isPrimaryPipMirrored = Boolean(primaryPipEntry?.isVideoMirrored) && !activeScreenRemote;
 
     return (
       <>
@@ -2330,7 +2698,7 @@ export function ActiveTeleconsultModal({
                     <WebVideoTrackView
                       track={primaryPipTrack}
                       muted={true}
-                      mirror={false}
+                      mirror={isPrimaryPipMirrored}
                     />
                   </View>
                 ) : (
@@ -2374,7 +2742,7 @@ export function ActiveTeleconsultModal({
                     <WebVideoTrackView
                       track={localVideoTrack}
                       muted={true}
-                      mirror={!session.mediaTracks.isScreenSharing}
+                      mirror={isVideoMirrored && !session.mediaTracks.isScreenSharing}
                       objectFit={session.mediaTracks.isScreenSharing ? 'contain' : 'cover'}
                       onIntrinsicDimensions={
                         !session.mediaTracks.isScreenSharing ? reportVideoDimensions : undefined
@@ -2563,10 +2931,14 @@ export function ActiveTeleconsultModal({
           shadows={activeCommsShadows}
           userRole={isDoctor ? 'Clinician' : 'Staff'}
           participantName={resolvedPatientName}
-          selfName={user?.name || 'You'}
+          selfName={authenticatedStaffName}
           hideHeader
+          callDurationSeconds={callDurationSeconds}
           videoOrientation={videoOrientation}
           onToggleOrientation={handleToggleOrientation}
+          isVideoMirrored={isVideoMirrored}
+          onToggleMirror={handleToggleMirror}
+          isLocalSpeaking={isLocalSpeaking}
           networkQuality={networkQuality}
           remoteStatusLabel={
             networkQuality === 'reconnecting'
@@ -2577,6 +2949,7 @@ export function ActiveTeleconsultModal({
           }
           renderIcon={renderCommsIcon}
           renderParticipantsIcon={renderParticipantsIcon}
+          renderMirrorIcon={renderMirrorIcon}
           isMicEnabled={session.mediaTracks.isMicEnabled}
           isCameraEnabled={session.mediaTracks.isCameraEnabled}
           isScreenSharing={session.mediaTracks.isScreenSharing}
@@ -2584,10 +2957,26 @@ export function ActiveTeleconsultModal({
           onToggleMic={session.mediaTracks.toggleMic}
           onToggleCamera={session.mediaTracks.toggleCamera}
           onToggleScreenShare={canShareScreen ? handleToggleScreenShare : undefined}
-          isRecording={session.recordingState.isRecording}
-          recordingDurationSeconds={session.recordingState.recordingDurationSeconds}
+          isRecording={
+            session.recordingState.isRecording || Boolean(session.recordingState.isRemoteRecording)
+          }
+          recordingDurationSeconds={
+            session.recordingState.isRecording
+              ? session.recordingState.recordingDurationSeconds
+              : session.recordingState.remoteRecordingStartedAtUtc
+                ? Math.max(
+                    0,
+                    Math.floor(
+                      (Date.now() - Date.parse(session.recordingState.remoteRecordingStartedAtUtc)) /
+                        1000,
+                    ),
+                  )
+                : 0
+          }
           onStartRecording={handleStartRecordingInStage}
-          canStartRecording={effectiveRecordingPolicy !== 'Disabled'}
+          canStartRecording={
+            effectiveRecordingPolicy !== 'Disabled' && !session.recordingState.isRemoteRecording
+          }
           isRecordDisabled={!hasRemoteParticipant}
           recordButtonTooltip={
             !hasRemoteParticipant
@@ -2595,8 +2984,10 @@ export function ActiveTeleconsultModal({
               : 'Request patient consent to record'
           }
           recordingConsentStatus={session.recordingState.consentStatus}
-          onStopRecording={() => session.recordingState.revokeRecordingConsent('Clinician stopped recording')}
-          canStopRecording={true}
+          onCancelRecordingRequest={handleCancelRecordingRequest}
+          onStopRecording={handleStopRecordingInStage}
+          canStopRecording={session.recordingState.isRecording}
+          groupSecondaryControls={true}
           isChatOpen={isChatOpen}
           unreadChatCount={unreadChatCount}
           onToggleChat={handleToggleChat}
@@ -2613,36 +3004,203 @@ export function ActiveTeleconsultModal({
           isPipSupported={isPipSupported}
           isPipActive={isPipActive}
           onEndCall={() => setIsConfirmEndCallOpen(true)}
+          onSoloLeave={handleEndCall}
           renderCustomVideoSurface={(trackType) => {
             if (Platform.OS !== 'web') return undefined;
-            if (
-              trackType === 'local' &&
-              !session.mediaTracks.isCameraEnabled &&
-              !session.mediaTracks.isScreenSharing
-            ) {
-              return undefined;
-            }
-            const track =
-              trackType === 'local'
-                ? mediaAdapter.getLocalVideoTrack()
-                : mediaAdapter.getRemoteVideoTrack();
-            if (!track) return undefined;
-            // Keep DOM <video> instance stable across unrelated renders
             void mediaRevision;
-            const isScreenShareActive =
-              trackType === 'local'
-                ? session.mediaTracks.isScreenSharing
-                : (mediaAdapter.getRemoteParticipants?.()?.some((p) => p.isScreenSharing) ?? false);
-            const mirrorLocal = trackType === 'local' && !session.mediaTracks.isScreenSharing;
-            const fitMode = isScreenShareActive ? 'contain' : 'cover';
+
+            if (trackType === 'local') {
+              if (!session.mediaTracks.isCameraEnabled && !session.mediaTracks.isScreenSharing) {
+                return undefined;
+              }
+              const localTrack = mediaAdapter.getLocalVideoTrack();
+              if (!localTrack) return undefined;
+              const isLocalScreen = session.mediaTracks.isScreenSharing;
+              return (
+                <WebVideoTrackView
+                  track={localTrack}
+                  muted={true}
+                  mirror={isVideoMirrored && !isLocalScreen}
+                  objectFit={isLocalScreen ? 'contain' : 'cover'}
+                  onIntrinsicDimensions={!isLocalScreen ? reportVideoDimensions : undefined}
+                />
+              );
+            }
+
+            // Multi-participant grid (2+ remote participants)
+            if (resolvedRemoteEntries.length >= 2) {
+              const screenSharer = resolvedRemoteEntries.find(
+                (entry) => entry.isScreenSharing && entry.screenShareTrack,
+              );
+              const renderTile = (
+                entry: (typeof resolvedRemoteEntries)[number],
+                tileStyle: any,
+                forceCameraOnly = false,
+              ) => {
+                const trackToRender = forceCameraOnly
+                  ? entry.videoTrack
+                  : entry.screenShareTrack || entry.videoTrack;
+                const isScreen = !forceCameraOnly && Boolean(entry.screenShareTrack);
+                return (
+                  <View
+                    key={`${entry.identity}${forceCameraOnly ? '-cam' : ''}`}
+                    testID={`remote-participant-tile-${entry.identity}`}
+                    data-testid={`remote-participant-tile-${entry.identity}`}
+                    {...(Platform.OS === 'web'
+                      ? ({ 'data-speaking': entry.isSpeaking ? 'true' : 'false' } as any)
+                      : {})}
+                    style={[
+                      styles.remoteGridTile,
+                      tileStyle,
+                      entry.isSpeaking && styles.remoteGridTileSpeaking,
+                    ]}
+                  >
+                    {trackToRender ? (
+                      <WebVideoTrackView
+                        track={trackToRender}
+                        muted={true}
+                        mirror={entry.isVideoMirrored && !isScreen}
+                        objectFit={isScreen ? 'contain' : 'cover'}
+                      />
+                    ) : (
+                      <View style={styles.remoteTileAvatarFallback}>
+                        <View style={styles.remoteTileAvatarCircle}>
+                          <ThemedText variant="title" color={theme.colors.onPrimary}>
+                            {extractStageInitials(entry.name)}
+                          </ThemedText>
+                        </View>
+                        <ThemedText variant="caption" color={darkColors.textLight}>
+                          Camera is turned off
+                        </ThemedText>
+                      </View>
+                    )}
+
+                    {/* Bottom-left frosted nameplate — steady dimensions & typography; speaking is indicated by the tile border glow */}
+                    <View
+                      style={styles.remoteTileNameplate}
+                      pointerEvents="none"
+                    >
+                      {!entry.isMicActive ? (
+                        <Icon name="micOff" size={12} color={darkColors.emergency} />
+                      ) : null}
+                      <ThemedText
+                        variant="captionBold"
+                        color={darkColors.text}
+                        numberOfLines={1}
+                        style={styles.remoteTileNameText}
+                      >
+                        {entry.name}
+                      </ThemedText>
+                    </View>
+                  </View>
+                );
+              };
+
+              if (screenSharer) {
+                return (
+                  <View
+                    testID="multi-participant-video-grid"
+                    data-testid="multi-participant-video-grid"
+                    style={[
+                      styles.remoteGridStage,
+                      isCompactScreen && styles.remoteGridStageCompact,
+                    ]}
+                  >
+                    <View style={styles.remoteSpotlightMain}>
+                      {renderTile(screenSharer, styles.remoteTileFlexFull, false)}
+                    </View>
+                    <View
+                      style={[
+                        styles.remoteSpotlightStrip,
+                        isCompactScreen && styles.remoteSpotlightStripCompact,
+                      ]}
+                    >
+                      {resolvedRemoteEntries.map((entry) =>
+                        renderTile(entry, styles.remoteTileFlexFull, true),
+                      )}
+                    </View>
+                  </View>
+                );
+              }
+
+              const isTwoRemotes = resolvedRemoteEntries.length === 2;
+              const isGridFour = resolvedRemoteEntries.length <= 4;
+              return (
+                <View
+                  testID="multi-participant-video-grid"
+                  data-testid="multi-participant-video-grid"
+                  style={[
+                    styles.remoteGridStage,
+                    isTwoRemotes
+                      ? isCompactScreen
+                        ? styles.remoteGridTwoCompact
+                        : styles.remoteGridTwoRow
+                      : styles.remoteGridMultiWrap,
+                  ]}
+                >
+                  {resolvedRemoteEntries.map((entry) =>
+                    renderTile(
+                      entry,
+                      isTwoRemotes
+                        ? styles.remoteTileFlexFull
+                        : isGridFour
+                          ? styles.remoteTileQuarter
+                          : styles.remoteTileSixth,
+                    ),
+                  )}
+                </View>
+              );
+            }
+
+            // Single remote participant (full-bleed with subtle nameplate & active speaker indicator)
+            const singleEntry = resolvedRemoteEntries[0];
+            const track =
+              singleEntry?.screenShareTrack ||
+              singleEntry?.videoTrack ||
+              mediaAdapter.getRemoteVideoTrack();
+            if (!track) return undefined;
+            const isScreenShareActive = Boolean(
+              singleEntry?.screenShareTrack ||
+                (mediaAdapter.getRemoteParticipants?.()?.some((p) => p.isScreenSharing) ?? false),
+            );
             return (
-              <WebVideoTrackView
-                track={track}
-                muted={true}
-                mirror={mirrorLocal}
-                objectFit={fitMode}
-                onIntrinsicDimensions={!session.mediaTracks.isScreenSharing ? reportVideoDimensions : undefined}
-              />
+              <View style={styles.remoteGridStage}>
+                <View
+                  {...(Platform.OS === 'web'
+                    ? ({ 'data-speaking': singleEntry?.isSpeaking ? 'true' : 'false' } as any)
+                    : {})}
+                  style={[
+                    styles.remoteGridTile,
+                    styles.remoteTileFlexFull,
+                    singleEntry?.isSpeaking && styles.remoteGridTileSpeaking,
+                  ]}
+                >
+                  <WebVideoTrackView
+                    track={track}
+                    muted={true}
+                    mirror={Boolean(singleEntry?.isVideoMirrored) && !isScreenShareActive}
+                    objectFit={isScreenShareActive ? 'contain' : 'cover'}
+                  />
+                  {singleEntry ? (
+                    <View
+                      style={styles.remoteTileNameplate}
+                      pointerEvents="none"
+                    >
+                      {!singleEntry.isMicActive ? (
+                        <Icon name="micOff" size={12} color={darkColors.emergency} />
+                      ) : null}
+                      <ThemedText
+                        variant="captionBold"
+                        color={darkColors.text}
+                        numberOfLines={1}
+                        style={styles.remoteTileNameText}
+                      >
+                        {singleEntry.name}
+                      </ThemedText>
+                    </View>
+                  ) : null}
+                </View>
+              </View>
             );
           }}
           renderChatDrawer={() => (
@@ -2655,6 +3213,23 @@ export function ActiveTeleconsultModal({
               dataChannelMessages={dataChannelMessages}
               onSendDataChannelMessage={handleSendDataChannelMessage}
               onClose={handleToggleChat}
+            />
+          )}
+          renderParticipantsDrawer={() => (
+            <ClinicParticipantsSidebar
+              selfName={authenticatedStaffName}
+              participantName={resolvedPatientName}
+              participants={session.participants}
+              hasRemoteParticipant={hasRemoteParticipant}
+              isMicEnabled={session.mediaTracks.isMicEnabled}
+              isCameraEnabled={session.mediaTracks.isCameraEnabled}
+              isScreenSharing={session.mediaTracks.isScreenSharing}
+              isLocalSpeaking={isLocalSpeaking}
+              patientLink={patientInviteUrl}
+              patientPin={activeInvite?.otp}
+              onSharePatientLink={handleSharePatientLink}
+              onCopyPatientPin={handleCopyPatientPin}
+              onClose={handleToggleParticipants}
             />
           )}
         />
@@ -2676,33 +3251,69 @@ export function ActiveTeleconsultModal({
     >
       <View style={[styles.overlay, isCompactScreen && styles.overlayCompact]}>
         <View
-          style={[styles.modalCard, isCompactScreen && styles.modalCardCompact]}
+          style={[
+            styles.modalCard,
+            isCompactScreen && styles.modalCardCompact,
+            Platform.OS === 'web' && waitingShellHeight !== null
+              ? ({
+                  height: waitingShellHeight,
+                  transition: waitingShellTransitionReady
+                    ? 'height 240ms cubic-bezier(0.22, 1, 0.36, 1), max-width 240ms cubic-bezier(0.22, 1, 0.36, 1)'
+                    : 'none',
+                } as any)
+              : null,
+          ]}
           testID="teleconsult-waiting-room-modal"
           role="dialog"
         >
+          <View
+            ref={waitingShellContentRef}
+            style={[styles.modalCardContentFlow, isWaitingShellClamped && styles.modalCardContentClamped]}
+          >
           <View style={[styles.headerBar, isCompactScreen && styles.headerBarCompact]}>
             <View style={styles.headerTitleGroup}>
-              <Icon name="video" size={theme.sizes.iconMd} color={theme.colors.primary} />
-              <ThemedText variant="title" color={theme.colors.text} style={styles.headerTitleText}>
-                Virtual Waiting Room
-              </ThemedText>
+              <View style={styles.headerIconBadge}>
+                <Icon name="video" size={theme.sizes.iconSm} color={theme.colors.textSecondary} />
+              </View>
+              <View style={styles.headerTitleCopy}>
+                <ThemedText variant="title" color={theme.colors.text} style={styles.headerTitleText}>
+                  Virtual Waiting Room
+                </ThemedText>
+              </View>
             </View>
             <View style={styles.headerRightActions}>
-              <TouchableOpacity
+              {!isCompactScreen ? (
+                <View style={styles.headerStatusPill}>
+                  <View
+                    style={[
+                      styles.headerStatusDot,
+                      !session.paymentState.canAdmit && styles.headerStatusDotPending,
+                    ]}
+                  />
+                  <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                    {session.paymentState.canAdmit ? 'Ready to Admit' : 'Payment Pending'}
+                  </ThemedText>
+                </View>
+              ) : null}
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="close"
+                iconOnly
                 testID="btn-close-waiting-room"
-                data-testid="btn-close-waiting-room"
-                style={styles.headerCloseButton}
-                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                onPress={handleCancelCall}
                 accessibilityLabel="Close teleconsult waiting room"
-                accessibilityRole="button"
-              >
-                <Icon name="close" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
-              </TouchableOpacity>
+                onPress={handleCancelCall}
+              />
             </View>
           </View>
 
-          <View style={[styles.body, isCompactScreen && styles.bodyCompact]}>
+          <View
+            style={[
+              styles.body,
+              isWaitingShellClamped && styles.bodyClamped,
+              isCompactScreen && styles.bodyCompact,
+            ]}
+          >
             <CallWaitingRoom
               callId={callId}
               appointmentId={appointmentId}
@@ -2715,13 +3326,111 @@ export function ActiveTeleconsultModal({
               hideHeader
               videoOrientation={videoOrientation}
               onToggleOrientation={handleToggleOrientation}
-              mediaModeLabel={stagingHardwareNote}
+              isVideoMirrored={isVideoMirrored}
+              onToggleMirror={handleToggleMirror}
+              mediaModeLabel={
+                session.mediaTracks.isCameraEnabled && stagingVideoTrack
+                  ? undefined
+                  : stagingHardwareNote
+              }
               isCameraEnabled={session.mediaTracks.isCameraEnabled}
               isMicEnabled={session.mediaTracks.isMicEnabled}
               onToggleCamera={session.mediaTracks.toggleCamera}
               onToggleMic={session.mediaTracks.toggleMic}
               micLevel={micLevel}
+              micBands={micBands}
+              renderPaymentPolicyControl={({ value, disabled, onChange }) => (
+                <SegmentedControl<'Prepaid' | 'Postpaid' | 'Exempt'>
+                  fullWidth
+                  size="sm"
+                  disabled={disabled}
+                  accessibilityLabel="Facility Payment Policy"
+                  value={value}
+                  onChange={onChange}
+                  options={[
+                    { value: 'Prepaid', label: 'Prepaid' },
+                    { value: 'Postpaid', label: 'Postpaid' },
+                    { value: 'Exempt', label: 'Exempt' },
+                  ]}
+                />
+              )}
+              renderOverrideAction={({ onPress }) => (
+                <Button
+                  title="Staff Admission Override"
+                  variant="outline"
+                  size="xs"
+                  accessibilityLabel="Staff Plain-Note Override"
+                  onPress={onPress}
+                />
+              )}
+              renderFooterActions={({
+                isCompact,
+                isDoctor: isClinicianRole,
+                isAdmitBlocked,
+                isAdmitting,
+                isReadyToAdmit,
+                videoServerUnavailable,
+                videoServerBannerMessage,
+                isRetryingVideoServer,
+                onCancel,
+                onAdmit,
+                onEnterCall: onEnter,
+                onRetryVideoServer,
+              }) => (
+                <>
+                  <Button
+                    title="Cancel / Leave"
+                    variant="secondary"
+                    size="md"
+                    onPress={onCancel}
+                    style={isCompact ? styles.waitingFooterBtnCompact : undefined}
+                  />
+                  {videoServerUnavailable ? (
+                    <Button
+                      testID="btn-retry-video-server"
+                      title={
+                        isRetryingVideoServer
+                          ? 'Retrying Video Server...'
+                          : 'Video Server Unavailable • Retry'
+                      }
+                      variant="danger"
+                      size="md"
+                      loading={isRetryingVideoServer}
+                      disabled={isRetryingVideoServer}
+                      tooltip={
+                        videoServerBannerMessage ||
+                        'Live video server could not be reached. Click to retry.'
+                      }
+                      accessibilityLabel="Video Server Unavailable — Retry"
+                      onPress={onRetryVideoServer}
+                      style={isCompact ? styles.waitingFooterPrimaryCompact : undefined}
+                    />
+                  ) : isClinicianRole ? (
+                    <Button
+                      title={isAdmitting ? 'Admitting Patient...' : 'Admit Patient to Call'}
+                      variant="primary"
+                      size="md"
+                      icon="video"
+                      loading={isAdmitting}
+                      disabled={isAdmitBlocked || isAdmitting}
+                      onPress={onAdmit}
+                      style={isCompact ? styles.waitingFooterPrimaryCompact : undefined}
+                    />
+                  ) : (
+                    <Button
+                      title={isReadyToAdmit ? 'Enter Consultation Room' : 'Waiting for Clinician...'}
+                      variant="primary"
+                      size="md"
+                      icon="video"
+                      disabled={!isReadyToAdmit}
+                      onPress={onEnter}
+                      style={isCompact ? styles.waitingFooterPrimaryCompact : undefined}
+                    />
+                  )}
+                </>
+              )}
               renderIcon={renderCommsIcon}
+              renderMirrorIcon={renderMirrorIcon}
               patientLink={patientInviteUrl}
               onSharePatientLink={handleSharePatientLink}
               patientPin={activeInvite?.otp}
@@ -2732,7 +3441,7 @@ export function ActiveTeleconsultModal({
                     <WebVideoTrackView
                       track={stagingVideoTrack}
                       muted
-                      mirror
+                      mirror={isVideoMirrored}
                       onIntrinsicDimensions={reportVideoDimensions}
                     />
                   );
@@ -2792,6 +3501,7 @@ export function ActiveTeleconsultModal({
               onCancelCall={handleCancelCall}
             />
           </View>
+          </View>
         </View>
       </View>
     </CustomModal>
@@ -2811,27 +3521,53 @@ const createStyles = () => StyleSheet.create({
     maxWidth: 960,
     maxHeight: '92%',
     backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.lg,
+    borderRadius: theme.radii.xl,
     overflow: 'hidden',
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     ...theme.shadows.lg,
   },
+  modalCardContentFlow: {
+    width: '100%',
+  },
+  modalCardContentClamped: {
+    flex: 1,
+    minHeight: 0,
+  },
   headerBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.md,
     paddingHorizontal: theme.spacing.lg,
-    paddingVertical: theme.spacing.sm,
+    paddingVertical: theme.spacing.md,
     borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceSubtle,
+    borderBottomColor: theme.colors.borderLight,
+    backgroundColor: theme.colors.surface,
   },
   headerTitleGroup: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-start',
     gap: theme.spacing.sm,
+  },
+  headerIconBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.borderLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  headerTitleCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
   headerTitleText: {
     lineHeight: 22,
@@ -2841,21 +3577,41 @@ const createStyles = () => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
+    gap: theme.spacing.sm,
+    flexShrink: 0,
   },
-  headerCloseButton: {
-    width: 32,
-    height: 32,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.primarySubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
+  headerStatusPill: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    ...theme.shadows.brandSubtle,
+    gap: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.sm + 2,
+    paddingVertical: theme.spacing.xs,
+    borderRadius: theme.radii.full,
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.borderLight,
+  },
+  headerStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: theme.radii.full,
+    backgroundColor: theme.colors.routine,
+  },
+  headerStatusDotPending: {
+    backgroundColor: theme.colors.warning,
   },
   body: {
+    width: '100%',
+  },
+  bodyClamped: {
     flex: 1,
-    minHeight: 540,
+    minHeight: 0,
+  },
+  waitingFooterBtnCompact: {
+    flex: 1,
+  },
+  waitingFooterPrimaryCompact: {
+    flex: 2,
   },
   stagingPlaceholder: {
     alignItems: 'center',
@@ -3175,5 +3931,145 @@ const createStyles = () => StyleSheet.create({
   },
   dockedPatientNameCompact: {
     maxWidth: 120,
+  },
+  singleRemoteStageWrapper: {
+    width: '100%',
+    height: '100%',
+    position: 'relative',
+    overflow: 'hidden',
+    borderWidth: 2,
+    borderColor: darkColors.transparent,
+    ...(Platform.OS === 'web'
+      ? ({ transition: 'border-color 220ms ease, box-shadow 220ms ease' } as any)
+      : {}),
+  },
+  singleRemoteStageSpeaking: {
+    borderColor: darkColors.primary,
+    ...(Platform.OS === 'web'
+      ? ({
+          boxShadow: `inset 0 0 0 1px ${darkColors.primary}, inset 0 0 24px ${darkColors.primaryBorder}`,
+        } as any)
+      : {}),
+  },
+  singleRemoteNameplate: {
+    position: 'absolute',
+    left: theme.spacing.md,
+    bottom: theme.spacing.md,
+    maxWidth: '72%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: theme.spacing.xs,
+    borderRadius: theme.radii.full,
+    backgroundColor: darkColors.overlay,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: darkColors.borderDark,
+  },
+  singleRemoteNameplateCompact: {
+    bottom: 76,
+  },
+  remoteGridStage: {
+    width: '100%',
+    height: '100%',
+    paddingTop: 56,
+    paddingBottom: 88,
+    paddingHorizontal: theme.spacing.lg,
+    gap: theme.spacing.md,
+    backgroundColor: darkColors.background,
+  },
+  remoteGridStageCompact: {
+    flexDirection: 'column',
+  },
+  remoteGridTwoRow: {
+    flexDirection: 'row',
+  },
+  remoteGridTwoCompact: {
+    flexDirection: 'column',
+  },
+  remoteGridMultiWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignContent: 'stretch',
+    justifyContent: 'center',
+  },
+  remoteSpotlightMain: {
+    flex: 3,
+    minHeight: 0,
+  },
+  remoteSpotlightStrip: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: theme.spacing.sm,
+    minHeight: 0,
+  },
+  remoteSpotlightStripCompact: {
+    maxHeight: 140,
+  },
+  remoteGridTile: {
+    position: 'relative',
+    borderRadius: theme.radii.lg,
+    overflow: 'hidden',
+    backgroundColor: darkColors.surface,
+    borderWidth: 2,
+    borderColor: darkColors.borderDark,
+    ...(Platform.OS === 'web'
+      ? ({ transition: 'border-color 220ms ease, box-shadow 220ms ease' } as any)
+      : {}),
+  },
+  remoteGridTileSpeaking: {
+    borderColor: darkColors.primary,
+    ...(Platform.OS === 'web'
+      ? ({
+          boxShadow: `0 0 0 1px ${darkColors.primary}, 0 0 18px ${darkColors.primaryBorder}`,
+        } as any)
+      : {}),
+  },
+  remoteTileFlexFull: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 0,
+  },
+  remoteTileQuarter: {
+    width: '48.8%',
+    height: '48.5%',
+  },
+  remoteTileSixth: {
+    width: '32%',
+    height: '48.5%',
+  },
+  remoteTileAvatarFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.sm,
+    backgroundColor: darkColors.surface,
+    padding: theme.spacing.md,
+  },
+  remoteTileAvatarCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: theme.radii.full,
+    backgroundColor: theme.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  remoteTileNameplate: {
+    position: 'absolute',
+    left: theme.spacing.sm,
+    bottom: theme.spacing.sm,
+    maxWidth: '88%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: theme.spacing.xs,
+    borderRadius: theme.radii.full,
+    backgroundColor: darkColors.overlay,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: darkColors.borderDark,
+  },
+  remoteTileNameText: {
+    flexShrink: 1,
   },
 });

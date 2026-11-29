@@ -316,7 +316,8 @@ describe('Teleconsultation UX Polish & 5Fixes Regression Suite', () => {
             : el.props?.testID === 'call-stage-local-pip'
         );
         expect(pipShareOn).not.toBeNull();
-        expect(getTextContent(pipShareOn).trim()).toBe('');
+        expect(getTextContent(pipShareOn)).not.toContain('Cam Off');
+        expect(getTextContent(pipShareOn).trim()).toBe('Wave Ambray');
         harnessShareOn.unmount();
       }
     });

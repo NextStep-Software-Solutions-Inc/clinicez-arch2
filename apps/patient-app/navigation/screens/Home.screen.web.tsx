@@ -541,35 +541,52 @@ export default function HomeScreenWeb() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+    width: '100%',
+    minWidth: 0,
+    overflow: 'hidden',
     position: 'relative',
   },
   flex: {
     flex: 1,
+    width: '100%',
+    minWidth: 0,
   },
   scrollContent: {
     width: '100%',
+    maxWidth: '100%',
     alignItems: 'center',
-  },
+    boxSizing: 'border-box',
+  } as any,
   maxContainer: {
     width: '100%',
     maxWidth: 1120,
+    minWidth: 0,
   },
   desktopGrid: {
+    width: '100%',
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'flex-start',
   },
   mobileStack: {
+    width: '100%',
+    minWidth: 0,
     flexDirection: 'column',
   },
   primaryCol: {
     flex: 1.15,
+    flexBasis: 0,
     minWidth: 0,
+    overflow: 'hidden',
   },
   secondaryCol: {
     flex: 1,
+    flexBasis: 0,
     minWidth: 0,
+    overflow: 'hidden',
   },
   fullCol: {
     width: '100%',
+    minWidth: 0,
   },
 });

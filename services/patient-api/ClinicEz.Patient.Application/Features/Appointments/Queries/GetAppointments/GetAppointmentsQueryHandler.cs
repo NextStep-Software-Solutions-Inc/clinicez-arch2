@@ -58,6 +58,14 @@ public sealed class GetAppointmentsQueryHandler
                 }
             }
 
+            var effectiveServiceType = appt.ServiceType ?? clinicDto?.ServiceType;
+            var isTeleconsult =
+                clinicDto?.IsTeleconsult == true ||
+                string.Equals(clinicDto?.AppointmentType, "Teleconsult", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(effectiveServiceType, "Teleconsult", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(effectiveServiceType, "Teleconsultation", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(effectiveServiceType, "virtual", StringComparison.OrdinalIgnoreCase);
+
             dtos.Add(new AppointmentDto(
                 appt.Id,
                 appt.ClinicId,
@@ -68,7 +76,7 @@ public sealed class GetAppointmentsQueryHandler
                     provider?.Specialty ?? clinicDto?.Provider?.Specialty,
                     provider?.AvatarUrl ?? clinicDto?.Provider?.AvatarUrl
                 ),
-                appt.ServiceType ?? clinicDto?.ServiceType,
+                effectiveServiceType,
                 appt.ScheduledAt.ToString("O"),
                 appt.DurationMinutes,
                 appt.Status.ToString(),
@@ -78,7 +86,12 @@ public sealed class GetAppointmentsQueryHandler
                 clinicDto?.ClinicalAssessment,
                 clinicDto?.DoctorPlan,
                 clinicDto?.PrescriptionsSummary,
-                clinicDto?.PrescriptionPublicVerificationUrl
+                clinicDto?.PrescriptionPublicVerificationUrl,
+                clinicDto?.AppointmentType ?? (isTeleconsult ? "Teleconsult" : "InPerson"),
+                isTeleconsult,
+                clinicDto?.CallId,
+                clinicDto?.PaymentPolicy,
+                clinicDto?.PaymentStatus
             ));
         }
 

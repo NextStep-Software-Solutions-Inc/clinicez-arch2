@@ -43,6 +43,7 @@ public sealed class EndTeleconsultCallCommandHandler : IRequestHandler<EndTeleco
     private readonly IInteropPublisher _publisher;
     private readonly ISender _sender;
     private readonly ILogger<EndTeleconsultCallCommandHandler> _logger;
+    private readonly IRepository<Patient>? _patientRepo;
 
     public EndTeleconsultCallCommandHandler(
         IRepository<Appointment> appointmentRepo,
@@ -52,7 +53,8 @@ public sealed class EndTeleconsultCallCommandHandler : IRequestHandler<EndTeleco
         IClinicContext clinicContext,
         IInteropPublisher publisher,
         ISender sender,
-        ILogger<EndTeleconsultCallCommandHandler> logger)
+        ILogger<EndTeleconsultCallCommandHandler> logger,
+        IRepository<Patient>? patientRepo = null)
     {
         _appointmentRepo = appointmentRepo;
         _sessionRepo = sessionRepo;
@@ -62,6 +64,7 @@ public sealed class EndTeleconsultCallCommandHandler : IRequestHandler<EndTeleco
         _publisher = publisher;
         _sender = sender;
         _logger = logger;
+        _patientRepo = patientRepo;
     }
 
     public async Task<TeleconsultCallEndResultDto> Handle(EndTeleconsultCallCommand request, CancellationToken ct)
@@ -116,11 +119,23 @@ public sealed class EndTeleconsultCallCommandHandler : IRequestHandler<EndTeleco
         appointment.Status = AppointmentStatus.Completed;
         await _unitOfWork.SaveChangesAsync(ct);
 
-        // 5. Enqueue comms.call.state.changed (Status: Ended)
+        // 5. Enqueue comms.call.state.changed (Status: Ended) targeting CloudPatientId when linked
+        var cloudPatientId = appointment.Patient?.CloudPatientId;
+        if ((!cloudPatientId.HasValue || cloudPatientId.Value == Guid.Empty) && _patientRepo != null)
+        {
+            cloudPatientId = await _patientRepo.Query()
+                .Where(p => p.Id == appointment.PatientId && p.ClinicId == _clinicContext.ClinicId)
+                .Select(p => p.CloudPatientId)
+                .FirstOrDefaultAsync(ct);
+        }
+        var targetPatientPartyId = (cloudPatientId.HasValue && cloudPatientId.Value != Guid.Empty)
+            ? cloudPatientId.Value
+            : appointment.PatientId;
+
         _publisher.Enqueue(
             InteropTypes.CommsCallStateChanged,
             Party.ForFacility(_clinicContext.TenantId, _clinicContext.ClinicId.ToString(), FacilityType.Clinic),
-            Party.ForPatient(appointment.PatientId.ToString()),
+            Party.ForPatient(targetPatientPartyId.ToString()),
             callId,
             new CommsCallStateChangedPayload(
                 CallId: callId,

@@ -34,7 +34,12 @@ public sealed record GetClinicPatientsQuery(
     Guid? StaffId = null,
     Guid? DoctorId = null,
     IReadOnlyList<Guid>? RoomIds = null,
-    DateOnly? QueueDate = null) : IRequest<IReadOnlyList<ClinicPatientDto>>
+    DateOnly? QueueDate = null,
+    int? MinAge = null,
+    int? MaxAge = null,
+    string? Sex = null,
+    string? QueueStatus = null,
+    string? Coverage = null) : IRequest<IReadOnlyList<ClinicPatientDto>>
 {
     public string? EffectiveCursorLastName => CursorLastName ?? AfterLastName;
     public string? EffectiveCursorFirstName => CursorFirstName ?? AfterFirstName;
@@ -62,15 +67,24 @@ public sealed class GetClinicPatientsQueryHandler : IRequestHandler<GetClinicPat
 
     public async Task<IReadOnlyList<ClinicPatientDto>> Handle(GetClinicPatientsQuery request, CancellationToken ct)
     {
+        var tz = ClinicTimeZoneResolver.ResolveTimeZone("Asia/Manila");
+        var localToday = request.QueueDate ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
+
         IQueryable<Patient> baseQuery = ApplyRelationalBaseFilters(_patientRepo.Query().AsNoTracking(), request);
+        baseQuery = await ApplyQueueStatusFilterAsync(
+            baseQuery,
+            request.QueueStatus,
+            localToday,
+            _queueRepo,
+            _encounterRepo,
+            _invoiceRepo,
+            ct);
 
         var isMyPatients = string.Equals(request.FilterMode, "MY_PATIENTS", StringComparison.OrdinalIgnoreCase);
         var effectiveStaffId = request.StaffId ?? request.DoctorId;
         var relatedPatientIds = new List<Guid>();
         if (isMyPatients && effectiveStaffId.HasValue)
         {
-            var tz = ClinicTimeZoneResolver.ResolveTimeZone("Asia/Manila");
-            var localToday = request.QueueDate ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
             var staffId = effectiveStaffId.Value;
             var queuePatientIds = _queueRepo != null
                 ? await _queueRepo.Query()
@@ -189,7 +203,154 @@ public sealed class GetClinicPatientsQueryHandler : IRequestHandler<GetClinicPat
             query = query.Where(p => p.VerificationStatus == filterVs);
         }
 
+        query = ApplyDemographicAndCoverageFilters(
+            query,
+            request.MinAge,
+            request.MaxAge,
+            request.Sex,
+            request.Coverage,
+            request.QueueDate);
+
         return query;
+    }
+
+    public static IQueryable<Patient> ApplyDemographicAndCoverageFilters(
+        IQueryable<Patient> query,
+        int? minAge,
+        int? maxAge,
+        string? sex,
+        string? coverage,
+        DateOnly? referenceDate = null)
+    {
+        if (minAge.HasValue || maxAge.HasValue)
+        {
+            var tz = ClinicTimeZoneResolver.ResolveTimeZone("Asia/Manila");
+            var localToday = referenceDate ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
+            int? minBound = minAge.HasValue ? Math.Max(0, minAge.Value) : null;
+            int? maxBound = maxAge.HasValue ? Math.Max(0, maxAge.Value) : null;
+            if (minBound.HasValue && maxBound.HasValue && minBound.Value > maxBound.Value)
+            {
+                (minBound, maxBound) = (maxBound, minBound);
+            }
+
+            query = query.Where(p => p.DateOfBirth.HasValue);
+
+            if (minBound.HasValue)
+            {
+                var maxBirthDate = localToday.AddYears(-minBound.Value);
+                query = query.Where(p => p.DateOfBirth!.Value <= maxBirthDate);
+            }
+
+            if (maxBound.HasValue)
+            {
+                // Completed age <= maxBound iff DateOfBirth > today - (maxBound + 1) years
+                var exclusiveMinBirthDate = localToday.AddYears(-(maxBound.Value + 1));
+                query = query.Where(p => p.DateOfBirth!.Value > exclusiveMinBirthDate);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(sex) &&
+            !string.Equals(sex.Trim(), "ALL", StringComparison.OrdinalIgnoreCase) &&
+            Enum.TryParse<BiologicalSex>(sex.Trim(), true, out var filterSex))
+        {
+            query = query.Where(p => p.Sex == filterSex);
+        }
+
+        if (!string.IsNullOrWhiteSpace(coverage) &&
+            !string.Equals(coverage.Trim(), "ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            var cov = coverage.Trim().ToUpperInvariant();
+            if (cov == "PHILHEALTH")
+            {
+                query = query.Where(p => !string.IsNullOrWhiteSpace(p.PhilHealthNumber) && p.PhilHealthNumber.Trim().Length > 0);
+            }
+            else if (cov == "SENIOR_ID")
+            {
+                query = query.Where(p => !string.IsNullOrWhiteSpace(p.SeniorCitizenId) && p.SeniorCitizenId.Trim().Length > 0);
+            }
+            else if (cov == "PWD_ID")
+            {
+                query = query.Where(p => !string.IsNullOrWhiteSpace(p.PwdId) && p.PwdId.Trim().Length > 0);
+            }
+        }
+
+        return query;
+    }
+
+    public static async Task<IQueryable<Patient>> ApplyQueueStatusFilterAsync(
+        IQueryable<Patient> query,
+        string? queueStatus,
+        DateOnly localToday,
+        IRepository<QueueItem>? queueRepo,
+        IRepository<ConsultationEncounter>? encounterRepo,
+        IRepository<Invoice>? invoiceRepo,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(queueStatus) ||
+            string.Equals(queueStatus.Trim(), "ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            return query;
+        }
+
+        var normalized = queueStatus.Trim().ToUpperInvariant();
+        if (normalized != "QUEUED" && normalized != "NOT_QUEUED")
+        {
+            return query;
+        }
+
+        var activeQueuedPatientIds = new List<Guid>();
+        if (queueRepo != null)
+        {
+            var rawActiveTickets = await queueRepo.Query()
+                .AsNoTracking()
+                .Where(q => q.QueueDate == localToday &&
+                            q.Status != QueueStatus.Completed &&
+                            q.Status != QueueStatus.Cancelled &&
+                            q.Status != QueueStatus.NoShow &&
+                            q.Status != QueueStatus.DischargedNonDoctor &&
+                            q.Status != QueueStatus.Diverted)
+                .Select(q => new { q.Id, q.PatientId })
+                .ToListAsync(ct);
+
+            if (rawActiveTickets.Count > 0)
+            {
+                var candidateIds = rawActiveTickets.Select(t => t.Id).ToList();
+                var signedQueueIds = encounterRepo != null
+                    ? (await encounterRepo.Query()
+                        .AsNoTracking()
+                        .Where(e => e.QueueItemId.HasValue && candidateIds.Contains(e.QueueItemId.Value) && e.IsSigned)
+                        .Select(e => e.QueueItemId!.Value)
+                        .ToListAsync(ct))
+                        .ToHashSet()
+                    : new HashSet<Guid>();
+
+                var paidQueueIds = invoiceRepo != null
+                    ? (await invoiceRepo.Query()
+                        .AsNoTracking()
+                        .Where(i => i.QueueItemId.HasValue && candidateIds.Contains(i.QueueItemId.Value) && i.Status == InvoiceStatus.Paid && !i.IsDeleted)
+                        .Select(i => i.QueueItemId!.Value)
+                        .ToListAsync(ct))
+                        .ToHashSet()
+                    : new HashSet<Guid>();
+
+                activeQueuedPatientIds = rawActiveTickets
+                    .Where(t => !signedQueueIds.Contains(t.Id) && !paidQueueIds.Contains(t.Id))
+                    .Select(t => t.PatientId)
+                    .Distinct()
+                    .ToList();
+            }
+        }
+
+        if (normalized == "QUEUED")
+        {
+            return activeQueuedPatientIds.Count == 0
+                ? query.Where(_ => false)
+                : query.Where(p => activeQueuedPatientIds.Contains(p.Id));
+        }
+
+        return activeQueuedPatientIds.Count == 0
+            ? query
+            : query.Where(p => !activeQueuedPatientIds.Contains(p.Id));
     }
 
     public static IQueryable<Patient> ApplyPostgresFilterMode(
@@ -381,6 +542,7 @@ public sealed class GetClinicPatientsQueryHandler : IRequestHandler<GetClinicPat
                 p.PwdId,
                 p.BloodType,
                 p.CreatedAt,
+                p.UpdatedAt,
                 p.CustomFields,
                 p.VerificationStatus,
                 p.ClinicEzId,
@@ -596,7 +758,8 @@ public sealed class GetClinicPatientsQueryHandler : IRequestHandler<GetClinicPat
                 GenderIdentity: p.GenderIdentity,
                 Addresses: p.Addresses.Count > 0 ? p.Addresses : null,
                 Guardians: p.Guardians.Count > 0 ? p.Guardians : null,
-                ActiveQueueTickets: activeTicketsList);
+                ActiveQueueTickets: activeTicketsList,
+                UpdatedAt: p.UpdatedAt ?? p.CreatedAt);
         }).ToList().AsReadOnly();
     }
 }

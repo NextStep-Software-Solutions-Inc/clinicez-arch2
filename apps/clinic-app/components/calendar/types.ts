@@ -87,5 +87,6 @@ export interface CalendarHeaderProps {
   onSelectDate?: (date: Date) => void;
   activeDoctorId?: string;
   onDoctorChange?: (doctorId: string | undefined) => void;
-  doctors?: Array<{ id: string; name: string }>;
+  doctors?: Array<{ id: string; name: string; avatarUrl?: string | null }>;
+  onOpenRosters?: () => void;
 }

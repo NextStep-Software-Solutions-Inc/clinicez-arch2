@@ -279,7 +279,7 @@ export default function GeneralSettingsTab(props: GeneralSettingsTabProps) {
             <CardHeader
               icon="heartPulse"
               title="Health Screening & Preventive Assessment"
-              subtitle="Default clinic service catalog item billed on Cashier SOA for Regular health screenings"
+              subtitle="Default service fee billed for regular health screenings"
               rightAction={
                 <Badge
                   label={resolvedScreeningCode}

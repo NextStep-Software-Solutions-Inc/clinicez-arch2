@@ -618,7 +618,7 @@ export default function PhilHealthYakapToolsSection({
         icon="clipboard"
         rightAction={
           formularyLoading || formularyError ? undefined : (
-            <Badge variant="neutral" label={`${filteredFormulary.length} items`} />
+            <Badge variant="neutral" label={`${filteredFormulary.length} ${filteredFormulary.length === 1 ? 'item' : 'items'}`} />
           )
         }
       />

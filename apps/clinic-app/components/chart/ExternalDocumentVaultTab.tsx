@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
 import { theme } from '../../constants/theme';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 import { ThemedText, Badge, Icon, EmptyState, Button } from '../ui';
 import RejectionReasonModal from './RejectionReasonModal';
 import type {
@@ -51,6 +52,7 @@ export default function ExternalDocumentVaultTab({
   onDownloadAttachment,
   onRefreshChart,
 }: ExternalDocumentVaultTabProps) {
+  const { isCompact } = useBreakpoint();
   const [statusFilter, setStatusFilter] = useState<VaultStatusFilter>('ALL');
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [rejectingAttachment, setRejectingAttachment] = useState<ClinicRecordAttachmentRecord | null>(null);
@@ -121,8 +123,8 @@ export default function ExternalDocumentVaultTab({
       {/* ========================================================================= */}
       {/* INLINE STATUS FILTERS (LEFT, NO-WRAP SCROLL) + ATTACH BUTTON (RIGHT)      */}
       {/* ========================================================================= */}
-      <View style={styles.topBar}>
-            <View style={styles.filterScrollWrap}>
+      <View style={[styles.topBar, isCompact && styles.topBarCompact]}>
+            <View style={[styles.filterScrollWrap, isCompact && styles.filterScrollWrapCompact]}>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -249,11 +251,11 @@ export default function ExternalDocumentVaultTab({
                       <View style={styles.quarantineBanner}>
                         <View style={styles.quarantineBannerHeader}>
                           <Icon name="alert" size={14} color={theme.colors.warningText} />
-                          <ThemedText variant="captionBold" color={theme.colors.warningText}>
+                          <ThemedText variant="smallBold" color={theme.colors.warningText}>
                             Self-Enrolled Outside Document - Requires Clinical Verification
                           </ThemedText>
                         </View>
-                        <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                        <ThemedText variant="small" color={theme.colors.textSecondary}>
                           Uploaded by patient during registration. Review film/document clarity, patient identification, and clinical validity before approving into patient EMR chart.
                         </ThemedText>
                       </View>
@@ -264,11 +266,11 @@ export default function ExternalDocumentVaultTab({
                       <View style={styles.cxrStatutoryBox}>
                         <View style={styles.cxrStatutoryTop}>
                           <Icon name="scan" size={14} color={theme.colors.purpleText} />
-                          <ThemedText variant="captionBold" color={theme.colors.purpleText}>
+                          <ThemedText variant="smallBold" color={theme.colors.purpleText}>
                             PhilHealth Chest X-Ray Conformance
                           </ThemedText>
                         </View>
-                        <ThemedText variant="caption" color={theme.colors.text}>
+                        <ThemedText variant="small" color={theme.colors.text}>
                           Findings: Essentially Normal • Observation: No acute infiltrate
                         </ThemedText>
                       </View>
@@ -279,11 +281,11 @@ export default function ExternalDocumentVaultTab({
                       <View style={styles.rejectionNoticeBox}>
                         <View style={styles.rejectionNoticeHeader}>
                           <Icon name="alert" size={14} color={theme.colors.emergencyText} />
-                          <ThemedText variant="captionBold" color={theme.colors.emergencyText}>
+                          <ThemedText variant="smallBold" color={theme.colors.emergencyText}>
                             Rejected Document
                           </ThemedText>
                         </View>
-                        <ThemedText variant="caption" color={theme.colors.emergencyText}>
+                        <ThemedText variant="small" color={theme.colors.emergencyText}>
                           Reason: {att.rejectionReason || 'Document did not meet clinical verification criteria.'}
                         </ThemedText>
                         {att.verifiedByStaffName ? (
@@ -318,7 +320,7 @@ export default function ExternalDocumentVaultTab({
 
                     {/* Notes */}
                     {att.notes ? (
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={{ fontStyle: 'italic' }}>
+                      <ThemedText variant="small" color={theme.colors.textSecondary} style={{ fontStyle: 'italic' }}>
                         Notes: {att.notes}
                       </ThemedText>
                     ) : null}
@@ -327,7 +329,7 @@ export default function ExternalDocumentVaultTab({
                     <View style={styles.cardFooter}>
                       {onDownloadAttachment ? (
                         <Button
-                          variant="subtle"
+                          variant="secondary"
                           size="xs"
                           icon="download"
                           title="View / Download"
@@ -362,7 +364,7 @@ export default function ExternalDocumentVaultTab({
             </View>
           ) : (
             <EmptyState
-              icon="file"
+              icon="folderOpen"
               title="No external documents in vault"
               description="Zero uploaded medical clearances, outside films, or scanned certificates for this patient."
             />
@@ -398,14 +400,20 @@ const styles = StyleSheet.create({
     width: '100%',
     minWidth: 0,
   },
+  topBarCompact: {
+    flexWrap: 'wrap',
+  },
+  filterScrollWrapCompact: {
+    flexBasis: '100%',
+    width: '100%',
+  },
   filterScrollWrap: {
-    flexDirection: 'row',
     flex: 1,
     minWidth: 0,
+    overflow: 'hidden',
   },
   filterScrollView: {
-    flexGrow: 0,
-    flexShrink: 1,
+    width: '100%',
     minWidth: 0,
     maxWidth: '100%',
   },
@@ -458,12 +466,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    paddingBottom: 4,
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    paddingBottom: 6,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.borderLight,
   },
   cardHeaderLeft: {
     flex: 1,
+    minWidth: 180,
+    maxWidth: '100%',
     gap: 2,
   },
   titleRow: {

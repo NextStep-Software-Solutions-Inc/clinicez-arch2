@@ -2,11 +2,17 @@ export { default as ThemedText, type ThemedTextProps, type TextVariant } from '.
 export { Text, TextInput } from './Text';
 export { default as Icon, IconSlot, ICONS, resolveIconName, type IconName, type IconProps } from './Icon';
 export { default as Badge, type BadgeProps, type BadgeVariant } from './Badge';
+export { default as Chip, type ChipProps, type ChipTone, type ChipSize } from './Chip';
 export { default as Button, type ButtonProps, type ButtonVariant, type ButtonSize } from './Button';
+export { default as Tabs, type TabsProps, type TabOption, type TabsVariant, type TabsSize } from './Tabs';
+export { default as SearchBar, type SearchBarProps, type SearchBarSize } from './SearchBar';
+export { default as GlobalUiTooltip } from './GlobalUiTooltip';
+export { extractNodeText, resolveUiTooltip, buildWebTooltipProps, SINGLE_LINE_TEXT_STYLE } from './textUtils';
 export { Card, CardHeader, CardContent, CardFooter, type CardProps, type CardHeaderProps } from './Card';
 export { default as StatCard, type StatCardProps } from './StatCard';
 export { default as Input, type InputProps } from './Input';
-export { default as ProgressBar, type ProgressBarProps } from './ProgressBar';
+export { default as ProgressBar, type ProgressBarProps, type ProgressBarVariant } from './ProgressBar';
+export { default as RangeSlider, clampRangeValues, type RangeSliderProps } from './RangeSlider';
 export { default as EmptyState, type EmptyStateProps } from './EmptyState';
 export { default as ErrorState, type ErrorStateProps } from './ErrorState';
 export { Skeleton, SkeletonList, SkeletonStat, type SkeletonProps } from './Skeleton';

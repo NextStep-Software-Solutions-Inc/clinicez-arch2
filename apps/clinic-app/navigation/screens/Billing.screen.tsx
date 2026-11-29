@@ -5,6 +5,7 @@ import {
   ScrollView,
   Pressable,
   RefreshControl,
+  Platform,
   useWindowDimensions,
 } from 'react-native';
 import { Alert, notify } from '@utils/feedback';
@@ -599,11 +600,15 @@ export default function BillingScreen() {
         }
       }
 
-      // Check ordered screening labs tied to this visit (Regular screening / PreventiveHealthAssessment)
-      if (!isYakapScreeningVisit && labOrdersData && labOrdersData.length > 0 && (visitScreening || p.visitType === 'PreventiveHealthAssessment')) {
-        const visitLabOrders = labOrdersData.filter(
-          (lo) => lo.status !== 'Cancelled' && (!p.queueItemId || lo.queueItemId === p.queueItemId)
-        );
+      // Check ordered in-clinic labs/diagnostics tied to this visit (regular consultations & screening visits)
+      if (!isYakapScreeningVisit && labOrdersData && labOrdersData.length > 0) {
+        const visitConsultIds = new Set(visitConsultations.map((c) => c.id));
+        const visitLabOrders = labOrdersData.filter((lo) => {
+          if (lo.status === 'Cancelled') return false;
+          if (p.queueItemId && lo.queueItemId === p.queueItemId) return true;
+          if (lo.consultationId && visitConsultIds.has(lo.consultationId)) return true;
+          return !p.queueItemId && visitConsultIds.size === 0;
+        });
         for (const lo of visitLabOrders) {
           for (const labItem of lo.items || []) {
             if (labItem.status === 'Cancelled' || (labItem as any).isDoneOutsideFacility) continue;
@@ -1639,7 +1644,9 @@ export default function BillingScreen() {
                   </View>
                   <ThemedText variant="caption" color={theme.colors.textMuted}>
                     {payTime} • {payment?.method || 'Cash'} • Net: {formatPeso(inv.netAmount)}
-                    {inv.attendingDoctorName ? ` • Dr. ${inv.attendingDoctorName}` : ''}
+                    {inv.attendingDoctorName
+                      ? ` • ${/^dr\.?\s/i.test(inv.attendingDoctorName.trim()) ? inv.attendingDoctorName.trim() : `Dr. ${inv.attendingDoctorName.trim()}`}`
+                      : ''}
                   </ThemedText>
                 </View>
                 <View style={styles.billedActionsRow}>
@@ -1936,7 +1943,9 @@ export default function BillingScreen() {
               Statement of Account: #{activeInvoice.invoiceNumber}
             </ThemedText>
             <ThemedText variant="caption" color={theme.colors.primaryDark}>
-              {activeInvoice.attendingDoctorName ? `Attending: Dr. ${activeInvoice.attendingDoctorName} • ` : ''}
+              {activeInvoice.attendingDoctorName
+                ? `Attending: ${/^dr\.?\s/i.test(activeInvoice.attendingDoctorName.trim()) ? activeInvoice.attendingDoctorName.trim() : `Dr. ${activeInvoice.attendingDoctorName.trim()}`} • `
+                : ''}
               Status: {activeInvoice.status}
             </ThemedText>
           </View>
@@ -2396,7 +2405,7 @@ export default function BillingScreen() {
 
       <View style={styles.settleActionRow}>
         <Button
-          variant="success"
+          variant="primary"
           size="lg"
           icon="check"
           title={
@@ -2455,7 +2464,12 @@ export default function BillingScreen() {
   );
 
   const renderModeSwitcher = () => (
-    <View style={styles.modeSegment}>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={styles.modeSegmentScroll}
+      contentContainerStyle={styles.modeSegment}
+    >
       <Pressable
         style={[styles.modeTab, billingMode === 'queue' && styles.modeTabActive]}
         onPress={() => {
@@ -2607,7 +2621,7 @@ export default function BillingScreen() {
           Walk-In Retail POS
         </ThemedText>
       </Pressable>
-    </View>
+    </ScrollView>
   );
 
   const renderRetailCustomerCard = () => {
@@ -2897,7 +2911,9 @@ export default function BillingScreen() {
                   </View>
                   <ThemedText variant="caption" color={theme.colors.textMuted}>
                     Balance Due: {formatPeso(balance)} • Gross: {formatPeso(inv.grossAmount)}
-                    {inv.attendingDoctorName ? ` • Dr. ${inv.attendingDoctorName}` : ''}
+                    {inv.attendingDoctorName
+                      ? ` • ${/^dr\.?\s/i.test(inv.attendingDoctorName.trim()) ? inv.attendingDoctorName.trim() : `Dr. ${inv.attendingDoctorName.trim()}`}`
+                      : ''}
                   </ThemedText>
                   {inv.notes && (
                     <ThemedText variant="caption" color={theme.colors.emergencyText} numberOfLines={2}>
@@ -3454,15 +3470,21 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
     borderRadius: theme.radii.xs,
   },
+  modeSegmentScroll: {
+    flexGrow: 0,
+    maxWidth: '100%',
+  },
   modeSegment: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
+    alignItems: 'center',
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radii.md,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     padding: theme.spacing.xs,
     gap: theme.spacing.xs,
+    minWidth: '100%',
   },
   modeTab: {
     flexGrow: 1,
@@ -3474,6 +3496,12 @@ const styles = StyleSheet.create({
     paddingVertical: theme.spacing.sm,
     paddingHorizontal: theme.spacing.md,
     borderRadius: theme.radii.sm,
+    ...(Platform.OS === 'web'
+      ? ({
+          cursor: 'pointer',
+          transition: 'background-color 130ms ease, border-color 130ms ease',
+        } as any)
+      : {}),
   },
   modeTabActive: {
     backgroundColor: theme.colors.primarySubtle,

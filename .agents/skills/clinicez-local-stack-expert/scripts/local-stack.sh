@@ -14,12 +14,14 @@ HUB_CONTAINER="clinicez-local-interop-hub"
 PORTAL_CONTAINER="clinicez-local-portal-api"
 CLINIC_CONTAINER="clinicez-local-clinic-api"
 PATIENT_CONTAINER="clinicez-local-patient-api"
+MEDIA_CONTAINER="clinicez-local-media-broker"
 
 PG_USER="${CLINICEZ_LOCAL_PG_USER:-clinicez_local}"
 PG_PASS="${CLINICEZ_LOCAL_PG_PASS:-clinicez_local_dev_password}"
 PG_PORT="${CLINICEZ_LOCAL_PG_PORT:-5439}"
 PG_VOL="v1-sync-api_clinicez_local_pg17_data"
 MINIO_VOL="v1-sync-api_clinicez_local_minio_data"
+CLINIC_STORAGE_VOL="v1-sync-api_clinicez_local_clinic_storage"
 
 find_config_file() {
   if [[ -n "${CLINICEZ_CONFIG_FILE:-}" && -f "${CLINICEZ_CONFIG_FILE}" ]]; then
@@ -106,7 +108,8 @@ generate_env_files() {
 
   local clerk_sk clerk_auth lic_priv lic_pub claim_key xendit_sk xendit_cb
   local clinic_jwt clinic_enc clinic_doc
-  local portal_hub_id portal_hub_sec clinic_hub_id clinic_hub_sec patient_hub_id patient_hub_sec
+  local portal_hub_id portal_hub_sec clinic_hub_id clinic_hub_sec patient_hub_id patient_hub_sec media_hub_id media_hub_sec
+  local livekit_url livekit_api_key livekit_api_secret
 
   clerk_sk="${PORTAL_CLERK_SECRET_KEY:-$(read_cfg_key "PORTAL_CLERK_SECRET_KEY" "${cfg_file}")}"
   [[ -z "$clerk_sk" ]] && clerk_sk="$(read_cfg_key "CLERK_SECRET_KEY" "${cfg_file}")"
@@ -127,20 +130,23 @@ generate_env_files() {
   clinic_doc="${CLINIC_DOCUMENT_SIGNING_KEY:-$(read_cfg_key "CLINIC_DOCUMENT_SIGNING_KEY" "${cfg_file}")}"
   [[ -z "$clinic_doc" ]] && clinic_doc="local-dev-clinic-doc-signing-key-32chars-minimum-2026"
 
-  portal_hub_id="${PORTAL_HUB_CLIENT_ID:-$(read_cfg_key "PORTAL_HUB_CLIENT_ID" "${cfg_file}")}"
-  [[ -z "$portal_hub_id" ]] && portal_hub_id="portal"
-  portal_hub_sec="${PORTAL_HUB_CLIENT_SECRET:-$(read_cfg_key "PORTAL_HUB_CLIENT_SECRET" "${cfg_file}")}"
-  [[ -z "$portal_hub_sec" ]] && portal_hub_sec="local-dev-portal-hub-secret-32chars-2026"
+  # Local Docker interop-hub bootstraps dev-{portal,clinic,patient} with dev-*-secret from
+  # appsettings.Development.json; never pull remote VPS hub secrets from configuration.txt.
+  portal_hub_id="${LOCAL_PORTAL_HUB_CLIENT_ID:-dev-portal}"
+  portal_hub_sec="${LOCAL_PORTAL_HUB_CLIENT_SECRET:-dev-portal-secret}"
 
-  clinic_hub_id="${CLINIC_HUB_CLIENT_ID:-$(read_cfg_key "CLINIC_HUB_CLIENT_ID" "${cfg_file}")}"
-  [[ -z "$clinic_hub_id" ]] && clinic_hub_id="clinic"
-  clinic_hub_sec="${CLINIC_HUB_CLIENT_SECRET:-$(read_cfg_key "CLINIC_HUB_CLIENT_SECRET" "${cfg_file}")}"
-  [[ -z "$clinic_hub_sec" ]] && clinic_hub_sec="local-dev-clinic-hub-secret-32chars-2026"
+  clinic_hub_id="${LOCAL_CLINIC_HUB_CLIENT_ID:-dev-clinic}"
+  clinic_hub_sec="${LOCAL_CLINIC_HUB_CLIENT_SECRET:-dev-clinic-secret}"
 
-  patient_hub_id="${PATIENT_HUB_CLIENT_ID:-$(read_cfg_key "PATIENT_HUB_CLIENT_ID" "${cfg_file}")}"
-  [[ -z "$patient_hub_id" ]] && patient_hub_id="patient"
-  patient_hub_sec="${PATIENT_HUB_CLIENT_SECRET:-$(read_cfg_key "PATIENT_HUB_CLIENT_SECRET" "${cfg_file}")}"
-  [[ -z "$patient_hub_sec" ]] && patient_hub_sec="local-dev-patient-hub-secret-32chars-2026"
+  patient_hub_id="${LOCAL_PATIENT_HUB_CLIENT_ID:-dev-patient}"
+  patient_hub_sec="${LOCAL_PATIENT_HUB_CLIENT_SECRET:-dev-patient-secret}"
+
+  media_hub_id="${LOCAL_MEDIA_HUB_CLIENT_ID:-dev-media}"
+  media_hub_sec="${LOCAL_MEDIA_HUB_CLIENT_SECRET:-dev-media-secret}"
+
+  livekit_url="${LIVEKIT_URL:-$(read_cfg_key "LIVEKIT_URL" "${cfg_file}")}"
+  livekit_api_key="${LIVEKIT_API_KEY:-$(read_cfg_key "LIVEKIT_API_KEY" "${cfg_file}")}"
+  livekit_api_secret="${LIVEKIT_API_SECRET:-$(read_cfg_key "LIVEKIT_API_SECRET" "${cfg_file}")}"
 
   cat > "${ENV_DIR}/interop-hub.local.env" <<EOF
 ASPNETCORE_ENVIRONMENT=Development
@@ -148,7 +154,12 @@ ASPNETCORE_URLS=http://+:8080
 ConnectionStrings__DefaultConnection=Host=${PG_CONTAINER};Port=5432;Database=CLINICEZ-INTEROP_DB;Username=${PG_USER};Password=${PG_PASS}
 Hub__Database__AutoMigrate=true
 Hub__Signing__Required=false
-Hub__Auth__MinBootstrapSecretLength=16
+Hub__Auth__MinBootstrapSecretLength=8
+Hub__Bootstrap__Clients__7__ClientId=${media_hub_id}
+Hub__Bootstrap__Clients__7__Secret=${media_hub_sec}
+Hub__Bootstrap__Clients__7__CellId=cloud
+Hub__Bootstrap__Clients__7__Service=media
+Hub__Bootstrap__Clients__7__Kind=PlatformService
 EOF
 
   cat > "${ENV_DIR}/portal-api.local.env" <<EOF
@@ -168,6 +179,9 @@ FacilityLicense__PublicKeyPem=${lic_pub}
 ClaimToken__SigningKey=${claim_key}
 Xendit__SecretKey=${xendit_sk}
 Xendit__CallbackToken=${xendit_cb}
+LIVEKIT_URL=${livekit_url}
+LIVEKIT_API_KEY=${livekit_api_key}
+LIVEKIT_API_SECRET=${livekit_api_secret}
 Messaging__Transport=Hub
 Messaging__HubUrl=http://${HUB_CONTAINER}:8080
 Messaging__Service=portal
@@ -204,11 +218,30 @@ ASPNETCORE_ENVIRONMENT=Development
 ASPNETCORE_URLS=http://+:8080
 ConnectionStrings__DefaultConnection=Host=${PG_CONTAINER};Port=5432;Database=CLINICEZ-PATIENT_DB;Username=${PG_USER};Password=${PG_PASS}
 Clerk__Authority=${clerk_auth}
+LIVEKIT_URL=${livekit_url}
 Messaging__Transport=Hub
 Messaging__HubUrl=http://${HUB_CONTAINER}:8080
 Messaging__Service=patient
 Messaging__ClientId=${patient_hub_id}
 Messaging__ClientSecret=${patient_hub_sec}
+EOF
+
+  cat > "${ENV_DIR}/media-broker.local.env" <<EOF
+ASPNETCORE_ENVIRONMENT=Development
+ASPNETCORE_URLS=http://+:8080
+ConnectionStrings__DefaultConnection=Host=${PG_CONTAINER};Port=5432;Database=CLINICEZ_MEDIA_DB;Username=${PG_USER};Password=${PG_PASS}
+DbSchema=media
+MediaBroker__AutoMigrate=true
+MediaBroker__AutoProvisionDefaultEntitlement=true
+MediaMetering__AutoProvisionDefaultEntitlement=true
+LIVEKIT_URL=${livekit_url}
+LIVEKIT_API_KEY=${livekit_api_key}
+LIVEKIT_API_SECRET=${livekit_api_secret}
+Messaging__Transport=Hub
+Messaging__HubUrl=http://${HUB_CONTAINER}:8080
+Messaging__Service=media
+Messaging__ClientId=${media_hub_id}
+Messaging__ClientSecret=${media_hub_sec}
 EOF
 
   chmod 600 "${ENV_DIR}"/*.local.env
@@ -273,9 +306,10 @@ build_service_image() {
   case "$svc" in
     interop-hub) docker build -f "${REPO_ROOT}/services/interop-hub/Dockerfile" -t clinicez-local-interop-hub:latest "${REPO_ROOT}" ;;
     portal-api)  docker build -f "${REPO_ROOT}/services/portal-api/Dockerfile" -t clinicez-local-portal-api:latest "${REPO_ROOT}" ;;
-    clinic-api)  docker build -f "${REPO_ROOT}/services/clinic-api/Dockerfile" -t clinicez-local-clinic-api:latest "${REPO_ROOT}" ;;
-    patient-api) docker build -f "${REPO_ROOT}/services/patient-api/Dockerfile" -t clinicez-local-patient-api:latest "${REPO_ROOT}" ;;
-    *) echo "Unknown service: $svc (expected interop-hub|portal-api|clinic-api|patient-api)" >&2; exit 1 ;;
+    clinic-api)   docker build -f "${REPO_ROOT}/services/clinic-api/Dockerfile" -t clinicez-local-clinic-api:latest "${REPO_ROOT}" ;;
+    patient-api)  docker build -f "${REPO_ROOT}/services/patient-api/Dockerfile" -t clinicez-local-patient-api:latest "${REPO_ROOT}" ;;
+    media-broker) docker build -f "${REPO_ROOT}/services/media-broker/Dockerfile" -t clinicez-local-media-broker:latest "${REPO_ROOT}" ;;
+    *) echo "Unknown service: $svc (expected interop-hub|portal-api|clinic-api|patient-api|media-broker)" >&2; exit 1 ;;
   esac
 }
 
@@ -283,10 +317,11 @@ recreate_service_container() {
   local svc="$1"
   local cname image port env_file
   case "$svc" in
-    interop-hub) cname="${HUB_CONTAINER}";     image="clinicez-local-interop-hub:latest"; port="5290"; env_file="${ENV_DIR}/interop-hub.local.env" ;;
-    portal-api)  cname="${PORTAL_CONTAINER}";  image="clinicez-local-portal-api:latest";  port="5000"; env_file="${ENV_DIR}/portal-api.local.env" ;;
-    clinic-api)  cname="${CLINIC_CONTAINER}";  image="clinicez-local-clinic-api:latest";  port="5245"; env_file="${ENV_DIR}/clinic-api.local.env" ;;
-    patient-api) cname="${PATIENT_CONTAINER}"; image="clinicez-local-patient-api:latest"; port="5100"; env_file="${ENV_DIR}/patient-api.local.env" ;;
+    interop-hub)  cname="${HUB_CONTAINER}";     image="clinicez-local-interop-hub:latest";  port="5290"; env_file="${ENV_DIR}/interop-hub.local.env" ;;
+    portal-api)   cname="${PORTAL_CONTAINER}";  image="clinicez-local-portal-api:latest";   port="5000"; env_file="${ENV_DIR}/portal-api.local.env" ;;
+    clinic-api)   cname="${CLINIC_CONTAINER}";  image="clinicez-local-clinic-api:latest";   port="5245"; env_file="${ENV_DIR}/clinic-api.local.env" ;;
+    patient-api)  cname="${PATIENT_CONTAINER}"; image="clinicez-local-patient-api:latest";  port="5100"; env_file="${ENV_DIR}/patient-api.local.env" ;;
+    media-broker) cname="${MEDIA_CONTAINER}";   image="clinicez-local-media-broker:latest"; port="5260"; env_file="${ENV_DIR}/media-broker.local.env" ;;
     *) echo "Unknown service: $svc" >&2; exit 1 ;;
   esac
 
@@ -296,9 +331,14 @@ recreate_service_container() {
   fi
 
   docker rm -f "${cname}" >/dev/null 2>&1 || true
+  local extra_args=()
+  if [[ "$svc" == "clinic-api" ]]; then
+    extra_args+=(-v "${CLINIC_STORAGE_VOL}:/tmp/clinicez-clinic-storage")
+  fi
   docker run -d --name "${cname}" --network "${DOCKER_NET}" \
     -p "127.0.0.1:${port}:8080" \
     --env-file "${env_file}" \
+    ${extra_args[@]+"${extra_args[@]}"} \
     "${image}" >/dev/null
   echo "Started ${cname} -> http://127.0.0.1:${port}"
 }
@@ -333,6 +373,7 @@ cmd_health() {
     "portal-api|http://127.0.0.1:5000/api/v1/contact/info" \
     "clinic-api|http://127.0.0.1:5245/health" \
     "patient-api|http://127.0.0.1:5100/api/v1/directory/search?q=health" \
+    "media-broker|http://127.0.0.1:5260/health" \
     "mailpit|http://127.0.0.1:8025/api/v1/info" \
     "portal-web|http://127.0.0.1:3000/verify/practitioner" \
     "admin-web|http://127.0.0.1:3001/" \
@@ -362,9 +403,11 @@ cmd_up() {
   recreate_service_container portal-api
   recreate_service_container clinic-api
   recreate_service_container patient-api
-  wait_healthy portal-api  "http://127.0.0.1:5000/api/v1/contact/info"
-  wait_healthy clinic-api  "http://127.0.0.1:5245/health"
-  wait_healthy patient-api "http://127.0.0.1:5100/api/v1/directory/search?q=health"
+  recreate_service_container media-broker
+  wait_healthy portal-api   "http://127.0.0.1:5000/api/v1/contact/info"
+  wait_healthy clinic-api   "http://127.0.0.1:5245/health"
+  wait_healthy patient-api  "http://127.0.0.1:5100/api/v1/directory/search?q=health"
+  wait_healthy media-broker "http://127.0.0.1:5260/health"
   configure_mailpit_in_portal_db
   echo "Backend stack is healthy and Portal API mailer is pointed at Mailpit (clinicez-local-mailpit:2525)."
 }
@@ -373,7 +416,7 @@ cmd_rebuild() {
   shift || true
   local targets=("$@")
   if [[ ${#targets[@]} -eq 0 || "${targets[0]}" == "all" ]]; then
-    targets=(interop-hub portal-api clinic-api patient-api)
+    targets=(interop-hub portal-api clinic-api patient-api media-broker)
   fi
   start_infra
   [[ -f "${ENV_DIR}/portal-api.local.env" ]] || generate_env_files
@@ -384,10 +427,11 @@ cmd_rebuild() {
   done
   for svc in "${targets[@]}"; do
     case "$svc" in
-      interop-hub) wait_healthy interop-hub "http://127.0.0.1:5290/health" ;;
-      portal-api)  wait_healthy portal-api  "http://127.0.0.1:5000/api/v1/contact/info"; configure_mailpit_in_portal_db ;;
-      clinic-api)  wait_healthy clinic-api  "http://127.0.0.1:5245/health" ;;
-      patient-api) wait_healthy patient-api "http://127.0.0.1:5100/api/v1/directory/search?q=health" ;;
+      interop-hub)  wait_healthy interop-hub  "http://127.0.0.1:5290/health" ;;
+      portal-api)   wait_healthy portal-api   "http://127.0.0.1:5000/api/v1/contact/info"; configure_mailpit_in_portal_db ;;
+      clinic-api)   wait_healthy clinic-api   "http://127.0.0.1:5245/health" ;;
+      patient-api)  wait_healthy patient-api  "http://127.0.0.1:5100/api/v1/directory/search?q=health" ;;
+      media-broker) wait_healthy media-broker "http://127.0.0.1:5260/health" ;;
     esac
   done
 }
@@ -410,7 +454,7 @@ cmd_start_frontend() {
         NEXT_PUBLIC_PORTAL_API_URL=http://localhost:5000/api/v1 \
         PORTAL_API_URL=http://localhost:5000/api/v1 \
         NEXT_PUBLIC_PATIENT_API_URL=http://localhost:5100/api/v1 \
-        NEXT_PUBLIC_BASE_DOMAIN=localhost \
+        NEXT_PUBLIC_BASE_DOMAIN= \
         NEXT_PUBLIC_PORTAL_URL=http://localhost:3000 \
         NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="${pk}" \
         CLERK_SECRET_KEY="${sk}" \
@@ -473,7 +517,7 @@ cmd_logs() {
 
 cmd_down() {
   docker rm -f \
-    "${PORTAL_CONTAINER}" "${CLINIC_CONTAINER}" "${PATIENT_CONTAINER}" \
+    "${MEDIA_CONTAINER}" "${PORTAL_CONTAINER}" "${CLINIC_CONTAINER}" "${PATIENT_CONTAINER}" \
     "${HUB_CONTAINER}" "${MAILPIT_CONTAINER}" "${MINIO_CONTAINER}" "${PG_CONTAINER}" \
     >/dev/null 2>&1 || true
   echo "Stopped and removed local containers (Docker volumes preserved)."
@@ -485,7 +529,7 @@ cmd_reset_data() {
     exit 1
   fi
   cmd_down
-  docker volume rm -f "${PG_VOL}" "${MINIO_VOL}" >/dev/null 2>&1 || true
+  docker volume rm -f "${PG_VOL}" "${MINIO_VOL}" "${CLINIC_STORAGE_VOL}" >/dev/null 2>&1 || true
   echo "Wiped local Postgres and MinIO Docker volumes."
 }
 

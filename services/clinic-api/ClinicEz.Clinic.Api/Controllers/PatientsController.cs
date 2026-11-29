@@ -38,11 +38,17 @@ public sealed class PatientsController : ControllerBase
         [FromQuery] Guid? doctorId = null,
         [FromQuery] DateOnly? queueDate = null,
         [FromQuery] Guid[]? roomIds = null,
+        [FromQuery] int? minAge = null,
+        [FromQuery] int? maxAge = null,
+        [FromQuery] string? sex = null,
+        [FromQuery] string? queueStatus = null,
+        [FromQuery] string? coverage = null,
         CancellationToken ct = default)
     {
         var result = await _sender.Send(new GetClinicPatientsQuery(
             search, hasAlerts, verificationStatus, filterMode, page, pageSize,
-            StaffId: staffId, DoctorId: doctorId, RoomIds: roomIds, QueueDate: queueDate), ct);
+            StaffId: staffId, DoctorId: doctorId, RoomIds: roomIds, QueueDate: queueDate,
+            MinAge: minAge, MaxAge: maxAge, Sex: sex, QueueStatus: queueStatus, Coverage: coverage), ct);
         return Ok(ApiResponse<IReadOnlyList<ClinicPatientDto>>.Success(result));
     }
 
@@ -54,9 +60,16 @@ public sealed class PatientsController : ControllerBase
         [FromQuery] Guid? doctorId = null,
         [FromQuery] Guid[]? roomIds = null,
         [FromQuery] DateOnly? queueDate = null,
+        [FromQuery] int? minAge = null,
+        [FromQuery] int? maxAge = null,
+        [FromQuery] string? sex = null,
+        [FromQuery] string? queueStatus = null,
+        [FromQuery] string? coverage = null,
         CancellationToken ct = default)
     {
-        var result = await _sender.Send(new GetClinicPatientCountsQuery(search, staffId, doctorId, roomIds, queueDate), ct);
+        var result = await _sender.Send(new GetClinicPatientCountsQuery(
+            search, staffId, doctorId, roomIds, queueDate,
+            MinAge: minAge, MaxAge: maxAge, Sex: sex, QueueStatus: queueStatus, Coverage: coverage), ct);
         return Ok(ApiResponse<PatientDirectoryCountsDto>.Success(result));
     }
 
@@ -69,14 +82,16 @@ public sealed class PatientsController : ControllerBase
         [FromQuery] string? firstName,
         [FromQuery] string? lastName,
         [FromQuery] DateOnly? dateOfBirth,
-        CancellationToken ct)
+        [FromQuery] Guid? excludePatientId = null,
+        CancellationToken ct = default)
     {
         var query = new CheckPatientDuplicatesQuery(
             philHealthNumber,
             contactNumber,
             firstName,
             lastName,
-            dateOfBirth);
+            dateOfBirth,
+            excludePatientId);
 
         var result = await _sender.Send(query, ct);
         return Ok(ApiResponse<DuplicatePatientCheckResultDto>.Success(result));
@@ -202,7 +217,8 @@ public sealed class PatientsController : ControllerBase
             request.GenderIdentity,
             request.Addresses,
             request.Guardians,
-            request.StructuredAllergies);
+            request.StructuredAllergies,
+            request.ExpectedUpdatedAt);
 
         var result = await _sender.Send(command, ct);
         return Ok(ApiResponse<ClinicPatientDto>.Success(result, "Patient profile updated successfully."));
@@ -733,4 +749,5 @@ public sealed record UpdatePatientRequest(
     string? GenderIdentity = null,
     List<PatientAddressDto>? Addresses = null,
     List<PatientGuardianDto>? Guardians = null,
-    List<CreateAllergyRequest>? StructuredAllergies = null);
+    List<CreateAllergyRequest>? StructuredAllergies = null,
+    DateTime? ExpectedUpdatedAt = null);

@@ -25,7 +25,12 @@ public sealed record ClinicAppointmentWebhookDto(
     string? DoctorPlan = null,
     string? PrescriptionsSummary = null,
     string? PrescriptionPublicVerificationUrl = null,
-    Guid? DraftId = null);
+    Guid? DraftId = null,
+    string? AppointmentType = null,
+    bool? IsTeleconsult = null,
+    Guid? CallId = null,
+    string? PaymentPolicy = null,
+    string? PaymentStatus = null);
 
 public sealed record ClinicPushAppointmentsPayload(
     Guid ClinicId,

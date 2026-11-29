@@ -837,6 +837,51 @@ export function formatDateTitle(viewMode: CalendarViewMode, currentDate: Date): 
   return `${startMonthStr} ${startDay} – ${endMonthStr} ${endDay}, ${endYear}`;
 }
 
+/**
+ * Formats an ISO calendar date string (YYYY-MM-DD) into a readable clinical label
+ * (e.g. "2026-11-27" -> "Fri, Nov 27, 2026") using timezone-safe UTC math.
+ */
+export function formatHumanDate(dateStr?: string | null): string {
+  if (!dateStr) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr.trim());
+  if (!match) return dateStr;
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  const day = parseInt(match[3], 10);
+  if (month < 1 || month > 12 || day < 1 || day > getDaysInMonth(year, month)) {
+    return dateStr;
+  }
+  const utcDate = new Date(Date.UTC(year, month - 1, day));
+  const dayName = DAY_NAMES[utcDate.getUTCDay()];
+  const monthName = SHORT_MONTH_NAMES[month - 1];
+  return `${dayName}, ${monthName} ${day}, ${year}`;
+}
+
+/**
+ * Formats a clinic-local date string and 12h time string into a concise clinical display
+ * (e.g. "Fri, Nov 27, 2026 · 6:30 PM").
+ */
+export function formatHumanDateTime(dateStr?: string | null, formattedTime?: string | null): string {
+  const humanDate = formatHumanDate(dateStr);
+  if (humanDate && formattedTime) {
+    return `${humanDate} · ${formattedTime}`;
+  }
+  return humanDate || formattedTime || '';
+}
+
+/**
+ * Returns true if the appointment's scheduledAt instant is already in the past,
+ * regardless of appointment status (including CheckedIn).
+ */
+export function isAppointmentScheduledInPast(
+  appointment: Pick<ExtendedAppointmentItem, 'scheduledAt'> | null | undefined,
+  now: Date = new Date()
+): boolean {
+  if (!appointment?.scheduledAt) return false;
+  const scheduledMs = parseAppointmentTimestampMs(appointment.scheduledAt);
+  return Number.isFinite(scheduledMs) && scheduledMs < now.getTime();
+}
+
 export function isAppointmentTerminal(status?: AppointmentStatus | string | null): boolean {
   return status === 'Completed' || status === 'NoShow' || status === 'Cancelled';
 }

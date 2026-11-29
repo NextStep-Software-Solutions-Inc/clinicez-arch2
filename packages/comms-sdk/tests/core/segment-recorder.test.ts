@@ -195,5 +195,42 @@ describe('Feature F15: SegmentRecorder Subsystem', () => {
       expect(caughtError).not.toBeNull();
       expect(caughtError!.message).toBe('Simulated media encoder failure');
     });
+
+    it('honors startSegmentIndex when appending clips to an existing recording session', () => {
+      const indices: number[] = [];
+      const recorder = new SegmentRecorder({
+        mockMode: true,
+        startSegmentIndex: 5,
+        onSegmentReady: (seg) => {
+          indices.push(seg.segmentIndex);
+        }
+      });
+
+      recorder.start({} as unknown as MediaStream);
+      recorder.emitMockSegment();
+      recorder.emitMockSegment();
+      expect(indices).toEqual([5, 6]);
+      expect(recorder.getSegmentCount()).toBe(2);
+      expect(recorder.getNextSegmentIndex()).toBe(7);
+      void recorder.stop();
+    });
+
+    it('stop() awaits pending async onSegmentReady upload promises before resolving', async () => {
+      let uploadCompleted = false;
+      const recorder = new SegmentRecorder({
+        mockMode: true,
+        onSegmentReady: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          uploadCompleted = true;
+        }
+      });
+
+      recorder.start({} as unknown as MediaStream);
+      recorder.emitMockSegment();
+      expect(uploadCompleted).toBe(false);
+
+      await recorder.stop();
+      expect(uploadCompleted).toBe(true);
+    });
   });
 });

@@ -487,6 +487,40 @@ describe('Clinic Calendar Component Suite & 4 UX States Tests', () => {
       expect(html).toContain('Dr. Santos');
       expect(html).toContain('Dr. Reyes');
     });
+
+    test('renders icon-only and initials-only provider chips on very small screens', () => {
+      const prevWidth = mockWindowWidth;
+      mockWindowWidth = 390;
+      try {
+        const html = renderToStaticMarkup(
+          React.createElement(CalendarHeader, {
+            viewMode: 'agenda',
+            currentDate: new Date('2026-10-20T00:00:00Z'),
+            onViewModeChange: () => {},
+            onPrev: () => {},
+            onNext: () => {},
+            onToday: () => {},
+            doctors: [
+              { id: 'doc-santos', name: 'Dr. Roberto Santos' },
+              { id: 'doc-reyes', name: 'Dr. Elena Reyes' },
+            ],
+            activeDoctorId: 'doc-santos',
+            onDoctorChange: () => {},
+          })
+        );
+
+        expect(html).toContain('data-testid="chip-doctor-all"');
+        expect(html).toContain('aria-label="All Doctors"');
+        expect(html).toContain('data-testid="chip-doctor-doc-santos"');
+        expect(html).toContain('aria-label="Dr. Roberto Santos"');
+        expect(html).toContain('>RS<');
+        expect(html).toContain('>ER<');
+        expect(html).not.toContain('>All Doctors<');
+        expect(html).not.toContain('>Dr. Roberto Santos<');
+      } finally {
+        mockWindowWidth = prevWidth;
+      }
+    });
   });
 
   // ===========================================================================
@@ -760,7 +794,7 @@ describe('Clinic Calendar Component Suite & 4 UX States Tests', () => {
 
       expect(html).toContain('data-testid="agenda-empty"');
       expect(html).toContain('No appointments scheduled');
-      expect(html).toContain('Book appointment');
+      expect(html).toContain('New appointment');
     });
   });
 
@@ -838,7 +872,9 @@ describe('Clinic Calendar Component Suite & 4 UX States Tests', () => {
 
       expect(html).toContain('data-testid="appointment-reschedule-modal"');
       expect(html).toContain('data-testid="reschedule-title"');
-      expect(html).toContain('Reschedule for Juan Dela Cruz');
+      expect(html).toContain('Reschedule appointment');
+      expect(html).toContain('data-testid="reschedule-subtitle"');
+      expect(html).toContain('Juan Dela Cruz');
       expect(html).toContain('data-testid="conflict-alert"');
       expect(html).toContain('This time slot is already booked');
       expect(html).toContain('data-testid="reschedule-date-input"');

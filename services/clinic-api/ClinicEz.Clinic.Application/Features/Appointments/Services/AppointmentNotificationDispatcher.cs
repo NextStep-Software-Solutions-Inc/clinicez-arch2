@@ -70,8 +70,22 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
                 ignoreQueryFilters: true)
             .FirstOrDefaultAsync(ct);
 
+        var tenantId = appointment.TenantId ?? settings?.TenantId ?? "clinic";
+        var workspaceProfile = (_workspaceProfiles != null && !string.IsNullOrWhiteSpace(tenantId))
+            ? await _workspaceProfiles.GetAsync(tenantId, ct)
+            : null;
+        var tzId = ClinicTimeZoneResolver.ResolveEffectiveTimeZoneId(settings, workspaceProfile);
+        var tz = ClinicTimeZoneResolver.ResolveTimeZone(tzId);
+        var scheduledUtc = appointment.ScheduledAt.Kind switch
+        {
+            DateTimeKind.Utc => appointment.ScheduledAt,
+            DateTimeKind.Local => appointment.ScheduledAt.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(appointment.ScheduledAt, DateTimeKind.Utc)
+        };
+        var scheduledLocal = TimeZoneInfo.ConvertTimeFromUtc(scheduledUtc, tz);
+
         var clinicName = !string.IsNullOrWhiteSpace(settings?.ClinicName) ? settings.ClinicName.Trim() : "Clinic";
-        var message = FormatAlertMessage(appointment, alertKind, clinicName);
+        var message = FormatAlertMessage(appointment, alertKind, clinicName, scheduledLocal);
 
         var payload = new PatientAppointmentAlertPayload(
             AppointmentId: appointment.Id,
@@ -80,7 +94,7 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
             DoctorId: appointment.DoctorId,
             DoctorName: appointment.DoctorName,
             ServiceType: appointment.ServiceType,
-            ScheduledAtUtc: appointment.ScheduledAt.ToUniversalTime(),
+            ScheduledAtUtc: scheduledUtc,
             DurationMinutes: appointment.DurationMinutes > 0 ? appointment.DurationMinutes : 30,
             AlertKind: alertKind,
             Message: message,
@@ -250,7 +264,7 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
             staffNotification.Id, doctorId, localDate, totalAppointments);
     }
 
-    private static string FormatAlertMessage(Appointment appointment, string alertKind, string clinicName)
+    private static string FormatAlertMessage(Appointment appointment, string alertKind, string clinicName, DateTime scheduledLocal)
     {
         var doctorPart = string.IsNullOrWhiteSpace(appointment.DoctorName)
             ? string.Empty
@@ -262,7 +276,7 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
             ? string.Empty
             : $" for {appointment.ServiceType.Trim()}";
 
-        var datePart = appointment.ScheduledAt.ToString("MMM dd, yyyy 'at' h:mm tt");
+        var datePart = scheduledLocal.ToString("MMM dd, yyyy 'at' h:mm tt", CultureInfo.InvariantCulture);
 
         return alertKind switch
         {

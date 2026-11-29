@@ -1403,11 +1403,12 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
           title: 'My Profile & Preferences',
           subtitle: 'Subtitle stays neutral',
           onOpenSearch: () => {},
+          actions: [{ id: 'save', label: 'Save', primary: true, onPress: () => {} }],
         }),
       );
       expect(headerMarkup).toContain('My Profile &amp; Preferences');
       expect(headerMarkup).toContain('Subtitle stays neutral');
-      expect(headerMarkup).toContain('Search records...');
+      expect(headerMarkup).toContain('Search patients, visits...');
       expect(headerMarkup).toContain(rosePreset.color);
       expect(headerMarkup).toContain(getActiveThemeState().resolvedColors.textMuted);
     });

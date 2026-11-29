@@ -65,6 +65,8 @@ const APPOINTMENT_ROUTES = new Set([
   'ProviderProfileScreen',
   'RescheduleScreen',
   'AttachFilesScreen',
+  'TeleconsultWaitingRoomScreen',
+  'TeleconsultCallScreen',
 ]);
 
 const PROFILE_ROUTES = new Set([

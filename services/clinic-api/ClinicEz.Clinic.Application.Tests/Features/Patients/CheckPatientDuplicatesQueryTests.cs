@@ -455,4 +455,63 @@ public class CheckPatientDuplicatesQueryTests
         result.Matches.Should().BeEmpty();
         repo.DidNotReceive().Query();
     }
+
+    [Fact]
+    public async Task Handle_ExcludePatientId_SkipsSelfDuringEditAndStillDetectsOtherDuplicate()
+    {
+        // Arrange
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var repo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+
+        var patientA = new Patient
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientCode = "PAT-2026-00050",
+            FirstName = "Maria",
+            LastName = "Santos",
+            DateOfBirth = new DateOnly(1992, 5, 14),
+            ContactNumber = "0917-123-4567"
+        };
+        var patientB = new Patient
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientCode = "PAT-2026-00051",
+            FirstName = "Elena",
+            LastName = "Reyes",
+            DateOfBirth = new DateOnly(1985, 3, 10),
+            ContactNumber = "09185551234"
+        };
+        await repo.AddAsync(patientA, CancellationToken.None);
+        await repo.AddAsync(patientB, CancellationToken.None);
+        await uow.SaveChangesAsync(CancellationToken.None);
+
+        var handler = new CheckPatientDuplicatesQueryHandler(repo);
+
+        // 1. Editing patient A without matching patient B should NOT match self
+        var selfEdit = await handler.Handle(new CheckPatientDuplicatesQuery(
+            FirstName: "Maria",
+            LastName: "Santos",
+            DateOfBirth: new DateOnly(1992, 5, 14),
+            ContactNumber: "09171234567",
+            ExcludePatientId: patientA.Id
+        ), CancellationToken.None);
+
+        selfEdit.HasDuplicates.Should().BeFalse();
+
+        // 2. Editing patient B to have patient A's raw phone (stored with hyphens) detects patient A
+        var conflictEdit = await handler.Handle(new CheckPatientDuplicatesQuery(
+            FirstName: "Elena",
+            LastName: "Reyes",
+            DateOfBirth: new DateOnly(1985, 3, 10),
+            ContactNumber: "09171234567",
+            ExcludePatientId: patientB.Id
+        ), CancellationToken.None);
+
+        conflictEdit.HasDuplicates.Should().BeTrue();
+        conflictEdit.Matches.Should().ContainSingle(m => m.PatientId == patientA.Id);
+    }
 }

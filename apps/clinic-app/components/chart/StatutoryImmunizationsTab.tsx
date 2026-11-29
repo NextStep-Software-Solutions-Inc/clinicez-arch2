@@ -1,7 +1,8 @@
 import React, { useState, useMemo } from 'react';
-import { View, StyleSheet, ScrollView, Pressable, TextInput } from 'react-native';
+import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
 import { theme } from '../../constants/theme';
-import { ThemedText, Badge, Icon, EmptyState, Button, Modal } from '../ui';
+import { useBreakpoint } from '../../utils/useBreakpoint';
+import { ThemedText, Badge, Chip, Input, Icon, EmptyState, Button, Modal } from '../ui';
 import AdministerVaccineModal from './AdministerVaccineModal';
 import HistoricalVaccineModal from './HistoricalVaccineModal';
 import {
@@ -50,6 +51,7 @@ export default function StatutoryImmunizationsTab({
   onRefreshChart,
   queueItemId,
 }: StatutoryImmunizationsTabProps) {
+  const { isCompact } = useBreakpoint();
   const { dateFormat, timeZoneId } = useClinic();
   const { cohorts } = useImmunizationCohorts();
   const { options: severityOptions } = useEhrOptions('allergy_severity');
@@ -143,8 +145,8 @@ export default function StatutoryImmunizationsTab({
       {/* ========================================================================= */}
       {/* INLINE COHORT TABS (LEFT, HORIZONTAL SCROLL) + ACTION BUTTONS (RIGHT)     */}
       {/* ========================================================================= */}
-      <View style={styles.headerActionBar}>
-        <View style={styles.filterScrollWrap}>
+      <View style={[styles.headerActionBar, isCompact && styles.headerActionBarCompact]}>
+        <View style={[styles.filterScrollWrap, isCompact && styles.filterScrollWrapCompact]}>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -197,7 +199,7 @@ export default function StatutoryImmunizationsTab({
           />
           <Button
             title="Log Vax History"
-            variant="outline"
+            variant="secondary"
             icon="plus"
             size="sm"
             onPress={() => setHistoricalModalVisible(true)}
@@ -216,7 +218,7 @@ export default function StatutoryImmunizationsTab({
               <ThemedText variant="bodyBold" color={theme.colors.primaryDark}>
                 Immunization Documentation Status
               </ThemedText>
-              <ThemedText variant="caption" color={theme.colors.textSecondary} style={{ marginTop: 2 }}>
+              <ThemedText variant="small" color={theme.colors.textSecondary} style={{ marginTop: 2 }}>
                 No immunizations are currently documented for this patient. Review the recommended vaccination schedule for their cohort, record any previously administered doses under &quot;Log Vax History&quot;, or administer new vaccines during this encounter.
               </ThemedText>
             </View>
@@ -239,7 +241,7 @@ export default function StatutoryImmunizationsTab({
                       {imm.vaccineName}
                     </ThemedText>
                     {imm.brandName ? (
-                      <ThemedText variant="caption" color={theme.colors.textMuted}>
+                      <ThemedText variant="small" color={theme.colors.textMuted}>
                         ({imm.brandName})
                       </ThemedText>
                     ) : null}
@@ -275,13 +277,13 @@ export default function StatutoryImmunizationsTab({
                 {imm.lotBatchNumber ? (
                   <View style={styles.immMetaItem}>
                     <ThemedText variant="caption" color={theme.colors.textSecondary}>Batch / Lot #:</ThemedText>
-                    <ThemedText variant="captionBold" color={theme.colors.text}>{imm.lotBatchNumber}</ThemedText>
+                    <ThemedText variant="smallBold" color={theme.colors.text}>{imm.lotBatchNumber}</ThemedText>
                   </View>
                 ) : null}
                 {imm.expirationDate ? (
                   <View style={styles.immMetaItem}>
                     <ThemedText variant="caption" color={theme.colors.textSecondary}>Exp Date:</ThemedText>
-                    <ThemedText variant="captionBold" color={theme.colors.text}>
+                    <ThemedText variant="smallBold" color={theme.colors.text}>
                       {formatClinicDate(imm.expirationDate, { dateFormat, timeZoneId })}
                     </ThemedText>
                   </View>
@@ -289,13 +291,13 @@ export default function StatutoryImmunizationsTab({
                 {imm.route ? (
                   <View style={styles.immMetaItem}>
                     <ThemedText variant="caption" color={theme.colors.textSecondary}>Route:</ThemedText>
-                    <ThemedText variant="captionBold" color={theme.colors.text}>{imm.route}</ThemedText>
+                    <ThemedText variant="smallBold" color={theme.colors.text}>{imm.route}</ThemedText>
                   </View>
                 ) : null}
                 {shouldDisplayImmunizationInjectionSite(imm.route, imm.injectionSite) ? (
                   <View style={styles.immMetaItem}>
                     <ThemedText variant="caption" color={theme.colors.textSecondary}>Injection Site:</ThemedText>
-                    <ThemedText variant="captionBold" color={theme.colors.text}>{imm.injectionSite}</ThemedText>
+                    <ThemedText variant="smallBold" color={theme.colors.text}>{imm.injectionSite}</ThemedText>
                   </View>
                 ) : null}
               </View>
@@ -314,12 +316,12 @@ export default function StatutoryImmunizationsTab({
                 <View style={styles.aefiCard}>
                   <View style={styles.aefiTop}>
                     <Icon name="emergency" size={14} color={theme.colors.emergencyText} />
-                    <ThemedText variant="captionBold" color={theme.colors.emergencyText}>
+                    <ThemedText variant="smallBold" color={theme.colors.emergencyText}>
                       AEFI REPORTED: Severity: {imm.adverseReactionSeverity}
                     </ThemedText>
                   </View>
                   {imm.adverseReactionRemarks ? (
-                    <ThemedText variant="caption" color={theme.colors.emergencyText}>
+                    <ThemedText variant="small" color={theme.colors.emergencyText}>
                       Remarks: {imm.adverseReactionRemarks}
                     </ThemedText>
                   ) : null}
@@ -380,41 +382,31 @@ export default function StatutoryImmunizationsTab({
         }
       >
         <View style={styles.severityPickerRow}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+          <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
             Reaction Severity *
           </ThemedText>
           <View style={styles.severityButtons}>
             {availableSeverities.map((sev) => (
-              <Pressable
+              <Chip
                 key={sev}
+                label={sev}
+                selected={aefiSeverity === sev}
+                tone={sev.toLowerCase().includes('severe') ? 'danger' : 'primary'}
+                size="sm"
                 onPress={() => setAefiSeverity(sev as any)}
-                style={[styles.sevBtn, aefiSeverity === sev && styles.sevBtn_active]}
-              >
-                <ThemedText
-                  variant="captionBold"
-                  color={aefiSeverity === sev ? theme.colors.onPrimary : theme.colors.textSecondary}
-                >
-                  {sev}
-                </ThemedText>
-              </Pressable>
+              />
             ))}
           </View>
         </View>
 
-        <View style={styles.severityPickerRow}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-            Adverse Reaction Remarks / Clinical Symptoms
-          </ThemedText>
-          <TextInput
-            style={styles.aefiInput}
-            multiline
-            numberOfLines={3}
-            value={aefiRemarks}
-            onChangeText={setAefiRemarks}
-            placeholder="Describe adverse reaction, onset duration, fever, swelling, or systemic reactions..."
-            placeholderTextColor={theme.colors.textMuted}
-          />
-        </View>
+        <Input
+          label="Adverse Reaction Remarks / Clinical Symptoms"
+          multiline
+          numberOfLines={3}
+          value={aefiRemarks}
+          onChangeText={setAefiRemarks}
+          placeholder="Describe adverse reaction, onset duration, fever, swelling, or systemic reactions..."
+        />
       </Modal>
 
       {/* ========================================================================= */}
@@ -502,13 +494,20 @@ export const styles = StyleSheet.create({
     width: '100%',
     minWidth: 0,
   },
+  headerActionBarCompact: {
+    flexWrap: 'wrap',
+  },
   filterScrollWrap: {
-    flexDirection: 'row',
     flex: 1,
     minWidth: 0,
+    overflow: 'hidden',
+  },
+  filterScrollWrapCompact: {
+    flexBasis: '100%',
+    width: '100%',
   },
   filterScrollView: {
-    flexGrow: 0,
+    width: '100%',
     flexShrink: 1,
     minWidth: 0,
     maxWidth: '100%',
@@ -584,16 +583,23 @@ export const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    paddingBottom: 4,
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    paddingBottom: 6,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.borderLight,
   },
   immHeaderLeft: {
     flex: 1,
+    minWidth: 180,
+    maxWidth: '100%',
     gap: 4,
   },
   immHeaderRight: {
-    alignItems: 'flex-end',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    maxWidth: '100%',
     gap: 4,
   },
   vaccineNameRow: {

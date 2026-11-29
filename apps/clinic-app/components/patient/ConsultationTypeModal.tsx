@@ -42,7 +42,7 @@ export default function ConsultationTypeModal({
     >
       <View style={styles.container}>
         <ThemedText variant="bodyBold" color={theme.colors.text}>
-          Which consultation would the patient like to avail?
+          Choose a consultation type
         </ThemedText>
 
         {/* Option 1: Regular Consultation */}
@@ -82,7 +82,7 @@ export default function ConsultationTypeModal({
           testID="consultation-type-yakap-btn"
         >
           <View style={styles.iconCircle}>
-            <Icon name="shield" size={theme.sizes.iconLg} color={theme.colors.primary} />
+            <Icon name="yakap" size={theme.sizes.iconLg} color={theme.colors.primary} />
           </View>
           <View style={styles.programCardContent}>
             <ThemedText variant="bodyBold" color={theme.colors.text}>

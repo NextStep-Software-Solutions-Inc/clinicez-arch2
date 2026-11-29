@@ -27,6 +27,7 @@ public sealed class MarkAppointmentNoShowCommandHandler : IRequestHandler<MarkAp
     private readonly TimeProvider? _timeProvider;
     private readonly IRepository<Patient>? _patientRepo;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly IPatientAppointmentPublisher? _appointmentPublisher;
 
     public MarkAppointmentNoShowCommandHandler(
         IRepository<Appointment> appointmentRepo,
@@ -35,7 +36,8 @@ public sealed class MarkAppointmentNoShowCommandHandler : IRequestHandler<MarkAp
         IInteropPublisher? publisher = null,
         TimeProvider? timeProvider = null,
         IRepository<Patient>? patientRepo = null,
-        ICommsEligibilityPublisher? eligibilityPublisher = null)
+        ICommsEligibilityPublisher? eligibilityPublisher = null,
+        IPatientAppointmentPublisher? appointmentPublisher = null)
     {
         _appointmentRepo = appointmentRepo;
         _unitOfWork = unitOfWork;
@@ -44,6 +46,7 @@ public sealed class MarkAppointmentNoShowCommandHandler : IRequestHandler<MarkAp
         _timeProvider = timeProvider;
         _patientRepo = patientRepo;
         _eligibilityPublisher = eligibilityPublisher;
+        _appointmentPublisher = appointmentPublisher;
     }
 
     public async Task<AppointmentDto> Handle(MarkAppointmentNoShowCommand request, CancellationToken ct)
@@ -76,6 +79,13 @@ public sealed class MarkAppointmentNoShowCommandHandler : IRequestHandler<MarkAp
         appointment.UpdatedBy = !string.IsNullOrWhiteSpace(_clinicContext?.StaffName)
             ? _clinicContext.StaffName
             : "ClinicStaff";
+
+        if (_appointmentPublisher != null)
+        {
+            await _appointmentPublisher.PublishAppointmentUpdatedAsync(
+                AppointmentSyncPayloadFactory.Create(appointment),
+                ct);
+        }
 
         var revokeReason = string.IsNullOrWhiteSpace(request.Reason)
             ? "Appointment marked as no-show"

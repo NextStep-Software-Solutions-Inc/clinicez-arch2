@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Billing.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
@@ -107,7 +108,13 @@ public class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceCommand,
         _billingPublisher = billingPublisher;
     }
 
-    public async Task<InvoiceDto> Handle(CreateInvoiceCommand request, CancellationToken cancellationToken)
+    public Task<InvoiceDto> Handle(CreateInvoiceCommand request, CancellationToken cancellationToken)
+    {
+        var key = ClinicConcurrencyGate.BillingKey(_clinicContext.ClinicId);
+        return ClinicConcurrencyGate.ExecuteAsync(key, () => HandleCoreAsync(request, cancellationToken), cancellationToken);
+    }
+
+    private async Task<InvoiceDto> HandleCoreAsync(CreateInvoiceCommand request, CancellationToken cancellationToken)
     {
         if (request.IsWalkInRetail)
         {

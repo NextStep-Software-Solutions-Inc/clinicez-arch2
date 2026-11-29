@@ -87,6 +87,16 @@ public sealed class EnsureDirectVisitCommandHandler : IRequestHandler<EnsureDire
         var today = request.QueueDate
             ?? await ClinicTimeZoneResolver.ResolveTodayAsync(_workspaceProfiles, _clinicContext.TenantId, cancellationToken, _settingsRepository);
 
+        var queueGateKey = ClinicConcurrencyGate.QueueKey(_clinicContext.ClinicId, today);
+        return await ClinicConcurrencyGate.ExecuteAsync(
+            queueGateKey,
+            () => HandleCoreAsync(request, today, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<QueueItemDto> HandleCoreAsync(EnsureDirectVisitCommand request, DateOnly today, CancellationToken cancellationToken)
+    {
+
         QueueStatus[] nonTerminalStatuses =
         [
             QueueStatus.Waiting,

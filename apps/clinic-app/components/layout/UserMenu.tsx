@@ -5,6 +5,7 @@ import ThemedText from '../ui/ThemedText';
 import Button from '../ui/Button';
 import Icon, { type IconName } from '../ui/Icon';
 import { Skeleton } from '../ui/Skeleton';
+import { buildWebTooltipProps } from '../ui/textUtils';
 import { theme } from '../../constants/theme';
 import { useAuth } from '../../context/AuthContext';
 import { useStaff, formatStaffName } from '../../context/StaffContext';
@@ -26,6 +27,10 @@ export interface UserMenuProps {
   compact?: boolean;
   /** Visual variant: pill in the header, or a full-width card in the sidebar footer. */
   variant?: 'pill' | 'card';
+  /** Hide the companion Dark/Light Mode toggle when rendered elsewhere (e.g., top header utility cluster). */
+  hideThemeToggle?: boolean;
+  /** Hide the secondary subtitle line below the user's name (e.g., cleaner single-line sidebar footer). */
+  hideSubtitle?: boolean;
   /** Custom navigation callback from parent layout. */
   onNavigate?: (route: string) => void;
   /** Currently active route name. */
@@ -48,6 +53,8 @@ function initialsOf(name?: string | null): string {
 export default function UserMenu({
   compact = false,
   variant = 'pill',
+  hideThemeToggle = false,
+  hideSubtitle = false,
   onNavigate,
   currentRoute,
 }: UserMenuProps) {
@@ -125,7 +132,7 @@ export default function UserMenu({
         {compact ? null : (
           <View style={styles.identity}>
             <Skeleton width={112} height={12} />
-            <Skeleton width={84} height={10} />
+            {hideSubtitle ? null : <Skeleton width={84} height={10} />}
           </View>
         )}
       </Pressable>
@@ -151,7 +158,7 @@ export default function UserMenu({
   const lockButton = canQuickLock ? (
     compact ? (
       <Button
-        variant="outline"
+        variant="ghost"
         size="sm"
         icon="lock"
         iconOnly
@@ -163,8 +170,8 @@ export default function UserMenu({
       />
     ) : (
       <Button
-        title="Lock screen"
-        variant="subtle"
+        title="Lock Screen"
+        variant="ghost"
         size="xs"
         icon="lock"
         accessibilityLabel="Lock workstation screen"
@@ -193,7 +200,11 @@ export default function UserMenu({
         state.hovered && (compact ? styles.compactHover : styles.hover),
         state.pressed && styles.pressed,
       ]}
-      {...({ title: tooltipLabel } as any)}
+      {...buildWebTooltipProps({
+        slot: 'user-menu',
+        tooltipText: tooltipLabel,
+        triggerMode: compact ? 'always' : 'auto',
+      })}
     >
       <View style={[styles.avatar, isSelected && styles.avatarActive]}>
         <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
@@ -209,21 +220,23 @@ export default function UserMenu({
           >
             {displayName}
           </ThemedText>
-          <View style={styles.subtitleRow}>
-            <Icon
-              name={offline ? 'alert' : 'settings'}
-              size={theme.fontSizes.xs}
-              color={isSelected ? theme.colors.primary : theme.colors.textMuted}
-            />
-            <ThemedText
-              variant="caption"
-              color={theme.colors.textMuted}
-              numberOfLines={1}
-              style={styles.subtitleText}
-            >
-              {subtitleLabel}
-            </ThemedText>
-          </View>
+          {hideSubtitle ? null : (
+            <View style={styles.subtitleRow}>
+              <Icon
+                name={offline ? 'alert' : 'settings'}
+                size={theme.fontSizes.xs}
+                color={isSelected ? theme.colors.primary : theme.colors.textMuted}
+              />
+              <ThemedText
+                variant="caption"
+                color={theme.colors.textMuted}
+                numberOfLines={1}
+                style={styles.subtitleText}
+              >
+                {subtitleLabel}
+              </ThemedText>
+            </View>
+          )}
         </View>
       )}
       {compact ? null : (
@@ -236,9 +249,9 @@ export default function UserMenu({
     </Pressable>
   );
 
-  const quickToggleButton = compact ? (
+  const quickToggleButton = hideThemeToggle ? null : compact ? (
     <Button
-      variant="outline"
+      variant="ghost"
       size="sm"
       icon={quickToggleIcon}
       iconOnly
@@ -251,7 +264,7 @@ export default function UserMenu({
   ) : (
     <Button
       title={quickToggleLabel}
-      variant="subtle"
+      variant="ghost"
       size="xs"
       icon={quickToggleIcon}
       accessibilityLabel={quickToggleLabel}
@@ -326,22 +339,21 @@ const styles = StyleSheet.create({
   pillActive: {
     backgroundColor: theme.colors.primarySubtle,
     borderColor: theme.colors.primaryBorder,
-    ...theme.shadows.brandSubtle,
   },
   card: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
     padding: theme.spacing.sm,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.transparent,
     borderRadius: theme.radii.md,
     borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
+    borderColor: theme.colors.transparent,
     width: '100%',
   },
   cardActive: {
     backgroundColor: theme.colors.primarySubtle,
-    borderColor: theme.colors.primary,
+    borderColor: theme.colors.primaryBorder,
     ...theme.shadows.brandSubtle,
   },
   quickToggleCardBtn: {

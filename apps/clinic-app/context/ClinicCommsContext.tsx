@@ -24,6 +24,7 @@ export interface TeleconsultSessionParams {
   recordingConsentRequired?: boolean;
   activeRecordingSessionId?: string | null;
   initialInvite?: TeleconsultGuestInviteDto | null;
+  patientHasDateOfBirth?: boolean | null;
 }
 
 export interface ClinicCommsContextValue {

@@ -9,6 +9,7 @@ import {
   MicIcon,
   MicOffIcon,
   RotateCwIcon,
+  FlipHorizontalIcon,
   ShareIcon,
   CopyIcon,
   CheckIcon,
@@ -18,12 +19,39 @@ import {
   LoaderIcon
 } from './icons';
 
+const HONORIFIC_PREFIX_RE = /^(dr|dra|prof|atty|mr|mrs|ms|mx)\.?$/i;
+
+function computePersonInitials(rawName?: string): string {
+  const cleaned = (rawName ?? '').trim();
+  if (!cleaned) return 'DR';
+  let normalized = cleaned;
+  if (cleaned.includes(',')) {
+    const [leftPart, rightPart] = cleaned.split(',', 2);
+    const leftTrim = leftPart.trim();
+    const rightTrim = rightPart.trim();
+    const rightTokens = rightTrim.split(/\s+/).filter(Boolean);
+    const looksLikeCredential =
+      rightTokens.length === 1 &&
+      /^(md|do|rn|np|pa|phd|dmd|dds|rmt|ptrp|fpps|fpoa|dpps|jr|sr|ii|iii|iv)\.?$/i.test(rightTokens[0]);
+    normalized = looksLikeCredential ? leftTrim : `${rightTrim} ${leftTrim}`.trim();
+  }
+  const parts = normalized
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((token) => !HONORIFIC_PREFIX_RE.test(token));
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  }
+  return (parts[0] ?? cleaned).slice(0, 2).toUpperCase();
+}
+
 export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
   callId,
   appointmentId,
   userRole,
   patientName,
   clinicianName,
+  clinicName,
   scheduledTime,
   paymentPolicy,
   paymentStatus,
@@ -43,8 +71,12 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
   onToggleCamera,
   onToggleMic,
   micLevel,
+  micBands,
   renderVideoPreview,
   renderIcon,
+  renderMirrorIcon,
+  renderHeader,
+  renderPatientVisitCard,
   hideHeader = false,
   mediaModeLabel,
   isLoading = false,
@@ -52,6 +84,8 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
   className = '',
   videoOrientation = 'portrait',
   onToggleOrientation,
+  isVideoMirrored = false,
+  onToggleMirror,
   patientLink,
   onSharePatientLink,
   videoServerUnavailable = false,
@@ -110,6 +144,7 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
   const isStaffOrDoctor = userRole === 'Clinician' || userRole === 'Staff';
   const isDoctor = userRole === 'Clinician';
   const isPatientView = userRole === 'Patient';
+  const showRecordingConsent = recordingConsentStatus !== 'Disabled' && userRole !== 'Patient';
 
   const isRecordingEnabled = recordingConsentStatus === 'Approved';
   const recordingSubtitle =
@@ -241,27 +276,72 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
   const computedMicPercent = !isMicActive
     ? 0
     : typeof micLevel === 'number'
-      ? Math.max(8, Math.min(100, Math.round(micLevel)))
+      ? Math.max(0, Math.min(100, Math.round(micLevel)))
       : 65;
 
+  const isVoiceAudible = isMicActive && computedMicPercent >= 6;
+
+  const waveformHeights = useMemo(() => {
+    if (!isMicActive) return [4, 4, 4, 4];
+    if (Array.isArray(micBands) && micBands.length >= 4) {
+      return micBands.slice(0, 4).map((band, idx) => {
+        const pct = Math.max(0, Math.min(100, band));
+        if (pct < 4) return 4;
+        const maxH = idx === 1 || idx === 2 ? 18 : 14;
+        return Math.max(5, Math.min(maxH, Math.round(4 + (pct / 100) * (maxH - 4))));
+      });
+    }
+    if (computedMicPercent < 6) return [4, 4, 4, 4];
+    const ratio = computedMicPercent / 100;
+    return [
+      Math.max(5, Math.round(4 + ratio * 10)),
+      Math.max(6, Math.round(4 + ratio * 14)),
+      Math.max(6, Math.round(4 + ratio * 13)),
+      Math.max(5, Math.round(4 + ratio * 9)),
+    ];
+  }, [isMicActive, micBands, computedMicPercent]);
+
   return (
-    <div className={`flex flex-col min-h-dvh sm:h-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 ${className}`}>
+    <div className={`flex flex-col ${renderHeader ? 'min-h-0 flex-1' : 'min-h-dvh'} w-full bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 ${className}`}>
       {/* Header */}
       {!hideHeader && (
-        <div
-          className="p-4 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800"
-          style={{ boxShadow: webShadows.sm }}
-        >
-          <h1 className="text-lg sm:text-xl font-bold tracking-tight">
-            {isPatientView ? 'Waiting Room' : 'Teleconsultation Waiting Room'}
-            <span className="sr-only"> (Teleconsultation Staging &amp; Waiting Room)</span>
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500">
-            {isPatientView
-              ? scheduledTime
-              : `Appointment: ${scheduledTime} • ID: ${appointmentId || callId}`}
-          </p>
-        </div>
+        renderHeader ? (
+          renderHeader()
+        ) : (
+        <header className="w-full bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800">
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  {isPatientView && clinicName ? (
+                    <>
+                      <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {clinicName}
+                      </span>
+                      <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
+                    </>
+                  ) : null}
+                  <h1 className={isPatientView ? 'text-sm font-medium text-slate-600 dark:text-slate-400 truncate' : 'text-lg sm:text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100'}>
+                    {isPatientView ? 'Waiting Room' : 'Teleconsultation Waiting Room'}
+                    <span className="sr-only"> (Teleconsultation Staging &amp; Waiting Room)</span>
+                  </h1>
+                </div>
+                {!isPatientView ? (
+                  <p className="text-xs text-slate-500">
+                    {`Appointment: ${scheduledTime} • ID: ${appointmentId || callId}`}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+            {isPatientView ? (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 shrink-0">
+                <ShieldCheckIcon size={13} />
+                <span>Encrypted Video</span>
+              </span>
+            ) : null}
+          </div>
+        </header>
+        )
       )}
 
       {/* Content States */}
@@ -282,17 +362,17 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
           <p className="text-xs text-slate-500">{error}</p>
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto px-4 py-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] max-w-2xl lg:max-w-5xl mx-auto w-full">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-start">
-            <div className="lg:col-span-6 space-y-3">
+        <div className="flex-1 flex items-center justify-center overflow-y-auto px-4 sm:px-6 py-8 pb-[max(2rem,env(safe-area-inset-bottom))]">
+          <div className="max-w-2xl md:max-w-5xl mx-auto w-full">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+            <div className="md:col-span-7 space-y-3">
               {/* Dynamic Video Preview */}
               <div
                 className={`relative ${
                   videoOrientation === 'landscape'
                     ? 'aspect-video w-full'
-                    : 'aspect-[3/4] max-w-[220px] sm:max-w-xs lg:max-w-sm mx-auto w-full'
-                } rounded-2xl bg-slate-900 flex items-center justify-center overflow-hidden shadow-md`}
-                style={{ boxShadow: webShadows.md }}
+                    : 'aspect-[3/4] max-w-[240px] sm:max-w-xs md:max-w-sm mx-auto w-full'
+                } rounded-xl bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center overflow-hidden shadow-xs`}
               >
                 {renderVideoPreview ? (
                   renderVideoPreview()
@@ -320,50 +400,77 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
                   </div>
                 )}
 
-                {/* Mic Meter + Media Mode Pill */}
+                {/* Compact Live Audio Waveform Pill + Optional Media Mode Pill */}
                 <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
-                  <div className="flex items-center gap-2 bg-black/60 px-2.5 py-1 rounded-full text-xs text-white">
-                    <span>{isPatientView ? (isMicActive ? 'Mic' : 'Muted') : 'Mic:'}</span>
-                    <div className="w-14 sm:w-16 h-2 rounded-full bg-white/30 overflow-hidden">
-                      <div
-                        className={`h-full transition-all ${isMicActive ? 'bg-teal-500' : ''}`}
-                        style={{
-                          width: `${computedMicPercent}%`,
-                          backgroundColor: isMicActive ? webColors.primary : undefined,
-                        }}
-                      />
+                  <div
+                    data-testid="audio-waveform-meter"
+                    aria-label={
+                      !isMicActive
+                        ? 'Microphone muted'
+                        : isVoiceAudible
+                          ? 'Microphone detecting sound'
+                          : 'Microphone active'
+                    }
+                    className="inline-flex items-center gap-1.5 backdrop-blur-md px-2.5 py-1.5 rounded-full border text-white transition-[background-color,border-color,box-shadow] duration-150"
+                    style={{
+                      backgroundColor: isVoiceAudible ? webColors.primary : 'rgba(15, 23, 42, 0.68)',
+                      borderColor: isVoiceAudible ? 'rgba(255, 255, 255, 0.55)' : 'rgba(255, 255, 255, 0.14)',
+                    }}
+                  >
+                    {renderIcon ? (
+                      renderIcon(isMicActive ? 'mic' : 'micOff', {
+                        size: 13,
+                        color: '#FFFFFF',
+                      })
+                    ) : isMicActive ? (
+                      <MicIcon size={13} />
+                    ) : (
+                      <MicOffIcon size={13} />
+                    )}
+                    <div className="flex items-center gap-[2.5px] h-4" aria-hidden="true">
+                      {waveformHeights.map((barHeight, idx) => (
+                        <span
+                          key={idx}
+                          className="w-[3px] rounded-full transition-[height,opacity] duration-75"
+                          style={{
+                            height: `${barHeight}px`,
+                            backgroundColor: '#FFFFFF',
+                            opacity: !isMicActive ? 0.35 : isVoiceAudible ? 1 : 0.48,
+                          }}
+                        />
+                      ))}
                     </div>
                   </div>
                   {mediaModeLabel && (
-                    <span className="bg-black/60 px-2.5 py-1 rounded-full text-xs font-semibold text-white">
+                    <span className="bg-black/55 backdrop-blur-md px-2.5 py-1 rounded-md border border-white/10 text-xs font-medium text-white">
                       {mediaModeLabel}
                     </span>
                   )}
                 </div>
 
-                {/* Media Bar */}
-                <div className="absolute bottom-3 flex items-center gap-3">
+                {/* Frosted Media Control Dock */}
+                <div className="absolute bottom-3.5 flex items-center gap-2 bg-black/50 backdrop-blur-md px-2.5 py-1.5 rounded-full border border-white/15">
               <OverlayTooltip label={isMicActive ? 'Mute microphone' : 'Unmute microphone'}>
                 <button
                   type="button"
                   onClick={handleToggleMic}
-                  className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-xs font-bold transition-colors ${
+                  className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-xs font-bold transition-colors cursor-pointer ${
                     isMicActive
                       ? 'bg-white text-slate-900 hover:bg-slate-100'
                       : 'bg-red-600 text-white hover:bg-red-700'
                   }`}
                   style={{
-                    boxShadow: isMicActive ? webShadows.brandSubtle : webShadows.dangerSm,
+                    boxShadow: isMicActive ? webShadows.sm : webShadows.dangerSm,
                   }}
                   aria-label={isMicActive ? 'Mute microphone' : 'Unmute microphone'}
                   title={isMicActive ? 'Mute microphone' : 'Unmute microphone'}
                 >
                   {renderIcon ? (
-                    renderIcon(isMicActive ? 'mic' : 'micOff', { size: 18 })
+                    renderIcon(isMicActive ? 'mic' : 'micOff', { size: 17 })
                   ) : (
                     <>
                       <span className="sr-only">{isMicActive ? 'MIC' : 'MUTE'}</span>
-                      {isMicActive ? <MicIcon size={18} /> : <MicOffIcon size={18} />}
+                      {isMicActive ? <MicIcon size={17} /> : <MicOffIcon size={17} />}
                     </>
                   )}
                 </button>
@@ -373,23 +480,23 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
                 <button
                   type="button"
                   onClick={handleToggleCamera}
-                  className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-xs font-bold transition-colors ${
+                  className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-xs font-bold transition-colors cursor-pointer ${
                     isCameraActive
                       ? 'bg-white text-slate-900 hover:bg-slate-100'
                       : 'bg-red-600 text-white hover:bg-red-700'
                   }`}
                   style={{
-                    boxShadow: isCameraActive ? webShadows.brandSubtle : webShadows.dangerSm,
+                    boxShadow: isCameraActive ? webShadows.sm : webShadows.dangerSm,
                   }}
                   aria-label={isCameraActive ? 'Stop video' : 'Start video'}
                   title={isCameraActive ? 'Turn off camera' : 'Turn on camera'}
                 >
                   {renderIcon ? (
-                    renderIcon(isCameraActive ? 'video' : 'videoOff', { size: 18 })
+                    renderIcon(isCameraActive ? 'video' : 'videoOff', { size: 17 })
                   ) : (
                     <>
                       <span className="sr-only">{isCameraActive ? 'CAM' : 'OFF'}</span>
-                      {isCameraActive ? <VideoIcon size={18} /> : <VideoOffIcon size={18} />}
+                      {isCameraActive ? <VideoIcon size={17} /> : <VideoOffIcon size={17} />}
                     </>
                   )}
                 </button>
@@ -408,17 +515,54 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
                     id="btn-toggle-orientation"
                     data-testid="btn-toggle-orientation"
                     onClick={onToggleOrientation}
-                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-xs font-bold transition-colors bg-white/20 hover:bg-white/30 text-white backdrop-blur-xs"
-                    style={{ boxShadow: webShadows.brandSubtle }}
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-xs font-bold transition-colors bg-white text-slate-900 hover:bg-slate-100 cursor-pointer"
+                    style={{ boxShadow: webShadows.sm }}
                     aria-label="Toggle camera orientation"
                     title="Toggle camera orientation"
                   >
                     {renderIcon ? (
-                      renderIcon('rotate', { size: 18 })
+                      renderIcon('rotate', { size: 17 })
                     ) : (
                       <>
                         <span className="sr-only">{videoOrientation === 'landscape' ? 'PORTRAIT' : 'LANDSCAPE'}</span>
-                        <RotateCwIcon size={18} />
+                        <RotateCwIcon size={17} />
+                      </>
+                    )}
+                  </button>
+                </OverlayTooltip>
+              )}
+
+              {onToggleMirror && (
+                <OverlayTooltip label={isVideoMirrored ? 'Unmirror preview video' : 'Mirror preview video'}>
+                  <button
+                    type="button"
+                    id="btn-toggle-mirror"
+                    data-testid="btn-toggle-mirror"
+                    onClick={onToggleMirror}
+                    className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                      isVideoMirrored
+                        ? 'bg-teal-600 text-white hover:bg-teal-700'
+                        : 'bg-white text-slate-900 hover:bg-slate-100'
+                    }`}
+                    style={
+                      isVideoMirrored
+                        ? {
+                            backgroundColor: webColors.primary,
+                            color: webColors.onPrimary,
+                            boxShadow: webShadows.brandSm,
+                          }
+                        : { boxShadow: webShadows.sm }
+                    }
+                    aria-pressed={isVideoMirrored}
+                    aria-label={isVideoMirrored ? 'Unmirror preview video' : 'Mirror preview video'}
+                    title={isVideoMirrored ? 'Unmirror preview video' : 'Mirror preview video'}
+                  >
+                    {renderMirrorIcon ? (
+                      renderMirrorIcon({ size: 17 })
+                    ) : (
+                      <>
+                        <span className="sr-only">{isVideoMirrored ? 'UNMIRROR' : 'MIRROR'}</span>
+                        <FlipHorizontalIcon size={17} />
                       </>
                     )}
                   </button>
@@ -432,406 +576,502 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
                     id="btn-share-patient-link"
                     data-testid="btn-share-patient-link"
                     onClick={() => void onSharePatientLink?.()}
-                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-xs font-bold transition-colors bg-white/20 hover:bg-white/30 text-white backdrop-blur-xs"
-                    style={{ boxShadow: webShadows.brandSubtle }}
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-xs font-bold transition-colors bg-white text-slate-900 hover:bg-slate-100 cursor-pointer"
+                    style={{ boxShadow: webShadows.sm }}
                     aria-label="Share patient invite link"
                     title="Copy patient invite link"
                   >
                     {renderIcon ? (
-                      renderIcon('share', { size: 18 })
+                      renderIcon('share', { size: 17 })
                     ) : (
                       <>
                         <span className="sr-only">SHARE</span>
-                        <ShareIcon size={18} />
+                        <ShareIcon size={17} />
                       </>
                     )}
                   </button>
                 </OverlayTooltip>
               )}
+                </div>
+              </div>
             </div>
-          </div>
-          </div>
 
-          <div className="lg:col-span-6 space-y-4">
-          {/* Patient Invite Link and PIN Card */}
-          {(patientLink || patientPin) && (
-            <div
-              className="flex flex-col gap-2 p-3 rounded-lg bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 text-xs"
-              style={{
-                backgroundColor: webColors.primarySubtle,
-                borderColor: webColors.primaryBorder,
-                boxShadow: webShadows.sm,
-              }}
-            >
-              {patientLink && (
-                <div className="flex items-center justify-between">
-                  <div className="flex flex-col min-w-0 pr-2">
-                    <span
-                      className="font-semibold text-teal-900 dark:text-teal-200"
-                      style={{ color: webColors.primaryDark }}
-                    >
-                      Patient Consultation Link
-                    </span>
-                    <span
-                      className="text-teal-700 dark:text-teal-400 font-mono text-[11px] truncate"
-                      style={{ color: webColors.primary }}
-                    >
-                      {patientLink}
-                    </span>
+          <div className="md:col-span-5">
+            {isPatientView ? (
+              renderPatientVisitCard ? (
+                renderPatientVisitCard({
+                  clinicianName,
+                  scheduledTime,
+                  isPrepaidBlocked,
+                  isReadyToAdmit,
+                  videoServerUnavailable,
+                  isRetryingVideoServer,
+                  onEnterCall,
+                  onCancelCall,
+                  onRetryVideoServer: () => void handleRetryPress(),
+                })
+              ) : (
+              /* Fallback Guest Patient Waiting Room Card (flat neutral surface, zero glow) */
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden divide-y divide-slate-200/80 dark:divide-slate-800">
+                {/* Section 1: Clinician & Appointment */}
+                <div className="p-5 space-y-4">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="h-10 w-10 rounded-lg flex items-center justify-center text-xs font-semibold shrink-0 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100">
+                      {computePersonInitials(clinicianName)}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        Your Doctor
+                      </p>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {clinicianName}
+                      </p>
+                    </div>
                   </div>
-                  {onSharePatientLink && (
-                    <OverlayTooltip label={copiedLink ? 'Copied!' : 'Copy patient invite link'} placement="bottom">
-                      <button
-                        type="button"
-                        id="btn-share-patient-link-card"
-                        data-testid="btn-share-patient-link-card"
-                        onClick={() => void handleCopyLinkCardClick()}
-                        className="min-h-[36px] min-w-[36px] p-1.5 rounded-md bg-transparent hover:opacity-75 transition-opacity flex items-center justify-center shrink-0 border-0"
-                        style={{
-                          color: copiedLink ? lightColors.successText : webColors.primary,
-                        }}
-                        aria-label={copiedLink ? 'Copied!' : 'Copy patient consultation link'}
-                        title={copiedLink ? 'Copied!' : 'Copy patient invite link'}
-                      >
-                        {copiedLink ? (
-                          <CheckIcon size={16} />
-                        ) : renderIcon ? (
-                          renderIcon('share', { size: 16, color: webColors.primary })
+
+                  {scheduledTime ? (
+                    <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+                      <span className="text-slate-500 dark:text-slate-400">Scheduled</span>
+                      <span className="font-medium text-slate-900 dark:text-slate-100 text-right">
+                        {scheduledTime}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+
+                {/* Section 2: Readiness / Payment Status */}
+                <div className="p-5">
+                  {isPrepaidBlocked ? (
+                    <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 border-l-[3px] border-l-amber-500 bg-slate-50 dark:bg-slate-900/60 flex items-start gap-2.5">
+                      <span className="mt-0.5 text-amber-600 dark:text-amber-400 shrink-0">
+                        {renderIcon ? (
+                          renderIcon('lock', { size: 15 })
                         ) : (
-                          <CopyIcon size={16} />
+                          <>
+                            <span className="sr-only">LOCK</span>
+                            <LockIcon size={15} />
+                          </>
                         )}
-                      </button>
-                    </OverlayTooltip>
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          Payment Needed Before Joining
+                          <span className="sr-only"> (Prepayment Gate: Settlement Required)</span>
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                          Please complete payment with the clinic so your visit can begin.
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex items-start gap-2.5">
+                      <span className="mt-0.5 shrink-0" style={{ color: webColors.primaryDark }}>
+                        {renderIcon ? (
+                          renderIcon('shieldCheck', { size: 15 })
+                        ) : (
+                          <>
+                            <span className="sr-only">OK</span>
+                            <ShieldCheckIcon size={15} />
+                          </>
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {clearedBannerCopy.title}
+                        </p>
+                        <p className="text-xs mt-0.5 leading-relaxed text-slate-500 dark:text-slate-400">
+                          {clearedBannerCopy.subtitle}
+                        </p>
+                      </div>
+                    </div>
                   )}
                 </div>
-              )}
-              {patientPin && (
-                <div className="flex items-center justify-between pt-1 border-t border-teal-200/60 dark:border-teal-800/60">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="font-semibold text-teal-900 dark:text-teal-200"
-                      style={{ color: webColors.primaryDark }}
-                    >
-                      Access PIN:
-                    </span>
-                    <span
-                      data-testid="text-waiting-room-pin"
-                      className="font-mono font-bold tracking-wider text-teal-800 dark:text-teal-300"
-                      style={{ color: webColors.primaryDark }}
-                    >
-                      {patientPin}
-                    </span>
-                  </div>
-                  {onCopyPatientPin && (
-                    <OverlayTooltip label={copiedPin ? 'Copied!' : 'Copy access PIN'} placement="bottom">
-                      <button
-                        type="button"
-                        id="btn-copy-patient-pin"
-                        data-testid="btn-copy-patient-pin"
-                        onClick={() => void handleCopyPinCardClick()}
-                        className="min-h-[36px] min-w-[36px] p-1.5 rounded-md bg-transparent hover:opacity-75 transition-opacity flex items-center justify-center shrink-0 border-0"
-                        style={{
-                          color: copiedPin ? lightColors.successText : webColors.primary,
-                        }}
-                        aria-label={copiedPin ? 'Copied!' : 'Copy access PIN'}
-                        title={copiedPin ? 'Copied!' : 'Copy access PIN'}
-                      >
-                        {copiedPin ? (
-                          <CheckIcon size={16} />
-                        ) : renderIcon ? (
-                          renderIcon('share', { size: 16, color: webColors.primary })
-                        ) : (
-                          <CopyIcon size={16} />
-                        )}
-                      </button>
-                    </OverlayTooltip>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
 
-          {/* Details Card */}
-          <div
-            className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs sm:text-sm"
-            style={{ boxShadow: webShadows.sm }}
-          >
-            <div className="flex justify-between gap-3">
-              <span className="text-slate-500">{isPatientView ? 'Your Name' : 'Patient:'}</span>
-              <span className="font-semibold text-slate-900 dark:text-slate-100 text-right">{patientName}</span>
-            </div>
-            <div className="flex justify-between gap-3">
-              <span className="text-slate-500">{isPatientView ? 'Your Doctor' : 'Doctor / Clinician:'}</span>
-              <span className="font-semibold text-slate-900 dark:text-slate-100 text-right">{clinicianName}</span>
-            </div>
-            {isPatientView && scheduledTime && (
-              <div className="flex justify-between gap-3">
-                <span className="text-slate-500">Scheduled</span>
-                <span className="font-semibold text-slate-900 dark:text-slate-100 text-right">{scheduledTime}</span>
-              </div>
-            )}
-          </div>
+                {/* Section 3: Standard Rectangular Action Footer */}
+                <div className="px-5 py-4 bg-slate-50/70 dark:bg-slate-900/40 flex flex-col-reverse sm:flex-row items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onCancelCall}
+                    className="w-full sm:flex-1 h-9 px-4 rounded-md text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    Leave
+                  </button>
 
-          {/* Staff Payment Policy Selector */}
-          {isStaffOrDoctor && onChangePaymentPolicy && (
-            <div
-              className="p-3.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2"
-              style={{ boxShadow: webShadows.sm }}
-            >
-              <div className="flex justify-between items-center">
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Facility Payment Policy
-                </span>
-                {isUpdatingPolicy && <span className="text-xs text-slate-400">Updating...</span>}
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((policy) => {
-                  const isSelected = paymentPolicy === policy;
-                  return (
-                    <button
-                      key={policy}
-                      type="button"
-                      onClick={() => handlePolicyChange(policy)}
-                      disabled={isUpdatingPolicy || isSelected}
-                      className={`min-h-[44px] px-3 py-2 rounded text-xs font-bold transition-all ${
-                        isSelected
-                          ? 'bg-teal-700 text-white shadow-xs'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-200'
-                      }`}
-                      style={
-                        isSelected
-                          ? {
-                              backgroundColor: webColors.primary,
-                              borderColor: webColors.primaryDark,
-                              color: webColors.onPrimary,
-                              boxShadow: webShadows.brandSm,
-                            }
-                          : { boxShadow: webShadows.none }
+                  {videoServerUnavailable ? (
+                    <OverlayTooltip
+                      label={
+                        videoServerBannerMessage ||
+                        'Live video server could not be reached. Click to retry.'
                       }
+                      placement="top"
+                      className="w-full sm:flex-[2] min-w-0"
                     >
-                      {policy}
+                      <button
+                        type="button"
+                        data-testid="btn-retry-video-server"
+                        onClick={() => void handleRetryPress()}
+                        disabled={isRetryingVideoServer}
+                        className="w-full h-9 px-4 rounded-md text-sm font-medium bg-red-600 text-white hover:bg-red-700 disabled:opacity-60 transition-colors truncate cursor-pointer"
+                        aria-label="Video Server Unavailable — Retry"
+                      >
+                        {isRetryingVideoServer ? 'Reconnecting...' : 'Connection Issue — Tap to Retry'}
+                      </button>
+                    </OverlayTooltip>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onEnterCall}
+                      disabled={!isReadyToAdmit}
+                      className="w-full sm:flex-[2] h-9 px-4 rounded-md text-sm font-medium text-white hover:opacity-90 disabled:opacity-50 transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor: webColors.primary,
+                        color: webColors.onPrimary,
+                      }}
+                    >
+                      {isReadyToAdmit ? 'Join Video Call' : 'Waiting for Your Doctor...'}
                     </button>
-                  );
-                })}
+                  )}
+                </div>
               </div>
-            </div>
-          )}
-
-          {/* Payment Gate Banner */}
-          {isPrepaidBlocked ? (
-            <div
-              className="p-3.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 flex items-start gap-3"
-              style={{ boxShadow: webShadows.sm }}
-            >
-              <span className="p-1 text-base font-bold flex items-center justify-center shrink-0">
-                {renderIcon ? (
-                  renderIcon('lock', { size: 18 })
-                ) : (
-                  <>
-                    <span className="sr-only">LOCK</span>
-                    <LockIcon size={18} />
-                  </>
-                )}
-              </span>
-              <div className="flex-1">
-                <p className="text-xs sm:text-sm font-bold text-amber-800 dark:text-amber-300">
-                  {isPatientView
-                    ? 'Payment Needed Before Joining'
-                    : 'Prepaid — Payment Required Before Consultation'}
-                  <span className="sr-only"> (Prepayment Gate: Settlement Required)</span>
-                </p>
-                <p className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">
-                  {isPatientView
-                    ? 'Please complete payment with the clinic so your visit can begin.'
-                    : 'This visit requires prepayment. Admission unlocks immediately after payment.'}
-                </p>
-                {isStaffOrDoctor && (onStaffPaymentOverride || onEmergencyPaymentOverride) && (
-                  <button
-                    type="button"
-                    onClick={() => setOverrideModalVisible(true)}
-                    className="mt-2.5 min-h-[44px] px-3 py-1.5 rounded text-xs font-bold bg-red-100 dark:bg-red-950 text-red-800 dark:text-red-200 border border-red-300 dark:border-red-800 hover:bg-red-200 transition-colors"
-                    style={{ boxShadow: webShadows.dangerSm }}
-                  >
-                    Staff Admission Override
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div
-              className="p-3.5 rounded-lg border flex items-center gap-3"
-              style={{
-                backgroundColor: webColors.primarySubtle,
-                borderColor: webColors.primaryBorder,
-                color: webColors.primaryDark,
-                boxShadow: webShadows.brandSubtle,
-              }}
-            >
-              <span
-                className="p-1 text-base font-bold flex items-center justify-center shrink-0"
-                style={{ color: webColors.primaryDark }}
-              >
-                {renderIcon ? (
-                  renderIcon('shieldCheck', { size: 18 })
-                ) : (
-                  <>
-                    <span className="sr-only">OK</span>
-                    <ShieldCheckIcon size={18} />
-                  </>
-                )}
-              </span>
-              <div>
-                <p className="text-xs font-bold" style={{ color: webColors.primaryDark }}>
-                  {clearedBannerCopy.title}
-                </p>
-                <p className="text-xs mt-0.5" style={{ color: webColors.primaryDark }}>
-                  {clearedBannerCopy.subtitle}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Informed Recording Consent */}
-          {recordingConsentStatus !== 'Disabled' && userRole !== 'Patient' && (
-            <div
-              className="p-4 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4"
-              style={{ boxShadow: webShadows.sm }}
-            >
-              <div className="flex-1">
-                <h2 className="text-xs font-bold text-slate-900 dark:text-slate-100 mb-0.5">
-                  Call Recording
-                  <span className="sr-only"> (Informed Recording Disclosure)</span>
-                </h2>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  {recordingSubtitle}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={isRecordingEnabled}
-                aria-label={isRecordingEnabled ? 'Turn off call recording' : 'Turn on call recording'}
-                data-testid="switch-call-recording"
-                onClick={() =>
-                  onSubmitConsent &&
-                  onSubmitConsent(
-                    !isRecordingEnabled,
-                    isRecordingEnabled ? 'Patient declined recording' : undefined,
-                  )
-                }
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center shrink-0 focus:outline-hidden"
-              >
-                <span
-                  className={`relative inline-flex h-7 w-12 items-center rounded-full p-0.5 transition-colors ${
-                    isRecordingEnabled
-                      ? 'bg-teal-700'
-                      : 'bg-slate-300 dark:bg-slate-700'
-                  }`}
-                  style={{
-                    backgroundColor: isRecordingEnabled ? webColors.primary : undefined,
-                    boxShadow: isRecordingEnabled ? webShadows.brandSubtle : webShadows.none,
-                  }}
-                >
-                  <span
-                    className={`inline-block h-6 w-6 rounded-full bg-white shadow-xs transition-transform ${
-                      isRecordingEnabled ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                    style={{ boxShadow: webShadows.sm }}
-                  />
-                </span>
-              </button>
-            </div>
-          )}
-
-          {/* Action Bar */}
-          <div className="flex flex-col-reverse sm:flex-row gap-3 pt-2">
-            <button
-              type="button"
-              onClick={onCancelCall}
-              className="w-full sm:flex-1 min-h-[48px] px-4 rounded-xl text-xs sm:text-sm font-semibold border transition-all"
-              style={{
-                backgroundColor: webColors.primarySubtle,
-                borderColor: webColors.primaryBorder,
-                color: webColors.primaryDark,
-                boxShadow: webShadows.brandSubtle,
-              }}
-            >
-              {isPatientView ? 'Leave' : 'Cancel / Leave'}
-            </button>
-
-            {videoServerUnavailable ? (
-              <OverlayTooltip
-                label={
-                  videoServerBannerMessage ||
-                  'Live video server could not be reached. Click to retry.'
-                }
-                placement="top"
-                className="w-full sm:flex-[2] min-w-0"
-              >
-                <button
-                  type="button"
-                  data-testid="btn-retry-video-server"
-                  onClick={() => void handleRetryPress()}
-                  disabled={isRetryingVideoServer}
-                  className="w-full min-h-[48px] px-4 rounded-xl text-xs sm:text-sm font-bold bg-red-600 text-white hover:bg-red-700 disabled:opacity-60 transition-all truncate"
-                  style={{
-                    boxShadow: isRetryingVideoServer ? webShadows.none : webShadows.dangerSm,
-                  }}
-                  aria-label="Video Server Unavailable — Retry"
-                >
-                  {isRetryingVideoServer
-                    ? isPatientView
-                      ? 'Reconnecting...'
-                      : 'Retrying Video Server...'
-                    : isPatientView
-                      ? 'Connection Issue — Tap to Retry'
-                      : 'Video Server Unavailable • Retry'}
-                </button>
-              </OverlayTooltip>
+              )
             ) : (
-              <>
-                {isDoctor && onAdmitPatient && (
-                  <button
-                    type="button"
-                    onClick={handleAdmitPress}
-                    disabled={isAdmitBlocked || isAdmitting}
-                    className="w-full sm:flex-[2] min-h-[48px] px-4 rounded-xl text-xs sm:text-sm font-bold bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-50 transition-all"
-                    style={{
-                      backgroundColor: webColors.primary,
-                      color: webColors.onPrimary,
-                      boxShadow: isAdmitBlocked || isAdmitting ? webShadows.none : webShadows.brandSm,
-                    }}
-                  >
-                    {isAdmitting ? 'Admitting Patient...' : 'Admit Patient to Video Consultation'}
-                  </button>
+              /* Staff / Clinician Web Waiting Room Cards */
+              <div className="space-y-4">
+                {(patientLink || patientPin) && (
+                  <div className="flex flex-col gap-2 p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs shadow-xs">
+                    {patientLink && (
+                      <div className="flex items-center justify-between">
+                        <div className="flex flex-col min-w-0 pr-2">
+                          <span className="font-semibold text-slate-800 dark:text-slate-200">
+                            Patient Consultation Link
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px] truncate">
+                            {patientLink}
+                          </span>
+                        </div>
+                        {onSharePatientLink && (
+                          <OverlayTooltip label={copiedLink ? 'Copied!' : 'Copy patient invite link'} placement="bottom">
+                            <button
+                              type="button"
+                              id="btn-share-patient-link-card"
+                              data-testid="btn-share-patient-link-card"
+                              onClick={() => void handleCopyLinkCardClick()}
+                              className="min-h-[36px] min-w-[36px] p-1.5 rounded-md bg-transparent hover:opacity-75 transition-opacity flex items-center justify-center shrink-0 border-0 cursor-pointer"
+                              style={{
+                                color: copiedLink ? lightColors.successText : webColors.primary,
+                              }}
+                              aria-label={copiedLink ? 'Copied!' : 'Copy patient consultation link'}
+                              title={copiedLink ? 'Copied!' : 'Copy patient invite link'}
+                            >
+                              {copiedLink ? (
+                                <CheckIcon size={16} />
+                              ) : renderIcon ? (
+                                renderIcon('share', { size: 16, color: webColors.primary })
+                              ) : (
+                                <CopyIcon size={16} />
+                              )}
+                            </button>
+                          </OverlayTooltip>
+                        )}
+                      </div>
+                    )}
+                    {patientPin && (
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-slate-700 dark:text-slate-300">
+                            Access PIN:
+                          </span>
+                          <span
+                            data-testid="text-waiting-room-pin"
+                            className="font-mono font-bold tracking-wider text-slate-900 dark:text-slate-100"
+                          >
+                            {patientPin}
+                          </span>
+                        </div>
+                        {onCopyPatientPin && (
+                          <OverlayTooltip label={copiedPin ? 'Copied!' : 'Copy access PIN'} placement="bottom">
+                            <button
+                              type="button"
+                              id="btn-copy-patient-pin"
+                              data-testid="btn-copy-patient-pin"
+                              onClick={() => void handleCopyPinCardClick()}
+                              className="min-h-[36px] min-w-[36px] p-1.5 rounded-md bg-transparent hover:opacity-75 transition-opacity flex items-center justify-center shrink-0 border-0 cursor-pointer"
+                              style={{
+                                color: copiedPin ? lightColors.successText : webColors.primary,
+                              }}
+                              aria-label={copiedPin ? 'Copied!' : 'Copy access PIN'}
+                              title={copiedPin ? 'Copied!' : 'Copy access PIN'}
+                            >
+                              {copiedPin ? (
+                                <CheckIcon size={16} />
+                              ) : renderIcon ? (
+                                renderIcon('share', { size: 16, color: webColors.primary })
+                              ) : (
+                                <CopyIcon size={16} />
+                              )}
+                            </button>
+                          </OverlayTooltip>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
 
-                {!isDoctor && (
-                  <button
-                    type="button"
-                    onClick={onEnterCall}
-                    disabled={!isReadyToAdmit}
-                    className="w-full sm:flex-[2] min-h-[48px] px-4 rounded-xl text-sm sm:text-base font-bold bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-50 transition-all"
+                <div
+                  className="p-4 sm:p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs sm:text-sm"
+                  style={{ boxShadow: webShadows.sm }}
+                >
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Patient:</span>
+                    <span className="font-semibold text-slate-900 dark:text-slate-100 text-right">{patientName}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Doctor / Clinician:</span>
+                    <span className="font-semibold text-slate-900 dark:text-slate-100 text-right">{clinicianName}</span>
+                  </div>
+                </div>
+
+                {isStaffOrDoctor && onChangePaymentPolicy && (
+                  <div
+                    className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2"
+                    style={{ boxShadow: webShadows.sm }}
+                  >
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Facility Payment Policy
+                      </span>
+                      {isUpdatingPolicy && <span className="text-xs text-slate-400">Updating...</span>}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((policy) => {
+                        const isSelected = paymentPolicy === policy;
+                        return (
+                          <button
+                            key={policy}
+                            type="button"
+                            onClick={() => handlePolicyChange(policy)}
+                            disabled={isUpdatingPolicy || isSelected}
+                            className={`min-h-[44px] px-3 py-2 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-teal-700 text-white shadow-xs'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-200'
+                            }`}
+                            style={
+                              isSelected
+                                ? {
+                                    backgroundColor: webColors.primary,
+                                    borderColor: webColors.primaryDark,
+                                    color: webColors.onPrimary,
+                                    boxShadow: webShadows.brandSm,
+                                  }
+                                : { boxShadow: webShadows.none }
+                            }
+                          >
+                            {policy}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {isPrepaidBlocked ? (
+                  <div
+                    className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 border-l-[3px] border-l-amber-500 bg-slate-50 dark:bg-slate-900/60 flex items-start gap-3"
+                    style={{ boxShadow: webShadows.sm }}
+                  >
+                    <span className="mt-0.5 text-amber-600 dark:text-amber-400 shrink-0">
+                      {renderIcon ? (
+                        renderIcon('lock', { size: 16 })
+                      ) : (
+                        <>
+                          <span className="sr-only">LOCK</span>
+                          <LockIcon size={16} />
+                        </>
+                      )}
+                    </span>
+                    <div className="flex-1">
+                      <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Prepaid — Payment Required Before Consultation
+                        <span className="sr-only"> (Prepayment Gate: Settlement Required)</span>
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                        This visit requires prepayment. Admission unlocks immediately after payment.
+                      </p>
+                      {isStaffOrDoctor && (onStaffPaymentOverride || onEmergencyPaymentOverride) && (
+                        <button
+                          type="button"
+                          onClick={() => setOverrideModalVisible(true)}
+                          className="mt-2.5 h-8 px-3 rounded-md text-xs font-medium bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                        >
+                          Staff Admission Override
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className="p-4 rounded-xl border flex items-start gap-3"
                     style={{
-                      backgroundColor: webColors.primary,
-                      color: webColors.onPrimary,
-                      boxShadow: !isReadyToAdmit ? webShadows.none : webShadows.brandSm,
+                      backgroundColor: webColors.primarySubtle,
+                      borderColor: webColors.primaryBorder,
+                      color: webColors.primaryDark,
+                      boxShadow: webShadows.brandSubtle,
                     }}
                   >
-                    {isReadyToAdmit
-                      ? isPatientView
-                        ? 'Join Video Call'
-                        : 'Enter Consultation Room'
-                      : isPatientView
-                        ? 'Waiting for Your Doctor...'
-                        : 'Waiting for Clinician...'}
-                  </button>
+                    <span className="mt-0.5 shrink-0" style={{ color: webColors.primaryDark }}>
+                      {renderIcon ? (
+                        renderIcon('shieldCheck', { size: 16 })
+                      ) : (
+                        <>
+                          <span className="sr-only">OK</span>
+                          <ShieldCheckIcon size={16} />
+                        </>
+                      )}
+                    </span>
+                    <div>
+                      <p className="text-xs sm:text-sm font-semibold" style={{ color: webColors.primaryDark }}>
+                        {clearedBannerCopy.title}
+                      </p>
+                      <p className="text-xs mt-0.5 leading-relaxed" style={{ color: webColors.primaryDark }}>
+                        {clearedBannerCopy.subtitle}
+                      </p>
+                    </div>
+                  </div>
                 )}
-              </>
+
+                {showRecordingConsent && (
+                  <div
+                    className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4"
+                    style={{ boxShadow: webShadows.sm }}
+                  >
+                    <div className="flex-1">
+                      <h2 className="text-xs font-semibold text-slate-900 dark:text-slate-100 mb-0.5">
+                        Call Recording
+                        <span className="sr-only"> (Informed Recording Disclosure)</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        {recordingSubtitle}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isRecordingEnabled}
+                      aria-label={isRecordingEnabled ? 'Turn off call recording' : 'Turn on call recording'}
+                      data-testid="switch-call-recording"
+                      onClick={() =>
+                        onSubmitConsent &&
+                        onSubmitConsent(
+                          !isRecordingEnabled,
+                          isRecordingEnabled ? 'Patient declined recording' : undefined,
+                        )
+                      }
+                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center shrink-0 focus:outline-hidden cursor-pointer"
+                    >
+                      <span
+                        className={`relative inline-flex h-7 w-12 items-center rounded-full p-0.5 transition-colors ${
+                          isRecordingEnabled
+                            ? 'bg-teal-700'
+                            : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                        style={{
+                          backgroundColor: isRecordingEnabled ? webColors.primary : undefined,
+                          boxShadow: isRecordingEnabled ? webShadows.brandSubtle : webShadows.none,
+                        }}
+                      >
+                        <span
+                          className={`inline-block h-6 w-6 rounded-full bg-white shadow-xs transition-transform ${
+                            isRecordingEnabled ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                          style={{ boxShadow: webShadows.sm }}
+                        />
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-col-reverse sm:flex-row gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={onCancelCall}
+                    className="w-full sm:flex-1 h-10 px-4 rounded-md text-sm font-medium border transition-all cursor-pointer"
+                    style={{
+                      backgroundColor: webColors.primarySubtle,
+                      borderColor: webColors.primaryBorder,
+                      color: webColors.primaryDark,
+                      boxShadow: webShadows.brandSubtle,
+                    }}
+                  >
+                    Cancel / Leave
+                  </button>
+
+                  {videoServerUnavailable ? (
+                    <OverlayTooltip
+                      label={
+                        videoServerBannerMessage ||
+                        'Live video server could not be reached. Click to retry.'
+                      }
+                      placement="top"
+                      className="w-full sm:flex-[2] min-w-0"
+                    >
+                      <button
+                        type="button"
+                        data-testid="btn-retry-video-server"
+                        onClick={() => void handleRetryPress()}
+                        disabled={isRetryingVideoServer}
+                        className="w-full h-10 px-4 rounded-md text-sm font-medium bg-red-600 text-white hover:bg-red-700 disabled:opacity-60 transition-all truncate cursor-pointer"
+                        style={{
+                          boxShadow: isRetryingVideoServer ? webShadows.none : webShadows.dangerSm,
+                        }}
+                        aria-label="Video Server Unavailable — Retry"
+                      >
+                        {isRetryingVideoServer
+                          ? 'Retrying Video Server...'
+                          : 'Video Server Unavailable • Retry'}
+                      </button>
+                    </OverlayTooltip>
+                  ) : (
+                    <>
+                      {isDoctor && onAdmitPatient && (
+                        <button
+                          type="button"
+                          onClick={handleAdmitPress}
+                          disabled={isAdmitBlocked || isAdmitting}
+                          className="w-full sm:flex-[2] h-10 px-4 rounded-md text-sm font-medium bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-50 transition-all cursor-pointer"
+                          style={{
+                            backgroundColor: webColors.primary,
+                            color: webColors.onPrimary,
+                            boxShadow: isAdmitBlocked || isAdmitting ? webShadows.none : webShadows.brandSm,
+                          }}
+                        >
+                          {isAdmitting ? 'Admitting Patient...' : 'Admit Patient to Video Consultation'}
+                        </button>
+                      )}
+
+                      {!isDoctor && (
+                        <button
+                          type="button"
+                          onClick={onEnterCall}
+                          disabled={!isReadyToAdmit}
+                          className="w-full sm:flex-[2] h-10 px-4 rounded-md text-sm font-medium bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-50 transition-all cursor-pointer"
+                          style={{
+                            backgroundColor: webColors.primary,
+                            color: webColors.onPrimary,
+                            boxShadow: !isReadyToAdmit ? webShadows.none : webShadows.brandSm,
+                          }}
+                        >
+                          {isReadyToAdmit ? 'Enter Consultation Room' : 'Waiting for Clinician...'}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
             )}
           </div>
-            </div>
+          </div>
           </div>
         </div>
       )}

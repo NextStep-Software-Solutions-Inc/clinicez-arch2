@@ -114,13 +114,24 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                                 Id = existing.Id.ToString(),
                                 ClinicId = clinic.ClinicId.ToString(),
                                 ClinicName = clinic.ClinicName,
+                                Provider = new ClinicAppointmentProviderDto
+                                {
+                                    Id = (existing.DoctorId ?? Guid.Empty).ToString(),
+                                    Name = !string.IsNullOrWhiteSpace(existing.DoctorName) ? existing.DoctorName : "Attending Physician"
+                                },
                                 ServiceType = existing.ServiceType,
                                 ScheduledAt = existing.ScheduledAt.ToString("O"),
                                 DurationMinutes = existing.DurationMinutes,
                                 Status = existing.Status.ToString(),
                                 Notes = existing.Notes,
                                 Subject = existing.Reason,
-                                DraftId = existing.DraftId ?? message.DraftId
+                                ChiefComplaint = existing.Reason,
+                                DraftId = existing.DraftId ?? message.DraftId,
+                                AppointmentType = existing.AppointmentType.ToString(),
+                                IsTeleconsult = existing.IsTeleconsult,
+                                CallId = existing.CallId,
+                                PaymentPolicy = existing.PaymentPolicy.ToString(),
+                                PaymentStatus = existing.PaymentStatus.ToString()
                             }
                         }
                     });
@@ -611,13 +622,24 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                         Id = appointment.Id.ToString(),
                         ClinicId = clinic.ClinicId.ToString(),
                         ClinicName = clinic.ClinicName,
+                        Provider = new ClinicAppointmentProviderDto
+                        {
+                            Id = (appointment.DoctorId ?? Guid.Empty).ToString(),
+                            Name = !string.IsNullOrWhiteSpace(appointment.DoctorName) ? appointment.DoctorName : "Attending Physician"
+                        },
                         ServiceType = appointment.ServiceType,
                         ScheduledAt = appointment.ScheduledAt.ToString("O"),
                         DurationMinutes = appointment.DurationMinutes,
                         Status = appointment.Status.ToString(),
                         Notes = appointment.Notes,
                         Subject = appointment.Reason,
-                        DraftId = message.DraftId
+                        ChiefComplaint = appointment.Reason,
+                        DraftId = message.DraftId,
+                        AppointmentType = appointment.AppointmentType.ToString(),
+                        IsTeleconsult = appointment.IsTeleconsult,
+                        CallId = appointment.CallId,
+                        PaymentPolicy = appointment.PaymentPolicy.ToString(),
+                        PaymentStatus = appointment.PaymentStatus.ToString()
                     }
                 }
             });

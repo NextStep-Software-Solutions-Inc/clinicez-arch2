@@ -2,6 +2,7 @@ import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
 import { SkeletonList, ErrorState } from '../ui';
+import { AnimatedChartPanel } from './chartMotion';
 import ExecutiveSummaryTab from './ExecutiveSummaryTab';
 import EncountersTimelineTab from './EncountersTimelineTab';
 import DiagnosticLabTab from './DiagnosticLabTab';
@@ -62,7 +63,7 @@ export default function ChartTabContentView(props: ChartLayoutProps) {
   }
 
   return (
-    <View style={styles.container}>
+    <AnimatedChartPanel key={activeTab} style={styles.container}>
       {activeTab === 'summary' && (
         <ExecutiveSummaryTab
           patient={patient}
@@ -163,7 +164,7 @@ export default function ChartTabContentView(props: ChartLayoutProps) {
           onRefreshChart={onRefreshChart}
         />
       )}
-    </View>
+    </AnimatedChartPanel>
   );
 }
 

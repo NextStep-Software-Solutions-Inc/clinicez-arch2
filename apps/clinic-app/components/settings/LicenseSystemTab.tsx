@@ -44,7 +44,7 @@ export default function LicenseSystemTab({
       <Card>
         <CardHeader
           title="Facility Cryptographic License"
-          subtitle="Offline-verifiable license parameters, operational limits, and feature authorizations"
+          subtitle="Plan limits, active features, and license status"
           rightAction={
             <Button
               title="Update license key"
@@ -59,7 +59,11 @@ export default function LicenseSystemTab({
           {license ? (
             <View style={styles.licenseDetails}>
               <View style={styles.badgeRow}>
-                <Badge label={`${license.planTier} Plan`} variant="primary" size="md" />
+                <Badge
+                  label={`${license.planTier ? `${license.planTier.charAt(0).toUpperCase()}${license.planTier.slice(1).toLowerCase()}` : 'Clinic'} Plan`}
+                  variant="primary"
+                  size="md"
+                />
                 {licenseStatus ? (
                   <Badge label={licenseStatus.label} variant={licenseStatus.variant} size="md" />
                 ) : null}
@@ -135,7 +139,7 @@ export default function LicenseSystemTab({
       <Card>
         <CardHeader
           title="System Architecture & Synchronization"
-          subtitle="Local edge database and mesh node synchronization details"
+          subtitle="Local server and sync status"
         />
         <CardContent>
           <View style={styles.rows}>

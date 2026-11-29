@@ -6,6 +6,7 @@ import {
   ViewStyle,
   TextStyle,
   Pressable,
+  Platform,
 } from 'react-native';
 import ThemedText from './ThemedText';
 import { TextInput } from './Text';
@@ -26,6 +27,8 @@ export interface InputProps extends TextInputProps {
   leftIcon?: string;
   rightIcon?: string;
   onRightIconPress?: () => void;
+  /** Optional interactive element rendered inside the input wrapper on its right edge. */
+  rightElement?: React.ReactNode;
   containerStyle?: ViewStyle;
   inputStyle?: TextStyle;
   required?: boolean;
@@ -42,6 +45,7 @@ export default function Input({
   leftIcon,
   rightIcon,
   onRightIconPress,
+  rightElement,
   containerStyle,
   inputStyle,
   required,
@@ -81,9 +85,9 @@ export default function Input({
       {label ? (
         labelTooltip ? (
           <View style={styles.labelRow}>
-            <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.labelInline}>
+            <ThemedText variant="caption" color={theme.colors.textSecondary} style={[styles.labelInline, styles.labelMedium]}>
               {label}
-              {required ? <ThemedText variant="captionBold" color={theme.colors.emergency}> *</ThemedText> : null}
+              {required ? <ThemedText variant="caption" color={theme.colors.emergency}> *</ThemedText> : null}
             </ThemedText>
             <View style={styles.tooltipAnchor}>
               <Pressable
@@ -117,7 +121,7 @@ export default function Input({
                     labelTooltipAlign === 'right' ? styles.tooltipPopoverRight : styles.tooltipPopoverLeft,
                   ]}
                 >
-                  <ThemedText variant="caption" color={theme.colors.textInverted}>
+                  <ThemedText variant="caption" color={theme.colors.tooltipText}>
                     {labelTooltip}
                   </ThemedText>
                 </View>
@@ -125,9 +129,9 @@ export default function Input({
             </View>
           </View>
         ) : (
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.label}>
+          <ThemedText variant="caption" color={theme.colors.textSecondary} style={[styles.label, styles.labelMedium]}>
             {label}
-            {required ? <ThemedText variant="captionBold" color={theme.colors.emergency}> *</ThemedText> : null}
+            {required ? <ThemedText variant="caption" color={theme.colors.emergency}> *</ThemedText> : null}
           </ThemedText>
         )
       ) : null}
@@ -175,7 +179,9 @@ export default function Input({
           {...rest}
         />
 
-        {resolveIconName(rightIcon) ? (
+        {rightElement ? (
+          <View style={styles.rightElement}>{rightElement}</View>
+        ) : resolveIconName(rightIcon) ? (
           <Pressable onPress={onRightIconPress} style={styles.rightIconBtn} hitSlop={theme.spacing.sm}>
             <IconSlot value={rightIcon} size={theme.sizes.iconSm} color={theme.colors.textMuted} />
           </Pressable>
@@ -218,6 +224,9 @@ const styles = StyleSheet.create({
   labelInline: {
     flexShrink: 1,
   },
+  labelMedium: {
+    fontWeight: '500',
+  },
   tooltipAnchor: {
     position: 'relative',
     justifyContent: 'center',
@@ -233,7 +242,9 @@ const styles = StyleSheet.create({
     bottom: '100%',
     marginBottom: theme.spacing.xs,
     width: 248,
-    backgroundColor: theme.colors.surfaceInverse,
+    backgroundColor: theme.colors.tooltipBg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.tooltipBorder,
     borderRadius: theme.radii.md,
     paddingHorizontal: theme.spacing.sm,
     paddingVertical: theme.spacing.xs,
@@ -256,6 +267,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.spacing.md,
     minHeight: theme.sizes.controlMd,
     overflow: 'hidden',
+    ...(Platform.OS === 'web'
+      ? ({
+          transition: 'border-color 130ms cubic-bezier(0.2, 0, 0, 1), box-shadow 130ms cubic-bezier(0.2, 0, 0, 1), background-color 130ms ease',
+        } as any)
+      : {}),
   },
   inputMultiline: {
     minHeight: theme.sizes.controlLg + theme.sizes.controlMd,
@@ -268,6 +284,11 @@ const styles = StyleSheet.create({
   inputFocused: {
     borderColor: theme.colors.primary,
     backgroundColor: theme.colors.surface,
+    ...(Platform.OS === 'web'
+      ? ({
+          boxShadow: `0 0 0 2px ${theme.colors.primaryLight}`,
+        } as any)
+      : {}),
   },
   inputDisabled: {
     opacity: 0.6,
@@ -276,6 +297,11 @@ const styles = StyleSheet.create({
   inputError: {
     borderColor: theme.colors.emergency,
     backgroundColor: theme.colors.emergencySubtle,
+    ...(Platform.OS === 'web'
+      ? ({
+          boxShadow: `0 0 0 2px ${theme.colors.emergencyBg}`,
+        } as any)
+      : {}),
   },
   leftIcon: {
     marginRight: theme.spacing.sm,
@@ -284,12 +310,24 @@ const styles = StyleSheet.create({
     padding: theme.spacing.xs,
     marginLeft: theme.spacing.sm,
   },
+  rightElement: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    marginLeft: theme.spacing.sm,
+  },
   input: {
     flex: 1,
     minWidth: 0,
     color: theme.colors.text,
     fontSize: theme.fontSizes.md,
     paddingVertical: theme.spacing.sm,
+    ...(Platform.OS === 'web'
+      ? ({
+          outlineStyle: 'none',
+          outlineWidth: 0,
+        } as any)
+      : {}),
   },
   feedbackRow: {
     flexDirection: 'row',

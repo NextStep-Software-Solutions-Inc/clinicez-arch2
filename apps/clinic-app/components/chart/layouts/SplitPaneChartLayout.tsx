@@ -1,11 +1,13 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import {
   View,
   StyleSheet,
   ScrollView,
   Pressable,
+  Platform,
 } from 'react-native';
 import { theme } from '../../../constants/theme';
+import { ensureChartMotionStyles } from '../chartMotion';
 import {
   ThemedText,
   Badge,
@@ -44,7 +46,7 @@ const SPLIT_NAV_ITEMS: readonly NavItemMeta[] = [
   {
     tab: 'procedures',
     label: 'Nursing Procedures',
-    icon: 'activity',
+    icon: 'bandage',
     getCount: (chart) => chart?.proceduresHistory?.length,
   },
   {
@@ -57,13 +59,13 @@ const SPLIT_NAV_ITEMS: readonly NavItemMeta[] = [
   {
     tab: 'vault',
     label: 'Doc Vault',
-    icon: 'folder',
+    icon: 'folderOpen',
     getCount: (_, attachments) => attachments?.length,
   },
   {
     tab: 'documents',
     label: 'Admin Vault',
-    icon: 'scroll',
+    icon: 'fileBadge',
     getCount: (chart) =>
       ((chart?.medicalCertificates?.length ?? 0) + (chart?.referralLetters?.length ?? 0)) || undefined,
   },
@@ -72,7 +74,7 @@ const SPLIT_NAV_ITEMS: readonly NavItemMeta[] = [
 export const DENTAL_NAV_ITEM: NavItemMeta = {
   tab: 'dental',
   label: 'Dental Chart',
-  icon: 'medical',
+  icon: 'tooth',
   getCount: (chart) => chart?.dentalTeeth?.length || chart?.dentalChart?.teeth?.length,
 };
 
@@ -93,6 +95,10 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
 
   const { isCompact } = useBreakpoint();
 
+  useEffect(() => {
+    ensureChartMotionStyles();
+  }, []);
+
   const navItems = useMemo<readonly NavItemMeta[]>(() => {
     const isDentalAvailable = props.availableTabs?.some((t) => t.value === 'dental');
     if (isDentalAvailable) {
@@ -107,7 +113,12 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
   const latestVitals = patientChart?.vitalsHistory?.[0];
 
   return (
-    <View style={styles.overlay}>
+    <View
+      style={styles.overlay}
+      {...(Platform.OS === 'web'
+        ? ({ dataSet: { chartOverlayEnter: 'true' } } as Record<string, unknown>)
+        : null)}
+    >
       <View
         style={styles.workstation}
         aria-modal={true}
@@ -116,7 +127,12 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
         {/* ========================================================================= */}
         {/* LEFT COLUMN: PERSISTENT CLINICAL SIDEBAR RAIL                             */}
         {/* ========================================================================= */}
-        <View style={[styles.sidebarRail, isCompact && styles.sidebarRailCompact]}>
+        <View
+          style={[styles.sidebarRail, isCompact && styles.sidebarRailCompact]}
+          {...(Platform.OS === 'web'
+            ? ({ dataSet: { chartSplitRailEnter: 'true' } } as Record<string, unknown>)
+            : null)}
+        >
           <ScrollView
             style={styles.sidebarScroll}
             contentContainerStyle={styles.sidebarContent}
@@ -131,7 +147,7 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                   </ThemedText>
                 </View>
 
-                <ThemedText variant="h3" color={theme.colors.text} numberOfLines={2} style={styles.patientName}>
+                <ThemedText variant="title" color={theme.colors.text} numberOfLines={2} style={styles.patientName}>
                   {patient.fullName}
                 </ThemedText>
 
@@ -198,7 +214,7 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
 
             {/* Critical Allergy & Alert Banner */}
             <View style={styles.sectionHeader}>
-              <Icon name="alertCircle" size={14} color={theme.colors.emergencyText} />
+              <Icon name="shieldAlert" size={14} color={theme.colors.emergencyText} />
               <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.sectionTitle}>
                 CLINICAL ALERTS
               </ThemedText>
@@ -279,8 +295,12 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                     <Pressable
                       key={item.tab}
                       onPress={() => onTabChange(item.tab)}
-                      style={({ pressed }) => [
+                      {...(Platform.OS === 'web'
+                        ? ({ dataSet: { chartInteractive: 'true' } } as Record<string, unknown>)
+                        : null)}
+                      style={({ pressed, hovered }: any) => [
                         styles.navItem,
+                        hovered && !isSelected && styles.navItemHovered,
                         isSelected && styles.navItemActive,
                         pressed && styles.navItemPressed,
                       ]}
@@ -321,35 +341,6 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
               </View>
             </View>
           </ScrollView>
-
-          {/* Quick Action Footer in Sidebar */}
-          <View style={styles.sidebarFooter}>
-            <Button
-              variant="subtle"
-              size="sm"
-              icon="edit"
-              title="Edit Demographics"
-              accessibilityLabel="Edit Patient Information"
-              numberOfLines={1}
-              onPress={onEditDemographics}
-              style={styles.footerBtn}
-            />
-
-            {onRefreshChart ? (
-              <Button
-                variant="subtle"
-                size="sm"
-                icon="refresh"
-                title="Refresh"
-                accessibilityLabel="Refresh Chart"
-                numberOfLines={1}
-                loading={loadingChart}
-                disabled={loadingChart}
-                onPress={onRefreshChart}
-                style={styles.footerBtn}
-              />
-            ) : null}
-          </View>
         </View>
 
         {/* ========================================================================= */}
@@ -361,7 +352,7 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
             <View style={styles.canvasHeaderLeft}>
               {props.canGoBackTab && props.onBackTab ? (
                 <Button
-                  variant="subtle"
+                  variant="ghost"
                   size="sm"
                   icon="arrowLeft"
                   iconOnly
@@ -377,36 +368,40 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                 <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
                   Patient Chart
                 </ThemedText>
-                <ThemedText variant="title" color={theme.colors.text}>
+                <ThemedText variant={isCompact ? 'title' : 'h2'} color={theme.colors.text} style={styles.canvasHeading}>
                   {activeNavItem?.label || 'Clinical View'}
                 </ThemedText>
-                <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                <ThemedText variant="small" color={theme.colors.textSecondary}>
                   {patient?.fullName || 'Patient'} • Code: {patient?.patientCode || '—'}
                 </ThemedText>
               </View>
             </View>
 
             <View style={styles.canvasHeaderActions}>
-              <ChartLayoutSwitcher
-                currentLayout={currentLayout}
-                onSwitchLayout={onSwitchLayout}
-              />
+              {!isCompact ? (
+                <ChartLayoutSwitcher
+                  currentLayout={currentLayout}
+                  onSwitchLayout={onSwitchLayout}
+                />
+              ) : null}
 
               <Button
-                variant="subtle"
+                variant="ghost"
                 size="sm"
                 icon="edit"
                 iconOnly
+                tooltip="Edit demographics"
                 accessibilityLabel="Edit Demographics"
                 onPress={onEditDemographics}
               />
 
               {onRefreshChart ? (
                 <Button
-                  variant="subtle"
+                  variant="ghost"
                   size="sm"
                   icon="refresh"
                   iconOnly
+                  tooltip="Refresh chart"
                   accessibilityLabel="Refresh patient chart"
                   loading={loadingChart}
                   disabled={loadingChart}
@@ -415,10 +410,11 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
               ) : null}
 
               <Button
-                variant="subtle"
+                variant="ghost"
                 size="sm"
                 icon="close"
                 iconOnly
+                tooltip="Close chart"
                 accessibilityLabel="Close Patient Chart"
                 onPress={onClose}
               />
@@ -490,6 +486,7 @@ const styles = StyleSheet.create({
   },
   patientName: {
     textAlign: 'center',
+    fontWeight: '700',
     marginBottom: theme.spacing.xs,
   },
   identityDetails: {
@@ -592,10 +589,13 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.transparent,
   },
   navItemActive: {
-    backgroundColor: theme.colors.primaryLight,
+    backgroundColor: theme.colors.primarySubtle,
     borderColor: theme.colors.primaryBorder,
     borderLeftWidth: 3,
     borderLeftColor: theme.colors.primary,
+  },
+  navItemHovered: {
+    backgroundColor: theme.colors.surfaceSubtle,
   },
   navItemPressed: {
     backgroundColor: theme.colors.surfaceSubtle,
@@ -669,6 +669,9 @@ const styles = StyleSheet.create({
   canvasHeaderTitle: {
     flex: 1,
     minWidth: 0,
+  },
+  canvasHeading: {
+    fontWeight: '700',
   },
   canvasHeaderActions: {
     flexDirection: 'row',

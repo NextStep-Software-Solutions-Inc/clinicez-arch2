@@ -17,7 +17,8 @@ public sealed record CheckPatientDuplicatesQuery(
     string? ContactNumber = null,
     string? FirstName = null,
     string? LastName = null,
-    DateOnly? DateOfBirth = null
+    DateOnly? DateOfBirth = null,
+    Guid? ExcludePatientId = null
 ) : IRequest<DuplicatePatientCheckResultDto>;
 
 public sealed class CheckPatientDuplicatesQueryHandler : IRequestHandler<CheckPatientDuplicatesQuery, DuplicatePatientCheckResultDto>
@@ -52,12 +53,21 @@ public sealed class CheckPatientDuplicatesQueryHandler : IRequestHandler<CheckPa
 
         // Query active clinic patients (multi-tenant query filter applied automatically)
         var query = _patientRepo.Query().AsNoTracking();
+        if (request.ExcludePatientId.HasValue && request.ExcludePatientId.Value != Guid.Empty)
+        {
+            var excludeId = request.ExcludePatientId.Value;
+            query = query.Where(p => p.Id != excludeId);
+        }
 
         // Filter candidates matching any dimension to bound memory footprint
         var candidates = await query
             .Where(p =>
                 (hasPin && p.PhilHealthNumber != null && (p.PhilHealthNumber == rawPin || (digitsPin != null && p.PhilHealthNumber.Replace("-", "").Trim() == digitsPin))) ||
-                (hasContact && p.ContactNumber != null && (p.ContactNumber == contact || (normContact != null && (p.ContactNumber.Contains(normContact) || normContact.Contains(p.ContactNumber))))) ||
+                (hasContact && p.ContactNumber != null && (
+                    p.ContactNumber == contact ||
+                    (normContact != null && (
+                        p.ContactNumber.Replace("-", "").Replace(" ", "").Replace("(", "").Replace(")", "").Replace("+", "").Contains(normContact) ||
+                        normContact.Contains(p.ContactNumber.Replace("-", "").Replace(" ", "").Replace("(", "").Replace(")", "").Replace("+", "")))))) ||
                 (hasNameDob && p.DateOfBirth == dob!.Value))
             .Take(200)
             .ToListAsync(ct);
@@ -137,7 +147,7 @@ public sealed class CheckPatientDuplicatesQueryHandler : IRequestHandler<CheckPa
                         maxScore = Math.Max(maxScore, fuzzyScore);
                     }
 
-                    // Soundex Phonetic evaluation
+                    // Soundex Phonetic evaluation (only add separate reason if Levenshtein didn't already match)
                     string soundexFirstP = FuzzyMatcher.ToSoundex(p.FirstName);
                     string soundexFirstQ = FuzzyMatcher.ToSoundex(firstName);
                     string soundexLastP = FuzzyMatcher.ToSoundex(p.LastName);
@@ -145,9 +155,9 @@ public sealed class CheckPatientDuplicatesQueryHandler : IRequestHandler<CheckPa
 
                     if (soundexLastP == soundexLastQ && (soundexFirstP == soundexFirstQ || simFirst >= 0.70))
                     {
-                        if (!reasons.Any(r => r.Contains("phonetic", StringComparison.OrdinalIgnoreCase)))
+                        if (!isLevenshteinMatch && !reasons.Any(r => r.Contains("similar-sounding", StringComparison.OrdinalIgnoreCase)))
                         {
-                            reasons.Add("Matching Date of Birth and phonetic name match (Soundex)");
+                            reasons.Add("Similar-sounding name and same date of birth");
                         }
                         maxScore = Math.Max(maxScore, 0.88);
                     }

@@ -214,7 +214,7 @@ export default function AdministrativeDocumentsTab({
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Icon name="file" size={theme.sizes.iconSm} color={theme.colors.primary} />
-            <ThemedText variant="small" color={theme.colors.primaryDark} style={styles.sectionTitle}>
+            <ThemedText variant="h3" color={theme.colors.text}>
               Medical Certificates ({filteredCerts.length})
             </ThemedText>
           </View>
@@ -237,7 +237,7 @@ export default function AdministrativeDocumentsTab({
                         </>
                       ) : null}
                     </View>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                    <ThemedText variant="small" color={theme.colors.textSecondary}>
                       {cert.isSigned === false ? 'Drafted on ' : 'Issued on '}
                       {formatClinicDate(cert.issueDate, { dateFormat, timeZoneId, fallback: cert.issueDate })} • Attending: {formatDoctorName(cert.doctorName)}
                       {cert.prcLicenseNumber ? ` (PRC #${cert.prcLicenseNumber})` : ''}
@@ -281,10 +281,10 @@ export default function AdministrativeDocumentsTab({
 
                   {cert.clinicalFindings ? (
                     <View style={styles.detailRow}>
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                      <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailLabel}>
                         Findings:
                       </ThemedText>
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailValue}>
+                      <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.detailValue}>
                         {cert.clinicalFindings}
                       </ThemedText>
                     </View>
@@ -292,10 +292,10 @@ export default function AdministrativeDocumentsTab({
 
                   {cert.remarks ? (
                     <View style={styles.detailRow}>
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                      <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailLabel}>
                         Remarks:
                       </ThemedText>
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailValue}>
+                      <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.detailValue}>
                         {cert.remarks}
                       </ThemedText>
                     </View>
@@ -312,7 +312,7 @@ export default function AdministrativeDocumentsTab({
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Icon name="file" size={theme.sizes.iconSm} color={theme.colors.primary} />
-            <ThemedText variant="small" color={theme.colors.primaryDark} style={styles.sectionTitle}>
+            <ThemedText variant="h3" color={theme.colors.text}>
               Referral Letters ({filteredReferrals.length})
             </ThemedText>
           </View>
@@ -340,7 +340,7 @@ export default function AdministrativeDocumentsTab({
                         size="sm"
                       />
                     </View>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                    <ThemedText variant="small" color={theme.colors.textSecondary}>
                       {letter.isSigned === false ? 'Drafted on ' : 'Referred on '}
                       {formatClinicDate(letter.referralDate, { dateFormat, timeZoneId, fallback: letter.referralDate })} • Referring: {formatDoctorName(letter.referringDoctorName)}
                     </ThemedText>
@@ -380,20 +380,20 @@ export default function AdministrativeDocumentsTab({
                   </View>
 
                   <View style={styles.detailRow}>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                    <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailLabel}>
                       Reason:
                     </ThemedText>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailValue}>
+                    <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.detailValue}>
                       {letter.reasonForReferral}
                     </ThemedText>
                   </View>
 
                   {letter.clinicalSummary ? (
                     <View style={styles.detailRow}>
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                      <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailLabel}>
                         Summary:
                       </ThemedText>
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailValue}>
+                      <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.detailValue}>
                         {letter.clinicalSummary}
                       </ThemedText>
                     </View>
@@ -412,7 +412,7 @@ export default function AdministrativeDocumentsTab({
     return (
       <View style={styles.emptyContainer}>
         <EmptyState
-          icon="file"
+          icon="fileBadge"
           title="No Issued Administrative Documents"
           description="Medical certificates and referral letters issued to this patient will appear here for viewing or reprinting."
           actionTitle="Issue Medical Certificate"
@@ -445,10 +445,10 @@ export default function AdministrativeDocumentsTab({
       {/* HEADER SUMMARY STRIP */}
       <View style={styles.headerStrip}>
         <View style={styles.headerInfo}>
-          <ThemedText variant="title" color={theme.colors.text}>
+          <ThemedText variant="h3" color={theme.colors.text}>
             Administrative Certificate Vault
           </ThemedText>
-          <ThemedText variant="caption" color={theme.colors.textSecondary}>
+          <ThemedText variant="small" color={theme.colors.textSecondary}>
             Issued medical certificates and referral letters available to view or reprint
           </ThemedText>
         </View>

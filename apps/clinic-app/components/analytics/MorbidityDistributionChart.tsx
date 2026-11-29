@@ -11,8 +11,8 @@ import Svg, {
   Rect,
   G,
 } from 'react-native-svg';
-import { lightColors } from '@clinicez/design-tokens';
 import { theme } from '../../constants/theme';
+import { useResolvedThemeColors } from '../../hooks/useResolvedThemeColors';
 import { MorbidityItem, MorbidityDiseaseRow } from '../../services/clinicService';
 import ThemedText from '../ui/ThemedText';
 import SegmentedControl from '../ui/SegmentedControl';
@@ -49,6 +49,7 @@ export default function MorbidityDistributionChart({
   style,
   initialCohort = 'all',
 }: MorbidityDistributionChartProps) {
+  const resolvedColors = useResolvedThemeColors();
   const [selectedCohort, setSelectedCohort] = useState<DemographicFilter>(initialCohort);
   const [activeRowIndex, setActiveRowIndex] = useState<number | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(560);
@@ -229,19 +230,19 @@ export default function MorbidityDistributionChart({
       {selectedCohort === 'all' ? (
         <View style={styles.demographicLegend}>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: lightColors.info }]} />
+            <View style={[styles.legendDot, { backgroundColor: resolvedColors.info }]} />
             <ThemedText variant="caption" color={theme.colors.textSecondary}>
               Pediatric (&lt;18y)
             </ThemedText>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: lightColors.primary }]} />
+            <View style={[styles.legendDot, { backgroundColor: resolvedColors.primary }]} />
             <ThemedText variant="caption" color={theme.colors.textSecondary}>
               Adult (18-59y)
             </ThemedText>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: lightColors.warning }]} />
+            <View style={[styles.legendDot, { backgroundColor: resolvedColors.warning }]} />
             <ThemedText variant="caption" color={theme.colors.textSecondary}>
               Senior (60+y)
             </ThemedText>
@@ -272,9 +273,9 @@ export default function MorbidityDistributionChart({
               ? (row.cohortCount / maxCohortCount) * barAreaWidth
               : 0;
 
-          let cohortColor: string = lightColors.primary;
-          if (selectedCohort === 'pediatric') cohortColor = lightColors.info;
-          else if (selectedCohort === 'senior') cohortColor = lightColors.warning;
+          let cohortColor: string = resolvedColors.primary;
+          if (selectedCohort === 'pediatric') cohortColor = resolvedColors.info;
+          else if (selectedCohort === 'senior') cohortColor = resolvedColors.warning;
 
           return (
             <Pressable
@@ -315,7 +316,7 @@ export default function MorbidityDistributionChart({
                     width={barAreaWidth}
                     height={14}
                     rx={theme.radii.xs}
-                    fill={lightColors.surfaceSubtle}
+                    fill={resolvedColors.surfaceSubtle}
                   />
 
                   {/* Colored Bar */}
@@ -328,7 +329,7 @@ export default function MorbidityDistributionChart({
                           width={Math.max(2, pWidth)}
                           height={14}
                           rx={theme.radii.xs}
-                          fill={lightColors.info}
+                          fill={resolvedColors.info}
                         />
                       ) : null}
                       {aWidth > 0 ? (
@@ -337,7 +338,7 @@ export default function MorbidityDistributionChart({
                           y={1}
                           width={Math.max(2, aWidth)}
                           height={14}
-                          fill={lightColors.primary}
+                          fill={resolvedColors.primary}
                         />
                       ) : null}
                       {sWidth > 0 ? (
@@ -347,7 +348,7 @@ export default function MorbidityDistributionChart({
                           width={Math.max(2, sWidth)}
                           height={14}
                           rx={theme.radii.xs}
-                          fill={lightColors.warning}
+                          fill={resolvedColors.warning}
                         />
                       ) : null}
                     </G>
@@ -358,7 +359,7 @@ export default function MorbidityDistributionChart({
                       width={Math.max(2, singleWidth)}
                       height={14}
                       rx={theme.radii.xs}
-                      fill={isActive ? lightColors.primaryDark : cohortColor}
+                      fill={isActive ? resolvedColors.primaryDark : cohortColor}
                     />
                   )}
                 </Svg>

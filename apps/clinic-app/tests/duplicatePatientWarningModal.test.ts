@@ -153,9 +153,9 @@ describe('DuplicatePatientWarningModal Component Tests', () => {
     });
 
     expect(rendered).not.toBeNull();
-    expect(rendered?.type).toBe('Modal');
+    expect(typeof rendered?.type).toBe('function');
     expect(rendered?.props.visible).toBe(true);
-    expect(rendered?.props.transparent).toBe(true);
+    expect(rendered?.props.title).toBe('Possible Duplicate Patient');
   });
 
   test('4. renders with isRegistering loading state passed cleanly', () => {

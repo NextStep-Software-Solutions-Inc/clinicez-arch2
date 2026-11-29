@@ -58,9 +58,11 @@ export function TenantEntitlementsCard({
   const [savingTc, setSavingTc] = useState(false);
   const [grantingCredit, setGrantingCredit] = useState(false);
 
-  const loadOverridesAndPlans = async () => {
+  const loadOverridesAndPlans = async (options?: { silent?: boolean }) => {
     try {
-      setLoading(true);
+      if (!options?.silent) {
+        setLoading(true);
+      }
       setError(null);
       const [overridesRes, plansRes, tcRes] = await Promise.all([
         adminService.getTenantOverrides(tenantId),
@@ -102,9 +104,13 @@ export function TenantEntitlementsCard({
       setFeatureOverrides(currentFeatures);
       setReason(overridesRes.reason || '');
     } catch (err: any) {
-      setError(err?.response?.data?.message || err.message || 'Failed to load workspace entitlement overrides');
+      if (!options?.silent) {
+        setError(err?.response?.data?.message || err.message || 'Failed to load workspace entitlement overrides');
+      }
     } finally {
-      setLoading(false);
+      if (!options?.silent) {
+        setLoading(false);
+      }
     }
   };
 
@@ -172,7 +178,7 @@ export function TenantEntitlementsCard({
       await adminService.updateTenantOverrides(tenantId, payload);
       toast.success('Workspace custom entitlements & overrides updated.');
       if (onSaved) onSaved();
-      await loadOverridesAndPlans();
+      await loadOverridesAndPlans({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || err.message || 'Failed to update overrides');
     } finally {
@@ -257,7 +263,7 @@ export function TenantEntitlementsCard({
         <Button
           variant="ghost"
           size="iconSm"
-          onClick={loadOverridesAndPlans}
+          onClick={() => void loadOverridesAndPlans()}
           disabled={loading}
           className="rounded-xl text-text-muted hover:text-text self-start sm:self-auto"
           title="Reload Overrides"
@@ -283,7 +289,7 @@ export function TenantEntitlementsCard({
           <Button
             variant="dangerSubtle"
             size="xs"
-            onClick={loadOverridesAndPlans}
+            onClick={() => void loadOverridesAndPlans()}
           >
             Retry
           </Button>

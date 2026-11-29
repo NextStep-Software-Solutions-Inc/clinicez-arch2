@@ -1,7 +1,7 @@
 import React from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import ThemedText from '../ui/ThemedText';
-import { IconSlot } from '../ui/Icon';
+import Chip from '../ui/Chip';
 import { theme } from '../../constants/theme';
 import { StaffMember, ClinicRoom } from '../../services/clinicService';
 
@@ -31,19 +31,17 @@ export const QueueRoutingSelector: React.FC<QueueRoutingSelectorProps> = ({
   doctorLabel = 'Attending Doctor (Optional)',
   roomLabel = 'Room / Station (Optional)',
   anyDoctorLabel = 'Any Available Doctor',
-  autoRoomLabel = 'Auto / Unassigned',
+  autoRoomLabel = 'Auto-assign',
   disabled = false,
 }) => {
   const handleDoctorClick = (docId: string) => {
     if (disabled) return;
     onSelectDoctor(docId);
     if (!docId) {
-      // Reverted to Any Available Doctor -> reset room to Auto / Unassigned
       onSelectRoom('');
       return;
     }
 
-    // Default the room to the primary room of the doctor selected
     const doc = activeDoctors.find((d) => d.id === docId);
     const docRooms = doc?.assignedRoomIds ?? (doc?.assignedRoomId ? [doc.assignedRoomId] : []);
     if (docRooms.length > 0) {
@@ -59,28 +57,17 @@ export const QueueRoutingSelector: React.FC<QueueRoutingSelectorProps> = ({
           {doctorLabel}
         </ThemedText>
         <View style={styles.chipGrid}>
-          <Pressable
-            accessibilityRole="button"
+          <Chip
+            label={anyDoctorLabel}
+            selected={!selectedDoctorId}
+            tone="primary"
+            size="md"
+            role="radio"
+            accessibilityRole="radio"
             accessibilityLabel={anyDoctorLabel}
-            onPress={() => handleDoctorClick('')}
             disabled={disabled}
-            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-            style={({ pressed }) => [
-              styles.chip,
-              !selectedDoctorId && styles.chipSelected,
-              pressed && !disabled && !selectedDoctorId && styles.chipPressed,
-            ]}
-          >
-            {!selectedDoctorId && (
-              <IconSlot value="check" size={13} color={theme.colors.primaryDark} />
-            )}
-            <ThemedText
-              variant="smallBold"
-              color={!selectedDoctorId ? theme.colors.primaryDark : theme.colors.text}
-            >
-              {anyDoctorLabel}
-            </ThemedText>
-          </Pressable>
+            onPress={() => handleDoctorClick('')}
+          />
 
           {activeDoctors.map((doc) => {
             const isSelected = selectedDoctorId === doc.id;
@@ -91,29 +78,18 @@ export const QueueRoutingSelector: React.FC<QueueRoutingSelectorProps> = ({
             const docLabel = `${formatStaffName(doc)}${docRooms ? ` · ${docRooms}` : ''}`;
 
             return (
-              <Pressable
+              <Chip
                 key={doc.id}
-                accessibilityRole="button"
+                label={docLabel}
+                selected={isSelected}
+                tone="primary"
+                size="md"
+                role="radio"
+                accessibilityRole="radio"
                 accessibilityLabel={docLabel}
-                onPress={() => handleDoctorClick(doc.id)}
                 disabled={disabled}
-                hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-                style={({ pressed }) => [
-                  styles.chip,
-                  isSelected && styles.chipSelected,
-                  pressed && !disabled && !isSelected && styles.chipPressed,
-                ]}
-              >
-                {isSelected && (
-                  <IconSlot value="check" size={13} color={theme.colors.primaryDark} />
-                )}
-                <ThemedText
-                  variant="smallBold"
-                  color={isSelected ? theme.colors.primaryDark : theme.colors.text}
-                >
-                  {docLabel}
-                </ThemedText>
-              </Pressable>
+                onPress={() => handleDoctorClick(doc.id)}
+              />
             );
           })}
         </View>
@@ -126,28 +102,17 @@ export const QueueRoutingSelector: React.FC<QueueRoutingSelectorProps> = ({
             {roomLabel}
           </ThemedText>
           <View style={styles.chipGrid}>
-            <Pressable
-              accessibilityRole="button"
+            <Chip
+              label={autoRoomLabel}
+              selected={!selectedRoomId}
+              tone="primary"
+              size="md"
+              role="radio"
+              accessibilityRole="radio"
               accessibilityLabel={autoRoomLabel}
-              onPress={() => !disabled && onSelectRoom('')}
               disabled={disabled}
-              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-              style={({ pressed }) => [
-                styles.chip,
-                !selectedRoomId && styles.chipSelected,
-                pressed && !disabled && !selectedRoomId && styles.chipPressed,
-              ]}
-            >
-              {!selectedRoomId && (
-                <IconSlot value="check" size={13} color={theme.colors.primaryDark} />
-              )}
-              <ThemedText
-                variant="smallBold"
-                color={!selectedRoomId ? theme.colors.primaryDark : theme.colors.text}
-              >
-                {autoRoomLabel}
-              </ThemedText>
-            </Pressable>
+              onPress={() => !disabled && onSelectRoom('')}
+            />
 
             {activeRooms.map((room) => {
               const isSelected = selectedRoomId === room.id;
@@ -165,29 +130,18 @@ export const QueueRoutingSelector: React.FC<QueueRoutingSelectorProps> = ({
                 : room.name;
 
               return (
-                <Pressable
+                <Chip
                   key={room.id}
-                  accessibilityRole="button"
+                  label={roomDisplay}
+                  selected={isSelected}
+                  tone="primary"
+                  size="md"
+                  role="radio"
+                  accessibilityRole="radio"
                   accessibilityLabel={roomDisplay}
-                  onPress={() => !disabled && onSelectRoom(room.id)}
                   disabled={disabled}
-                  hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-                  style={({ pressed }) => [
-                    styles.chip,
-                    isSelected && styles.chipSelected,
-                    pressed && !disabled && !isSelected && styles.chipPressed,
-                  ]}
-                >
-                  {isSelected && (
-                    <IconSlot value="check" size={13} color={theme.colors.primaryDark} />
-                  )}
-                  <ThemedText
-                    variant="smallBold"
-                    color={isSelected ? theme.colors.primaryDark : theme.colors.text}
-                  >
-                    {roomDisplay}
-                  </ThemedText>
-                </Pressable>
+                  onPress={() => !disabled && onSelectRoom(room.id)}
+                />
               );
             })}
           </View>
@@ -208,26 +162,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
-  },
-  chip: {
-    minHeight: 36,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: theme.radii.full,
-    borderWidth: 1,
-    borderColor: theme.colors.borderDark,
-    backgroundColor: theme.colors.surface,
-  },
-  chipSelected: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-    borderWidth: 1.5,
-  },
-  chipPressed: {
-    backgroundColor: theme.colors.surfaceSubtle,
   },
 });
 

@@ -520,7 +520,7 @@ describe('Milestone 10 Challenger: Adversarial Verification for Patient App (Req
       // Verify participant initials and names render
       expect(html).toContain('Dr. Jane Smith');
       expect(html).toContain('Juan Dela Cruz');
-      expect(html).toContain('DS'); // Initials for Dr. Jane Smith ('D' + 'S')
+      expect(html).toContain('JS'); // Initials for Dr. Jane Smith (strips honorific 'Dr.')
       expect(html).toContain('Teleconsultation session will connect once your physician initiates the call room');
 
       // Verify hideHeader suppressed the top room title header bar

@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { View, StyleSheet, ScrollView, Pressable, TextInput } from 'react-native';
+import { View, StyleSheet, ScrollView, Pressable, Platform } from 'react-native';
 import { theme } from '../../constants/theme';
-import { ThemedText, Badge, Icon, EmptyState, ErrorState, SkeletonList, Button, type BadgeVariant } from '../ui';
+import { ThemedText, Badge, Chip, SearchBar, Tabs, Icon, EmptyState, ErrorState, SkeletonList, Button, type BadgeVariant } from '../ui';
+import { CollapsibleSection, RotatingChevron } from './chartMotion';
 import { useClinic } from '../../context/ClinicContext';
 import ClinicRecordingPlayerModal from '../teleconsult/ClinicRecordingPlayerModal';
 import {
@@ -13,6 +14,7 @@ import {
   type HealthScreeningDisposition,
   type TriageVitals,
   type NcdRiskAssessment,
+  type RecordingSessionDto,
   formatClinicDate,
   formatClinicTime,
   formatClinicDateTime,
@@ -82,6 +84,12 @@ function formatDuration(totalSeconds?: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function formatRecordingSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export default function EncountersTimelineTab({
   patient,
   patientId,
@@ -100,8 +108,36 @@ export default function EncountersTimelineTab({
   const [fetchedScreenings, setFetchedScreenings] = useState<HealthScreeningRecord[] | null>(null);
   const [loadingScreenings, setLoadingScreenings] = useState<boolean>(false);
   const [screeningsError, setScreeningsError] = useState<string | null>(null);
+  const [patientRecordings, setPatientRecordings] = useState<RecordingSessionDto[]>([]);
+  const [loadingRecordings, setLoadingRecordings] = useState<boolean>(false);
 
   const effectivePatientId = patientId || patient?.id;
+
+  useEffect(() => {
+    if (!effectivePatientId) {
+      setPatientRecordings([]);
+      setLoadingRecordings(false);
+      return;
+    }
+    let active = true;
+    setLoadingRecordings(true);
+    clinicService
+      .getPatientRecordings(effectivePatientId)
+      .then(([rows]) => {
+        if (!active) return;
+        setPatientRecordings(rows ?? []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setPatientRecordings([]);
+      })
+      .finally(() => {
+        if (active) setLoadingRecordings(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [effectivePatientId]);
 
   const loadFallbackScreenings = useMemo(
     () => async (targetPatientId: string) => {
@@ -171,8 +207,38 @@ export default function EncountersTimelineTab({
   });
   const [selectedRecordingSession, setSelectedRecordingSession] = useState<{
     sessionId: string;
+    session?: RecordingSessionDto;
     consultationId?: string;
   } | null>(null);
+
+  const filteredRecordings = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return patientRecordings.filter((rec) => {
+      if (selectedDoctorFilter !== 'ALL' && rec.doctorId && rec.doctorId !== selectedDoctorFilter) {
+        return false;
+      }
+      if (q) {
+        const matchesDoctor = rec.doctorName?.toLowerCase().includes(q);
+        const matchesState = rec.recordingState?.toLowerCase().includes(q);
+        const matchesKeyword = 'recording teleconsultation video'.includes(q);
+        if (!matchesDoctor && !matchesState && !matchesKeyword) return false;
+      }
+      return true;
+    });
+  }, [patientRecordings, selectedDoctorFilter, searchQuery]);
+
+  const findRecordingForConsultation = (enc: ConsultationRecord): RecordingSessionDto | undefined => {
+    const explicitId = (enc as any).recordingSessionId as string | undefined;
+    if (explicitId) {
+      const byExplicit = patientRecordings.find((r) => r.id === explicitId);
+      if (byExplicit) return byExplicit;
+    }
+    return patientRecordings.find(
+      (r) =>
+        (r.consultationId && r.consultationId === enc.id) ||
+        (enc.appointmentId && r.appointmentId && r.appointmentId === enc.appointmentId),
+    );
+  };
 
   // Extract unique doctors across consultations and screenings
   const doctorsList = useMemo(() => {
@@ -268,95 +334,140 @@ export default function EncountersTimelineTab({
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
       {/* ========================================================================= */}
-      {/* FILTER & SEARCH CONTROLS                                                  */}
+      {/* FILTER & SEARCH CONTROLS (CANONICAL SEARCHBAR, TABS & CHIPS)              */}
       {/* ========================================================================= */}
       <View style={styles.controlsBar}>
-        {/* Search Input */}
-        <View style={styles.searchRow}>
-          <Icon name="search" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search encounters by diagnosis, notes, doctor, case #..."
-            placeholderTextColor={theme.colors.textMuted}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-          />
-          {searchQuery ? (
-            <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
-              <Icon name="close" size={theme.sizes.iconSm} color={theme.colors.textSecondary} />
-            </Pressable>
-          ) : null}
-        </View>
+        <SearchBar
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          onClear={() => setSearchQuery('')}
+          placeholder="Search encounters by diagnosis, notes, doctor, case #..."
+          accessibilityLabel="Search encounters by diagnosis, notes, doctor, or case number"
+          size="sm"
+        />
 
-        {/* Doctor Filters */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterPillsRow}>
-          <Pressable
-            onPress={() => setSelectedDoctorFilter('ALL')}
-            style={[styles.filterPill, selectedDoctorFilter === 'ALL' && styles.filterPill_active]}
-          >
-            <ThemedText
-              variant="captionBold"
-              color={selectedDoctorFilter === 'ALL' ? theme.colors.onPrimary : theme.colors.textSecondary}
-            >
-              All Doctors ({totalEpisodesCount})
-            </ThemedText>
-          </Pressable>
-          {doctorsList.map((doc) => (
-            <Pressable
-              key={doc.id}
-              onPress={() => setSelectedDoctorFilter(doc.id)}
-              style={[styles.filterPill, selectedDoctorFilter === doc.id && styles.filterPill_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                color={selectedDoctorFilter === doc.id ? theme.colors.onPrimary : theme.colors.textSecondary}
-              >
-                {doc.name}
-              </ThemedText>
-            </Pressable>
-          ))}
-        </ScrollView>
+        <View style={styles.filtersRow}>
+          {/* Encounter Type Segmented Tabs */}
+          <View style={styles.typeTabsWrap}>
+            <Tabs<'ALL' | 'YAKAP' | 'STANDARD'>
+              variant="segmented"
+              size="sm"
+              value={encounterTypeFilter}
+              onChange={setEncounterTypeFilter}
+              options={[
+                { value: 'ALL', label: 'All Encounters' },
+                { value: 'YAKAP', label: 'YAKAP' },
+                { value: 'STANDARD', label: 'Standard' },
+              ]}
+            />
+          </View>
 
-        {/* Encounter Type Toggle */}
-        <View style={styles.typeToggleRow}>
-          <Pressable
-            onPress={() => setEncounterTypeFilter('ALL')}
-            style={[styles.typeToggleBtn, encounterTypeFilter === 'ALL' && styles.typeToggleBtn_active]}
-          >
-            <ThemedText
-              variant="caption"
-              color={encounterTypeFilter === 'ALL' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              style={{ fontWeight: encounterTypeFilter === 'ALL' ? '700' : '500' }}
-            >
-              All Encounters
-            </ThemedText>
-          </Pressable>
-          <Pressable
-            onPress={() => setEncounterTypeFilter('YAKAP')}
-            style={[styles.typeToggleBtn, encounterTypeFilter === 'YAKAP' && styles.typeToggleBtn_active]}
-          >
-            <ThemedText
-              variant="caption"
-              color={encounterTypeFilter === 'YAKAP' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              style={{ fontWeight: encounterTypeFilter === 'YAKAP' ? '700' : '500' }}
-            >
-              YAKAP
-            </ThemedText>
-          </Pressable>
-          <Pressable
-            onPress={() => setEncounterTypeFilter('STANDARD')}
-            style={[styles.typeToggleBtn, encounterTypeFilter === 'STANDARD' && styles.typeToggleBtn_active]}
-          >
-            <ThemedText
-              variant="caption"
-              color={encounterTypeFilter === 'STANDARD' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              style={{ fontWeight: encounterTypeFilter === 'STANDARD' ? '700' : '500' }}
-            >
-              Standard
-            </ThemedText>
-          </Pressable>
+          {/* Doctor Filter Chips */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterPillsRow}>
+            <Chip
+              label={`All Doctors (${totalEpisodesCount})`}
+              selected={selectedDoctorFilter === 'ALL'}
+              tone="primary"
+              size="sm"
+              onPress={() => setSelectedDoctorFilter('ALL')}
+            />
+            {doctorsList.map((doc) => (
+              <Chip
+                key={doc.id}
+                label={doc.name}
+                selected={selectedDoctorFilter === doc.id}
+                tone="primary"
+                size="sm"
+                onPress={() => setSelectedDoctorFilter(doc.id)}
+              />
+            ))}
+          </ScrollView>
         </View>
       </View>
+
+      {/* ========================================================================= */}
+      {/* ENCRYPTED TELECONSULTATION RECORDINGS VAULT SECTION                       */}
+      {/* ========================================================================= */}
+      {filteredRecordings.length > 0 ? (
+        <View style={styles.recordingsVaultCard} testID="patient-teleconsult-recordings-section">
+          <View style={styles.recordingsVaultHeader}>
+            <View style={styles.recordingsVaultTitleRow}>
+              <Icon name="video" size={theme.sizes.iconSm} color={theme.colors.primary} />
+              <ThemedText variant="bodyBold" color={theme.colors.text}>
+                Consultation Recordings
+              </ThemedText>
+              <Badge label={`${filteredRecordings.length}`} variant="info" size="sm" />
+            </View>
+            <ThemedText variant="caption" color={theme.colors.textSecondary}>
+              Encrypted and stored privately in this patient’s chart
+            </ThemedText>
+          </View>
+          <View style={styles.recordingsVaultList}>
+            {filteredRecordings.map((rec) => {
+              const recordedAt = rec.stoppedAtUtc || rec.createdAtUtc || rec.createdAt;
+              const isHeld = Boolean(rec.isLegalHold || rec.hasLegalHold);
+              return (
+                <View
+                  key={rec.id}
+                  style={styles.recordingVaultRow}
+                  testID={`patient-recording-card-${rec.id}`}
+                >
+                  <View style={styles.recordingVaultMeta}>
+                    <View style={styles.dateAndDoctorRow}>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>
+                        {recordedAt
+                          ? `${formatClinicDate(recordedAt, { dateFormat, timeZoneId })} • ${formatClinicTime(recordedAt, { timeFormat, timeZoneId })}`
+                          : 'Teleconsultation Recording'}
+                      </ThemedText>
+                      {rec.doctorName ? (
+                        <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                          {rec.doctorName}
+                        </ThemedText>
+                      ) : null}
+                    </View>
+                    <View style={styles.diagRow}>
+                      <Badge
+                        label={`Duration ${formatDuration(rec.totalDurationSeconds ?? rec.durationSeconds)}`}
+                        variant="info"
+                        size="sm"
+                      />
+                      <Badge
+                        label={formatRecordingSize(rec.totalSizeBytes ?? rec.sizeBytes)}
+                        variant="neutral"
+                        size="sm"
+                      />
+                      <Badge
+                        label={`${rec.segmentCount ?? 0} ${(rec.segmentCount ?? 0) === 1 ? 'segment' : 'segments'}`}
+                        variant="neutral"
+                        size="sm"
+                      />
+                      <Badge label="Encrypted" variant="success" size="sm" icon="shield" />
+                      {isHeld ? (
+                        <Badge label="Legal Hold" variant="urgent" size="sm" icon="lock" />
+                      ) : null}
+                    </View>
+                  </View>
+                  <Button
+                    testID={`btn-play-recording-${rec.id}`}
+                    variant="ghost"
+                    size="sm"
+                    icon="play"
+                    iconOnly
+                    accessibilityLabel="Play recording"
+                    onPress={() =>
+                      setSelectedRecordingSession({
+                        sessionId: rec.id,
+                        session: rec,
+                        consultationId: rec.consultationId || undefined,
+                      })
+                    }
+                  />
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
 
       {/* ========================================================================= */}
       {/* TIMELINE ENCOUNTER & HEALTH SCREENING CARDS                               */}
@@ -369,7 +480,7 @@ export default function EncountersTimelineTab({
           onRetry={() => void loadFallbackScreenings(effectivePatientId)}
         />
       ) : null}
-      {loadingScreenings && filteredEntries.length === 0 ? (
+      {(loadingScreenings || loadingRecordings) && filteredEntries.length === 0 && filteredRecordings.length === 0 ? (
         <SkeletonList rows={3} />
       ) : filteredEntries.length > 0 ? (
         <View style={styles.timelineList}>
@@ -400,11 +511,11 @@ export default function EncountersTimelineTab({
                     <Pressable onPress={() => toggleExpand(enc.id)} style={styles.cardHeader}>
                       <View style={styles.cardHeaderLeft}>
                         <View style={styles.dateAndDoctorRow}>
-                          <ThemedText variant="captionBold" color={theme.colors.text}>
+                          <ThemedText variant="bodyBold" color={theme.colors.text}>
                             {formatClinicDate(enc.encounterDate, { dateFormat, timeZoneId })} •{' '}
                             {formatClinicTime(enc.encounterDate, { timeFormat, timeZoneId })}
                           </ThemedText>
-                          <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                          <ThemedText variant="small" color={theme.colors.textSecondary}>
                             {enc.doctorName}
                           </ThemedText>
                           {enc.doctorPrcLicense ? (
@@ -425,7 +536,7 @@ export default function EncountersTimelineTab({
                                   ]}
                                 >
                                   <ThemedText
-                                    variant="captionBold"
+                                    variant="smallBold"
                                     color={isPrimaryPill ? theme.colors.primaryDark : theme.colors.infoText}
                                     numberOfLines={1}
                                   >
@@ -456,7 +567,7 @@ export default function EncountersTimelineTab({
                                   : 'purple'
                             }
                             size="sm"
-                            icon="consultations"
+                            icon="video"
                           />
                         ) : null}
                         {enc.rosCategoryLabel || enc.rosCategory ? (
@@ -476,8 +587,8 @@ export default function EncountersTimelineTab({
                         ) : (
                           <Badge label="Draft" variant="warning" size="sm" />
                         )}
-                        <Icon
-                          name={isExpanded ? 'chevronUp' : 'chevronDown'}
+                        <RotatingChevron
+                          rotated={isExpanded}
                           size={theme.sizes.iconSm}
                           color={theme.colors.textSecondary}
                         />
@@ -505,8 +616,8 @@ export default function EncountersTimelineTab({
                       </View>
                     ) : null}
 
-                    {/* Expanded SOAP Notes */}
-                    {isExpanded ? (
+                    {/* Expanded SOAP Notes (smooth accordion animation) */}
+                    <CollapsibleSection expanded={isExpanded}>
                       <View style={styles.cardBody}>
                         {/* S: Subjective */}
                         <View style={styles.soapSection}>
@@ -529,7 +640,60 @@ export default function EncountersTimelineTab({
                             OBJECTIVE (O)
                           </ThemedText>
                           <ThemedText variant="body" color={theme.colors.text}>
-                            {enc.objective || 'No objective findings documented.'}
+                            {(() => {
+                              const narrative = (enc.objective || '').trim();
+                              if (narrative) return narrative;
+                              const peLines: string[] = [];
+                              if (Array.isArray(enc.physicalExams) && enc.physicalExams.length > 0) {
+                                for (const pe of enc.physicalExams) {
+                                  if (pe.generalSurveyRemarks) {
+                                    peLines.push(`General Survey: ${pe.generalSurveyRemarks}`);
+                                  }
+                                  if (Array.isArray(pe.findings) && pe.findings.length > 0) {
+                                    const grouped = new Map<string, string[]>();
+                                    for (const f of pe.findings) {
+                                      const sysLabel = f.system || 'Exam';
+                                      const entry =
+                                        f.isNormal && !f.remarks
+                                          ? f.findingTitle || 'Essentially normal'
+                                          : [f.findingTitle || f.optionCode, f.remarks]
+                                              .filter(Boolean)
+                                              .join(' — ') || 'Documented';
+                                      const existing = grouped.get(sysLabel) ?? [];
+                                      existing.push(entry);
+                                      grouped.set(sysLabel, existing);
+                                    }
+                                    for (const [sysLabel, entries] of grouped.entries()) {
+                                      peLines.push(`${sysLabel}: ${entries.join(', ')}`);
+                                    }
+                                  }
+                                }
+                              } else if (enc.physicalExamFindingsJson) {
+                                try {
+                                  const parsed = JSON.parse(enc.physicalExamFindingsJson);
+                                  if (parsed && typeof parsed === 'object') {
+                                    for (const [sys, val] of Object.entries(parsed)) {
+                                      if (val && typeof val === 'string' && val.trim()) {
+                                        peLines.push(`${sys}: ${val.trim()}`);
+                                      } else if (val && typeof val === 'object') {
+                                        const v = val as Record<string, any>;
+                                        const parts = [
+                                          ...(Array.isArray(v.findings) ? v.findings : []),
+                                          v.isNormal ? 'Essentially normal' : null,
+                                          v.notes || v.remarks,
+                                        ].filter(Boolean);
+                                        if (parts.length > 0) peLines.push(`${sys}: ${parts.join(', ')}`);
+                                      }
+                                    }
+                                  }
+                                } catch {
+                                  // ignore malformed JSON
+                                }
+                              }
+                              return peLines.length > 0
+                                ? `Physical Exam — ${peLines.join(' · ')}`
+                                : 'No objective findings documented.';
+                            })()}
                           </ThemedText>
                         </View>
 
@@ -551,7 +715,7 @@ export default function EncountersTimelineTab({
                                     style={[styles.diagPill, isPrimaryPill && styles.diagPill_primary]}
                                   >
                                     <ThemedText
-                                      variant="captionBold"
+                                      variant="smallBold"
                                       color={isPrimaryPill ? theme.colors.primaryDark : theme.colors.infoText}
                                     >
                                       {d.description}
@@ -576,17 +740,17 @@ export default function EncountersTimelineTab({
                         {/* Prescriptions & Actions */}
                         {(enc.prescriptions || []).length > 0 ? (
                           <View style={styles.prescriptionsBlock}>
-                            <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                            <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
                               Prescribed Medications ({enc.prescriptions.length})
                             </ThemedText>
                             {enc.prescriptions.map((rx) => (
                               <View key={rx.id || rx.genericName} style={styles.rxRow}>
                                 <Icon name="pill" size={14} color={theme.colors.routineText} />
                                 <View style={{ flex: 1 }}>
-                                  <ThemedText variant="captionBold" color={theme.colors.text}>
+                                  <ThemedText variant="bodyBold" color={theme.colors.text}>
                                     {rx.genericName} {rx.dosage || ''} ({rx.form || ''})
                                   </ThemedText>
-                                  <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                                  <ThemedText variant="small" color={theme.colors.textSecondary}>
                                     Qty: {rx.quantity} • Sig: {rx.sig}
                                   </ThemedText>
                                 </View>
@@ -617,7 +781,7 @@ export default function EncountersTimelineTab({
                         ) && (
                           <View style={styles.dentalSummaryBlock} testID={`encounter-dental-summary-${enc.id}`}>
                             <View style={styles.dentalSummaryHeader}>
-                              <Icon name="medical" size={14} color={theme.colors.primaryDark} />
+                              <Icon name="tooth" size={14} color={theme.colors.primaryDark} />
                               <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
                                 DENTAL FINDINGS & PROCEDURES
                               </ThemedText>
@@ -633,7 +797,7 @@ export default function EncountersTimelineTab({
                                       size="sm"
                                     />
                                     {tooth.notes ? (
-                                      <ThemedText variant="caption" color={theme.colors.textSecondary} numberOfLines={1}>
+                                      <ThemedText variant="small" color={theme.colors.textSecondary} numberOfLines={1}>
                                         {tooth.notes}
                                       </ThemedText>
                                     ) : null}
@@ -654,7 +818,7 @@ export default function EncountersTimelineTab({
                                       variant="purple"
                                       size="sm"
                                     />
-                                    <ThemedText variant="captionBold" color={theme.colors.text}>
+                                    <ThemedText variant="smallBold" color={theme.colors.text}>
                                       {proc.procedureName || proc.name}
                                     </ThemedText>
                                     {proc.status ? <Badge label={proc.status} variant="neutral" size="sm" /> : null}
@@ -670,7 +834,7 @@ export default function EncountersTimelineTab({
                             <>
                               {onViewPrescriptionSlip ? (
                                 <Button
-                                  variant="outline"
+                                  variant="secondary"
                                   size="xs"
                                   icon="file"
                                   title="View E-Rx Slip"
@@ -679,9 +843,9 @@ export default function EncountersTimelineTab({
                               ) : null}
                               {onOpenExternalDispense ? (
                                 <Button
-                                  variant="outline"
+                                  variant="secondary"
                                   size="xs"
-                                  icon="check"
+                                  icon="pill"
                                   title="Log External Dispense"
                                   onPress={() => onOpenExternalDispense(enc)}
                                 />
@@ -712,23 +876,39 @@ export default function EncountersTimelineTab({
                         </View>
 
                         {/* Teleconsultation Recording Action */}
-                        {((enc as any).recordingSessionId || (enc as any).recordingStatus || (enc as any).hasRecording || (enc as any).isTeleconsult) ? (
-                          <View style={styles.recordingActionRow}>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              icon="consultations"
-                              title="Play Recording"
-                              onPress={() => setSelectedRecordingSession({
-                                sessionId: (enc as any).recordingSessionId || enc.id,
-                                consultationId: enc.id,
-                              })}
-                              style={styles.touchableMinSize}
-                            />
-                          </View>
-                        ) : null}
+                        {(() => {
+                          const matchedRec = findRecordingForConsultation(enc);
+                          const fallbackSessionId = (enc as any).recordingSessionId as string | undefined;
+                          const effectiveRecSessionId = matchedRec?.id || fallbackSessionId;
+                          if (
+                            !effectiveRecSessionId &&
+                            !(enc as any).recordingStatus &&
+                            !(enc as any).hasRecording &&
+                            !(enc as any).isTeleconsult
+                          ) {
+                            return null;
+                          }
+                          return (
+                            <View style={styles.recordingActionRow}>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                icon="play"
+                                title="Play Recording"
+                                onPress={() =>
+                                  setSelectedRecordingSession({
+                                    sessionId: effectiveRecSessionId || enc.id,
+                                    session: matchedRec,
+                                    consultationId: enc.id,
+                                  })
+                                }
+                                style={styles.touchableMinSize}
+                              />
+                            </View>
+                          );
+                        })()}
                       </View>
-                    ) : null}
+                    </CollapsibleSection>
                   </View>
                 </View>
               );
@@ -772,11 +952,11 @@ export default function EncountersTimelineTab({
                   <Pressable onPress={() => toggleExpand(entry.id)} style={styles.cardHeader}>
                     <View style={styles.cardHeaderLeft}>
                       <View style={styles.dateAndDoctorRow}>
-                        <ThemedText variant="captionBold" color={theme.colors.text}>
+                        <ThemedText variant="bodyBold" color={theme.colors.text}>
                           {formatClinicDate(hs.completedAtUtc || hs.screeningDateUtc, { dateFormat, timeZoneId })} •{' '}
                           {formatClinicTime(hs.completedAtUtc || hs.screeningDateUtc, { timeFormat, timeZoneId })}
                         </ThemedText>
-                        <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                        <ThemedText variant="small" color={theme.colors.textSecondary}>
                           {hs.examinedByDoctorName || hs.screenedByNurseName || 'Screening Team'}
                         </ThemedText>
                         {hs.queueNumber ? (
@@ -802,8 +982,8 @@ export default function EncountersTimelineTab({
                     <View style={styles.cardHeaderRight}>
                       <Badge label={typeLabel} variant={isYakapScreening ? 'purple' : 'info'} size="sm" icon="heartPulse" />
                       <Badge label={dispBadge.label} variant={dispBadge.variant} size="sm" />
-                      <Icon
-                        name={isExpanded ? 'chevronUp' : 'chevronDown'}
+                      <RotatingChevron
+                        rotated={isExpanded}
                         size={theme.sizes.iconSm}
                         color={theme.colors.textSecondary}
                       />
@@ -821,15 +1001,21 @@ export default function EncountersTimelineTab({
                         </ThemedText>
                       ) : null}
                       <ThemedText variant="caption" color={theme.colors.purpleText}>
-                        Visit Code:{' '}
+                        Visit:{' '}
                         <ThemedText variant="captionBold" color={theme.colors.purpleText}>
-                          {hs.philHealthAtc || (hs.isWalkedIn ? 'Walk-In' : '—')}
+                          {hs.philHealthAtc
+                            ? hs.philHealthAtc.trim().toUpperCase() === 'WALKEDIN'
+                              ? 'Walk-In'
+                              : hs.philHealthAtc
+                            : hs.isWalkedIn
+                            ? 'Walk-In'
+                            : '—'}
                         </ThemedText>
                       </ThemedText>
                     </View>
                   ) : null}
 
-                  {isExpanded ? (
+                  <CollapsibleSection expanded={isExpanded}>
                     <View style={styles.cardBody}>
                       {hs.clinicalImpression ? (
                         <View style={styles.soapSection}>
@@ -873,13 +1059,13 @@ export default function EncountersTimelineTab({
                         ) : null}
                       </View>
                     </View>
-                  ) : null}
+                  </CollapsibleSection>
                 </View>
               </View>
             );
           })}
         </View>
-      ) : (
+      ) : filteredRecordings.length === 0 ? (
         <EmptyState
           icon="consultations"
           title="No encounters found"
@@ -889,10 +1075,19 @@ export default function EncountersTimelineTab({
               : 'Zero longitudinal SOAP encounter records documented for this patient.'
           }
         />
-      )}
+      ) : null}
       <ClinicRecordingPlayerModal
         visible={!!selectedRecordingSession}
         sessionId={selectedRecordingSession?.sessionId}
+        session={selectedRecordingSession?.session}
+        onHoldChanged={(updated) => {
+          setPatientRecordings((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item)),
+          );
+          setSelectedRecordingSession((prev) =>
+            prev && prev.sessionId === updated.id ? { ...prev, session: updated } : prev,
+          );
+        }}
         onClose={() => setSelectedRecordingSession(null)}
       />
     </ScrollView>
@@ -908,57 +1103,23 @@ const styles = StyleSheet.create({
   },
   controlsBar: {
     marginBottom: theme.spacing.md,
-    gap: theme.spacing.xs,
+    gap: theme.spacing.sm,
   },
-  searchRow: {
+  filtersRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border,
-    borderWidth: 1,
-    borderRadius: theme.radii.md,
-    paddingHorizontal: theme.spacing.sm,
-    gap: theme.spacing.xs,
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
   },
-  searchInput: {
-    flex: 1,
-    height: 38,
-    color: theme.colors.text,
+  typeTabsWrap: {
+    flexShrink: 0,
   },
   filterPillsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.xs,
     paddingVertical: 2,
-  },
-  filterPill: {
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
-  },
-  filterPill_active: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
-  typeToggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    marginTop: 2,
-  },
-  typeToggleBtn: {
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.surfaceSubtle,
-  },
-  typeToggleBtn_active: {
-    backgroundColor: theme.colors.primarySubtle,
-    borderWidth: 1,
-    borderColor: theme.colors.primaryBorder,
   },
   timelineList: {
     gap: theme.spacing.md,
@@ -1009,18 +1170,25 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
     padding: theme.spacing.sm,
     backgroundColor: theme.colors.surfaceSubtle,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null),
   },
   cardHeaderLeft: {
     flex: 1,
+    minWidth: 180,
+    maxWidth: '100%',
     gap: 4,
   },
   cardHeaderRight: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    maxWidth: '100%',
     gap: theme.spacing.xs,
   },
   dateAndDoctorRow: {
@@ -1151,6 +1319,51 @@ const styles = StyleSheet.create({
     paddingTop: theme.spacing.sm,
     borderTopWidth: theme.sizes.borderWidth,
     borderTopColor: theme.colors.borderLight,
+  },
+  recordingsVaultCard: {
+    backgroundColor: theme.colors.surface,
+    borderColor: theme.colors.border,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.md,
+    marginBottom: theme.spacing.md,
+    gap: theme.spacing.sm,
+    ...theme.shadows.sm,
+  },
+  recordingsVaultHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    paddingBottom: theme.spacing.xs,
+    borderBottomWidth: theme.sizes.borderWidth,
+    borderBottomColor: theme.colors.borderLight,
+  },
+  recordingsVaultTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  recordingsVaultList: {
+    gap: theme.spacing.sm,
+  },
+  recordingVaultRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
+    padding: theme.spacing.sm,
+    borderRadius: theme.radii.sm,
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.borderLight,
+  },
+  recordingVaultMeta: {
+    flex: 1,
+    minWidth: 220,
+    gap: theme.spacing.xs,
   },
   touchableMinSize: {
     minHeight: theme.sizes.touchTarget,

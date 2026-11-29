@@ -6,6 +6,7 @@ import {
     MULTI_PART_TLDS,
     RESERVED_TENANT_SLUGS,
     getPortalApiUrl,
+    isLocalOrIpHostname,
     isReservedTenantSlug,
 } from '@/utils/domain';
 
@@ -117,16 +118,25 @@ export function resolvePortalCanonicalRedirect(
 }
 
 export function extractSubdomainCandidate(cleanHost: string): string | null {
-    const serviceMatch = cleanHost.match(buildServiceHostRegex(getKnownServiceSubdomains()));
+    if (!cleanHost) {
+        return null;
+    }
+
     const localMatch = cleanHost.match(/^([a-z0-9-]+)\.(?:localhost|lvh\.me)$/);
+    if (localMatch) {
+        return localMatch[1];
+    }
+
+    if (isLocalOrIpHostname(cleanHost)) {
+        return null;
+    }
+
+    const serviceMatch = cleanHost.match(buildServiceHostRegex(getKnownServiceSubdomains()));
     const devMatch = cleanHost.match(/^([a-z0-9-]+)\.dev\.(.+)$/);
     const directMatch = cleanHost.match(/^([a-z0-9-]+)\.([a-z0-9-]+\.[a-z0-9-.]+)$/);
 
     if (serviceMatch) {
         return serviceMatch[1];
-    }
-    if (localMatch) {
-        return localMatch[1];
     }
     if (devMatch) {
         return devMatch[1];

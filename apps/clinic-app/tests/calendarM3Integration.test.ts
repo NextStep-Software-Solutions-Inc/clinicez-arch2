@@ -657,7 +657,7 @@ describe('Milestone 3: Screen Integration & Interactive Workflows', () => {
       );
 
       expect(markup).toContain('Doctor Rosters');
-      expect(markup).toContain('Book appointment');
+      expect(markup).toContain('New appointment');
     });
 
     test('5.2 Successful check-in executes checkInPatient API and returns queue ticket', async () => {
@@ -720,7 +720,7 @@ describe('Milestone 3: Screen Integration & Interactive Workflows', () => {
       expect(markup).toContain('Ambray, Cassandra');
       expect(markup).toContain('Dr. Maria Cruz');
       expect(markup).toContain('Severe Chest tightness');
-      expect(markup).toContain('Would you like to book a new appointment or close this dialog?');
+      expect(markup).toContain('Would you like to schedule a new appointment or close this dialog?');
     });
 
     test('6.4 Workstation shortcut key 4 maps directly to Appointments screen', async () => {

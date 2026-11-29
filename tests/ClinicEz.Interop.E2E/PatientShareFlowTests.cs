@@ -1,4 +1,5 @@
 using ClinicEz.Clinic.Application.Features.Patients.Commands;
+using ClinicEz.Clinic.Application.Features.Queue.Commands;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Interop.E2E.Support;
@@ -193,6 +194,90 @@ public class PatientShareFlowTests
         var chart = await ChartAsync(cell, import);
         chart.CloudPatientId.Should().Be(accountId);
         chart.FirstName.Should().Be("Maria");
+
+        foreach (var host in cell.Hosts) await host.AssertNothingStuckAsync();
+    }
+
+    [Fact]
+    public async Task TwoStepImport_QrTokenVerifyThenContinueWithVisit_DefersQueueUntilCheckIn()
+    {
+        await using var cell = new TestCell();
+        var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-a"));
+        var accountId = await PatientSeed.AccountAsync(cell.Patient, allergy: "Penicillin");
+
+        var token = await cell.Patient.SendAsync(new CreateShareTokenCommand(accountId, ["demographics", "allergies"], "Consultation"));
+
+        // Step 1: Auto-verify patient identity without queueing yet
+        var accepted = await cell.Clinic.SendAsync(clinic.Tenant, clinic.Id, new RedeemPatientShareCommand(
+            ShareToken: token.Token,
+            Purpose: "Consultation",
+            AddToQueue: false));
+
+        await cell.PumpAsync();
+
+        var import = await cell.Clinic.DbAsync(db => db.ShareImports.IgnoreQueryFilters().SingleAsync(i => i.Id == accepted.CorrelationId));
+        import.Status.Should().Be(ShareImportStatus.Imported);
+        import.PatientId.Should().NotBeNull();
+        import.QueueItemId.Should().BeNull();
+        import.QueueNumber.Should().BeNull();
+        (await cell.Clinic.DbAsync(db => db.QueueItems.IgnoreQueryFilters().CountAsync(q => q.ClinicId == clinic.Id))).Should().Be(0);
+
+        var chart = await ChartAsync(cell, import);
+        chart.FirstName.Should().Be("Maria");
+        chart.LastName.Should().Be("Santos");
+        chart.Allergies.Should().Contain(a => a.Allergen == "Penicillin");
+
+        // Step 2: Staff confirms patient identity and clicks "Continue with Visit"
+        var ticket = await cell.Clinic.SendAsync(clinic.Tenant, clinic.Id, new CheckInPatientCommand(
+            PatientId: chart.Id,
+            PatientName: $"{chart.FirstName} {chart.LastName}",
+            Priority: QueuePriority.Routine,
+            ChiefComplaint: "Annual screening",
+            VisitType: VisitType.PreventiveHealthAssessment,
+            SeriesPrefix: "S"));
+
+        ticket.QueueNumber.Should().StartWith("S");
+        ticket.PatientId.Should().Be(chart.Id);
+        ticket.VisitType.Should().Be(VisitType.PreventiveHealthAssessment);
+        ticket.ChiefComplaint.Should().Be("Annual screening");
+        (await cell.Clinic.DbAsync(db => db.QueueItems.IgnoreQueryFilters().CountAsync(q => q.ClinicId == clinic.Id))).Should().Be(1);
+
+        await cell.PumpAsync();
+
+        foreach (var host in cell.Hosts) await host.AssertNothingStuckAsync();
+    }
+
+    [Fact]
+    public async Task TwoStepImport_OneTimeCodeVerifyThenJustImport_SavesChartWithoutQueueEntry()
+    {
+        await using var cell = new TestCell();
+        var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-a"));
+        var accountId = await PatientSeed.AccountAsync(cell.Patient, allergy: "Sulfa");
+
+        var codeDto = await cell.Patient.SendAsync(new CreateShareCodeCommand(accountId, ["demographics", "allergies"], "Consultation"));
+
+        // Step 1: Auto-verify via Clinic EZ ID + One-Time Code with AddToQueue=false
+        var accepted = await cell.Clinic.SendAsync(clinic.Tenant, clinic.Id, new RedeemPatientShareCommand(
+            ShareToken: null,
+            Purpose: "Consultation",
+            AddToQueue: false,
+            ChiefComplaint: null,
+            ClinicEzId: codeDto.ClinicEzId,
+            Code: codeDto.Code));
+
+        await cell.PumpAsync();
+
+        var import = await cell.Clinic.DbAsync(db => db.ShareImports.IgnoreQueryFilters().SingleAsync(i => i.Id == accepted.CorrelationId));
+        import.Status.Should().Be(ShareImportStatus.Imported);
+        import.PatientId.Should().NotBeNull();
+        import.QueueItemId.Should().BeNull();
+        import.QueueNumber.Should().BeNull();
+
+        // Step 2 ("Just Import · Open Chart"): Chart is persisted, no queue ticket created
+        var chart = await ChartAsync(cell, import);
+        chart.CloudPatientId.Should().Be(accountId);
+        chart.Allergies.Should().Contain(a => a.Allergen == "Sulfa");
+        (await cell.Clinic.DbAsync(db => db.QueueItems.IgnoreQueryFilters().CountAsync(q => q.ClinicId == clinic.Id))).Should().Be(0);
 
         foreach (var host in cell.Hosts) await host.AssertNothingStuckAsync();
     }

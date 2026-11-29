@@ -658,7 +658,7 @@ export default function LifestyleSocialTab({
             </View>
 
             <View style={styles.packYearsCallout}>
-              <Icon name="activity" size={theme.sizes.iconSm} color={theme.colors.primary} />
+              <Icon name="cigarette" size={theme.sizes.iconSm} color={theme.colors.primary} />
               <ThemedText variant="smallBold" color={theme.colors.primary}>
                 Calculated Smoking Pack-Years: {packYears} pack-years
               </ThemedText>
@@ -710,7 +710,7 @@ export default function LifestyleSocialTab({
             </View>
             {calcPacks > 0 && calcYears > 0 && (
               <View style={styles.packYearsCallout}>
-                <Icon name="activity" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                <Icon name="cigarette" size={theme.sizes.iconSm} color={theme.colors.primary} />
                 <ThemedText variant="smallBold" color={theme.colors.primary}>
                   Calculated Cumulative Pack-Years: {packYears} pack-years
                 </ThemedText>
@@ -809,7 +809,7 @@ export default function LifestyleSocialTab({
             </View>
 
             <View style={styles.fieldBlock}>
-              <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+              <ThemedText variant="bodyBold" color={theme.colors.text}>
                 Drinking Frequency / Beverage Type
               </ThemedText>
               <View style={styles.chipsWrap}>

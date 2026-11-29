@@ -14,14 +14,22 @@ import ThemedText from './ThemedText';
 import { IconSlot, resolveIconName } from './Icon';
 import { theme } from '../../constants/theme';
 import { useUiDensity } from '../../context/UiDensityContext';
+import {
+  buildWebTooltipProps,
+  resolveUiTooltip,
+  SINGLE_LINE_TEXT_STYLE,
+} from './textUtils';
 
 export type ButtonVariant =
   | 'primary'
+  | 'primarySubtle'
   | 'secondary'
   | 'outline'
   | 'ghost'
+  | 'overlayGhost'
   | 'subtle'
   | 'danger'
+  | 'dangerSubtle'
   | 'dangerOutline'
   | 'dangerGhost'
   | 'success'
@@ -42,8 +50,15 @@ export interface ButtonProps extends Omit<PressableProps, 'style'> {
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
   numberOfLines?: number;
+  /**
+   * By default, button labels stay on a single line (`numberOfLines={1}`) so buttons never
+   * inflate vertically in tight layouts; truncated labels automatically display a hover tooltip
+   * on Web. Set `multiline` strictly for explicit multi-line tiles.
+   */
+  multiline?: boolean;
   iconOnly?: boolean;
-  tooltip?: string;
+  /** Hover tooltip override on Web. Pass `false` to suppress automatic truncation tooltip. */
+  tooltip?: string | false;
   accessibilityLabel?: string;
 }
 
@@ -61,6 +76,7 @@ export default function Button({
   style,
   textStyle,
   numberOfLines,
+  multiline = false,
   iconOnly = false,
   tooltip,
   accessibilityLabel,
@@ -79,9 +95,24 @@ export default function Button({
       ? title.replace(/^\s*\+\s*/, '')
       : title;
   const resolvedA11yLabel =
-    accessibilityLabel || normalizedTitle || tooltip || (isPlusIcon ? 'Add' : undefined);
-  const resolvedTooltip =
-    tooltip ?? (iconOnly ? (accessibilityLabel || normalizedTitle) : undefined);
+    accessibilityLabel || normalizedTitle || (typeof tooltip === 'string' ? tooltip : undefined) || (isPlusIcon ? 'Add' : undefined);
+
+  const tooltipMeta = resolveUiTooltip({
+    tooltip,
+    label: normalizedTitle,
+    accessibilityLabel: resolvedA11yLabel,
+    iconOnly,
+  });
+
+  const webTooltipProps = buildWebTooltipProps({
+    slot: 'button',
+    tooltipText: tooltipMeta.tooltipText,
+    nativeTitle: tooltipMeta.nativeTitle,
+    triggerMode: tooltipMeta.triggerMode,
+  });
+
+  const effectiveNumberOfLines = multiline ? numberOfLines : (numberOfLines ?? 1);
+  const isSingleLine = !multiline && effectiveNumberOfLines === 1;
 
   const densityBaseStyle =
     multiplier !== 1
@@ -105,9 +136,7 @@ export default function Button({
       accessibilityLabel={resolvedA11yLabel}
       accessibilityState={{ disabled: disabled || loading, busy: loading }}
       hitSlop={iconOnly || size !== 'lg' ? theme.spacing.xs : undefined}
-      {...(Platform.OS === 'web' && resolvedTooltip
-        ? ({ title: resolvedTooltip } as Record<string, unknown>)
-        : {})}
+      {...webTooltipProps}
       style={(state: InteractionState) => [
         styles.buttonBase,
         densityBaseStyle,
@@ -140,8 +169,16 @@ export default function Button({
 
       {!iconOnly && normalizedTitle ? (
         <ThemedText
-          numberOfLines={numberOfLines}
-          style={[styles.textBase, sizeStyles.text, variantStyles.text, textStyle]}
+          numberOfLines={effectiveNumberOfLines}
+          ellipsizeMode={isSingleLine ? 'tail' : undefined}
+          tooltip={false}
+          style={[
+            styles.textBase,
+            isSingleLine && SINGLE_LINE_TEXT_STYLE,
+            sizeStyles.text,
+            variantStyles.text,
+            textStyle,
+          ]}
         >
           {normalizedTitle}
         </ThemedText>
@@ -165,14 +202,17 @@ export function resolveButtonShadow(
   switch (variant) {
     case 'primary':
       return state.hovered ? theme.shadows.brandMd : theme.shadows.brandSm;
+    case 'primarySubtle':
     case 'outline':
     case 'secondary':
     case 'subtle':
-      return state.hovered ? theme.shadows.brandSm : theme.shadows.brandSubtle;
-    case 'ghost':
       return state.hovered ? theme.shadows.brandSubtle : theme.shadows.none;
+    case 'ghost':
+    case 'overlayGhost':
+      return theme.shadows.none;
     case 'danger':
       return state.hovered ? theme.shadows.dangerMd : theme.shadows.dangerSm;
+    case 'dangerSubtle':
     case 'dangerOutline':
     case 'dangerGhost':
       return state.hovered ? theme.shadows.dangerSm : theme.shadows.none;
@@ -187,20 +227,28 @@ export function resolveButtonShadow(
 
 export function getButtonVariantStyles(variant: ButtonVariant) {
   switch (variant) {
+    case 'primarySubtle':
+      return {
+        container: { backgroundColor: theme.colors.primaryLight, borderColor: theme.colors.primaryBorder },
+        hover: { backgroundColor: theme.colors.primarySubtle, borderColor: theme.colors.primary },
+        pressed: { backgroundColor: theme.colors.primaryLight, borderColor: theme.colors.primaryDark },
+        text: { color: theme.colors.primaryDark, fontWeight: '600' as const },
+        indicatorColor: theme.colors.primaryDark,
+      };
     case 'secondary':
       return {
-        container: { backgroundColor: theme.colors.surface, borderColor: theme.colors.borderDark },
-        hover: { backgroundColor: theme.colors.primarySubtle, borderColor: theme.colors.primaryBorder },
-        pressed: { backgroundColor: theme.colors.primaryLight, borderColor: theme.colors.primaryBorder },
-        text: { color: theme.colors.text },
-        indicatorColor: theme.colors.text,
+        container: { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+        hover: { backgroundColor: theme.colors.surfaceMuted, borderColor: theme.colors.borderDark },
+        pressed: { backgroundColor: theme.colors.surfaceSubtle, borderColor: theme.colors.borderDark },
+        text: { color: theme.colors.textSecondary, fontWeight: '500' as const },
+        indicatorColor: theme.colors.textSecondary,
       };
     case 'outline':
       return {
-        container: { backgroundColor: theme.colors.surface, borderColor: theme.colors.primary },
-        hover: { backgroundColor: theme.colors.primarySubtle, borderColor: theme.colors.primaryHover },
+        container: { backgroundColor: theme.colors.surface, borderColor: theme.colors.primaryBorder },
+        hover: { backgroundColor: theme.colors.primarySubtle, borderColor: theme.colors.primary },
         pressed: { backgroundColor: theme.colors.primaryLight, borderColor: theme.colors.primaryDark },
-        text: { color: theme.colors.primary },
+        text: { color: theme.colors.primary, fontWeight: '500' as const },
         indicatorColor: theme.colors.primary,
       };
     case 'subtle':
@@ -208,31 +256,47 @@ export function getButtonVariantStyles(variant: ButtonVariant) {
         container: { backgroundColor: theme.colors.surfaceSubtle, borderColor: theme.colors.border },
         hover: { backgroundColor: theme.colors.primarySubtle, borderColor: theme.colors.primaryBorder },
         pressed: { backgroundColor: theme.colors.primaryLight, borderColor: theme.colors.primaryBorder },
-        text: { color: theme.colors.textSecondary },
+        text: { color: theme.colors.textSecondary, fontWeight: '500' as const },
         indicatorColor: theme.colors.textSecondary,
       };
     case 'ghost':
       return {
         container: { backgroundColor: theme.colors.transparent, borderColor: theme.colors.transparent },
-        hover: { backgroundColor: theme.colors.primarySubtle, borderColor: theme.colors.transparent },
-        pressed: { backgroundColor: theme.colors.primaryLight, borderColor: theme.colors.transparent },
-        text: { color: theme.colors.primary },
+        hover: { backgroundColor: theme.colors.surfaceSubtle, borderColor: theme.colors.transparent },
+        pressed: { backgroundColor: theme.colors.surfaceHighlight, borderColor: theme.colors.transparent },
+        text: { color: theme.colors.primary, fontWeight: '500' as const },
         indicatorColor: theme.colors.primary,
+      };
+    case 'overlayGhost':
+      return {
+        container: { backgroundColor: theme.colors.transparent, borderColor: theme.colors.transparent },
+        hover: { backgroundColor: theme.colors.overlay, borderColor: theme.colors.transparent },
+        pressed: { backgroundColor: theme.colors.tooltipBorder, borderColor: theme.colors.transparent },
+        text: { color: theme.colors.tooltipText, fontWeight: '500' as const },
+        indicatorColor: theme.colors.tooltipText,
       };
     case 'danger':
       return {
         container: { backgroundColor: theme.colors.emergency, borderColor: theme.colors.emergency },
         hover: { backgroundColor: theme.colors.emergencyText, borderColor: theme.colors.emergencyText },
         pressed: { backgroundColor: theme.colors.emergencyText, borderColor: theme.colors.emergencyText },
-        text: { color: theme.colors.onPrimary },
+        text: { color: theme.colors.onPrimary, fontWeight: '600' as const },
         indicatorColor: theme.colors.onPrimary,
+      };
+    case 'dangerSubtle':
+      return {
+        container: { backgroundColor: theme.colors.emergencySubtle, borderColor: theme.colors.emergencyBorder },
+        hover: { backgroundColor: theme.colors.emergencyBg, borderColor: theme.colors.emergency },
+        pressed: { backgroundColor: theme.colors.emergencyBg, borderColor: theme.colors.emergencyText },
+        text: { color: theme.colors.emergencyText, fontWeight: '600' as const },
+        indicatorColor: theme.colors.emergencyText,
       };
     case 'dangerOutline':
       return {
         container: { backgroundColor: theme.colors.surface, borderColor: theme.colors.emergencyBorder },
         hover: { backgroundColor: theme.colors.emergencySubtle, borderColor: theme.colors.emergency },
         pressed: { backgroundColor: theme.colors.emergencyBg, borderColor: theme.colors.emergency },
-        text: { color: theme.colors.emergencyText },
+        text: { color: theme.colors.emergencyText, fontWeight: '500' as const },
         indicatorColor: theme.colors.emergencyText,
       };
     case 'dangerGhost':
@@ -240,7 +304,7 @@ export function getButtonVariantStyles(variant: ButtonVariant) {
         container: { backgroundColor: theme.colors.transparent, borderColor: theme.colors.transparent },
         hover: { backgroundColor: theme.colors.emergencySubtle, borderColor: theme.colors.transparent },
         pressed: { backgroundColor: theme.colors.emergencyBg, borderColor: theme.colors.transparent },
-        text: { color: theme.colors.emergencyText },
+        text: { color: theme.colors.emergencyText, fontWeight: '500' as const },
         indicatorColor: theme.colors.emergencyText,
       };
     case 'success':
@@ -248,7 +312,7 @@ export function getButtonVariantStyles(variant: ButtonVariant) {
         container: { backgroundColor: theme.colors.success, borderColor: theme.colors.success },
         hover: { backgroundColor: theme.colors.successText, borderColor: theme.colors.successText },
         pressed: { backgroundColor: theme.colors.successText, borderColor: theme.colors.successText },
-        text: { color: theme.colors.onPrimary },
+        text: { color: theme.colors.onPrimary, fontWeight: '600' as const },
         indicatorColor: theme.colors.onPrimary,
       };
     case 'successOutline':
@@ -256,7 +320,7 @@ export function getButtonVariantStyles(variant: ButtonVariant) {
         container: { backgroundColor: theme.colors.surface, borderColor: theme.colors.successBorder },
         hover: { backgroundColor: theme.colors.successBg, borderColor: theme.colors.success },
         pressed: { backgroundColor: theme.colors.successBg, borderColor: theme.colors.successText },
-        text: { color: theme.colors.successText },
+        text: { color: theme.colors.successText, fontWeight: '500' as const },
         indicatorColor: theme.colors.successText,
       };
     case 'primary':
@@ -265,7 +329,7 @@ export function getButtonVariantStyles(variant: ButtonVariant) {
         container: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
         hover: { backgroundColor: theme.colors.primaryHover, borderColor: theme.colors.primaryHover },
         pressed: { backgroundColor: theme.colors.primaryDark, borderColor: theme.colors.primaryDark },
-        text: { color: theme.colors.onPrimary },
+        text: { color: theme.colors.onPrimary, fontWeight: '600' as const },
         indicatorColor: theme.colors.onPrimary,
       };
   }
@@ -324,10 +388,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: theme.spacing.sm,
     borderWidth: theme.sizes.borderWidth,
+    maxWidth: '100%',
+    minWidth: 0,
     ...(Platform.OS === 'web'
       ? ({
           outlineStyle: 'none',
-          transition: 'background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease',
+          cursor: 'pointer',
+          transition:
+            'background-color 120ms cubic-bezier(0.2, 0, 0, 1), border-color 120ms cubic-bezier(0.2, 0, 0, 1), box-shadow 120ms cubic-bezier(0.2, 0, 0, 1), transform 100ms cubic-bezier(0.2, 0, 0, 1), opacity 120ms ease',
         } as any)
       : {}),
   },
@@ -336,8 +404,10 @@ const styles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.5,
+    ...(Platform.OS === 'web' ? ({ cursor: 'not-allowed' } as any) : {}),
   },
   pressed: {
-    opacity: 0.9,
+    opacity: 0.92,
+    transform: [{ scale: 0.985 }],
   },
 });

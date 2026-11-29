@@ -854,7 +854,7 @@ export default function ClinicalCalculatorsSection({
                   <StatCard
                     label="Child Age"
                     value={`${zResult.ageInMonths} mo`}
-                    subtext={`Adjusted length/height: ${zResult.adjustedLengthHeightCm.toFixed(1)} cm`}
+                    subtext={`Adjusted: ${zResult.adjustedLengthHeightCm.toFixed(1)} cm`}
                     icon="baby"
                     style={styles.statCardCompact}
                   />
@@ -893,7 +893,9 @@ export default function ClinicalCalculatorsSection({
                     {zResult.philHealthZScoreCategory ? (
                       <Badge
                         label={
-                          zResult.philHealthZScoreCode
+                          zResult.philHealthZScoreCode &&
+                          !zResult.philHealthZScoreCode.includes('/') &&
+                          !/^(boys|girls)-/i.test(zResult.philHealthZScoreCode)
                             ? `${zResult.philHealthZScoreCategory} (${zResult.philHealthZScoreCode})`
                             : zResult.philHealthZScoreCategory
                         }

@@ -15,7 +15,7 @@ import { ClinicProvider } from './context/ClinicContext';
 import { StaffProvider } from './context/StaffContext';
 import { ClinicCommsProvider } from './context/ClinicCommsContext';
 import { SidebarProvider } from './context/SidebarContext';
-import { FeedbackHost, initModalStackObserver } from './components/ui';
+import { FeedbackHost, GlobalUiTooltip, initModalStackObserver } from './components/ui';
 import { VercelInsights } from './components/analytics/VercelInsights';
 import { OfflineSyncRunner } from './components/OfflineSyncRunner';
 import { GlobalSearchProvider } from './components/search/GlobalSearchProvider';
@@ -86,6 +86,7 @@ function AppRootShell({ isQueueDisplay }: { isQueueDisplay: boolean }) {
         </TextScaleProvider>
       </ErrorBoundary>
       <FeedbackHost />
+      <GlobalUiTooltip />
       <VercelInsights />
     </>
   );

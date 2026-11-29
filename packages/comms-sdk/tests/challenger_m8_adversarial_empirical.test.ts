@@ -348,7 +348,7 @@ describe('Challenger M8: Empirical Verification & Adversarial Stress Harness', (
         })
       );
       const text = getTextContent(nativeHarness.result.current);
-      expect(text).toContain(testLink);
+      expect(text).not.toContain(testLink);
 
       // Duplicate media bar share button is suppressed when patientLink card is displayed, and card copy button is omitted when onSharePatientLink is undefined
       const shareBtn = findElement(
@@ -612,7 +612,7 @@ describe('Challenger M8: Empirical Verification & Adversarial Stress Harness', (
       expect(getTextContent(h3.result.current)).toContain('??');
       h3.unmount();
 
-      // Whitespace string: "   " -> yields empty initials "" (edge case documented in challenger report)
+      // Whitespace string: "   " -> safely falls back to "??" instead of blank initials
       const h4 = createHookHarness(() =>
         NativeCallStage({
           ...baseNativeStageProps,
@@ -620,7 +620,7 @@ describe('Challenger M8: Empirical Verification & Adversarial Stress Harness', (
         })
       );
       const h4Text = getTextContent(h4.result.current);
-      expect(h4Text).not.toContain('??');
+      expect(h4Text).toContain('??');
       h4.unmount();
     });
   });
@@ -648,8 +648,9 @@ describe('Challenger M8: Empirical Verification & Adversarial Stress Harness', (
         })
       );
       const detailsText = getTextContent(nativeDetailsHarness.result.current);
-      expect(detailsText).toContain('Doctor / Clinician:');
       expect(detailsText).not.toContain('Attending Clinician:');
+      expect(detailsText).not.toContain('Doctor / Clinician:');
+      expect(detailsText).toContain(baseNativeWRProps.patientName);
       nativeDetailsHarness.unmount();
     });
 

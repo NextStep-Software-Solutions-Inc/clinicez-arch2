@@ -4,13 +4,14 @@ import {
   StyleSheet,
   ScrollView,
   Pressable,
-  TextInput,
 } from 'react-native';
 import { theme } from '../../constants/theme';
 import {
   ThemedText,
   Button,
+  Chip,
   Icon,
+  Input,
   ValidatedDateInput,
   validateDateString,
   Modal,
@@ -291,7 +292,7 @@ export default function HistoricalVaccineModal({
       {validationError ? (
         <View style={styles.errorBanner}>
           <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
-          <ThemedText variant="captionBold" color={theme.colors.emergencyText} style={styles.flex1}>
+          <ThemedText variant="smallBold" color={theme.colors.emergencyText} style={styles.flex1}>
             {validationError}
           </ThemedText>
         </View>
@@ -299,7 +300,7 @@ export default function HistoricalVaccineModal({
 
       {/* Vaccine Category Selector */}
       <View style={styles.fieldSection}>
-        <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+        <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
           1. Vaccine Category *
         </ThemedText>
         <View style={styles.chipRow}>
@@ -310,7 +311,7 @@ export default function HistoricalVaccineModal({
               style={[styles.cohortChip, selectedCohort === c.key && styles.cohortChip_active]}
             >
               <ThemedText
-                variant="captionBold"
+                variant="smallBold"
                 color={selectedCohort === c.key ? theme.colors.onPrimary : theme.colors.textSecondary}
               >
                 {c.modalLabel}
@@ -323,7 +324,7 @@ export default function HistoricalVaccineModal({
       {/* Vaccine Selection + Custom Unlisted Entry */}
       <View style={styles.fieldSection}>
         <View style={styles.sectionHeaderRow}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+          <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
             2. Select Vaccine ({vaccinesLoading && currentVaccineList.length === 0 ? 'Loading...' : `${currentVaccineList.length} available`}) *
           </ThemedText>
           <Pressable
@@ -348,14 +349,10 @@ export default function HistoricalVaccineModal({
 
         {isCustomVaccine ? (
           <View style={styles.customVaccineBox}>
-            <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-              Vaccine Name (Not in Category List) *
-            </ThemedText>
-            <TextInput
+            <Input
               testID="custom-historical-vaccine-name-input"
-              style={styles.textInput}
+              label="Vaccine Name (Not in Category List) *"
               placeholder="Enter vaccine name..."
-              placeholderTextColor={theme.colors.textMuted}
               maxLength={150}
               value={customVaccineName}
               onChangeText={setCustomVaccineName}
@@ -413,7 +410,7 @@ export default function HistoricalVaccineModal({
                       <View style={styles.checkSpacer} />
                     )}
                     <ThemedText
-                      variant="captionBold"
+                      variant="smallBold"
                       color={isSelected ? theme.colors.primaryDark : theme.colors.text}
                       style={styles.flex1}
                     >
@@ -428,7 +425,7 @@ export default function HistoricalVaccineModal({
                 style={styles.vaccineItemCustomRow}
               >
                 <Icon name="plus" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                <ThemedText variant="captionBold" color={theme.colors.primary} style={styles.flex1}>
+                <ThemedText variant="smallBold" color={theme.colors.primary} style={styles.flex1}>
                   Other / Unlisted Vaccine (Specify name)
                 </ThemedText>
               </Pressable>
@@ -451,13 +448,9 @@ export default function HistoricalVaccineModal({
         </View>
 
         <View style={styles.halfCol}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-            Dose Sequence Number *
-          </ThemedText>
-          <TextInput
-            style={styles.textInput}
+          <Input
+            label="Dose Sequence Number *"
             placeholder="1"
-            placeholderTextColor={theme.colors.textMuted}
             keyboardType="numeric"
             value={doseSequence}
             onChangeText={setDoseSequence}
@@ -468,13 +461,9 @@ export default function HistoricalVaccineModal({
       {/* Series Completed & Historical Facility */}
       <View style={styles.twoColumnRow}>
         <View style={styles.halfCol}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-            Outside Clinic / Facility Name
-          </ThemedText>
-          <TextInput
-            style={styles.textInput}
+          <Input
+            label="Outside Clinic / Facility Name"
             placeholder="e.g. City Health Center, Private Pedia"
-            placeholderTextColor={theme.colors.textMuted}
             value={historicalFacilityName}
             onChangeText={setHistoricalFacilityName}
           />
@@ -482,7 +471,7 @@ export default function HistoricalVaccineModal({
 
         <View style={[styles.halfCol, styles.switchContainer]}>
           <View style={styles.flex1}>
-            <ThemedText variant="captionBold" color={theme.colors.text}>
+            <ThemedText variant="smallBold" color={theme.colors.text}>
               Series Completed?
             </ThemedText>
             <ThemedText variant="caption" color={theme.colors.textSecondary}>
@@ -502,13 +491,9 @@ export default function HistoricalVaccineModal({
 
       {/* Optional Lot / Batch */}
       <View style={styles.fieldSection}>
-        <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-          Lot / Batch Number (If documented on card)
-        </ThemedText>
-        <TextInput
-          style={styles.textInput}
+        <Input
+          label="Lot / Batch Number (If documented on card)"
           placeholder="e.g. LOT-HIST-2024"
-          placeholderTextColor={theme.colors.textMuted}
           value={lotBatchNumber}
           onChangeText={setLotBatchNumber}
         />
@@ -516,31 +501,25 @@ export default function HistoricalVaccineModal({
 
       {/* Route & Injection Site */}
       <View style={styles.fieldSection}>
-        <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+        <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
           Administration Route (Optional)
         </ThemedText>
         {availableRoutes.length > 0 ? (
           <View style={styles.chipRow}>
             {availableRoutes.map((r) => (
-              <Pressable
+              <Chip
                 key={r}
+                label={r}
+                selected={effectiveRoute === r}
+                tone="primary"
+                size="sm"
                 onPress={() => handleSelectRoute(r)}
-                style={[styles.smallChip, effectiveRoute === r && styles.smallChip_active]}
-              >
-                <ThemedText
-                  variant="caption"
-                  color={effectiveRoute === r ? theme.colors.onPrimary : theme.colors.text}
-                >
-                  {r}
-                </ThemedText>
-              </Pressable>
+              />
             ))}
           </View>
         ) : (
-          <TextInput
-            style={styles.textInput}
+          <Input
             placeholder="Optional administration route"
-            placeholderTextColor={theme.colors.textMuted}
             value={route}
             onChangeText={handleSelectRoute}
           />
@@ -549,31 +528,25 @@ export default function HistoricalVaccineModal({
 
       {requiresInjectionSite ? (
         <View style={styles.fieldSection}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+          <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
             Injection Site (Optional)
           </ThemedText>
           {availableSites.length > 0 ? (
             <View style={styles.chipRow}>
               {availableSites.map((s) => (
-                <Pressable
+                <Chip
                   key={s}
+                  label={s}
+                  selected={effectiveSite === s}
+                  tone="primary"
+                  size="sm"
                   onPress={() => setInjectionSite(s)}
-                  style={[styles.smallChip, effectiveSite === s && styles.smallChip_active]}
-                >
-                  <ThemedText
-                    variant="caption"
-                    color={effectiveSite === s ? theme.colors.onPrimary : theme.colors.text}
-                  >
-                    {s}
-                  </ThemedText>
-                </Pressable>
+                />
               ))}
             </View>
           ) : (
-            <TextInput
-              style={styles.textInput}
+            <Input
               placeholder="Optional anatomical injection site"
-              placeholderTextColor={theme.colors.textMuted}
               value={injectionSite}
               onChangeText={setInjectionSite}
             />
@@ -583,13 +556,9 @@ export default function HistoricalVaccineModal({
 
       {/* Remarks */}
       <View style={styles.fieldSection}>
-        <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.fieldLabel}>
-          Clinical Remarks / Card Verification Notes
-        </ThemedText>
-        <TextInput
-          style={[styles.textInput, styles.textArea]}
+        <Input
+          label="Clinical Remarks / Card Verification Notes"
           placeholder="Verified from physical child health immunization card / yellow booklet..."
-          placeholderTextColor={theme.colors.textMuted}
           multiline
           numberOfLines={2}
           value={remarks}

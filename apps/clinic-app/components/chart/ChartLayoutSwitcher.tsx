@@ -1,8 +1,10 @@
 import React from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
+import { View, StyleSheet, Pressable, Platform } from 'react-native';
 import { theme } from '../../constants/theme';
+import { motionDurations, motionEasings, webTransition } from '../../constants/motion';
 import Icon from '../ui/Icon';
 import ThemedText from '../ui/ThemedText';
+import { buildWebTooltipProps } from '../ui/textUtils';
 import { CHART_LAYOUT_OPTIONS, type ChartLayoutMode } from './types';
 
 interface ChartLayoutSwitcherProps {
@@ -25,19 +27,25 @@ export default function ChartLayoutSwitcher({
             key={opt.id}
             onPress={() => onSwitchLayout(opt.id)}
             hitSlop={4}
-            style={({ pressed }) => [
+            style={({ pressed, hovered }: any) => [
               styles.optionBtn,
+              hovered && !isActive && styles.optionBtnHovered,
               isActive && styles.optionBtnActive,
               pressed && styles.optionBtnPressed,
             ]}
             accessibilityRole="button"
             accessibilityState={{ selected: isActive }}
             accessibilityLabel={`Switch to ${opt.label}`}
+            {...buildWebTooltipProps({
+              slot: 'chart-layout-switcher',
+              tooltipText: opt.label,
+              triggerMode: 'always',
+            })}
           >
             <Icon
               name={opt.icon}
               size={theme.sizes.iconSm}
-              color={isActive ? theme.colors.primaryDark : theme.colors.textSecondary}
+              color={isActive ? theme.colors.primary : theme.colors.textMuted}
             />
             {showLabels ? (
               <ThemedText
@@ -59,11 +67,11 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.colors.surfaceHighlight,
+    backgroundColor: theme.colors.surfaceSubtle,
     borderRadius: theme.radii.md,
-    padding: theme.spacing.xs,
-    gap: theme.spacing.xs,
-    borderWidth: 1,
+    padding: 2,
+    gap: 2,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
   },
   optionBtn: {
@@ -72,19 +80,29 @@ const styles = StyleSheet.create({
     paddingVertical: theme.spacing.xs,
     paddingHorizontal: theme.spacing.sm,
     borderRadius: theme.radii.sm,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.transparent,
+    ...(Platform.OS === 'web'
+      ? ({
+          cursor: 'pointer',
+          ...webTransition(
+            ['background-color', 'border-color', 'box-shadow', 'transform'],
+            motionDurations.fast,
+            motionEasings.standard
+          ),
+        } as any)
+      : null),
+  },
+  optionBtnHovered: {
+    backgroundColor: theme.colors.surface,
   },
   optionBtnActive: {
     backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.primaryBorder,
-    borderWidth: 1,
-    shadowColor: theme.colors.shadow,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 2,
-    elevation: 1,
+    borderColor: theme.colors.border,
+    ...theme.shadows.sm,
   },
   optionBtnPressed: {
-    opacity: 0.7,
+    opacity: 0.75,
   },
   label: {
     marginLeft: theme.spacing.xs,

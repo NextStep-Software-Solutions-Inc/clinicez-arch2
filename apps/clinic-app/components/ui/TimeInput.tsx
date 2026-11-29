@@ -231,7 +231,7 @@ export default function TimeInput({
       <Modal
         visible={pickerVisible}
         onClose={() => setPickerVisible(false)}
-        title={label ? `Select ${label}` : 'Select Time'}
+        title={label ? `Select ${label.replace(/^select(ed)?\s+/i, '')}` : 'Select Time'}
         subtitle="Choose standard clinical shift time or pick hour & minute"
         maxWidth={440}
         footer={

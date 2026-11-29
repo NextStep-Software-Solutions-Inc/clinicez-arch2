@@ -1,18 +1,51 @@
 import React from 'react';
-import { View, StyleSheet, Pressable, ViewStyle } from 'react-native';
+import { View, StyleSheet, Pressable, Platform, ViewStyle } from 'react-native';
 import { theme } from '../../constants/theme';
 import ThemedText from '../ui/ThemedText';
 import Icon from '../ui/Icon';
-import type { ExtendedAppointmentItem } from './types';
+import Badge, { type BadgeVariant } from '../ui/Badge';
+import Button from '../ui/Button';
+import type { ExtendedAppointmentItem, ClinicalUrgency } from './types';
+import type { AppointmentStatus } from '../../services/clinicService';
 import {
   resolveAppointmentUrgency,
   resolveUrgencyTokens,
   resolveStatusTokens,
-  formatTime12,
   getAppointmentLocalDateTime,
   isAppointmentOverdue,
   isAppointmentTerminal,
 } from './calendarUtils';
+
+function mapUrgencyToDotColor(urgency: ClinicalUrgency): string {
+  if (urgency === 'STAT') return theme.colors.emergency;
+  if (urgency === 'Urgent') return theme.colors.urgent;
+  return theme.colors.primary;
+}
+
+function mapUrgencyToBadgeVariant(urgency: ClinicalUrgency): BadgeVariant {
+  if (urgency === 'STAT') return 'emergency';
+  if (urgency === 'Urgent') return 'urgent';
+  return 'primary';
+}
+
+function mapStatusToBadgeVariant(status: AppointmentStatus): BadgeVariant {
+  switch (status) {
+    case 'CheckedIn':
+      return 'success';
+    case 'InConsultation':
+      return 'purple';
+    case 'Pending':
+      return 'warning';
+    case 'Cancelled':
+      return 'emergency';
+    case 'Completed':
+    case 'NoShow':
+      return 'neutral';
+    case 'Confirmed':
+    default:
+      return 'primary';
+  }
+}
 
 export interface AppointmentCardProps {
   appointment: ExtendedAppointmentItem;
@@ -119,6 +152,10 @@ export function AppointmentCard({
 
   // Timeline variant: for WeekView & DayView slotted blocks
   if (variant === 'timeline') {
+    const timelineBorderColor =
+      urgency === 'STAT' || urgency === 'Urgent'
+        ? urgencyTokens.borderColor
+        : theme.colors.border;
     return (
       <Pressable
         data-testid={`appointment-card-${appointment.id}`}
@@ -129,10 +166,10 @@ export function AppointmentCard({
         accessibilityRole="button"
         accessibilityLabel={`${appointment.patientName}, ${appointment.serviceType || 'Consultation'}`}
         onPress={() => onSelect(appointment)}
-        style={({ pressed }) => [
+        style={({ pressed, hovered }: any) => [
           styles.timelineCard,
           {
-            borderColor: urgencyTokens.borderColor,
+            borderColor: hovered ? theme.colors.primaryBorder : timelineBorderColor,
             backgroundColor: theme.colors.surface,
           },
           pressed && styles.pressed,
@@ -140,17 +177,25 @@ export function AppointmentCard({
         ]}
       >
         <View style={styles.topRow}>
-          <ThemedText
-            data-testid="card-patient-name"
-            variant="smallBold"
-            style={[
-              styles.patientName,
-              statusTokens.isStrikethrough && styles.strikethrough,
-            ]}
-            numberOfLines={1}
-          >
-            {appointment.patientName}
-          </ThemedText>
+          <View style={styles.timelineTitleWrap}>
+            <View
+              style={[
+                styles.urgencyDot,
+                { backgroundColor: mapUrgencyToDotColor(urgency) },
+              ]}
+            />
+            <ThemedText
+              data-testid="card-patient-name"
+              variant="smallBold"
+              style={[
+                styles.patientName,
+                statusTokens.isStrikethrough && styles.strikethrough,
+              ]}
+              numberOfLines={1}
+            >
+              {appointment.patientName}
+            </ThemedText>
+          </View>
           <View
             data-testid="card-urgency-badge"
             style={[
@@ -235,252 +280,258 @@ export function AppointmentCard({
     );
   }
 
-  // Standard variant: full card with quick actions for AgendaView
+  // Standard variant: clean structured timetable card with left time block & quick actions for AgendaView
+  const urgencyBadgeVariant = mapUrgencyToBadgeVariant(urgency);
+  const statusBadgeVariant = mapStatusToBadgeVariant(appointment.status);
+  const urgencyDotColor = mapUrgencyToDotColor(urgency);
+  const outerBorderColor =
+    urgency === 'STAT'
+      ? theme.colors.emergencyBorder
+      : urgency === 'Urgent'
+      ? theme.colors.urgentBorder
+      : theme.colors.border;
+
   return (
-    <Pressable
+    <View
       data-testid={`appointment-card-${appointment.id}`}
       testID={`appointment-card-${appointment.id}`}
       data-appointment-id={appointment.id}
       data-urgency={urgency}
       data-status={appointment.status}
-      accessibilityRole="button"
-      accessibilityLabel={`Appointment for ${appointment.patientName}`}
-      onPress={() => onSelect(appointment)}
-      style={({ pressed }) => [
+      style={[
         styles.standardCard,
         {
-          borderColor: urgencyTokens.borderColor,
+          borderColor: outerBorderColor,
           backgroundColor: theme.colors.surface,
         },
-        pressed && styles.pressed,
         style,
       ]}
     >
-      <View style={styles.topRow}>
-        <View style={styles.titleInfo}>
-          <ThemedText
-            data-testid="card-patient-name"
-            variant="bodyBold"
-            style={[
-              styles.patientName,
-              statusTokens.isStrikethrough && styles.strikethrough,
-            ]}
-          >
-            {appointment.patientName}
-          </ThemedText>
-          {formattedTime ? (
-            <ThemedText variant="small" color={theme.colors.textMuted}>
-              {formattedTime} ({appointment.durationMinutes || 30} mins)
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Appointment for ${appointment.patientName}`}
+        onPress={() => onSelect(appointment)}
+        style={({ pressed, hovered }: any) => [
+          styles.cardContentPressable,
+          hovered && styles.cardContentHover,
+          pressed && styles.pressed,
+        ]}
+      >
+        {/* Left Time Block */}
+        {formattedTime ? (
+          <View style={styles.timeBlock}>
+            <View style={styles.timeBlockTopRow}>
+              <View style={[styles.urgencyDot, { backgroundColor: urgencyDotColor }]} />
+              <ThemedText variant="smallBold" color={theme.colors.text} numberOfLines={1}>
+                {formattedTime}
+              </ThemedText>
+            </View>
+            <ThemedText variant="caption" color={theme.colors.textMuted} numberOfLines={1}>
+              {appointment.durationMinutes || 30} min
+            </ThemedText>
+          </View>
+        ) : null}
+
+        {/* Right Details Column */}
+        <View style={styles.cardMainColumn}>
+          <View style={styles.topRow}>
+            <View style={styles.titleInfo}>
+              <ThemedText
+                data-testid="card-patient-name"
+                variant="bodyBold"
+                style={[
+                  styles.patientName,
+                  statusTokens.isStrikethrough && styles.strikethrough,
+                ]}
+                numberOfLines={1}
+              >
+                {appointment.patientName}
+              </ThemedText>
+              {(appointment.doctorName || appointment.roomName) ? (
+                <View style={styles.providerRow}>
+                  {appointment.doctorName ? (
+                    <View style={styles.providerInline}>
+                      <Icon
+                        name="physician"
+                        size={theme.sizes.iconSm - 2}
+                        color={theme.colors.textMuted}
+                      />
+                      <ThemedText
+                        data-testid="card-doctor-name"
+                        variant="small"
+                        color={theme.colors.textSecondary}
+                        numberOfLines={1}
+                      >
+                        {appointment.doctorName}
+                      </ThemedText>
+                    </View>
+                  ) : null}
+                  {appointment.roomName ? (
+                    <ThemedText variant="small" color={theme.colors.textMuted} numberOfLines={1}>
+                      · {appointment.roomName}
+                    </ThemedText>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+
+            <View data-testid="card-urgency-badge" testID="card-urgency-badge">
+              <Badge variant={urgencyBadgeVariant} size="sm" label={urgencyTokens.label} />
+            </View>
+          </View>
+
+          <View style={styles.metaRow}>
+            <View data-testid="card-status-badge" testID="card-status-badge">
+              <Badge variant={statusBadgeVariant} size="sm" label={statusTokens.label} />
+            </View>
+
+            {isOverdue ? (
+              <View data-testid="card-overdue-badge" testID="card-overdue-badge">
+                <Badge variant="warning" size="sm" icon="clock" label="Overdue" />
+              </View>
+            ) : null}
+
+            {isTeleconsult ? (
+              <View data-testid="card-teleconsult-badge" testID="card-teleconsult-badge">
+                <Badge variant="info" size="sm" icon="video" label="Teleconsult" />
+              </View>
+            ) : null}
+
+            {appointment.lastReminderSentAt ? (
+              <View data-testid="card-reminder-badge" testID="card-reminder-badge">
+                <Badge variant="primary" size="sm" icon="bell" label="Reminder Sent" />
+              </View>
+            ) : null}
+          </View>
+
+          {appointment.reason ? (
+            <ThemedText
+              variant="small"
+              color={theme.colors.textSecondary}
+              style={styles.reasonText}
+              numberOfLines={2}
+            >
+              Reason: {appointment.reason}
             </ThemedText>
           ) : null}
         </View>
+      </Pressable>
 
-        <View
-          data-testid="card-urgency-badge"
-          style={[
-            styles.badge,
-            {
-              backgroundColor: urgencyTokens.badgeBg,
-            },
-          ]}
-        >
-          <ThemedText
-            variant="caption"
-            style={{ color: urgencyTokens.badgeText, fontWeight: '700' }}
-          >
-            {urgencyTokens.label}
-          </ThemedText>
-        </View>
-      </View>
-
-      <View style={styles.metaRow}>
-        <View
-          data-testid="card-status-badge"
-          style={[
-            styles.badge,
-            {
-              backgroundColor: statusTokens.badgeBg,
-            },
-          ]}
-        >
-          <ThemedText
-            variant="caption"
-            style={{ color: statusTokens.badgeText }}
-          >
-            {statusTokens.label}
-          </ThemedText>
-        </View>
-
-        {isOverdue ? (
-          <View
-            data-testid="card-overdue-badge"
-            testID="card-overdue-badge"
-            style={styles.overdueBadge}
-          >
-            <Icon name="clock" size={theme.sizes.iconSm} color={theme.colors.warningText} />
-            <ThemedText
-              variant="caption"
-              color={theme.colors.warningText}
-              style={{ fontWeight: '700' }}
-            >
-              Overdue
-            </ThemedText>
-          </View>
-        ) : null}
-
-        {isTeleconsult ? (
-          <View
-            data-testid="card-teleconsult-badge"
-            testID="card-teleconsult-badge"
-            style={styles.teleconsultBadge}
-          >
-            <Icon name="video" size={theme.sizes.iconSm} color={theme.colors.infoText} />
-            <ThemedText
-              variant="caption"
-              color={theme.colors.infoText}
-              style={{ fontWeight: '600' }}
-            >
-              Teleconsult
-            </ThemedText>
-          </View>
-        ) : null}
-
-        {appointment.lastReminderSentAt ? (
-          <View
-            data-testid="card-reminder-badge"
-            testID="card-reminder-badge"
-            style={styles.reminderBadge}
-          >
-            <Icon name="bell" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
-            <ThemedText
-              variant="caption"
-              color={theme.colors.primaryDark}
-              style={{ fontWeight: '600' }}
-            >
-              Reminder Sent
-            </ThemedText>
-          </View>
-        ) : null}
-
-        {appointment.doctorName ? (
-          <ThemedText
-            data-testid="card-doctor-name"
-            variant="small"
-            color={theme.colors.textSecondary}
-          >
-            {appointment.doctorName}
-          </ThemedText>
-        ) : null}
-
-        {appointment.roomName ? (
-          <ThemedText variant="small" color={theme.colors.textMuted}>
-            · {appointment.roomName}
-          </ThemedText>
-        ) : null}
-      </View>
-
-      {appointment.reason ? (
-        <ThemedText
-          variant="small"
-          color={theme.colors.textSecondary}
-          style={styles.reasonText}
-          numberOfLines={2}
-        >
-          Reason: {appointment.reason}
-        </ThemedText>
-      ) : null}
-
-      {/* Action buttons row */}
+      {/* Action buttons row (sibling to avoid nested <button> in HTML) */}
       {hasQuickActions ? (
         <View style={styles.actionsRow}>
           {canCheckInQuick ? (
-            <Pressable
-              data-testid={`btn-checkin-${appointment.id}`}
+            <Button
+              size="xs"
+              variant="primary"
+              icon="check"
+              title="Check In"
               testID={`btn-checkin-${appointment.id}`}
-              accessibilityRole="button"
+              {...({ 'data-testid': `btn-checkin-${appointment.id}` } as Record<string, unknown>)}
               onPress={(e) => {
-                e.stopPropagation();
+                e?.stopPropagation?.();
                 onCheckIn!(appointment);
               }}
-              style={({ pressed }) => [
-                styles.actionBtn,
-                styles.actionBtnPrimary,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Icon
-                name="check"
-                size={theme.sizes.iconSm}
-                color={theme.colors.onPrimary}
-              />
-              <ThemedText
-                variant="captionBold"
-                color={theme.colors.onPrimary}
-              >
-                Check In
-              </ThemedText>
-            </Pressable>
+            />
           ) : null}
 
           {canRescheduleQuick ? (
-            <Pressable
-              data-testid={`btn-reschedule-${appointment.id}`}
+            <Button
+              size="xs"
+              variant="outline"
+              icon="calendar"
+              title="Reschedule"
               testID={`btn-reschedule-${appointment.id}`}
-              accessibilityRole="button"
+              {...({ 'data-testid': `btn-reschedule-${appointment.id}` } as Record<string, unknown>)}
               onPress={(e) => {
-                e.stopPropagation();
+                e?.stopPropagation?.();
                 onReschedule!(appointment);
               }}
-              style={({ pressed }) => [
-                styles.actionBtn,
-                styles.actionBtnSecondary,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Icon
-                name="calendar"
-                size={theme.sizes.iconSm}
-                color={theme.colors.textSecondary}
-              />
-              <ThemedText
-                variant="captionBold"
-                color={theme.colors.textSecondary}
-              >
-                Reschedule
-              </ThemedText>
-            </Pressable>
+            />
           ) : null}
 
           {canCancelQuick ? (
-            <Pressable
-              data-testid={`btn-cancel-${appointment.id}`}
+            <Button
+              size="xs"
+              variant="dangerGhost"
+              title="Cancel"
               testID={`btn-cancel-${appointment.id}`}
-              accessibilityRole="button"
+              {...({ 'data-testid': `btn-cancel-${appointment.id}` } as Record<string, unknown>)}
               onPress={(e) => {
-                e.stopPropagation();
+                e?.stopPropagation?.();
                 onCancel!(appointment);
               }}
-              style={({ pressed }) => [
-                styles.actionBtn,
-                styles.actionBtnGhost,
-                pressed && styles.pressed,
-              ]}
-            >
-              <ThemedText
-                variant="caption"
-                color={theme.colors.emergencyText}
-              >
-                Cancel
-              </ThemedText>
-            </Pressable>
+            />
           ) : null}
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  cardContentPressable: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.md,
+    padding: theme.spacing.md,
+    ...(Platform.OS === 'web'
+      ? ({
+          cursor: 'pointer',
+          transition: 'background-color 120ms cubic-bezier(0.2, 0, 0, 1)',
+        } as any)
+      : {}),
+  },
+  cardContentHover: {
+    backgroundColor: theme.colors.surfaceMuted,
+  },
+  timeBlock: {
+    minWidth: 92,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.borderLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    flexShrink: 0,
+  },
+  timeBlockTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  urgencyDot: {
+    width: 7,
+    height: 7,
+    borderRadius: theme.radii.full,
+    flexShrink: 0,
+  },
+  cardMainColumn: {
+    flex: 1,
+    minWidth: 0,
+    gap: theme.spacing.xs,
+  },
+  providerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+  },
+  providerInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  timelineTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flex: 1,
+    minWidth: 0,
+  },
   compactChip: {
     paddingHorizontal: theme.spacing.xs,
     paddingVertical: 2,
@@ -492,32 +543,28 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   timelineCard: {
-    borderLeftWidth: 3,
-    borderTopWidth: theme.sizes.borderWidth,
-    borderRightWidth: theme.sizes.borderWidth,
-    borderBottomWidth: theme.sizes.borderWidth,
-    borderRadius: theme.radii.sm,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.md,
     padding: theme.spacing.xs,
     ...theme.shadows.sm,
   },
   standardCard: {
-    borderLeftWidth: 4,
-    borderTopWidth: theme.sizes.borderWidth,
-    borderRightWidth: theme.sizes.borderWidth,
-    borderBottomWidth: theme.sizes.borderWidth,
-    borderRadius: theme.radii.md,
-    padding: theme.spacing.md,
-    marginBottom: theme.spacing.sm,
+    width: '100%',
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.lg,
+    overflow: 'hidden',
     ...theme.shadows.sm,
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    gap: theme.spacing.xs,
+    gap: theme.spacing.sm,
   },
   titleInfo: {
     flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
   patientName: {
     color: theme.colors.text,
@@ -537,18 +584,21 @@ const styles = StyleSheet.create({
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.sm,
-    marginTop: theme.spacing.xs,
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    marginTop: 2,
   },
   reasonText: {
-    marginTop: theme.spacing.xs,
+    marginTop: 2,
   },
   actionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: theme.spacing.sm,
-    marginTop: theme.spacing.sm,
-    paddingTop: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    backgroundColor: theme.colors.surfaceMuted,
     borderTopWidth: theme.sizes.borderWidth,
     borderTopColor: theme.colors.borderLight,
   },

@@ -27,6 +27,7 @@ public sealed class GetAppointmentByIdQueryHandler : IRequestHandler<GetAppointm
     public async Task<AppointmentDto> Handle(GetAppointmentByIdQuery request, CancellationToken ct)
     {
         var appointment = await _appointmentRepo.Query()
+            .Include(a => a.Patient)
             .AsNoTracking()
             .FirstOrDefaultAsync(a => a.Id == request.AppointmentId && !a.IsDeleted, ct);
 

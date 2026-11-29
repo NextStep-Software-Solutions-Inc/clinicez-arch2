@@ -341,6 +341,30 @@ public sealed record GuestCallJoinRequestedPayload(
     string DateOfBirth,
     DateTime RequestedAtUtc);
 
+/// <summary>
+/// Payload for <c>comms.call.token.refresh.requested</c> (patient-api -> clinic).
+/// Sent when a patient re-enters an admitted teleconsultation whose cached LiveKit JWT is expired or near expiry.
+/// </summary>
+public sealed record CommsCallTokenRefreshRequestedPayload(
+    Guid CallId,
+    string TenantId,
+    string FacilityId,
+    Guid PatientId,
+    DateTime RequestedAtUtc);
+
+/// <summary>
+/// Payload for <c>comms.call.token.refresh.responded</c> (clinic -> patient-api).
+/// Carries a freshly minted zero-PHI patient LiveKit join token from <c>Party.Media</c>, or signals that the call ended.
+/// </summary>
+public sealed record CommsCallTokenRefreshRespondedPayload(
+    Guid CallId,
+    string? RoomName,
+    string? RelayUrl,
+    string? JoinToken,
+    bool Success,
+    bool CallEnded = false,
+    string? ErrorMessage = null);
+
 /// <summary>Payload for <c>comms.transcript.archived</c>.</summary>
 public sealed record CommsTranscriptArchivedPayload(
     Guid ConversationId,

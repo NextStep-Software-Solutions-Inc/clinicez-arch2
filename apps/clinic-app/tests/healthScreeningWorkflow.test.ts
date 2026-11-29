@@ -866,8 +866,8 @@ describe('Health Screening & PhilHealth Info Decoupled Workflow', () => {
         }),
         async ({ container }) => {
           expect(container.textContent).toContain('PhilHealth Coverage & Clinic Assignment');
-          expect(container.textContent).toContain('Member (MM)');
-          expect(container.textContent).toContain('Dependent (DD)');
+          expect(container.textContent).toContain('Member');
+          expect(container.textContent).toContain('Dependent');
           expect(findByTestId(container, 'yakap-fpe-status-banner')).not.toBeNull();
 
           // Verify PIN button runs validation without creating any visit
@@ -876,10 +876,10 @@ describe('Health Screening & PhilHealth Info Decoupled Workflow', () => {
             await flushMicrotasks();
           });
 
-          // Toggle to Dependent (DD) -> reveals Principal Sponsor Card & Use Legal Guardian button
+          // Toggle to Dependent -> reveals Principal Sponsor Card & Use Legal Guardian button
           const ddButton = container
             .querySelectorAll('button')
-            .find((b) => b.textContent.includes('Dependent (DD)'));
+            .find((b) => b.textContent.trim() === 'Dependent');
           expect(ddButton).toBeDefined();
           await React.act(async () => {
             clickNode(ddButton!);
@@ -1067,7 +1067,7 @@ describe('Health Screening & PhilHealth Info Decoupled Workflow', () => {
         async ({ container }) => {
           expect(findByTestId(container, 'screening-station-3')).not.toBeNull();
           expect(findByTestId(container, 'nurse-handoff-summary-card')).not.toBeNull();
-          expect(container.textContent).toContain('Awaiting Doctor PE');
+          expect(container.textContent).toContain('Awaiting Physician Exam');
         }
       );
     });
@@ -1303,12 +1303,12 @@ describe('Health Screening & PhilHealth Info Decoupled Workflow', () => {
           // Resuming an InProgress screening with saved vitals opens directly at Station 2
           expect(findByTestId(container, 'screening-station-2')).not.toBeNull();
           expect(findByTestId(container, 'screening-step-1')?.textContent).toContain('Completed');
-          expect(findByTestId(container, 'screening-step-2')?.textContent).toContain('Intake & PhilPEN');
+          expect(findByTestId(container, 'screening-step-2')?.textContent).toContain('Intake & Risk');
           expect(findByTestId(container, 'screening-step-2')?.textContent).not.toContain('Current');
           // Historical PE from prior visits must NOT falsely mark Step 3 as Completed
           expect(findByTestId(container, 'screening-step-3')?.textContent).toContain('Physician');
           expect(findByTestId(container, 'screening-step-3')?.textContent).not.toContain('Completed');
-          expect(findByTestId(container, 'screening-step-4')?.textContent).toContain('Disposition');
+          expect(findByTestId(container, 'screening-step-4')?.textContent).toContain('Outcome & Sign-Off');
           expect(findByTestId(container, 'screening-step-4')?.textContent).not.toContain('Completed');
         }
       );
@@ -1542,7 +1542,7 @@ describe('Health Screening & PhilHealth Info Decoupled Workflow', () => {
         expect(src).toContain('Promise.allSettled');
         expect(src).toContain('screeningHydrationSeqRef');
         expect(src).toContain('label="Awaiting Doctor PE"');
-        expect(src).toContain('title="Health screening"');
+        expect(src).toMatch(/title="Health [Ss]creening"/);
         expect(src).toContain('icon="heartPulse"');
         expect(src).toContain('<HealthScreeningModal');
         expect(src).toContain('initialScreeningId={screeningInitialId}');

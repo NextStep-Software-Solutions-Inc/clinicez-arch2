@@ -662,6 +662,9 @@ describe('YAKAP 2.0 Plain-Language UI & End-to-End Onboarding Suite', () => {
     originals.startPatientPcuSession = clinicService.startPatientPcuSession;
     originals.verifyPatientPcuSession = clinicService.verifyPatientPcuSession;
     originals.submitPatientYakapSelection = clinicService.submitPatientYakapSelection;
+    originals.checkPatientDuplicates = clinicService.checkPatientDuplicates;
+
+    clinicService.checkPatientDuplicates = async () => [{ hasDuplicates: false, matches: [] } as any, null];
 
     clinicService.getPatientPhilHealthCoverage = async (patientId: string) => [
       {
@@ -868,14 +871,14 @@ describe('YAKAP 2.0 Plain-Language UI & End-to-End Onboarding Suite', () => {
         expect(saveStep1Btn()).toBeNull();
         expect(standingBtn()).toBeNull();
 
-        // Verify fails due to PhilHealth server error -> button appears labeled "Defer PIN Verification & Continue"
+        // Verify fails due to PhilHealth server error -> button appears labeled "Save & Verify Later"
         verifyOutcome = 'server_error';
         await React.act(async () => {
           clickNode(verifyBtn());
           await flushMicrotasks();
         });
         expect(collectText(pinContainer())).toContain('PhilHealth verification service is unavailable.');
-        expect(collectText(saveStep1Btn())).toBe('Defer PIN Verification & Continue');
+        expect(collectText(saveStep1Btn())).toBe('Save & Verify Later');
         expect(isBtnDisabled(saveStep1Btn())).toBe(false);
 
         // Deferring saves valid PIN sequence, flags DB-unverified, hides Save button (no changes left), and expands Step 2
@@ -1109,10 +1112,10 @@ describe('YAKAP 2.0 Plain-Language UI & End-to-End Onboarding Suite', () => {
         });
         expect(isBtnDisabled(saveStep1Btn())).toBe(false);
 
-        // Switch Membership Type to Dependent (DD)
+        // Switch Membership Type to Dependent
         const depSegment = container
           .querySelectorAll('button')
-          .find((b: any) => collectText(b).includes('Dependent (DD)'));
+          .find((b: any) => collectText(b).trim() === 'Dependent');
         expect(depSegment).toBeDefined();
         await React.act(async () => {
           clickNode(depSegment);
@@ -1162,14 +1165,14 @@ describe('YAKAP 2.0 Plain-Language UI & End-to-End Onboarding Suite', () => {
         expect(collectText(principalPinContainer())).toContain('PIN not found in PhilHealth records.');
         expect(saveStep1Btn()).toBeNull();
 
-        // Principal PIN verification server error -> allows Defer PIN Verification & Continue
+        // Principal PIN verification server error -> allows Save & Verify Later
         principalVerifyMode = 'server_error';
         await React.act(async () => {
           clickNode(verifyPrincipalBtn());
           await flushMicrotasks();
         });
         expect(collectText(principalPinContainer())).toContain('PhilHealth verification service is unavailable.');
-        expect(collectText(saveStep1Btn())).toBe('Defer PIN Verification & Continue');
+        expect(collectText(saveStep1Btn())).toBe('Save & Verify Later');
         expect(isBtnDisabled(saveStep1Btn())).toBe(false);
 
         // Principal PIN passes PhilHealth DB check (with checkUniqueness: false)
@@ -1451,7 +1454,7 @@ describe('YAKAP 2.0 Plain-Language UI & End-to-End Onboarding Suite', () => {
       );
 
       expect(
-        errorNotifications.some((m) => m.includes('PhilHealth server endpoint returned 404 (Not Found)'))
+        errorNotifications.some((m) => m.includes('Could not reach the PhilHealth service'))
       ).toBe(true);
       expect(errorNotifications.some((m) => m.includes('Request failed with status code 404'))).toBe(false);
     } finally {

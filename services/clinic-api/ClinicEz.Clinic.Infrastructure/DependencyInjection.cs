@@ -109,6 +109,8 @@ public static class DependencyInjection
         services.AddHostedService<ClinicPortalStartupBackfillHostedService>();
         services.AddSingleton<ClinicEz.Clinic.Infrastructure.Services.IRecordingRetentionSweeper, ClinicEz.Clinic.Infrastructure.Services.RecordingRetentionSweeper>();
         services.AddHostedService(sp => (ClinicEz.Clinic.Infrastructure.Services.RecordingRetentionSweeper)sp.GetRequiredService<ClinicEz.Clinic.Infrastructure.Services.IRecordingRetentionSweeper>());
+        services.AddSingleton<ClinicEz.Clinic.Infrastructure.Services.IRecordingSessionWatchdog, ClinicEz.Clinic.Infrastructure.Services.RecordingSessionWatchdog>();
+        services.AddHostedService(sp => (ClinicEz.Clinic.Infrastructure.Services.RecordingSessionWatchdog)sp.GetRequiredService<ClinicEz.Clinic.Infrastructure.Services.IRecordingSessionWatchdog>());
 
         // Audit Logging & Forensic Activity Trail Pipeline (M1)
         services.AddSingleton<IPhiRedactionService, PhiRedactionService>();
@@ -318,6 +320,8 @@ public static class DependencyInjection
                 InteropTypes.YakapSubmissionRequested, InteropTypes.YakapSubmissionResponded)
             .Respond<VerificationEvidenceRequestedPayload, VerificationEvidenceRespondedPayload, ClinicEz.Clinic.Infrastructure.Messaging.Responders.VerificationEvidenceResponder>(
                 InteropTypes.VerificationEvidenceRequested, InteropTypes.VerificationEvidenceResponded)
+            .Handle<CommsCallTokenRefreshRequestedPayload, ClinicEz.Clinic.Infrastructure.Messaging.Responders.TeleconsultPatientTokenRefreshResponder>(
+                InteropTypes.CommsCallTokenRefreshRequested)
             .HandleReply(InteropTypes.GamotLookupResponded)
             .HandleReply(InteropTypes.PhilHealthResponse)
             .HandleReply(InteropTypes.MediaRoomResponded)

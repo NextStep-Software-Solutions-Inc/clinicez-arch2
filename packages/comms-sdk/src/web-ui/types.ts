@@ -86,6 +86,7 @@ export interface WebCallWaitingRoomProps {
   userRole: 'Clinician' | 'Patient' | 'Staff';
   patientName: string;
   clinicianName: string;
+  clinicName?: string;
   scheduledTime: string;
   paymentPolicy: 'Prepaid' | 'Postpaid' | 'Exempt';
   paymentStatus: 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden';
@@ -105,8 +106,25 @@ export interface WebCallWaitingRoomProps {
   onToggleCamera?: () => void | Promise<void>;
   onToggleMic?: () => void | Promise<void>;
   micLevel?: number;
+  /** Optional 4-band real-time vocal energy levels (0–100) for responsive equalizer bars. */
+  micBands?: readonly number[];
   renderVideoPreview?: () => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
+  renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
+  /** Optional custom header slot rendered by the host app using its canonical branding & UI primitives. */
+  renderHeader?: () => React.ReactNode;
+  /** Optional custom right-column visit card slot for host apps (e.g. Portal Web shadcn primitives). */
+  renderPatientVisitCard?: (context: {
+    clinicianName: string;
+    scheduledTime: string;
+    isPrepaidBlocked: boolean;
+    isReadyToAdmit: boolean;
+    videoServerUnavailable: boolean;
+    isRetryingVideoServer: boolean;
+    onEnterCall: () => void;
+    onCancelCall: () => void;
+    onRetryVideoServer: () => void;
+  }) => React.ReactNode;
   hideHeader?: boolean;
   mediaModeLabel?: string;
   isLoading?: boolean;
@@ -114,6 +132,8 @@ export interface WebCallWaitingRoomProps {
   className?: string;
   videoOrientation?: 'portrait' | 'landscape';
   onToggleOrientation?: () => void;
+  isVideoMirrored?: boolean;
+  onToggleMirror?: () => void;
   patientLink?: string;
   onSharePatientLink?: () => void | Promise<void>;
   videoServerUnavailable?: boolean;
@@ -135,6 +155,7 @@ export interface WebCallStageProps {
   isMicEnabled: boolean;
   isCameraEnabled: boolean;
   isScreenSharing?: boolean;
+  isLocalSpeaking?: boolean;
   onToggleMic: () => void | Promise<void>;
   onToggleCamera: () => void | Promise<void>;
   onToggleScreenShare?: () => void | Promise<void>;
@@ -147,16 +168,19 @@ export interface WebCallStageProps {
   canStartRecording?: boolean;
   recordingConsentStatus?: 'none' | 'requested' | 'approved' | 'declined' | 'revoked';
   onApproveConsentPreview?: () => void | Promise<void>;
+  onCancelRecordingRequest?: () => void | Promise<void>;
   onStopRecording?: () => void | Promise<void>;
   canStopRecording?: boolean;
   isChatOpen?: boolean;
   unreadChatCount?: number;
   onToggleChat?: () => void;
   renderChatDrawer?: () => React.ReactNode;
+  renderParticipantsDrawer?: () => React.ReactNode;
   renderWorkstationAction?: () => React.ReactNode;
   renderCustomVideoSurface?: (trackType: 'remote' | 'local') => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
   renderParticipantsIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
+  renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
   isParticipantsOpen?: boolean;
   onToggleParticipants?: () => void;
   patientPin?: string;
@@ -167,6 +191,10 @@ export interface WebCallStageProps {
   participants?: CallStageParticipant[];
   hasRemoteParticipant?: boolean;
   hideHeader?: boolean;
+  /** Controlled elapsed call duration in seconds; when omitted, CallStage runs an internal 1s call timer. */
+  callDurationSeconds?: number;
+  /** Show the live call duration timer pill on the stage (defaults to true). */
+  showCallDuration?: boolean;
   /** Optional custom header rendered as a top overlay inside the video canvas; offsets PiP and stage banners below it. */
   headerOverlay?: React.ReactNode;
   remoteStatusLabel?: string;
@@ -178,6 +206,8 @@ export interface WebCallStageProps {
   className?: string;
   videoOrientation?: 'portrait' | 'landscape';
   onToggleOrientation?: () => void;
+  isVideoMirrored?: boolean;
+  onToggleMirror?: () => void;
   patientLink?: string;
   onSharePatientLink?: () => void | Promise<void>;
   onDockCall?: () => void | Promise<void>;
@@ -187,6 +217,8 @@ export interface WebCallStageProps {
   onMessagePatient?: () => void | Promise<void>;
   isRecordDisabled?: boolean;
   recordButtonTooltip?: string;
+  /** When true, groups secondary layout/video controls (Orientation, Mirror, PiP, Dock) inside the More menu on all screen sizes to keep the main toolbar uncluttered. */
+  groupSecondaryControls?: boolean;
   colors?: CommsThemeColors;
   shadows?: CommsThemeShadows;
 }
@@ -202,6 +234,7 @@ export interface GuestVerificationResult {
   clinicianName?: string;
   guestDisplayName?: string;
   scheduledAtUtc?: string;
+  isClinicianAdmitted?: boolean;
 }
 
 export interface GuestJoinPageProps {

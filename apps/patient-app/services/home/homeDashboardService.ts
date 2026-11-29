@@ -49,11 +49,15 @@ import {
 export const HEADER_REVEAL_SCROLL_START = 20;
 export const HEADER_REVEAL_SCROLL_END = 76;
 
+const HONORIFIC_PREFIX_RE = /^(dr|dra|prof|atty|mr|mrs|ms|mx)\.?$/i;
+
 export function extractInitials(fullName: string): string {
-  const parts = fullName
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
+  const baseName = fullName.split(',')[0]?.trim() ?? '';
+  const rawParts = baseName.split(/\s+/).filter(Boolean);
+  const strippedParts = rawParts.filter(
+    (part, index) => !(index === 0 && HONORIFIC_PREFIX_RE.test(part)),
+  );
+  const parts = strippedParts.length > 0 ? strippedParts : rawParts;
   if (parts.length === 0) return 'PT';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();

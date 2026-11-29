@@ -1,17 +1,18 @@
 import React, { useRef, useEffect, useState, useMemo } from 'react';
 import {
-  Modal,
   View,
   StyleSheet,
-  TextInput,
   Pressable,
   ScrollView,
-  Animated,
+  Platform,
 } from 'react-native';
 import type { SearchItem, CategoryOption } from '@shared/safe';
+import Modal from '../ui/Modal';
+import SearchBar from '../ui/SearchBar';
 import ThemedText from '../ui/ThemedText';
-import Button from '../ui/Button';
 import Icon from '../ui/Icon';
+import EmptyState from '../ui/EmptyState';
+import { SkeletonList } from '../ui/Skeleton';
 import SearchResultItemRow from './SearchResultItemRow';
 import SearchCategoryTabs from './SearchCategoryTabs';
 import { theme, subscribeActiveTheme } from '../../constants/theme';
@@ -92,12 +93,11 @@ export default function GlobalSearchModal({
   quickActions,
   loading,
   onSelectItem,
-  error,
+  error: _error,
 }: GlobalSearchModalProps) {
-  const inputRef = useRef<TextInput | null>(null);
+  const inputRef = useRef<any>(null);
   const previousActiveElement = useRef<any>(null);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [isInputFocused, setIsInputFocused] = useState(false);
   const [, setThemeVersion] = useState(0);
 
   useEffect(() => {
@@ -106,38 +106,15 @@ export default function GlobalSearchModal({
     });
   }, []);
 
-  const pulseAnim = useRef(new Animated.Value(0.4)).current;
-
-  // Pulse animation for skeleton rows
-  useEffect(() => {
-    if (loading) {
-      const loop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, {
-            toValue: 0.9,
-            duration: 600,
-            useNativeDriver: true,
-          }),
-          Animated.timing(pulseAnim, {
-            toValue: 0.4,
-            duration: 600,
-            useNativeDriver: true,
-          }),
-        ]),
-      );
-      loop.start();
-      return () => loop.stop();
-    }
-  }, [loading, pulseAnim]);
-
-  // Focus trap and restoration
+  // Focus trap, restoration, and clean initial selection
   useEffect(() => {
     if (visible) {
+      setActiveIndex(0);
       if (typeof document !== 'undefined') {
         previousActiveElement.current = document.activeElement;
       }
       const timer = setTimeout(() => {
-        inputRef.current?.focus();
+        inputRef.current?.focus?.();
       }, 50);
       return () => {
         clearTimeout(timer);
@@ -250,13 +227,16 @@ export default function GlobalSearchModal({
     return null;
   }
 
+  const resultCountLabel =
+    displayedItems.length === 1 ? '1 result' : `${displayedItems.length} results`;
+
   return (
     <Modal
       visible={visible}
-      onRequestClose={onClose}
+      onClose={onClose}
+      raw
       transparent
       animationType="fade"
-      aria-label="Global Search Command Palette"
     >
       <View
         role="dialog"
@@ -275,73 +255,74 @@ export default function GlobalSearchModal({
             styles.dialogContainer,
             {
               backgroundColor: theme.colors.surface,
-              borderColor: theme.colors.primaryBorder,
+              borderColor: theme.colors.border,
               ...theme.shadows.lg,
             },
           ]}
         >
-          {/* 1. Combobox Search Input Bar */}
+          {/* 1. Combobox Search Bar Header (reuses canonical SearchBar primitive) */}
           <View
             style={[
               styles.inputHeader,
               {
-                backgroundColor: isInputFocused ? theme.colors.primarySubtle : theme.colors.surface,
-                borderBottomColor: isInputFocused ? theme.colors.focusRing : theme.colors.primaryBorder,
+                backgroundColor: theme.colors.surface,
+                borderBottomColor: theme.colors.borderLight,
               },
             ]}
           >
-            <Icon name="search" size={theme.sizes.iconLg} color={theme.colors.primary} />
-            <TextInput
-              ref={inputRef}
-              role="combobox"
-              accessibilityRole="combobox"
-              aria-expanded={visible && (hasQuery || (quickActions && quickActions.length > 0))}
-              aria-controls="search-results-list"
-              aria-activedescendant={
-                activeIndex >= 0 && displayedItems[activeIndex]
-                  ? `search-item-${displayedItems[activeIndex].id}`
-                  : undefined
-              }
-              aria-autocomplete="list"
-              accessibilityLabel="Search clinic records, patients, consultations, settings"
-              placeholder="Search patients, consultations, appointments, rooms, settings... (Cmd+K)"
-              placeholderTextColor={theme.colors.textMuted}
+            <SearchBar
+              inputRef={inputRef}
               value={safeQuery}
               onChangeText={onChangeQuery}
-              onFocus={() => setIsInputFocused(true)}
-              onBlur={() => setIsInputFocused(false)}
-              autoFocus={true}
-              style={[styles.searchInput, { color: theme.colors.text }]}
+              loading={loading}
+              size="md"
+              autoFocus
+              placeholder="Search patients, visits, billing, or settings..."
+              accessibilityLabel="Search clinic records, patients, consultations, settings"
+              containerStyle={styles.modalSearchBar}
+              inputStyle={styles.modalSearchInput}
+              rightSlot={
+                <Pressable
+                  onPress={onClose}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close search"
+                  hitSlop={theme.spacing.xs}
+                  style={({ hovered, pressed }: any) => [
+                    styles.escBadge,
+                    {
+                      backgroundColor: theme.colors.surfaceMuted,
+                      borderColor: theme.colors.border,
+                    },
+                    hovered &&
+                      !pressed && {
+                        backgroundColor: theme.colors.surfaceSubtle,
+                        borderColor: theme.colors.borderDark,
+                      },
+                    pressed && {
+                      backgroundColor: theme.colors.surfaceHighlight,
+                    },
+                  ]}
+                >
+                  <ThemedText variant="code" color={theme.colors.textMuted}>
+                    ESC
+                  </ThemedText>
+                </Pressable>
+              }
+              {...({
+                role: 'combobox',
+                accessibilityRole: 'combobox',
+                'aria-expanded': visible && (hasQuery || (quickActions && quickActions.length > 0)),
+                'aria-controls': 'search-results-list',
+                'aria-activedescendant':
+                  activeIndex >= 0 && displayedItems[activeIndex]
+                    ? `search-item-${displayedItems[activeIndex].id}`
+                    : undefined,
+                'aria-autocomplete': 'list',
+              } as any)}
             />
-
-            {safeQuery.length > 0 ? (
-              <Pressable
-                onPress={() => onChangeQuery('')}
-                accessibilityRole="button"
-                accessibilityLabel="Clear search query"
-                hitSlop={theme.spacing.xs}
-                style={styles.clearButton}
-              >
-                <Icon name="close" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-              </Pressable>
-            ) : null}
-
-            <View
-              style={[
-                styles.escBadge,
-                {
-                  backgroundColor: theme.colors.primarySubtle,
-                  borderColor: theme.colors.primaryBorder,
-                },
-              ]}
-            >
-              <ThemedText variant="code" color={theme.colors.primaryDark}>
-                ESC
-              </ThemedText>
-            </View>
           </View>
 
-          {/* 2. Category Filter Tabs (when query is active) */}
+          {/* 2. Category Filter Chips (when query is active) */}
           {hasQuery && categories && categories.length > 0 ? (
             <SearchCategoryTabs
               categories={categories}
@@ -354,28 +335,16 @@ export default function GlobalSearchModal({
           {/* 3. Dynamic UX State Renderer */}
           <View style={styles.bodyContainer}>
             {loading ? (
-              // UX State 1: Skeleton Loading List
+              // UX State 1: Canonical SkeletonList primitive (5 rows)
               <View style={styles.skeletonContainer}>
-                {[1, 2, 3, 4, 5].map((i) => (
-                  <Animated.View
-                    key={i}
-                    style={[styles.skeletonRow, { opacity: pulseAnim }]}
-                  >
-                    <View style={styles.skeletonIcon} />
-                    <View style={styles.skeletonContent}>
-                      <View style={styles.skeletonTitle} />
-                      <View style={styles.skeletonSubtitle} />
-                    </View>
-                    <View style={styles.skeletonBadge} />
-                  </Animated.View>
-                ))}
+                <SkeletonList rows={5} rowHeight={52} />
               </View>
             ) : !hasQuery ? (
               // UX State 2: Zero-State Quick Actions
               <View style={styles.resultsWrapper}>
                 <View style={styles.sectionHeader}>
-                  <Icon name="zap" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                  <ThemedText variant="smallBold" color={theme.colors.textMuted}>
+                  <Icon name="zap" size={14} color={theme.colors.textMuted} />
+                  <ThemedText variant="captionBold" color={theme.colors.textMuted}>
                     Quick Actions
                   </ThemedText>
                 </View>
@@ -393,6 +362,7 @@ export default function GlobalSearchModal({
                       key={item.id}
                       item={item}
                       isActive={index === activeIndex}
+                      hideCategoryBadge
                       onSelect={() => onSelectItem(item)}
                       onHover={() => setActiveIndex(index)}
                     />
@@ -421,45 +391,28 @@ export default function GlobalSearchModal({
                 ))}
               </ScrollView>
             ) : (
-              // UX State 4: Empty Results Card
-              <View style={styles.emptyCard}>
-                <View
-                  style={[
-                    styles.emptyIconCircle,
-                    {
-                      backgroundColor: theme.colors.primarySubtle,
-                      borderColor: theme.colors.primaryBorder,
-                    },
-                  ]}
-                >
-                  <Icon name="search" size={theme.sizes.iconLg} color={theme.colors.primary} />
-                </View>
-                <ThemedText variant="bodyBold" color={theme.colors.text} style={styles.emptyTitle}>
-                  {`No results found for "${safeQuery}"`}
-                </ThemedText>
-                <ThemedText variant="small" color={theme.colors.textMuted} style={styles.emptySubtitle}>
-                  Check spelling or try searching across all categories.
-                </ThemedText>
-                {safeCategory.toLowerCase() !== 'all' ? (
-                  <Button
-                    title="Search in All Categories"
-                    variant="outline"
-                    size="sm"
-                    onPress={() => onSelectCategory('all')}
-                    accessibilityLabel="Search in All Categories"
-                    style={styles.resetCategoryButton}
-                  />
-                ) : null}
-              </View>
+              // UX State 4: Canonical EmptyState primitive
+              <EmptyState
+                icon="search"
+                title={`No results found for "${safeQuery}"`}
+                description="Check spelling or try searching across all categories."
+                secondaryActionTitle={
+                  safeCategory.toLowerCase() !== 'all' ? 'Search in All Categories' : undefined
+                }
+                onSecondaryAction={
+                  safeCategory.toLowerCase() !== 'all' ? () => onSelectCategory('all') : undefined
+                }
+                style={styles.emptyState}
+              />
             )}
           </View>
 
-          {/* 4. Footer keyboard legend and counter */}
+          {/* 4. Neutral Footer keyboard legend and counter */}
           <View
             style={[
               styles.footer,
               {
-                borderTopColor: theme.colors.primaryBorder,
+                borderTopColor: theme.colors.borderLight,
                 backgroundColor: theme.colors.surfaceSubtle,
               },
             ]}
@@ -469,12 +422,12 @@ export default function GlobalSearchModal({
                 style={[
                   styles.legendKey,
                   {
-                    backgroundColor: theme.colors.primarySubtle,
-                    borderColor: theme.colors.primaryBorder,
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
                   },
                 ]}
               >
-                <ThemedText variant="code" color={theme.colors.primaryDark}>
+                <ThemedText variant="code" color={theme.colors.textSecondary}>
                   ↑↓
                 </ThemedText>
               </View>
@@ -485,12 +438,12 @@ export default function GlobalSearchModal({
                 style={[
                   styles.legendKey,
                   {
-                    backgroundColor: theme.colors.primarySubtle,
-                    borderColor: theme.colors.primaryBorder,
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
                   },
                 ]}
               >
-                <ThemedText variant="code" color={theme.colors.primaryDark}>
+                <ThemedText variant="code" color={theme.colors.textSecondary}>
                   ↵
                 </ThemedText>
               </View>
@@ -501,12 +454,12 @@ export default function GlobalSearchModal({
                 style={[
                   styles.legendKey,
                   {
-                    backgroundColor: theme.colors.primarySubtle,
-                    borderColor: theme.colors.primaryBorder,
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
                   },
                 ]}
               >
-                <ThemedText variant="code" color={theme.colors.primaryDark}>
+                <ThemedText variant="code" color={theme.colors.textSecondary}>
                   ESC
                 </ThemedText>
               </View>
@@ -516,7 +469,7 @@ export default function GlobalSearchModal({
             </View>
 
             <ThemedText variant="caption" color={theme.colors.textMuted}>
-              {`ClinicEZ Search • ${displayedItems.length} result(s)`}
+              {`Clinic EZ Search • ${resultCountLabel}`}
             </ThemedText>
           </View>
         </View>
@@ -531,18 +484,19 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.overlay,
     alignItems: 'center',
     justifyContent: 'flex-start',
-    paddingTop: theme.spacing['4xl'] + theme.spacing.xl,
-    paddingHorizontal: theme.spacing['2xl'],
+    paddingTop: theme.spacing['4xl'] + theme.spacing.lg,
+    paddingHorizontal: theme.spacing.lg,
+    ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(2px)' } as any) : {}),
   },
   backdropPressable: {
     ...StyleSheet.absoluteFill,
   },
   dialogContainer: {
     width: '100%',
-    maxWidth: 760,
-    maxHeight: '85%',
+    maxWidth: 680,
+    maxHeight: '82%',
     backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii['2xl'],
+    borderRadius: theme.radii.lg,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     overflow: 'hidden',
@@ -550,36 +504,35 @@ const styles = StyleSheet.create({
     ...theme.shadows.lg,
   },
   inputHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.lg,
-    paddingHorizontal: theme.spacing['2xl'],
-    paddingVertical: theme.spacing.xl,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
     borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.border,
+    borderBottomColor: theme.colors.borderLight,
     backgroundColor: theme.colors.surface,
   },
-  searchInput: {
-    flex: 1,
-    color: theme.colors.text,
-    fontSize: theme.fontSizes.lg,
-    minHeight: theme.sizes.controlSm,
-    paddingVertical: theme.spacing.xs,
+  modalSearchBar: {
+    borderWidth: 0,
+    borderRadius: 0,
+    backgroundColor: theme.colors.transparent,
+    minHeight: theme.sizes.controlMd,
+    paddingHorizontal: theme.spacing.xs,
+    ...(Platform.OS === 'web' ? ({ boxShadow: 'none' } as any) : {}),
   },
-  clearButton: {
-    padding: theme.spacing.xs,
+  modalSearchInput: {
+    fontSize: theme.fontSizes.md,
   },
   escBadge: {
     paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.xs,
+    paddingVertical: 2,
     borderRadius: theme.radii.sm,
     backgroundColor: theme.colors.surfaceMuted,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
   bodyContainer: {
-    maxHeight: 540,
-    minHeight: 160,
+    maxHeight: 460,
+    minHeight: 140,
     flexShrink: 1,
   },
   resultsWrapper: {
@@ -588,92 +541,34 @@ const styles = StyleSheet.create({
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingHorizontal: theme.spacing['2xl'],
-    paddingTop: theme.spacing.lg,
-    paddingBottom: theme.spacing.sm,
+    gap: theme.spacing.xs + 2,
+    paddingHorizontal: theme.spacing.lg,
+    paddingTop: theme.spacing.md,
+    paddingBottom: theme.spacing.xs,
   },
   resultsList: {
     flex: 1,
   },
   resultsListContent: {
-    paddingHorizontal: theme.spacing.md,
-    paddingBottom: theme.spacing.md,
-    gap: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.sm,
+    paddingBottom: theme.spacing.sm,
+    gap: 2,
   },
   activeResultsListContent: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.md,
-    gap: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: theme.spacing.sm,
+    gap: 2,
   },
   skeletonContainer: {
     paddingHorizontal: theme.spacing.md,
     paddingVertical: theme.spacing.md,
-    gap: theme.spacing.xs,
   },
-  skeletonRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.lg,
-    paddingVertical: theme.spacing.lg,
-    paddingHorizontal: theme.spacing.md,
-    borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.borderLight,
-  },
-  skeletonIcon: {
-    width: theme.sizes.controlMd,
-    height: theme.sizes.controlMd,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceMuted,
-  },
-  skeletonContent: {
-    flex: 1,
-    gap: theme.spacing.xs,
-  },
-  skeletonTitle: {
-    width: '55%',
-    height: 14,
-    borderRadius: theme.radii.xs,
-    backgroundColor: theme.colors.surfaceMuted,
-  },
-  skeletonSubtitle: {
-    width: '80%',
-    height: 12,
-    borderRadius: theme.radii.xs,
-    backgroundColor: theme.colors.surfaceSubtle,
-  },
-  skeletonBadge: {
-    width: 56,
-    height: 20,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surfaceMuted,
-  },
-  emptyCard: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: theme.spacing['4xl'],
+  emptyState: {
+    borderWidth: 0,
+    borderRadius: 0,
+    backgroundColor: theme.colors.transparent,
+    paddingVertical: theme.spacing['3xl'],
     paddingHorizontal: theme.spacing['2xl'],
-    gap: theme.spacing.md,
-  },
-  emptyIconCircle: {
-    width: theme.sizes.controlLg,
-    height: theme.sizes.controlLg,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.primarySubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: theme.spacing.xs,
-  },
-  emptyTitle: {
-    textAlign: 'center',
-  },
-  emptySubtitle: {
-    textAlign: 'center',
-  },
-  resetCategoryButton: {
-    marginTop: theme.spacing.xs,
   },
   footer: {
     flexDirection: 'row',
@@ -681,21 +576,21 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: theme.spacing.md,
-    paddingHorizontal: theme.spacing['2xl'],
-    paddingVertical: theme.spacing.md,
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: theme.spacing.sm + 2,
     borderTopWidth: theme.sizes.borderWidth,
-    borderTopColor: theme.colors.border,
+    borderTopColor: theme.colors.borderLight,
     backgroundColor: theme.colors.surfaceSubtle,
   },
   keyboardLegend: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.sm,
+    gap: theme.spacing.xs + 2,
   },
   legendKey: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 2,
-    borderRadius: theme.radii.sm,
+    paddingHorizontal: theme.spacing.xs + 2,
+    paddingVertical: 1,
+    borderRadius: theme.radii.xs,
     backgroundColor: theme.colors.surface,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,

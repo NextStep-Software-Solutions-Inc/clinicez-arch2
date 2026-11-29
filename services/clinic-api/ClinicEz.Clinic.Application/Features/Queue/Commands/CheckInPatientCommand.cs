@@ -105,6 +105,16 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
         var today = request.QueueDate
             ?? await ClinicTimeZoneResolver.ResolveTodayAsync(_workspaceProfiles, _clinicContext.TenantId, cancellationToken, _settingsRepository);
 
+        var queueGateKey = ClinicConcurrencyGate.QueueKey(_clinicContext.ClinicId, today);
+        return await ClinicConcurrencyGate.ExecuteAsync(
+            queueGateKey,
+            () => HandleCoreAsync(request, today, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<QueueItemDto> HandleCoreAsync(CheckInPatientCommand request, DateOnly today, CancellationToken cancellationToken)
+    {
+
         // Enforce active queue day uniqueness: prevent duplicate active tickets today across clinical visits unless explicitly allowed by staff.
         // Terminal tickets (Completed, Cancelled, NoShow, DischargedNonDoctor, Diverted) do not conflict.
         if (!request.AllowDuplicateActive)

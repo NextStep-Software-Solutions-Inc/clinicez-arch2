@@ -513,7 +513,7 @@ describe('Challenger 2 Empirical Stress Test: UX States, Navigation & Scrolling'
       expect(html).toContain('role="listbox"');
       expect(html).toContain('Maria Santos');
       expect(html).toContain('Consultation with Dr. Reyes');
-      expect(html).toContain('ClinicEZ Search • 2 result(s)');
+      expect(html).toContain('Clinic EZ Search • 2 results');
     });
 
     test('ArrowDown modulo wrap-around over 5 items: 0 -> 1 -> 2 -> 3 -> 4 -> 0', () => {
@@ -828,7 +828,7 @@ describe('Challenger 2 Empirical Stress Test: UX States, Navigation & Scrolling'
       expect(html).toContain('search-item-rec-0');
       expect(html).toContain('search-item-rec-12');
       expect(html).toContain('search-item-rec-24');
-      expect(html).toContain('ClinicEZ Search • 25 result(s)');
+      expect(html).toContain('Clinic EZ Search • 25 results');
     });
 
     test('scroll-into-view hook executes el.scrollIntoView({ block: "nearest" }) for active element', () => {

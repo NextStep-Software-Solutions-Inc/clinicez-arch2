@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as ReactNative from 'react-native';
 import {
   ScrollView,
   StyleSheet,
@@ -24,8 +25,13 @@ function resolveOnDarkSurface(c: Record<keyof typeof lightColors, string>): stri
 }
 
 function formatDuration(totalSeconds: number = 0): string {
-  const mins = Math.floor(totalSeconds / 60);
-  const secs = totalSeconds % 60;
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
@@ -38,6 +44,7 @@ export const CallStage: React.FC<CallStageProps> = ({
   isMicEnabled,
   isCameraEnabled,
   isScreenSharing = false,
+  isLocalSpeaking = false,
   onToggleMic,
   onToggleCamera,
   onToggleScreenShare,
@@ -50,16 +57,19 @@ export const CallStage: React.FC<CallStageProps> = ({
   canStartRecording = true,
   recordingConsentStatus = 'none',
   onApproveConsentPreview,
+  onCancelRecordingRequest,
   onStopRecording,
   canStopRecording = true,
   isChatOpen = false,
   unreadChatCount = 0,
   onToggleChat,
   renderChatDrawer,
+  renderParticipantsDrawer,
   renderWorkstationAction,
   renderCustomVideoSurface,
   renderIcon,
   renderParticipantsIcon,
+  renderMirrorIcon,
   isParticipantsOpen = false,
   onToggleParticipants,
   patientPin,
@@ -70,6 +80,8 @@ export const CallStage: React.FC<CallStageProps> = ({
   participants,
   hasRemoteParticipant,
   hideHeader = false,
+  callDurationSeconds,
+  showCallDuration = true,
   remoteStatusLabel,
   onEndCall,
   isE2eeActive = true,
@@ -79,6 +91,8 @@ export const CallStage: React.FC<CallStageProps> = ({
   style,
   videoOrientation = 'portrait',
   onToggleOrientation,
+  isVideoMirrored = false,
+  onToggleMirror,
   patientLink,
   onSharePatientLink,
   onDockCall,
@@ -88,6 +102,7 @@ export const CallStage: React.FC<CallStageProps> = ({
   onMessagePatient,
   isRecordDisabled = false,
   recordButtonTooltip,
+  groupSecondaryControls = false,
   colors: colorsProp,
   shadows: shadowsProp
 }) => {
@@ -107,13 +122,20 @@ export const CallStage: React.FC<CallStageProps> = ({
 
   const participantInitials = useMemo(() => {
     if (!participantName) return '??';
-    const parts = participantName.trim().split(/\s+/);
-    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    const honorifics = /^(dr|dra|prof|atty|mr|mrs|ms|mx)\.?$/i;
+    const rawParts = participantName.trim().split(/\s+/).filter(Boolean);
+    const parts = rawParts.filter((part) => !honorifics.test(part));
+    const effective = parts.length > 0 ? parts : rawParts;
+    if (effective.length === 0) return '??';
+    if (effective.length === 1) return effective[0].slice(0, 2).toUpperCase();
+    return (effective[0][0] + effective[effective.length - 1][0]).toUpperCase();
   }, [participantName]);
 
   const remoteVideoSurface = renderCustomVideoSurface ? renderCustomVideoSurface('remote') : null;
   const localVideoSurface = renderCustomVideoSurface ? renderCustomVideoSurface('local') : null;
+  const showLocalPip =
+    (isCameraEnabled || isScreenSharing) &&
+    !(isLiveWebDom && renderCustomVideoSurface && !localVideoSurface);
 
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [copiedPin, setCopiedPin] = useState(false);
@@ -123,9 +145,363 @@ export const CallStage: React.FC<CallStageProps> = ({
       : 1024
   );
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const moreMenuWrapperRef = useRef<any>(null);
   const [showSoloWarning, setShowSoloWarning] = useState(false);
   const [soloCountdown, setSoloCountdown] = useState(Math.round(soloAutoLeaveGraceMs / 1000));
   const [soloDismissedCount, setSoloDismissedCount] = useState(0);
+  const [internalCallSeconds, setInternalCallSeconds] = useState(0);
+  const [isRecCollapsed, setIsRecCollapsed] = useState(false);
+  const [isRecHovered, setIsRecHovered] = useState(false);
+  const recLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Draggable local self-preview PiP (stage-relative left/top; null = default top-right anchor)
+  const stageSurfaceRef = useRef<any>(null);
+  const pipViewRef = useRef<any>(null);
+  const stageLayoutRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const pipLayoutRef = useRef<{ x: number; y: number; width: number; height: number }>({
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0
+  });
+  const pipPositionRef = useRef<{ left: number; top: number } | null>(null);
+  const pipDragStartRef = useRef<{ left: number; top: number }>({ left: 0, top: 0 });
+  const pipLastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const pipDragCleanupRef = useRef<(() => void) | null>(null);
+  const [pipPosition, setPipPosition] = useState<{ left: number; top: number } | null>(null);
+  const [isDraggingPip, setIsDraggingPip] = useState(false);
+  const [isPipHovered, setIsPipHovered] = useState(false);
+
+  const resolveDomElement = (rawNode: any): HTMLElement | null => {
+    if (!rawNode) return null;
+    if (typeof rawNode.getBoundingClientRect === 'function') return rawNode as HTMLElement;
+    if (rawNode.node && typeof rawNode.node.getBoundingClientRect === 'function') {
+      return rawNode.node as HTMLElement;
+    }
+    return null;
+  };
+
+  const clampPipPosition = useCallback((rawLeft: number, rawTop: number): { left: number; top: number } => {
+    const edgeMargin = 12;
+    const bottomSafeInset = 84;
+
+    if (isLiveWebDom) {
+      const stageEl = resolveDomElement(stageSurfaceRef.current);
+      const pipEl = resolveDomElement(pipViewRef.current);
+      if (stageEl && pipEl) {
+        const stageRect = stageEl.getBoundingClientRect();
+        const pipRect = pipEl.getBoundingClientRect();
+        if (stageRect.width > 0 && stageRect.height > 0 && pipRect.width > 0 && pipRect.height > 0) {
+          const minLeft = edgeMargin;
+          const maxLeft = Math.max(minLeft, stageRect.width - pipRect.width - edgeMargin);
+          const minTop = edgeMargin;
+          const maxTop = Math.max(
+            minTop,
+            stageRect.height -
+              pipRect.height -
+              (stageRect.height > pipRect.height + bottomSafeInset + edgeMargin
+                ? bottomSafeInset
+                : edgeMargin)
+          );
+          return {
+            left: Math.round(Math.min(maxLeft, Math.max(minLeft, rawLeft))),
+            top: Math.round(Math.min(maxTop, Math.max(minTop, rawTop)))
+          };
+        }
+      }
+    }
+
+    const stage = stageLayoutRef.current;
+    const pip = pipLayoutRef.current;
+    if (stage.width <= 0 || stage.height <= 0 || pip.width <= 0 || pip.height <= 0) {
+      return { left: Math.round(rawLeft), top: Math.round(rawTop) };
+    }
+    const minLeft = edgeMargin;
+    const maxLeft = Math.max(minLeft, stage.width - pip.width - edgeMargin);
+    const minTop = edgeMargin;
+    const maxTop = Math.max(
+      minTop,
+      stage.height -
+        pip.height -
+        (stage.height > pip.height + bottomSafeInset + edgeMargin ? bottomSafeInset : edgeMargin)
+    );
+    return {
+      left: Math.round(Math.min(maxLeft, Math.max(minLeft, rawLeft))),
+      top: Math.round(Math.min(maxTop, Math.max(minTop, rawTop)))
+    };
+  }, []);
+
+  const reclampPipPosition = useCallback(() => {
+    const cur = pipPositionRef.current;
+    if (!cur) return;
+    const next = clampPipPosition(cur.left, cur.top);
+    if (next.left !== cur.left || next.top !== cur.top) {
+      pipPositionRef.current = next;
+      setPipPosition(next);
+    }
+  }, [clampPipPosition]);
+
+  const handleResetPipPosition = useCallback(() => {
+    pipDragCleanupRef.current?.();
+    pipPositionRef.current = null;
+    pipLastTapRef.current = null;
+    setPipPosition(null);
+  }, []);
+
+  const handlePipWebPointerDown = useCallback(
+    (e: any) => {
+      if (!isLiveWebDom || typeof window === 'undefined') return;
+      if (typeof e?.button === 'number' && e.button !== 0) return;
+
+      const startClientX = Number(e?.clientX ?? 0);
+      const startClientY = Number(e?.clientY ?? 0);
+      const now = Date.now();
+      const prevTap = pipLastTapRef.current;
+      if (
+        (typeof e?.detail === 'number' && e.detail >= 2) ||
+        (prevTap &&
+          now - prevTap.time < 350 &&
+          Math.hypot(startClientX - prevTap.x, startClientY - prevTap.y) < 16)
+      ) {
+        e?.preventDefault?.();
+        handleResetPipPosition();
+        return;
+      }
+
+      pipDragCleanupRef.current?.();
+      e?.preventDefault?.();
+
+      const captureTarget = e?.currentTarget as HTMLElement | null;
+      const pointerId = e?.pointerId;
+      if (typeof pointerId === 'number') {
+        try {
+          captureTarget?.setPointerCapture?.(pointerId);
+        } catch {
+          // Ignore synthetic pointer capture rejection
+        }
+      }
+
+      const stageEl = resolveDomElement(stageSurfaceRef.current);
+      const pipEl = resolveDomElement(pipViewRef.current);
+      let originLeft = pipPositionRef.current?.left ?? pipLayoutRef.current.x;
+      let originTop = pipPositionRef.current?.top ?? pipLayoutRef.current.y;
+      if (pipPositionRef.current === null && stageEl && pipEl) {
+        const stageRect = stageEl.getBoundingClientRect();
+        const pipRect = pipEl.getBoundingClientRect();
+        originLeft = pipRect.left - stageRect.left;
+        originTop = pipRect.top - stageRect.top;
+      }
+      let didMove = false;
+
+      const prevUserSelect = typeof document !== 'undefined' ? document.body?.style?.userSelect : '';
+      const prevCursor = typeof document !== 'undefined' ? document.body?.style?.cursor : '';
+      if (typeof document !== 'undefined' && document.body?.style) {
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'grabbing';
+      }
+      setIsDraggingPip(true);
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        const dx = moveEvent.clientX - startClientX;
+        const dy = moveEvent.clientY - startClientY;
+        if (!didMove && Math.hypot(dx, dy) < 3) return;
+        didMove = true;
+        const next = clampPipPosition(originLeft + dx, originTop + dy);
+        pipPositionRef.current = next;
+        setPipPosition(next);
+      };
+
+      const finishDrag = () => {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', finishDrag);
+        window.removeEventListener('pointercancel', finishDrag);
+        window.removeEventListener('blur', finishDrag);
+        if (typeof pointerId === 'number') {
+          try {
+            if (captureTarget?.hasPointerCapture?.(pointerId)) {
+              captureTarget.releasePointerCapture?.(pointerId);
+            }
+          } catch {
+            // Ignore release error
+          }
+        }
+        if (typeof document !== 'undefined' && document.body?.style) {
+          document.body.style.userSelect = prevUserSelect || '';
+          document.body.style.cursor = prevCursor || '';
+        }
+        if (!didMove) {
+          pipLastTapRef.current = { time: Date.now(), x: startClientX, y: startClientY };
+        } else {
+          pipLastTapRef.current = null;
+        }
+        setIsDraggingPip(false);
+        pipDragCleanupRef.current = null;
+      };
+
+      pipDragCleanupRef.current = finishDrag;
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', finishDrag);
+      window.addEventListener('pointercancel', finishDrag);
+      window.addEventListener('blur', finishDrag);
+    },
+    [clampPipPosition, handleResetPipPosition]
+  );
+
+  const pipPanResponder = useMemo(() => {
+    if (isLiveWebDom) return null;
+    const panResponderApi = (ReactNative as any).PanResponder;
+    if (typeof panResponderApi?.create !== 'function') return null;
+    return panResponderApi.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_: any, gestureState: any) =>
+        Math.abs(gestureState?.dx ?? 0) > 2 || Math.abs(gestureState?.dy ?? 0) > 2,
+      onPanResponderGrant: () => {
+        pipDragStartRef.current = {
+          left: pipPositionRef.current?.left ?? pipLayoutRef.current.x,
+          top: pipPositionRef.current?.top ?? pipLayoutRef.current.y
+        };
+        setIsDraggingPip(true);
+      },
+      onPanResponderMove: (_: any, gestureState: any) => {
+        const dx = gestureState?.dx ?? 0;
+        const dy = gestureState?.dy ?? 0;
+        if (Math.hypot(dx, dy) < 3) return;
+        const next = clampPipPosition(
+          pipDragStartRef.current.left + dx,
+          pipDragStartRef.current.top + dy
+        );
+        pipPositionRef.current = next;
+        setPipPosition(next);
+      },
+      onPanResponderRelease: (_: any, gestureState: any) => {
+        const dx = gestureState?.dx ?? 0;
+        const dy = gestureState?.dy ?? 0;
+        if (Math.hypot(dx, dy) < 6) {
+          const now = Date.now();
+          const prevTap = pipLastTapRef.current;
+          if (prevTap && now - prevTap.time < 350) {
+            handleResetPipPosition();
+          } else {
+            pipLastTapRef.current = { time: now, x: 0, y: 0 };
+          }
+        } else {
+          pipLastTapRef.current = null;
+        }
+        setIsDraggingPip(false);
+      },
+      onPanResponderTerminate: () => {
+        setIsDraggingPip(false);
+      }
+    });
+  }, [clampPipPosition, handleResetPipPosition]);
+
+  useEffect(() => {
+    return () => {
+      pipDragCleanupRef.current?.();
+    };
+  }, []);
+
+  // Attach native DOM dblclick directly so React Native Web <View> never strips double-click reset
+  useEffect(() => {
+    if (!isLiveWebDom || !showLocalPip) return;
+    const pipEl = resolveDomElement(pipViewRef.current);
+    if (!pipEl || typeof pipEl.addEventListener !== 'function') return;
+    const onDblClick = (event: Event) => {
+      event.preventDefault();
+      handleResetPipPosition();
+    };
+    pipEl.addEventListener('dblclick', onDblClick);
+    return () => {
+      pipEl.removeEventListener('dblclick', onDblClick);
+    };
+  }, [handleResetPipPosition, showLocalPip]);
+
+  useEffect(() => {
+    if (!isLiveWebDom || typeof window === 'undefined' || !showLocalPip) return;
+    window.addEventListener('resize', reclampPipPosition, { passive: true });
+    let ro: ResizeObserver | null = null;
+    const stageEl = resolveDomElement(stageSurfaceRef.current);
+    if (typeof ResizeObserver !== 'undefined' && stageEl) {
+      ro = new ResizeObserver(reclampPipPosition);
+      ro.observe(stageEl);
+    }
+    const rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(reclampPipPosition) : null;
+    return () => {
+      window.removeEventListener('resize', reclampPipPosition);
+      ro?.disconnect();
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [reclampPipPosition, showLocalPip, isChatOpen, isParticipantsOpen, videoOrientation, isScreenSharing]);
+
+  useEffect(() => {
+    if (!isRecording) {
+      setIsRecCollapsed(false);
+      setIsRecHovered(false);
+      if (recLeaveTimerRef.current) {
+        clearTimeout(recLeaveTimerRef.current);
+        recLeaveTimerRef.current = null;
+      }
+      return;
+    }
+    setIsRecCollapsed(false);
+    const collapseTimer = setTimeout(() => {
+      setIsRecCollapsed(true);
+    }, 5000);
+    return () => {
+      clearTimeout(collapseTimer);
+      if (recLeaveTimerRef.current) {
+        clearTimeout(recLeaveTimerRef.current);
+        recLeaveTimerRef.current = null;
+      }
+    };
+  }, [isRecording]);
+
+  const isRecExpanded = !isRecCollapsed || isRecHovered;
+
+  const handleRecHoverIn = useCallback(() => {
+    if (recLeaveTimerRef.current) {
+      clearTimeout(recLeaveTimerRef.current);
+      recLeaveTimerRef.current = null;
+    }
+    setIsRecHovered(true);
+  }, []);
+
+  const handleRecHoverOut = useCallback(() => {
+    if (recLeaveTimerRef.current) {
+      clearTimeout(recLeaveTimerRef.current);
+    }
+    recLeaveTimerRef.current = setTimeout(() => {
+      setIsRecHovered(false);
+      recLeaveTimerRef.current = null;
+    }, 600);
+  }, []);
+
+  const handleRecToggleExpand = useCallback(() => {
+    if (recLeaveTimerRef.current) {
+      clearTimeout(recLeaveTimerRef.current);
+      recLeaveTimerRef.current = null;
+    }
+    if (isRecCollapsed) {
+      setIsRecHovered((prev) => !prev);
+    } else {
+      setIsRecCollapsed(true);
+      setIsRecHovered(false);
+    }
+  }, [isRecCollapsed]);
+
+  useEffect(() => {
+    if (typeof callDurationSeconds === 'number') return;
+    setInternalCallSeconds(0);
+    const interval = setInterval(() => {
+      setInternalCallSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [callDurationSeconds, callId]);
+
+  const effectiveCallDurationSeconds =
+    typeof callDurationSeconds === 'number' ? callDurationSeconds : internalCallSeconds;
 
   useEffect(() => {
     if (!isLiveWebDom || typeof window === 'undefined') return;
@@ -139,6 +515,7 @@ export const CallStage: React.FC<CallStageProps> = ({
   }, []);
 
   const isCompactStage = stageWidth < 640;
+  const collapseSecondary = isCompactStage || groupSecondaryControls;
   const canToggleScreenShare = Boolean(
     onToggleScreenShare && (isScreenShareSupported !== false || isScreenSharing)
   );
@@ -149,14 +526,47 @@ export const CallStage: React.FC<CallStageProps> = ({
       canStartRecording &&
       recordingConsentStatus !== 'requested'
   );
-  const hasMoreOptions = Boolean(
+  const hasGroupedSecondaryOptions = Boolean(
     canSwitchCamera ||
       onToggleOrientation ||
-      (!isScreenSharing && canToggleScreenShare) ||
+      onToggleMirror ||
       onDockCall ||
-      (onTogglePip && isPipSupported !== false) ||
-      canOfferRecordControl
+      (onTogglePip && isPipSupported !== false)
   );
+  const hasCompactOverflowOptions = Boolean(
+    (!isScreenSharing && canToggleScreenShare) || canOfferRecordControl
+  );
+  const hasMoreOptions = Boolean(
+    (collapseSecondary && hasGroupedSecondaryOptions) ||
+      (isCompactStage && hasCompactOverflowOptions)
+  );
+  const hasActiveMoreOption = Boolean(
+    collapseSecondary && (isVideoMirrored || isPipActive)
+  );
+
+  useEffect(() => {
+    if (!isMoreOpen || !isLiveWebDom || typeof window === 'undefined' || typeof document === 'undefined') {
+      return;
+    }
+    const handlePointerDown = (event: PointerEvent) => {
+      const containerEl = resolveDomElement(moreMenuWrapperRef.current);
+      if (containerEl && event.target instanceof Node && containerEl.contains(event.target)) {
+        return;
+      }
+      setIsMoreOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsMoreOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isMoreOpen]);
 
   const hasRemote = useMemo(() => {
     if (typeof hasRemoteParticipant === 'boolean') {
@@ -182,6 +592,11 @@ export const CallStage: React.FC<CallStageProps> = ({
     return () => clearTimeout(timer);
   }, [hasRemote, soloWarningThresholdMs, soloAutoLeaveGraceMs, soloDismissedCount]);
 
+  const onSoloLeaveRef = useRef(onSoloLeave);
+  onSoloLeaveRef.current = onSoloLeave;
+  const onEndCallRef = useRef(onEndCall);
+  onEndCallRef.current = onEndCall;
+
   useEffect(() => {
     if (!showSoloWarning || hasRemote) return;
 
@@ -189,10 +604,10 @@ export const CallStage: React.FC<CallStageProps> = ({
       setSoloCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          if (onSoloLeave) {
-            void onSoloLeave();
+          if (onSoloLeaveRef.current) {
+            void onSoloLeaveRef.current();
           } else {
-            void onEndCall();
+            void onEndCallRef.current();
           }
           return 0;
         }
@@ -201,7 +616,7 @@ export const CallStage: React.FC<CallStageProps> = ({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [showSoloWarning, hasRemote, onSoloLeave, onEndCall]);
+  }, [showSoloWarning, hasRemote]);
 
   const handleStayInCall = useCallback(() => {
     setShowSoloWarning(false);
@@ -468,59 +883,131 @@ export const CallStage: React.FC<CallStageProps> = ({
 
       {/* Main Video View Area */}
       <View style={styles.stageBody}>
-        <View style={styles.primaryVideoSurface}>
-          {remoteVideoSurface ?? (
-            <View testID="call-stage-remote-placeholder" style={styles.remotePlaceholder}>
-              <View style={styles.avatarCircle}>
-                <Text style={styles.avatarText}>{participantInitials}</Text>
-              </View>
-              <Text style={styles.remotePlaceholderText}>{participantName}</Text>
-              <View style={styles.remoteStatusRow}>
-                {hasRemote &&
-                  networkQuality !== 'reconnecting' &&
-                  (renderIcon
-                    ? renderIcon('videoOff', { size: 15, color: resolvedColors.textLight })
-                    : renderFallbackVideoOffGlyph(resolvedColors.textLight))}
-                <Text style={styles.remoteStatusText}>
-                  {remoteStatusLabel ??
-                    (hasRemote
-                      ? 'Camera is turned off'
-                      : isCameraEnabled
-                        ? 'Connected • Waiting for Patient Video Stream'
-                        : 'Connected • Local Camera Paused')}
-                </Text>
-              </View>
+        <View
+          ref={stageSurfaceRef}
+          style={styles.primaryVideoSurface}
+          onLayout={(event) => {
+            const layout = event?.nativeEvent?.layout;
+            if (layout && layout.width > 0 && layout.height > 0) {
+              stageLayoutRef.current = { width: layout.width, height: layout.height };
+              reclampPipPosition();
+            }
+          }}
+        >
+          {/* Live Call Duration Timer Pill (top-left) */}
+          {showCallDuration && (
+            <View
+              testID="call-duration-timer"
+              accessibilityLabel={`Call duration ${formatDuration(effectiveCallDurationSeconds)}`}
+              style={styles.callDurationPill}
+              pointerEvents="none"
+            >
+              <View
+                style={[
+                  styles.callDurationDot,
+                  { backgroundColor: hasRemote ? darkColors.success : darkColors.warning }
+                ]}
+              />
+              <Text style={styles.callDurationText}>
+                {formatDuration(effectiveCallDurationSeconds)}
+              </Text>
             </View>
           )}
 
-          {/* Solo Participant Safeguard Warning */}
-          {showSoloWarning && (
-            <View testID="banner-solo-participant-warning" style={styles.soloWarningBanner}>
-              <View style={{ flex: 1, marginRight: spaceScale.sm }}>
-                <Text style={styles.soloWarningTitle}>Are you still waiting?</Text>
-                <Text style={styles.soloWarningText}>
-                  No other participants are currently in this room. You will auto-leave in {soloCountdown}s.
-                </Text>
+          {remoteVideoSurface ?? (
+            <View testID="call-stage-remote-placeholder" style={styles.remotePlaceholderStage}>
+              <View style={styles.remotePlaceholder}>
+                <View style={styles.avatarCircle}>
+                  <Text style={styles.avatarText}>{participantInitials}</Text>
+                </View>
+                <View style={styles.remoteStatusRow}>
+                  {hasRemote &&
+                    networkQuality !== 'reconnecting' &&
+                    (renderIcon
+                      ? renderIcon('videoOff', { size: 15, color: resolvedColors.textLight })
+                      : renderFallbackVideoOffGlyph(resolvedColors.textLight))}
+                  <Text style={styles.remoteStatusText}>
+                    {remoteStatusLabel ??
+                      (hasRemote
+                        ? 'Camera is turned off'
+                        : isCameraEnabled
+                          ? 'Connected • Waiting for Patient Video Stream'
+                          : 'Connected • Local Camera Paused')}
+                  </Text>
+                </View>
               </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spaceScale.xs }}>
-                <TouchableOpacity
-                  testID="btn-solo-stay"
-                  style={styles.soloStayButton}
-                  onPress={handleStayInCall}
-                  accessibilityRole="button"
-                  accessibilityLabel="Stay in Call"
+              {participantName ? (
+                <View
+                  testID="remote-placeholder-nameplate"
+                  pointerEvents="none"
+                  style={styles.remotePlaceholderNameplate}
                 >
-                  <Text style={styles.soloStayButtonText}>Stay in Call</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  testID="btn-solo-leave"
-                  style={styles.soloLeaveButton}
-                  onPress={handleLeaveFromSolo}
-                  accessibilityRole="button"
-                  accessibilityLabel="Leave Room"
+                  <Text style={styles.remotePlaceholderNameText} numberOfLines={1}>
+                    {participantName}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          )}
+
+          {/* Solo Participant Safeguard Warning — centered dark-glass toast above media toolbar */}
+          {showSoloWarning && (
+            <View
+              style={styles.soloWarningWrapper}
+              pointerEvents="box-none"
+            >
+              <View
+                testID="banner-solo-participant-warning"
+                style={[
+                  styles.soloWarningBanner,
+                  isCompactStage && styles.soloWarningBannerCompact
+                ]}
+              >
+                <View style={styles.soloWarningContent}>
+                  <View style={styles.soloWarningHeaderRow}>
+                    <View style={styles.soloWarningDot} />
+                    <Text style={styles.soloWarningTitle}>Are you still waiting?</Text>
+                    <View style={styles.soloWarningCountdownPill}>
+                      <Text style={styles.soloWarningCountdownText}>
+                        Auto-leave in {soloCountdown}s
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.soloWarningText}>
+                    No other participants are currently in this room.
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.soloWarningActions,
+                    isCompactStage && styles.soloWarningActionsCompact
+                  ]}
                 >
-                  <Text style={styles.soloLeaveButtonText}>Leave Room</Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    testID="btn-solo-stay"
+                    style={[
+                      styles.soloStayButton,
+                      isCompactStage && styles.soloActionButtonCompact
+                    ]}
+                    onPress={handleStayInCall}
+                    accessibilityRole="button"
+                    accessibilityLabel="Stay in Call"
+                  >
+                    <Text style={styles.soloStayButtonText}>Stay in Call</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    testID="btn-solo-leave"
+                    style={[
+                      styles.soloLeaveButton,
+                      isCompactStage && styles.soloActionButtonCompact
+                    ]}
+                    onPress={handleLeaveFromSolo}
+                    accessibilityRole="button"
+                    accessibilityLabel="Leave Room"
+                  >
+                    <Text style={styles.soloLeaveButtonText}>Leave Room</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             </View>
           )}
@@ -542,14 +1029,38 @@ export const CallStage: React.FC<CallStageProps> = ({
             </View>
           )}
 
-          {/* Picture-in-Picture Local Self-Preview Canvas (top-right, clear of bottom controls) */}
-          {(isCameraEnabled || isScreenSharing) &&
-            !(isLiveWebDom && renderCustomVideoSurface && !localVideoSurface) && (
+          {/* Picture-in-Picture Local Self-Preview Canvas (draggable anywhere on stage; double-click to reset) */}
+          {showLocalPip && (
             <View
+              ref={pipViewRef}
               testID="call-stage-local-pip"
-              accessibilityLabel={`${selfName} self preview`}
+              accessibilityLabel={`${selfName} self preview${isLocalSpeaking ? ', speaking' : ''}. Drag to move`}
+              onLayout={(event) => {
+                const layout = event?.nativeEvent?.layout;
+                if (layout && layout.width > 0 && layout.height > 0) {
+                  pipLayoutRef.current = {
+                    x: layout.x,
+                    y: layout.y,
+                    width: layout.width,
+                    height: layout.height
+                  };
+                }
+              }}
+              {...(pipPanResponder ? pipPanResponder.panHandlers : {})}
+              {...(isLiveWebDom
+                ? ({
+                    'data-draggable': 'true',
+                    'data-dragging': isDraggingPip ? 'true' : 'false',
+                    draggable: false,
+                    title: 'Drag to move self-preview (double-click to reset)',
+                    onPointerDown: handlePipWebPointerDown,
+                    onMouseEnter: () => setIsPipHovered(true),
+                    onMouseLeave: () => setIsPipHovered(false)
+                  } as any)
+                : {})}
               style={[
                 styles.pipCanvas,
+                !pipPosition ? styles.pipCanvasDefaultAnchor : null,
                 (isScreenSharing || videoOrientation === 'landscape')
                   ? styles.pipCanvasLandscape
                   : styles.pipCanvasPortrait,
@@ -557,13 +1068,28 @@ export const CallStage: React.FC<CallStageProps> = ({
                   ((isScreenSharing || videoOrientation === 'landscape')
                     ? styles.pipCanvasLandscapeCompact
                     : styles.pipCanvasPortraitCompact),
-                showSoloWarning
-                  ? styles.pipCanvasSoloOffset
-                  : isScreenSharing
-                    ? styles.pipCanvasShareOffset
-                    : null
+                !pipPosition && isScreenSharing ? styles.pipCanvasShareOffset : null,
+                isLocalSpeaking ? styles.pipCanvasSpeaking : null,
+                isDraggingPip ? styles.pipCanvasDragging : null,
+                pipPosition
+                  ? {
+                      left: pipPosition.left,
+                      top: pipPosition.top
+                    }
+                  : null,
+                isLiveWebDom
+                  ? ({
+                      cursor: isDraggingPip ? 'grabbing' : 'grab',
+                      touchAction: 'none',
+                      userSelect: 'none',
+                      WebkitUserSelect: 'none'
+                    } as any)
+                  : null
               ]}
             >
+              {(isPipHovered || isDraggingPip) && (
+                <View pointerEvents="none" style={styles.pipDragHandle} />
+              )}
               {localVideoSurface ?? (
                 <View style={styles.pipPlaceholder}>
                   {renderIcon
@@ -571,14 +1097,25 @@ export const CallStage: React.FC<CallStageProps> = ({
                     : renderFallbackVideoOffGlyph(resolvedColors.textLight)}
                 </View>
               )}
+              {selfName ? (
+                <View
+                  testID="local-pip-nameplate"
+                  pointerEvents="none"
+                  style={styles.pipNameplate}
+                >
+                  <Text style={styles.pipNameText} numberOfLines={1}>
+                    {selfName}
+                  </Text>
+                </View>
+              ) : null}
             </View>
           )}
 
-          {/* Bottom Floating Media Controls Toolbar */}
-          <View style={styles.mediaToolbarWrapper} pointerEvents="box-none">
-            {isCompactStage && isMoreOpen && hasMoreOptions && (
+          {/* Bottom Floating Media Controls Toolbar (dedicated bottom band below framed video tiles) */}
+          <View ref={moreMenuWrapperRef} style={styles.mediaToolbarWrapper} pointerEvents="box-none">
+            {isMoreOpen && hasMoreOptions && (
               <View testID="popover-more-controls" style={styles.moreControlsPopover}>
-                {canToggleScreenShare && !isScreenSharing && (
+                {isCompactStage && canToggleScreenShare && !isScreenSharing && (
                   <TouchableOpacity
                     testID="more-menu-screen-share"
                     style={styles.moreControlRow}
@@ -595,7 +1132,7 @@ export const CallStage: React.FC<CallStageProps> = ({
                     <Text style={styles.moreControlRowText}>Share screen</Text>
                   </TouchableOpacity>
                 )}
-                {canSwitchCamera && (
+                {collapseSecondary && canSwitchCamera && (
                   <TouchableOpacity
                     testID="more-menu-switch-camera"
                     style={styles.moreControlRow}
@@ -612,7 +1149,7 @@ export const CallStage: React.FC<CallStageProps> = ({
                     <Text style={styles.moreControlRowText}>Switch camera</Text>
                   </TouchableOpacity>
                 )}
-                {onToggleOrientation && (
+                {collapseSecondary && onToggleOrientation && (
                   <TouchableOpacity
                     testID="more-menu-toggle-orientation"
                     style={styles.moreControlRow}
@@ -631,10 +1168,43 @@ export const CallStage: React.FC<CallStageProps> = ({
                     </Text>
                   </TouchableOpacity>
                 )}
-                {onTogglePip && isPipSupported !== false && (
+                {collapseSecondary && onToggleMirror && (
+                  <TouchableOpacity
+                    testID="more-menu-toggle-mirror"
+                    style={[
+                      styles.moreControlRow,
+                      isVideoMirrored && styles.moreControlRowActive
+                    ]}
+                    onPress={() => {
+                      setIsMoreOpen(false);
+                      void onToggleMirror();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={isVideoMirrored ? 'Unmirror my video' : 'Mirror my video'}
+                  >
+                    {renderMirrorIcon
+                      ? renderMirrorIcon({
+                          size: 16,
+                          color: isVideoMirrored ? resolvedColors.onPrimary : onDarkSurface
+                        })
+                      : null}
+                    <Text
+                      style={[
+                        styles.moreControlRowText,
+                        isVideoMirrored && styles.moreControlRowTextActive
+                      ]}
+                    >
+                      {isVideoMirrored ? 'Unmirror video' : 'Mirror video'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                {collapseSecondary && onTogglePip && isPipSupported !== false && (
                   <TouchableOpacity
                     testID="more-menu-toggle-pip"
-                    style={styles.moreControlRow}
+                    style={[
+                      styles.moreControlRow,
+                      isPipActive && styles.moreControlRowActive
+                    ]}
                     onPress={() => {
                       setIsMoreOpen(false);
                       void onTogglePip();
@@ -643,14 +1213,22 @@ export const CallStage: React.FC<CallStageProps> = ({
                     accessibilityLabel={isPipActive ? 'Exit Picture-in-Picture' : 'Picture-in-Picture'}
                   >
                     {renderIcon
-                      ? renderIcon('pip', { size: 16, color: onDarkSurface })
+                      ? renderIcon('pip', {
+                          size: 16,
+                          color: isPipActive ? resolvedColors.onPrimary : onDarkSurface
+                        })
                       : null}
-                    <Text style={styles.moreControlRowText}>
+                    <Text
+                      style={[
+                        styles.moreControlRowText,
+                        isPipActive && styles.moreControlRowTextActive
+                      ]}
+                    >
                       {isPipActive ? 'Exit Picture-in-Picture' : 'Picture-in-Picture'}
                     </Text>
                   </TouchableOpacity>
                 )}
-                {onDockCall && (
+                {collapseSecondary && onDockCall && (
                   <TouchableOpacity
                     testID="more-menu-dock-call"
                     style={styles.moreControlRow}
@@ -667,7 +1245,7 @@ export const CallStage: React.FC<CallStageProps> = ({
                     <Text style={styles.moreControlRowText}>Dock call</Text>
                   </TouchableOpacity>
                 )}
-                {canOfferRecordControl && onStartRecording && (
+                {isCompactStage && canOfferRecordControl && onStartRecording && (
                   <TouchableOpacity
                     testID="more-menu-start-recording"
                     disabled={isRecordDisabled}
@@ -761,7 +1339,7 @@ export const CallStage: React.FC<CallStageProps> = ({
                 </TouchableOpacity>
               </OverlayTooltip>
 
-              {!isCompactStage && canSwitchCamera && (
+              {!collapseSecondary && canSwitchCamera && (
                 <OverlayTooltip label="Switch camera" colors={resolvedColors} shadows={resolvedShadows}>
                   <TouchableOpacity
                     style={styles.controlButton}
@@ -780,7 +1358,7 @@ export const CallStage: React.FC<CallStageProps> = ({
                 </OverlayTooltip>
               )}
 
-              {!isCompactStage && onToggleOrientation && (
+              {!collapseSecondary && onToggleOrientation && (
                 <OverlayTooltip
                   label={
                     videoOrientation === 'landscape'
@@ -801,6 +1379,38 @@ export const CallStage: React.FC<CallStageProps> = ({
                       renderIcon('rotate', { size: 18, color: onDarkSurface })
                     ) : (
                       <Text style={styles.controlButtonText}>ROTATE</Text>
+                    )}
+                  </TouchableOpacity>
+                </OverlayTooltip>
+              )}
+
+              {!collapseSecondary && onToggleMirror && (
+                <OverlayTooltip
+                  label={isVideoMirrored ? 'Unmirror my video' : 'Mirror my video'}
+                  colors={resolvedColors}
+                  shadows={resolvedShadows}
+                >
+                  <TouchableOpacity
+                    testID="btn-toggle-mirror"
+                    style={[styles.controlButton, isVideoMirrored && styles.controlButtonActive]}
+                    onPress={onToggleMirror}
+                    accessibilityRole="button"
+                    accessibilityLabel={isVideoMirrored ? 'Unmirror my video' : 'Mirror my video'}
+                  >
+                    {renderMirrorIcon ? (
+                      renderMirrorIcon({
+                        size: 18,
+                        color: isVideoMirrored ? resolvedColors.onPrimary : onDarkSurface
+                      })
+                    ) : (
+                      <Text
+                        style={[
+                          styles.controlButtonText,
+                          isVideoMirrored && styles.controlButtonTextActive
+                        ]}
+                      >
+                        MIRROR
+                      </Text>
                     )}
                   </TouchableOpacity>
                 </OverlayTooltip>
@@ -837,7 +1447,7 @@ export const CallStage: React.FC<CallStageProps> = ({
                 </OverlayTooltip>
               )}
 
-              {!isCompactStage && onDockCall && (
+              {!collapseSecondary && onDockCall && (
                 <OverlayTooltip label="Dock call and open chart" colors={resolvedColors} shadows={resolvedShadows}>
                   <TouchableOpacity
                     testID="btn-dock-call"
@@ -855,7 +1465,7 @@ export const CallStage: React.FC<CallStageProps> = ({
                 </OverlayTooltip>
               )}
 
-              {!isCompactStage && onTogglePip && isPipSupported !== false && (
+              {!collapseSecondary && onTogglePip && isPipSupported !== false && (
                 <OverlayTooltip
                   label={
                     isPipActive
@@ -1012,16 +1622,25 @@ export const CallStage: React.FC<CallStageProps> = ({
                 </OverlayTooltip>
               )}
 
-              {isCompactStage && hasMoreOptions && (
-                <TouchableOpacity
-                  testID="btn-toggle-more-controls"
-                  style={[styles.controlButton, isMoreOpen && styles.controlButtonActive]}
-                  onPress={() => setIsMoreOpen((prev) => !prev)}
-                  accessibilityRole="button"
-                  accessibilityLabel="More call controls"
+              {hasMoreOptions && (
+                <OverlayTooltip
+                  label={isMoreOpen ? 'Close more options' : 'More options'}
+                  colors={resolvedColors}
+                  shadows={resolvedShadows}
                 >
-                  {renderFallbackMoreGlyph(isMoreOpen ? resolvedColors.onPrimary : onDarkSurface)}
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    testID="btn-toggle-more-controls"
+                    style={[styles.controlButton, isMoreOpen && styles.controlButtonActive]}
+                    onPress={() => setIsMoreOpen((prev) => !prev)}
+                    accessibilityRole="button"
+                    accessibilityLabel="More call controls"
+                  >
+                    {renderFallbackMoreGlyph(isMoreOpen ? resolvedColors.onPrimary : onDarkSurface)}
+                    {hasActiveMoreOption && !isMoreOpen && (
+                      <View testID="badge-more-active" style={styles.moreActiveDot} />
+                    )}
+                  </TouchableOpacity>
+                </OverlayTooltip>
               )}
 
               <OverlayTooltip label="End consultation call" colors={resolvedColors} shadows={resolvedShadows}>
@@ -1046,31 +1665,150 @@ export const CallStage: React.FC<CallStageProps> = ({
             <View
               testID="call-stage-alerts-overlay"
               pointerEvents="box-none"
-              style={styles.stageAlertsOverlay}
+              style={[
+                styles.stageAlertsOverlay,
+                isCompactStage && styles.stageAlertsOverlayCompact
+              ]}
             >
               {isRecording && (
-                <View style={styles.recBanner}>
-                  <View style={styles.recDotContainer}>
+                <View
+                  testID="banner-recording-active"
+                  style={[
+                    styles.recBanner,
+                    isRecExpanded && onStopRecording && canStopRecording
+                      ? styles.recBannerWithAction
+                      : styles.recBannerBalanced
+                  ]}
+                  {...(isLiveWebDom
+                    ? ({
+                        'data-collapsed': isRecExpanded ? 'false' : 'true',
+                        onMouseEnter: handleRecHoverIn,
+                        onMouseLeave: handleRecHoverOut
+                      } as any)
+                    : {})}
+                >
+                  <TouchableOpacity
+                    testID="btn-toggle-rec-pill"
+                    activeOpacity={0.85}
+                    onPress={handleRecToggleExpand}
+                    style={styles.recCoreTrigger}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Recording ${formatDuration(recordingDurationSeconds)}${isRecExpanded ? ', tap to minimize' : ', tap or hover to expand'}`}
+                  >
                     <View style={styles.recDot} />
-                    <Text style={styles.recText}>REC</Text>
-                  </View>
-                  <Text style={styles.recTimer}>{formatDuration(recordingDurationSeconds)}</Text>
-                  <Text style={styles.recLabel}>Recording in progress</Text>
-                  {onStopRecording && canStopRecording && (
-                    <TouchableOpacity
-                      style={styles.stopRecButton}
-                      onPress={onStopRecording}
-                      accessibilityRole="button"
-                      accessibilityLabel="Stop recording consultation"
-                    >
-                      <Text style={styles.stopRecButtonText}>Stop Recording</Text>
-                    </TouchableOpacity>
-                  )}
+                    {isLiveWebDom
+                      ? React.createElement(
+                          'div',
+                          {
+                            style: {
+                              display: 'grid',
+                              gridTemplateColumns: isRecExpanded ? '1fr' : '0fr',
+                              alignItems: 'center',
+                              height: '100%',
+                              opacity: isRecExpanded ? 1 : 0,
+                              transition:
+                                'grid-template-columns 480ms cubic-bezier(0.4, 0, 0.2, 1), opacity 360ms cubic-bezier(0.4, 0, 0.2, 1)'
+                            }
+                          },
+                          React.createElement(
+                            'div',
+                            {
+                              style: {
+                                overflow: 'hidden',
+                                minWidth: 0,
+                                display: 'flex',
+                                alignItems: 'center',
+                                whiteSpace: 'nowrap',
+                                height: '100%'
+                              }
+                            },
+                            <Text style={[styles.recText, styles.recTextPadded]}>REC</Text>
+                          )
+                        )
+                      : isRecExpanded && <Text style={[styles.recText, styles.recTextPadded]}>REC</Text>}
+                    <Text style={[styles.recTimer, styles.recTimerPadded]}>
+                      {formatDuration(recordingDurationSeconds)}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {isLiveWebDom
+                    ? React.createElement(
+                        'div',
+                        {
+                          style: {
+                            display: 'grid',
+                            gridTemplateColumns: isRecExpanded ? '1fr' : '0fr',
+                            alignItems: 'center',
+                            height: '100%',
+                            opacity: isRecExpanded ? 1 : 0,
+                            pointerEvents: isRecExpanded ? 'auto' : 'none',
+                            transition:
+                              'grid-template-columns 480ms cubic-bezier(0.4, 0, 0.2, 1), opacity 360ms cubic-bezier(0.4, 0, 0.2, 1)'
+                          }
+                        },
+                        React.createElement(
+                          'div',
+                          {
+                            style: {
+                              overflow: 'hidden',
+                              minWidth: 0,
+                              display: 'flex',
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              whiteSpace: 'nowrap',
+                              height: '100%'
+                            }
+                          },
+                          !isCompactStage && (
+                            <Text style={styles.recLabel} numberOfLines={1}>
+                              Recording in progress
+                            </Text>
+                          ),
+                          onStopRecording && canStopRecording && (
+                            <TouchableOpacity
+                              testID="btn-stop-recording"
+                              style={styles.stopRecButton}
+                              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                              onPress={onStopRecording}
+                              accessibilityRole="button"
+                              accessibilityLabel="Stop recording consultation"
+                            >
+                              <Text style={styles.stopRecButtonText} numberOfLines={1}>
+                                Stop Recording
+                              </Text>
+                            </TouchableOpacity>
+                          )
+                        )
+                      )
+                    : isRecExpanded && (
+                        <View style={styles.recDetailsRow}>
+                          {!isCompactStage && (
+                            <Text style={styles.recLabel} numberOfLines={1}>
+                              Recording in progress
+                            </Text>
+                          )}
+                          {onStopRecording && canStopRecording && (
+                            <TouchableOpacity
+                              testID="btn-stop-recording"
+                              style={styles.stopRecButton}
+                              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                              onPress={onStopRecording}
+                              accessibilityRole="button"
+                              accessibilityLabel="Stop recording consultation"
+                            >
+                              <Text style={styles.stopRecButtonText} numberOfLines={1}>
+                                Stop Recording
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      )}
                 </View>
               )}
 
               {!isRecording && recordingConsentStatus === 'requested' && (
-                <View style={styles.consentBanner}>
+                <View testID="banner-recording-consent-pending" style={styles.consentBanner}>
+                  <View style={styles.consentPendingDot} />
                   <Text style={styles.consentBannerText}>Awaiting patient recording consent</Text>
                   {onApproveConsentPreview && (
                     <TouchableOpacity
@@ -1080,6 +1818,18 @@ export const CallStage: React.FC<CallStageProps> = ({
                       accessibilityLabel="Approve recording consent in local preview"
                     >
                       <Text style={styles.approvePreviewButtonText}>Approve Preview</Text>
+                    </TouchableOpacity>
+                  )}
+                  {onCancelRecordingRequest && (
+                    <TouchableOpacity
+                      testID="btn-cancel-recording-request"
+                      style={styles.cancelConsentButton}
+                      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                      onPress={() => void onCancelRecordingRequest()}
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancel recording request"
+                    >
+                      <Text style={styles.cancelConsentButtonText}>Cancel</Text>
                     </TouchableOpacity>
                   )}
                 </View>
@@ -1132,6 +1882,10 @@ export const CallStage: React.FC<CallStageProps> = ({
               isCompactStage && styles.drawerOverlayCompact
             ]}
           >
+            {renderParticipantsDrawer ? (
+              renderParticipantsDrawer()
+            ) : (
+              <>
             <View style={styles.rosterHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spaceScale.xs }}>
                 <Text style={styles.rosterTitle}>Participants</Text>
@@ -1249,29 +2003,37 @@ export const CallStage: React.FC<CallStageProps> = ({
 
               {/* Remote Participants */}
               {deduplicatedRemotes.length > 0 ? (
-                deduplicatedRemotes.map((p) => (
-                  <View key={p.identity} style={styles.rosterParticipantItem}>
-                    <View>
-                      <Text style={styles.rosterParticipantName}>{p.name}</Text>
-                      <Text
-                        style={[
-                          styles.rosterParticipantStatusBadge,
-                          p.status === 'Waiting to join' && {
-                            backgroundColor: resolvedColors.warningBg,
-                            color: resolvedColors.warningText
-                          }
-                        ]}
-                      >
-                        {p.status || 'In call'}
-                      </Text>
+                deduplicatedRemotes.map((p) => {
+                  const micActive = Boolean(
+                    p.isMicActive ?? (p as { isMicEnabled?: boolean }).isMicEnabled
+                  );
+                  const camActive = Boolean(
+                    p.isCameraActive ?? (p as { isCameraEnabled?: boolean }).isCameraEnabled
+                  );
+                  return (
+                    <View key={p.identity} style={styles.rosterParticipantItem}>
+                      <View>
+                        <Text style={styles.rosterParticipantName}>{p.name}</Text>
+                        <Text
+                          style={[
+                            styles.rosterParticipantStatusBadge,
+                            p.status === 'Waiting to join' && {
+                              backgroundColor: resolvedColors.warningBg,
+                              color: resolvedColors.warningText
+                            }
+                          ]}
+                        >
+                          {p.status || 'In call'}
+                        </Text>
+                      </View>
+                      <View style={styles.rosterStatusIcons}>
+                        {renderRosterMicIcon(micActive)}
+                        {renderRosterCamIcon(camActive)}
+                        {p.isScreenSharing && renderRosterScreenIcon()}
+                      </View>
                     </View>
-                    <View style={styles.rosterStatusIcons}>
-                      {renderRosterMicIcon(Boolean(p.isMicActive))}
-                      {renderRosterCamIcon(Boolean(p.isCameraActive))}
-                      {p.isScreenSharing && renderRosterScreenIcon()}
-                    </View>
-                  </View>
-                ))
+                  );
+                })
               ) : (
                 <View style={styles.rosterParticipantItem}>
                   <View>
@@ -1295,6 +2057,8 @@ export const CallStage: React.FC<CallStageProps> = ({
                 </View>
               )}
             </ScrollView>
+              </>
+            )}
           </View>
         )}
       </View>
@@ -1381,67 +2145,104 @@ function createStyles(
     left: spaceScale.md,
     right: spaceScale.md,
     zIndex: 30,
-    gap: spaceScale.xs,
+    gap: spaceScale.sm,
     ...(isLiveWebDom
       ? {
           paddingTop: 'env(safe-area-inset-top)' as any
         }
       : {})
   },
+  stageAlertsOverlayCompact: {
+    top: 52
+  },
   recBanner: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
     alignSelf: 'center',
     alignItems: 'center',
     justifyContent: 'center',
+    height: 36,
+    minHeight: 36,
+    maxHeight: 36,
     maxWidth: 520,
-    gap: spaceScale.sm,
-    backgroundColor: c.emergencyBg,
-    borderColor: c.emergencyBorder,
+    overflow: 'hidden',
+    backgroundColor: isLiveWebDom ? darkColors.overlay : darkColors.surface,
+    borderColor: darkColors.borderDark,
     borderWidth: sizes.borderWidth,
-    borderRadius: radiusScale.lg,
-    paddingHorizontal: spaceScale.md,
-    paddingVertical: spaceScale.xs,
-    ...s.md
+    borderRadius: radiusScale.full,
+    paddingLeft: spaceScale.md,
+    paddingRight: spaceScale.md,
+    paddingVertical: 0,
+    ...(isLiveWebDom
+      ? {
+          backdropFilter: 'blur(16px)' as any,
+          WebkitBackdropFilter: 'blur(16px)' as any,
+          transition: 'padding-right 480ms cubic-bezier(0.4, 0, 0.2, 1)' as any
+        }
+      : {}),
+    ...s.lg
   },
-  recDotContainer: {
+  recBannerBalanced: {
+    paddingRight: spaceScale.md
+  },
+  recBannerWithAction: {
+    paddingRight: spaceScale.xs
+  },
+  recCoreTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spaceScale.xs
+    height: '100%'
+  },
+  recDetailsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: '100%'
   },
   recDot: {
-    width: 10,
-    height: 10,
+    width: 8,
+    height: 8,
     borderRadius: radiusScale.full,
-    backgroundColor: c.emergency
+    backgroundColor: darkColors.emergency
   },
   recText: {
     fontSize: fontSizeScale.xs,
     fontWeight: '700',
-    color: c.emergencyText
+    letterSpacing: 0.6,
+    color: darkColors.emergencyText
+  },
+  recTextPadded: {
+    paddingLeft: spaceScale.sm
   },
   recTimer: {
     fontSize: fontSizeScale.xs,
-    fontWeight: '700',
-    color: c.emergencyText
+    fontWeight: '600',
+    color: darkColors.text,
+    fontVariant: ['tabular-nums']
+  },
+  recTimerPadded: {
+    paddingLeft: spaceScale.sm
   },
   recLabel: {
+    paddingLeft: spaceScale.sm + 2,
     fontSize: fontSizeScale.xs,
-    color: c.emergencyText
+    fontWeight: '500',
+    color: darkColors.textSecondary
   },
   stopRecButton: {
-    minHeight: sizes.touchTarget,
-    paddingHorizontal: spaceScale.sm,
-    backgroundColor: c.emergency,
-    borderRadius: radiusScale.xs,
+    marginLeft: spaceScale.sm + 2,
+    height: 28,
+    minHeight: 28,
+    paddingHorizontal: spaceScale.md,
+    paddingVertical: 0,
+    backgroundColor: darkColors.emergency,
+    borderRadius: radiusScale.full,
     justifyContent: 'center',
     alignItems: 'center',
-    marginLeft: spaceScale.xs,
     ...s.dangerSm
   },
   stopRecButtonText: {
     fontSize: fontSizeScale.xs,
-    fontWeight: '700',
+    fontWeight: '600',
     color: onDark
   },
   consentBanner: {
@@ -1450,52 +2251,89 @@ function createStyles(
     alignSelf: 'center',
     alignItems: 'center',
     justifyContent: 'center',
+    minHeight: 36,
     maxWidth: 520,
     gap: spaceScale.sm,
-    backgroundColor: c.warningBg,
-    borderColor: c.warningBorder,
+    backgroundColor: isLiveWebDom ? darkColors.overlay : darkColors.surface,
+    borderColor: darkColors.warningBorder,
     borderWidth: sizes.borderWidth,
-    borderRadius: radiusScale.lg,
-    paddingHorizontal: spaceScale.md,
+    borderRadius: radiusScale.full,
+    paddingLeft: spaceScale.md,
+    paddingRight: spaceScale.xs + 2,
     paddingVertical: spaceScale.xs,
-    ...s.md
+    ...(isLiveWebDom
+      ? {
+          backdropFilter: 'blur(16px)' as any,
+          WebkitBackdropFilter: 'blur(16px)' as any
+        }
+      : {}),
+    ...s.lg
+  },
+  consentPendingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: radiusScale.full,
+    backgroundColor: darkColors.warning
   },
   consentBannerText: {
     fontSize: fontSizeScale.xs,
     fontWeight: '600',
-    color: c.warningText
+    color: darkColors.warningText,
+    paddingRight: spaceScale.xs
+  },
+  cancelConsentButton: {
+    height: 28,
+    minHeight: 28,
+    paddingHorizontal: spaceScale.md,
+    borderRadius: radiusScale.full,
+    backgroundColor: darkColors.surfaceMuted,
+    borderWidth: sizes.borderWidth,
+    borderColor: darkColors.borderDark,
+    justifyContent: 'center',
+    alignItems: 'center'
+  },
+  cancelConsentButtonText: {
+    fontSize: fontSizeScale.xs,
+    fontWeight: '600',
+    color: darkColors.text
   },
   networkBanner: {
     alignSelf: 'center',
     alignItems: 'center',
     justifyContent: 'center',
     maxWidth: 520,
-    backgroundColor: c.warningBg,
-    borderColor: c.warningBorder,
+    backgroundColor: isLiveWebDom ? darkColors.overlay : darkColors.surface,
+    borderColor: darkColors.warningBorder,
     borderWidth: sizes.borderWidth,
-    borderRadius: radiusScale.lg,
+    borderRadius: radiusScale.full,
     paddingHorizontal: spaceScale.md,
-    paddingVertical: spaceScale.xs,
-    ...s.md
+    paddingVertical: 7,
+    ...(isLiveWebDom
+      ? {
+          backdropFilter: 'blur(16px)' as any,
+          WebkitBackdropFilter: 'blur(16px)' as any
+        }
+      : {}),
+    ...s.lg
   },
   networkBannerCritical: {
-    backgroundColor: c.emergencyBg,
-    borderColor: c.emergencyBorder
+    backgroundColor: isLiveWebDom ? darkColors.overlay : darkColors.surface,
+    borderColor: darkColors.emergencyBorder
   },
   networkBannerText: {
     fontSize: fontSizeScale.xs,
     fontWeight: '600',
-    color: c.warningText,
+    color: darkColors.warningText,
     textAlign: 'center'
   },
   networkBannerTextCritical: {
-    color: c.emergencyText
+    color: darkColors.emergencyText
   },
   approvePreviewButton: {
-    minHeight: sizes.touchTarget,
-    paddingHorizontal: spaceScale.sm,
-    backgroundColor: c.warning,
-    borderRadius: radiusScale.xs,
+    minHeight: 32,
+    paddingHorizontal: spaceScale.md,
+    backgroundColor: darkColors.warning,
+    borderRadius: radiusScale.full,
     justifyContent: 'center',
     alignItems: 'center',
     ...s.sm
@@ -1503,7 +2341,7 @@ function createStyles(
   approvePreviewButtonText: {
     fontSize: fontSizeScale.xs,
     fontWeight: '700',
-    color: c.onPrimary
+    color: darkColors.textInverted
   },
   stageBody: {
     flex: 1,
@@ -1514,6 +2352,45 @@ function createStyles(
     flex: 1,
     position: 'relative',
     backgroundColor: c.surfaceInverse,
+    justifyContent: 'center',
+    alignItems: 'center'
+  },
+  callDurationPill: {
+    position: 'absolute',
+    top: spaceScale.md,
+    left: spaceScale.md,
+    zIndex: 25,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spaceScale.sm,
+    backgroundColor: isLiveWebDom ? darkColors.overlay : darkColors.surface,
+    borderColor: darkColors.borderDark,
+    borderWidth: sizes.borderWidth,
+    borderRadius: radiusScale.full,
+    paddingHorizontal: spaceScale.md,
+    paddingVertical: 6,
+    ...(isLiveWebDom
+      ? {
+          backdropFilter: 'blur(12px)' as any,
+          WebkitBackdropFilter: 'blur(12px)' as any
+        }
+      : {}),
+    ...s.sm
+  },
+  callDurationDot: {
+    width: 7,
+    height: 7,
+    borderRadius: radiusScale.full
+  },
+  callDurationText: {
+    fontSize: fontSizeScale.xs,
+    fontWeight: '600',
+    color: darkColors.text,
+    fontVariant: ['tabular-nums']
+  },
+  remotePlaceholderStage: {
+    width: '100%',
+    height: '100%',
     justifyContent: 'center',
     alignItems: 'center'
   },
@@ -1540,6 +2417,52 @@ function createStyles(
     fontWeight: '700',
     color: c.textInverted,
     marginBottom: spaceScale.xxs
+  },
+  remotePlaceholderNameplate: {
+    position: 'absolute',
+    left: spaceScale.lg,
+    bottom: 96,
+    maxWidth: '72%',
+    paddingHorizontal: spaceScale.sm,
+    paddingVertical: spaceScale.xs,
+    borderRadius: radiusScale.full,
+    backgroundColor: darkColors.overlay,
+    borderWidth: sizes.borderWidth,
+    borderColor: darkColors.borderDark,
+    ...(isLiveWebDom
+      ? {
+          backdropFilter: 'blur(12px)' as any,
+          WebkitBackdropFilter: 'blur(12px)' as any
+        }
+      : {})
+  },
+  remotePlaceholderNameText: {
+    fontSize: fontSizeScale.xs,
+    fontWeight: '600',
+    color: darkColors.text
+  },
+  pipNameplate: {
+    position: 'absolute',
+    left: spaceScale.xs,
+    bottom: spaceScale.xs,
+    maxWidth: '88%',
+    paddingHorizontal: spaceScale.xs + 2,
+    paddingVertical: 2,
+    borderRadius: radiusScale.full,
+    backgroundColor: darkColors.overlay,
+    borderWidth: sizes.borderWidth,
+    borderColor: darkColors.borderDark,
+    ...(isLiveWebDom
+      ? {
+          backdropFilter: 'blur(10px)' as any,
+          WebkitBackdropFilter: 'blur(10px)' as any
+        }
+      : {})
+  },
+  pipNameText: {
+    fontSize: fontSizeScale.xs,
+    fontWeight: '600',
+    color: darkColors.text
   },
   remoteStatusRow: {
     flexDirection: 'row',
@@ -1589,23 +2512,53 @@ function createStyles(
   },
   pipCanvas: {
     position: 'absolute',
-    top: spaceScale.md,
-    right: spaceScale.md,
     zIndex: 20,
     borderRadius: radiusScale.md,
     backgroundColor: c.surfaceHighlight,
-    borderWidth: sizes.borderWidth,
+    borderWidth: 2,
     borderColor: c.borderDark,
     overflow: 'hidden',
     justifyContent: 'center',
     alignItems: 'center',
+    ...(isLiveWebDom
+      ? {
+          transition: 'border-color 220ms ease, box-shadow 220ms ease' as any
+        }
+      : {}),
     ...s.lg
+  },
+  pipCanvasDefaultAnchor: {
+    top: spaceScale.md,
+    right: spaceScale.md
   },
   pipCanvasSoloOffset: {
     top: 120
   },
   pipCanvasShareOffset: {
     top: 56
+  },
+  pipCanvasSpeaking: {
+    borderColor: darkColors.primary,
+    ...(isLiveWebDom
+      ? {
+          boxShadow: `0 0 0 2px ${darkColors.primaryBorder}, 0 0 18px ${darkColors.primary}` as any
+        }
+      : {}),
+    ...s.brandSm
+  },
+  pipCanvasDragging: {
+    zIndex: 26
+  },
+  pipDragHandle: {
+    position: 'absolute',
+    top: spaceScale.xs,
+    alignSelf: 'center',
+    zIndex: 10,
+    width: 28,
+    height: 4,
+    borderRadius: radiusScale.full,
+    backgroundColor: darkColors.text,
+    opacity: 0.65
   },
   pipCanvasPortrait: {
     width: 105,
@@ -1657,13 +2610,19 @@ function createStyles(
   },
   moreControlsPopover: {
     marginBottom: spaceScale.sm,
-    minWidth: 196,
-    borderRadius: radiusScale.md,
-    backgroundColor: c.surfaceInverse,
+    minWidth: 212,
+    borderRadius: radiusScale.lg,
+    backgroundColor: isLiveWebDom ? darkColors.overlay : darkColors.surface,
     borderWidth: sizes.borderWidth,
-    borderColor: c.borderDark,
+    borderColor: darkColors.borderDark,
     padding: spaceScale.xs,
-    gap: spaceScale.xs,
+    gap: spaceScale.xxs,
+    ...(isLiveWebDom
+      ? {
+          backdropFilter: 'blur(16px)' as any,
+          WebkitBackdropFilter: 'blur(16px)' as any
+        }
+      : {}),
     ...s.lg
   },
   moreControlRow: {
@@ -1674,10 +2633,25 @@ function createStyles(
     paddingHorizontal: spaceScale.md,
     borderRadius: radiusScale.sm
   },
+  moreControlRowActive: {
+    backgroundColor: c.primary
+  },
   moreControlRowText: {
     fontSize: fontSizeScale.xs,
     fontWeight: '600',
     color: onDark
+  },
+  moreControlRowTextActive: {
+    color: c.onPrimary
+  },
+  moreActiveDot: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 8,
+    height: 8,
+    borderRadius: radiusScale.full,
+    backgroundColor: c.primary
   },
   controlButton: {
     width: sizes.touchTarget,
@@ -1792,11 +2766,11 @@ function createStyles(
     color: c.onPrimary
   },
   chatDrawerContainer: {
-    width: 320,
+    width: 340,
     borderLeftWidth: 1,
-    borderLeftColor: c.borderDark,
+    borderLeftColor: c.border,
     backgroundColor: c.surface,
-    ...s.lg
+    ...s.md
   },
   drawerOverlayCompact: {
     position: 'absolute',
@@ -1823,12 +2797,12 @@ function createStyles(
     paddingHorizontal: 4
   },
   rosterContainer: {
-    width: 320,
+    width: 340,
     borderLeftWidth: 1,
-    borderLeftColor: c.borderDark,
+    borderLeftColor: c.border,
     backgroundColor: c.surface,
     flexDirection: 'column',
-    ...s.lg
+    ...s.md
   },
   rosterHeader: {
     flexDirection: 'row',
@@ -1837,7 +2811,7 @@ function createStyles(
     paddingHorizontal: spaceScale.md,
     paddingVertical: spaceScale.sm,
     borderBottomWidth: 1,
-    borderBottomColor: c.borderDark
+    borderBottomColor: c.border
   },
   rosterTitle: {
     fontSize: fontSizeScale.sm,
@@ -1846,8 +2820,8 @@ function createStyles(
   },
   rosterCloseButton: {
     padding: spaceScale.xs,
-    borderRadius: radiusScale.sm,
-    backgroundColor: c.surfaceMuted,
+    borderRadius: radiusScale.md,
+    backgroundColor: c.transparent,
     minWidth: sizes.touchTarget,
     minHeight: sizes.touchTarget,
     justifyContent: 'center',
@@ -1943,60 +2917,125 @@ function createStyles(
     alignItems: 'center',
     gap: spaceScale.xs
   },
-  soloWarningBanner: {
+  soloWarningWrapper: {
     position: 'absolute',
-    top: spaceScale.md,
-    left: spaceScale.md,
-    right: spaceScale.md,
-    backgroundColor: c.warningBg,
-    borderColor: c.warningBorder,
-    borderWidth: 1,
-    borderRadius: radiusScale.md,
-    padding: spaceScale.md,
+    bottom: sizes.touchTarget + spaceScale.lg + spaceScale.lg,
+    left: spaceScale.lg,
+    right: spaceScale.lg,
+    alignItems: 'center',
+    zIndex: 28,
+    ...(isLiveWebDom
+      ? {
+          marginBottom: 'env(safe-area-inset-bottom)' as any
+        }
+      : {})
+  },
+  soloWarningBanner: {
+    width: '100%',
+    maxWidth: 640,
+    backgroundColor: isLiveWebDom ? darkColors.overlay : darkColors.surface,
+    borderColor: darkColors.borderDark,
+    borderWidth: sizes.borderWidth,
+    borderRadius: radiusScale.xl,
+    paddingHorizontal: spaceScale.lg,
+    paddingVertical: spaceScale.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    zIndex: 30,
-    ...s.md
+    gap: spaceScale.md,
+    ...(isLiveWebDom
+      ? {
+          backdropFilter: 'blur(16px)' as any,
+          WebkitBackdropFilter: 'blur(16px)' as any
+        }
+      : {}),
+    ...s.lg
+  },
+  soloWarningBannerCompact: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: spaceScale.sm
+  },
+  soloWarningContent: {
+    flex: 1,
+    gap: spaceScale.xs
+  },
+  soloWarningHeaderRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: spaceScale.sm
+  },
+  soloWarningDot: {
+    width: 8,
+    height: 8,
+    borderRadius: radiusScale.full,
+    backgroundColor: darkColors.warning
   },
   soloWarningTitle: {
     fontSize: fontSizeScale.sm,
-    fontWeight: '700',
-    color: c.warningText
+    fontWeight: '600',
+    color: darkColors.text
+  },
+  soloWarningCountdownPill: {
+    backgroundColor: darkColors.warningBg,
+    borderColor: darkColors.warningBorder,
+    borderWidth: sizes.borderWidth,
+    borderRadius: radiusScale.full,
+    paddingHorizontal: spaceScale.sm,
+    paddingVertical: spaceScale.xxs
+  },
+  soloWarningCountdownText: {
+    fontSize: fontSizeScale.xs,
+    fontWeight: '600',
+    color: darkColors.warningText,
+    fontVariant: ['tabular-nums']
   },
   soloWarningText: {
     fontSize: fontSizeScale.xs,
-    color: c.warningText,
-    marginTop: 2
+    color: darkColors.textSecondary
+  },
+  soloWarningActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spaceScale.sm
+  },
+  soloWarningActionsCompact: {
+    width: '100%'
+  },
+  soloActionButtonCompact: {
+    flex: 1
   },
   soloStayButton: {
-    backgroundColor: c.primary,
-    paddingHorizontal: spaceScale.sm,
+    backgroundColor: darkColors.text,
+    paddingHorizontal: spaceScale.lg,
     paddingVertical: spaceScale.xs,
-    borderRadius: radiusScale.sm,
+    borderRadius: radiusScale.full,
     minHeight: sizes.touchTarget,
     minWidth: sizes.touchTarget,
     justifyContent: 'center',
     alignItems: 'center'
   },
   soloStayButtonText: {
-    color: c.onPrimary,
-    fontWeight: '700',
+    color: darkColors.textInverted,
+    fontWeight: '600',
     fontSize: fontSizeScale.xs
   },
   soloLeaveButton: {
-    backgroundColor: c.emergency,
-    paddingHorizontal: spaceScale.sm,
+    backgroundColor: darkColors.emergencyBg,
+    borderColor: darkColors.emergencyBorder,
+    borderWidth: sizes.borderWidth,
+    paddingHorizontal: spaceScale.lg,
     paddingVertical: spaceScale.xs,
-    borderRadius: radiusScale.sm,
+    borderRadius: radiusScale.full,
     minHeight: sizes.touchTarget,
     minWidth: sizes.touchTarget,
     justifyContent: 'center',
     alignItems: 'center'
   },
   soloLeaveButtonText: {
-    color: onDark,
-    fontWeight: '700',
+    color: darkColors.emergencyText,
+    fontWeight: '600',
     fontSize: fontSizeScale.xs
   },
   screenSharingBanner: {

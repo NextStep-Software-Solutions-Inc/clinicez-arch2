@@ -31,14 +31,12 @@ export default function ReviewOfSystemsChecklist({
   loading: propLoading,
   embedded = false,
 }: ReviewOfSystemsChecklistProps) {
-  // Dynamic symptom options: injected options -> tenant EHR options -> signs & symptoms catalog
+  // Dynamic symptom options: injected options -> signs & symptoms catalog -> tenant EHR options fallback
+  const needsRemoteOptions = !propOptions || propOptions.length === 0;
+  const catalog = usePhilHealthCatalog('lib_signs_symptoms', needsRemoteOptions);
   const { options: ehrOptions, loading: ehrLoading } = useEhrOptions('ros_symptom', {
-    enabled: !propOptions || propOptions.length === 0,
+    enabled: needsRemoteOptions && !catalog.loading && (!catalog.items || catalog.items.length === 0),
   });
-  const catalog = usePhilHealthCatalog(
-    'lib_signs_symptoms',
-    (!propOptions || propOptions.length === 0) && (!ehrOptions || ehrOptions.length === 0)
-  );
 
   const options: ReviewOfSystemsOption[] = useMemo(() => {
     if (propOptions && propOptions.length > 0) {

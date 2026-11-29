@@ -101,7 +101,7 @@ export default function EdgeServerSwitcherSection() {
     <Card>
       <CardHeader
         title="Edge server & API connectivity"
-        subtitle="Manage whether this device talks to a local on-premise Clinic EZ Edge server or the cloud API."
+        subtitle="Switch between your local clinic server and cloud connection."
         rightAction={
           <Badge
             label={isCustomEdge ? 'Local Edge Server' : 'Default Host'}

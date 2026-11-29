@@ -3,6 +3,11 @@ import { View, StyleSheet, ViewStyle, TextStyle } from 'react-native';
 import ThemedText from './ThemedText';
 import { IconSlot, resolveIconName } from './Icon';
 import { theme } from '../../constants/theme';
+import {
+  buildWebTooltipProps,
+  resolveUiTooltip,
+  SINGLE_LINE_TEXT_STYLE,
+} from './textUtils';
 
 export type BadgeVariant =
   | 'routine'
@@ -24,6 +29,8 @@ export interface BadgeProps {
   textStyle?: TextStyle;
   /** IconName (e.g. "clock"). Legacy emoji glyphs are still resolved for old call sites. */
   icon?: string;
+  /** Hover tooltip override on Web. Defaults to `label` when truncated. Pass `false` to disable. */
+  tooltip?: string | false;
 }
 
 export default function Badge({
@@ -33,16 +40,45 @@ export default function Badge({
   style,
   textStyle,
   icon,
+  tooltip,
 }: BadgeProps) {
   const variantStyles = getVariantStyles(variant);
   const sizeStyles = getSizeStyles(size);
 
+  const tooltipMeta = resolveUiTooltip({
+    tooltip,
+    label,
+  });
+
+  const webTooltipProps = buildWebTooltipProps({
+    slot: 'badge',
+    tooltipText: tooltipMeta.tooltipText,
+    nativeTitle: tooltipMeta.nativeTitle,
+    triggerMode: tooltipMeta.triggerMode,
+  });
+
   return (
-    <View style={[styles.badge, variantStyles.container, sizeStyles.container, style]}>
+    <View
+      {...webTooltipProps}
+      style={[styles.badge, variantStyles.container, sizeStyles.container, style]}
+    >
       {resolveIconName(icon) ? (
         <IconSlot value={icon} size={sizeStyles.iconSize} color={variantStyles.text.color} />
       ) : null}
-      <ThemedText style={[styles.badgeText, sizeStyles.text, variantStyles.text, textStyle]}>{label}</ThemedText>
+      <ThemedText
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        tooltip={false}
+        style={[
+          styles.badgeText,
+          SINGLE_LINE_TEXT_STYLE,
+          sizeStyles.text,
+          variantStyles.text,
+          textStyle,
+        ]}
+      >
+        {label}
+      </ThemedText>
     </View>
   );
 }
@@ -104,14 +140,14 @@ function getSizeStyles(size: 'xs' | 'sm' | 'md') {
     return {
       container: {
         paddingVertical: 1,
-        paddingHorizontal: theme.spacing.xs,
-        borderRadius: theme.radii.xs,
+        paddingHorizontal: theme.spacing.xs + 2,
+        borderRadius: theme.radii.full,
       },
       text: {
-        fontSize: theme.fontSizes.xs - 2,
-        fontWeight: '700' as const,
-        lineHeight: 12,
-        letterSpacing: 0.4,
+        fontSize: theme.fontSizes.xs - 1,
+        fontWeight: '600' as const,
+        lineHeight: 14,
+        letterSpacing: 0.2,
       },
       iconSize: theme.fontSizes.xs - 2,
     };
@@ -119,19 +155,19 @@ function getSizeStyles(size: 'xs' | 'sm' | 'md') {
   if (size === 'sm') {
     return {
       container: {
-        paddingVertical: 1,
-        paddingHorizontal: theme.spacing.sm - 2,
-        borderRadius: theme.radii.xs,
+        paddingVertical: 1.5,
+        paddingHorizontal: theme.spacing.sm,
+        borderRadius: theme.radii.full,
       },
       text: theme.typography.badge,
-      iconSize: theme.fontSizes.xs - 2,
+      iconSize: theme.fontSizes.xs - 1,
     };
   }
   return {
     container: {
-      paddingVertical: 2,
-      paddingHorizontal: theme.spacing.sm,
-      borderRadius: theme.radii.sm,
+      paddingVertical: 2.5,
+      paddingHorizontal: theme.spacing.sm + 2,
+      borderRadius: theme.radii.full,
     },
     text: theme.typography.badge,
     iconSize: theme.fontSizes.xs,
@@ -144,6 +180,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     maxWidth: '100%',
+    minWidth: 0,
+    overflow: 'hidden',
     gap: theme.spacing.xs,
     borderWidth: theme.sizes.borderWidth,
   },

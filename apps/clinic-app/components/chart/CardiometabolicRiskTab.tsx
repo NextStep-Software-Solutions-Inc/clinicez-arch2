@@ -1096,7 +1096,7 @@ export default function CardiometabolicRiskTab({
       <View style={styles.explicitNoticeBanner}>
         <View style={styles.noticeLeftRow}>
           <Icon name="info" size={16} color={theme.colors.primaryDark} />
-          <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={{ flex: 1 }}>
+          <ThemedText variant="smallBold" color={theme.colors.primaryDark} style={{ flex: 1 }}>
             All questions must be explicitly answered. No answers are assumed or defaulted.
           </ThemedText>
         </View>
@@ -2108,7 +2108,7 @@ export default function CardiometabolicRiskTab({
               <ThemedText variant="title" color={currentMeta.color} style={{ marginTop: 2 }}>
                 {currentMeta.label}
               </ThemedText>
-              <ThemedText variant="captionBold" color={currentMeta.color}>
+              <ThemedText variant="small" color={currentMeta.color}>
                 {currentMeta.desc}
               </ThemedText>
             </View>
@@ -2150,10 +2150,10 @@ export default function CardiometabolicRiskTab({
             <View style={styles.overrideAlertBanner}>
               <Icon name="alert" size={theme.sizes.iconSm} color={theme.colors.emergency} />
               <View style={{ flex: 1 }}>
-                <ThemedText variant="captionBold" color={theme.colors.emergency}>
+                <ThemedText variant="smallBold" color={theme.colors.emergency}>
                   CLINICAL CRISIS OVERRIDE ACTIVE
                 </ThemedText>
-                <ThemedText variant="caption" color={theme.colors.emergency}>
+                <ThemedText variant="small" color={theme.colors.emergency}>
                   {cvdCalc.overrideReason}
                 </ThemedText>
               </View>

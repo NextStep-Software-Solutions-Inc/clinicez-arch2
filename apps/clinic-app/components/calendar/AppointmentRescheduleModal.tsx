@@ -1,31 +1,28 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import {
-  View,
-  StyleSheet,
-  Modal,
-  Pressable,
-  TextInput,
-  ScrollView,
-  ActivityIndicator,
-} from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 import ThemedText from '../ui/ThemedText';
 import Icon from '../ui/Icon';
 import Button from '../ui/Button';
+import Chip from '../ui/Chip';
+import Input from '../ui/Input';
 import CustomModal from '../ui/Modal';
 import ValidatedDateInput, { validateDateString } from '../ui/ValidatedDateInput';
 import TimeInput, { validateTimeString } from '../ui/TimeInput';
 import { SlotPicker } from '../roster/SlotPicker';
+import { DoctorChipAvatar, DOCTOR_AVATAR_CHIP_STYLE } from './DoctorChipAvatar';
 import { notify } from '../../utils/feedback';
 import { clinicService } from '../../services/clinicService';
 import { useStaff, formatStaffName } from '../../context/StaffContext';
 import type { ExtendedAppointmentItem } from './types';
 import {
   extractAppointmentScheduleError,
+  formatHumanDateTime,
   getAppointmentLocalDateTime,
   getNextAvailableSlotForToday,
   isAppointmentOverdue,
-  manilaDateTimeToUtcIso,
+  isAppointmentScheduledInPast,
   validateFutureManilaDateTime,
 } from './calendarUtils';
 
@@ -36,15 +33,26 @@ export interface AppointmentRescheduleModalProps {
   onSuccess?: (updatedAppointment: ExtendedAppointmentItem) => void;
   onSubmitReschedule?: (newDate: string, newTime: string, reason: string, doctorId?: string) => void;
   conflictError?: string | null;
-  doctors?: Array<{ id: string; name: string }>;
+  doctors?: Array<{ id: string; name: string; avatarUrl?: string | null }>;
   defaultToToday?: boolean;
 }
+
+const RESCHEDULE_REASON_PRESETS = [
+  'Patient Request',
+  'Doctor Conflict',
+  'Emergency',
+  'Clinic Schedule Change',
+] as const;
 
 function resolveInitialRescheduleSlot(
   appointment: ExtendedAppointmentItem | null,
   defaultToToday: boolean
 ): { date: string; time: string } {
-  if (defaultToToday && appointment && isAppointmentOverdue(appointment)) {
+  if (
+    defaultToToday &&
+    appointment &&
+    (isAppointmentOverdue(appointment) || isAppointmentScheduledInPast(appointment))
+  ) {
     return getNextAvailableSlotForToday();
   }
   if (!appointment?.scheduledAt) {
@@ -67,6 +75,7 @@ export function AppointmentRescheduleModal({
   doctors,
   defaultToToday = false,
 }: AppointmentRescheduleModalProps) {
+  const { isCompact } = useBreakpoint();
   const [newDate, setNewDate] = useState<string>(
     () => resolveInitialRescheduleSlot(appointment, defaultToToday).date
   );
@@ -111,13 +120,13 @@ export function AppointmentRescheduleModal({
     }
   }, [appointment, visible, defaultToToday]);
 
-  let staffDoctors: Array<{ id: string; name: string }> = [];
+  let staffDoctors: Array<{ id: string; name: string; avatarUrl?: string | null }> = [];
   try {
     const staffCtx = useStaff();
     if (staffCtx?.staff && Array.isArray(staffCtx.staff)) {
       staffDoctors = staffCtx.staff
         .filter((s) => s.role === 'Doctor' && s.isActive)
-        .map((d) => ({ id: d.id, name: formatStaffName(d) }));
+        .map((d) => ({ id: d.id, name: formatStaffName(d), avatarUrl: d.avatarUrl }));
     }
   } catch {
     // Handled when outside StaffProvider
@@ -260,303 +269,228 @@ export function AppointmentRescheduleModal({
     }
   };
 
+  const patientCode = (appointment as ExtendedAppointmentItem & { patientCode?: string }).patientCode;
+  const selectedDoctorName =
+    doctorsList.find((d) => d.id === selectedDoctorId)?.name || 'Selected Doctor';
+
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={handleRequestClose}
-    >
-      <View style={styles.overlay}>
-        <Pressable style={styles.backdrop} onPress={handleRequestClose} />
-
-        <View
-          data-testid="appointment-reschedule-modal"
-          testID="appointment-reschedule-modal"
-          role="dialog"
-          aria-modal={true}
-          aria-label={`Reschedule appointment for ${appointment.patientName}`}
-          style={styles.modalCard}
-        >
-          {/* Header */}
-          <View style={styles.header}>
-            <View style={styles.headerTitleWrap}>
-              <ThemedText
-                data-testid="reschedule-title"
-                variant="h3"
-                color={theme.colors.text}
-              >
-                Reschedule for {appointment.patientName}
-              </ThemedText>
-              {appointment.patientId ? (
-                <ThemedText variant="caption" color={theme.colors.textMuted}>
-                  Patient ID: {appointment.patientId}
-                </ThemedText>
-              ) : null}
-            </View>
-
-            <Pressable
-              data-testid="btn-cancel-reschedule"
-              testID="btn-cancel-reschedule"
-              accessibilityRole="button"
-              accessibilityLabel="Cancel"
-              onPress={handleRequestClose}
-              style={({ pressed }) => [
-                styles.closeBtn,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Icon
-                name="close"
-                size={theme.sizes.iconMd}
-                color={theme.colors.textMuted}
-              />
-            </Pressable>
-          </View>
-
-          <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
-            {/* Current Appointment Snapshot */}
-            {currentScheduledInfo ? (
-              <View style={styles.currentSnapshot}>
-                <View style={styles.snapshotRow}>
-                  <Icon name="clock" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                  <ThemedText variant="small" color={theme.colors.textSecondary}>
-                    Currently scheduled:{' '}
-                    <ThemedText variant="smallBold" color={theme.colors.text}>
-                      {currentScheduledInfo.dateStr} at {currentScheduledInfo.formattedTime}
-                    </ThemedText>
-                  </ThemedText>
-                </View>
-                {appointment.doctorName ? (
-                  <View style={styles.snapshotRow}>
-                    <Icon name="stethoscope" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                    <ThemedText variant="small" color={theme.colors.textSecondary}>
-                      Physician:{' '}
-                      <ThemedText variant="smallBold" color={theme.colors.text}>
-                        {appointment.doctorName}
-                      </ThemedText>
-                    </ThemedText>
-                  </View>
-                ) : null}
-              </View>
-            ) : null}
-
-            {/* Conflict Alert Banner */}
-            {activeConflict ? (
-              <View
-                data-testid="conflict-alert"
-                testID="conflict-alert"
-                role="alert"
-                style={styles.conflictAlert}
-              >
-                <Icon
-                  name="alertCircle"
-                  size={theme.sizes.iconSm}
-                  color={theme.colors.emergency}
-                />
-                <ThemedText
-                  variant="small"
-                  color={theme.colors.emergencyText}
-                  style={styles.conflictText}
-                >
-                  {activeConflict}
-                </ThemedText>
-              </View>
-            ) : null}
-
-            {/* Doctor Selection Chips (if doctors available) */}
-            {doctorsList.length > 0 ? (
-              <View style={styles.fieldGroup}>
-                <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
-                  Attending Physician
-                </ThemedText>
-                <View style={styles.doctorChipsContainer}>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => setSelectedDoctorId(null)}
-                    style={[
-                      styles.doctorChip,
-                      selectedDoctorId === null && styles.doctorChipSelected,
-                    ]}
-                  >
-                    <ThemedText
-                      variant="captionBold"
-                      color={selectedDoctorId === null ? theme.colors.onPrimary : theme.colors.text}
-                    >
-                      Unassigned / Any
-                    </ThemedText>
-                  </Pressable>
-                  {doctorsList.map((d) => {
-                    const isSelected = selectedDoctorId === d.id;
-                    return (
-                      <Pressable
-                        key={d.id}
-                        accessibilityRole="button"
-                        onPress={() => setSelectedDoctorId(d.id)}
-                        style={[styles.doctorChip, isSelected && styles.doctorChipSelected]}
-                      >
-                        <ThemedText
-                          variant="captionBold"
-                          color={isSelected ? theme.colors.onPrimary : theme.colors.text}
-                        >
-                          {d.name}
-                        </ThemedText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            ) : null}
-
-            {/* Date & Time Picker Grid */}
-            <View style={styles.dateTimeGrid}>
-              <View style={styles.dateTimeCol}>
-                <ValidatedDateInput
-                  label="New Date (YYYY-MM-DD)"
-                  value={newDate}
-                  onChangeText={(val) => {
-                    setNewDate(val);
-                    if (serverTimeError) setServerTimeError(null);
-                    if (internalConflictError) setInternalConflictError(null);
-                  }}
-                  placeholder="YYYY-MM-DD"
-                  boundaryMode="futureOrToday"
-                  testID="reschedule-date-container"
-                  inputTestID="reschedule-date-input"
-                />
-              </View>
-              <View style={styles.dateTimeCol}>
-                <TimeInput
-                  label="New Time (HH:MM)"
-                  value={newTime}
-                  onChangeText={(val) => {
-                    setNewTime(val);
-                    if (serverTimeError) setServerTimeError(null);
-                    if (internalConflictError) setInternalConflictError(null);
-                  }}
-                  error={timeError}
-                  placeholder="HH:MM"
-                  testID="reschedule-time-container"
-                  inputTestID="reschedule-time-input"
-                />
-              </View>
-            </View>
-
-            {/* Doctor Schedule Time Slots */}
-            {selectedDoctorId ? (
-              <View style={styles.slotPickerSection}>
-                <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.subHeading}>
-                  Doctor Schedule Time Slots ({doctorsList.find((d) => d.id === selectedDoctorId)?.name || 'Selected Doctor'})
-                </ThemedText>
-                <SlotPicker
-                  doctorId={selectedDoctorId}
-                  date={newDate}
-                  selectedSlot={newTime}
-                  onSelectSlot={(slot) => {
-                    const parts = slot.startTime.split(':');
-                    const hhmm = parts.length >= 2 ? `${parts[0]}:${parts[1]}` : slot.startTime;
-                    setNewTime(hhmm);
-                    if (serverTimeError) setServerTimeError(null);
-                    if (internalConflictError) setInternalConflictError(null);
-                  }}
-                />
-              </View>
-            ) : (
-              <View style={styles.noDoctorNotice}>
-                <Icon name="info" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-                <ThemedText variant="caption" color={theme.colors.textMuted} style={{ flex: 1 }}>
-                  Select an attending physician above to view their available schedule slots, or set a custom time directly.
-                </ThemedText>
-              </View>
-            )}
-
-            {/* Reason Input with quick presets */}
-            <View style={styles.fieldGroup}>
-              <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
-                Reason for Rescheduling
-              </ThemedText>
-              <View style={styles.presetChipsRow}>
-                {['Patient Request', 'Doctor Conflict', 'Emergency', 'Clinic Schedule Change'].map(
-                  (preset) => {
-                    const isSelected = reason === preset;
-                    return (
-                      <Pressable
-                        key={preset}
-                        accessibilityRole="button"
-                        onPress={() => setReason(preset)}
-                        style={[styles.presetChip, isSelected && styles.presetChipSelected]}
-                      >
-                        <ThemedText
-                          variant="caption"
-                          color={isSelected ? theme.colors.primaryDark : theme.colors.textSecondary}
-                          style={isSelected ? { fontWeight: '700' } : undefined}
-                        >
-                          {preset}
-                        </ThemedText>
-                      </Pressable>
-                    );
-                  }
-                )}
-              </View>
-              <TextInput
-                data-testid="reschedule-reason-input"
-                testID="reschedule-reason-input"
-                value={reason}
-                onChangeText={setReason}
-                placeholder="Patient request, doctor conflict, emergency..."
-                placeholderTextColor={theme.colors.textLight}
-                style={[styles.input, styles.textArea]}
-                multiline
-                numberOfLines={3}
-              />
-            </View>
-          </ScrollView>
-
-          {/* Footer */}
-          <View style={styles.footer}>
-            <Pressable
-              data-testid="btn-close-reschedule"
-              testID="btn-cancel-reschedule"
-              accessibilityRole="button"
+    <>
+      <CustomModal
+        visible={visible}
+        onClose={handleRequestClose}
+        title="Reschedule appointment"
+        subtitle={
+          patientCode
+            ? `${appointment.patientName} · ${patientCode}`
+            : appointment.patientName
+        }
+        titleTestID="reschedule-title"
+        subtitleTestID="reschedule-subtitle"
+        closeButtonTestID="btn-cancel-reschedule"
+        closeAccessibilityLabel="Cancel"
+        dialogTestID="appointment-reschedule-modal"
+        ariaLabel={`Reschedule appointment for ${appointment.patientName}`}
+        maxWidth={560}
+        footer={
+          <View style={styles.footerActions}>
+            <Button
+              title="Close"
+              variant="secondary"
+              size="sm"
+              testID="btn-close-reschedule"
+              {...({ 'data-testid': 'btn-close-reschedule' } as Record<string, unknown>)}
               accessibilityLabel="Close"
               onPress={handleRequestClose}
               disabled={loading}
-              style={({ pressed }) => [
-                styles.btn,
-                styles.btnSecondary,
-                pressed && styles.pressed,
-              ]}
-            >
-              <ThemedText variant="smallBold" color={theme.colors.text}>
-                Close
-              </ThemedText>
-            </Pressable>
-
-            <Pressable
-              data-testid="btn-confirm-reschedule"
+            />
+            <Button
+              title="Save Reschedule"
+              variant="primary"
+              size="sm"
               testID="btn-confirm-reschedule"
-              accessibilityRole="button"
+              {...({ 'data-testid': 'btn-confirm-reschedule' } as Record<string, unknown>)}
               accessibilityLabel="Save Reschedule"
               onPress={handleSubmit}
+              loading={loading}
               disabled={loading || isScheduleInvalid}
-              style={({ pressed }) => [
-                styles.btn,
-                styles.btnPrimary,
-                (loading || isScheduleInvalid) && styles.disabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              {loading ? (
-                <ActivityIndicator size="small" color={theme.colors.onPrimary} />
-              ) : (
-                <ThemedText variant="smallBold" color={theme.colors.onPrimary}>
-                  Save Reschedule
+            />
+          </View>
+        }
+      >
+        {/* Current Appointment Snapshot */}
+        {currentScheduledInfo ? (
+          <View style={styles.currentSnapshot}>
+            <View style={styles.snapshotRow}>
+              <Icon name="clock" size={theme.sizes.iconSm} color={theme.colors.primary} />
+              <ThemedText variant="small" color={theme.colors.textSecondary}>
+                Currently scheduled:{' '}
+                <ThemedText variant="smallBold" color={theme.colors.text}>
+                  {formatHumanDateTime(currentScheduledInfo.dateStr, currentScheduledInfo.formattedTime)}
                 </ThemedText>
-              )}
-            </Pressable>
+              </ThemedText>
+            </View>
+            {appointment.doctorName ? (
+              <View style={styles.snapshotRow}>
+                <Icon name="physician" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                <ThemedText variant="small" color={theme.colors.textSecondary}>
+                  Physician:{' '}
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    {appointment.doctorName}
+                  </ThemedText>
+                </ThemedText>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* Conflict Alert Banner */}
+        {activeConflict ? (
+          <View
+            data-testid="conflict-alert"
+            testID="conflict-alert"
+            role="alert"
+            style={styles.conflictAlert}
+          >
+            <Icon
+              name="alertCircle"
+              size={theme.sizes.iconSm}
+              color={theme.colors.emergency}
+            />
+            <ThemedText
+              variant="small"
+              color={theme.colors.emergencyText}
+              style={styles.conflictText}
+            >
+              {activeConflict}
+            </ThemedText>
+          </View>
+        ) : null}
+
+        {/* Doctor Selection Chips (if doctors available) */}
+        {doctorsList.length > 0 ? (
+          <View style={styles.fieldGroup}>
+            <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+              Attending Physician
+            </ThemedText>
+            <View style={styles.doctorChipsContainer}>
+              <Chip
+                label="Unassigned / Any"
+                icon="staff"
+                size="sm"
+                active={selectedDoctorId === null}
+                onPress={() => setSelectedDoctorId(null)}
+              />
+              {doctorsList.map((d) => {
+                const isSelected = selectedDoctorId === d.id;
+                return (
+                  <Chip
+                    key={d.id}
+                    label={d.name}
+                    leftElement={
+                      <DoctorChipAvatar
+                        name={d.name}
+                        avatarUrl={d.avatarUrl}
+                        active={isSelected}
+                      />
+                    }
+                    size="sm"
+                    active={isSelected}
+                    style={DOCTOR_AVATAR_CHIP_STYLE}
+                    onPress={() => setSelectedDoctorId(d.id)}
+                  />
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        {/* Date & Time Picker Grid */}
+        <View style={[styles.dateTimeGrid, isCompact && styles.dateTimeGridCompact]}>
+          <View style={styles.dateTimeCol}>
+            <ValidatedDateInput
+              label="New Date"
+              value={newDate}
+              onChangeText={(val) => {
+                setNewDate(val);
+                if (serverTimeError) setServerTimeError(null);
+                if (internalConflictError) setInternalConflictError(null);
+              }}
+              placeholder="YYYY-MM-DD"
+              boundaryMode="futureOrToday"
+              testID="reschedule-date-container"
+              inputTestID="reschedule-date-input"
+            />
+          </View>
+          <View style={styles.dateTimeCol}>
+            <TimeInput
+              label="New Time"
+              value={newTime}
+              onChangeText={(val) => {
+                setNewTime(val);
+                if (serverTimeError) setServerTimeError(null);
+                if (internalConflictError) setInternalConflictError(null);
+              }}
+              error={timeError}
+              placeholder="HH:MM"
+              testID="reschedule-time-container"
+              inputTestID="reschedule-time-input"
+            />
           </View>
         </View>
-      </View>
+
+        {/* Doctor Schedule Time Slots */}
+        {selectedDoctorId ? (
+          <View style={styles.slotPickerSection}>
+            <SlotPicker
+              doctorId={selectedDoctorId}
+              date={newDate}
+              selectedSlot={newTime}
+              headerTitle={`Doctor Schedule Time Slots (${selectedDoctorName})`}
+              onSelectSlot={(slot) => {
+                const parts = slot.startTime.split(':');
+                const hhmm = parts.length >= 2 ? `${parts[0]}:${parts[1]}` : slot.startTime;
+                setNewTime(hhmm);
+                if (serverTimeError) setServerTimeError(null);
+                if (internalConflictError) setInternalConflictError(null);
+              }}
+            />
+          </View>
+        ) : (
+          <View style={styles.noDoctorNotice}>
+            <Icon name="info" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
+            <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.noticeText}>
+              Select an attending physician above to view their available schedule slots, or set a custom time directly.
+            </ThemedText>
+          </View>
+        )}
+
+        {/* Reason Input with quick presets */}
+        <View style={styles.fieldGroup}>
+          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+            Reason for Rescheduling
+          </ThemedText>
+          <View style={styles.presetChipsRow}>
+            {RESCHEDULE_REASON_PRESETS.map((preset) => (
+              <Chip
+                key={preset}
+                label={preset}
+                size="sm"
+                active={reason === preset}
+                onPress={() => setReason(preset)}
+              />
+            ))}
+          </View>
+          <Input
+            testID="reschedule-reason-input"
+            {...({ 'data-testid': 'reschedule-reason-input' } as Record<string, unknown>)}
+            value={reason}
+            onChangeText={setReason}
+            placeholder="Patient request, doctor conflict, emergency..."
+            multiline
+            numberOfLines={3}
+          />
+        </View>
+      </CustomModal>
 
       {/* Discard Confirmation Alert Dialog */}
       {showDiscardConfirm ? (
@@ -567,7 +501,7 @@ export function AppointmentRescheduleModal({
           maxWidth={440}
           testID="discard-reschedule-confirm-modal"
           footer={
-            <>
+            <View style={styles.footerActions}>
               <Button
                 title="Keep Editing"
                 variant="ghost"
@@ -583,10 +517,10 @@ export function AppointmentRescheduleModal({
                   onClose();
                 }}
               />
-            </>
+            </View>
           }
         >
-          <View style={{ gap: theme.spacing.sm }}>
+          <View style={styles.confirmBody}>
             <ThemedText variant="body" color={theme.colors.text}>
               You have unsaved changes to this appointment reschedule. Are you sure you want to discard your changes and close?
             </ThemedText>
@@ -596,53 +530,11 @@ export function AppointmentRescheduleModal({
           </View>
         </CustomModal>
       ) : null}
-    </Modal>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: theme.colors.overlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: theme.spacing.md,
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 520,
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.lg,
-    overflow: 'hidden',
-    ...theme.shadows.lg,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: theme.spacing.lg,
-    borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.border,
-  },
-  headerTitleWrap: {
-    gap: 2,
-    flex: 1,
-    minWidth: 0,
-  },
-  closeBtn: {
-    padding: theme.spacing.xs,
-    borderRadius: theme.radii.sm,
-  },
-  body: {
-    maxHeight: 520,
-  },
-  bodyContent: {
-    padding: theme.spacing.lg,
-    gap: theme.spacing.md,
-  },
   currentSnapshot: {
     backgroundColor: theme.colors.surfaceSubtle,
     borderRadius: theme.radii.md,
@@ -676,28 +568,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
-    marginTop: 2,
-  },
-  doctorChip: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface,
-  },
-  doctorChipSelected: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
   },
   dateTimeGrid: {
     flexDirection: 'row',
     gap: theme.spacing.md,
     alignItems: 'flex-start',
   },
+  dateTimeGridCompact: {
+    flexDirection: 'column',
+    gap: theme.spacing.sm,
+  },
   dateTimeCol: {
     flex: 1,
     minWidth: 0,
+    width: '100%',
   },
   slotPickerSection: {
     padding: theme.spacing.md,
@@ -705,10 +589,6 @@ const styles = StyleSheet.create({
     borderRadius: theme.radii.md,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
-    gap: theme.spacing.sm,
-  },
-  subHeading: {
-    marginBottom: 2,
   },
   noDoctorNotice: {
     flexDirection: 'row',
@@ -720,67 +600,23 @@ const styles = StyleSheet.create({
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
   },
+  noticeText: {
+    flex: 1,
+  },
   presetChipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
-    marginBottom: 4,
+    marginBottom: theme.spacing.xs,
   },
-  presetChip: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 4,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  presetChipSelected: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-  },
-  input: {
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radii.md,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    color: theme.colors.text,
-  },
-  textArea: {
-    minHeight: 70,
-    textAlignVertical: 'top',
-  },
-  footer: {
+  footerActions: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
     alignItems: 'center',
     gap: theme.spacing.sm,
-    padding: theme.spacing.md,
-    borderTopWidth: theme.sizes.borderWidth,
-    borderTopColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceSubtle,
   },
-  btn: {
-    paddingHorizontal: theme.spacing.lg,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radii.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  btnPrimary: {
-    backgroundColor: theme.colors.primary,
-  },
-  btnSecondary: {
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  disabled: {
-    opacity: 0.6,
-  },
-  pressed: {
-    opacity: 0.75,
+  confirmBody: {
+    gap: theme.spacing.sm,
   },
 });
 

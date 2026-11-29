@@ -67,7 +67,7 @@ export default function RejectionReasonModal({
         <View style={styles.contextBox}>
           <View style={styles.contextHeader}>
             <Icon name="alert" size={14} color={theme.colors.emergencyText} />
-            <ThemedText variant="captionBold" color={theme.colors.emergencyText}>
+            <ThemedText variant="smallBold" color={theme.colors.emergencyText}>
               Quarantine Rejection
             </ThemedText>
             <Badge label="Clinical Review" variant="emergency" size="sm" />
@@ -76,18 +76,18 @@ export default function RejectionReasonModal({
             {documentTitle || fileName || 'Outside Document'}
           </ThemedText>
           {fileName && documentTitle && documentTitle !== fileName ? (
-            <ThemedText variant="caption" color={theme.colors.textSecondary}>
+            <ThemedText variant="small" color={theme.colors.textSecondary}>
               File: {fileName}
             </ThemedText>
           ) : null}
-          <ThemedText variant="caption" color={theme.colors.textMuted}>
+          <ThemedText variant="small" color={theme.colors.textMuted}>
             Uploaded by patient during registration. Specifying an exact clinical rationale is required.
           </ThemedText>
         </View>
 
         {/* Reason Presets */}
         <View style={styles.section}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+          <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
             Select Standard Clinical Reason *
           </ThemedText>
           <View style={styles.presetGrid}>
@@ -108,7 +108,7 @@ export default function RejectionReasonModal({
                   accessibilityState={{ selected: isSelected }}
                 >
                   <ThemedText
-                    variant="captionBold"
+                    variant="smallBold"
                     color={isSelected ? theme.colors.emergencyText : theme.colors.textSecondary}
                   >
                     {preset}

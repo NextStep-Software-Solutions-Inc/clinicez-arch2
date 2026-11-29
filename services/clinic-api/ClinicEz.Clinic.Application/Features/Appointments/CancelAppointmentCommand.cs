@@ -27,6 +27,7 @@ public sealed class CancelAppointmentCommandHandler : IRequestHandler<CancelAppo
     private readonly IInteropPublisher? _publisher;
     private readonly IRepository<Patient>? _patientRepo;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly IPatientAppointmentPublisher? _appointmentPublisher;
 
     public CancelAppointmentCommandHandler(
         IRepository<Appointment> appointmentRepo,
@@ -34,7 +35,8 @@ public sealed class CancelAppointmentCommandHandler : IRequestHandler<CancelAppo
         IAppointmentNotificationDispatcher? dispatcher = null,
         IInteropPublisher? publisher = null,
         IRepository<Patient>? patientRepo = null,
-        ICommsEligibilityPublisher? eligibilityPublisher = null)
+        ICommsEligibilityPublisher? eligibilityPublisher = null,
+        IPatientAppointmentPublisher? appointmentPublisher = null)
     {
         _appointmentRepo = appointmentRepo;
         _unitOfWork = unitOfWork;
@@ -42,6 +44,7 @@ public sealed class CancelAppointmentCommandHandler : IRequestHandler<CancelAppo
         _publisher = publisher;
         _patientRepo = patientRepo;
         _eligibilityPublisher = eligibilityPublisher;
+        _appointmentPublisher = appointmentPublisher;
     }
 
     public async Task<AppointmentDto> Handle(CancelAppointmentCommand request, CancellationToken ct)
@@ -69,6 +72,13 @@ public sealed class CancelAppointmentCommandHandler : IRequestHandler<CancelAppo
         {
             await _dispatcher.DispatchAlertAsync(appointment, AppointmentAlertKinds.Cancelled, ct);
             await _dispatcher.DispatchStaffNotificationAsync(appointment, "cancelled", ct);
+        }
+
+        if (_appointmentPublisher != null)
+        {
+            await _appointmentPublisher.PublishAppointmentUpdatedAsync(
+                AppointmentSyncPayloadFactory.Create(appointment),
+                ct);
         }
 
         var revokeNow = DateTime.UtcNow;

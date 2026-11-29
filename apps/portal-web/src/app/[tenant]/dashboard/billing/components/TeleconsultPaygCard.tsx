@@ -57,6 +57,12 @@ export function TeleconsultPaygCard({ tenantSlug, className }: TeleconsultPaygCa
   }, [billing]);
 
   const ratePerMinute = billing?.ratePerMinutePhp ?? 5.0;
+  const prepaidBalancePhp = billing?.prepaidBalancePhp ?? 0;
+  const isPrepaidInsufficient =
+    isEnabled &&
+    billingMode === "Prepaid" &&
+    ratePerMinute > 0 &&
+    prepaidBalancePhp < ratePerMinute;
 
   // Live minute calculations
   const postpaidConvertedMinutes =
@@ -154,16 +160,26 @@ export function TeleconsultPaygCard({ tenantSlug, className }: TeleconsultPaygCa
               <CardTitle className="text-lg font-bold text-card-foreground">
                 Video Teleconsultation
               </CardTitle>
-              <Badge
-                variant="outline"
-                className={
-                  isEnabled
-                    ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20 text-xs font-semibold"
-                    : "bg-muted text-muted-foreground border-border text-xs font-semibold"
-                }
-              >
-                {isEnabled ? "Active" : "Disabled"}
-              </Badge>
+              {isPrepaidInsufficient ? (
+                <Badge
+                  variant="outline"
+                  data-testid="badge-teleconsult-prepaid-topup"
+                  className="bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25 text-xs font-semibold"
+                >
+                  Active — Top up required
+                </Badge>
+              ) : (
+                <Badge
+                  variant="outline"
+                  className={
+                    isEnabled
+                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20 text-xs font-semibold"
+                      : "bg-muted text-muted-foreground border-border text-xs font-semibold"
+                  }
+                >
+                  {isEnabled ? "Active" : "Disabled"}
+                </Badge>
+              )}
             </div>
             <CardDescription className="text-xs text-muted-foreground">
               Encrypted HD video consultations billed at{" "}
@@ -181,7 +197,6 @@ export function TeleconsultPaygCard({ tenantSlug, className }: TeleconsultPaygCa
               role="switch"
               aria-checked={isEnabled}
               data-testid="toggle-teleconsult-payg"
-              {...({ testID: "toggle-teleconsult-payg" } as any)}
               onClick={() => setIsEnabled((prev) => !prev)}
               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-primary focus:ring-offset-2 ${
                 isEnabled ? "bg-primary" : "bg-muted-foreground/30"
@@ -212,6 +227,26 @@ export function TeleconsultPaygCard({ tenantSlug, className }: TeleconsultPaygCa
             </p>
           </div>
         </div>
+
+        {/* Prepaid Balance Depleted Notice */}
+        {isPrepaidInsufficient && (
+          <div
+            data-testid="banner-prepaid-topup-required"
+            role="status"
+            className="flex gap-3.5 items-start rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-xs text-amber-900 dark:text-amber-200"
+          >
+            <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold">
+                Prepaid balance below 1-minute minimum (₱{ratePerMinute.toFixed(2)})
+              </p>
+              <p className="leading-relaxed">
+                Clinic workstations keep Teleconsultation locked until your Prepaid balance is at least{" "}
+                <span className="font-semibold">₱{ratePerMinute.toFixed(2)}</span>. Top up credits below to unlock Teleconsultation across your clinics.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Mode Selector & Configuration (disabled when teleconsultation is off) */}
         <div
@@ -460,7 +495,6 @@ export function TeleconsultPaygCard({ tenantSlug, className }: TeleconsultPaygCa
           <Button
             type="button"
             data-testid="btn-save-teleconsult-payg"
-            {...({ testID: "btn-save-teleconsult-payg" } as any)}
             onClick={handleSave}
             disabled={isSaving}
             className="rounded-xl px-6 py-2.5 text-xs font-bold text-primary-foreground bg-primary hover:bg-primary/90 transition-colors shadow-xs"

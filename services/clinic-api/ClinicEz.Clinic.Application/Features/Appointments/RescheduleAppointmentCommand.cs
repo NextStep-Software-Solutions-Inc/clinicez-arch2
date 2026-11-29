@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Appointments.Services;
 using ClinicEz.Clinic.Domain.Entities;
@@ -60,6 +62,7 @@ public sealed class RescheduleAppointmentCommandHandler : IRequestHandler<Resche
     private readonly IInteropPublisher? _publisher;
     private readonly IRepository<Patient>? _patientRepo;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly IPatientAppointmentPublisher? _appointmentPublisher;
 
     public RescheduleAppointmentCommandHandler(
         IRepository<Appointment> appointmentRepo,
@@ -67,7 +70,8 @@ public sealed class RescheduleAppointmentCommandHandler : IRequestHandler<Resche
         IAppointmentNotificationDispatcher? dispatcher = null,
         IInteropPublisher? publisher = null,
         IRepository<Patient>? patientRepo = null,
-        ICommsEligibilityPublisher? eligibilityPublisher = null)
+        ICommsEligibilityPublisher? eligibilityPublisher = null,
+        IPatientAppointmentPublisher? appointmentPublisher = null)
     {
         _appointmentRepo = appointmentRepo;
         _unitOfWork = unitOfWork;
@@ -75,9 +79,33 @@ public sealed class RescheduleAppointmentCommandHandler : IRequestHandler<Resche
         _publisher = publisher;
         _patientRepo = patientRepo;
         _eligibilityPublisher = eligibilityPublisher;
+        _appointmentPublisher = appointmentPublisher;
     }
 
     public async Task<AppointmentDto> Handle(RescheduleAppointmentCommand request, CancellationToken ct)
+    {
+        var probe = await _appointmentRepo.Query()
+            .AsNoTracking()
+            .Where(a => a.Id == request.Id)
+            .Select(a => new { a.ClinicId, a.DoctorId })
+            .FirstOrDefaultAsync(ct);
+
+        if (probe == null)
+        {
+            throw new KeyNotFoundException($"Appointment with ID {request.Id} was not found.");
+        }
+
+        if (!probe.DoctorId.HasValue)
+        {
+            return await HandleCoreAsync(request, ct);
+        }
+
+        var targetDate = DateOnly.FromDateTime(AppointmentScheduleValidation.NormalizeToUtc(request.NewScheduledAt));
+        var key = ClinicConcurrencyGate.DoctorScheduleKey(probe.ClinicId, probe.DoctorId.Value, targetDate);
+        return await ClinicConcurrencyGate.ExecuteAsync(key, () => HandleCoreAsync(request, ct), ct);
+    }
+
+    private async Task<AppointmentDto> HandleCoreAsync(RescheduleAppointmentCommand request, CancellationToken ct)
     {
         var appointment = await _appointmentRepo.Query()
             .FirstOrDefaultAsync(a => a.Id == request.Id, ct);
@@ -137,6 +165,13 @@ public sealed class RescheduleAppointmentCommandHandler : IRequestHandler<Resche
         {
             await _dispatcher.DispatchAlertAsync(appointment, AppointmentAlertKinds.Rescheduled, ct);
             await _dispatcher.DispatchStaffNotificationAsync(appointment, "rescheduled", ct);
+        }
+
+        if (_appointmentPublisher != null)
+        {
+            await _appointmentPublisher.PublishAppointmentUpdatedAsync(
+                AppointmentSyncPayloadFactory.Create(appointment),
+                ct);
         }
 
         var grantNow = DateTime.UtcNow;

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common;
 using ClinicEz.Clinic.Application.Common.DTOs;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Consultations.DTOs;
 using ClinicEz.Clinic.Application.Features.Prescriptions.DTOs;
@@ -119,7 +120,13 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
         _eligibilityPublisher = eligibilityPublisher;
     }
 
-    public async Task<ConsultationEncounterDto> Handle(SignConsultationCommand request, CancellationToken cancellationToken)
+    public Task<ConsultationEncounterDto> Handle(SignConsultationCommand request, CancellationToken cancellationToken)
+    {
+        var key = ClinicConcurrencyGate.ConsultationWriteKey(_clinicContext.ClinicId, request.Id);
+        return ClinicConcurrencyGate.ExecuteAsync(key, () => HandleCoreAsync(request, cancellationToken), cancellationToken);
+    }
+
+    private async Task<ConsultationEncounterDto> HandleCoreAsync(SignConsultationCommand request, CancellationToken cancellationToken)
     {
         var targetPharmacy = ParseTargetPharmacy(request);
 

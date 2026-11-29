@@ -321,7 +321,7 @@ export default function ServicesCatalogTab({
       <Card>
         <CardHeader
           title="Fee Schedule & Services Catalog"
-          subtitle="Fees, outpatient consultations, diagnostic procedures, and clinical price lists"
+          subtitle="Consultations, lab tests, procedures, and fees"
           rightAction={
             <View style={styles.headerActions}>
               <Button title="Add service item" icon="plus" onPress={handleOpenAdd} />
@@ -379,7 +379,7 @@ export default function ServicesCatalogTab({
                   ? 'Add Philippine primary care dental presets (oral prophylaxis, restorative fillings, exodontia, sealants, etc.) to your clinic fee schedule.'
                   : selectedCategory === 'All'
                   ? 'Add consultation fees and medical procedures to your clinic price list.'
-                  : `No items in ${selectedCategory} category yet.`
+                  : `No items in ${SERVICE_CATEGORY_LABEL[selectedCategory] ?? selectedCategory} category yet.`
               }
               actionTitle={selectedCategory === 'Dental' ? 'Seed Dental Services' : 'Add first service'}
               onAction={selectedCategory === 'Dental' ? handleSeedDentalServices : handleOpenAdd}
@@ -392,7 +392,7 @@ export default function ServicesCatalogTab({
                     <View style={styles.serviceTitleRow}>
                       <ThemedText variant="bodyBold">{item.name}</ThemedText>
                       <Badge label={item.code} variant="outline" size="sm" />
-                      <Badge label={item.category} variant="neutral" size="sm" />
+                      <Badge label={SERVICE_CATEGORY_LABEL[item.category] ?? item.category} variant="neutral" size="sm" />
                       {!item.isActive && <Badge label="Inactive" variant="emergency" size="sm" />}
                       {item.philHealthCode?.trim() ? (
                         <Badge label={`PhilHealth: ${item.philHealthCode.trim()}`} variant="success" size="sm" />
@@ -505,11 +505,11 @@ export default function ServicesCatalogTab({
         />
 
         <FieldGroup label="Category">
-          <View style={styles.chipRow}>
+          <View style={styles.modalChipRow}>
             {['Consultation', 'Procedure', 'Diagnostic', 'Dental', 'Medicine', 'NursingService'].map((cat) => (
               <Chip
                 key={cat}
-                label={cat}
+                label={SERVICE_CATEGORY_LABEL[cat] ?? cat}
                 active={itemCategory === cat}
                 onPress={() => setItemCategory(cat)}
               />
@@ -591,11 +591,11 @@ export default function ServicesCatalogTab({
         />
 
         <FieldGroup label="Category">
-          <View style={styles.chipRow}>
+          <View style={styles.modalChipRow}>
             {['Consultation', 'Procedure', 'Diagnostic', 'Dental', 'Medicine', 'NursingService'].map((cat) => (
               <Chip
                 key={cat}
-                label={cat}
+                label={SERVICE_CATEGORY_LABEL[cat] ?? cat}
                 active={editCategory === cat}
                 onPress={() => setEditCategory(cat)}
               />
@@ -668,6 +668,12 @@ const styles = StyleSheet.create({
   },
   serviceList: {
     gap: theme.spacing.sm,
+  },
+  modalChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
   },
   serviceItem: {
     flexDirection: 'row',

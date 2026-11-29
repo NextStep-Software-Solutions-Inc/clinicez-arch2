@@ -60,7 +60,7 @@ export default function CashierStationSettingsCard({
     <Card>
       <CardHeader
         title="Billing & Cashier Station"
-        subtitle="Configure whether payments and official receipts are handled directly at the Clinic Desk or routed to a Centralized Cashier Counter"
+        subtitle="Choose where payments and official receipts are collected"
       />
       <CardContent>
         {showSkeletons ? (

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, Pressable } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
@@ -65,9 +65,9 @@ export default function WorkflowModeSelector({
         : 'Draft save failed';
       if (onRetryDraftSave) {
         return (
-          <TouchableOpacity
+          <Pressable
             onPress={onRetryDraftSave}
-            style={[styles.draftPill, styles.draftPillError]}
+            style={({ pressed }) => [styles.draftPill, styles.draftPillError, pressed && { opacity: 0.85 }]}
             testID="workflow-draft-status-indicator"
             accessibilityRole="button"
             accessibilityLabel="Retry saving consultation draft"
@@ -80,7 +80,7 @@ export default function WorkflowModeSelector({
             <ThemedText variant="caption" color={theme.colors.emergencyText}>
               {label}
             </ThemedText>
-          </TouchableOpacity>
+          </Pressable>
         );
       }
       return (
@@ -160,12 +160,13 @@ export default function WorkflowModeSelector({
       </View>
 
       <View style={styles.toggleContainer}>
-        <TouchableOpacity
+        <Pressable
           disabled={disabled}
           onPress={() => onChange('Regular')}
-          style={[
+          style={({ pressed }) => [
             styles.toggleBtn,
             !isYakap && styles.activeRegularBtn,
+            pressed && !disabled && { opacity: 0.85 },
           ]}
         >
           <Icon
@@ -179,14 +180,15 @@ export default function WorkflowModeSelector({
           >
             Regular Consultation
           </ThemedText>
-        </TouchableOpacity>
+        </Pressable>
 
-        <TouchableOpacity
+        <Pressable
           disabled={disabled}
           onPress={() => onChange('YakapAvailment')}
-          style={[
+          style={({ pressed }) => [
             styles.toggleBtn,
             isYakap && styles.activeYakapBtn,
+            pressed && !disabled && { opacity: 0.85 },
           ]}
         >
           <Icon
@@ -200,7 +202,7 @@ export default function WorkflowModeSelector({
           >
             Yakap Availment
           </ThemedText>
-        </TouchableOpacity>
+        </Pressable>
       </View>
 
       {isYakap && onChangeAtc ? (

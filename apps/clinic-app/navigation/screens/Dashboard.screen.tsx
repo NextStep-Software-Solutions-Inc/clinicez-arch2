@@ -1,13 +1,18 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { View, StyleSheet, ScrollView, RefreshControl, Pressable, Platform } from 'react-native';
+import { View, StyleSheet, ScrollView, RefreshControl, useWindowDimensions } from 'react-native';
 import { useNavigation, useFocusEffect, useRoute } from '@react-navigation/native';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
 import { usePersistedScrollPosition } from '../../hooks/usePersistedScrollPosition';
+import { useIsolatedActionState } from '../../hooks/useIsolatedActionState';
 import {
   ThemedText,
   Badge,
   BadgeVariant,
   Button,
+  Chip,
+  Tabs,
+  SearchBar,
+  ActionMenu,
   Card,
   CardHeader,
   CardContent,
@@ -22,7 +27,6 @@ import {
   SkeletonStat,
   Icon,
 } from '@ui';
-import SegmentedControl from '@ui/SegmentedControl';
 import { ResponsiveLayout } from '@layout';
 import { theme } from '@constants/theme';
 import { useClinic } from '@context/ClinicContext';
@@ -313,13 +317,42 @@ const EMPTY_TRIAGE: TriageForm = {
   dispensedItems: [],
 };
 
-function DataRow({ label, value, emphasize }: { label: string; value: string | number; emphasize?: boolean }) {
+function DataRow({
+  label,
+  value,
+  emphasize,
+  striped,
+  isLast,
+}: {
+  label: string;
+  value: string | number;
+  emphasize?: boolean;
+  striped?: boolean;
+  isLast?: boolean;
+}) {
   return (
-    <View style={styles.dataRow}>
-      <ThemedText variant="body" color={theme.colors.textSecondary} style={styles.dataLabel}>
+    <View
+      style={[
+        styles.dataRow,
+        striped && styles.dataRowStriped,
+        emphasize && styles.dataRowEmphasize,
+        isLast && styles.dataRowLast,
+      ]}
+    >
+      <ThemedText
+        variant={emphasize ? 'bodyBold' : 'body'}
+        color={emphasize ? theme.colors.text : theme.colors.textSecondary}
+        style={styles.dataLabel}
+      >
         {label}
       </ThemedText>
-      <ThemedText variant={emphasize ? 'bodyBold' : 'body'}>{value}</ThemedText>
+      <ThemedText
+        variant={emphasize ? 'bodyBold' : 'body'}
+        color={theme.colors.text}
+        style={styles.reportZebraValue}
+      >
+        {value}
+      </ThemedText>
     </View>
   );
 }
@@ -348,11 +381,13 @@ function formatTimeOnly(timeStr?: string | null): string {
 }
 
 function formatDateRangeLabel(start?: string, end?: string): string {
-  if (!start && !end) return 'All Time';
-  if (start && !end) return `From ${start}`;
-  if (!start && end) return `Up to ${end}`;
-  if (start && end && start === end) return start;
-  return `${start} to ${end}`;
+  const cleanStart = start ? start.slice(0, 10) : '';
+  const cleanEnd = end ? end.slice(0, 10) : '';
+  if (!cleanStart && !cleanEnd) return 'All Time';
+  if (cleanStart && !cleanEnd) return `From ${cleanStart}`;
+  if (!cleanStart && cleanEnd) return `Up to ${cleanEnd}`;
+  if (cleanStart === cleanEnd) return cleanStart;
+  return `${cleanStart} to ${cleanEnd}`;
 }
 
 function computeDatePresetRange(preset: 'today' | 'yesterday' | '7d' | '30d' | 'this_month' | 'all' | 'ytd'): { start: string; end: string } {
@@ -389,6 +424,18 @@ function computeDatePresetRange(preset: 'today' | 'yesterday' | '7d' | '30d' | '
 export default function DashboardScreen({
   route: routeProp,
 }: { route?: { params?: DashboardRouteParams } } = {}) {
+  const { width: viewportWidth } = useWindowDimensions();
+  const isCompactPhone = viewportWidth < 640;
+  const isCompactDateToolbar = viewportWidth < 768;
+  const isTwoColStatGrid = viewportWidth < 1100;
+  const statItemFourStyle = isTwoColStatGrid
+    ? [styles.statItem, isCompactPhone ? styles.statItemTwoColPhone : styles.statItemTwoColTablet]
+    : styles.statItem;
+  const statItemThreeStyle = isCompactPhone
+    ? [styles.statItem, styles.statItemTwoColPhone]
+    : styles.statItem;
+  const statRowStyle = isCompactPhone ? [styles.statRow, styles.statRowCompact] : styles.statRow;
+
   const navigation = useNavigation<any>();
   const hookRoute = useOptionalDashboardRoute();
   const routeParams = routeProp?.params ?? hookRoute?.params;
@@ -413,7 +460,7 @@ export default function DashboardScreen({
   const [healthScreeningsByQueueId, setHealthScreeningsByQueueId] = useState<Record<string, HealthScreeningRecord | null>>({});
   const screeningHydrationSeqRef = useRef(0);
   const lastScreeningKeyRef = useRef<string>('');
-  const [openingScreeningQueueId, setOpeningScreeningQueueId] = useState<string | null>(null);
+  const { isBusy: isActionBusy, runAction } = useIsolatedActionState();
   const [screeningModalVisible, setScreeningModalVisible] = useState(false);
   const [screeningPatient, setScreeningPatient] = useState<ClinicPatient | null>(null);
   const [screeningQueueItemId, setScreeningQueueItemId] = useState<string | null>(null);
@@ -461,7 +508,6 @@ export default function DashboardScreen({
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [actioningId, setActioningId] = useState<string | null>(null);
 
   const [queueFilter, setQueueFilter] = usePersistedTab<QueueFilter>({
     storageKey: DASHBOARD_QUEUE_FILTER_STORAGE_KEY,
@@ -490,7 +536,7 @@ export default function DashboardScreen({
   const [triagePatient, setTriagePatient] = useState<ClinicPatient | null>(null);
   const [zScorePreview, setZScorePreview] = useState<PediatricZScoreResult | null>(null);
   const [triage, setTriage] = useState<TriageForm>(EMPTY_TRIAGE);
-  const [savingTriage, setSavingTriage] = useState(false);
+  const [savingTriageMode, setSavingTriageMode] = useState<'save' | 'escalate' | null>(null);
   const [editVitalsItem, setEditVitalsItem] = useState<PatientQueueItem | null>(null);
 
   // Escalate VitalsCheckOnly -> Consultation modal state
@@ -503,7 +549,6 @@ export default function DashboardScreen({
   const [unreviewedOtcLogs, setUnreviewedOtcLogs] = useState<ClinicDispensingLogRecord[]>([]);
   const [showOtcReviewModal, setShowOtcReviewModal] = useState<boolean>(false);
   const [reviewNotesById, setReviewNotesById] = useState<Record<string, string>>({});
-  const [reviewingLogId, setReviewingLogId] = useState<string | null>(null);
 
   // Clinic reports and analytics state
   const [reportType, setReportType] = usePersistedTab<ReportType>({
@@ -554,8 +599,6 @@ export default function DashboardScreen({
   const [taxReport, setTaxReport] = useState<TaxDiscountAuditReport | null>(null);
   const [doctorSharesReport, setDoctorSharesReport] = useState<DoctorSharesReport | null>(null);
   const [reportsError, setReportsError] = useState<string | null>(null);
-  const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [censusSearchQuery, setCensusSearchQuery] = useState('');
   const [censusAcuityFilter, setCensusAcuityFilter] = usePersistedTab<'ALL' | 'Routine' | 'Urgent' | 'Emergency'>({
     storageKey: 'clinicez_dashboard_census_acuity',
@@ -611,6 +654,22 @@ export default function DashboardScreen({
       [rowKey]: !prev[rowKey],
     }));
   }, []);
+  const [expandedCensusRows, setExpandedCensusRows] = useState<Record<string, boolean>>({});
+  const toggleCensusRow = useCallback((rowKey: string) => {
+    setExpandedCensusRows((prev) => ({
+      ...prev,
+      [rowKey]: !prev[rowKey],
+    }));
+  }, []);
+  const setAllCensusRowsExpanded = useCallback((rowKeys: string[], expanded: boolean) => {
+    setExpandedCensusRows((prev) => {
+      const next = { ...prev };
+      for (const k of rowKeys) {
+        next[k] = expanded;
+      }
+      return next;
+    });
+  }, []);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsPreset, setAnalyticsPreset] = usePersistedTab<'today' | 'yesterday' | '7d' | '30d' | 'ytd'>({
     storageKey: 'clinicez_dashboard_analytics_preset',
@@ -646,38 +705,24 @@ export default function DashboardScreen({
       ? { start: getManilaTodayStr(), end: getManilaTodayStr() }
       : computeDatePresetRange(reportsPreset);
   }, [reportsPreset]);
-  const [reportsStartDate, setReportsStartDate] = usePersistedTab<string>({
-    storageKey: 'clinicez_dashboard_reports_start',
-    defaultValue: defaultReportsRange.start,
-    routeParam: routeParams?.repStart,
-    queryParam: 'repStart',
-    queryParamAliases: ['reportStart', 'startDate'],
-    pathnameMatcher: isDashboardPathname,
-    syncUrl: activeTab === 'REPORTS' && reportType !== 'DAILY_EOD',
-    clearUrlOnInactive: true,
-    navigation,
-  });
-  const [reportsEndDate, setReportsEndDate] = usePersistedTab<string>({
-    storageKey: 'clinicez_dashboard_reports_end',
-    defaultValue: defaultReportsRange.end,
-    routeParam: routeParams?.repEnd,
-    queryParam: 'repEnd',
-    queryParamAliases: ['reportEnd', 'endDate'],
-    pathnameMatcher: isDashboardPathname,
-    syncUrl: activeTab === 'REPORTS' && reportType !== 'DAILY_EOD',
-    clearUrlOnInactive: true,
-    navigation,
-  });
-  const [eodDate, setEodDate] = usePersistedTab<string>({
-    storageKey: 'clinicez_dashboard_eod_date',
-    defaultValue: getManilaTodayStr(),
-    routeParam: routeParams?.eodDate,
-    queryParam: 'eodDate',
-    pathnameMatcher: isDashboardPathname,
-    syncUrl: activeTab === 'REPORTS' && reportType === 'DAILY_EOD',
-    clearUrlOnInactive: true,
-    navigation,
-  });
+  const [reportsStartDate, setReportsStartDate] = useState<string>(() =>
+    routeParams?.repStart || defaultReportsRange.start
+  );
+  const [reportsEndDate, setReportsEndDate] = useState<string>(() =>
+    routeParams?.repEnd || defaultReportsRange.end
+  );
+  const [eodDate, setEodDate] = useState<string>(() =>
+    routeParams?.eodDate || getManilaTodayStr()
+  );
+
+  // Keep report dates synced whenever preset changes away from 'custom'
+  useEffect(() => {
+    if (reportsPreset !== 'custom') {
+      const next = computeDatePresetRange(reportsPreset);
+      setReportsStartDate(next.start);
+      setReportsEndDate(next.end);
+    }
+  }, [reportsPreset]);
   const [isAnalyticsDateRangeModalOpen, setIsAnalyticsDateRangeModalOpen] = useState(false);
   const [isReportsDateRangeModalOpen, setIsReportsDateRangeModalOpen] = useState(false);
   const [isEodDatePickerModalOpen, setIsEodDatePickerModalOpen] = useState(false);
@@ -771,8 +816,7 @@ export default function DashboardScreen({
   }, [queue, hydrateActiveHealthScreenings]);
 
   const handleOpenHealthScreening = useCallback(async (item: PatientQueueItem) => {
-    setOpeningScreeningQueueId(item.id);
-    try {
+    await runAction(`queue:${item.id}:screening`, async () => {
       const [patientRecord, patErr] = await clinicService.getPatientById(item.patientId);
       if (patErr || !patientRecord) {
         notify.error(patErr?.message || 'Unable to load patient details for health screening.');
@@ -789,10 +833,8 @@ export default function DashboardScreen({
       setScreeningInitialId(existing?.id ?? null);
       setScreeningInitialTrack(track);
       setScreeningModalVisible(true);
-    } finally {
-      setOpeningScreeningQueueId(null);
-    }
-  }, [healthScreeningsByQueueId]);
+    });
+  }, [healthScreeningsByQueueId, runAction]);
 
   const loadAnalytics = useCallback(async (start?: string, end?: string) => {
     setAnalyticsLoading(true);
@@ -966,41 +1008,41 @@ export default function DashboardScreen({
     const roomId = currentStaff?.assignedRoomId ?? item.roomId ?? undefined;
     const roomOrStation = currentStaff?.assignedRoomName ?? item.roomOrStation ?? undefined;
 
-    setActioningId(item.id);
-    const [, err] = await clinicService.callQueueItem(
-      item.id,
-      doctorId,
-      doctorName,
-      roomOrStation,
-      roomId,
-    );
-    setActioningId(null);
+    await runAction(`queue:${item.id}:call`, async () => {
+      const [, err] = await clinicService.callQueueItem(
+        item.id,
+        doctorId,
+        doctorName,
+        roomOrStation,
+        roomId,
+      );
 
-    if (err) {
-      if (err.status === 409 || err.errorCode === 'CONFLICT' || err.errorCode === 'active_queue_ticket_exists') {
-        notify.warning(err.message || 'This patient is already being attended by another provider.');
-        loadData();
+      if (err) {
+        if (err.status === 409 || err.errorCode === 'CONFLICT' || err.errorCode === 'active_queue_ticket_exists') {
+          notify.warning(err.message || 'This patient is already being attended by another provider.');
+          loadData();
+          return;
+        }
+        notify.error(err.message || 'Could not call the patient.');
         return;
       }
-      notify.error(err.message || 'Could not call the patient.');
-      return;
-    }
 
-    setQueue((prev) =>
-      (prev ?? []).map((q) =>
-        q.id === item.id
-          ? {
-              ...q,
-              status: 'InConsultation' as QueueStatus,
-              calledTime: new Date().toISOString(),
-              doctorId: doctorId ?? q.doctorId,
-              doctorName: doctorName ?? q.doctorName,
-              roomId: roomId ?? q.roomId,
-              roomOrStation: roomOrStation ?? q.roomOrStation,
-            }
-          : q
-      )
-    );
+      setQueue((prev) =>
+        (prev ?? []).map((q) =>
+          q.id === item.id
+            ? {
+                ...q,
+                status: 'InConsultation' as QueueStatus,
+                calledTime: new Date().toISOString(),
+                doctorId: doctorId ?? q.doctorId,
+                doctorName: doctorName ?? q.doctorName,
+                roomId: roomId ?? q.roomId,
+                roomOrStation: roomOrStation ?? q.roomOrStation,
+              }
+            : q
+        )
+      );
+    });
   };
 
   const handleOpenTriage = async (item: PatientQueueItem) => {
@@ -1044,18 +1086,18 @@ export default function DashboardScreen({
   };
 
   const handlePutOnHold = async (item: PatientQueueItem) => {
-    setActioningId(item.id);
-    const [, err] = await clinicService.putOnHold(item.id);
-    setActioningId(null);
-    if (err) {
-      notify.error(err.message || 'Could not put patient on hold.');
-      return;
-    }
-    notify.info(`${item.patientName} put on hold.`);
-    setQueue((prev) =>
-      (prev ?? []).map((q) => (q.id === item.id ? { ...q, status: 'OnHold' as QueueStatus } : q))
-    );
-    loadMetrics();
+    await runAction(`queue:${item.id}:hold`, async () => {
+      const [, err] = await clinicService.putOnHold(item.id);
+      if (err) {
+        notify.error(err.message || 'Could not put patient on hold.');
+        return;
+      }
+      notify.info(`${item.patientName} put on hold.`);
+      setQueue((prev) =>
+        (prev ?? []).map((q) => (q.id === item.id ? { ...q, status: 'OnHold' as QueueStatus } : q))
+      );
+      loadMetrics();
+    });
   };
 
   const handleMarkNoShow = (item: PatientQueueItem) => {
@@ -1068,26 +1110,26 @@ export default function DashboardScreen({
           text: 'Mark No-Show',
           style: 'destructive',
           onPress: async () => {
-            setActioningId(item.id);
-            const [, err] = await clinicService.markNoShow(item.id);
-            setActioningId(null);
-            if (err) {
-              notify.error(err.message || 'Could not mark patient as no-show.');
-              return;
-            }
-            notify.info(`${item.patientName} marked as no-show.`);
-            setQueue((prev) =>
-              (prev ?? []).map((q) =>
-                q.id === item.id
-                  ? {
-                      ...q,
-                      status: 'NoShow' as QueueStatus,
-                      completedTime: new Date().toISOString(),
-                    }
-                  : q
-              )
-            );
-            loadMetrics();
+            await runAction(`queue:${item.id}:noshow`, async () => {
+              const [, err] = await clinicService.markNoShow(item.id);
+              if (err) {
+                notify.error(err.message || 'Could not mark patient as no-show.');
+                return;
+              }
+              notify.info(`${item.patientName} marked as no-show.`);
+              setQueue((prev) =>
+                (prev ?? []).map((q) =>
+                  q.id === item.id
+                    ? {
+                        ...q,
+                        status: 'NoShow' as QueueStatus,
+                        completedTime: new Date().toISOString(),
+                      }
+                    : q
+                )
+              );
+              loadMetrics();
+            });
           },
         },
       ]
@@ -1104,26 +1146,26 @@ export default function DashboardScreen({
           text: 'Cancel Visit',
           style: 'destructive',
           onPress: async () => {
-            setActioningId(item.id);
-            const [, err] = await clinicService.cancelQueueTicket(item.id, 'Patient left / LWBS');
-            setActioningId(null);
-            if (err) {
-              notify.error(err.message || 'Could not cancel queue visit.');
-              return;
-            }
-            notify.info(`Visit cancelled for ${item.patientName}.`);
-            setQueue((prev) =>
-              (prev ?? []).map((q) =>
-                q.id === item.id
-                  ? {
-                      ...q,
-                      status: 'Cancelled' as QueueStatus,
-                      completedTime: new Date().toISOString(),
-                    }
-                  : q
-              )
-            );
-            loadMetrics();
+            await runAction(`queue:${item.id}:cancel`, async () => {
+              const [, err] = await clinicService.cancelQueueTicket(item.id, 'Patient left / LWBS');
+              if (err) {
+                notify.error(err.message || 'Could not cancel queue visit.');
+                return;
+              }
+              notify.info(`Visit cancelled for ${item.patientName}.`);
+              setQueue((prev) =>
+                (prev ?? []).map((q) =>
+                  q.id === item.id
+                    ? {
+                        ...q,
+                        status: 'Cancelled' as QueueStatus,
+                        completedTime: new Date().toISOString(),
+                      }
+                    : q
+                )
+              );
+              loadMetrics();
+            });
           },
         },
       ]
@@ -1131,18 +1173,18 @@ export default function DashboardScreen({
   };
 
   const handleReactivate = async (item: PatientQueueItem) => {
-    setActioningId(item.id);
-    const [, err] = await clinicService.reactivateQueueItem(item.id);
-    setActioningId(null);
-    if (err) {
-      notify.error(err.message || 'Could not reactivate queue ticket.');
-      return;
-    }
-    notify.success(`${item.patientName} restored to waiting line.`);
-    setQueue((prev) =>
-      (prev ?? []).map((q) => (q.id === item.id ? { ...q, status: 'Waiting' as QueueStatus } : q))
-    );
-    loadMetrics();
+    await runAction(`queue:${item.id}:reactivate`, async () => {
+      const [, err] = await clinicService.reactivateQueueItem(item.id);
+      if (err) {
+        notify.error(err.message || 'Could not reactivate queue ticket.');
+        return;
+      }
+      notify.success(`${item.patientName} restored to waiting line.`);
+      setQueue((prev) =>
+        (prev ?? []).map((q) => (q.id === item.id ? { ...q, status: 'Waiting' as QueueStatus } : q))
+      );
+      loadMetrics();
+    });
   };
 
   const handleConfirmDischarge = async () => {
@@ -1353,11 +1395,11 @@ export default function DashboardScreen({
           : undefined,
     };
 
-    setSavingTriage(true);
+    setSavingTriageMode(escalateToDoctor ? 'escalate' : 'save');
     const [, err] = await clinicService.recordTriage(triageItem.id, request);
 
     if (err) {
-      setSavingTriage(false);
+      setSavingTriageMode(null);
       notify.error(err.message || 'Could not save vitals.');
       return;
     }
@@ -1378,7 +1420,7 @@ export default function DashboardScreen({
         escalatedVisit = escRes;
       }
     }
-    setSavingTriage(false);
+    setSavingTriageMode(null);
 
     const summaryParts: string[] = [];
     if (systolicBp !== undefined && diastolicBp !== undefined) summaryParts.push(`BP ${systolicBp}/${diastolicBp}`);
@@ -1437,24 +1479,25 @@ export default function DashboardScreen({
   };
 
   const handleReviewOtcDispenseLog = async (log: ClinicDispensingLogRecord, flagIntervention: boolean) => {
-    setReviewingLogId(log.id);
-    const notes = (reviewNotesById[log.id] || '').trim() || undefined;
-    const [, err] = await clinicService.reviewDispensingLog(log.id, {
-      reviewNotes: notes,
-      interventionFlagged: flagIntervention,
+    const actionKey = `otc:${log.id}:${flagIntervention ? 'flag' : 'review'}`;
+    await runAction(actionKey, async () => {
+      const notes = (reviewNotesById[log.id] || '').trim() || undefined;
+      const [, err] = await clinicService.reviewDispensingLog(log.id, {
+        reviewNotes: notes,
+        interventionFlagged: flagIntervention,
+      });
+      if (err) {
+        notify.error(err.message || 'Could not record physician review.');
+        return;
+      }
+      notify.success(
+        flagIntervention
+          ? `Follow-up intervention flagged for ${log.patientName}.`
+          : `Marked OTC dispensing for ${log.patientName} as reviewed.`
+      );
+      setUnreviewedOtcLogs((prev) => prev.filter((item) => item.id !== log.id));
+      loadReports('CENSUS', reportsStartDate, reportsEndDate);
     });
-    setReviewingLogId(null);
-    if (err) {
-      notify.error(err.message || 'Could not record physician review.');
-      return;
-    }
-    notify.success(
-      flagIntervention
-        ? `Follow-up intervention flagged for ${log.patientName}.`
-        : `Marked OTC dispensing for ${log.patientName} as reviewed.`
-    );
-    setUnreviewedOtcLogs((prev) => prev.filter((item) => item.id !== log.id));
-    loadReports('CENSUS', reportsStartDate, reportsEndDate);
   };
 
   const queueCounts = useMemo(() => {
@@ -1541,48 +1584,97 @@ export default function DashboardScreen({
     }
   }, [reportType, eodDate, eodReport, reportsStartDate, reportsEndDate, censusReport, morbidityReport, taxReport, doctorSharesReport]);
 
-  const handleExportReportPdf = useCallback(async (customUrl?: string) => {
-    if (isExportingPdf) return;
-    setIsExportingPdf(true);
-    const url = customUrl || getCurrentReportPdfUrl();
-    try {
-      const opened = await openDocument(url);
-      if (!opened) {
-        notify.error('Unable to open document. Please check popup permissions.');
+  const getCurrentReportPdfFilename = useCallback((): string => {
+    const today = getManilaTodayStr();
+    switch (reportType) {
+      case 'DAILY_EOD': {
+        const d = (eodDate || eodReport?.reportDate || today).slice(0, 10);
+        return `DailyEodReport-${d}.pdf`;
       }
-    } catch (err: any) {
-      notify.error(err?.message ?? 'Failed to stream vector PDF.');
-    } finally {
-      setIsExportingPdf(false);
-    }
-  }, [isExportingPdf, getCurrentReportPdfUrl]);
-
-  const handleExportCensusExcel = useCallback(async () => {
-    if (isExportingExcel) return;
-    setIsExportingExcel(true);
-    const start = reportsStartDate || censusReport?.startDate || getManilaTodayStr();
-    const end = reportsEndDate || censusReport?.endDate || getManilaTodayStr();
-    const url = clinicService.getCensusExcelUrl(start, end);
-    const filename = `ClinicCensusReport-${start}-${end}.xlsx`;
-    try {
-      const downloaded = await downloadDocument(url, filename);
-      if (!downloaded) {
-        notify.error('Failed to download Excel file. Please try again.');
+      case 'CENSUS':
+      case 'DISPENSING_LEDGER': {
+        const s = (reportsStartDate || censusReport?.startDate || today).slice(0, 10);
+        const e = (reportsEndDate || censusReport?.endDate || today).slice(0, 10);
+        return `ClinicCensusReport-${s}-${e}.pdf`;
       }
-    } catch (err: any) {
-      notify.error(err?.message ?? 'Failed to download Excel file.');
-    } finally {
-      setIsExportingExcel(false);
+      case 'MORBIDITY': {
+        const s = (reportsStartDate || morbidityReport?.startDate || today).slice(0, 10);
+        const e = (reportsEndDate || morbidityReport?.endDate || today).slice(0, 10);
+        return `MorbidityReport-${s}-${e}.pdf`;
+      }
+      case 'TAX_DISCOUNT': {
+        const s = (reportsStartDate || taxReport?.startDate || today).slice(0, 10);
+        const e = (reportsEndDate || taxReport?.endDate || today).slice(0, 10);
+        return `TaxDiscountAuditReport-${s}-${e}.pdf`;
+      }
+      case 'DOCTOR_SHARES': {
+        const s = (reportsStartDate || doctorSharesReport?.startDate || today).slice(0, 10);
+        const e = (reportsEndDate || doctorSharesReport?.endDate || today).slice(0, 10);
+        return `DoctorSharesReport-${s}-${e}.pdf`;
+      }
     }
-  }, [isExportingExcel, reportsStartDate, reportsEndDate, censusReport]);
+  }, [reportType, eodDate, eodReport, reportsStartDate, reportsEndDate, censusReport, morbidityReport, taxReport, doctorSharesReport]);
 
-  const handleExportAnalyticsPdf = useCallback(async () => {
+  const handleExportReportPdf = useCallback(async (actionKey: string = 'reports-header-print', customUrl?: string) => {
+    await runAction(actionKey, async () => {
+      const url = customUrl || getCurrentReportPdfUrl();
+      try {
+        const opened = await openDocument(url);
+        if (!opened) {
+          notify.error('Unable to open document. Please check popup permissions.');
+        }
+      } catch (err: any) {
+        notify.error(err?.message ?? 'Failed to stream vector PDF.');
+      }
+    });
+  }, [runAction, getCurrentReportPdfUrl]);
+
+  const handleDownloadReportPdf = useCallback(async (actionKey: string = 'reports-header-pdf', customUrl?: string, customFilename?: string) => {
+    await runAction(actionKey, async () => {
+      const url = customUrl || getCurrentReportPdfUrl();
+      const filename = customFilename || getCurrentReportPdfFilename();
+      try {
+        const downloaded = await downloadDocument(url, filename);
+        if (!downloaded) {
+          notify.error('Failed to download PDF file. Please try again.');
+        }
+      } catch (err: any) {
+        notify.error(err?.message ?? 'Failed to download PDF file.');
+      }
+    });
+  }, [runAction, getCurrentReportPdfUrl, getCurrentReportPdfFilename]);
+
+  const handleExportCensusExcel = useCallback(async (actionKey: string = 'reports-header-excel') => {
+    await runAction(actionKey, async () => {
+      const start = (reportsStartDate || censusReport?.startDate || getManilaTodayStr()).slice(0, 10);
+      const end = (reportsEndDate || censusReport?.endDate || getManilaTodayStr()).slice(0, 10);
+      const url = clinicService.getCensusExcelUrl(start, end);
+      const filename = `ClinicCensusReport-${start}-${end}.xlsx`;
+      try {
+        const downloaded = await downloadDocument(url, filename);
+        if (!downloaded) {
+          notify.error('Failed to download Excel file. Please try again.');
+        }
+      } catch (err: any) {
+        notify.error(err?.message ?? 'Failed to download Excel file.');
+      }
+    });
+  }, [runAction, reportsStartDate, reportsEndDate, censusReport]);
+
+  const handleExportAnalyticsPdf = useCallback(async (actionKey: string = 'analytics-print', mode: 'open' | 'download' = 'open') => {
     const url = clinicService.getAnalyticsPdfUrl(
       analyticsStartDate || undefined,
       analyticsEndDate || undefined
     );
-    await handleExportReportPdf(url);
-  }, [analyticsStartDate, analyticsEndDate, handleExportReportPdf]);
+    if (mode === 'download') {
+      const today = getManilaTodayStr();
+      const s = (analyticsStartDate || today).slice(0, 10);
+      const e = (analyticsEndDate || today).slice(0, 10);
+      await handleDownloadReportPdf(actionKey, url, `ClinicAnalyticsReport-${s}-${e}.pdf`);
+      return;
+    }
+    await handleExportReportPdf(actionKey, url);
+  }, [analyticsStartDate, analyticsEndDate, handleExportReportPdf, handleDownloadReportPdf]);
 
   const currentReportReady =
     (reportType === 'DAILY_EOD' && !!eodReport) ||
@@ -1602,7 +1694,7 @@ export default function DashboardScreen({
 
     return (
       <View style={styles.section}>
-        <View style={styles.statRow}>
+        <View style={statRowStyle}>
           {showSkeleton ? (
             <>
               <SkeletonStat style={styles.statItem} />
@@ -1612,36 +1704,42 @@ export default function DashboardScreen({
             </>
           ) : metrics ? (
             <>
-              <StatCard style={styles.statItem} label="In queue" value={metrics.inQueue} icon="clock" />
+              <StatCard compact={isCompactPhone} style={statItemFourStyle} label="In queue" value={metrics.inQueue} icon="clock" />
               <StatCard
-                style={styles.statItem}
+                compact={isCompactPhone}
+                style={statItemFourStyle}
                 label="Urgent"
                 value={metrics.urgentTriage}
                 icon="alert"
                 valueColor={metrics.urgentTriage > 0 ? theme.colors.emergency : undefined}
               />
               <StatCard
-                style={styles.statItem}
+                compact={isCompactPhone}
+                style={statItemFourStyle}
                 label="Completed today"
                 value={metrics.completedToday}
                 icon="checkCircle"
-                valueColor={theme.colors.success}
+                valueColor={metrics.completedToday > 0 ? theme.colors.success : undefined}
               />
-              <StatCard style={styles.statItem} label="Checked in today" value={metrics.totalCheckedIn} icon="patients" />
+              <StatCard compact={isCompactPhone} style={statItemFourStyle} label="Checked in today" value={metrics.totalCheckedIn} icon="patients" />
             </>
           ) : null}
         </View>
 
         {metrics ? (
-          <Card>
+          <Card style={isCompactPhone ? styles.compactProgressCard : undefined}>
             <CardContent style={styles.progressBlock}>
               <View style={styles.rowBetween}>
-                <ThemedText variant="bodyBold">Visits completed</ThemedText>
-                <ThemedText variant="small" color={theme.colors.textSecondary}>
+                <ThemedText variant={isCompactPhone ? 'smallBold' : 'bodyBold'}>Visits completed</ThemedText>
+                <ThemedText variant={isCompactPhone ? 'caption' : 'small'} color={theme.colors.textSecondary}>
                   {metrics.completedToday} of {metrics.totalCheckedIn} checked in
                 </ThemedText>
               </View>
-              <ProgressBar progress={completionRate} color={theme.colors.success} />
+              <ProgressBar
+                progress={completionRate}
+                variant="wavy"
+                color={theme.colors.success}
+              />
             </CardContent>
           </Card>
         ) : null}
@@ -1678,7 +1776,10 @@ export default function DashboardScreen({
 
         <View style={styles.queueActionsRow}>
           <View style={styles.queueFilterWrap}>
-            <SegmentedControl<QueueFilter>
+            <Tabs<QueueFilter>
+              variant="segmented"
+              size="sm"
+              accessibilityLabel="Queue status filter"
               value={queueFilter}
               onChange={setQueueFilter}
               options={[
@@ -1693,7 +1794,6 @@ export default function DashboardScreen({
               ]}
             />
           </View>
-          <View style={styles.queueButtonsWrap} />
         </View>
 
         {showSkeleton ? (
@@ -1717,7 +1817,12 @@ export default function DashboardScreen({
         ) : (
           filteredQueue.map((item) => {
             const badge = statusBadge(item.status);
-            const isActioning = actioningId === item.id;
+            const isCalling = isActionBusy(`queue:${item.id}:call`);
+            const isHolding = isActionBusy(`queue:${item.id}:hold`);
+            const isReactivating = isActionBusy(`queue:${item.id}:reactivate`);
+            const isMarkingNoShow = isActionBusy(`queue:${item.id}:noshow`);
+            const isCancelling = isActionBusy(`queue:${item.id}:cancel`);
+            const isOpeningScreening = isActionBusy(`queue:${item.id}:screening`);
             const isCompleted = item.status === 'Completed' || item.status === 'DischargedNonDoctor';
             const isInConsult = item.status === 'InConsultation';
             const isWaiting = item.status === 'Waiting';
@@ -1765,9 +1870,12 @@ export default function DashboardScreen({
                     <View style={styles.queueIdentityRow}>
                       <Badge label={item.queueNumber} variant={priorityVariant(item.priority)} />
                       <View style={styles.queueTitle}>
-                        <ThemedText variant="bodyBold">{item.patientName}</ThemedText>
+                        <ThemedText variant="bodyBold" truncate>
+                          {item.patientName}
+                        </ThemedText>
                         <ThemedText
                           variant="small"
+                          truncate
                           color={isOverdueWait ? theme.colors.emergencyText : theme.colors.textSecondary}
                         >
                           {item.doctorName ? item.doctorName : 'Unassigned'}
@@ -1798,7 +1906,9 @@ export default function DashboardScreen({
                     </View>
                   </View>
 
-                  {item.chiefComplaint ? (
+                  {item.chiefComplaint &&
+                  item.chiefComplaint.trim().toLowerCase() !==
+                    (serviceBadge?.label ?? '').trim().toLowerCase() ? (
                     <ThemedText variant="body" color={theme.colors.textSecondary}>
                       {item.chiefComplaint}
                     </ThemedText>
@@ -1806,8 +1916,10 @@ export default function DashboardScreen({
 
                   {item.hasVitals && item.vitalsSummary ? (
                     <View style={styles.vitalsStrip}>
-                      <ThemedText variant="small" color={theme.colors.primaryDark}>
-                        {item.vitalsSummary}
+                      <ThemedText variant="small" color={theme.colors.textSecondary}>
+                        {item.vitalsSummary
+                          .replace(/(\d+)\.00(?=[°%])/g, '$1')
+                          .replace(/(\d+\.\d)0(?=[°%])/g, '$1')}
                       </ThemedText>
                     </View>
                   ) : canTriage ? (
@@ -1834,12 +1946,12 @@ export default function DashboardScreen({
                             <View style={styles.actionCluster} testID="care-encounter-cluster">
                               {canCall ? (
                                 <Button
-                                  title="Call patient"
+                                  title="Call Patient"
                                   variant="primary"
                                   size="sm"
                                   icon="arrowRight"
-                                  loading={isActioning}
-                                  disabled={isActioning}
+                                  loading={isCalling}
+                                  disabled={isCalling}
                                   onPress={() => handleCallPatient(item)}
                                 />
                               ) : null}
@@ -1876,8 +1988,8 @@ export default function DashboardScreen({
                               ) : null}
                               {canTriage ? (
                                 <Button
-                                  title={item.hasVitals ? 'Update vitals' : 'Record vitals'}
-                                  variant="outline"
+                                  title={item.hasVitals ? 'Update Vitals' : 'Record Vitals'}
+                                  variant="secondary"
                                   size="sm"
                                   icon="activity"
                                   onPress={() => {
@@ -1891,12 +2003,12 @@ export default function DashboardScreen({
                               ) : null}
                               {canLaunchScreening ? (
                                 <Button
-                                  title="Health screening"
-                                  variant={isAwaitingDoctorPe ? 'primary' : 'outline'}
+                                  title="Health Screening"
+                                  variant={isAwaitingDoctorPe ? 'primary' : 'secondary'}
                                   size="sm"
                                   icon="heartPulse"
-                                  loading={openingScreeningQueueId === item.id}
-                                  disabled={Boolean(openingScreeningQueueId)}
+                                  loading={isOpeningScreening}
+                                  disabled={isOpeningScreening}
                                   onPress={() => handleOpenHealthScreening(item)}
                                 />
                               ) : null}
@@ -1920,15 +2032,15 @@ export default function DashboardScreen({
                                 item.doctorName ? (
                                   <Button
                                     title="Reassign"
-                                    variant="ghost"
+                                    variant="secondary"
                                     size="sm"
                                     icon="refresh"
                                     onPress={() => handleOpenReassign(item)}
                                   />
                                 ) : (
                                   <Button
-                                    title="Assign doctor"
-                                    variant="outline"
+                                    title="Assign Doctor"
+                                    variant="secondary"
                                     size="sm"
                                     icon="userCheck"
                                     onPress={() => handleOpenReassign(item)}
@@ -1946,12 +2058,12 @@ export default function DashboardScreen({
                             <View style={styles.actionCluster} testID="flow-completion-cluster">
                               {canHold ? (
                                 <Button
-                                  title="Put on hold"
-                                  variant="outline"
+                                  title="Put on Hold"
+                                  variant="secondary"
                                   size="sm"
                                   icon="clock"
-                                  loading={isActioning}
-                                  disabled={isActioning}
+                                  loading={isHolding}
+                                  disabled={isHolding}
                                   onPress={() => handlePutOnHold(item)}
                                 />
                               ) : null}
@@ -1961,19 +2073,17 @@ export default function DashboardScreen({
                                   variant="primary"
                                   size="sm"
                                   icon="refresh"
-                                  loading={isActioning}
-                                  disabled={isActioning}
+                                  loading={isReactivating}
+                                  disabled={isReactivating}
                                   onPress={() => handleReactivate(item)}
                                 />
                               ) : null}
                               {canDischarge ? (
                                 <Button
-                                  title="Discharge visit"
-                                  variant="outline"
+                                  title="Discharge Visit"
+                                  variant="secondary"
                                   size="sm"
                                   icon="check"
-                                  loading={isActioning}
-                                  disabled={isActioning}
                                   onPress={() => {
                                     setDischargeModalItem(item);
                                     setDischargeRemarks('');
@@ -1982,8 +2092,8 @@ export default function DashboardScreen({
                               ) : null}
                               {isCompleted ? (
                                 <Button
-                                  title="Bill visit"
-                                  variant="success"
+                                  title="Bill Visit"
+                                  variant="primary"
                                   size="sm"
                                   icon="billing"
                                   onPress={() =>
@@ -2009,23 +2119,23 @@ export default function DashboardScreen({
                             <View style={styles.actionCluster} testID="exceptions-cluster">
                               {canNoShow ? (
                                 <Button
-                                  title="No-show"
-                                  variant="outline"
+                                  title="No-Show"
+                                  variant="secondary"
                                   size="sm"
                                   icon="alertCircle"
-                                  loading={isActioning}
-                                  disabled={isActioning}
+                                  loading={isMarkingNoShow}
+                                  disabled={isMarkingNoShow}
                                   onPress={() => handleMarkNoShow(item)}
                                 />
                               ) : null}
                               {canCancel ? (
                                 <Button
-                                  title="Cancel visit"
-                                  variant="ghost"
+                                  title="Cancel Visit"
+                                  variant="dangerGhost"
                                   size="sm"
                                   icon="trash"
-                                  loading={isActioning}
-                                  disabled={isActioning}
+                                  loading={isCancelling}
+                                  disabled={isCancelling}
                                   onPress={() => handleCancelVisit(item)}
                                 />
                               ) : null}
@@ -2044,8 +2154,6 @@ export default function DashboardScreen({
                                 size="sm"
                                 icon="alert"
                                 testID="divert-emergency-button"
-                                loading={isActioning}
-                                disabled={isActioning}
                                 onPress={() => setDivertModalItem(item)}
                               />
                             </View>
@@ -2095,78 +2203,74 @@ export default function DashboardScreen({
         {/* Top Controls: Date Range Filters & 1-Click PDF Actions */}
         <View style={styles.analyticsHeaderRow}>
           <View style={styles.datePickerToolbar}>
-            <Pressable
-              style={styles.dateRangeTriggerBtn}
-              onPress={() => setIsAnalyticsDateRangeModalOpen(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Select analytics date range"
-            >
-              <View style={styles.dateRangeTriggerContent}>
-                <ThemedText variant="caption" color={theme.colors.textMuted}>
-                  Date Range
-                </ThemedText>
-                <ThemedText variant="bodyBold" color={theme.colors.text}>
-                  {formatDateRangeLabel(analyticsStartDate, analyticsEndDate)}
-                </ThemedText>
-              </View>
-            </Pressable>
-
-            <View style={styles.presetChipsRow}>
-              {(['today', '7d', '30d', 'ytd'] as const).map((preset) => {
-                const labelMap = {
-                  today: 'Today',
-                  '7d': 'Last 7 Days',
-                  '30d': 'Last 30 Days',
-                  ytd: 'Year to Date',
-                };
-                return (
-                  <Button
-                    key={preset}
-                    variant={analyticsPreset === preset ? 'primary' : 'subtle'}
-                    size="xs"
-                    title={labelMap[preset]}
-                    onPress={() => {
-                      setAnalyticsPreset(preset);
-                      const range = computeDatePresetRange(preset);
-                      setAnalyticsStartDate(range.start);
-                      setAnalyticsEndDate(range.end);
-                      loadAnalytics(range.start, range.end);
-                    }}
-                    accessibilityLabel={`Select ${labelMap[preset]}`}
-                  />
-                );
-              })}
-            </View>
-
-            <View style={styles.applyButtonWrap}>
+            <View style={styles.dateTriggerGroup}>
               <Button
-                title={analyticsLoading ? 'Filtering...' : 'Apply Filter'}
-                variant="outline"
+                variant="secondary"
+                size="sm"
+                icon="calendar"
+                title={formatDateRangeLabel(analyticsStartDate, analyticsEndDate)}
+                tooltip="Select analytics date range"
+                accessibilityLabel="Select analytics date range"
+                onPress={() => setIsAnalyticsDateRangeModalOpen(true)}
+              />
+              <Button
+                variant="ghost"
                 size="sm"
                 icon="refresh"
+                iconOnly
+                spinIcon={analyticsLoading}
                 disabled={analyticsLoading}
+                tooltip="Refresh analytics"
+                accessibilityLabel="Refresh analytics"
                 onPress={() => loadAnalytics(analyticsStartDate, analyticsEndDate)}
               />
             </View>
+
+            {!isCompactDateToolbar ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.presetChipsScroll}
+                contentContainerStyle={styles.presetChipsRow}
+              >
+                {(['today', '7d', '30d', 'ytd'] as const).map((preset) => {
+                  const labelMap = {
+                    today: 'Today',
+                    '7d': 'Last 7 Days',
+                    '30d': 'Last 30 Days',
+                    ytd: 'Year to Date',
+                  };
+                  return (
+                    <Chip
+                      key={preset}
+                      active={analyticsPreset === preset}
+                      size="sm"
+                      label={labelMap[preset]}
+                      onPress={() => {
+                        setAnalyticsPreset(preset);
+                        const range = computeDatePresetRange(preset);
+                        setAnalyticsStartDate(range.start);
+                        setAnalyticsEndDate(range.end);
+                        loadAnalytics(range.start, range.end);
+                      }}
+                      accessibilityLabel={`Select ${labelMap[preset]}`}
+                    />
+                  );
+                })}
+              </ScrollView>
+            ) : null}
           </View>
           <View style={styles.reportActionsRow}>
             <Button
-              title={isExportingPdf ? 'Exporting...' : 'Export Analytics PDF'}
-              variant="outline"
+              title={isActionBusy('analytics-pdf') ? 'Exporting...' : 'Export PDF'}
+              variant="secondary"
               size="sm"
               icon="download"
-              disabled={isExportingPdf}
-              onPress={handleExportAnalyticsPdf}
-              accessibilityLabel="Export analytics vector PDF"
-            />
-            <Button
-              title={isExportingPdf ? 'Preparing...' : 'Print'}
-              variant="primary"
-              size="sm"
-              icon="print"
-              disabled={isExportingPdf}
-              onPress={handleExportAnalyticsPdf}
-              accessibilityLabel="Print analytics vector PDF"
+              loading={isActionBusy('analytics-pdf')}
+              disabled={isActionBusy('analytics-pdf')}
+              tooltip="Open print-ready analytics PDF"
+              accessibilityLabel="Export analytics PDF"
+              onPress={() => handleExportAnalyticsPdf('analytics-pdf', 'open')}
             />
           </View>
         </View>
@@ -2186,16 +2290,18 @@ export default function DashboardScreen({
         />
 
         {/* KPI Stat Cards */}
-        <View style={styles.statRow}>
+        <View style={statRowStyle}>
           <StatCard
-            style={styles.statItem}
+            compact={isCompactPhone}
+            style={statItemFourStyle}
             label="Gross billings"
             value={peso(analytics.totalGrossRevenue)}
             subtext="Before discounts"
             icon="billing"
           />
           <StatCard
-            style={styles.statItem}
+            compact={isCompactPhone}
+            style={statItemFourStyle}
             label="Net collections"
             value={peso(analytics.totalCollections)}
             subtext="Received payments"
@@ -2203,14 +2309,16 @@ export default function DashboardScreen({
             valueColor={theme.colors.success}
           />
           <StatCard
-            style={styles.statItem}
+            compact={isCompactPhone}
+            style={statItemFourStyle}
             label="Senior / PWD discounts"
             value={peso(analytics.seniorDiscountsGiven + analytics.pwdDiscountsGiven)}
             icon="tag"
             valueColor={theme.colors.warningText}
           />
           <StatCard
-            style={styles.statItem}
+            compact={isCompactPhone}
+            style={statItemFourStyle}
             label="Unpaid balances"
             value={peso(analytics.totalUnpaidBalances)}
             icon="receipt"
@@ -2218,21 +2326,24 @@ export default function DashboardScreen({
           />
         </View>
 
-        <View style={styles.statRow}>
+        <View style={statRowStyle}>
           <StatCard
-            style={styles.statItem}
+            compact={isCompactPhone}
+            style={statItemThreeStyle}
             label="Average wait"
             value={`${analytics.flow.averageWaitMinutes.toFixed(1)} min`}
             icon="timer"
           />
           <StatCard
-            style={styles.statItem}
+            compact={isCompactPhone}
+            style={statItemThreeStyle}
             label="Average consultation"
             value={`${analytics.flow.averageConsultMinutes.toFixed(1)} min`}
             icon="clock"
           />
           <StatCard
-            style={styles.statItem}
+            compact={isCompactPhone}
+            style={statItemThreeStyle}
             label="Average ticket"
             value={peso(analytics.averageTicketSize)}
             icon="receipt"
@@ -2240,9 +2351,10 @@ export default function DashboardScreen({
         </View>
 
         {analytics.financialEfficiency ? (
-          <View style={styles.statRow}>
+          <View style={statRowStyle}>
             <StatCard
-              style={styles.statItem}
+              compact={isCompactPhone}
+              style={statItemThreeStyle}
               label="Collection Efficiency"
               value={`${analytics.financialEfficiency.collectionEfficiencyRate.toFixed(1)}%`}
               subtext="Collections vs Net Billed"
@@ -2250,7 +2362,8 @@ export default function DashboardScreen({
               valueColor={theme.colors.success}
             />
             <StatCard
-              style={styles.statItem}
+              compact={isCompactPhone}
+              style={statItemThreeStyle}
               label="Discount Penetration"
               value={`${analytics.financialEfficiency.discountImpactRate.toFixed(1)}%`}
               subtext="Discounts vs Gross"
@@ -2258,7 +2371,8 @@ export default function DashboardScreen({
               valueColor={theme.colors.warningText}
             />
             <StatCard
-              style={styles.statItem}
+              compact={isCompactPhone}
+              style={statItemThreeStyle}
               label="Avg Revenue / Patient"
               value={peso(analytics.financialEfficiency.averageRevenuePerPatient)}
               subtext="Per unique patient"
@@ -2267,81 +2381,51 @@ export default function DashboardScreen({
           </View>
         ) : null}
 
-        {/* 1. TrendLineChart: Daily Revenue vs Patient Volume Trend */}
-        <Card>
-          <CardHeader
-            title="Revenue & Patient Volume Trend"
-            subtitle={`${analytics.startDate} to ${analytics.endDate}`}
-          />
-          <CardContent>
-            <TrendLineChart
-              data={analytics.revenueTrend}
-              loading={analyticsLoading}
-              error={analyticsError}
-              onRetry={() => loadAnalytics(analyticsStartDate, analyticsEndDate)}
-            />
-          </CardContent>
-        </Card>
+        {/* 1. TrendLineChart: Daily Revenue vs Patient Volume Trend (single clean card, no double-nesting) */}
+        <TrendLineChart
+          data={analytics.revenueTrend}
+          loading={analyticsLoading}
+          error={analyticsError}
+          onRetry={() => loadAnalytics(analyticsStartDate, analyticsEndDate)}
+        />
 
         {/* 2. Responsive 2-Column: TenderDonutChart & WorkloadBarChart */}
         <View style={styles.twoCol}>
-          <Card style={styles.col}>
-            <CardHeader title="Payment Tender Collection Shares" />
-            <CardContent>
-              <TenderDonutChart
-                data={analytics.tenderShares}
-                loading={analyticsLoading}
-                error={analyticsError}
-                onRetry={() => loadAnalytics(analyticsStartDate, analyticsEndDate)}
-              />
-            </CardContent>
-          </Card>
+          <TenderDonutChart
+            style={styles.col}
+            data={analytics.tenderShares}
+            loading={analyticsLoading}
+            error={analyticsError}
+            onRetry={() => loadAnalytics(analyticsStartDate, analyticsEndDate)}
+          />
 
-          <Card style={styles.col}>
-            <CardHeader title="Physician Encounters & Workload" />
-            <CardContent>
-              <WorkloadBarChart
-                data={analytics.doctorStats}
-                loading={analyticsLoading}
-                error={analyticsError}
-                onRetry={() => loadAnalytics(analyticsStartDate, analyticsEndDate)}
-              />
-            </CardContent>
-          </Card>
+          <WorkloadBarChart
+            style={styles.col}
+            data={analytics.doctorStats}
+            loading={analyticsLoading}
+            error={analyticsError}
+            onRetry={() => loadAnalytics(analyticsStartDate, analyticsEndDate)}
+          />
         </View>
 
         {/* 3. Responsive 2-Column: Hourly Peak Arrival Flow & Triage Acuity / Visit Channel */}
         <View style={styles.twoCol}>
-          <Card style={styles.col}>
-            <CardHeader
-              title="Hourly Peak Arrival Flow"
-              subtitle="Queue check-in velocity (7 AM - 6 PM)"
-            />
-            <CardContent>
-              <HourlyFlowBarChart
-                data={analytics.hourlyFlow ?? []}
-                loading={analyticsLoading}
-                error={analyticsError}
-                onRetry={() => loadAnalytics(analyticsStartDate, analyticsEndDate)}
-              />
-            </CardContent>
-          </Card>
+          <HourlyFlowBarChart
+            style={styles.col}
+            data={analytics.hourlyFlow ?? []}
+            loading={analyticsLoading}
+            error={analyticsError}
+            onRetry={() => loadAnalytics(analyticsStartDate, analyticsEndDate)}
+          />
 
-          <Card style={styles.col}>
-            <CardHeader
-              title="Triage Acuity & Channel Distribution"
-              subtitle="Acuity triage breakdown & walk-in ratio"
-            />
-            <CardContent>
-              <AcuityDonutChart
-                acuityData={analytics.acuitySplit}
-                visitTypeData={analytics.visitTypeSplit}
-                loading={analyticsLoading}
-                error={analyticsError}
-                onRetry={() => loadAnalytics(analyticsStartDate, analyticsEndDate)}
-              />
-            </CardContent>
-          </Card>
+          <AcuityDonutChart
+            style={styles.col}
+            acuityData={analytics.acuitySplit}
+            visitTypeData={analytics.visitTypeSplit}
+            loading={analyticsLoading}
+            error={analyticsError}
+            onRetry={() => loadAnalytics(analyticsStartDate, analyticsEndDate)}
+          />
         </View>
 
         {/* 4. Patient Demographics & Age Cohort Breakdown */}
@@ -2406,7 +2490,10 @@ export default function DashboardScreen({
         <Card>
           <CardHeader
             title="Top ICD-10 Morbidity Distribution"
-            subtitle={`${morbidityReport?.startDate ?? analytics.startDate} to ${morbidityReport?.endDate ?? analytics.endDate}`}
+            subtitle={formatDateRangeLabel(
+              morbidityReport?.startDate ?? analytics.startDate,
+              morbidityReport?.endDate ?? analytics.endDate,
+            )}
           />
           <CardContent>
             <MorbidityDistributionChart
@@ -2421,20 +2508,31 @@ export default function DashboardScreen({
         {/* 4. Top Services Breakdown */}
         <Card>
           <CardHeader title="Top Services Billed" />
-          <CardContent style={styles.listGap}>
+          <CardContent>
             {analytics.topServices.length === 0 ? (
               <ThemedText variant="body" color={theme.colors.textMuted}>
                 No services billed in this period.
               </ThemedText>
             ) : (
-              analytics.topServices.map((service) => (
-                <View key={`${service.itemType}-${service.itemName}`} style={styles.rowBetween}>
-                  <ThemedText variant="body" style={styles.flexFill}>
-                    {service.itemName}
-                  </ThemedText>
-                  <ThemedText variant="smallBold">{service.quantity}</ThemedText>
-                </View>
-              ))
+              <View style={styles.zebraListBox}>
+                {analytics.topServices.map((service, idx) => (
+                  <View
+                    key={`${service.itemType}-${service.itemName}`}
+                    style={[
+                      styles.reportZebraRow,
+                      idx % 2 === 1 && styles.reportZebraRowAlt,
+                      idx === analytics.topServices.length - 1 && styles.reportZebraRowLast,
+                    ]}
+                  >
+                    <ThemedText variant="body" style={styles.flexFill}>
+                      {service.itemName}
+                    </ThemedText>
+                    <ThemedText variant="smallBold" style={styles.reportZebraValue}>
+                      {service.quantity}
+                    </ThemedText>
+                  </View>
+                ))}
+              </View>
             )}
           </CardContent>
         </Card>
@@ -2458,58 +2556,152 @@ export default function DashboardScreen({
     }
 
     if (reportType === 'DAILY_EOD' && eodReport) {
+      const volumeRows: Array<{ label: string; value: string | number; emphasize?: boolean }> = [
+        { label: 'Checked in', value: eodReport.totalCheckedIn },
+        { label: 'Walk-ins', value: eodReport.totalWalkIns },
+        { label: 'Appointments', value: eodReport.totalAppointments },
+        { label: 'Completed visits', value: eodReport.totalCompletedVisits },
+        { label: 'Still waiting or in consultation', value: eodReport.totalWaitingOrInConsultation },
+      ];
+      const financialRows: Array<{ label: string; value: string | number; emphasize?: boolean }> = [
+        { label: 'Gross amount', value: peso(eodReport.totalGrossAmount) },
+        { label: 'Discounts', value: peso(eodReport.totalDiscountsGiven) },
+        { label: 'Senior discounts', value: peso(eodReport.totalSeniorDiscounts) },
+        { label: 'PWD discounts', value: peso(eodReport.totalPwdDiscounts) },
+        { label: 'PhilHealth covered', value: peso(eodReport.totalPhilHealthCovered) },
+        { label: 'Net amount', value: peso(eodReport.totalNetAmount), emphasize: true },
+        { label: 'Amount collected', value: peso(eodReport.totalAmountCollected), emphasize: true },
+        { label: 'Cash in drawer', value: peso(eodReport.cashInDrawer) },
+        { label: 'Unpaid balances', value: peso(eodReport.totalUnpaidBalances) },
+      ];
+      const clinicalRows: Array<{ label: string; value: string | number; emphasize?: boolean }> = [
+        { label: 'Procedures performed', value: eodReport.totalProceduresPerformed },
+        { label: 'Lab orders issued', value: eodReport.totalLabOrdersIssued },
+        { label: 'Prescriptions written', value: eodReport.totalPrescriptionsWritten },
+        { label: 'Dangerous drug prescriptions', value: eodReport.totalDangerousDrugPrescriptions },
+      ];
+
       return (
-        <Card>
-          <CardHeader
-            title={reportTitle.DAILY_EOD}
-            subtitle={eodReport.reportDate}
-            rightAction={
-              <Button
-                title="Export Daily EOD PDF"
-                variant="outline"
-                size="sm"
-                icon="download"
-                disabled={isExportingPdf}
-                onPress={() =>
-                  handleExportReportPdf(
-                    clinicService.getDailyEodPdfUrl(eodDate || eodReport.reportDate)
-                  )
-                }
-                accessibilityLabel="Export Daily EOD PDF"
-              />
-            }
-          />
-          <CardContent style={styles.listGap}>
-            <DataRow label="Checked in" value={eodReport.totalCheckedIn} />
-            <DataRow label="Walk-ins" value={eodReport.totalWalkIns} />
-            <DataRow label="Appointments" value={eodReport.totalAppointments} />
-            <DataRow label="Completed visits" value={eodReport.totalCompletedVisits} />
-            <DataRow label="Still waiting or in consultation" value={eodReport.totalWaitingOrInConsultation} />
-            <View style={styles.divider} />
-            <DataRow label="Gross amount" value={peso(eodReport.totalGrossAmount)} />
-            <DataRow label="Discounts" value={peso(eodReport.totalDiscountsGiven)} />
-            <DataRow label="Senior discounts" value={peso(eodReport.totalSeniorDiscounts)} />
-            <DataRow label="PWD discounts" value={peso(eodReport.totalPwdDiscounts)} />
-            <DataRow label="PhilHealth covered" value={peso(eodReport.totalPhilHealthCovered)} />
-            <DataRow label="Net amount" value={peso(eodReport.totalNetAmount)} emphasize />
-            <DataRow label="Amount collected" value={peso(eodReport.totalAmountCollected)} emphasize />
-            <DataRow label="Cash in drawer" value={peso(eodReport.cashInDrawer)} />
-            <DataRow label="Unpaid balances" value={peso(eodReport.totalUnpaidBalances)} />
-            {eodReport.collectionsByMethod.length > 0 ? <View style={styles.divider} /> : null}
-            {eodReport.collectionsByMethod.map((method) => (
-              <DataRow
-                key={method.method}
-                label={`${method.method} (${method.transactionCount})`}
-                value={peso(method.totalAmount)}
-              />
-            ))}
-            <View style={styles.divider} />
-            <DataRow label="Procedures performed" value={eodReport.totalProceduresPerformed} />
-            <DataRow label="Lab orders issued" value={eodReport.totalLabOrdersIssued} />
-            <DataRow label="Prescriptions written" value={eodReport.totalPrescriptionsWritten} />
-            <DataRow label="Dangerous drug prescriptions" value={eodReport.totalDangerousDrugPrescriptions} />
-          </CardContent>
-        </Card>
+        <View key="report-daily-eod" style={styles.listGap}>
+          <View style={statRowStyle}>
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="Checked in"
+              value={eodReport.totalCheckedIn}
+              subtext={`${eodReport.totalWalkIns} Walk-ins • ${eodReport.totalAppointments} Appts`}
+              icon="patients"
+            />
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="Completed visits"
+              value={eodReport.totalCompletedVisits}
+              subtext={`${eodReport.totalWaitingOrInConsultation} still active`}
+              icon="checkCircle"
+              valueColor={eodReport.totalCompletedVisits > 0 ? theme.colors.success : undefined}
+            />
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="Amount collected"
+              value={peso(eodReport.totalAmountCollected)}
+              subtext={`Cash in drawer ${peso(eodReport.cashInDrawer)}`}
+              icon="cash"
+              valueColor={theme.colors.success}
+            />
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="Unpaid balances"
+              value={peso(eodReport.totalUnpaidBalances)}
+              subtext={`Net billed ${peso(eodReport.totalNetAmount)}`}
+              icon="receipt"
+              valueColor={eodReport.totalUnpaidBalances > 0 ? theme.colors.warningText : undefined}
+            />
+          </View>
+
+          <Card>
+            <CardHeader
+              title={reportTitle.DAILY_EOD}
+              subtitle={formatClinicDate(eodReport.reportDate)}
+            />
+            <CardContent style={styles.listGap}>
+              <View>
+                <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.reportSectionLabel}>
+                  Queue &amp; Visit Volume
+                </ThemedText>
+                <View style={styles.zebraListBox}>
+                  {volumeRows.map((row, idx) => (
+                    <DataRow
+                      key={row.label}
+                      label={row.label}
+                      value={row.value}
+                      emphasize={row.emphasize}
+                      striped={idx % 2 === 1}
+                      isLast={idx === volumeRows.length - 1}
+                    />
+                  ))}
+                </View>
+              </View>
+
+              <View>
+                <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.reportSectionLabel}>
+                  Financial Close-Out
+                </ThemedText>
+                <View style={styles.zebraListBox}>
+                  {financialRows.map((row, idx) => (
+                    <DataRow
+                      key={row.label}
+                      label={row.label}
+                      value={row.value}
+                      emphasize={row.emphasize}
+                      striped={idx % 2 === 1}
+                      isLast={idx === financialRows.length - 1}
+                    />
+                  ))}
+                </View>
+              </View>
+
+              {eodReport.collectionsByMethod.length > 0 ? (
+                <View>
+                  <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.reportSectionLabel}>
+                    Collections by Payment Method
+                  </ThemedText>
+                  <View style={styles.zebraListBox}>
+                    {eodReport.collectionsByMethod.map((method, idx) => (
+                      <DataRow
+                        key={method.method}
+                        label={`${method.method} (${method.transactionCount})`}
+                        value={peso(method.totalAmount)}
+                        striped={idx % 2 === 1}
+                        isLast={idx === eodReport.collectionsByMethod.length - 1}
+                      />
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              <View>
+                <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.reportSectionLabel}>
+                  Clinical Output
+                </ThemedText>
+                <View style={styles.zebraListBox}>
+                  {clinicalRows.map((row, idx) => (
+                    <DataRow
+                      key={row.label}
+                      label={row.label}
+                      value={row.value}
+                      emphasize={row.emphasize}
+                      striped={idx % 2 === 1}
+                      isLast={idx === clinicalRows.length - 1}
+                    />
+                  ))}
+                </View>
+              </View>
+            </CardContent>
+          </Card>
+        </View>
       );
     }
 
@@ -2537,6 +2729,10 @@ export default function DashboardScreen({
 
         const pills: string[] = [];
         for (const [key, val] of Object.entries(parsed)) {
+          const lowerKey = key.toLowerCase();
+          if (lowerKey.endsWith('_updated_at') || lowerKey.endsWith('_created_at')) {
+            continue;
+          }
           if (val !== null && val !== undefined && val !== '') {
             const cleanKey = key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
             let formattedVal = '';
@@ -2663,32 +2859,36 @@ export default function DashboardScreen({
           : Math.min(totalMatchingEncounters, rangeStart + filteredItems.length - 1);
 
       return (
-        <View style={styles.listGap}>
+        <View key="report-census" style={styles.listGap}>
           {/* Summary Telemetry KPI Cards */}
-          <View style={styles.statRow}>
+          <View style={statRowStyle}>
             <StatCard
-              style={styles.statItem}
+              compact={isCompactPhone}
+              style={statItemFourStyle}
               label="Total Census"
               value={censusReport.summary.totalCensus}
               subtext={`${censusReport.summary.newPatients} New • ${censusReport.summary.returningPatients} Returning`}
               icon="patients"
             />
             <StatCard
-              style={styles.statItem}
+              compact={isCompactPhone}
+              style={statItemFourStyle}
               label="Consultations"
               value={censusReport.summary.consultations ?? censusReport.summary.consultationCount ?? 0}
               subtext={`${Math.max(censusReport.summary.inClinicProceduresCount ?? 0, censusReport.summary.standaloneProcedures ?? censusReport.summary.procedureCount ?? 0)} Procedures • ${censusReport.summary.vitalsCheckVisits ?? censusReport.summary.vitalsCheckOnlyCount ?? 0} Vitals Check`}
               icon="stethoscope"
             />
             <StatCard
-              style={styles.statItem}
+              compact={isCompactPhone}
+              style={statItemFourStyle}
               label="Medicine Dispensing"
               value={censusReport.summary.visitsWithMedicineDispensing ?? 0}
               subtext={`${censusReport.summary.totalDispensedUnits ?? 0} Units • ${dispensingLedger.length} Ledger Entries`}
               icon="pill"
             />
             <StatCard
-              style={styles.statItem}
+              compact={isCompactPhone}
+              style={statItemFourStyle}
               label="Avg Turnaround"
               value={`${(censusReport.summary.averageTurnaroundMinutes ?? 0).toFixed(1)} min`}
               subtext={`${censusReport.summary.completedVisits ?? censusReport.summary.completedCount ?? 0} Completed • ${censusReport.summary.divertedVisits ?? censusReport.summary.divertedCount ?? 0} Diverted`}
@@ -2696,11 +2896,11 @@ export default function DashboardScreen({
             />
           </View>
 
-          <View style={styles.statRow}>
-            <Card style={styles.statItem}>
+          <View style={statRowStyle}>
+            <Card style={statItemThreeStyle}>
               <CardContent style={styles.demographicsCardContent}>
                 <View style={styles.cardHeaderSmall}>
-                  <Icon name="activity" size={16} color={theme.colors.primary} />
+                  <Icon name="users" size={16} color={theme.colors.primary} />
                   <ThemedText variant="captionBold" color={theme.colors.text}>
                     Demographics
                   </ThemedText>
@@ -2739,10 +2939,10 @@ export default function DashboardScreen({
               </CardContent>
             </Card>
 
-            <Card style={styles.statItem}>
+            <Card style={statItemThreeStyle}>
               <CardContent style={styles.demographicsCardContent}>
                 <View style={styles.cardHeaderSmall}>
-                  <Icon name="heartPulse" size={16} color={theme.colors.primary} />
+                  <Icon name="alert" size={16} color={theme.colors.primary} />
                   <ThemedText variant="captionBold" color={theme.colors.text}>
                     Clinical Acuity
                   </ThemedText>
@@ -2767,191 +2967,10 @@ export default function DashboardScreen({
               </CardContent>
             </Card>
 
-            <Card style={styles.statItem}>
+            <Card style={statItemThreeStyle}>
               <CardContent style={styles.demographicsCardContent}>
                 <View style={styles.cardHeaderSmall}>
                   <Icon name="clipboard" size={16} color={theme.colors.primary} />
-                  <ThemedText variant="captionBold" color={theme.colors.text}>
-                    Services Availed Breakdown
-                  </ThemedText>
-                </View>
-                {(() => {
-                  const itemsList = censusReport.items ?? [];
-                  const svcList = censusReport.serviceBreakdown;
-                  const getSvcValue = (name: string, fallback: number, preferVolume = false) => {
-                    const found = svcList?.find((s) => s.serviceName.toLowerCase() === name.toLowerCase());
-                    if (found) return preferVolume ? found.totalVolume : found.visitCount;
-                    return fallback;
-                  };
-                  const consultCnt = getSvcValue(
-                    'Consultation',
-                    censusReport.summary.consultations ?? censusReport.summary.consultationCount ?? 0,
-                  );
-                  const vitalsCnt = getSvcValue(
-                    'Vitals Check',
-                    censusReport.summary.vitalsCheckVisits ??
-                      censusReport.summary.vitalsCheckOnlyCount ??
-                      itemsList.filter((i) => isNurseAssessmentVisitType(i.visitType) || i.servicesAvailed?.includes('Preventive Health Assessment') || i.servicesAvailed?.includes('Vitals Check')).length,
-                  );
-                  const procCnt = getSvcValue(
-                    'In-Clinic Procedure',
-                    censusReport.summary.inClinicProceduresCount ??
-                      censusReport.summary.standaloneProcedures ??
-                      censusReport.summary.procedureCount ??
-                      itemsList.filter((i) => i.servicesAvailed?.includes('In-Clinic Procedure')).length,
-                  );
-                  const dispCnt = getSvcValue(
-                    'Medicine Dispensing',
-                    censusReport.summary.visitsWithMedicineDispensing ?? 0,
-                  );
-                  const rxCnt = getSvcValue(
-                    'Prescription',
-                    censusReport.summary.prescriptionsIssued ?? 0,
-                    true,
-                  );
-                  const medCertCnt = getSvcValue(
-                    'Medical Certificate',
-                    censusReport.summary.medicalCertificatesIssued ?? 0,
-                    true,
-                  );
-                  const refCnt = getSvcValue(
-                    'Referral',
-                    censusReport.summary.referralsIssued ?? 0,
-                    true,
-                  );
-                  const labCnt = getSvcValue(
-                    'Laboratory Requisition',
-                    censusReport.summary.labRequisitionsIssued ?? 0,
-                    true,
-                  );
-
-                  const procItemCounts = new Map<string, number>();
-                  const inClinicDiagCounts = new Map<string, number>();
-                  const outsideDiagCounts = new Map<string, number>();
-
-                  if (
-                    censusReport.itemizedProcedures ||
-                    censusReport.itemizedInClinicDiagnostics ||
-                    censusReport.itemizedOutsideDiagnostics
-                  ) {
-                    for (const p of censusReport.itemizedProcedures ?? []) {
-                      if (p.itemName) procItemCounts.set(p.itemName, p.count);
-                    }
-                    for (const d of censusReport.itemizedInClinicDiagnostics ?? []) {
-                      if (d.itemName) inClinicDiagCounts.set(d.itemName, d.count);
-                    }
-                    for (const d of censusReport.itemizedOutsideDiagnostics ?? []) {
-                      if (d.itemName) outsideDiagCounts.set(d.itemName, d.count);
-                    }
-                  } else {
-                    for (const visitItem of itemsList) {
-                      const visitIsolated = resolveCensusIsolatedServiceRows(
-                        visitItem,
-                        dispensingLedger,
-                      );
-                      for (const sr of visitIsolated) {
-                        if (sr.serviceName === 'In-Clinic Procedure') {
-                          const pLabel = (
-                            sr.serviceItemName ||
-                            sr.serviceDetails?.split('•')[0] ||
-                            ''
-                          ).trim();
-                          if (pLabel) {
-                            procItemCounts.set(pLabel, (procItemCounts.get(pLabel) ?? 0) + 1);
-                          }
-                        } else if (sr.serviceName === 'In-Clinic Diagnostic') {
-                          const dLabel = (
-                            sr.serviceItemName ||
-                            sr.serviceDetails?.split('•')[0] ||
-                            ''
-                          ).trim();
-                          if (dLabel) {
-                            inClinicDiagCounts.set(
-                              dLabel,
-                              (inClinicDiagCounts.get(dLabel) ?? 0) + 1,
-                            );
-                          }
-                        } else if (sr.serviceName === 'Diagnostic Order (Outside)') {
-                          const outLabel = (
-                            sr.serviceItemName ||
-                            sr.referenceNumber ||
-                            'Diagnostic Requisition'
-                          ).trim();
-                          if (outLabel) {
-                            outsideDiagCounts.set(
-                              outLabel,
-                              (outsideDiagCounts.get(outLabel) ?? 0) + 1,
-                            );
-                          }
-                        }
-                      }
-                    }
-                  }
-
-                  const itemizedProcedures = Array.from(procItemCounts.entries());
-                  const itemizedInClinicDiags = Array.from(inClinicDiagCounts.entries());
-                  const itemizedOutsideDiags = Array.from(outsideDiagCounts.entries());
-
-                  return (
-                    <View style={styles.demographicsCardContent}>
-                      <View style={styles.badgeWrapRow}>
-                        <Badge label={`Consultation: ${consultCnt}`} variant="outline" size="sm" />
-                        <Badge label={`Vitals Check: ${vitalsCnt}`} variant="outline" size="sm" />
-                        <Badge label={`Procedures: ${procCnt}`} variant="outline" size="sm" />
-                        <Badge label={`Dispensing: ${dispCnt}`} variant="primary" size="sm" />
-                        <Badge label={`Rx: ${rxCnt}`} variant="info" size="sm" />
-                        <Badge label={`Med Certs: ${medCertCnt}`} variant="neutral" size="sm" />
-                        <Badge label={`Referrals: ${refCnt}`} variant="neutral" size="sm" />
-                        <Badge label={`Lab Reqs: ${labCnt}`} variant="purple" size="sm" />
-                      </View>
-                      {itemizedProcedures.length > 0 && (
-                        <View style={styles.badgeWrapRow}>
-                          <ThemedText variant="captionBold" color={theme.colors.textMuted}>
-                            Performed Procedures:
-                          </ThemedText>
-                          {itemizedProcedures.map(([pName, count]) => (
-                            <Badge
-                              key={`proc-item-${pName}`}
-                              label={`${pName}: ${count}`}
-                              variant="outline"
-                              size="xs"
-                            />
-                          ))}
-                        </View>
-                      )}
-                      {(itemizedInClinicDiags.length > 0 || itemizedOutsideDiags.length > 0) && (
-                        <View style={styles.badgeWrapRow}>
-                          <ThemedText variant="captionBold" color={theme.colors.textMuted}>
-                            Diagnostics:
-                          </ThemedText>
-                          {itemizedInClinicDiags.map(([dName, count]) => (
-                            <Badge
-                              key={`diag-in-${dName}`}
-                              label={`In-Clinic • ${dName}: ${count}`}
-                              variant="info"
-                              size="xs"
-                            />
-                          ))}
-                          {itemizedOutsideDiags.map(([dName, count]) => (
-                            <Badge
-                              key={`diag-out-${dName}`}
-                              label={`Outside • ${dName}: ${count}`}
-                              variant="purple"
-                              size="xs"
-                            />
-                          ))}
-                        </View>
-                      )}
-                    </View>
-                  );
-                })()}
-              </CardContent>
-            </Card>
-
-            <Card style={styles.statItem}>
-              <CardContent style={styles.demographicsCardContent}>
-                <View style={styles.cardHeaderSmall}>
-                  <Icon name="stethoscope" size={16} color={theme.colors.primary} />
                   <ThemedText variant="captionBold" color={theme.colors.text}>
                     Review of Systems (ROS) Breakdown
                   </ThemedText>
@@ -3009,16 +3028,197 @@ export default function DashboardScreen({
             </Card>
           </View>
 
+          <Card style={styles.censusBreakdownFull}>
+            <CardContent style={styles.demographicsCardContent}>
+              <View style={styles.cardHeaderSmall}>
+                <Icon name="medical" size={16} color={theme.colors.primary} />
+                <ThemedText variant="captionBold" color={theme.colors.text}>
+                  Services Availed Breakdown
+                </ThemedText>
+              </View>
+              {(() => {
+                const itemsList = censusReport.items ?? [];
+                const svcList = censusReport.serviceBreakdown;
+                const getSvcValue = (name: string, fallback: number, preferVolume = false) => {
+                  const found = svcList?.find((s) => s.serviceName.toLowerCase() === name.toLowerCase());
+                  if (found) return preferVolume ? found.totalVolume : found.visitCount;
+                  return fallback;
+                };
+                const consultCnt = getSvcValue(
+                  'Consultation',
+                  censusReport.summary.consultations ?? censusReport.summary.consultationCount ?? 0,
+                );
+                const vitalsCnt = getSvcValue(
+                  'Vitals Check',
+                  censusReport.summary.vitalsCheckVisits ??
+                    censusReport.summary.vitalsCheckOnlyCount ??
+                    itemsList.filter((i) => isNurseAssessmentVisitType(i.visitType) || i.servicesAvailed?.includes('Preventive Health Assessment') || i.servicesAvailed?.includes('Vitals Check')).length,
+                );
+                const procCnt = getSvcValue(
+                  'In-Clinic Procedure',
+                  censusReport.summary.inClinicProceduresCount ??
+                    censusReport.summary.standaloneProcedures ??
+                    censusReport.summary.procedureCount ??
+                    itemsList.filter((i) => i.servicesAvailed?.includes('In-Clinic Procedure')).length,
+                );
+                const dispCnt = getSvcValue(
+                  'Medicine Dispensing',
+                  censusReport.summary.visitsWithMedicineDispensing ?? 0,
+                );
+                const rxCnt = getSvcValue(
+                  'Prescription',
+                  censusReport.summary.prescriptionsIssued ?? 0,
+                  true,
+                );
+                const medCertCnt = getSvcValue(
+                  'Medical Certificate',
+                  censusReport.summary.medicalCertificatesIssued ?? 0,
+                  true,
+                );
+                const refCnt = getSvcValue(
+                  'Referral',
+                  censusReport.summary.referralsIssued ?? 0,
+                  true,
+                );
+                const labCnt = getSvcValue(
+                  'Laboratory Requisition',
+                  censusReport.summary.labRequisitionsIssued ?? 0,
+                  true,
+                );
+
+                const procItemCounts = new Map<string, number>();
+                const inClinicDiagCounts = new Map<string, number>();
+                const outsideDiagCounts = new Map<string, number>();
+
+                if (
+                  censusReport.itemizedProcedures ||
+                  censusReport.itemizedInClinicDiagnostics ||
+                  censusReport.itemizedOutsideDiagnostics
+                ) {
+                  for (const p of censusReport.itemizedProcedures ?? []) {
+                    if (p.itemName) procItemCounts.set(p.itemName, p.count);
+                  }
+                  for (const d of censusReport.itemizedInClinicDiagnostics ?? []) {
+                    if (d.itemName) inClinicDiagCounts.set(d.itemName, d.count);
+                  }
+                  for (const d of censusReport.itemizedOutsideDiagnostics ?? []) {
+                    if (d.itemName) outsideDiagCounts.set(d.itemName, d.count);
+                  }
+                } else {
+                  for (const visitItem of itemsList) {
+                    const visitIsolated = resolveCensusIsolatedServiceRows(
+                      visitItem,
+                      dispensingLedger,
+                    );
+                    for (const sr of visitIsolated) {
+                      if (sr.serviceName === 'In-Clinic Procedure') {
+                        const pLabel = (
+                          sr.serviceItemName ||
+                          sr.serviceDetails?.split('•')[0] ||
+                          ''
+                        ).trim();
+                        if (pLabel) {
+                          procItemCounts.set(pLabel, (procItemCounts.get(pLabel) ?? 0) + 1);
+                        }
+                      } else if (sr.serviceName === 'In-Clinic Diagnostic') {
+                        const dLabel = (
+                          sr.serviceItemName ||
+                          sr.serviceDetails?.split('•')[0] ||
+                          ''
+                        ).trim();
+                        if (dLabel) {
+                          inClinicDiagCounts.set(
+                            dLabel,
+                            (inClinicDiagCounts.get(dLabel) ?? 0) + 1,
+                          );
+                        }
+                      } else if (sr.serviceName === 'Diagnostic Order (Outside)') {
+                        const outLabel = (
+                          sr.serviceItemName ||
+                          sr.referenceNumber ||
+                          'Diagnostic Requisition'
+                        ).trim();
+                        if (outLabel) {
+                          outsideDiagCounts.set(
+                            outLabel,
+                            (outsideDiagCounts.get(outLabel) ?? 0) + 1,
+                          );
+                        }
+                      }
+                    }
+                  }
+                }
+
+                const itemizedProcedures = Array.from(procItemCounts.entries());
+                const itemizedInClinicDiags = Array.from(inClinicDiagCounts.entries());
+                const itemizedOutsideDiags = Array.from(outsideDiagCounts.entries());
+
+                return (
+                  <View style={styles.demographicsCardContent}>
+                    <View style={styles.badgeWrapRow}>
+                      <Badge label={`Consultation: ${consultCnt}`} variant="outline" size="sm" />
+                      <Badge label={`Vitals Check: ${vitalsCnt}`} variant="outline" size="sm" />
+                      <Badge label={`Procedures: ${procCnt}`} variant="outline" size="sm" />
+                      <Badge label={`Dispensing: ${dispCnt}`} variant="primary" size="sm" />
+                      <Badge label={`Rx: ${rxCnt}`} variant="info" size="sm" />
+                      <Badge label={`Med Certs: ${medCertCnt}`} variant="neutral" size="sm" />
+                      <Badge label={`Referrals: ${refCnt}`} variant="neutral" size="sm" />
+                      <Badge label={`Lab Reqs: ${labCnt}`} variant="purple" size="sm" />
+                    </View>
+                    {itemizedProcedures.length > 0 && (
+                      <View style={styles.badgeWrapRow}>
+                        <ThemedText variant="captionBold" color={theme.colors.textMuted}>
+                          Performed Procedures:
+                        </ThemedText>
+                        {itemizedProcedures.map(([pName, count]) => (
+                          <Badge
+                            key={`proc-item-${pName}`}
+                            label={`${pName}: ${count}`}
+                            variant="outline"
+                            size="xs"
+                          />
+                        ))}
+                      </View>
+                    )}
+                    {(itemizedInClinicDiags.length > 0 || itemizedOutsideDiags.length > 0) && (
+                      <View style={styles.badgeWrapRow}>
+                        <ThemedText variant="captionBold" color={theme.colors.textMuted}>
+                          Diagnostics:
+                        </ThemedText>
+                        {itemizedInClinicDiags.map(([dName, count]) => (
+                          <Badge
+                            key={`diag-in-${dName}`}
+                            label={`In-Clinic • ${dName}: ${count}`}
+                            variant="info"
+                            size="xs"
+                          />
+                        ))}
+                        {itemizedOutsideDiags.map(([dName, count]) => (
+                          <Badge
+                            key={`diag-out-${dName}`}
+                            label={`Outside • ${dName}: ${count}`}
+                            variant="purple"
+                            size="xs"
+                          />
+                        ))}
+                      </View>
+                    )}
+                  </View>
+                );
+              })()}
+            </CardContent>
+          </Card>
+
           {/* Interactive Search & Filter Controls */}
           <Card>
             <CardContent style={styles.censusFilterCardContent}>
               <View style={styles.censusSearchRow}>
                 <View style={styles.flexFill}>
-                  <Input
-                    label="Search Census Register"
-                    placeholder="Search by patient name, code, ticket, doctor, nurse, diagnosis, impression, custom fields..."
+                  <SearchBar
+                    placeholder="Search patient, code, ticket, doctor, nurse, diagnosis..."
                     value={censusSearchQuery}
                     onChangeText={setCensusSearchQuery}
+                    accessibilityLabel="Search Census Register"
                   />
                 </View>
               </View>
@@ -3031,9 +3231,18 @@ export default function DashboardScreen({
                   {(['ALL', 'Routine', 'Urgent', 'Emergency'] as const).map((acuity) => {
                     const active = censusAcuityFilter === acuity;
                     return (
-                      <Pressable
+                      <Chip
                         key={acuity}
-                        style={[styles.filterChip, active && styles.filterChipActive]}
+                        active={active}
+                        size="sm"
+                        tone={
+                          acuity === 'Emergency'
+                            ? 'danger'
+                            : acuity === 'Urgent'
+                              ? 'warning'
+                              : 'primary'
+                        }
+                        label={acuity === 'ALL' ? 'All' : acuity}
                         onPress={() => {
                           setCensusAcuityFilter(acuity);
                           setCensusPage(1);
@@ -3045,16 +3254,8 @@ export default function DashboardScreen({
                             search: censusSearchQuery,
                           });
                         }}
-                        accessibilityRole="button"
                         accessibilityLabel={`Filter census acuity ${acuity}`}
-                      >
-                        <ThemedText
-                          variant="caption"
-                          color={active ? theme.colors.onPrimary : theme.colors.text}
-                        >
-                          {acuity}
-                        </ThemedText>
-                      </Pressable>
+                      />
                     );
                   })}
                 </View>
@@ -3067,7 +3268,7 @@ export default function DashboardScreen({
                     const active = censusVisitTypeFilter === vt;
                     const label =
                       vt === 'ALL'
-                        ? 'ALL'
+                        ? 'All'
                         : vt === 'RoutineCheckup'
                         ? 'Routine Checkup'
                         : vt === 'AcuteIllnessConsultation'
@@ -3078,9 +3279,11 @@ export default function DashboardScreen({
                         ? 'Health Assessment'
                         : 'Urgent Care';
                     return (
-                      <Pressable
+                      <Chip
                         key={vt}
-                        style={[styles.filterChip, active && styles.filterChipActive]}
+                        active={active}
+                        size="sm"
+                        label={label}
                         onPress={() => {
                           setCensusVisitTypeFilter(vt);
                           setCensusPage(1);
@@ -3092,16 +3295,8 @@ export default function DashboardScreen({
                             search: censusSearchQuery,
                           });
                         }}
-                        accessibilityRole="button"
                         accessibilityLabel={`Filter census visit type ${vt}`}
-                      >
-                        <ThemedText
-                          variant="caption"
-                          color={active ? theme.colors.onPrimary : theme.colors.text}
-                        >
-                          {label}
-                        </ThemedText>
-                      </Pressable>
+                      />
                     );
                   })}
                 </View>
@@ -3109,540 +3304,643 @@ export default function DashboardScreen({
             </CardContent>
           </Card>
 
-          {/* Searchable 25-Column Patient Census Register Table */}
-          <Card style={styles.censusTableCard}>
-            <CardHeader
-              title="Census Register"
-              subtitle={
-                totalMatchingEncounters > 0
-                  ? `Showing ${rangeStart}–${rangeEnd} of ${totalMatchingEncounters} encounters • Page ${effectivePage} of ${effectiveTotalPages} • ${formatDateRangeLabel(reportsStartDate || censusReport.startDate, reportsEndDate || censusReport.endDate)}`
-                  : `Showing 0 of ${censusReport.summary.totalCensus ?? 0} encounters • ${formatDateRangeLabel(reportsStartDate || censusReport.startDate, reportsEndDate || censusReport.endDate)}`
-              }
-              rightAction={
-                <View style={styles.censusHeaderActions}>
-                  <Button
-                    title="Export Excel (.xlsx)"
-                    variant="outline"
-                    size="sm"
-                    icon="download"
-                    disabled={isExportingExcel}
-                    onPress={handleExportCensusExcel}
-                    accessibilityLabel="Export census spreadsheet Excel"
+          {/* Searchable Master-Detail Collapsible Patient Census Register Table */}
+          {(() => {
+            const visibleRowKeys = filteredItems.map(
+              (item, idx) => item.id || `census-row-${item.queueNumber}-${idx}`,
+            );
+            const allCensusRowsExpanded =
+              visibleRowKeys.length > 0 && visibleRowKeys.every((k) => !!expandedCensusRows[k]);
+
+            return (
+              <Card style={styles.censusTableCard}>
+                <CardHeader
+                  title="Census Register"
+                  subtitle={
+                    totalMatchingEncounters > 0
+                      ? `Showing ${rangeStart}–${rangeEnd} of ${totalMatchingEncounters} encounters • Page ${effectivePage} of ${effectiveTotalPages} • ${reportsPreset === 'all' ? 'All Time' : formatDateRangeLabel(reportsStartDate || censusReport.startDate, reportsEndDate || censusReport.endDate)}`
+                      : `Showing 0 of ${censusReport.summary.totalCensus ?? 0} encounters • ${reportsPreset === 'all' ? 'All Time' : formatDateRangeLabel(reportsStartDate || censusReport.startDate, reportsEndDate || censusReport.endDate)}`
+                  }
+                  rightAction={
+                    filteredItems.length > 0 ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={allCensusRowsExpanded ? 'chevronUp' : 'chevronDown'}
+                        title={allCensusRowsExpanded ? 'Collapse all' : 'Expand all'}
+                        tooltip={
+                          allCensusRowsExpanded
+                            ? 'Collapse all Services Availed rows'
+                            : 'Expand all Services Availed rows'
+                        }
+                        accessibilityLabel={
+                          allCensusRowsExpanded
+                            ? 'Collapse all census rows'
+                            : 'Expand all census rows'
+                        }
+                        onPress={() =>
+                          setAllCensusRowsExpanded(visibleRowKeys, !allCensusRowsExpanded)
+                        }
+                      />
+                    ) : undefined
+                  }
+                />
+                {filteredItems.length === 0 ? (
+                  <EmptyState
+                    icon="search"
+                    title="No census encounters match"
+                    description="Try clearing search or adjusting date and acuity filters."
                   />
-                  <Button
-                    title="Export PDF"
-                    variant="outline"
-                    size="sm"
-                    icon="download"
-                    disabled={isExportingPdf}
-                    onPress={() =>
-                      handleExportReportPdf(
-                        clinicService.getCensusPdfUrl(
-                          reportsStartDate || censusReport.startDate,
-                          reportsEndDate || censusReport.endDate
-                        )
-                      )
-                    }
-                    accessibilityLabel="Export report vector PDF"
-                  />
-                </View>
-              }
-            />
-            {filteredItems.length === 0 ? (
-              <EmptyState
-                icon="search"
-                title="No census encounters match"
-                description="Try clearing search or adjusting date and acuity filters."
-              />
-            ) : (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator
-                contentContainerStyle={styles.tableScrollContent}
-              >
-                <View style={styles.censusTableInner}>
-                  {/* Table Column Headers (grouped identically to data rows for exact horizontal alignment) */}
-                  <View style={styles.censusTableHeaderRow}>
-                    <View style={styles.headerCommonGroup}>
-                      <View style={styles.colTicket}>
-                        <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
-                          Ticket, Date &amp; Time
-                        </ThemedText>
+                ) : (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator
+                    contentContainerStyle={styles.tableScrollContent}
+                  >
+                    <View style={styles.censusTableInner}>
+                      {/* Main Table Column Headers */}
+                      <View style={styles.censusTableHeaderRow}>
+                        <View style={styles.colCensusToggle} />
+                        <View style={styles.colCensusTicket}>
+                          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                            Ticket, Date &amp; Time
+                          </ThemedText>
+                        </View>
+                        <View style={styles.colCensusVisitType}>
+                          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                            Visit Type
+                          </ThemedText>
+                        </View>
+                        <View style={styles.colCensusPatient}>
+                          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                            Patient &amp; Demographics
+                          </ThemedText>
+                        </View>
+                        <View style={styles.colCensusCustom}>
+                          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                            Classifications &amp; Custom Fields
+                          </ThemedText>
+                        </View>
+                        <View style={styles.colCensusServicesSummary}>
+                          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                            Services Availed
+                          </ThemedText>
+                        </View>
+                        <View style={styles.colCensusBilling}>
+                          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                            Billing &amp; Payment
+                          </ThemedText>
+                        </View>
                       </View>
-                      <View style={styles.colVisitType}>
-                        <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
-                          Visit Type
-                        </ThemedText>
-                      </View>
-                      <View style={styles.colPatient}>
-                        <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
-                          Patient &amp; Demographics
-                        </ThemedText>
-                      </View>
-                      <View style={styles.colCustom}>
-                        <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
-                          Classifications &amp; Custom Fields
-                        </ThemedText>
-                      </View>
-                    </View>
 
-                    <View style={styles.headerServiceGroup}>
-                      <View style={styles.colService}>
-                        <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
-                          Service Availed
-                        </ThemedText>
-                      </View>
-                      <View style={styles.colStaff}>
-                        <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
-                          Attending Staff
-                        </ThemedText>
-                      </View>
-                      <View style={styles.colNurse}>
-                        <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
-                          Triage &amp; Vitals
-                        </ThemedText>
-                      </View>
-                      <View style={styles.colDoctor}>
-                        <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
-                          Doctor Diagnosis &amp; Systems
-                        </ThemedText>
-                      </View>
-                      <View style={styles.colOutcome}>
-                        <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
-                          Service Details &amp; Outcome
-                        </ThemedText>
-                      </View>
-                      <View style={styles.colServiceFee}>
-                        <ThemedText
-                          variant="captionBold"
-                          color={theme.colors.onPrimary}
-                          style={styles.rightAlignedText}
-                        >
-                          Service Fee
-                        </ThemedText>
-                      </View>
-                    </View>
+                      {/* Collapsible Visit Rows + Zebra-Striped Nested Service Sub-Table */}
+                      {filteredItems.map((item, idx) => {
+                        const customPills = formatCustomFieldPills(item.customFields);
+                        const classifications = item.classifications || (item.classification ? [item.classification] : []);
+                        const rowKey = item.id || `census-row-${item.queueNumber}-${idx}`;
+                        const isEven = idx % 2 === 0;
+                        const isRowExpanded = !!expandedCensusRows[rowKey];
+                        const visitTypeLabel = mapCensusVisitTypeLabel(item.visitType);
+                        const isConsultationVisit =
+                          isPhysicianConsultationVisitType(item.visitType) ||
+                          Boolean(normalizeCensusDisplayField(item.doctorDiagnosis));
+                        const isolatedServiceRows = resolveCensusIsolatedServiceRows(item, dispensingLedger);
+                        const totalProcRows = isolatedServiceRows.filter(
+                          (r) => r.serviceName === 'In-Clinic Procedure',
+                        ).length;
+                        const totalInClinicDiagRows = isolatedServiceRows.filter(
+                          (r) => r.serviceName === 'In-Clinic Diagnostic',
+                        ).length;
+                        const totalOutsideDiagRows = isolatedServiceRows.filter(
+                          (r) => r.serviceName === 'Diagnostic Order (Outside)',
+                        ).length;
+                        let procOrdinal = 0;
+                        let inClinicDiagOrdinal = 0;
+                        let outsideDiagOrdinal = 0;
 
-                    <View style={styles.headerBillingGroup}>
-                      <View style={styles.colBilling}>
-                        <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
-                          Billing &amp; Payment
-                        </ThemedText>
-                      </View>
-                    </View>
-                  </View>
+                        const computedFeesSum = isolatedServiceRows.reduce(
+                          (acc, r) => acc + (r.serviceFee ?? 0),
+                          0,
+                        );
+                        const visitTotalBilled =
+                          (item.netAmount ?? 0) > 0
+                            ? (item.netAmount ?? 0)
+                            : (item.grossAmount ?? 0) > 0
+                              ? (item.grossAmount ?? 0)
+                              : (item.totalServiceFees ?? computedFeesSum);
+                        const visitBalanceDue = item.balanceDue ?? 0;
 
-                  {/* Table Data Rows: Parent Visit Properties + Strictly Isolated Per-Service Sub-Rows */}
-                  {filteredItems.map((item, idx) => {
-                    const customPills = formatCustomFieldPills(item.customFields);
-                    const classifications = item.classifications || (item.classification ? [item.classification] : []);
-                    const rowKey = item.id || `census-row-${item.queueNumber}-${idx}`;
-                    const isEven = idx % 2 === 0;
-                    const visitTypeLabel = mapCensusVisitTypeLabel(item.visitType);
-                    const isConsultationVisit =
-                      isPhysicianConsultationVisitType(item.visitType) ||
-                      Boolean(normalizeCensusDisplayField(item.doctorDiagnosis));
-                    const isolatedServiceRows = resolveCensusIsolatedServiceRows(item, dispensingLedger);
-                    const totalProcRows = isolatedServiceRows.filter(
-                      (r) => r.serviceName === 'In-Clinic Procedure',
-                    ).length;
-                    const totalInClinicDiagRows = isolatedServiceRows.filter(
-                      (r) => r.serviceName === 'In-Clinic Diagnostic',
-                    ).length;
-                    const totalOutsideDiagRows = isolatedServiceRows.filter(
-                      (r) => r.serviceName === 'Diagnostic Order (Outside)',
-                    ).length;
-                    let procOrdinal = 0;
-                    let inClinicDiagOrdinal = 0;
-                    let outsideDiagOrdinal = 0;
+                        const uniqueServiceNames = Array.from(
+                          new Set(isolatedServiceRows.map((sr) => sr.serviceName)),
+                        );
+                        const previewServices = uniqueServiceNames.slice(0, 2);
+                        const extraServiceCount = Math.max(
+                          0,
+                          uniqueServiceNames.length - previewServices.length,
+                        );
 
-                    const computedFeesSum = isolatedServiceRows.reduce(
-                      (acc, r) => acc + (r.serviceFee ?? 0),
-                      0,
-                    );
-                    const visitTotalBilled =
-                      (item.netAmount ?? 0) > 0
-                        ? (item.netAmount ?? 0)
-                        : (item.grossAmount ?? 0) > 0
-                          ? (item.grossAmount ?? 0)
-                          : (item.totalServiceFees ?? computedFeesSum);
-                    const visitBalanceDue = item.balanceDue ?? 0;
-
-                    return (
-                      <View
-                        key={rowKey}
-                        style={[
-                          styles.censusTableRow,
-                          !isEven && styles.censusTableRowAlt,
-                        ]}
-                      >
-                        {/* Grouped Visit Common Properties */}
-                        <View style={styles.visitCommonGroup}>
-                          {/* 1. Ticket, Date & Time */}
-                          <View style={styles.colTicket}>
-                            <View style={styles.rowBetween}>
-                              <ThemedText variant="smallBold" color={theme.colors.primaryDark}>
-                                {item.queueNumber}
-                              </ThemedText>
-                              <Badge
-                                label={formatTurnaroundBadge(item.turnaroundMinutes)}
-                                variant="neutral"
-                                size="xs"
-                              />
-                            </View>
-                            <ThemedText variant="captionBold" color={theme.colors.text}>
-                              {formatClinicDate(item.checkInTime)}
-                            </ThemedText>
-                            <ThemedText variant="caption" color={theme.colors.textMuted}>
-                              In: {formatTimeOnly(item.checkInTime)}
-                              {item.completedTime ? ` • Out: ${formatTimeOnly(item.completedTime)}` : ''}
-                            </ThemedText>
-                          </View>
-
-                          {/* 2. Visit Type (5 canonical clinical VisitTypes only; blank otherwise) */}
-                          <View style={styles.colVisitType}>
-                            {visitTypeLabel ? (
-                              <View style={styles.badgeWrapRow}>
-                                <Badge
-                                  label={visitTypeLabel}
-                                  variant={isConsultationVisit ? 'primary' : 'outline'}
+                        return (
+                          <View
+                            key={rowKey}
+                            style={[
+                              styles.censusVisitBlock,
+                              !isEven && styles.censusTableRowAlt,
+                              isRowExpanded && styles.censusVisitBlockExpanded,
+                            ]}
+                          >
+                            {/* Compact Main Visit Row */}
+                            <View style={styles.censusMainRow}>
+                              <View style={styles.colCensusToggle}>
+                                <Button
+                                  variant="ghost"
                                   size="xs"
+                                  icon={isRowExpanded ? 'chevronDown' : 'chevronRight'}
+                                  iconOnly
+                                  tooltip={
+                                    isRowExpanded
+                                      ? 'Collapse services breakdown'
+                                      : 'Expand services breakdown'
+                                  }
+                                  accessibilityLabel={
+                                    isRowExpanded
+                                      ? `Collapse services for ${item.queueNumber}`
+                                      : `Expand services for ${item.queueNumber}`
+                                  }
+                                  onPress={() => toggleCensusRow(rowKey)}
                                 />
                               </View>
-                            ) : null}
-                            <View style={styles.badgeWrapRow}>
-                              <Badge
-                                label={item.acuity || 'Routine'}
-                                variant={getAcuityVariant(item.acuity)}
-                                size="xs"
-                              />
-                            </View>
-                          </View>
 
-                          {/* 3. Patient & Demographics */}
-                          <View style={styles.colPatient}>
-                            <ThemedText variant="bodyBold" color={theme.colors.text}>
-                              {item.patientName}
-                            </ThemedText>
-                            <ThemedText variant="caption" color={theme.colors.textMuted}>
-                              {item.patientCode} • {item.age} yo • {item.sex}
-                              {item.civilStatus ? ` • ${item.civilStatus}` : ''}
-                            </ThemedText>
-                          </View>
-
-                          {/* 4. Classifications & Custom Fields */}
-                          <View style={styles.colCustom}>
-                            {(() => {
-                              const allCustomItems = [
-                                ...classifications.map((c, i) => ({
-                                  key: `cls-${i}`,
-                                  label: c,
-                                  variant: 'outline' as const,
-                                })),
-                                ...customPills.map((p, i) => ({
-                                  key: `cp-${i}`,
-                                  label: p,
-                                  variant: 'neutral' as const,
-                                })),
-                              ];
-                              const isExpanded = !!expandedCustomRows[rowKey];
-                              const visibleItems =
-                                isExpanded || allCustomItems.length <= 2
-                                  ? allCustomItems
-                                  : allCustomItems.slice(0, 2);
-                              const hiddenCount = allCustomItems.length - 2;
-
-                              return (
-                                <View style={styles.badgeWrapRow}>
-                                  {allCustomItems.length === 0 ? (
-                                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                      None
-                                    </ThemedText>
-                                  ) : (
-                                    <>
-                                      {visibleItems.map((ci) => (
-                                        <Badge
-                                          key={ci.key}
-                                          label={ci.label}
-                                          variant={ci.variant}
-                                          size="xs"
-                                        />
-                                      ))}
-                                      {allCustomItems.length > 2 && (
-                                        <Button
-                                          variant="ghost"
-                                          size="xs"
-                                          title={isExpanded ? 'See less' : `+${hiddenCount} more`}
-                                          onPress={() => toggleCustomRow(rowKey)}
-                                          accessibilityLabel={
-                                            isExpanded
-                                              ? 'Collapse custom fields'
-                                              : `Show ${hiddenCount} more custom fields`
-                                          }
-                                        />
-                                      )}
-                                    </>
-                                  )}
+                              {/* 1. Ticket, Date & Time */}
+                              <View style={styles.colCensusTicket}>
+                                <View style={styles.rowBetween}>
+                                  <ThemedText variant="smallBold" color={theme.colors.primaryDark}>
+                                    {item.queueNumber}
+                                  </ThemedText>
+                                  <Badge
+                                    label={formatTurnaroundBadge(item.turnaroundMinutes)}
+                                    variant="neutral"
+                                    size="xs"
+                                  />
                                 </View>
-                              );
-                            })()}
-                          </View>
-                        </View>
+                                <ThemedText variant="captionBold" color={theme.colors.text}>
+                                  {formatClinicDate(item.checkInTime)}
+                                </ThemedText>
+                                <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                  In: {formatTimeOnly(item.checkInTime)}
+                                  {item.completedTime ? ` • Out: ${formatTimeOnly(item.completedTime)}` : ''}
+                                </ThemedText>
+                              </View>
 
-                        {/* Strictly Isolated Per-Service Sub-Rows */}
-                        <View style={styles.serviceSubRowsGroup}>
-                          {isolatedServiceRows.map((sub, sIdx) => {
-                            const isProcRow = sub.serviceName === 'In-Clinic Procedure';
-                            const isInClinicDiagRow = sub.serviceName === 'In-Clinic Diagnostic';
-                            const isOutsideDiagRow = sub.serviceName === 'Diagnostic Order (Outside)';
-                            if (isProcRow) procOrdinal += 1;
-                            if (isInClinicDiagRow) inClinicDiagOrdinal += 1;
-                            if (isOutsideDiagRow) outsideDiagOrdinal += 1;
-
-                            const subBadgeVariant: BadgeVariant =
-                              sub.serviceName === 'Doctor Consultation'
-                                ? 'primary'
-                                : sub.serviceName === 'Vitals & Triage'
-                                  ? 'outline'
-                                  : isProcRow
-                                    ? 'warning'
-                                    : isInClinicDiagRow
-                                      ? 'info'
-                                      : isOutsideDiagRow
-                                        ? 'purple'
-                                        : sub.serviceName.includes('Dispensing')
-                                          ? 'info'
-                                          : 'outline';
-
-                            const ordinalLabel = isProcRow
-                              ? `${procOrdinal} of ${totalProcRows}`
-                              : isInClinicDiagRow
-                                ? `${inClinicDiagOrdinal} of ${totalInClinicDiagRows}`
-                                : isOutsideDiagRow
-                                  ? `${outsideDiagOrdinal} of ${totalOutsideDiagRows}`
-                                  : '';
-
-                            const rowFee = sub.serviceFee ?? 0;
-
-                            return (
-                              <View
-                                key={`${rowKey}-svc-${sub.subRowIndex}-${sIdx}`}
-                                style={[
-                                  styles.serviceSubRow,
-                                  sIdx > 0 && styles.serviceSubRowDivider,
-                                ]}
-                              >
-                                {/* 5. Service Availed + Specific Procedure / Test Item */}
-                                <View style={styles.colService}>
+                              {/* 2. Visit Type */}
+                              <View style={styles.colCensusVisitType}>
+                                {visitTypeLabel ? (
                                   <View style={styles.badgeWrapRow}>
                                     <Badge
-                                      label={sub.serviceName}
-                                      variant={subBadgeVariant}
+                                      label={visitTypeLabel}
+                                      variant={isConsultationVisit ? 'primary' : 'outline'}
                                       size="xs"
                                     />
-                                    {ordinalLabel ? (
+                                  </View>
+                                ) : null}
+                                <View style={styles.badgeWrapRow}>
+                                  <Badge
+                                    label={item.acuity || 'Routine'}
+                                    variant={getAcuityVariant(item.acuity)}
+                                    size="xs"
+                                  />
+                                </View>
+                              </View>
+
+                              {/* 3. Patient & Demographics */}
+                              <View style={styles.colCensusPatient}>
+                                <ThemedText variant="bodyBold" color={theme.colors.text}>
+                                  {item.patientName}
+                                </ThemedText>
+                                <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                  {item.patientCode} • {item.age} yo • {item.sex}
+                                  {item.civilStatus ? ` • ${item.civilStatus}` : ''}
+                                </ThemedText>
+                              </View>
+
+                              {/* 4. Classifications & Custom Fields */}
+                              <View style={styles.colCensusCustom}>
+                                {(() => {
+                                  const allCustomItems = [
+                                    ...classifications.map((c, i) => ({
+                                      key: `cls-${i}`,
+                                      label: c,
+                                      variant: 'outline' as const,
+                                    })),
+                                    ...customPills.map((p, i) => ({
+                                      key: `cp-${i}`,
+                                      label: p,
+                                      variant: 'neutral' as const,
+                                    })),
+                                  ];
+                                  const isExpanded = !!expandedCustomRows[rowKey];
+                                  const visibleItems =
+                                    isExpanded || allCustomItems.length <= 2
+                                      ? allCustomItems
+                                      : allCustomItems.slice(0, 2);
+                                  const hiddenCount = allCustomItems.length - 2;
+
+                                  return (
+                                    <View style={styles.badgeWrapRow}>
+                                      {allCustomItems.length === 0 ? (
+                                        <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                          None
+                                        </ThemedText>
+                                      ) : (
+                                        <>
+                                          {visibleItems.map((ci) => (
+                                            <Badge
+                                              key={ci.key}
+                                              label={ci.label}
+                                              variant={ci.variant}
+                                              size="xs"
+                                            />
+                                          ))}
+                                          {allCustomItems.length > 2 && (
+                                            <Button
+                                              variant="ghost"
+                                              size="xs"
+                                              title={isExpanded ? 'See less' : `+${hiddenCount} more`}
+                                              onPress={() => toggleCustomRow(rowKey)}
+                                              accessibilityLabel={
+                                                isExpanded
+                                                  ? 'Collapse custom fields'
+                                                  : `Show ${hiddenCount} more custom fields`
+                                              }
+                                            />
+                                          )}
+                                        </>
+                                      )}
+                                    </View>
+                                  );
+                                })()}
+                              </View>
+
+                              {/* 5. Services Availed Collapsible Trigger & Compact Summary */}
+                              <View style={styles.colCensusServicesSummary}>
+                                <View style={styles.badgeWrapRow}>
+                                  <Button
+                                    variant={isRowExpanded ? 'primarySubtle' : 'secondary'}
+                                    size="xs"
+                                    title={`${isolatedServiceRows.length} ${isolatedServiceRows.length === 1 ? 'service' : 'services'}`}
+                                    rightIcon={isRowExpanded ? 'chevronUp' : 'chevronDown'}
+                                    onPress={() => toggleCensusRow(rowKey)}
+                                    accessibilityLabel={
+                                      isRowExpanded
+                                        ? `Hide ${isolatedServiceRows.length} services for ${item.queueNumber}`
+                                        : `Show ${isolatedServiceRows.length} services for ${item.queueNumber}`
+                                    }
+                                  />
+                                </View>
+                                {!isRowExpanded && previewServices.length > 0 ? (
+                                  <View style={styles.badgeWrapRow}>
+                                    {previewServices.map((svcName) => (
                                       <Badge
-                                        label={ordinalLabel}
+                                        key={`${rowKey}-preview-${svcName}`}
+                                        label={svcName}
+                                        variant={
+                                          svcName === 'Doctor Consultation'
+                                            ? 'primary'
+                                            : svcName.includes('Dispensing') ||
+                                                svcName === 'In-Clinic Diagnostic'
+                                              ? 'info'
+                                              : svcName === 'Diagnostic Order (Outside)'
+                                                ? 'purple'
+                                                : svcName === 'In-Clinic Procedure'
+                                                  ? 'warning'
+                                                  : 'outline'
+                                        }
+                                        size="xs"
+                                      />
+                                    ))}
+                                    {extraServiceCount > 0 ? (
+                                      <Badge
+                                        label={`+${extraServiceCount} more`}
                                         variant="neutral"
                                         size="xs"
                                       />
                                     ) : null}
                                   </View>
-                                  {sub.serviceItemName &&
-                                  sub.serviceItemName.toLowerCase() !==
-                                    sub.serviceName.toLowerCase() ? (
-                                    <ThemedText variant="captionBold" color={theme.colors.text}>
-                                      {sub.serviceItemName}
-                                    </ThemedText>
-                                  ) : null}
-                                  {sub.referenceNumber ? (
-                                    <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                                      {sub.referenceNumber}
-                                    </ThemedText>
-                                  ) : null}
-                                  {sub.serviceTime ? (
-                                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                      {formatTimeOnly(sub.serviceTime)}
-                                    </ThemedText>
-                                  ) : null}
-                                </View>
+                                ) : null}
+                              </View>
 
-                                {/* 6. Attending Staff (strictly isolated to this service) */}
-                                <View style={styles.colStaff}>
-                                  {sub.attendingDoctor ? (
-                                    <ThemedText variant="captionBold" color={theme.colors.text}>
-                                      MD: {sub.attendingDoctor}
-                                    </ThemedText>
-                                  ) : null}
-                                  {sub.attendingNurse ? (
-                                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                      RN: {sub.attendingNurse}
-                                    </ThemedText>
-                                  ) : null}
-                                  {!sub.attendingDoctor && !sub.attendingNurse ? (
-                                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                      —
-                                    </ThemedText>
-                                  ) : null}
+                              {/* 6. Grouped Visit Overall Billing & Payment */}
+                              <View style={styles.colCensusBilling}>
+                                <View style={styles.badgeWrapRow}>
+                                  <Badge
+                                    label={item.billingStatus || 'Unbilled'}
+                                    variant={item.billingStatus === 'Paid' ? 'success' : 'neutral'}
+                                    size="xs"
+                                  />
                                 </View>
-
-                                {/* 7. Triage & Vitals (strictly isolated to Vitals & Triage) */}
-                                <View style={styles.colNurse}>
-                                  {sub.chiefComplaint ? (
-                                    <ThemedText variant="caption" color={theme.colors.text}>
-                                      CC: {sub.chiefComplaint}
-                                    </ThemedText>
-                                  ) : null}
-                                  {sub.nurseAssessment &&
-                                  sub.nurseAssessment !== sub.chiefComplaint ? (
-                                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                      Impression: {sub.nurseAssessment}
-                                    </ThemedText>
-                                  ) : null}
-                                  {sub.vitalsSnapshot ? (
-                                    <ThemedText variant="caption" color={theme.colors.primaryDark}>
-                                      Vitals: {sub.vitalsSnapshot}
-                                    </ThemedText>
-                                  ) : null}
-                                </View>
-
-                                {/* 8. Doctor Diagnosis & Systems (strictly isolated to Doctor Consultation) */}
-                                <View style={styles.colDoctor}>
-                                  {sub.doctorDiagnosis ? (
-                                    <ThemedText variant="captionBold" color={theme.colors.text}>
-                                      {sub.doctorDiagnosis}
-                                    </ThemedText>
-                                  ) : null}
-                                  {sub.rosCategory ? (
-                                    <View style={styles.badgeWrapRow}>
-                                      <Badge
-                                        label={`ROS: ${getRosShortLabel(sub.rosCategory)}`}
-                                        variant={
-                                          sub.rosCategory === 'EssentiallyNormal' ||
-                                          sub.rosCategory === 'Essentially Normal'
-                                            ? 'success'
-                                            : 'info'
-                                        }
-                                        size="xs"
-                                      />
-                                    </View>
-                                  ) : null}
-                                  {sub.clinicalAssessment ? (
-                                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                      {sub.clinicalAssessment}
-                                    </ThemedText>
-                                  ) : null}
-                                  {sub.systemsReviewed ? (
-                                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                      Systems: {sub.systemsReviewed}
-                                    </ThemedText>
-                                  ) : null}
-                                </View>
-
-                                {/* 9. Service Details & Outcome */}
-                                <View style={styles.colOutcome}>
-                                  {sub.serviceDetails ? (
-                                    <ThemedText variant="caption" color={theme.colors.text}>
-                                      {sub.serviceDetails}
-                                    </ThemedText>
-                                  ) : null}
-                                  {sub.disposition ? (
-                                    <View style={styles.badgeWrapRow}>
-                                      <Badge
-                                        label={sub.disposition}
-                                        variant={
-                                          sub.disposition.includes('Transfer') ||
-                                          sub.disposition.includes('Diversion')
-                                            ? 'emergency'
-                                            : 'outline'
-                                        }
-                                        size="xs"
-                                      />
-                                    </View>
-                                  ) : null}
-                                </View>
-
-                                {/* 10. Per-Service Fee / Cost */}
-                                <View style={styles.colServiceFee}>
-                                  <ThemedText
-                                    variant={rowFee > 0 ? 'captionBold' : 'caption'}
-                                    color={rowFee > 0 ? theme.colors.text : theme.colors.textMuted}
-                                    style={styles.rightAlignedText}
-                                  >
-                                    {peso(rowFee)}
+                                <View style={styles.rowBetween}>
+                                  <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                    Total:
+                                  </ThemedText>
+                                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                                    {peso(visitTotalBilled)}
                                   </ThemedText>
                                 </View>
+                                {(item.grossAmount ?? 0) > visitTotalBilled && visitTotalBilled > 0 ? (
+                                  <View style={styles.rowBetween}>
+                                    <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                      Gross:
+                                    </ThemedText>
+                                    <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                      {peso(item.grossAmount ?? 0)}
+                                    </ThemedText>
+                                  </View>
+                                ) : null}
+                                <View style={styles.rowBetween}>
+                                  <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                    Paid:
+                                  </ThemedText>
+                                  <ThemedText
+                                    variant="captionBold"
+                                    color={
+                                      (item.amountPaid ?? 0) > 0
+                                        ? theme.colors.successText
+                                        : theme.colors.textMuted
+                                    }
+                                  >
+                                    {peso(item.amountPaid)}
+                                  </ThemedText>
+                                </View>
+                                {visitBalanceDue > 0 ? (
+                                  <View style={styles.rowBetween}>
+                                    <ThemedText variant="caption" color={theme.colors.warningText}>
+                                      Bal:
+                                    </ThemedText>
+                                    <ThemedText variant="captionBold" color={theme.colors.warningText}>
+                                      {peso(visitBalanceDue)}
+                                    </ThemedText>
+                                  </View>
+                                ) : null}
+                                {item.officialReceiptNumber ? (
+                                  <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                    {item.officialReceiptNumber}
+                                  </ThemedText>
+                                ) : null}
                               </View>
-                            );
-                          })}
-                        </View>
+                            </View>
 
-                        {/* 11. Grouped Visit Overall Billing & Payment */}
-                        <View style={styles.visitBillingGroup}>
-                          <View style={styles.colBilling}>
-                            <View style={styles.badgeWrapRow}>
-                              <Badge
-                                label={item.billingStatus || 'Unbilled'}
-                                variant={item.billingStatus === 'Paid' ? 'success' : 'neutral'}
-                                size="xs"
-                              />
-                            </View>
-                            <View style={styles.rowBetween}>
-                              <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                Total:
-                              </ThemedText>
-                              <ThemedText variant="smallBold" color={theme.colors.text}>
-                                {peso(visitTotalBilled)}
-                              </ThemedText>
-                            </View>
-                            {(item.grossAmount ?? 0) > visitTotalBilled && visitTotalBilled > 0 ? (
-                              <View style={styles.rowBetween}>
-                                <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                  Gross:
-                                </ThemedText>
-                                <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                  {peso(item.grossAmount ?? 0)}
-                                </ThemedText>
+                            {/* Expanded Zebra-Striped Per-Service Breakdown Sub-Table */}
+                            {isRowExpanded ? (
+                              <View style={styles.censusSubTableWrap}>
+                                <View style={styles.censusSubTableBox}>
+                                  <View style={styles.censusSubTableHeader}>
+                                    <View style={styles.colSubService}>
+                                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                                        Service Availed
+                                      </ThemedText>
+                                    </View>
+                                    <View style={styles.colSubStaff}>
+                                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                                        Attending Staff
+                                      </ThemedText>
+                                    </View>
+                                    <View style={styles.colSubNurse}>
+                                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                                        Triage &amp; Vitals
+                                      </ThemedText>
+                                    </View>
+                                    <View style={styles.colSubDoctor}>
+                                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                                        Doctor Diagnosis &amp; Systems
+                                      </ThemedText>
+                                    </View>
+                                    <View style={styles.colSubOutcome}>
+                                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                                        Service Details &amp; Outcome
+                                      </ThemedText>
+                                    </View>
+                                    <View style={styles.colSubFee}>
+                                      <ThemedText
+                                        variant="captionBold"
+                                        color={theme.colors.textSecondary}
+                                        style={styles.rightAlignedText}
+                                      >
+                                        Service Fee
+                                      </ThemedText>
+                                    </View>
+                                  </View>
+
+                                  {isolatedServiceRows.map((sub, sIdx) => {
+                                    const isProcRow = sub.serviceName === 'In-Clinic Procedure';
+                                    const isInClinicDiagRow = sub.serviceName === 'In-Clinic Diagnostic';
+                                    const isOutsideDiagRow = sub.serviceName === 'Diagnostic Order (Outside)';
+                                    if (isProcRow) procOrdinal += 1;
+                                    if (isInClinicDiagRow) inClinicDiagOrdinal += 1;
+                                    if (isOutsideDiagRow) outsideDiagOrdinal += 1;
+
+                                    const subBadgeVariant: BadgeVariant =
+                                      sub.serviceName === 'Doctor Consultation'
+                                        ? 'primary'
+                                        : sub.serviceName === 'Vitals & Triage'
+                                          ? 'outline'
+                                          : isProcRow
+                                            ? 'warning'
+                                            : isInClinicDiagRow
+                                              ? 'info'
+                                              : isOutsideDiagRow
+                                                ? 'purple'
+                                                : sub.serviceName.includes('Dispensing')
+                                                  ? 'info'
+                                                  : 'outline';
+
+                                    const ordinalLabel = isProcRow
+                                      ? `${procOrdinal} of ${totalProcRows}`
+                                      : isInClinicDiagRow
+                                        ? `${inClinicDiagOrdinal} of ${totalInClinicDiagRows}`
+                                        : isOutsideDiagRow
+                                          ? `${outsideDiagOrdinal} of ${totalOutsideDiagRows}`
+                                          : '';
+
+                                    const rowFee = sub.serviceFee ?? 0;
+
+                                    return (
+                                      <View
+                                        key={`${rowKey}-svc-${sub.subRowIndex}-${sIdx}`}
+                                        style={[
+                                          styles.serviceSubRow,
+                                          sIdx % 2 === 1 && styles.serviceSubRowAlt,
+                                          sIdx > 0 && styles.serviceSubRowDivider,
+                                        ]}
+                                      >
+                                        {/* Service Availed + Specific Procedure / Test Item */}
+                                        <View style={styles.colSubService}>
+                                          <View style={styles.badgeWrapRow}>
+                                            <Badge
+                                              label={sub.serviceName}
+                                              variant={subBadgeVariant}
+                                              size="xs"
+                                            />
+                                            {ordinalLabel ? (
+                                              <Badge
+                                                label={ordinalLabel}
+                                                variant="neutral"
+                                                size="xs"
+                                              />
+                                            ) : null}
+                                          </View>
+                                          {sub.serviceItemName &&
+                                          sub.serviceItemName.toLowerCase() !==
+                                            sub.serviceName.toLowerCase() ? (
+                                            <ThemedText variant="captionBold" color={theme.colors.text}>
+                                              {sub.serviceItemName}
+                                            </ThemedText>
+                                          ) : null}
+                                          {sub.referenceNumber ? (
+                                            <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                                              {sub.referenceNumber}
+                                            </ThemedText>
+                                          ) : null}
+                                          {sub.serviceTime ? (
+                                            <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                              {formatTimeOnly(sub.serviceTime)}
+                                            </ThemedText>
+                                          ) : null}
+                                        </View>
+
+                                        {/* Attending Staff */}
+                                        <View style={styles.colSubStaff}>
+                                          {sub.attendingDoctor ? (
+                                            <ThemedText variant="captionBold" color={theme.colors.text}>
+                                              MD: {sub.attendingDoctor}
+                                            </ThemedText>
+                                          ) : null}
+                                          {sub.attendingNurse ? (
+                                            <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                              RN: {sub.attendingNurse}
+                                            </ThemedText>
+                                          ) : null}
+                                          {!sub.attendingDoctor && !sub.attendingNurse ? (
+                                            <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                              —
+                                            </ThemedText>
+                                          ) : null}
+                                        </View>
+
+                                        {/* Triage & Vitals */}
+                                        <View style={styles.colSubNurse}>
+                                          {sub.chiefComplaint ? (
+                                            <ThemedText variant="caption" color={theme.colors.text}>
+                                              CC: {sub.chiefComplaint}
+                                            </ThemedText>
+                                          ) : null}
+                                          {sub.nurseAssessment &&
+                                          sub.nurseAssessment !== sub.chiefComplaint ? (
+                                            <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                              Impression: {sub.nurseAssessment}
+                                            </ThemedText>
+                                          ) : null}
+                                          {sub.vitalsSnapshot ? (
+                                            <ThemedText variant="caption" color={theme.colors.primaryDark}>
+                                              Vitals: {sub.vitalsSnapshot}
+                                            </ThemedText>
+                                          ) : null}
+                                          {!sub.chiefComplaint && !sub.nurseAssessment && !sub.vitalsSnapshot ? (
+                                            <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                              —
+                                            </ThemedText>
+                                          ) : null}
+                                        </View>
+
+                                        {/* Doctor Diagnosis & Systems */}
+                                        <View style={styles.colSubDoctor}>
+                                          {sub.doctorDiagnosis ? (
+                                            <ThemedText variant="captionBold" color={theme.colors.text}>
+                                              {sub.doctorDiagnosis}
+                                            </ThemedText>
+                                          ) : null}
+                                          {sub.rosCategory ? (
+                                            <View style={styles.badgeWrapRow}>
+                                              <Badge
+                                                label={`ROS: ${getRosShortLabel(sub.rosCategory)}`}
+                                                variant={
+                                                  sub.rosCategory === 'EssentiallyNormal' ||
+                                                  sub.rosCategory === 'Essentially Normal'
+                                                    ? 'success'
+                                                    : 'info'
+                                                }
+                                                size="xs"
+                                              />
+                                            </View>
+                                          ) : null}
+                                          {sub.clinicalAssessment ? (
+                                            <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                              {sub.clinicalAssessment}
+                                            </ThemedText>
+                                          ) : null}
+                                          {sub.systemsReviewed ? (
+                                            <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                              Systems: {sub.systemsReviewed}
+                                            </ThemedText>
+                                          ) : null}
+                                          {!sub.doctorDiagnosis &&
+                                          !sub.rosCategory &&
+                                          !sub.clinicalAssessment &&
+                                          !sub.systemsReviewed ? (
+                                            <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                              —
+                                            </ThemedText>
+                                          ) : null}
+                                        </View>
+
+                                        {/* Service Details & Outcome */}
+                                        <View style={styles.colSubOutcome}>
+                                          {sub.serviceDetails ? (
+                                            <ThemedText variant="caption" color={theme.colors.text}>
+                                              {sub.serviceDetails}
+                                            </ThemedText>
+                                          ) : null}
+                                          {sub.disposition ? (
+                                            <View style={styles.badgeWrapRow}>
+                                              <Badge
+                                                label={sub.disposition}
+                                                variant={
+                                                  sub.disposition.includes('Transfer') ||
+                                                  sub.disposition.includes('Diversion')
+                                                    ? 'emergency'
+                                                    : 'outline'
+                                                }
+                                                size="xs"
+                                              />
+                                            </View>
+                                          ) : null}
+                                          {!sub.serviceDetails && !sub.disposition ? (
+                                            <ThemedText variant="caption" color={theme.colors.textMuted}>
+                                              —
+                                            </ThemedText>
+                                          ) : null}
+                                        </View>
+
+                                        {/* Per-Service Fee / Cost */}
+                                        <View style={styles.colSubFee}>
+                                          <ThemedText
+                                            variant={rowFee > 0 ? 'captionBold' : 'caption'}
+                                            color={rowFee > 0 ? theme.colors.text : theme.colors.textMuted}
+                                            style={styles.rightAlignedText}
+                                          >
+                                            {peso(rowFee)}
+                                          </ThemedText>
+                                        </View>
+                                      </View>
+                                    );
+                                  })}
+                                </View>
                               </View>
-                            ) : null}
-                            <View style={styles.rowBetween}>
-                              <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                Paid:
-                              </ThemedText>
-                              <ThemedText
-                                variant="captionBold"
-                                color={
-                                  (item.amountPaid ?? 0) > 0
-                                    ? theme.colors.successText
-                                    : theme.colors.textMuted
-                                }
-                              >
-                                {peso(item.amountPaid)}
-                              </ThemedText>
-                            </View>
-                            {visitBalanceDue > 0 ? (
-                              <View style={styles.rowBetween}>
-                                <ThemedText variant="caption" color={theme.colors.warningText}>
-                                  Bal:
-                                </ThemedText>
-                                <ThemedText variant="captionBold" color={theme.colors.warningText}>
-                                  {peso(visitBalanceDue)}
-                                </ThemedText>
-                              </View>
-                            ) : null}
-                            {item.officialReceiptNumber ? (
-                              <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                {item.officialReceiptNumber}
-                              </ThemedText>
                             ) : null}
                           </View>
-                        </View>
-                      </View>
-                    );
-                  })}
-                </View>
-              </ScrollView>
-            )}
+                        );
+                      })}
+                    </View>
+                  </ScrollView>
+                )}
 
             {/* Server-Side Pagination Bar */}
             <View style={styles.censusPaginationFooter} testID="census-server-pagination">
@@ -3659,9 +3957,11 @@ export default function DashboardScreen({
                   {([10, 20, 50] as const).map((sz) => {
                     const activeSize = censusPageSize === sz;
                     return (
-                      <Pressable
+                      <Chip
                         key={`census-ps-${sz}`}
-                        style={[styles.filterChip, activeSize && styles.filterChipActive]}
+                        active={activeSize}
+                        size="xs"
+                        label={String(sz)}
                         onPress={() => {
                           setCensusPageSize(sz);
                           setCensusPage(1);
@@ -3673,16 +3973,8 @@ export default function DashboardScreen({
                             search: censusSearchQuery,
                           });
                         }}
-                        accessibilityRole="button"
                         accessibilityLabel={`Set census rows per page to ${sz}`}
-                      >
-                        <ThemedText
-                          variant="caption"
-                          color={activeSize ? theme.colors.onPrimary : theme.colors.text}
-                        >
-                          {sz}
-                        </ThemedText>
-                      </Pressable>
+                      />
                     );
                   })}
                 </View>
@@ -3765,6 +4057,8 @@ export default function DashboardScreen({
               </View>
             </View>
           </Card>
+            );
+          })()}
         </View>
       );
     }
@@ -3807,34 +4101,42 @@ export default function DashboardScreen({
       });
 
       return (
-        <View style={styles.listGap}>
-          <View style={styles.statRow}>
+        <View key="report-dispensing-ledger" style={styles.listGap}>
+          <View style={statRowStyle}>
             <StatCard
-              style={styles.statItem}
+              compact={isCompactPhone}
+              style={statItemFourStyle}
               label="Ledger Entries"
               value={dispensingLedger.length}
-              subtext={formatDateRangeLabel(
-                reportsStartDate || censusReport.startDate,
-                reportsEndDate || censusReport.endDate,
-              )}
+              subtext={
+                reportsPreset === 'all'
+                  ? 'All Time'
+                  : formatDateRangeLabel(
+                      reportsStartDate || censusReport.startDate,
+                      reportsEndDate || censusReport.endDate,
+                    )
+              }
               icon="pill"
             />
             <StatCard
-              style={styles.statItem}
+              compact={isCompactPhone}
+              style={statItemFourStyle}
               label="Total Units Dispensed"
               value={totalUnits}
               subtext="Medicines & medical supplies"
               icon="activity"
             />
             <StatCard
-              style={styles.statItem}
-              label="Visits w/ Dispensing"
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="Visits with Dispensing"
               value={visitsWithDispensing}
               subtext="Doctor starter stock & nurse OTC"
               icon="patients"
             />
             <StatCard
-              style={styles.statItem}
+              compact={isCompactPhone}
+              style={statItemFourStyle}
               label="Pending MD Review"
               value={pendingReviewCount}
               subtext="Async physician oversight"
@@ -3846,11 +4148,11 @@ export default function DashboardScreen({
             <CardContent style={styles.censusFilterCardContent}>
               <View style={styles.censusSearchRow}>
                 <View style={styles.flexFill}>
-                  <Input
-                    label="Search Dispensing Ledger"
-                    placeholder="Search by patient, ticket, medicine or supply, staff, ROS category..."
+                  <SearchBar
+                    placeholder="Search patient, ticket, medicine or supply, staff, ROS..."
                     value={dispensingSearchQuery}
                     onChangeText={setDispensingSearchQuery}
+                    accessibilityLabel="Search Dispensing Ledger"
                   />
                 </View>
               </View>
@@ -3868,20 +4170,14 @@ export default function DashboardScreen({
                   ).map((src) => {
                     const active = dispensingSourceFilter === src;
                     return (
-                      <Pressable
+                      <Chip
                         key={src}
-                        style={[styles.filterChip, active && styles.filterChipActive]}
+                        active={active}
+                        size="sm"
+                        label={src === 'ALL' ? 'All' : src}
                         onPress={() => setDispensingSourceFilter(src)}
-                        accessibilityRole="button"
                         accessibilityLabel={`Filter dispensing source ${src}`}
-                      >
-                        <ThemedText
-                          variant="caption"
-                          color={active ? theme.colors.onPrimary : theme.colors.text}
-                        >
-                          {src}
-                        </ThemedText>
-                      </Pressable>
+                      />
                     );
                   })}
                 </View>
@@ -3909,33 +4205,33 @@ export default function DashboardScreen({
               >
                 <View style={styles.dispensingLedgerInner}>
                   <View style={styles.censusTableHeaderRow}>
-                    <View style={styles.colTicket}>
-                      <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
+                    <View style={styles.colDispTicket}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                         Date, Time &amp; Ticket
                       </ThemedText>
                     </View>
-                    <View style={styles.colStaff}>
-                      <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
+                    <View style={styles.colDispSource}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                         Source Workflow
                       </ThemedText>
                     </View>
-                    <View style={styles.colPatient}>
-                      <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
+                    <View style={styles.colDispPatient}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                         Patient &amp; ROS Category
                       </ThemedText>
                     </View>
-                    <View style={styles.colNurse}>
-                      <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
+                    <View style={styles.colDispItem}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                         Dispensed Item &amp; Quantity
                       </ThemedText>
                     </View>
-                    <View style={styles.colStaff}>
-                      <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
+                    <View style={styles.colDispStaff}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                         Dispensed By
                       </ThemedText>
                     </View>
-                    <View style={styles.colDoctor}>
-                      <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
+                    <View style={styles.colDispReview}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                         Instructions &amp; Physician Review
                       </ThemedText>
                     </View>
@@ -3947,9 +4243,9 @@ export default function DashboardScreen({
                     return (
                       <View
                         key={entry.id || `ledger-${idx}`}
-                        style={[styles.censusTableRow, !isEven && styles.censusTableRowAlt]}
+                        style={[styles.censusTableRow, styles.dispensingLedgerRow, !isEven && styles.censusTableRowAlt]}
                       >
-                        <View style={styles.colTicket}>
+                        <View style={styles.colDispTicket}>
                           <ThemedText variant="smallBold" color={theme.colors.primaryDark}>
                             {entry.queueNumber || '—'}
                           </ThemedText>
@@ -3958,7 +4254,7 @@ export default function DashboardScreen({
                           </ThemedText>
                         </View>
 
-                        <View style={styles.colStaff}>
+                        <View style={styles.colDispSource}>
                           <Badge
                             label={ledgerMeta.sourceBadgeLabel}
                             variant={ledgerMeta.isDoctorSource ? 'primary' : 'info'}
@@ -3966,7 +4262,7 @@ export default function DashboardScreen({
                           />
                         </View>
 
-                        <View style={styles.colPatient}>
+                        <View style={styles.colDispPatient}>
                           <ThemedText variant="bodyBold" color={theme.colors.text}>
                             {entry.patientName}
                           </ThemedText>
@@ -3977,7 +4273,7 @@ export default function DashboardScreen({
                           />
                         </View>
 
-                        <View style={styles.colNurse}>
+                        <View style={styles.colDispItem}>
                           <View style={styles.badgeWrapRow}>
                             <ThemedText variant="smallBold" color={theme.colors.text}>
                               {entry.itemName}
@@ -3994,7 +4290,7 @@ export default function DashboardScreen({
                           </ThemedText>
                         </View>
 
-                        <View style={styles.colStaff}>
+                        <View style={styles.colDispStaff}>
                           <ThemedText variant="captionBold" color={theme.colors.text}>
                             {entry.dispensedByStaffName}
                           </ThemedText>
@@ -4003,7 +4299,7 @@ export default function DashboardScreen({
                           </ThemedText>
                         </View>
 
-                        <View style={styles.colDoctor}>
+                        <View style={styles.colDispReview}>
                           {entry.directionsOrInstructions ? (
                             <ThemedText variant="caption" color={theme.colors.text}>
                               {entry.directionsOrInstructions}
@@ -4027,167 +4323,311 @@ export default function DashboardScreen({
     }
 
     if (reportType === 'MORBIDITY' && morbidityReport) {
+      const topDisease = morbidityReport.diseases[0];
+      const morbiditySummaryRows = [
+        { label: 'Encounters reviewed', value: morbidityReport.totalEncountersReviewed },
+        { label: 'Diagnoses recorded', value: morbidityReport.totalDiagnosesRecorded },
+      ];
+
       return (
-        <Card>
-          <CardHeader
-            title={reportTitle.MORBIDITY}
-            subtitle={`${morbidityReport.startDate} to ${morbidityReport.endDate}`}
-            rightAction={
-              <Button
-                title="Export Morbidity PDF"
-                variant="outline"
-                size="sm"
-                icon="download"
-                disabled={isExportingPdf}
-                onPress={() =>
-                  handleExportReportPdf(
-                    clinicService.getMorbidityPdfUrl(
-                      reportsStartDate || morbidityReport.startDate,
-                      reportsEndDate || morbidityReport.endDate
-                    )
-                  )
-                }
-                accessibilityLabel="Export Morbidity PDF"
-              />
-            }
-          />
-          <CardContent style={styles.listGap}>
-            <DataRow label="Encounters reviewed" value={morbidityReport.totalEncountersReviewed} />
-            <DataRow label="Diagnoses recorded" value={morbidityReport.totalDiagnosesRecorded} />
-            <View style={styles.divider} />
-            {morbidityReport.diseases.length === 0 ? (
-              <ThemedText variant="body" color={theme.colors.textMuted}>
-                No diagnoses recorded in this period.
-              </ThemedText>
-            ) : (
-              morbidityReport.diseases.map((disease) => (
-                <View key={disease.icd10Code} style={styles.rowBetween}>
-                  <View style={styles.flexFill}>
-                    <ThemedText variant="body">
-                      {disease.rank}. {disease.description}
-                    </ThemedText>
-                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                      {disease.icd10Code} • children {disease.pediatricCases} • adults {disease.adultCases} • seniors{' '}
-                      {disease.seniorCases}
-                    </ThemedText>
-                  </View>
-                  <ThemedText variant="smallBold">
-                    {disease.totalCases} • {disease.percentageOfTotal.toFixed(1)}%
+        <View key="report-morbidity" style={styles.listGap}>
+          <View style={statRowStyle}>
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemThreeStyle}
+              label="Encounters reviewed"
+              value={morbidityReport.totalEncountersReviewed}
+              subtext={formatDateRangeLabel(morbidityReport.startDate, morbidityReport.endDate)}
+              icon="stethoscope"
+            />
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemThreeStyle}
+              label="Diagnoses recorded"
+              value={morbidityReport.totalDiagnosesRecorded}
+              subtext={`${morbidityReport.diseases.length} distinct ICD-10 codes`}
+              icon="clipboard"
+            />
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemThreeStyle}
+              label="Top condition"
+              value={topDisease ? topDisease.icd10Code : '—'}
+              subtext={topDisease ? `${topDisease.description} (${topDisease.totalCases})` : 'No diagnoses yet'}
+              icon="activity"
+            />
+          </View>
+
+          <Card>
+            <CardHeader
+              title={reportTitle.MORBIDITY}
+              subtitle={formatDateRangeLabel(morbidityReport.startDate, morbidityReport.endDate)}
+            />
+            <CardContent style={styles.listGap}>
+              <View style={styles.zebraListBox}>
+                {morbiditySummaryRows.map((row, idx) => (
+                  <DataRow
+                    key={row.label}
+                    label={row.label}
+                    value={row.value}
+                    striped={idx % 2 === 1}
+                    isLast={idx === morbiditySummaryRows.length - 1}
+                  />
+                ))}
+              </View>
+
+              <View>
+                <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.reportSectionLabel}>
+                  ICD-10 Disease Breakdown
+                </ThemedText>
+                {morbidityReport.diseases.length === 0 ? (
+                  <ThemedText variant="body" color={theme.colors.textMuted}>
+                    No diagnoses recorded in this period.
                   </ThemedText>
-                </View>
-              ))
-            )}
-          </CardContent>
-        </Card>
+                ) : (
+                  <View style={styles.zebraListBox}>
+                    {morbidityReport.diseases.map((disease, idx) => (
+                      <View
+                        key={disease.icd10Code}
+                        style={[
+                          styles.reportZebraRow,
+                          idx % 2 === 1 && styles.reportZebraRowAlt,
+                          idx === morbidityReport.diseases.length - 1 && styles.reportZebraRowLast,
+                        ]}
+                      >
+                        <View style={styles.flexFill}>
+                          <ThemedText variant="body">
+                            {disease.rank}. {disease.description}
+                          </ThemedText>
+                          <ThemedText variant="caption" color={theme.colors.textMuted}>
+                            {disease.icd10Code} • children {disease.pediatricCases} • adults {disease.adultCases} • seniors{' '}
+                            {disease.seniorCases}
+                          </ThemedText>
+                        </View>
+                        <ThemedText variant="smallBold" style={styles.reportZebraValue}>
+                          {disease.totalCases} • {disease.percentageOfTotal.toFixed(1)}%
+                        </ThemedText>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </View>
+            </CardContent>
+          </Card>
+        </View>
       );
     }
 
     if (reportType === 'TAX_DISCOUNT' && taxReport) {
+      const taxSummaryRows: Array<{ label: string; value: string | number; emphasize?: boolean }> = [
+        { label: 'Invoices audited', value: taxReport.totalInvoicesAudited },
+        { label: 'Gross sales', value: peso(taxReport.totalGrossSales) },
+        { label: 'Senior discounts', value: peso(taxReport.totalSeniorDiscounts) },
+        { label: 'PWD discounts', value: peso(taxReport.totalPwdDiscounts) },
+        { label: 'VAT exempted', value: peso(taxReport.totalVatExempted) },
+        { label: 'Net collections', value: peso(taxReport.totalNetCollections), emphasize: true },
+      ];
+
       return (
-        <Card>
-          <CardHeader
-            title={reportTitle.TAX_DISCOUNT}
-            subtitle={`${taxReport.startDate} to ${taxReport.endDate}`}
-            rightAction={
-              <Button
-                title="Export Tax Audit PDF"
-                variant="outline"
-                size="sm"
-                icon="download"
-                disabled={isExportingPdf}
-                onPress={() =>
-                  handleExportReportPdf(
-                    clinicService.getTaxDiscountsPdfUrl(
-                      reportsStartDate || taxReport.startDate,
-                      reportsEndDate || taxReport.endDate
-                    )
-                  )
-                }
-                accessibilityLabel="Export Tax Audit PDF"
-              />
-            }
-          />
-          <CardContent style={styles.listGap}>
-            <DataRow label="Invoices audited" value={taxReport.totalInvoicesAudited} />
-            <DataRow label="Gross sales" value={peso(taxReport.totalGrossSales)} />
-            <DataRow label="Senior discounts" value={peso(taxReport.totalSeniorDiscounts)} />
-            <DataRow label="PWD discounts" value={peso(taxReport.totalPwdDiscounts)} />
-            <DataRow label="VAT exempted" value={peso(taxReport.totalVatExempted)} />
-            <DataRow label="Net collections" value={peso(taxReport.totalNetCollections)} emphasize />
-            <View style={styles.divider} />
-            {taxReport.items.length === 0 ? (
-              <ThemedText variant="body" color={theme.colors.textMuted}>
-                No discounted invoices in this period.
-              </ThemedText>
-            ) : (
-              taxReport.items.map((row) => (
-                <View key={row.invoiceNumber} style={styles.rowBetween}>
-                  <View style={styles.flexFill}>
-                    <ThemedText variant="body">{row.patientName}</ThemedText>
-                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                      {row.invoiceNumber} • {row.discountType}
-                      {row.identificationCardNumber ? ` • ID ${row.identificationCardNumber}` : ''}
-                    </ThemedText>
+        <View key="report-tax-discount" style={styles.listGap}>
+          <View style={statRowStyle}>
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="Invoices audited"
+              value={taxReport.totalInvoicesAudited}
+              subtext={formatDateRangeLabel(taxReport.startDate, taxReport.endDate)}
+              icon="receipt"
+            />
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="Senior discounts"
+              value={peso(taxReport.totalSeniorDiscounts)}
+              subtext="20% senior relief"
+              icon="tag"
+              valueColor={theme.colors.warningText}
+            />
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="PWD discounts"
+              value={peso(taxReport.totalPwdDiscounts)}
+              subtext="20% PWD relief"
+              icon="tag"
+              valueColor={theme.colors.warningText}
+            />
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="Net collections"
+              value={peso(taxReport.totalNetCollections)}
+              subtext={`VAT exempted ${peso(taxReport.totalVatExempted)}`}
+              icon="cash"
+              valueColor={theme.colors.success}
+            />
+          </View>
+
+          <Card>
+            <CardHeader
+              title={reportTitle.TAX_DISCOUNT}
+              subtitle={formatDateRangeLabel(taxReport.startDate, taxReport.endDate)}
+            />
+            <CardContent style={styles.listGap}>
+              <View style={styles.zebraListBox}>
+                {taxSummaryRows.map((row, idx) => (
+                  <DataRow
+                    key={row.label}
+                    label={row.label}
+                    value={row.value}
+                    emphasize={row.emphasize}
+                    striped={idx % 2 === 1}
+                    isLast={idx === taxSummaryRows.length - 1}
+                  />
+                ))}
+              </View>
+
+              <View>
+                <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.reportSectionLabel}>
+                  Discounted Invoices
+                </ThemedText>
+                {taxReport.items.length === 0 ? (
+                  <ThemedText variant="body" color={theme.colors.textMuted}>
+                    No discounted invoices in this period.
+                  </ThemedText>
+                ) : (
+                  <View style={styles.zebraListBox}>
+                    {taxReport.items.map((row, idx) => (
+                      <View
+                        key={row.invoiceNumber}
+                        style={[
+                          styles.reportZebraRow,
+                          idx % 2 === 1 && styles.reportZebraRowAlt,
+                          idx === taxReport.items.length - 1 && styles.reportZebraRowLast,
+                        ]}
+                      >
+                        <View style={styles.flexFill}>
+                          <ThemedText variant="body">{row.patientName}</ThemedText>
+                          <ThemedText variant="caption" color={theme.colors.textMuted}>
+                            {row.invoiceNumber} • {row.discountType}
+                            {row.identificationCardNumber ? ` • ID ${row.identificationCardNumber}` : ''}
+                          </ThemedText>
+                        </View>
+                        <ThemedText variant="smallBold" style={styles.reportZebraValue}>
+                          {peso(row.discountAmount)}
+                        </ThemedText>
+                      </View>
+                    ))}
                   </View>
-                  <ThemedText variant="smallBold">{peso(row.discountAmount)}</ThemedText>
-                </View>
-              ))
-            )}
-          </CardContent>
-        </Card>
+                )}
+              </View>
+            </CardContent>
+          </Card>
+        </View>
       );
     }
 
     if (reportType === 'DOCTOR_SHARES' && doctorSharesReport) {
+      const shareSummaryRows: Array<{ label: string; value: string | number; emphasize?: boolean }> = [
+        { label: 'Clinic encounters', value: doctorSharesReport.totalClinicEncounters },
+        { label: 'Gross revenue', value: peso(doctorSharesReport.totalClinicGrossRevenue) },
+        { label: 'Physician shares', value: peso(doctorSharesReport.totalPhysicianShares) },
+        { label: 'Facility share', value: peso(doctorSharesReport.totalFacilityShares), emphasize: true },
+      ];
+
       return (
-        <Card>
-          <CardHeader
-            title={reportTitle.DOCTOR_SHARES}
-            subtitle={`${doctorSharesReport.startDate} to ${doctorSharesReport.endDate}`}
-            rightAction={
-              <Button
-                title="Export Doctor Shares PDF"
-                variant="outline"
-                size="sm"
-                icon="download"
-                disabled={isExportingPdf}
-                onPress={() =>
-                  handleExportReportPdf(
-                    clinicService.getDoctorSharesPdfUrl(
-                      reportsStartDate || doctorSharesReport.startDate,
-                      reportsEndDate || doctorSharesReport.endDate
-                    )
-                  )
-                }
-                accessibilityLabel="Export Doctor Shares PDF"
-              />
-            }
-          />
-          <CardContent style={styles.listGap}>
-            <DataRow label="Clinic encounters" value={doctorSharesReport.totalClinicEncounters} />
-            <DataRow label="Gross revenue" value={peso(doctorSharesReport.totalClinicGrossRevenue)} />
-            <DataRow label="Physician shares" value={peso(doctorSharesReport.totalPhysicianShares)} />
-            <DataRow label="Facility share" value={peso(doctorSharesReport.totalFacilityShares)} emphasize />
-            <View style={styles.divider} />
-            {doctorSharesReport.doctorShares.length === 0 ? (
-              <ThemedText variant="body" color={theme.colors.textMuted}>
-                No doctor activity in this period.
-              </ThemedText>
-            ) : (
-              doctorSharesReport.doctorShares.map((doctor) => (
-                <View key={doctor.doctorId} style={styles.rowBetween}>
-                  <View style={styles.flexFill}>
-                    <ThemedText variant="body">{doctor.doctorName}</ThemedText>
-                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                      {doctor.totalEncounters} visits • gross {peso(doctor.totalGrossGenerated)}
-                    </ThemedText>
+        <View key="report-doctor-shares" style={styles.listGap}>
+          <View style={statRowStyle}>
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="Clinic encounters"
+              value={doctorSharesReport.totalClinicEncounters}
+              subtext={`${doctorSharesReport.doctorShares.length} providers`}
+              icon="stethoscope"
+            />
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="Gross revenue"
+              value={peso(doctorSharesReport.totalClinicGrossRevenue)}
+              subtext={formatDateRangeLabel(doctorSharesReport.startDate, doctorSharesReport.endDate)}
+              icon="billing"
+            />
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="Physician shares"
+              value={peso(doctorSharesReport.totalPhysicianShares)}
+              subtext="Estimated PF payout"
+              icon="cash"
+            />
+            <StatCard
+              compact={isCompactPhone}
+              style={statItemFourStyle}
+              label="Facility share"
+              value={peso(doctorSharesReport.totalFacilityShares)}
+              subtext="Net clinic share"
+              icon="clinic"
+              valueColor={theme.colors.success}
+            />
+          </View>
+
+          <Card>
+            <CardHeader
+              title={reportTitle.DOCTOR_SHARES}
+              subtitle={formatDateRangeLabel(doctorSharesReport.startDate, doctorSharesReport.endDate)}
+            />
+            <CardContent style={styles.listGap}>
+              <View style={styles.zebraListBox}>
+                {shareSummaryRows.map((row, idx) => (
+                  <DataRow
+                    key={row.label}
+                    label={row.label}
+                    value={row.value}
+                    emphasize={row.emphasize}
+                    striped={idx % 2 === 1}
+                    isLast={idx === shareSummaryRows.length - 1}
+                  />
+                ))}
+              </View>
+
+              <View>
+                <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.reportSectionLabel}>
+                  Provider Breakdown
+                </ThemedText>
+                {doctorSharesReport.doctorShares.length === 0 ? (
+                  <ThemedText variant="body" color={theme.colors.textMuted}>
+                    No doctor activity in this period.
+                  </ThemedText>
+                ) : (
+                  <View style={styles.zebraListBox}>
+                    {doctorSharesReport.doctorShares.map((doctor, idx) => (
+                      <View
+                        key={doctor.doctorId}
+                        style={[
+                          styles.reportZebraRow,
+                          idx % 2 === 1 && styles.reportZebraRowAlt,
+                          idx === doctorSharesReport.doctorShares.length - 1 && styles.reportZebraRowLast,
+                        ]}
+                      >
+                        <View style={styles.flexFill}>
+                          <ThemedText variant="body">{doctor.doctorName}</ThemedText>
+                          <ThemedText variant="caption" color={theme.colors.textMuted}>
+                            {doctor.totalEncounters} {doctor.totalEncounters === 1 ? 'visit' : 'visits'} • gross {peso(doctor.totalGrossGenerated)}
+                          </ThemedText>
+                        </View>
+                        <ThemedText variant="smallBold" style={styles.reportZebraValue}>
+                          {peso(doctor.estimatedPhysicianShare)}
+                        </ThemedText>
+                      </View>
+                    ))}
                   </View>
-                  <ThemedText variant="smallBold">{peso(doctor.estimatedPhysicianShare)}</ThemedText>
-                </View>
-              ))
-            )}
-          </CardContent>
-        </Card>
+                )}
+              </View>
+            </CardContent>
+          </Card>
+        </View>
       );
     }
 
@@ -4196,9 +4636,13 @@ export default function DashboardScreen({
 
   const renderReports = () => (
     <View style={styles.section}>
+      {/* Row 1: Full-width scrollable Report Type switcher (never crushed on tablet/mobile) */}
       <View style={styles.reportsHeaderRow}>
-        <View style={styles.segmentedWrap}>
-          <SegmentedControl<ReportType>
+        <View style={styles.segmentedWrapFull}>
+          <Tabs<ReportType>
+            variant="segmented"
+            size="sm"
+            accessibilityLabel="Report type"
             value={reportType}
             onChange={setReportType}
             options={[
@@ -4211,157 +4655,196 @@ export default function DashboardScreen({
             ]}
           />
         </View>
-        <View style={styles.reportActionsRow}>
-          {(reportType === 'CENSUS' || reportType === 'DISPENSING_LEDGER') && (
-            <Button
-              title={isExportingExcel ? 'Exporting...' : 'Export Excel (.xlsx)'}
-              variant="outline"
-              size="sm"
-              icon="download"
-              disabled={!currentReportReady || isExportingExcel}
-              onPress={() => handleExportCensusExcel()}
-              accessibilityLabel="Export census spreadsheet Excel"
-            />
-          )}
-          <Button
-            title={isExportingPdf ? 'Exporting...' : 'Export PDF'}
-            variant="outline"
-            size="sm"
-            icon="download"
-            disabled={!currentReportReady || isExportingPdf}
-            onPress={() => handleExportReportPdf()}
-            accessibilityLabel="Export report vector PDF"
-          />
-          <Button
-            title={isExportingPdf ? 'Preparing...' : 'Print'}
-            variant="primary"
-            size="sm"
-            icon="print"
-            disabled={!currentReportReady || isExportingPdf}
-            onPress={() => handleExportReportPdf()}
-            accessibilityLabel="Print report vector PDF"
-          />
-        </View>
       </View>
 
-      {/* Date Filter Bar for Reports */}
-      <View style={styles.datePickerToolbar}>
-        {reportType === 'DAILY_EOD' ? (
-          <>
-            <Pressable
-              style={styles.dateRangeTriggerBtn}
-              onPress={() => setIsEodDatePickerModalOpen(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Select EOD report date"
-            >
-              <View style={styles.dateRangeTriggerContent}>
-                <ThemedText variant="caption" color={theme.colors.textMuted}>
-                  Report Date
-                </ThemedText>
-                <ThemedText variant="bodyBold" color={theme.colors.text}>
-                  {eodDate || getManilaTodayStr()}
-                </ThemedText>
+      {/* Row 2: Unified Date Filter + Export Actions toolbar */}
+      <View style={styles.analyticsHeaderRow}>
+        <View style={styles.datePickerToolbar}>
+          {reportType === 'DAILY_EOD' ? (
+            <>
+              <View style={styles.dateTriggerGroup}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon="calendar"
+                  title={eodDate || getManilaTodayStr()}
+                  tooltip="Select EOD report date"
+                  accessibilityLabel="Select EOD report date"
+                  onPress={() => setIsEodDatePickerModalOpen(true)}
+                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon="refresh"
+                  iconOnly
+                  tooltip="Refresh report"
+                  accessibilityLabel="Refresh report"
+                  onPress={() => loadReports('DAILY_EOD', undefined, undefined, eodDate)}
+                />
               </View>
-            </Pressable>
 
-            <View style={styles.presetChipsRow}>
-              {([
-                { key: 'today', label: 'Today', date: getManilaTodayStr() },
+              {!isCompactDateToolbar ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.presetChipsScroll}
+                  contentContainerStyle={styles.presetChipsRow}
+                >
+                  {([
+                    { key: 'today', label: 'Today', date: getManilaTodayStr() },
+                    {
+                      key: 'yesterday',
+                      label: 'Yesterday',
+                      date: (() => {
+                        const now = new Date();
+                        const y = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+                        const pad = (n: number) => String(n).padStart(2, '0');
+                        return `${y.getFullYear()}-${pad(y.getMonth() + 1)}-${pad(y.getDate())}`;
+                      })(),
+                    },
+                  ] as const).map((p) => {
+                    const isActive = (eodDate || getManilaTodayStr()) === p.date;
+                    return (
+                      <Chip
+                        key={p.key}
+                        active={isActive}
+                        size="sm"
+                        label={p.label}
+                        onPress={() => {
+                          setEodDate(p.date);
+                          loadReports('DAILY_EOD', undefined, undefined, p.date);
+                        }}
+                        accessibilityLabel={`Select ${p.label} for EOD`}
+                      />
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <View style={styles.dateTriggerGroup}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon="calendar"
+                  title={formatDateRangeLabel(reportsStartDate, reportsEndDate)}
+                  tooltip="Select report date range"
+                  accessibilityLabel="Select report date range"
+                  onPress={() => setIsReportsDateRangeModalOpen(true)}
+                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon="refresh"
+                  iconOnly
+                  tooltip="Refresh report"
+                  accessibilityLabel="Refresh report"
+                  onPress={() => loadReports(reportType, reportsStartDate, reportsEndDate)}
+                />
+              </View>
+
+              {!isCompactDateToolbar ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.presetChipsScroll}
+                  contentContainerStyle={styles.presetChipsRow}
+                >
+                  {(['today', 'yesterday', '7d', 'this_month', 'all'] as const).map((preset) => {
+                    const labelMap: Record<string, string> = {
+                      today: 'Today',
+                      yesterday: 'Yesterday',
+                      '7d': 'Last 7 Days',
+                      this_month: 'This Month',
+                      all: 'All Time',
+                    };
+                    const range = computeDatePresetRange(preset);
+                    const isActive =
+                      reportsPreset === preset ||
+                      (reportsPreset === 'custom' &&
+                        reportsStartDate === range.start &&
+                        reportsEndDate === range.end);
+                    return (
+                      <Chip
+                        key={preset}
+                        active={isActive}
+                        size="sm"
+                        label={labelMap[preset]}
+                        onPress={() => {
+                          setReportsPreset(preset);
+                          const range = computeDatePresetRange(preset);
+                          setReportsStartDate(range.start);
+                          setReportsEndDate(range.end);
+                          loadReports(reportType, range.start, range.end);
+                        }}
+                        accessibilityLabel={`Select ${labelMap[preset]}`}
+                      />
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
+            </>
+          )}
+        </View>
+
+        <View style={styles.reportActionsRow}>
+          {reportType === 'CENSUS' || reportType === 'DISPENSING_LEDGER' ? (
+            <ActionMenu
+              align="right"
+              disabled={!currentReportReady}
+              triggerAriaLabel="Export report options"
+              items={[
                 {
-                  key: 'yesterday',
-                  label: 'Yesterday',
-                  date: (() => {
-                    const now = new Date();
-                    const y = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-                    const pad = (n: number) => String(n).padStart(2, '0');
-                    return `${y.getFullYear()}-${pad(y.getMonth() + 1)}-${pad(y.getDate())}`;
-                  })(),
+                  id: 'report-export-pdf',
+                  label: isActionBusy('reports-header-pdf') ? 'Exporting PDF...' : 'Export PDF',
+                  hint: 'Open print-ready PDF report',
+                  icon: 'file',
+                  disabled: !currentReportReady || isActionBusy('reports-header-pdf'),
+                  onPress: () => handleExportReportPdf('reports-header-pdf'),
                 },
-              ] as const).map((p) => {
-                const isActive = (eodDate || getManilaTodayStr()) === p.date;
+                {
+                  id: 'report-download-excel',
+                  label: isActionBusy('reports-header-excel') ? 'Exporting Excel...' : 'Export Excel (.xlsx)',
+                  hint: 'Download structured spreadsheet workbook',
+                  icon: 'download',
+                  dividerBefore: true,
+                  disabled: !currentReportReady || isActionBusy('reports-header-excel'),
+                  onPress: () => handleExportCensusExcel('reports-header-excel'),
+                },
+              ]}
+              customTrigger={({ open, isOpen }) => {
+                const isBusyExport =
+                  isActionBusy('reports-header-pdf') ||
+                  isActionBusy('reports-header-excel');
                 return (
                   <Button
-                    key={p.key}
-                    variant={isActive ? 'primary' : 'subtle'}
-                    size="xs"
-                    title={p.label}
-                    onPress={() => {
-                      setEodDate(p.date);
-                      loadReports('DAILY_EOD', undefined, undefined, p.date);
-                    }}
-                    accessibilityLabel={`Select ${p.label} for EOD`}
+                    title={isBusyExport ? 'Exporting...' : 'Export'}
+                    variant="secondary"
+                    size="sm"
+                    icon="download"
+                    rightIcon={isOpen ? 'chevronUp' : 'chevronDown'}
+                    loading={isBusyExport}
+                    disabled={!currentReportReady}
+                    accessibilityLabel="Export report"
+                    onPress={open}
                   />
                 );
-              })}
-            </View>
-          </>
-        ) : (
-          <>
-            <Pressable
-              style={styles.dateRangeTriggerBtn}
-              onPress={() => setIsReportsDateRangeModalOpen(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Select report date range"
-            >
-              <View style={styles.dateRangeTriggerContent}>
-                <ThemedText variant="caption" color={theme.colors.textMuted}>
-                  Date Range
-                </ThemedText>
-                <ThemedText variant="bodyBold" color={theme.colors.text}>
-                  {formatDateRangeLabel(reportsStartDate, reportsEndDate)}
-                </ThemedText>
-              </View>
-            </Pressable>
-
-            <View style={styles.presetChipsRow}>
-              {(['today', 'yesterday', '7d', 'this_month', 'all'] as const).map((preset) => {
-                const labelMap: Record<string, string> = {
-                  today: 'Today',
-                  yesterday: 'Yesterday',
-                  '7d': 'Last 7 Days',
-                  this_month: 'This Month',
-                  all: 'All Time',
-                };
-                const range = computeDatePresetRange(preset);
-                const isActive =
-                  reportsPreset === preset ||
-                  (reportsPreset === 'custom' &&
-                    reportsStartDate === range.start &&
-                    reportsEndDate === range.end);
-                return (
-                  <Button
-                    key={preset}
-                    variant={isActive ? 'primary' : 'subtle'}
-                    size="xs"
-                    title={labelMap[preset]}
-                    onPress={() => {
-                      setReportsPreset(preset);
-                      const range = computeDatePresetRange(preset);
-                      setReportsStartDate(range.start);
-                      setReportsEndDate(range.end);
-                      loadReports(reportType, range.start, range.end);
-                    }}
-                    accessibilityLabel={`Select ${labelMap[preset]}`}
-                  />
-                );
-              })}
-            </View>
-          </>
-        )}
-        <View style={styles.applyButtonWrap}>
-          <Button
-            title="Apply Date"
-            variant="outline"
-            size="sm"
-            icon="refresh"
-            onPress={() => {
-              if (reportType === 'DAILY_EOD') {
-                loadReports('DAILY_EOD', undefined, undefined, eodDate);
-              } else {
-                loadReports(reportType, reportsStartDate, reportsEndDate);
-              }
-            }}
-          />
+              }}
+            />
+          ) : (
+            <Button
+              title={isActionBusy('reports-header-pdf') ? 'Exporting...' : 'Export PDF'}
+              variant="secondary"
+              size="sm"
+              icon="download"
+              loading={isActionBusy('reports-header-pdf')}
+              disabled={!currentReportReady || isActionBusy('reports-header-pdf')}
+              tooltip="Open print-ready PDF report"
+              accessibilityLabel="Export report PDF"
+              onPress={() => handleExportReportPdf('reports-header-pdf')}
+            />
+          )}
         </View>
       </View>
 
@@ -4439,19 +4922,21 @@ export default function DashboardScreen({
       <ScrollView
         ref={dashboardScrollRef}
         style={styles.container}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, isCompactPhone && styles.contentCompact]}
         onScroll={handleDashboardScroll}
         onContentSizeChange={handleDashboardContentSizeChange}
         scrollEventThrottle={16}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
       >
-        <SegmentedControl<DashboardTab>
+        <Tabs<DashboardTab>
+          variant="underline"
+          accessibilityLabel="Dashboard sections"
           value={activeTab}
           onChange={setActiveTab}
           options={[
-            { value: 'QUEUE', label: 'Live queue' },
-            { value: 'ANALYTICS', label: 'Analytics' },
-            { value: 'REPORTS', label: 'Reports' },
+            { value: 'QUEUE', label: 'Live queue', icon: 'clock' },
+            { value: 'ANALYTICS', label: 'Analytics', icon: 'chart' },
+            { value: 'REPORTS', label: 'Reports', icon: 'file' },
           ]}
         />
 
@@ -4481,13 +4966,13 @@ export default function DashboardScreen({
           <View style={styles.modalFooter}>
             <Button
               title="Cancel"
-              variant="outline"
+              variant="secondary"
               onPress={() => {
                 setTriageItem(null);
                 setTriagePatient(null);
                 setZScorePreview(null);
               }}
-              disabled={savingTriage}
+              disabled={savingTriageMode !== null}
             />
             {(isNurseAssessmentVisitType(triageItem?.visitType) || triage.priority === 'Emergency') ? (
               <Button
@@ -4495,14 +4980,16 @@ export default function DashboardScreen({
                 variant="dangerOutline"
                 icon="emergency"
                 onPress={() => handleSaveTriage(true)}
-                disabled={savingTriage}
+                loading={savingTriageMode === 'escalate'}
+                disabled={savingTriageMode === 'escalate'}
               />
             ) : null}
             <Button
               title="Save vitals"
               variant="primary"
               onPress={() => handleSaveTriage(false)}
-              loading={savingTriage}
+              loading={savingTriageMode === 'save'}
+              disabled={savingTriageMode === 'save'}
             />
           </View>
         }
@@ -4547,7 +5034,9 @@ export default function DashboardScreen({
             <ThemedText variant="caption" color={theme.colors.textSecondary}>
               Measurement Posture (WHO adjustment: +0.7cm standing under 24m, -0.7cm recumbent &ge;24m)
             </ThemedText>
-            <SegmentedControl<MeasurementPosture>
+            <Tabs<MeasurementPosture>
+              variant="segmented"
+              size="sm"
               value={triage.posture}
               onChange={(val) => setTriageField('posture', val)}
               options={[
@@ -4647,7 +5136,9 @@ export default function DashboardScreen({
           <ThemedText variant="caption" color={theme.colors.textSecondary} style={{ marginBottom: 4 }}>
             Triage Priority
           </ThemedText>
-          <SegmentedControl<QueuePriority>
+          <Tabs<QueuePriority>
+            variant="segmented"
+            size="sm"
             value={triage.priority}
             onChange={(value) => setTriageField('priority', value)}
             options={PRIORITY_OPTIONS.map((p) => ({ value: p, label: p }))}
@@ -4671,8 +5162,12 @@ export default function DashboardScreen({
             ].map((chip) => {
               const isActive = triage.preAssessmentRemarks.includes(chip);
               return (
-                <Pressable
+                <Chip
                   key={chip}
+                  active={isActive}
+                  size="sm"
+                  icon={isActive ? 'check' : 'plus'}
+                  label={chip}
                   onPress={() => {
                     if (isActive) {
                       const updated = triage.preAssessmentRemarks
@@ -4687,24 +5182,7 @@ export default function DashboardScreen({
                       setTriageField('preAssessmentRemarks', updated);
                     }
                   }}
-                  style={[styles.observationChip, isActive && styles.observationChipActive]}
-                >
-                  <View style={styles.chipContent}>
-                    {isActive ? (
-                      <Icon name="check" size={12} color={theme.colors.primaryDark} />
-                    ) : (
-                      <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                        +
-                      </ThemedText>
-                    )}
-                    <ThemedText
-                      variant="caption"
-                      color={isActive ? theme.colors.primaryDark : theme.colors.textSecondary}
-                    >
-                      {chip}
-                    </ThemedText>
-                  </View>
-                </Pressable>
+                />
               );
             })}
           </View>
@@ -4810,7 +5288,9 @@ export default function DashboardScreen({
           <ThemedText variant="body" color={theme.colors.text}>
             Elevate this nurse Vitals Check visit into a Doctor Consultation while keeping the same visit ticket, recorded vitals, and dispensed care notes.
           </ThemedText>
-          <SegmentedControl<QueuePriority>
+          <Tabs<QueuePriority>
+            variant="segmented"
+            size="sm"
             value={escalatePriority}
             onChange={setEscalatePriority}
             options={[
@@ -4857,7 +5337,8 @@ export default function DashboardScreen({
           <View style={styles.listGap}>
             {unreviewedOtcLogs.map((log) => {
               const isDoctorUser = currentStaff?.role === 'Doctor';
-              const isBusy = reviewingLogId === log.id;
+              const isFlagging = isActionBusy(`otc:${log.id}:flag`);
+              const isMarkingReviewed = isActionBusy(`otc:${log.id}:review`);
               return (
                 <View key={log.id} style={styles.otcReviewCard}>
                   <View style={styles.rowBetween}>
@@ -4932,8 +5413,8 @@ export default function DashboardScreen({
                           variant="dangerOutline"
                           size="xs"
                           icon="alert"
-                          loading={isBusy}
-                          disabled={isBusy}
+                          loading={isFlagging}
+                          disabled={isFlagging}
                           onPress={() => handleReviewOtcDispenseLog(log, true)}
                         />
                         <Button
@@ -4941,8 +5422,8 @@ export default function DashboardScreen({
                           variant="success"
                           size="xs"
                           icon="check"
-                          loading={isBusy}
-                          disabled={isBusy}
+                          loading={isMarkingReviewed}
+                          disabled={isMarkingReviewed}
                           onPress={() => handleReviewOtcDispenseLog(log, false)}
                         />
                       </View>
@@ -5149,6 +5630,13 @@ const styles = StyleSheet.create({
     width: '100%',
     paddingBottom: theme.spacing['4xl'],
   },
+  contentCompact: {
+    padding: theme.spacing.md,
+    gap: theme.spacing.md,
+  },
+  compactProgressCard: {
+    padding: theme.spacing.md,
+  },
   section: {
     gap: theme.spacing.lg,
   },
@@ -5161,21 +5649,30 @@ const styles = StyleSheet.create({
   },
   queueFilterWrap: {
     flex: 1,
-    minWidth: 320,
-  },
-  queueButtonsWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   statRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.md,
   },
+  statRowCompact: {
+    gap: theme.spacing.sm,
+  },
   statItem: {
     flexGrow: 1,
-    flexBasis: 160,
+    flexBasis: 180,
+  },
+  statItemTwoColPhone: {
+    flexGrow: 1,
+    flexBasis: '46%',
+    minWidth: 140,
+  },
+  statItemTwoColTablet: {
+    flexGrow: 1,
+    flexBasis: '47%',
+    minWidth: 220,
   },
   rowBetween: {
     flexDirection: 'row',
@@ -5217,7 +5714,9 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   vitalsStrip: {
-    backgroundColor: theme.colors.primaryLight,
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
     borderRadius: theme.radii.md,
     paddingVertical: theme.spacing.sm,
     paddingHorizontal: theme.spacing.md,
@@ -5312,14 +5811,64 @@ const styles = StyleSheet.create({
     width: 96,
     textAlign: 'right',
   },
+  zebraListBox: {
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.borderLight,
+    borderRadius: theme.radii.md,
+    overflow: 'hidden',
+    backgroundColor: theme.colors.surface,
+  },
   dataRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+    backgroundColor: theme.colors.surface,
+    borderBottomWidth: theme.sizes.borderWidth,
+    borderBottomColor: theme.colors.borderLight,
+  },
+  dataRowStriped: {
+    backgroundColor: theme.colors.surfaceMuted,
+  },
+  dataRowEmphasize: {
+    backgroundColor: theme.colors.surfaceSubtle,
+  },
+  dataRowLast: {
+    borderBottomWidth: 0,
   },
   dataLabel: {
     flex: 1,
+    minWidth: 0,
+  },
+  reportSectionLabel: {
+    marginBottom: theme.spacing.xs,
+  },
+  reportZebraRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.md,
+    flexWrap: 'wrap',
+    paddingVertical: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+    backgroundColor: theme.colors.surface,
+    borderBottomWidth: theme.sizes.borderWidth,
+    borderBottomColor: theme.colors.borderLight,
+  },
+  reportZebraRowAlt: {
+    backgroundColor: theme.colors.surfaceMuted,
+  },
+  reportZebraRowLast: {
+    borderBottomWidth: 0,
+  },
+  reportZebraValue: {
+    textAlign: 'right',
+    flexShrink: 0,
+  },
+  censusBreakdownFull: {
+    width: '100%',
   },
   divider: {
     height: theme.sizes.borderWidth,
@@ -5399,26 +5948,9 @@ const styles = StyleSheet.create({
     gap: theme.spacing.xs,
     marginTop: theme.spacing.xs,
   },
-  observationChip: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 6,
-    borderRadius: theme.radii.full,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface,
-  },
-  observationChipActive: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primaryLight,
-  },
-  chipContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
   analyticsHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: theme.spacing.md,
     flexWrap: 'wrap',
@@ -5435,7 +5967,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   applyButtonWrap: {
-    paddingBottom: 2,
+    flexShrink: 0,
   },
   reportsHeaderRow: {
     flexDirection: 'row',
@@ -5446,38 +5978,47 @@ const styles = StyleSheet.create({
   },
   segmentedWrap: {
     flex: 1,
-    minWidth: 320,
+    minWidth: 260,
+  },
+  segmentedWrapFull: {
+    width: '100%',
+    minWidth: 0,
   },
   reportActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: theme.spacing.sm,
+    flexShrink: 0,
+    maxWidth: '100%',
   },
   datePickerToolbar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
     flexWrap: 'wrap',
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
   },
-  dateRangeTriggerBtn: {
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surface,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    minWidth: 180,
-    justifyContent: 'center',
+  dateTriggerGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flexShrink: 0,
   },
-  dateRangeTriggerContent: {
-    gap: 2,
+  presetChipsScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   presetChipsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.xs,
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
   },
   demographicGrid: {
     flexDirection: 'row',
@@ -5515,25 +6056,8 @@ const styles = StyleSheet.create({
     gap: theme.spacing.xs,
     flexWrap: 'wrap',
   },
-  filterChip: {
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surfaceMuted,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  filterChipActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primaryDark,
-  },
   censusTableCard: {
     overflow: 'hidden',
-  },
-  censusHeaderActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
   },
   tableScrollContent: {
     flexGrow: 1,
@@ -5541,34 +6065,18 @@ const styles = StyleSheet.create({
   },
   censusTableInner: {
     width: '100%',
-    minWidth: 2110,
+    minWidth: 960,
   },
   censusTableHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.colors.primaryDark,
+    backgroundColor: theme.colors.surfaceSubtle,
     paddingVertical: theme.spacing.sm,
     paddingHorizontal: theme.spacing.md,
+    borderTopWidth: theme.sizes.borderWidth,
+    borderTopColor: theme.colors.border,
     borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.border,
-  },
-  headerCommonGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRightWidth: theme.sizes.borderWidth,
-    borderRightColor: theme.colors.primaryBorder,
-  },
-  headerServiceGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingLeft: theme.spacing.sm,
-  },
-  headerBillingGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingLeft: theme.spacing.sm,
-    borderLeftWidth: theme.sizes.borderWidth,
-    borderLeftColor: theme.colors.primaryBorder,
   },
   censusTableRow: {
     flexDirection: 'row',
@@ -5581,90 +6089,144 @@ const styles = StyleSheet.create({
   censusTableRowAlt: {
     backgroundColor: theme.colors.surfaceMuted,
   },
-  visitCommonGroup: {
+  censusVisitBlock: {
+    borderBottomWidth: theme.sizes.borderWidth,
+    borderBottomColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
+  },
+  censusVisitBlockExpanded: {
+    borderBottomColor: theme.colors.borderDark,
+  },
+  censusMainRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     paddingVertical: theme.spacing.sm,
-    borderRightWidth: theme.sizes.borderWidth,
-    borderRightColor: theme.colors.borderLight,
+    paddingHorizontal: theme.spacing.md,
   },
-  serviceSubRowsGroup: {
-    flexDirection: 'column',
-    justifyContent: 'center',
+  colCensusToggle: {
+    width: 34,
+    paddingRight: theme.spacing.xs,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+  colCensusTicket: {
+    flex: 1.05,
+    flexBasis: 0,
+    minWidth: 132,
+    paddingRight: theme.spacing.sm,
+    gap: theme.spacing.xs,
+  },
+  colCensusVisitType: {
+    flex: 1.15,
+    flexBasis: 0,
+    minWidth: 145,
+    paddingRight: theme.spacing.sm,
+    gap: theme.spacing.xs,
+    overflow: 'hidden',
+  },
+  colCensusPatient: {
+    flex: 1.35,
+    flexBasis: 0,
+    minWidth: 170,
+    paddingRight: theme.spacing.sm,
+    gap: theme.spacing.xs,
+  },
+  colCensusCustom: {
+    flex: 1.05,
+    flexBasis: 0,
+    minWidth: 130,
+    paddingRight: theme.spacing.sm,
+    gap: theme.spacing.xs,
+    overflow: 'hidden',
+  },
+  colCensusServicesSummary: {
+    flex: 1.55,
+    flexBasis: 0,
+    minWidth: 195,
+    paddingRight: theme.spacing.sm,
+    gap: theme.spacing.xs,
+    overflow: 'hidden',
+  },
+  colCensusBilling: {
+    flex: 1.05,
+    flexBasis: 0,
+    minWidth: 130,
+    gap: theme.spacing.xs,
+  },
+  censusSubTableWrap: {
+    borderTopWidth: theme.sizes.borderWidth,
+    borderTopColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
+  },
+  censusSubTableBox: {
+    width: '100%',
+    backgroundColor: theme.colors.surface,
+  },
+  censusSubTableHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.surfaceSubtle,
+    paddingVertical: theme.spacing.xs,
+    paddingLeft: theme.spacing.xl,
+    paddingRight: theme.spacing.md,
+    borderBottomWidth: theme.sizes.borderWidth,
+    borderBottomColor: theme.colors.border,
   },
   serviceSubRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     paddingVertical: theme.spacing.sm,
-    paddingLeft: theme.spacing.sm,
+    paddingLeft: theme.spacing.xl,
+    paddingRight: theme.spacing.md,
+    backgroundColor: theme.colors.surface,
+  },
+  serviceSubRowAlt: {
+    backgroundColor: theme.colors.surfaceMuted,
   },
   serviceSubRowDivider: {
     borderTopWidth: theme.sizes.borderWidth,
     borderTopColor: theme.colors.borderLight,
   },
-  visitBillingGroup: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingVertical: theme.spacing.sm,
-    paddingLeft: theme.spacing.sm,
-    borderLeftWidth: theme.sizes.borderWidth,
-    borderLeftColor: theme.colors.borderLight,
-  },
-  colTicket: {
-    width: 155,
-    paddingRight: theme.spacing.sm,
-    gap: theme.spacing.xs,
-  },
-  colVisitType: {
-    width: 165,
+  colSubService: {
+    flex: 1.35,
+    flexBasis: 0,
+    minWidth: 165,
     paddingRight: theme.spacing.sm,
     gap: theme.spacing.xs,
     overflow: 'hidden',
   },
-  colPatient: {
-    width: 205,
+  colSubStaff: {
+    flex: 1,
+    flexBasis: 0,
+    minWidth: 125,
     paddingRight: theme.spacing.sm,
     gap: theme.spacing.xs,
   },
-  colCustom: {
-    width: 215,
-    paddingRight: theme.spacing.sm,
-    gap: theme.spacing.xs,
-    overflow: 'hidden',
-  },
-  colService: {
-    width: 195,
-    paddingRight: theme.spacing.sm,
-    gap: theme.spacing.xs,
-    overflow: 'hidden',
-  },
-  colStaff: {
-    width: 185,
+  colSubNurse: {
+    flex: 1.3,
+    flexBasis: 0,
+    minWidth: 155,
     paddingRight: theme.spacing.sm,
     gap: theme.spacing.xs,
   },
-  colNurse: {
-    width: 215,
+  colSubDoctor: {
+    flex: 1.45,
+    flexBasis: 0,
+    minWidth: 170,
     paddingRight: theme.spacing.sm,
     gap: theme.spacing.xs,
   },
-  colDoctor: {
-    width: 235,
+  colSubOutcome: {
+    flex: 1.3,
+    flexBasis: 0,
+    minWidth: 155,
     paddingRight: theme.spacing.sm,
     gap: theme.spacing.xs,
   },
-  colOutcome: {
-    width: 215,
-    paddingRight: theme.spacing.sm,
-    gap: theme.spacing.xs,
-  },
-  colServiceFee: {
-    width: 110,
-    paddingRight: theme.spacing.sm,
-    gap: theme.spacing.xs,
-  },
-  colBilling: {
-    width: 165,
+  colSubFee: {
+    flex: 0.7,
+    flexBasis: 0,
+    minWidth: 85,
     gap: theme.spacing.xs,
   },
   rightAlignedText: {
@@ -5714,7 +6276,52 @@ const styles = StyleSheet.create({
   },
   dispensingLedgerInner: {
     width: '100%',
-    minWidth: 1200,
+    minWidth: 960,
+  },
+  dispensingLedgerRow: {
+    paddingVertical: theme.spacing.sm,
+    alignItems: 'flex-start',
+  },
+  colDispTicket: {
+    flex: 1,
+    flexBasis: 0,
+    minWidth: 120,
+    paddingRight: theme.spacing.sm,
+    gap: theme.spacing.xs,
+  },
+  colDispSource: {
+    flex: 1.05,
+    flexBasis: 0,
+    minWidth: 132,
+    paddingRight: theme.spacing.sm,
+    gap: theme.spacing.xs,
+  },
+  colDispPatient: {
+    flex: 1.15,
+    flexBasis: 0,
+    minWidth: 148,
+    paddingRight: theme.spacing.sm,
+    gap: theme.spacing.xs,
+  },
+  colDispItem: {
+    flex: 1.4,
+    flexBasis: 0,
+    minWidth: 180,
+    paddingRight: theme.spacing.sm,
+    gap: theme.spacing.xs,
+  },
+  colDispStaff: {
+    flex: 1.1,
+    flexBasis: 0,
+    minWidth: 140,
+    paddingRight: theme.spacing.sm,
+    gap: theme.spacing.xs,
+  },
+  colDispReview: {
+    flex: 1.7,
+    flexBasis: 0,
+    minWidth: 200,
+    gap: theme.spacing.xs,
   },
   censusPaginationFooter: {
     flexDirection: 'row',

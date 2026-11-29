@@ -33,6 +33,7 @@ import {
   cancelAppointment,
   checkInAppointment,
 } from '../../../services/appointments/appointmentsService';
+import { extractInitials } from '../../../services/home/homeDashboardService';
 import type { AppointmentItem } from '../../../services/appointments/types';
 import { usePatientId } from '../../../hooks/usePatientId';
 import { dialog } from '../../../utils/dialog';
@@ -313,16 +314,30 @@ export default function AppointmentDetailScreen({ route }: Props) {
 
   const clinicPhone = item.clinic.phoneNumber?.trim() || null;
 
+  const isVirtualAppointment = Boolean(
+    item.isTeleconsult ||
+      item.appointmentType?.toLowerCase() === 'teleconsult' ||
+      /^(teleconsult(ation)?|virtual)$/i.test((item.serviceType ?? '').trim()),
+  );
+
   const billingTitle =
     item.invoiceAmount != null
       ? `${item.currency ?? 'PHP'} ${item.invoiceAmount.toFixed(2)}`
-      : 'Pay at Clinic Reception';
+      : isVirtualAppointment
+        ? item.teleconsultPaymentPolicy === 'Postpaid'
+          ? 'Pay After Video Visit'
+          : item.teleconsultPaymentPolicy === 'Exempt'
+            ? 'No Payment Required'
+            : 'Online Teleconsultation Billing'
+        : 'Pay at Clinic Reception';
   const billingBadgeLabel =
     item.paymentStatus === 'paid'
       ? 'Paid'
       : item.paymentStatus === 'waived'
         ? 'Waived'
-        : 'Standard Visit';
+        : isVirtualAppointment
+          ? 'Video Visit'
+          : 'Standard Visit';
   const isPaidOrWaived = item.paymentStatus === 'paid' || item.paymentStatus === 'waived';
 
   return (
@@ -515,18 +530,106 @@ export default function AppointmentDetailScreen({ route }: Props) {
           </View>
         ) : null}
 
-        {/* Digital Clinic Pass Card */}
-        <View style={{ marginTop: spacing.md }}>
-          <DigitalClinicPassCard
-            passNumber={passCode}
-            clinicName={item.clinic.name}
-            qrPayload={qrData}
-            isCheckedIn={isCheckedIn}
-            readyTimeText={readyTimeText}
-            onExpressCheckIn={handleExpressCheckIn}
-            isCheckInLoading={isCheckInLoading}
-          />
-        </View>
+        {/* Elevated Teleconsultation Join Card (replaces in-person Kiosk QR pass for virtual visits) */}
+        {!isFinalStatus && (
+          item.isTeleconsult ||
+          item.appointmentType?.toLowerCase() === 'teleconsult' ||
+          /^(teleconsult(ation)?|virtual)$/i.test((item.serviceType ?? '').trim())
+        ) ? (
+          <View
+            testID="appointment-detail-teleconsult-card"
+            style={[
+              styles.teleconsultCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.primary,
+                borderWidth: 1.5,
+                borderRadius: radii.xxl,
+                padding: spacing.base,
+                marginTop: spacing.md,
+              },
+              elevation.card,
+            ]}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <AppIcon name="camera" size={20} color={colors.primary} />
+              <Text
+                style={[
+                  typography.cardTitle,
+                  { color: colors.navyText, fontWeight: '700' },
+                ]}
+              >
+                Virtual Teleconsultation
+              </Text>
+            </View>
+            <Text style={[typography.bodySm, { color: colors.mutedText, marginTop: 4 }]}>
+              Join the virtual waiting room for camera self-preview, payment verification, and physician admission.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Enter Teleconsult Waiting Room"
+              onPress={() =>
+                navigation.navigate('Main', {
+                  screen: 'TeleconsultWaitingRoomScreen',
+                  params: {
+                    appointmentId: item.id,
+                    callId: item.callId ?? undefined,
+                    clinicianName: item.provider.name,
+                    scheduledTime: `${dateLabel} ${timeLabel}`,
+                    paymentPolicy:
+                      (item.teleconsultPaymentPolicy as 'Prepaid' | 'Postpaid' | 'Exempt' | undefined) ?? 'Prepaid',
+                    paymentStatus:
+                      item.teleconsultPaymentStatus === 'Paid'
+                        ? 'Paid'
+                        : item.teleconsultPaymentStatus === 'Exempt'
+                          ? 'Exempt'
+                          : item.teleconsultPaymentStatus === 'Overridden'
+                            ? 'Overridden'
+                            : 'Unpaid',
+                    isYakapExempt: false,
+                  },
+                })
+              }
+              style={[
+                styles.teleconsultBtn,
+                {
+                  backgroundColor: colors.primary,
+                  borderRadius: radii.full,
+                  paddingVertical: spacing.md,
+                  marginTop: spacing.md,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  typography.labelBold,
+                  { color: colors.onPrimary },
+                ]}
+              >
+                Enter Teleconsult Waiting Room
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {/* Digital Clinic Pass Card (in-person reception kiosk QR pass only — omitted for virtual visits) */}
+        {!(
+          item.isTeleconsult ||
+          item.appointmentType?.toLowerCase() === 'teleconsult' ||
+          /^(teleconsult(ation)?|virtual)$/i.test((item.serviceType ?? '').trim())
+        ) ? (
+          <View style={{ marginTop: spacing.md }}>
+            <DigitalClinicPassCard
+              passNumber={passCode}
+              clinicName={item.clinic.name}
+              qrPayload={qrData}
+              isCheckedIn={isCheckedIn}
+              readyTimeText={readyTimeText}
+              onExpressCheckIn={handleExpressCheckIn}
+              isCheckInLoading={isCheckInLoading}
+            />
+          </View>
+        ) : null}
 
         {/* Doctor & Clinic Card */}
         <View
@@ -575,7 +678,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
                     { color: colors.primary, fontWeight: '700' },
                   ]}
                 >
-                  {item.provider.name.slice(0, 2).toUpperCase()}
+                  {extractInitials(item.provider.name)}
                 </Text>
               </View>
             )}
@@ -613,7 +716,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
             </View>
           </Pressable>
 
-          {/* Clinic Info Container */}
+          {/* Clinic Info Container (clean single box — shows Video Visit host for virtual appointments, no duplicate address box) */}
           <View
             style={[
               styles.clinicAddressBox,
@@ -626,7 +729,17 @@ export default function AppointmentDetailScreen({ route }: Props) {
             ]}
           >
             <View style={styles.clinicAddressRow}>
-              <AppIcon name="building" size={16} color={colors.primary} />
+              <AppIcon
+                name={
+                  item.isTeleconsult ||
+                  item.appointmentType?.toLowerCase() === 'teleconsult' ||
+                  /^(teleconsult(ation)?|virtual)$/i.test((item.serviceType ?? '').trim())
+                    ? 'camera'
+                    : 'building'
+                }
+                size={16}
+                color={colors.primary}
+              />
               <View style={{ flex: 1, marginLeft: spacing.sm }}>
                 <Text
                   style={[
@@ -636,7 +749,18 @@ export default function AppointmentDetailScreen({ route }: Props) {
                 >
                   {item.clinic.name}
                 </Text>
-                {item.clinic.address ? (
+                {item.isTeleconsult ||
+                item.appointmentType?.toLowerCase() === 'teleconsult' ||
+                /^(teleconsult(ation)?|virtual)$/i.test((item.serviceType ?? '').trim()) ? (
+                  <Text
+                    style={[
+                      typography.bodySm,
+                      { color: colors.mutedText, marginTop: 2 },
+                    ]}
+                  >
+                    Online Video Consultation · Join from any device
+                  </Text>
+                ) : item.clinic.address ? (
                   <Text
                     style={[
                       typography.bodySm,
@@ -650,34 +774,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
             </View>
           </View>
 
-          {/* Stylized Clinic Location Callout */}
-          <View
-            style={[
-              styles.locationBox,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderColor: colors.borderSubtle,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-                marginTop: spacing.sm,
-              },
-            ]}
-          >
-            <View style={styles.locationRow}>
-              <AppIcon name="location" size={16} color={colors.primary} />
-              <Text
-                numberOfLines={2}
-                style={[
-                  typography.bodySmMedium,
-                  { color: colors.navyText, marginLeft: spacing.xs + 2, flex: 1 },
-                ]}
-              >
-                {item.clinic.address || item.clinic.name}
-              </Text>
-            </View>
-          </View>
-
-          {/* Quick Action Buttons: Call Clinic | Directions */}
+          {/* Quick Action Buttons: Call Clinic (plus Directions for in-person visits only) */}
           <View style={[styles.doctorActionsRow, { marginTop: spacing.md, gap: spacing.sm }]}>
             <Pressable
               accessibilityRole="button"
@@ -704,30 +801,36 @@ export default function AppointmentDetailScreen({ route }: Props) {
               </Text>
             </Pressable>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Get Directions to Clinic"
-              onPress={handleGetDirections}
-              style={({ pressed }) => [
-                styles.subActionBtn,
-                {
-                  backgroundColor: colors.surfaceLow,
-                  borderRadius: radii.full,
-                  borderColor: colors.border,
-                  opacity: pressed ? 0.9 : 1,
-                },
-              ]}
-            >
-              <AppIcon name="cornerUpRight" size={15} color={colors.primary} />
-              <Text
-                style={[
-                  typography.labelBold,
-                  { color: colors.navyText, marginLeft: 6 },
+            {!(
+              item.isTeleconsult ||
+              item.appointmentType?.toLowerCase() === 'teleconsult' ||
+              /^(teleconsult(ation)?|virtual)$/i.test((item.serviceType ?? '').trim())
+            ) ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Get Directions to Clinic"
+                onPress={handleGetDirections}
+                style={({ pressed }) => [
+                  styles.subActionBtn,
+                  {
+                    backgroundColor: colors.surfaceLow,
+                    borderRadius: radii.full,
+                    borderColor: colors.border,
+                    opacity: pressed ? 0.9 : 1,
+                  },
                 ]}
               >
-                Directions
-              </Text>
-            </Pressable>
+                <AppIcon name="cornerUpRight" size={15} color={colors.primary} />
+                <Text
+                  style={[
+                    typography.labelBold,
+                    { color: colors.navyText, marginLeft: 6 },
+                  ]}
+                >
+                  Directions
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
 
@@ -798,16 +901,21 @@ export default function AppointmentDetailScreen({ route }: Props) {
                 >
                   {item.subject || item.serviceType || 'Scheduled Consultation'}
                 </Text>
-                <Text
-                  style={[
-                    typography.bodySm,
-                    { color: colors.mutedText, marginTop: 4, lineHeight: 18 },
-                  ]}
-                >
-                  {item.chiefComplaint ||
-                    item.notes ||
-                    'No additional consultation notes recorded.'}
-                </Text>
+                {(() => {
+                  const titleText = (item.subject || item.serviceType || 'Scheduled Consultation').trim();
+                  const detailText = (item.chiefComplaint || item.notes || '').trim();
+                  const showNotes = detailText.length > 0 && detailText.toLowerCase() !== titleText.toLowerCase();
+                  return showNotes ? (
+                    <Text
+                      style={[
+                        typography.bodySm,
+                        { color: colors.mutedText, marginTop: 4, lineHeight: 18 },
+                      ]}
+                    >
+                      {detailText}
+                    </Text>
+                  ) : null;
+                })()}
               </View>
             </View>
           </View>
@@ -1054,74 +1162,6 @@ export default function AppointmentDetailScreen({ route }: Props) {
             ))}
           </View>
         </View>
-
-        {/* Teleconsultation Gated Card (Preserved invariant for virtual visits) */}
-        {!isFinalStatus && (item.serviceType === 'teleconsult' || item.serviceType === 'virtual') && (
-          <View
-            style={[
-              styles.teleconsultCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.borderSubtle,
-                borderRadius: radii.xl,
-                padding: spacing.base,
-                marginTop: spacing.md,
-              },
-              elevation.card,
-            ]}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <AppIcon name="camera" size={20} color={colors.primary} />
-              <Text
-                style={[
-                  typography.cardTitle,
-                  { color: colors.navyText, fontWeight: '700' },
-                ]}
-              >
-                Virtual Teleconsultation
-              </Text>
-            </View>
-            <Text style={[typography.bodySm, { color: colors.mutedText, marginTop: 4 }]}>
-              Join the virtual waiting room for camera self-preview, payment verification, and physician admission.
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Enter Teleconsult Waiting Room"
-              onPress={() =>
-                navigation.navigate('Main', {
-                  screen: 'TeleconsultWaitingRoomScreen',
-                  params: {
-                    appointmentId: item.id,
-                    patientName: 'Me',
-                    clinicianName: item.provider.name,
-                    scheduledTime: `${dateLabel} ${timeLabel}`,
-                    paymentPolicy: 'Prepaid',
-                    paymentStatus: 'Paid',
-                    isYakapExempt: false,
-                  },
-                })
-              }
-              style={[
-                styles.teleconsultBtn,
-                {
-                  backgroundColor: colors.primary,
-                  borderRadius: radii.full,
-                  paddingVertical: spacing.md,
-                  marginTop: spacing.md,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  typography.labelBold,
-                  { color: colors.onPrimary },
-                ]}
-              >
-                Enter Teleconsult Waiting Room
-              </Text>
-            </Pressable>
-          </View>
-        )}
 
         {/* Completed Visit Summary (Preserved invariant) */}
         {item.status === 'completed' && (

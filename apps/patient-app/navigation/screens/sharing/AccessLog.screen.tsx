@@ -10,6 +10,7 @@ import { useAppTheme } from 'contexts/ThemeContext';
 import { usePatientId } from 'hooks/usePatientId';
 import { useAccessLog } from 'hooks/useSharing';
 import { ApiError } from 'services/api/apiClient';
+import { formatAccessActor } from 'services/sharing/presentation';
 
 type Props = StaticScreenProps<{ grantId?: string } | undefined>;
 
@@ -53,7 +54,7 @@ export default function AccessLogScreen({ route }: Props) {
             <View>
               <ThemedText variant="bodyBold">{entry.facilityName ?? 'Unknown facility'}</ThemedText>
               <ThemedText variant="small" color="textSecondary">
-                {`${entry.action} · ${entry.actor}`}
+                {`${entry.action} · ${formatAccessActor(entry.actor)}`}
               </ThemedText>
             </View>
             {entry.detail ? (

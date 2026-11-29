@@ -111,7 +111,7 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
       <Card>
         <CardHeader
           title="Role-Based Access Control (RBAC)"
-          subtitle="Configure workstation permissions, create custom roles, and assign operational authority"
+          subtitle="Manage roles and what each staff member can access"
           rightAction={
             <View style={[styles.headerActions, isCompact && styles.headerActionsMobile]}>
               <Button

@@ -503,7 +503,7 @@ export default function ConsultationsScreen() {
     | 'dental';
   const CHART_TAB_DESCRIPTIONS: Record<ChartReviewTab, string> = {
     summary: 'Executive clinical summary, problems, and vital trends',
-    encounters: 'Timeline of historical clinical visits and SOAP documentation',
+    encounters: 'Past visits and clinical notes',
     diagnostics: 'Diagnostic laboratory orders, results, and specimen requisitions',
     procedures: 'Nursing procedures, treatments, and clinical interventions',
     immunizations: 'Statutory immunizations, schedules, and adverse events (AEFI)',
@@ -4390,6 +4390,19 @@ export default function ConsultationsScreen() {
       }
     }
 
+    // Client-side PRC license gate BEFORE opening Clinical Charge Slip Preview
+    const finalPrc = doctorPrc.trim() || signerStaff?.prcLicenseNumber?.trim();
+    if (!finalPrc) {
+      const msg = 'A PRC license number is required to sign clinical encounters.';
+      setBanner({
+        text: msg,
+        isError: true,
+      });
+      notify.error(msg);
+      handleJumpToSection('doctor-prc');
+      return;
+    }
+
     // PhilHealth Yakap statutory signing gate
     if (isYakapEligible && !isYakapReady) {
       const missing = (serverReadiness || localEvaluation).missingFields;
@@ -5005,7 +5018,7 @@ export default function ConsultationsScreen() {
       <CardHeader
         title="Diagnostic reports"
         icon="lab"
-        subtitle="Verified findings from the diagnostic and laboratory information system"
+        subtitle="Verified lab and diagnostic results"
       />
       {labError ? (
         <ErrorState
@@ -5772,7 +5785,7 @@ export default function ConsultationsScreen() {
               <Card>
                 <CardHeader
                   title="Subjective"
-                  subtitle="Chief complaint, Review of Systems categories, and history of present illness"
+                  subtitle="Chief complaint, symptoms, and history"
                 />
                 <View style={{ marginBottom: theme.spacing.sm }}>
                   <RosCategorySelectorSection
@@ -5785,7 +5798,7 @@ export default function ConsultationsScreen() {
                       if (!isSigned) applyRosCategories(next);
                     }}
                     title="Review of Systems (ROS) Category"
-                    subtitle="Select all involved body systems, or mark Essentially Normal when all systems are normal"
+                    subtitle="Select affected systems, or mark Essentially Normal"
                   />
                 </View>
                 {isYakapEligible && symptomLibrary.error && symptoms.length === 0 ? (
@@ -7349,11 +7362,20 @@ export default function ConsultationsScreen() {
           ) : queueError ? (
             <ErrorState title="Unable to load the patient queue" message={queueError} onRetry={loadQueue} />
           ) : displayedPatients.length === 0 ? (
-            <EmptyState
-              icon="patients"
-              title="No patients matching filter"
-              description="No patients in the active queue match the selected station or status criteria."
-            />
+            selectedPatient ? (
+              <View style={styles.compactEmptyQueueNote}>
+                <Icon name="info" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
+                <ThemedText variant="caption" color={theme.colors.textMuted}>
+                  No other patients waiting in this filter while you complete the active consultation below.
+                </ThemedText>
+              </View>
+            ) : (
+              <EmptyState
+                icon="patients"
+                title="No patients matching filter"
+                description="No patients in the active queue match the selected station or status criteria."
+              />
+            )
           ) : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.patientRow}>
               {displayedPatients.map((p) => {
@@ -9793,6 +9815,17 @@ const styles = StyleSheet.create({
   preSignDraftStatusSaved: {
     backgroundColor: theme.colors.successBg,
     borderColor: theme.colors.successBorder,
+  },
+  compactEmptyQueueNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.surfaceMuted,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.borderLight,
   },
   preSignDraftStatusError: {
     backgroundColor: theme.colors.emergencySubtle,

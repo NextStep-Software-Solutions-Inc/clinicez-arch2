@@ -572,8 +572,8 @@ describe('PatientChartModal — Workstation Sizing & Responsive Longitudinal EHR
     );
 
     expect(markup).toContain('aria-label="Medical Chart Drawer for Maria DB"');
-    expect(markup).toContain('aria-label="Dismiss drawer and return to queue"');
-    expect(markup).toContain('Click to close &amp; return to queue');
+    expect(markup).toContain('aria-label="Dismiss chart drawer"');
+    expect(markup).toContain('Click to close chart');
     expect(markup).toContain('aria-label="Chart Layout Selector"');
   });
 
@@ -602,7 +602,7 @@ describe('PatientChartModal — Workstation Sizing & Responsive Longitudinal EHR
       })
     );
     expect(drawerMarkup).toContain('aria-label="Medical Chart Drawer for Maria DB"');
-    expect(drawerMarkup).toContain('Click to close &amp; return to queue');
+    expect(drawerMarkup).toContain('Click to close chart');
 
     // Centered modal layout dispatch
     const modalMarkup = renderToStaticMarkup(

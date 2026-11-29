@@ -144,9 +144,9 @@ afterEach(() => {
 
 describe('Atomic <Button /> Elevation Shadows & Hue-Matched Brand Shadows', () => {
   test('neutral sm/md/lg shadows use translucent rgba(...) shadow colors and never opaque hex', () => {
-    expect(theme.shadows.sm.shadowColor).toBe('rgba(15, 23, 42, 0.09)');
-    expect(theme.shadows.md.shadowColor).toBe('rgba(15, 23, 42, 0.14)');
-    expect(theme.shadows.lg.shadowColor).toBe('rgba(15, 23, 42, 0.20)');
+    expect(theme.shadows.sm.shadowColor).toBe('rgba(15, 23, 42, 0.04)');
+    expect(theme.shadows.md.shadowColor).toBe('rgba(15, 23, 42, 0.08)');
+    expect(theme.shadows.lg.shadowColor).toBe('rgba(15, 23, 42, 0.14)');
     expect(theme.shadows.none.shadowOpacity).toBe(0);
   });
 
@@ -180,39 +180,39 @@ describe('Atomic <Button /> Elevation Shadows & Hue-Matched Brand Shadows', () =
 
     expect((webShadows.none as any).boxShadow).toBe('none');
     expect((webShadows.sm as any).boxShadow).toBe(
-      '0 2px 6px 0 rgba(15, 23, 42, 0.09), 0 6px 16px -2px rgba(15, 23, 42, 0.09)'
+      '0 1px 2px 0 rgba(15, 23, 42, 0.04)'
     );
     expect((webShadows.brandSubtle as any).boxShadow).toBe(
-      '0 2px 6px 0 rgba(225, 29, 72, 0.22), 0 6px 14px -1px rgba(225, 29, 72, 0.22)'
+      '0 1px 2px 0 rgba(225, 29, 72, 0.08)'
     );
     expect((webShadows.brandSm as any).boxShadow).toBe(
-      '0 4px 10px 0 rgba(225, 29, 72, 0.34), 0 8px 20px -2px rgba(225, 29, 72, 0.22)'
+      '0 1px 3px 0 rgba(225, 29, 72, 0.14)'
     );
     expect((webShadows.brandMd as any).boxShadow).toBe(
-      '0 6px 16px 0 rgba(225, 29, 72, 0.46), 0 12px 28px -3px rgba(225, 29, 72, 0.34)'
+      '0 4px 12px -2px rgba(225, 29, 72, 0.22)'
     );
 
-    const webPreviewSm = buildPreviewShadowStyle('rgba(124, 58, 237, 0.34)', 'sm', true) as any;
+    const webPreviewSm = buildPreviewShadowStyle('rgba(124, 58, 237, 0.14)', 'sm', true) as any;
     expect(webPreviewSm).toEqual({
-      boxShadow: '0 4px 10px 0 rgba(124, 58, 237, 0.34), 0 8px 20px -2px rgba(124, 58, 237, 0.34)',
+      boxShadow: '0 1px 3px 0 rgba(124, 58, 237, 0.14)',
     });
     expect('elevation' in webPreviewSm).toBe(false);
   });
 
-  test('resolveButtonShadow applies hue-matched shadows across all 10 variants and NEVER uses neutral dark-gray shadows.sm or shadows.md', () => {
+  test('resolveButtonShadow applies calm hairline-elevation shadows across all 10 variants and NEVER uses neutral dark-gray shadows.sm or shadows.md', () => {
     // Primary: hue-matched brandSm at rest, brandMd on hover
     expect(resolveButtonShadow('primary', {})).toEqual(theme.shadows.brandSm);
     expect(resolveButtonShadow('primary', { hovered: true })).toEqual(theme.shadows.brandMd);
 
-    // Outline, Secondary, Subtle: hue-matched brandSubtle at rest, brandSm on hover
+    // Outline, Secondary, Subtle: clean flat (none) at rest, subtle brandSubtle on hover
     for (const v of ['outline', 'secondary', 'subtle'] as const) {
-      expect(resolveButtonShadow(v, {})).toEqual(theme.shadows.brandSubtle);
-      expect(resolveButtonShadow(v, { hovered: true })).toEqual(theme.shadows.brandSm);
+      expect(resolveButtonShadow(v, {})).toEqual(theme.shadows.none);
+      expect(resolveButtonShadow(v, { hovered: true })).toEqual(theme.shadows.brandSubtle);
     }
 
-    // Ghost: none at rest, brandSubtle on hover
+    // Ghost: none at rest and hover (tonal hover background only)
     expect(resolveButtonShadow('ghost', {})).toEqual(theme.shadows.none);
-    expect(resolveButtonShadow('ghost', { hovered: true })).toEqual(theme.shadows.brandSubtle);
+    expect(resolveButtonShadow('ghost', { hovered: true })).toEqual(theme.shadows.none);
 
     // Danger variants: crimson hue-matched shadows (none at rest for outline/ghost)
     expect(resolveButtonShadow('danger', {})).toEqual(theme.shadows.dangerSm);
@@ -257,33 +257,33 @@ describe('Atomic <Button /> Elevation Shadows & Hue-Matched Brand Shadows', () =
 
   test('hue-matched button shadows dynamically track Clinic Brand Color, Personal User Accent Color, and Dark Mode', () => {
     // Default Teal (#0D6963)
-    expect(resolveButtonShadow('primary', {}).shadowColor).toBe('rgba(13, 105, 99, 0.34)');
-    expect(resolveButtonShadow('primary', { hovered: true }).shadowColor).toBe('rgba(13, 105, 99, 0.46)');
-    expect(resolveButtonShadow('outline', {}).shadowColor).toBe('rgba(13, 105, 99, 0.22)');
-    expect(resolveButtonShadow('secondary', { hovered: true }).shadowColor).toBe('rgba(13, 105, 99, 0.34)');
+    expect(resolveButtonShadow('primary', {}).shadowColor).toBe('rgba(13, 105, 99, 0.14)');
+    expect(resolveButtonShadow('primary', { hovered: true }).shadowColor).toBe('rgba(13, 105, 99, 0.22)');
+    expect(resolveButtonShadow('outline', {})).toEqual(theme.shadows.none);
+    expect(resolveButtonShadow('secondary', { hovered: true }).shadowColor).toBe('rgba(13, 105, 99, 0.08)');
 
     // Clinic Brand Color: Rose (#E11D48)
     syncActiveTheme({ brandColorHex: '#E11D48', scheme: 'light' });
-    expect(resolveButtonShadow('primary', {}).shadowColor).toBe('rgba(225, 29, 72, 0.34)');
-    expect(resolveButtonShadow('primary', { hovered: true }).shadowColor).toBe('rgba(225, 29, 72, 0.46)');
-    expect(resolveButtonShadow('outline', {}).shadowColor).toBe('rgba(225, 29, 72, 0.22)');
-    expect(resolveButtonShadow('subtle', { hovered: true }).shadowColor).toBe('rgba(225, 29, 72, 0.34)');
+    expect(resolveButtonShadow('primary', {}).shadowColor).toBe('rgba(225, 29, 72, 0.14)');
+    expect(resolveButtonShadow('primary', { hovered: true }).shadowColor).toBe('rgba(225, 29, 72, 0.22)');
+    expect(resolveButtonShadow('outline', { hovered: true }).shadowColor).toBe('rgba(225, 29, 72, 0.08)');
+    expect(resolveButtonShadow('subtle', { hovered: true }).shadowColor).toBe('rgba(225, 29, 72, 0.08)');
 
     // Personal User Accent Override (#4F46E5 Indigo) over Clinic Sky Blue (#0284C7)
     syncActiveTheme({ brandColorHex: '#0284C7', userBrandColorHex: '#4F46E5', scheme: 'light' });
-    expect(resolveButtonShadow('primary', {}).shadowColor).toBe('rgba(79, 70, 229, 0.34)');
-    expect(resolveButtonShadow('outline', {}).shadowColor).toBe('rgba(79, 70, 229, 0.22)');
+    expect(resolveButtonShadow('primary', {}).shadowColor).toBe('rgba(79, 70, 229, 0.14)');
+    expect(resolveButtonShadow('outline', { hovered: true }).shadowColor).toBe('rgba(79, 70, 229, 0.08)');
 
     // Clearing Personal User Accent Override restores Clinic Sky Blue (#0284C7)
     syncActiveTheme({ userBrandColorHex: null });
-    expect(resolveButtonShadow('primary', {}).shadowColor).toBe('rgba(2, 132, 199, 0.34)');
-    expect(resolveButtonShadow('outline', {}).shadowColor).toBe('rgba(2, 132, 199, 0.22)');
+    expect(resolveButtonShadow('primary', {}).shadowColor).toBe('rgba(2, 132, 199, 0.14)');
+    expect(resolveButtonShadow('outline', { hovered: true }).shadowColor).toBe('rgba(2, 132, 199, 0.08)');
 
     // Dark Mode translucent brand & neutral shadows (lifted dark-mode Rose #E85374 -> rgb(232, 83, 116))
     syncActiveTheme({ brandColorHex: '#E11D48', scheme: 'dark' });
-    expect(resolveButtonShadow('primary', {}).shadowColor).toBe('rgba(232, 83, 116, 0.40)');
-    expect(resolveButtonShadow('primary', { hovered: true }).shadowColor).toBe('rgba(232, 83, 116, 0.52)');
-    expect(theme.shadows.sm.shadowColor).toBe('rgba(2, 6, 23, 0.44)');
+    expect(resolveButtonShadow('primary', {}).shadowColor).toBe('rgba(232, 83, 116, 0.18)');
+    expect(resolveButtonShadow('primary', { hovered: true }).shadowColor).toBe('rgba(232, 83, 116, 0.26)');
+    expect(theme.shadows.sm.shadowColor).toBe('rgba(2, 6, 23, 0.24)');
   });
 });
 
@@ -335,7 +335,7 @@ describe('Atomic <Button /> Variants, Sizes, & Interaction Props', () => {
     expect(restFlat.shadowOpacity).toBe(0);
 
     const hoverFlat = flattenStyles(styleFn({ pressed: false, hovered: true }));
-    expect(hoverFlat.shadowColor).toBe(theme.shadows.brandSubtle.shadowColor);
+    expect(hoverFlat.shadowOpacity).toBe(0);
 
     const plusHtml = renderToStaticMarkup(
       React.createElement(Button, {
@@ -374,7 +374,7 @@ describe('Active Tab Hue-Matched Brand Shadows (SegmentedControl & Settings Navi
     const inactiveSegmentStyles = flattenStyles(capturedStyleCallbacks[1]({ pressed: false, hovered: false }));
     expect(activeSegmentStyles.shadowRadius).toBe(theme.shadows.brandSubtle.shadowRadius);
     expect(inactiveSegmentStyles.shadowRadius).toBeUndefined();
-    expect(theme.shadows.brandSubtle.shadowColor).toBe('rgba(225, 29, 72, 0.22)');
+    expect(theme.shadows.brandSubtle.shadowColor).toBe('rgba(225, 29, 72, 0.08)');
 
     // SettingsNavModeSwitcher + SettingsTabBar + SettingsVerticalRail render cleanly with active tab shadows
     const tabs = [

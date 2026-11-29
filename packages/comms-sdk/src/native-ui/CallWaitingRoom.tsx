@@ -22,6 +22,31 @@ import {
 import { CallWaitingRoomProps } from './types';
 import { OverlayTooltip } from './OverlayTooltip';
 
+const HONORIFIC_PREFIX_RE = /^(dr|dra|prof|atty|mr|mrs|ms|mx)\.?$/i;
+const CREDENTIAL_SUFFIX_RE = /^(md|do|rn|rmt|phd|fpcp|fpogs|fpa|fpps|jr|sr|ii|iii|iv)\.?$/i;
+
+function computePersonInitials(name: string): string {
+  const trimmed = (name || '').trim();
+  if (!trimmed) return 'PT';
+
+  // Distinguish "Last, First" (e.g. "Ambray, Wave" -> "WA") from "Name, MD"
+  let normalized = trimmed;
+  if (trimmed.includes(',')) {
+    const [left = '', right = ''] = trimmed.split(',').map((s) => s.trim());
+    const rightParts = right.split(/\s+/).filter(Boolean);
+    const isCredentialSuffix =
+      rightParts.length > 0 && rightParts.every((p) => CREDENTIAL_SUFFIX_RE.test(p));
+    normalized = isCredentialSuffix ? left : [right, left].filter(Boolean).join(' ');
+  }
+
+  const rawParts = normalized.split(/\s+/).filter(Boolean);
+  const parts = rawParts.filter((p, idx) => !(idx === 0 && HONORIFIC_PREFIX_RE.test(p)));
+  const active = parts.length > 0 ? parts : rawParts;
+  if (active.length === 0) return 'PT';
+  if (active.length === 1) return active[0].slice(0, 2).toUpperCase();
+  return `${active[0][0] ?? ''}${active[active.length - 1][0] ?? ''}`.toUpperCase();
+}
+
 function resolveOnDarkSurface(c: Record<keyof typeof lightColors, string>): string {
   return c.textInverted === darkColors.textInverted ? lightColors.textInverted : c.textInverted;
 }
@@ -51,8 +76,13 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
   onToggleCamera,
   onToggleMic,
   micLevel,
+  micBands,
+  renderPaymentPolicyControl,
+  renderFooterActions,
+  renderOverrideAction,
   renderVideoPreview,
   renderIcon,
+  renderMirrorIcon,
   hideHeader = false,
   mediaModeLabel,
   isLoading = false,
@@ -60,6 +90,8 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
   style,
   videoOrientation = 'portrait',
   onToggleOrientation,
+  isVideoMirrored = false,
+  onToggleMirror,
   patientLink,
   onSharePatientLink,
   videoServerUnavailable = false,
@@ -306,8 +338,30 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
   const computedMicPercent = !isMicActive
     ? 0
     : typeof micLevel === 'number'
-      ? Math.max(8, Math.min(100, Math.round(micLevel)))
+      ? Math.max(0, Math.min(100, Math.round(micLevel)))
       : 65;
+
+  const isVoiceAudible = isMicActive && computedMicPercent >= 6;
+
+  const waveformHeights = useMemo(() => {
+    if (!isMicActive) return [4, 4, 4, 4];
+    if (Array.isArray(micBands) && micBands.length >= 4) {
+      return micBands.slice(0, 4).map((band, idx) => {
+        const pct = Math.max(0, Math.min(100, band));
+        if (pct < 4) return 4;
+        const maxH = idx === 1 || idx === 2 ? 18 : 14;
+        return Math.max(5, Math.min(maxH, Math.round(4 + (pct / 100) * (maxH - 4))));
+      });
+    }
+    if (computedMicPercent < 6) return [4, 4, 4, 4];
+    const ratio = computedMicPercent / 100;
+    return [
+      Math.max(5, Math.round(4 + ratio * 10)),
+      Math.max(6, Math.round(4 + ratio * 14)),
+      Math.max(6, Math.round(4 + ratio * 13)),
+      Math.max(5, Math.round(4 + ratio * 9)),
+    ];
+  }, [isMicActive, micBands, computedMicPercent]);
 
   return (
     <View
@@ -390,18 +444,44 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
                   </View>
                 )}
 
-                {/* Audio meter + Media mode pill */}
+                {/* Compact Live Audio Waveform Pill + Optional Media Mode Pill */}
                 <View style={styles.topOverlayRow}>
-                  <View style={styles.audioMeterContainer}>
-                    <Text style={styles.audioMeterLabel}>Mic Level: </Text>
-                    <View style={styles.audioMeterBar}>
-                      <View
-                        style={[
-                          styles.audioMeterFill,
-                          { width: `${computedMicPercent}%` },
-                          !isMicActive && styles.audioMeterMuted
-                        ]}
-                      />
+                  <View
+                    testID="audio-waveform-meter"
+                    accessibilityLabel={
+                      !isMicActive
+                        ? 'Microphone muted'
+                        : isVoiceAudible
+                          ? 'Microphone detecting sound'
+                          : 'Microphone active'
+                    }
+                    style={[
+                      styles.audioMeterContainer,
+                      isVoiceAudible && styles.audioMeterContainerActive,
+                    ]}
+                  >
+                    {renderIcon ? (
+                      renderIcon(isMicActive ? 'mic' : 'micOff', {
+                        size: 13,
+                        color: onDarkSurface
+                      })
+                    ) : (
+                      <Text style={styles.audioMeterIconFallback}>
+                        {isMicActive ? 'MIC' : 'OFF'}
+                      </Text>
+                    )}
+                    <View style={styles.waveformBars}>
+                      {waveformHeights.map((barHeight, idx) => (
+                        <View
+                          key={idx}
+                          style={[
+                            styles.waveformBar,
+                            { height: barHeight },
+                            isVoiceAudible && styles.waveformBarSpeaking,
+                            !isMicActive && styles.waveformBarMuted,
+                          ]}
+                        />
+                      ))}
                     </View>
                   </View>
                   {mediaModeLabel ? (
@@ -487,6 +567,31 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
                     </OverlayTooltip>
                   )}
 
+                  {onToggleMirror && (
+                    <OverlayTooltip
+                      label={isVideoMirrored ? 'Unmirror preview video' : 'Mirror preview video'}
+                      colors={resolvedColors}
+                      shadows={resolvedShadows}
+                    >
+                      <TouchableOpacity
+                        testID="btn-toggle-mirror"
+                        style={styles.mediaButton}
+                        onPress={onToggleMirror}
+                        accessibilityRole="button"
+                        accessibilityLabel={isVideoMirrored ? 'Unmirror preview video' : 'Mirror preview video'}
+                      >
+                        {renderMirrorIcon ? (
+                          renderMirrorIcon({
+                            size: 18,
+                            color: isVideoMirrored ? resolvedColors.primary : resolvedColors.text
+                          })
+                        ) : (
+                          <Text style={styles.mediaButtonText}>MIRROR</Text>
+                        )}
+                      </TouchableOpacity>
+                    </OverlayTooltip>
+                  )}
+
                   {(!patientLink && onSharePatientLink) && (
                     <OverlayTooltip
                       label="Copy patient invite link"
@@ -512,24 +617,225 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
               </View>
             </View>
 
-            {/* Right / Bottom Column: Details, Policy & Consent Cards */}
+            {/* Right / Bottom Column: Unified Clinical Inspector Panel */}
             <View
               style={[
                 styles.cardsColumn,
                 isCompactWaitingRoom && styles.cardsColumnCompact
               ]}
             >
-              {/* Patient Invite Link & Access PIN Card */}
-              {(patientLink || patientPin) && (
-                <View style={styles.patientLinkCard}>
-                  {patientLink && (
-                    <>
-                      <View style={styles.patientLinkHeader}>
-                        <Text style={styles.patientLinkLabel}>Patient Invite Link:</Text>
-                        {onSharePatientLink && (
+              <View style={styles.inspectorPanel}>
+                {/* Section 1: Participant & Schedule */}
+                <View style={styles.inspectorSection}>
+                  <View style={styles.participantHeroRow}>
+                    <View style={styles.participantAvatar}>
+                      <Text style={styles.participantAvatarText}>
+                        {computePersonInitials(userRole === 'Patient' ? clinicianName : patientName)}
+                      </Text>
+                    </View>
+                    <View style={styles.participantHeroText}>
+                      <Text style={styles.participantNameHero} numberOfLines={1}>
+                        {userRole === 'Patient' ? clinicianName : patientName}
+                      </Text>
+                      <Text style={styles.participantSubline} numberOfLines={1}>
+                        {scheduledTime}
+                      </Text>
+                    </View>
+                  </View>
+                  {userRole === 'Patient' ? (
+                    <View style={styles.metaList}>
+                      <View style={styles.detailsRowLast}>
+                        <Text style={styles.detailsLabel}>Doctor / Clinician:</Text>
+                        <Text style={styles.detailsValue} numberOfLines={1}>{clinicianName}</Text>
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+
+                {/* Section 2: Payment Policy & Prepayment Gate (cleared states stay quiet; only surface warning when blocked) */}
+                {(isStaffOrDoctor && onChangePaymentPolicy) || isPrepaidBlocked || !isStaffOrDoctor ? (
+                  <>
+                    <View style={styles.sectionDivider} />
+                    <View style={styles.inspectorSection}>
+                      {isStaffOrDoctor && onChangePaymentPolicy && (
+                        <View style={isPrepaidBlocked ? styles.policyGroupSpaced : styles.policyGroup}>
+                          <Text style={styles.policyCardTitle}>Facility Payment Policy</Text>
+                          {renderPaymentPolicyControl ? (
+                            renderPaymentPolicyControl({
+                              value: paymentPolicy,
+                              disabled: isUpdatingPolicy,
+                              onChange: (policy) => {
+                                void handlePolicyChange(policy);
+                              },
+                            })
+                          ) : (
+                            <View style={styles.policySelectorRow}>
+                              {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((policy) => {
+                                const isSelected = paymentPolicy === policy;
+                                return (
+                                  <TouchableOpacity
+                                    key={policy}
+                                    style={[styles.policyOptionButton, isSelected && styles.policyOptionButtonSelected]}
+                                    onPress={() => handlePolicyChange(policy)}
+                                    disabled={isUpdatingPolicy || isSelected}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Set payment policy to ${policy}`}
+                                  >
+                                    <Text style={[styles.policyOptionText, isSelected && styles.policyOptionTextSelected]}>
+                                      {policy}
+                                    </Text>
+                                  </TouchableOpacity>
+                                );
+                              })}
+                            </View>
+                          )}
+                        </View>
+                      )}
+
+                      {isPrepaidBlocked ? (
+                        <View style={styles.blockedCard}>
+                          <View style={styles.blockedHeaderRow}>
+                            {renderIcon ? (
+                              renderIcon('lock', { size: 14, color: resolvedColors.warning })
+                            ) : (
+                              <Text style={styles.blockedIcon}>LOCK</Text>
+                            )}
+                            <Text style={styles.blockedTitle}>Payment Required Before Consultation</Text>
+                          </View>
+                          <Text style={styles.blockedSubtitle}>
+                            Prepayment Gate: Settlement Required. Admission unlocks once payment is confirmed.
+                          </Text>
+                          {isStaffOrDoctor && (onStaffPaymentOverride || onEmergencyPaymentOverride) && (
+                            renderOverrideAction ? (
+                              <View style={styles.overrideActionSlot}>
+                                {renderOverrideAction({ onPress: () => setOverrideModalVisible(true) })}
+                              </View>
+                            ) : (
+                              <TouchableOpacity
+                                style={styles.overrideButton}
+                                hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                                onPress={() => setOverrideModalVisible(true)}
+                                accessibilityRole="button"
+                                accessibilityLabel="Staff Plain-Note Override"
+                              >
+                                <Text style={styles.overrideButtonText}>Staff Admission Override</Text>
+                              </TouchableOpacity>
+                            )
+                          )}
+                        </View>
+                      ) : !isStaffOrDoctor ? (
+                        <View style={styles.clearedCard}>
+                          <View style={styles.bannerIconContainer}>
+                            {renderIcon ? (
+                              renderIcon('shieldCheck', { size: 17, color: resolvedColors.primaryDark })
+                            ) : (
+                              <Text style={styles.clearedIcon}>OK</Text>
+                            )}
+                          </View>
+                          <View style={styles.gateTextContainer}>
+                            <Text style={styles.clearedTitle}>{clearedBannerCopy.title}</Text>
+                            <Text style={styles.clearedSubtitle}>{clearedBannerCopy.subtitle}</Text>
+                          </View>
+                        </View>
+                      ) : null}
+                    </View>
+                  </>
+                ) : null}
+
+                {/* Section 3: Call Recording Consent */}
+                {recordingConsentStatus !== 'Disabled' && userRole !== 'Patient' && (
+                  <>
+                    <View style={styles.sectionDivider} />
+                    <View style={styles.inspectorSection}>
+                      <View style={styles.consentCardRow}>
+                        <View style={styles.consentTextColumn}>
+                          <Text style={styles.consentTitle}>Call Recording</Text>
+                          <Text style={styles.consentSubtitle}>{recordingSubtitle}</Text>
+                        </View>
+                        <TouchableOpacity
+                          testID="switch-call-recording"
+                          style={styles.recordingSwitchHitArea}
+                          onPress={() =>
+                            onSubmitConsent &&
+                            onSubmitConsent(
+                              !isRecordingEnabled,
+                              isRecordingEnabled ? 'Patient declined recording' : undefined,
+                            )
+                          }
+                          accessibilityRole="switch"
+                          accessibilityState={{ checked: isRecordingEnabled }}
+                          accessibilityLabel={isRecordingEnabled ? 'Turn off call recording' : 'Turn on call recording'}
+                        >
+                          <View
+                            style={[
+                              styles.recordingSwitchTrack,
+                              isRecordingEnabled && styles.recordingSwitchTrackOn,
+                            ]}
+                          >
+                            <View
+                              style={[
+                                styles.recordingSwitchThumb,
+                                isRecordingEnabled && styles.recordingSwitchThumbOn,
+                              ]}
+                            />
+                          </View>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  </>
+                )}
+
+                {/* Section 4: Clean Inline Guest PIN & Invite Link Row */}
+                {(patientLink || patientPin) && (
+                  <>
+                    <View style={styles.sectionDivider} />
+                    <View style={styles.guestAccessFooterRow}>
+                      {patientPin ? (
+                        <View style={styles.guestPinGroup}>
+                          <Text style={styles.guestAccessMetaLabel}>Guest PIN</Text>
+                          <Text testID="text-waiting-room-pin" style={styles.patientPinReadout}>
+                            {patientPin}
+                          </Text>
+                          {onCopyPatientPin && (
+                            <OverlayTooltip
+                              label={copiedPin ? 'Copied!' : 'Copy access PIN'}
+                              placement="top"
+                              colors={resolvedColors}
+                              shadows={resolvedShadows}
+                            >
+                              <TouchableOpacity
+                                testID="btn-copy-patient-pin"
+                                style={styles.shareLinkBadge}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                onPress={() => void handleCopyPinCardPress()}
+                                accessibilityRole="button"
+                                accessibilityLabel={copiedPin ? 'Copied!' : 'Copy access PIN'}
+                              >
+                                {copiedPin ? (
+                                  renderFallbackCopyGlyph(true, resolvedColors.successText)
+                                ) : renderIcon ? (
+                                  renderIcon('share', { size: 15, color: resolvedColors.textSecondary })
+                                ) : (
+                                  renderFallbackCopyGlyph(false, resolvedColors.textSecondary)
+                                )}
+                              </TouchableOpacity>
+                            </OverlayTooltip>
+                          )}
+                        </View>
+                      ) : <View />}
+
+                      {patientPin && patientLink && onSharePatientLink ? (
+                        <View style={styles.guestAccessVerticalDivider} />
+                      ) : null}
+
+                      {patientLink && onSharePatientLink ? (
+                        <View style={styles.inviteCopyActionGroup}>
+                          <Text style={styles.guestAccessMetaLabel}>
+                            {copiedLink ? 'Link copied' : 'Invite link'}
+                          </Text>
                           <OverlayTooltip
                             label={copiedLink ? 'Copied!' : 'Copy patient invite link'}
-                            placement="bottom"
+                            placement="top"
                             colors={resolvedColors}
                             shadows={resolvedShadows}
                           >
@@ -544,248 +850,128 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
                               {copiedLink ? (
                                 renderFallbackCopyGlyph(true, resolvedColors.successText)
                               ) : renderIcon ? (
-                                renderIcon('share', { size: 16, color: resolvedColors.primary })
+                                renderIcon('share', { size: 16, color: resolvedColors.textSecondary })
                               ) : (
-                                renderFallbackCopyGlyph(false, resolvedColors.primary)
+                                renderFallbackCopyGlyph(false, resolvedColors.textSecondary)
                               )}
                             </TouchableOpacity>
                           </OverlayTooltip>
-                        )}
-                      </View>
-                      <Text style={styles.patientLinkValue} numberOfLines={1} ellipsizeMode="middle">
-                        {patientLink}
-                      </Text>
-                    </>
-                  )}
-                  {patientPin && (
-                    <View style={[styles.patientLinkHeader, Boolean(patientLink) && { marginTop: 8 }]}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                        <Text style={styles.patientLinkLabel}>Access PIN: </Text>
-                        <Text testID="text-waiting-room-pin" style={[styles.patientLinkValue, { fontWeight: '700', letterSpacing: 1 }]}>
-                          {patientPin}
-                        </Text>
-                      </View>
-                      {onCopyPatientPin && (
-                        <OverlayTooltip
-                          label={copiedPin ? 'Copied!' : 'Copy access PIN'}
-                          placement="bottom"
-                          colors={resolvedColors}
-                          shadows={resolvedShadows}
-                        >
-                          <TouchableOpacity
-                            testID="btn-copy-patient-pin"
-                            style={styles.shareLinkBadge}
-                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                            onPress={() => void handleCopyPinCardPress()}
-                            accessibilityRole="button"
-                            accessibilityLabel={copiedPin ? 'Copied!' : 'Copy access PIN'}
-                          >
-                            {copiedPin ? (
-                              renderFallbackCopyGlyph(true, resolvedColors.successText)
-                            ) : renderIcon ? (
-                              renderIcon('share', { size: 16, color: resolvedColors.primary })
-                            ) : (
-                              renderFallbackCopyGlyph(false, resolvedColors.primary)
-                            )}
-                          </TouchableOpacity>
-                        </OverlayTooltip>
-                      )}
+                        </View>
+                      ) : null}
                     </View>
-                  )}
-                </View>
-              )}
-
-              {/* Appointment Details Card */}
-              <View style={styles.detailsCard}>
-                <View style={styles.detailsRow}>
-                  <Text style={styles.detailsLabel}>Patient:</Text>
-                  <Text style={styles.detailsValue}>{patientName}</Text>
-                </View>
-                <View style={styles.detailsRow}>
-                  <Text style={styles.detailsLabel}>Doctor / Clinician:</Text>
-                  <Text style={styles.detailsValue}>{clinicianName}</Text>
-                </View>
-                <View style={styles.detailsRowLast}>
-                  <Text style={styles.detailsLabel}>Scheduled:</Text>
-                  <Text style={styles.detailsValue}>{scheduledTime}</Text>
-                </View>
+                  </>
+                )}
               </View>
-
-              {/* Staff Payment Policy Selector */}
-              {isStaffOrDoctor && onChangePaymentPolicy && (
-                <View style={styles.policyCard}>
-                  <Text style={styles.policyCardTitle}>Facility Payment Policy</Text>
-                  <View style={styles.policySelectorRow}>
-                    {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((policy) => {
-                      const isSelected = paymentPolicy === policy;
-                      return (
-                        <TouchableOpacity
-                          key={policy}
-                          style={[styles.policyOptionButton, isSelected && styles.policyOptionButtonSelected]}
-                          onPress={() => handlePolicyChange(policy)}
-                          disabled={isUpdatingPolicy || isSelected}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Set payment policy to ${policy}`}
-                        >
-                          <Text style={[styles.policyOptionText, isSelected && styles.policyOptionTextSelected]}>
-                            {policy}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-
-              {/* Payment Gate Banner */}
-              {isPrepaidBlocked ? (
-                <View style={styles.blockedCard}>
-                  <View style={styles.bannerIconContainer}>
-                    {renderIcon ? (
-                      renderIcon('lock', { size: 18, color: resolvedColors.warningText })
-                    ) : (
-                      <Text style={styles.blockedIcon}>LOCK</Text>
-                    )}
-                  </View>
-                  <View style={styles.gateTextContainer}>
-                    <Text style={styles.blockedTitle}>Prepaid — Payment Required Before Consultation</Text>
-                    <Text style={styles.blockedSubtitle}>
-                      Prepayment Gate: Settlement Required. Admission unlocks immediately after payment.
-                    </Text>
-                    {isStaffOrDoctor && (onStaffPaymentOverride || onEmergencyPaymentOverride) && (
-                      <TouchableOpacity
-                        style={styles.overrideButton}
-                        onPress={() => setOverrideModalVisible(true)}
-                        accessibilityRole="button"
-                        accessibilityLabel="Staff Plain-Note Override"
-                      >
-                        <Text style={styles.overrideButtonText}>Staff Admission Override</Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                </View>
-              ) : (
-                <View style={styles.clearedCard}>
-                  <View style={styles.bannerIconContainer}>
-                    {renderIcon ? (
-                      renderIcon('shieldCheck', { size: 18, color: resolvedColors.primaryDark })
-                    ) : (
-                      <Text style={styles.clearedIcon}>OK</Text>
-                    )}
-                  </View>
-                  <View style={styles.gateTextContainer}>
-                    <Text style={styles.clearedTitle}>{clearedBannerCopy.title}</Text>
-                    <Text style={styles.clearedSubtitle}>{clearedBannerCopy.subtitle}</Text>
-                  </View>
-                </View>
-              )}
-
-              {/* Informed Recording Consent (hidden cleanly when disabled at facility/workflow level or for patient) */}
-              {recordingConsentStatus !== 'Disabled' && userRole !== 'Patient' && (
-                <View style={styles.consentCard}>
-                  <View style={styles.consentCardRow}>
-                    <View style={styles.consentTextColumn}>
-                      <Text style={styles.consentTitle}>Call Recording</Text>
-                      <Text style={styles.consentSubtitle}>{recordingSubtitle}</Text>
-                    </View>
-                    <TouchableOpacity
-                      testID="switch-call-recording"
-                      style={styles.recordingSwitchHitArea}
-                      onPress={() =>
-                        onSubmitConsent &&
-                        onSubmitConsent(
-                          !isRecordingEnabled,
-                          isRecordingEnabled ? 'Patient declined recording' : undefined,
-                        )
-                      }
-                      accessibilityRole="switch"
-                      accessibilityState={{ checked: isRecordingEnabled }}
-                      accessibilityLabel={isRecordingEnabled ? 'Turn off call recording' : 'Turn on call recording'}
-                    >
-                      <View
-                        style={[
-                          styles.recordingSwitchTrack,
-                          isRecordingEnabled && styles.recordingSwitchTrackOn,
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.recordingSwitchThumb,
-                            isRecordingEnabled && styles.recordingSwitchThumbOn,
-                          ]}
-                        />
-                      </View>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              )}
             </View>
           </ScrollView>
 
-          {/* Pinned Main Action Buttons */}
+          {/* Pinned Workstation Footer Bar */}
           <View style={[styles.bottomBar, isCompactWaitingRoom && styles.bottomBarCompact]}>
-            <TouchableOpacity style={styles.cancelButton} onPress={onCancelCall} accessibilityRole="button">
-              <Text style={styles.cancelButtonText}>Cancel / Leave</Text>
-            </TouchableOpacity>
+            {!isCompactWaitingRoom ? (
+              <Text style={styles.footerHintText} numberOfLines={1}>
+                End-to-end encrypted · Check camera and mic before admitting.
+              </Text>
+            ) : null}
 
-            {videoServerUnavailable ? (
-              <OverlayTooltip
-                label={
-                  videoServerBannerMessage ||
-                  'Live video server could not be reached. Click to retry.'
-                }
-                placement="top"
-                colors={resolvedColors}
-                shadows={resolvedShadows}
-                style={styles.admitSlot}
-              >
-                <TouchableOpacity
-                  testID="btn-retry-video-server"
-                  style={[
-                    styles.retryErrorButton,
-                    isRetryingVideoServer && styles.admitButtonDisabled
-                  ]}
-                  onPress={() => void handleRetryPress()}
-                  disabled={isRetryingVideoServer}
-                  accessibilityRole="button"
-                  accessibilityLabel="Video Server Unavailable — Retry"
-                >
-                  <Text style={styles.retryErrorButtonText} numberOfLines={1}>
-                    {isRetryingVideoServer
-                      ? 'Retrying Video Server...'
-                      : 'Video Server Unavailable • Retry'}
-                  </Text>
-                </TouchableOpacity>
-              </OverlayTooltip>
-            ) : (
-              <>
-                {isDoctor && onAdmitPatient && (
+            <View style={[styles.footerActionsGroup, isCompactWaitingRoom && styles.footerActionsGroupCompact]}>
+              {renderFooterActions ? (
+                renderFooterActions({
+                  isCompact: isCompactWaitingRoom,
+                  isDoctor,
+                  isAdmitBlocked,
+                  isAdmitting,
+                  isReadyToAdmit,
+                  videoServerUnavailable,
+                  videoServerBannerMessage,
+                  isRetryingVideoServer,
+                  onCancel: onCancelCall,
+                  onAdmit: () => {
+                    void handleAdmitPress();
+                  },
+                  onEnterCall,
+                  onRetryVideoServer: () => {
+                    void handleRetryPress();
+                  },
+                })
+              ) : (
+                <>
                   <TouchableOpacity
-                    style={[styles.admitButton, (isAdmitBlocked || isAdmitting) && styles.admitButtonDisabled]}
-                    onPress={handleAdmitPress}
-                    disabled={isAdmitBlocked || isAdmitting}
+                    style={isCompactWaitingRoom ? styles.cancelButtonCompact : styles.cancelButton}
+                    onPress={onCancelCall}
                     accessibilityRole="button"
                   >
-                    <Text style={styles.admitButtonText}>
-                      {isAdmitting ? 'Admitting Patient...' : 'Admit Patient to Call'}
-                    </Text>
+                    <Text style={styles.cancelButtonText}>Cancel / Leave</Text>
                   </TouchableOpacity>
-                )}
 
-                {!isDoctor && (
-                  <TouchableOpacity
-                    style={[styles.admitButton, !isReadyToAdmit && styles.admitButtonDisabled]}
-                    onPress={onEnterCall}
-                    disabled={!isReadyToAdmit}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.admitButtonText}>
-                      {isReadyToAdmit ? 'Enter Consultation Room' : 'Waiting for Clinician...'}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </>
-            )}
+                  {videoServerUnavailable ? (
+                    <OverlayTooltip
+                      label={
+                        videoServerBannerMessage ||
+                        'Live video server could not be reached. Click to retry.'
+                      }
+                      placement="top"
+                      colors={resolvedColors}
+                      shadows={resolvedShadows}
+                      style={isCompactWaitingRoom ? styles.admitSlotCompact : styles.admitSlot}
+                    >
+                      <TouchableOpacity
+                        testID="btn-retry-video-server"
+                        style={[
+                          styles.retryErrorButton,
+                          isRetryingVideoServer && styles.admitButtonDisabled
+                        ]}
+                        onPress={() => void handleRetryPress()}
+                        disabled={isRetryingVideoServer}
+                        accessibilityRole="button"
+                        accessibilityLabel="Video Server Unavailable — Retry"
+                      >
+                        <Text style={styles.retryErrorButtonText} numberOfLines={1}>
+                          {isRetryingVideoServer
+                            ? 'Retrying Video Server...'
+                            : 'Video Server Unavailable • Retry'}
+                        </Text>
+                      </TouchableOpacity>
+                    </OverlayTooltip>
+                  ) : (
+                    <>
+                      {isDoctor && onAdmitPatient && (
+                        <TouchableOpacity
+                          style={[
+                            styles.admitButton,
+                            isCompactWaitingRoom && styles.admitButtonCompact,
+                            (isAdmitBlocked || isAdmitting) && styles.admitButtonDisabled,
+                          ]}
+                          onPress={handleAdmitPress}
+                          disabled={isAdmitBlocked || isAdmitting}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.admitButtonText}>
+                            {isAdmitting ? 'Admitting Patient...' : 'Admit Patient to Call'}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+
+                      {!isDoctor && (
+                        <TouchableOpacity
+                          style={[
+                            styles.admitButton,
+                            isCompactWaitingRoom && styles.admitButtonCompact,
+                            !isReadyToAdmit && styles.admitButtonDisabled,
+                          ]}
+                          onPress={onEnterCall}
+                          disabled={!isReadyToAdmit}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.admitButtonText}>
+                            {isReadyToAdmit ? 'Enter Consultation Room' : 'Waiting for Clinician...'}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </View>
           </View>
         </View>
       )}
@@ -919,7 +1105,7 @@ function createStyles(
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'flex-start',
-    padding: spaceScale.md,
+    padding: spaceScale.lg,
     paddingBottom: spaceScale.lg,
     gap: spaceScale.lg
   },
@@ -929,8 +1115,8 @@ function createStyles(
     gap: spaceScale.sm
   },
   previewColumn: {
-    flexGrow: 1,
-    flexBasis: 340,
+    flexGrow: 1.5,
+    flexBasis: 470,
     minWidth: 280
   },
   previewColumnCompact: {
@@ -939,7 +1125,7 @@ function createStyles(
   },
   cardsColumn: {
     flexGrow: 1,
-    flexBasis: 300,
+    flexBasis: 320,
     minWidth: 280
   },
   cardsColumnCompact: {
@@ -949,10 +1135,9 @@ function createStyles(
   previewBox: {
     width: '100%',
     backgroundColor: c.surfaceInverse,
-    borderRadius: radiusScale.md,
+    borderRadius: radiusScale.xl,
     overflow: 'hidden',
     position: 'relative',
-    marginBottom: spaceScale.md,
     justifyContent: 'center',
     alignItems: 'center',
     ...s.md
@@ -982,9 +1167,9 @@ function createStyles(
   },
   topOverlayRow: {
     position: 'absolute',
-    top: spaceScale.sm,
-    left: spaceScale.sm,
-    right: spaceScale.sm,
+    top: spaceScale.sm + 2,
+    left: spaceScale.sm + 2,
+    right: spaceScale.sm + 2,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -993,47 +1178,75 @@ function createStyles(
   audioMeterContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
     backgroundColor: c.overlay,
-    paddingHorizontal: spaceScale.sm,
-    paddingVertical: spaceScale.xxs,
-    borderRadius: radiusScale.xs
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radiusScale.full,
+    borderWidth: 1,
+    borderColor: c.transparent,
+    ...(isLiveWebDom
+      ? ({
+          transition: 'background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease',
+        } as any)
+      : {})
+  },
+  audioMeterContainerActive: {
+    backgroundColor: c.primary,
+    borderColor: onDark,
+    ...s.brandSm
+  },
+  audioMeterIconFallback: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: onDark
+  },
+  waveformBars: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2.5,
+    height: 18
+  },
+  waveformBar: {
+    width: 3,
+    borderRadius: radiusScale.full,
+    backgroundColor: onDark,
+    opacity: 0.45,
+    ...(isLiveWebDom
+      ? ({
+          transition: 'height 75ms ease-out, opacity 140ms ease',
+        } as any)
+      : {})
+  },
+  waveformBarSpeaking: {
+    backgroundColor: onDark,
+    opacity: 1
+  },
+  waveformBarMuted: {
+    backgroundColor: c.textLight,
+    opacity: 0.35
   },
   mediaModeBadge: {
     backgroundColor: c.overlay,
     paddingHorizontal: spaceScale.sm,
-    paddingVertical: spaceScale.xxs,
-    borderRadius: radiusScale.xs
+    paddingVertical: spaceScale.xs,
+    borderRadius: radiusScale.full
   },
   mediaModeBadgeText: {
     fontSize: fontSizeScale.xs,
     fontWeight: '600',
     color: onDark
   },
-  audioMeterLabel: {
-    fontSize: fontSizeScale.xs,
-    color: onDark,
-    marginRight: spaceScale.xs
-  },
-  audioMeterBar: {
-    width: 60,
-    height: 6,
-    backgroundColor: c.surfaceHighlight,
-    borderRadius: radiusScale.full,
-    overflow: 'hidden'
-  },
-  audioMeterFill: {
-    width: '65%',
-    height: '100%',
-    backgroundColor: c.routine
-  },
-  audioMeterMuted: {
-    width: '0%'
-  },
   mediaBar: {
     position: 'absolute',
-    bottom: spaceScale.sm,
+    bottom: spaceScale.md,
     flexDirection: 'row',
+    alignItems: 'center',
     gap: spaceScale.sm,
+    backgroundColor: c.overlay,
+    paddingHorizontal: spaceScale.sm,
+    paddingVertical: spaceScale.xs,
+    borderRadius: radiusScale.full,
     zIndex: 25,
     overflow: 'visible'
   },
@@ -1044,7 +1257,7 @@ function createStyles(
     borderRadius: radiusScale.full,
     justifyContent: 'center',
     alignItems: 'center',
-    ...s.brandSubtle
+    ...s.sm
   },
   mediaButtonOff: {
     backgroundColor: c.emergency,
@@ -1058,29 +1271,46 @@ function createStyles(
   mediaButtonTextOff: {
     color: onDark
   },
-  patientLinkCard: {
-    backgroundColor: c.primarySubtle,
-    borderColor: c.primaryBorder,
-    borderWidth: sizes.borderWidth,
-    borderRadius: radiusScale.sm,
-    padding: spaceScale.md,
-    marginBottom: spaceScale.md,
-    gap: spaceScale.xs,
-    zIndex: 20,
-    overflow: 'visible',
-    ...s.sm
-  },
-  patientLinkHeader: {
+  guestAccessFooterRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spaceScale.sm,
+    paddingHorizontal: spaceScale.md,
+    paddingVertical: spaceScale.xs + 2,
     zIndex: 25,
     overflow: 'visible'
   },
-  patientLinkLabel: {
+  guestPinGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    zIndex: 25,
+    overflow: 'visible'
+  },
+  guestAccessMetaLabel: {
     fontSize: fontSizeScale.xs,
+    fontWeight: '500',
+    color: c.textMuted
+  },
+  patientPinReadout: {
+    fontSize: fontSizeScale.md,
     fontWeight: '700',
-    color: c.primaryDark
+    letterSpacing: 2.2,
+    color: c.text,
+    fontVariant: ['tabular-nums']
+  },
+  guestAccessVerticalDivider: {
+    width: 1,
+    height: 20,
+    backgroundColor: c.borderLight
+  },
+  inviteCopyActionGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    zIndex: 25,
+    overflow: 'visible'
   },
   shareLinkBadge: {
     minWidth: 36,
@@ -1092,32 +1322,70 @@ function createStyles(
     justifyContent: 'center',
     alignItems: 'center'
   },
-  shareLinkBadgeText: {
-    fontSize: fontSizeScale.xs,
-    fontWeight: '700',
-    color: c.onPrimary
-  },
-  patientLinkValue: {
-    fontSize: fontSizeScale.xs,
-    color: c.primary
-  },
-  detailsCard: {
+  inspectorPanel: {
     backgroundColor: c.surface,
-    borderColor: c.border,
+    borderColor: c.borderLight,
     borderWidth: 1,
+    borderRadius: radiusScale.lg,
+    overflow: 'visible'
+  },
+  inspectorSection: {
+    padding: spaceScale.md
+  },
+  sectionDivider: {
+    height: 1,
+    backgroundColor: c.borderLight
+  },
+  participantHeroRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spaceScale.sm
+  },
+  participantAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: radiusScale.full,
+    backgroundColor: c.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: c.borderLight,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  participantAvatarText: {
+    fontSize: fontSizeScale.sm,
+    fontWeight: '700',
+    color: c.text
+  },
+  participantHeroText: {
+    flex: 1,
+    minWidth: 0
+  },
+  participantNameHero: {
+    fontSize: fontSizeScale.md,
+    fontWeight: '700',
+    color: c.text
+  },
+  participantSubline: {
+    fontSize: fontSizeScale.xs,
+    color: c.textMuted,
+    marginTop: 1
+  },
+  metaList: {
+    backgroundColor: c.surfaceSubtle,
     borderRadius: radiusScale.sm,
-    padding: spaceScale.md,
-    marginBottom: spaceScale.md,
-    ...s.sm
+    paddingHorizontal: spaceScale.sm,
+    paddingVertical: spaceScale.xs + 2,
+    gap: spaceScale.xs
   },
   detailsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: spaceScale.xs
+    gap: spaceScale.sm
   },
   detailsRowLast: {
     flexDirection: 'row',
-    justifyContent: 'space-between'
+    justifyContent: 'space-between',
+    gap: spaceScale.sm
   },
   detailsLabel: {
     fontSize: fontSizeScale.xs,
@@ -1126,35 +1394,34 @@ function createStyles(
   detailsValue: {
     fontSize: fontSizeScale.xs,
     fontWeight: '600',
-    color: c.text
+    color: c.text,
+    flexShrink: 1,
+    textAlign: 'right'
   },
-  policyCard: {
-    backgroundColor: c.surface,
-    borderColor: c.border,
-    borderWidth: 1,
-    borderRadius: radiusScale.sm,
-    padding: spaceScale.md,
-    marginBottom: spaceScale.md,
-    ...s.sm
+  policyGroup: {
+    marginBottom: 0
+  },
+  policyGroupSpaced: {
+    marginBottom: spaceScale.sm
   },
   policyCardTitle: {
     fontSize: fontSizeScale.xs,
-    fontWeight: '700',
+    fontWeight: '600',
     color: c.textSecondary,
-    marginBottom: spaceScale.sm
+    marginBottom: spaceScale.xs + 2
   },
   policySelectorRow: {
     flexDirection: 'row',
-    gap: spaceScale.xs,
+    gap: 4,
     backgroundColor: c.surfaceSubtle,
     borderRadius: radiusScale.md,
     borderWidth: 1,
     borderColor: c.borderLight,
-    padding: spaceScale.xs
+    padding: 3
   },
   policyOptionButton: {
     flex: 1,
-    minHeight: sizes.touchTarget,
+    minHeight: 36,
     borderRadius: radiusScale.sm,
     backgroundColor: c.transparent,
     borderColor: c.transparent,
@@ -1178,24 +1445,31 @@ function createStyles(
     fontWeight: '700'
   },
   blockedCard: {
-    backgroundColor: c.warningBg,
-    borderColor: c.warningBorder,
+    backgroundColor: c.surfaceSubtle,
+    borderColor: c.borderLight,
     borderWidth: 1,
-    borderRadius: radiusScale.sm,
-    padding: spaceScale.md,
+    borderLeftWidth: 3,
+    borderLeftColor: c.warning,
+    borderRadius: radiusScale.md,
+    paddingHorizontal: spaceScale.sm + 4,
+    paddingVertical: spaceScale.sm + 2,
+    gap: 4
+  },
+  blockedHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spaceScale.md,
-    marginBottom: spaceScale.md,
-    ...s.sm
+    alignItems: 'center',
+    gap: 6
   },
   bannerIconContainer: {
-    padding: spaceScale.xs,
+    width: 30,
+    height: 30,
+    borderRadius: radiusScale.full,
+    backgroundColor: c.surface,
     alignItems: 'center',
     justifyContent: 'center'
   },
   blockedIcon: {
-    fontSize: fontSizeScale.lg,
+    fontSize: fontSizeScale.xs,
     fontWeight: '700',
     color: c.warningText
   },
@@ -1203,67 +1477,60 @@ function createStyles(
     flex: 1
   },
   blockedTitle: {
-    fontSize: fontSizeScale.sm,
-    fontWeight: '700',
-    color: c.warningText
+    fontSize: fontSizeScale.xs,
+    fontWeight: '600',
+    color: c.text
   },
   blockedSubtitle: {
-    fontSize: fontSizeScale.xs,
-    color: c.warningText,
-    marginTop: spaceScale.xxs
+    fontSize: 11,
+    lineHeight: 16,
+    color: c.textMuted
+  },
+  overrideActionSlot: {
+    marginTop: 6,
+    alignSelf: 'flex-start'
   },
   overrideButton: {
-    marginTop: spaceScale.sm,
+    marginTop: 6,
     alignSelf: 'flex-start',
-    backgroundColor: c.emergencyBg,
-    borderColor: c.emergencyBorder,
+    backgroundColor: c.surface,
+    borderColor: c.border,
     borderWidth: 1,
-    paddingHorizontal: spaceScale.sm,
-    minHeight: sizes.touchTarget,
+    paddingHorizontal: spaceScale.sm + 2,
+    minHeight: 34,
     justifyContent: 'center',
-    borderRadius: radiusScale.xs,
-    ...s.dangerSm
+    borderRadius: radiusScale.sm
   },
   overrideButtonText: {
-    fontSize: fontSizeScale.xs,
-    fontWeight: '700',
-    color: c.emergencyText
+    fontSize: 11,
+    fontWeight: '600',
+    color: c.textSecondary
   },
   clearedCard: {
     backgroundColor: c.primarySubtle,
     borderColor: c.primaryBorder,
     borderWidth: 1,
-    borderRadius: radiusScale.sm,
-    padding: spaceScale.md,
+    borderRadius: radiusScale.md,
+    padding: spaceScale.sm + 2,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spaceScale.md,
-    marginBottom: spaceScale.md,
+    gap: spaceScale.sm,
     ...s.brandSubtle
   },
   clearedIcon: {
-    fontSize: fontSizeScale.lg,
+    fontSize: fontSizeScale.md,
     fontWeight: '700',
     color: c.primaryDark
   },
   clearedTitle: {
-    fontSize: fontSizeScale.sm,
+    fontSize: fontSizeScale.xs,
     fontWeight: '700',
     color: c.primaryDark
   },
   clearedSubtitle: {
     fontSize: fontSizeScale.xs,
     color: c.primaryDark,
-    marginTop: spaceScale.xxs
-  },
-  consentCard: {
-    backgroundColor: c.surface,
-    borderColor: c.border,
-    borderWidth: 1,
-    borderRadius: radiusScale.sm,
-    padding: spaceScale.md,
-    marginBottom: spaceScale.md,
-    ...s.sm
+    marginTop: 2
   },
   consentCardRow: {
     flexDirection: 'row',
@@ -1276,13 +1543,14 @@ function createStyles(
   },
   consentTitle: {
     fontSize: fontSizeScale.sm,
-    fontWeight: '700',
+    fontWeight: '600',
     color: c.text,
-    marginBottom: spaceScale.xxs
+    marginBottom: 2
   },
   consentSubtitle: {
     fontSize: fontSizeScale.xs,
-    color: c.textSecondary
+    color: c.textMuted,
+    lineHeight: 16
   },
   recordingSwitchHitArea: {
     minWidth: sizes.touchTarget,
@@ -1291,8 +1559,8 @@ function createStyles(
     justifyContent: 'center'
   },
   recordingSwitchTrack: {
-    width: 48,
-    height: 28,
+    width: 44,
+    height: 24,
     borderRadius: radiusScale.full,
     backgroundColor: c.border,
     padding: 2,
@@ -1303,8 +1571,8 @@ function createStyles(
     ...s.brandSubtle
   },
   recordingSwitchThumb: {
-    width: 24,
-    height: 24,
+    width: 20,
+    height: 20,
     borderRadius: radiusScale.full,
     backgroundColor: onDark,
     alignSelf: 'flex-start',
@@ -1315,11 +1583,13 @@ function createStyles(
   },
   bottomBar: {
     flexDirection: 'row',
-    gap: spaceScale.sm,
-    paddingHorizontal: spaceScale.md,
-    paddingVertical: spaceScale.sm,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spaceScale.md,
+    paddingHorizontal: spaceScale.lg,
+    paddingVertical: spaceScale.md,
     borderTopWidth: 1,
-    borderTopColor: c.border,
+    borderTopColor: c.borderLight,
     backgroundColor: c.surface
   },
   bottomBarCompact: {
@@ -1327,10 +1597,36 @@ function createStyles(
     paddingHorizontal: spaceScale.sm,
     paddingVertical: spaceScale.sm
   },
+  footerHintText: {
+    fontSize: fontSizeScale.xs,
+    color: c.textMuted,
+    flexShrink: 1
+  },
+  footerActionsGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spaceScale.sm
+  },
+  footerActionsGroupCompact: {
+    flex: 1
+  },
   cancelButton: {
+    minWidth: 132,
+    minHeight: 42,
+    paddingHorizontal: spaceScale.md,
+    borderRadius: radiusScale.md,
+    backgroundColor: c.primarySubtle,
+    borderWidth: 1,
+    borderColor: c.primaryBorder,
+    justifyContent: 'center',
+    alignItems: 'center',
+    ...s.brandSubtle
+  },
+  cancelButtonCompact: {
     flex: 1,
-    minHeight: sizes.touchTarget,
-    borderRadius: radiusScale.sm,
+    minHeight: 44,
+    paddingHorizontal: spaceScale.sm,
+    borderRadius: radiusScale.md,
     backgroundColor: c.primarySubtle,
     borderWidth: 1,
     borderColor: c.primaryBorder,
@@ -1339,27 +1635,37 @@ function createStyles(
     ...s.brandSubtle
   },
   cancelButtonText: {
-    fontSize: fontSizeScale.xs,
+    fontSize: fontSizeScale.sm,
     fontWeight: '600',
     color: c.primaryDark
   },
   admitButton: {
-    flex: 2,
-    minHeight: sizes.touchTarget,
-    borderRadius: radiusScale.sm,
+    minWidth: 204,
+    minHeight: 42,
+    paddingHorizontal: spaceScale.lg,
+    borderRadius: radiusScale.md,
     backgroundColor: c.primary,
     justifyContent: 'center',
     alignItems: 'center',
     ...s.brandSm
   },
+  admitButtonCompact: {
+    flex: 2,
+    minWidth: 0,
+    minHeight: 44,
+    paddingHorizontal: spaceScale.md
+  },
   admitSlot: {
+    minWidth: 220
+  },
+  admitSlotCompact: {
     flex: 2
   },
   retryErrorButton: {
     width: '100%',
-    minHeight: sizes.touchTarget,
+    minHeight: 42,
     paddingHorizontal: spaceScale.md,
-    borderRadius: radiusScale.sm,
+    borderRadius: radiusScale.md,
     backgroundColor: c.emergency,
     justifyContent: 'center',
     alignItems: 'center',

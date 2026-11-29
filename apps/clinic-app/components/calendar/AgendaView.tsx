@@ -1,14 +1,16 @@
 import React, { useState, useMemo } from 'react';
-import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { ScrollView, View, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
 import ThemedText from '../ui/ThemedText';
+import Chip from '../ui/Chip';
+import Badge from '../ui/Badge';
+import Icon from '../ui/Icon';
 import EmptyState from '../ui/EmptyState';
 import ErrorState from '../ui/ErrorState';
 import { CalendarSkeleton } from './CalendarSkeleton';
 import { AppointmentCard } from './AppointmentCard';
 import type { CalendarViewProps, ExtendedAppointmentItem } from './types';
-import type { AppointmentStatus } from '../../services/clinicService';
-import { getAppointmentLocalDateTime } from './calendarUtils';
+import { formatHumanDate, getAppointmentLocalDateTime } from './calendarUtils';
 
 const STATUS_FILTERS: { label: string; value: string }[] = [
   { label: 'All', value: 'ALL' },
@@ -30,6 +32,21 @@ export function AgendaView({
   onCancel,
 }: CalendarViewProps) {
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      ALL: appointments.length,
+      Confirmed: 0,
+      CheckedIn: 0,
+      Pending: 0,
+    };
+    for (const appt of appointments) {
+      if (appt.status in counts) {
+        counts[appt.status] += 1;
+      }
+    }
+    return counts;
+  }, [appointments]);
 
   const filteredAppointments = useMemo(() => {
     if (selectedFilter === 'ALL') return appointments;
@@ -70,37 +87,35 @@ export function AgendaView({
   const groupKeys = Object.keys(grouped);
 
   return (
-    <ScrollView
+    <View
       data-testid="calendar-agenda-view"
       testID="calendar-agenda-view"
-      contentContainerStyle={styles.container}
+      style={styles.container}
     >
       {/* Status Filter Bar */}
-      <View style={styles.filterBar}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.filterBarScroll}
+        contentContainerStyle={styles.filterBar}
+        data-testid="agenda-status-filter-bar"
+        testID="agenda-status-filter-bar"
+      >
         {STATUS_FILTERS.map((f) => {
           const active = selectedFilter === f.value;
           return (
-            <Pressable
+            <Chip
               key={f.value}
-              accessibilityRole="button"
+              label={f.label}
+              count={statusCounts[f.value] ?? 0}
+              active={active}
+              size="sm"
               accessibilityLabel={`Filter by ${f.label}`}
               onPress={() => setSelectedFilter(f.value)}
-              style={({ pressed }) => [
-                styles.filterPill,
-                active && styles.filterPillActive,
-                pressed && styles.pressed,
-              ]}
-            >
-              <ThemedText
-                variant="smallBold"
-                color={active ? theme.colors.onPrimary : theme.colors.textSecondary}
-              >
-                {f.label}
-              </ThemedText>
-            </Pressable>
+            />
           );
         })}
-      </View>
+      </ScrollView>
 
       {/* Empty State */}
       {groupKeys.length === 0 ? (
@@ -109,7 +124,7 @@ export function AgendaView({
             icon="calendar"
             title="No appointments scheduled"
             description="There are no scheduled appointments matching your criteria."
-            actionTitle="Book appointment"
+            actionTitle="New appointment"
             onAction={() => {
               if (onSelectSlot) {
                 onSelectSlot(currentDate, '09:00');
@@ -133,12 +148,21 @@ export function AgendaView({
                 testID="agenda-group-header"
                 style={styles.groupHeader}
               >
-                <ThemedText variant="smallBold" color={theme.colors.primary}>
-                  {dateStr}
-                </ThemedText>
-                <ThemedText variant="caption" color={theme.colors.textMuted}>
-                  {list.length} {list.length === 1 ? 'appointment' : 'appointments'}
-                </ThemedText>
+                <View style={styles.groupDateRow}>
+                  <Icon
+                    name="calendar"
+                    size={theme.sizes.iconSm}
+                    color={theme.colors.primary}
+                  />
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    {formatHumanDate(dateStr)}
+                  </ThemedText>
+                </View>
+                <Badge
+                  variant="neutral"
+                  size="xs"
+                  label={`${list.length} ${list.length === 1 ? 'appointment' : 'appointments'}`}
+                />
               </View>
 
               {list.map((appt) => (
@@ -156,52 +180,53 @@ export function AgendaView({
           );
         })
       )}
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    padding: theme.spacing.md,
-    backgroundColor: theme.colors.background,
+    width: '100%',
+    minWidth: 0,
+    gap: theme.spacing.md,
+  },
+  filterBarScroll: {
+    width: '100%',
+    maxWidth: '100%',
+    flexGrow: 0,
   },
   filterBar: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'nowrap',
     gap: theme.spacing.xs,
-    marginBottom: theme.spacing.md,
-    flexWrap: 'wrap',
-  },
-  filterPill: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  filterPillActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
+    paddingRight: theme.spacing.xs,
   },
   emptyWrapper: {
     paddingVertical: theme.spacing['2xl'],
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radii.lg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
   },
   groupSection: {
-    marginBottom: theme.spacing.lg,
+    gap: theme.spacing.sm,
   },
   groupHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
     backgroundColor: theme.colors.surfaceSubtle,
     borderRadius: theme.radii.md,
-    marginBottom: theme.spacing.xs,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
   },
-  pressed: {
-    opacity: 0.7,
+  groupDateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
   },
 });
 

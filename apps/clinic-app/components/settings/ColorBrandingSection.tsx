@@ -560,13 +560,13 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface,
     gap: theme.spacing.sm,
-    minWidth: 180,
+    flexBasis: '47%',
+    minWidth: 160,
     flexGrow: 1,
   },
   presetCardSelected: {
     borderColor: theme.colors.primary,
     backgroundColor: theme.colors.primarySubtle,
-    ...theme.shadows.brandSubtle,
   },
   swatchCircle: {
     width: 28,

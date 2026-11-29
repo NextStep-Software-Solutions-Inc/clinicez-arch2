@@ -335,7 +335,7 @@ describe("Milestone 13 Empirical Challenger: Portal Web PAYG Billing Adversarial
   // Dimension 5: Master Activation Toggle
   // =========================================================================
   describe("Dimension 5: Master Activation Toggle & Accessibility", () => {
-    test("5.1 Master toggle includes role='switch', data-testid, and testID", () => {
+    test("5.1 Master toggle includes role='switch' and data-testid without invalid DOM testID prop", () => {
       const cardPath = path.resolve(
         __dirname,
         "../src/app/[tenant]/dashboard/billing/components/TeleconsultPaygCard.tsx"
@@ -345,7 +345,7 @@ describe("Milestone 13 Empirical Challenger: Portal Web PAYG Billing Adversarial
       expect(content).toContain('role="switch"');
       expect(content).toContain('aria-checked={isEnabled}');
       expect(content).toContain('data-testid="toggle-teleconsult-payg"');
-      expect(content).toContain('testID: "toggle-teleconsult-payg"');
+      expect(content).not.toContain('testID: "toggle-teleconsult-payg"');
     });
 
     test("5.2 Off-by-default initial state in component declaration", () => {
@@ -382,6 +382,17 @@ describe("Milestone 13 Empirical Challenger: Portal Web PAYG Billing Adversarial
       expect(content).toContain('{isEnabled ? "Active" : "Disabled"}');
       expect(content).toContain('isEnabled ? "bg-primary" : "bg-muted-foreground/30"');
       expect(content).toContain('isEnabled ? "translate-x-5" : "translate-x-0"');
+    });
+
+    test("5.5 Prepaid enabled with ₱0 balance renders amber 'Active — Top up required' badge and notice", () => {
+      const cardPath = path.resolve(
+        __dirname,
+        "../src/app/[tenant]/dashboard/billing/components/TeleconsultPaygCard.tsx"
+      );
+      const content = fs.readFileSync(cardPath, "utf-8");
+      expect(content).toContain("isPrepaidInsufficient");
+      expect(content).toContain("Active — Top up required");
+      expect(content).toContain('data-testid="banner-prepaid-topup-required"');
     });
   });
 

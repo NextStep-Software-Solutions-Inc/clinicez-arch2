@@ -452,10 +452,11 @@ export default function CustomFieldsTab({
                     cat === 'All'
                       ? fields.length
                       : fields.filter((f) => f.category?.toLowerCase() === cat.toLowerCase()).length;
+                  const displayCat = cat === 'MedicalHistory' ? 'Medical History' : cat;
                   return (
                     <Chip
                       key={cat}
-                      label={`${cat} (${count})`}
+                      label={`${displayCat} (${count})`}
                       active={selectedCategory === cat}
                       onPress={() => setSelectedCategory(cat)}
                     />

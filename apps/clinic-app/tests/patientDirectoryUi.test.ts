@@ -894,11 +894,12 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
     expect(markup).toContain('Tomorrow');
     expect(markup).toContain('Next Week');
 
-    // Visit Purpose options
-    expect(markup).toContain('Consultation');
-    expect(markup).toContain('Routine Follow-up');
-    expect(markup).toContain('Chronic Disease Review');
-    expect(markup).toContain('Post-Op Check');
+    // Visit Purpose options (aligned with Queue Patient modal canonical visit purposes)
+    expect(markup).toContain('Routine Checkup');
+    expect(markup).toContain('Acute Illness Consultation');
+    expect(markup).toContain('Chronic Disease Follow-Up');
+    expect(markup).toContain('Preventive Health Assessment');
+    expect(markup).toContain('Urgent Care Visit');
 
     // Footer action buttons
     expect(markup).toContain('Cancel');
@@ -1307,7 +1308,7 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
 
     expect(markup).toContain('Start Consultation');
     expect(markup).toContain(patientWithPin.fullName);
-    expect(markup).toContain('Which consultation would the patient like to avail?');
+    expect(markup).toContain('Choose a consultation type');
     expect(markup).not.toContain('PAT-20261013-3EFFEA');
     expect(markup).not.toContain('PhilHealth PIN: 11-578958036-9');
     expect(markup).not.toContain('Standard Care');
@@ -1487,7 +1488,8 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
     expect(markup).not.toContain('InConsultation');
     expect(markup).toContain('Cough and colds');
     expect(markup).toContain('Hypertension follow-up');
-    expect(markup).toContain('+ Start Separate Direct Visit');
+    expect(markup).toContain('Start Separate Visit');
+    expect(markup).not.toContain('+ Start Separate');
     expect(markup).toContain('Cancel');
   });
 
@@ -1573,16 +1575,21 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
       path.resolve(__dirname, '../components/ui/SegmentedControl.tsx'),
       'utf8'
     );
+    const tabsSrc = fs.readFileSync(
+      path.resolve(__dirname, '../components/ui/Tabs.tsx'),
+      'utf8'
+    );
 
     // Toolbar row must never wrap view toggle below tabs; tabs container shrinks & scrolls horizontally
     expect(screenSrc).toMatch(/toolbarRow:\s*\{[\s\S]*?flexWrap:\s*'nowrap'[\s\S]*?minWidth:\s*0/);
     expect(screenSrc).toMatch(/toolbarTabs:\s*\{[\s\S]*?flex:\s*1[\s\S]*?minWidth:\s*0/);
     expect(screenSrc).toMatch(/toolbarRight:\s*\{[\s\S]*?flexShrink:\s*0/);
 
-    // SegmentedControl scroll + group + segment enforce no-wrap horizontal overflow
-    expect(segmentedSrc).toMatch(/scroll:\s*\{[\s\S]*?flexShrink:\s*1[\s\S]*?minWidth:\s*0[\s\S]*?maxWidth:\s*'100%'/);
-    expect(segmentedSrc).toMatch(/group:\s*\{[\s\S]*?flexWrap:\s*'nowrap'[\s\S]*?flexShrink:\s*0/);
-    expect(segmentedSrc).toMatch(/segment:\s*\{[\s\S]*?flexWrap:\s*'nowrap'[\s\S]*?flexShrink:\s*0/);
+    // SegmentedControl delegates to canonical Tabs, which enforces scroll + group + segment no-wrap horizontal overflow
+    expect(segmentedSrc).toContain('<Tabs<T>');
+    expect(tabsSrc).toMatch(/scroll:\s*\{[\s\S]*?flexShrink:\s*1[\s\S]*?minWidth:\s*0[\s\S]*?maxWidth:\s*'100%'/);
+    expect(tabsSrc).toMatch(/groupBase:\s*\{[\s\S]*?flexWrap:\s*'nowrap'[\s\S]*?flexShrink:\s*0/);
+    expect(tabsSrc).toMatch(/segment:\s*\{[\s\S]*?flexWrap:\s*'nowrap'[\s\S]*?flexShrink:\s*0/);
 
     // View mode switcher uses icon-only options (grid & list) without visible text labels
     expect(screenSrc).toMatch(/value:\s*'cards',\s*label:\s*'Cards view',\s*icon:\s*'grid',\s*iconOnly:\s*true/);
@@ -1639,8 +1646,9 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
     expect(screenSrc).not.toMatch(/actions=\{\[\s*\.\.\.\(canImportPatient/);
     expect(screenSrc).not.toContain("label: 'Scan patient QR'");
 
-    // Search Input retains QR scanning trigger
-    expect(screenSrc).toContain("rightIcon={searchTerm ? 'close' : (canImportPatient ? 'scan' : undefined)}");
+    // SearchBar retains QR scanning trigger in rightSlot
+    expect(screenSrc).toContain('<SearchBar');
+    expect(screenSrc).toContain('icon="scan"');
     expect(screenSrc).toContain("navigation.navigate('ShareImport')");
   });
 
@@ -1720,5 +1728,267 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
     expect(appointmentsSrc).toContain('resolveTicketPrefix');
     expect(appointmentsSrc).toMatch(/seriesPrefix\s*=\s*resolveTicketPrefix/);
     expect(appointmentsSrc).toContain('seriesPrefix,');
+  });
+
+  test('48. PatientFilterModal filters accurately by custom age range, sex, queue status, and coverage, and maps cleanly to server-side query params', async () => {
+    const {
+      EMPTY_PATIENT_DIRECTORY_FILTERS,
+      filterPatientsByDirectoryFilters,
+      formatAgeRangeLabel,
+      countActivePatientFilters,
+      toServerPatientFilters,
+    } = await import('../components/patient/PatientFilterModal');
+
+    const refDate = new Date(2026, 10, 27); // Nov 27, 2026
+    const roster: ClinicPatient[] = [
+      { ...basePatient, id: 'p-infant', dateOfBirth: '2026-06-15', sex: 'Male', activeQueueTicket: undefined, seniorCitizenId: undefined, pwdId: undefined, philHealthNumber: undefined },
+      { ...basePatient, id: 'p-child', dateOfBirth: '2019-08-22', sex: 'Female', activeQueueTicket: undefined, seniorCitizenId: undefined, pwdId: undefined, philHealthNumber: undefined },
+      { ...basePatient, id: 'p-adult', dateOfBirth: '1992-05-14', sex: 'Female', activeQueueTicket: 'Q-001', seniorCitizenId: undefined, pwdId: undefined, philHealthNumber: '12-121212121-7' },
+      { ...basePatient, id: 'p-senior-f', dateOfBirth: '1962-06-10', sex: 'Female', activeQueueTicket: 'SQ-003', seniorCitizenId: 'SC-001', pwdId: undefined, philHealthNumber: undefined },
+      { ...basePatient, id: 'p-senior-m', dateOfBirth: '1959-03-15', sex: 'Male', activeQueueTicket: undefined, seniorCitizenId: 'SC-002', pwdId: undefined, philHealthNumber: undefined },
+      { ...basePatient, id: 'p-centenarian', dateOfBirth: '1920-01-10', sex: 'Female', activeQueueTicket: undefined, seniorCitizenId: 'SC-106', pwdId: undefined, philHealthNumber: undefined },
+    ];
+
+    expect(formatAgeRangeLabel('0', '0')).toBe('Under 1 yr');
+    expect(formatAgeRangeLabel('25', '45')).toBe('Age 25–45');
+    expect(formatAgeRangeLabel('60', '')).toBe('Age 60+');
+    expect(formatAgeRangeLabel('', '17')).toBe('Age ≤17');
+    expect(formatAgeRangeLabel('', '')).toBeNull();
+
+    // Server-side query mapping (undefined when empty, exact params when populated)
+    expect(toServerPatientFilters(EMPTY_PATIENT_DIRECTORY_FILTERS)).toBeUndefined();
+    expect(
+      toServerPatientFilters({
+        ...EMPTY_PATIENT_DIRECTORY_FILTERS,
+        minAge: '0',
+        maxAge: '0',
+      })
+    ).toEqual({ minAge: 0, maxAge: 0 });
+    expect(
+      toServerPatientFilters({
+        minAge: '60',
+        maxAge: '',
+        sex: 'Female',
+        queueStatus: 'QUEUED',
+        coverage: 'PHILHEALTH',
+      })
+    ).toEqual({
+      minAge: 60,
+      sex: 'Female',
+      queueStatus: 'QUEUED',
+      coverage: 'PHILHEALTH',
+    });
+
+    // Infant (<1 yr) range 0-0
+    const infantRange = filterPatientsByDirectoryFilters(
+      roster,
+      { ...EMPTY_PATIENT_DIRECTORY_FILTERS, minAge: '0', maxAge: '0' },
+      refDate
+    );
+    expect(infantRange.map((p) => p.id)).toEqual(['p-infant']);
+
+    // Custom age range 25-45
+    const adultRange = filterPatientsByDirectoryFilters(
+      roster,
+      { ...EMPTY_PATIENT_DIRECTORY_FILTERS, minAge: '25', maxAge: '45' },
+      refDate
+    );
+    expect(adultRange.map((p) => p.id)).toEqual(['p-adult']);
+
+    // Open-ended 100+ includes centenarians
+    const centenarianRange = filterPatientsByDirectoryFilters(
+      roster,
+      { ...EMPTY_PATIENT_DIRECTORY_FILTERS, minAge: '100', maxAge: '' },
+      refDate
+    );
+    expect(centenarianRange.map((p) => p.id)).toEqual(['p-centenarian']);
+
+    // Combined Senior (60+) + Female + In queue
+    const seniorQueued = filterPatientsByDirectoryFilters(
+      roster,
+      { ...EMPTY_PATIENT_DIRECTORY_FILTERS, minAge: '60', sex: 'Female', queueStatus: 'QUEUED' },
+      refDate
+    );
+    expect(seniorQueued.map((p) => p.id)).toEqual(['p-senior-f']);
+    expect(
+      countActivePatientFilters({ ...EMPTY_PATIENT_DIRECTORY_FILTERS, minAge: '60', sex: 'Female', queueStatus: 'QUEUED' })
+    ).toBe(3);
+
+    // Inverted age bounds normalize safely
+    const inverted = filterPatientsByDirectoryFilters(
+      roster,
+      { ...EMPTY_PATIENT_DIRECTORY_FILTERS, minAge: '17', maxAge: '0' },
+      refDate
+    );
+    expect(inverted.map((p) => p.id)).toEqual(['p-infant', 'p-child']);
+
+    // Coverage filter (PhilHealth)
+    const philHealthOnly = filterPatientsByDirectoryFilters(
+      roster,
+      { ...EMPTY_PATIENT_DIRECTORY_FILTERS, coverage: 'PHILHEALTH' },
+      refDate
+    );
+    expect(philHealthOnly.map((p) => p.id)).toEqual(['p-adult']);
+  });
+
+  test('49. Patients directory omits inline filter chips, shows active badge on filter button, uses Apply filter CTA, and uses crisp static Lucide EmptyState icon', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+    const { default: EmptyState } = await import('../components/ui/EmptyState');
+
+    const patientsSrc = fs.readFileSync(
+      path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'),
+      'utf8'
+    );
+    const filterModalSrc = fs.readFileSync(
+      path.resolve(__dirname, '../components/patient/PatientFilterModal.tsx'),
+      'utf8'
+    );
+    const emptyStateSrc = fs.readFileSync(
+      path.resolve(__dirname, '../components/ui/EmptyState.tsx'),
+      'utf8'
+    );
+
+    // No filter chips strip rendered in the patient list; active indicator sits on filter trigger
+    expect(patientsSrc).not.toContain('patients-active-filter-chips');
+    expect(patientsSrc).toContain('patients-filter-active-indicator');
+
+    // Filter dialog primary CTA explicitly reads "Apply filter" (no "Show all")
+    expect(filterModalSrc).toContain('title="Apply filter"');
+    expect(filterModalSrc).not.toContain('Show all');
+
+    // EmptyState uses clean static Lucide Icon without Lottie or custom animated SVG clutter
+    expect(emptyStateSrc).not.toMatch(/lottie/i);
+    expect(emptyStateSrc).toContain('<Icon name={iconName}');
+    const emptyMarkup = renderToStaticMarkup(
+      React.createElement(EmptyState, {
+        icon: 'patients',
+        title: 'No patients match these filters',
+        description: 'Try adjusting your filters.',
+        actionTitle: 'Clear filters',
+        onAction: () => {},
+      })
+    );
+    expect(emptyMarkup).toContain('No patients match these filters');
+    expect(emptyMarkup).not.toContain('empty-state-animated-svg');
+  });
+
+  test('50. Patients directory flexes EmptyState to remaining height and displays animated skeletons for all loading and search states', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+    const { Skeleton } = await import('../components/ui/Skeleton');
+
+    const patientsSrc = fs.readFileSync(
+      path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'),
+      'utf8'
+    );
+    const skeletonSrc = fs.readFileSync(
+      path.resolve(__dirname, '../components/ui/Skeleton.tsx'),
+      'utf8'
+    );
+
+    // EmptyState fills remaining vertical space via ScrollView flexGrow: 1 + emptyStateFill flex: 1
+    expect(patientsSrc).toContain('flexGrow: 1,');
+    expect(patientsSrc).toContain('style={styles.emptyStateFill}');
+    expect(patientsSrc).toMatch(/emptyStateFill:\s*\{\s*flex:\s*1,/);
+
+    // Skeleton renders on ALL loading transitions (initial load, search, tab switch, filter apply)
+    expect(patientsSrc).toContain('const isSearchPending = searchTerm.trim() !== debouncedSearchTerm.trim();');
+    expect(patientsSrc).toContain('const showSkeleton = (loading || isSearchPending) && !refreshing;');
+    expect(patientsSrc).toContain('testID="patients-loading-skeleton"');
+
+    // Skeleton component uses GPU-composited shimmer keyframes on web & native driver on mobile
+    expect(skeletonSrc).toContain('clinicezSkeletonShimmer');
+    const skelMarkup = renderToStaticMarkup(React.createElement(Skeleton, { width: 120, height: 16 }));
+    expect(skelMarkup).toContain('Loading');
+  });
+
+  test('51. Streamlines icons between inline patient actions and ActionMenu, and collapses table inline buttons into compact ActionMenu below ultrawide threshold', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+    const { PATIENT_ACTION_ICONS, TABLE_INLINE_ACTIONS_MIN_WIDTH } = await import(
+      '../components/patient/PatientDirectoryCard'
+    );
+
+    // 1. ActionMenu icons match the 3 inline action buttons identically
+    let queuedCalled = false;
+    const directMenuItems = buildPatientOverflowMenuItems(basePatient, {
+      onEditDemographics: () => {},
+      onOpenPhilHealth: () => {},
+      onOpenChart: () => {},
+      onScheduleVisit: () => {},
+      onQueuePatient: () => {
+        queuedCalled = true;
+      },
+      onStartConsultation: () => {},
+    });
+
+    expect(directMenuItems.find((i) => i.id === 'view-chart')?.icon).toBe(PATIENT_ACTION_ICONS.viewChart);
+    expect(directMenuItems.find((i) => i.id === 'view-chart')?.icon).toBe('fileHeart');
+    expect(directMenuItems.find((i) => i.id === 'schedule-visit')?.icon).toBe(PATIENT_ACTION_ICONS.scheduleVisit);
+    const queueItem = directMenuItems.find((i) => i.id === 'queue-patient');
+    expect(queueItem?.label).toBe('Queue Patient');
+    expect(queueItem?.icon).toBe(PATIENT_ACTION_ICONS.queuePatient);
+    expect(queueItem?.icon).toBe('ticketPlus');
+    queueItem?.onPress();
+    expect(queuedCalled).toBe(true);
+
+    // Queued patient reflects ticketCheck icon and ticket label inside ActionMenu
+    const queuedPatient: ClinicPatient = {
+      ...basePatient,
+      activeQueueTicket: 'Q-019',
+    };
+    const queuedMenuItems = buildPatientOverflowMenuItems(queuedPatient, {
+      onOpenChart: () => {},
+      onQueuePatient: () => {},
+      onStartConsultation: () => {},
+    });
+    const queuedItem = queuedMenuItems.find((i) => i.id === 'queue-patient');
+    expect(queuedItem?.label).toBe('Queued (Q-019)');
+    expect(queuedItem?.icon).toBe(PATIENT_ACTION_ICONS.queuedPatient);
+    expect(queuedItem?.icon).toBe('ticketCheck');
+
+    // Visit purpose icons inside Queue Patient modal are clinically distinct and specific
+    expect(formatVisitTypeMeta('RoutineCheckup').icon).toBe('stethoscope');
+    expect(formatVisitTypeMeta('AcuteIllnessConsultation').icon).toBe('thermometer');
+    expect(formatVisitTypeMeta('ChronicDiseaseFollowUp').icon).toBe('calendarSync');
+    expect(formatVisitTypeMeta('PreventiveHealthAssessment').icon).toBe('shieldPlus');
+    expect(formatVisitTypeMeta('UrgentCareVisit').icon).toBe('emergency');
+
+    // 2. Table compactActions hides inline buttons, shrinks header & row actions column to 72px, keeps ActionMenu, and surfaces compact queue badge
+    const compactHeader = renderToStaticMarkup(
+      React.createElement(PatientDirectoryTableHeader, { compactActions: true })
+    );
+    expect(compactHeader).toContain('&quot;width&quot;:72');
+
+    const compactRow = renderToStaticMarkup(
+      React.createElement(PatientDirectoryCard, {
+        patient: queuedPatient,
+        mode: 'table',
+        compactActions: true,
+        onOpenChart: () => {},
+        onScheduleVisit: () => {},
+        onQueuePatient: () => {},
+        onStartConsultation: () => {},
+      })
+    );
+    expect(compactRow).toContain('&quot;width&quot;:72');
+    expect(compactRow).not.toContain('data-component="Button"');
+    expect(compactRow).toContain('aria-label="View chart" role="menuitem"');
+    expect(compactRow).toContain('lucide-file-heart');
+    expect(compactRow).toContain('aria-label="Schedule visit" role="menuitem"');
+    expect(compactRow).toContain('aria-label="Queued (Q-019)" role="menuitem"');
+    expect(compactRow).toContain('Q-019');
+    expect(compactRow).toContain('aria-label="More actions for Ambray, Cassandra"');
+
+    // 3. Patients.screen.tsx applies compactTableActions strictly to Table/List view
+    const screenSrc = fs.readFileSync(
+      path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'),
+      'utf8'
+    );
+    expect(TABLE_INLINE_ACTIONS_MIN_WIDTH).toBeGreaterThanOrEqual(1500);
+    expect(screenSrc).toContain('const compactTableActions = width < TABLE_INLINE_ACTIONS_MIN_WIDTH;');
+    expect(screenSrc).toContain('<PatientDirectoryTableHeader compactActions={compactTableActions} />');
+    expect(screenSrc).toContain('compactActions={compactTableActions}');
   });
 });

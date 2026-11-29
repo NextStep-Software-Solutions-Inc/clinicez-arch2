@@ -946,6 +946,8 @@ export interface RecordingSessionDto {
   legalHoldReason?: string | null;
   isPurged?: boolean;
   createdAt?: string;
+  createdAtUtc?: string | null;
+  stoppedAtUtc?: string | null;
 }
 
 export type TeleconsultRecordingSessionDto = RecordingSessionDto;
@@ -1029,6 +1031,7 @@ export interface AppointmentItem {
   isEmergencyOverride?: boolean;
   emergencyOverrideReasonCode?: string | null;
   hasActiveYakapEnlistment?: boolean;
+  patientHasDateOfBirth?: boolean | null;
 }
 
 export interface GetAppointmentsOptions {
@@ -3134,6 +3137,36 @@ export interface BatchSaveDentalChartPayload {
   }[];
 }
 
+export interface PatientDirectoryServerFilters {
+  minAge?: number;
+  maxAge?: number;
+  sex?: string;
+  queueStatus?: string;
+  coverage?: string;
+}
+
+function appendPatientDirectoryFilters(
+  params: URLSearchParams,
+  filters?: PatientDirectoryServerFilters
+) {
+  if (!filters) return;
+  if (typeof filters.minAge === 'number' && Number.isFinite(filters.minAge)) {
+    params.append('minAge', String(filters.minAge));
+  }
+  if (typeof filters.maxAge === 'number' && Number.isFinite(filters.maxAge)) {
+    params.append('maxAge', String(filters.maxAge));
+  }
+  if (filters.sex && filters.sex !== 'ALL') {
+    params.append('sex', filters.sex);
+  }
+  if (filters.queueStatus && filters.queueStatus !== 'ALL') {
+    params.append('queueStatus', filters.queueStatus);
+  }
+  if (filters.coverage && filters.coverage !== 'ALL') {
+    params.append('coverage', filters.coverage);
+  }
+}
+
 export interface PatientDirectoryCounts {
   all: number;
   students: number;
@@ -3195,6 +3228,7 @@ export interface ClinicPatient {
   customFields?: Record<string, any>;
   verificationStatus?: string;
   createdAt: string;
+  updatedAt?: string | null;
   activeQueueTicket?: string | null;
   activeQueueItemId?: string | null;
   activeQueueTickets?: PatientActiveQueueTicket[] | null;
@@ -3232,6 +3266,7 @@ export interface CheckPatientDuplicatesParams {
   firstName?: string;
   lastName?: string;
   dateOfBirth?: string;
+  excludePatientId?: string;
 }
 
 export interface CreateAllergyPayload {
@@ -3302,6 +3337,7 @@ export interface RegisterPatientPayload {
   roomId?: string;
   roomOrStation?: string;
   queueDate?: string;
+  expectedUpdatedAt?: string | null;
 }
 
 export interface VisibilityRule {
@@ -5068,7 +5104,8 @@ export const clinicService = {
     staffId?: string,
     doctorId?: string,
     queueDate?: string,
-    roomIds?: string[]
+    roomIds?: string[],
+    directoryFilters?: PatientDirectoryServerFilters
   ) {
     const params = new URLSearchParams();
     if (search) params.append('search', search);
@@ -5082,6 +5119,7 @@ export const clinicService = {
     if (roomIds && roomIds.length > 0) {
       roomIds.forEach((r) => params.append('roomIds', r));
     }
+    appendPatientDirectoryFilters(params, directoryFilters);
     const qs = params.toString();
     return clinicApiClient.get<ClinicPatient[]>(`/patients?${qs}`);
   },
@@ -5091,7 +5129,9 @@ export const clinicService = {
     staffId?: string,
     doctorId?: string,
     roomIds?: string[],
-    queueDate?: string
+    queueDate?: string,
+    directoryFilters?: PatientDirectoryServerFilters,
+    config?: AxiosRequestConfig
   ) {
     const params = new URLSearchParams();
     if (search) params.append('search', search);
@@ -5101,8 +5141,12 @@ export const clinicService = {
     if (roomIds && roomIds.length > 0) {
       roomIds.forEach((r) => params.append('roomIds', r));
     }
+    appendPatientDirectoryFilters(params, directoryFilters);
     const qs = params.toString();
-    return clinicApiClient.get<PatientDirectoryCounts>(`/patients/counts${qs ? `?${qs}` : ''}`);
+    return clinicApiClient.get<PatientDirectoryCounts>(
+      `/patients/counts${qs ? `?${qs}` : ''}`,
+      config
+    );
   },
 
 
@@ -6061,7 +6105,7 @@ export const clinicService = {
     return clinicApiClient.post<RecordingSegmentDto>(
       `/teleconsult/recordings/sessions/${encodeURIComponent(sessionId)}/segments`,
       payloadChunk,
-      { headers },
+      { headers, timeout: 60000 },
     );
   },
 
@@ -6113,6 +6157,17 @@ export const clinicService = {
     return this.buildRecordingStreamUrl(sessionId, ticket, segmentIndex);
   },
 
+  /** 14c. Synchronously builds the ticketed decrypted playable media stream URL (WebM/MP4 with range seeking). */
+  buildRecordingPlaybackUrl(sessionId: string, ticket: string, clip?: number): string {
+    const clipQuery =
+      clip !== undefined && clip !== null
+        ? `&clip=${encodeURIComponent(clip.toString())}`
+        : '';
+    return clinicApiUrl(
+      `/teleconsult/recordings/sessions/${encodeURIComponent(sessionId)}/stream/media?ticket=${encodeURIComponent(ticket)}${clipQuery}`,
+    );
+  },
+
   /** 15. Retrieves recording metadata linked to a consultation encounter for chart display. */
   async getConsultationRecording(consultationId: string) {
     return clinicApiClient.get<RecordingSessionDto | null>(
@@ -6130,6 +6185,13 @@ export const clinicService = {
   /** 16b. Alias for getAppointmentRecordings. */
   async getAppointmentRecording(appointmentId: string) {
     return this.getAppointmentRecordings(appointmentId);
+  },
+
+  /** 16c. Lists all saved, non-purged teleconsultation recordings for a patient chart. */
+  async getPatientRecordings(patientId: string) {
+    return clinicApiClient.get<RecordingSessionDto[]>(
+      `/teleconsult/recordings/patients/${encodeURIComponent(patientId)}`,
+    );
   },
 
   /** 17. Retrieves single recording session details by session ID. */

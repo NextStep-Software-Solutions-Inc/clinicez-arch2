@@ -3,6 +3,7 @@ import {
   View,
   StyleSheet,
   Pressable,
+  Platform,
   StyleProp,
   ViewStyle,
   TextStyle,
@@ -322,13 +323,14 @@ export default function ValidatedDateInput({
       : undefined);
 
   const isValidComplete = validation.isComplete && validation.isValid;
+  const showValidAccent = !hideValidFeedback && isValidComplete;
 
   const wrapperBorderColor = hasError
     ? theme.colors.emergencyBorder
-    : isValidComplete
-    ? theme.colors.successBorder
     : isFocused
     ? theme.colors.primary
+    : showValidAccent
+    ? theme.colors.successBorder
     : theme.colors.borderDark;
 
   const wrapperBgColor = hasError
@@ -369,7 +371,7 @@ export default function ValidatedDateInput({
             <IconSlot
               value={leftIcon}
               size={theme.sizes.iconSm}
-              color={isValidComplete ? theme.colors.success : theme.colors.textMuted}
+              color={showValidAccent ? theme.colors.success : theme.colors.textMuted}
             />
           </Pressable>
         ) : (
@@ -377,7 +379,7 @@ export default function ValidatedDateInput({
             <IconSlot
               value={leftIcon}
               size={theme.sizes.iconSm}
-              color={isValidComplete ? theme.colors.success : theme.colors.textMuted}
+              color={showValidAccent ? theme.colors.success : theme.colors.textMuted}
             />
           </View>
         )}
@@ -385,7 +387,7 @@ export default function ValidatedDateInput({
         <TextInput
           data-testid={inputTestID || (testID ? `${testID}-input` : undefined)}
           testID={inputTestID || (testID ? `${testID}-input` : undefined)}
-          style={[styles.input, inputStyle]}
+          style={[styles.input, Platform.OS === 'web' && (styles.inputWeb as any), inputStyle]}
           value={value}
           onChangeText={handleChangeText}
           placeholder={placeholder}
@@ -510,6 +512,10 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
     paddingVertical: theme.spacing.sm,
   },
+  inputWeb: {
+    outlineStyle: 'none',
+    outlineWidth: 0,
+  } as any,
   feedbackRow: {
     flexDirection: 'row',
     alignItems: 'center',

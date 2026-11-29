@@ -112,7 +112,7 @@ export default function EodReconciliationSettingsCard({
     <Card>
       <CardHeader
         title="End-of-Day (EOD) Reconciliation & Day Closure"
-        subtitle="Configure daily automatic queue reconciliation and manage on-demand day closure"
+        subtitle="Automate daily queue closing or close today's queue now"
         rightAction={
           <Badge
             label={autoEodEnabled ? 'Auto-EOD Active' : 'Auto-EOD Disabled'}

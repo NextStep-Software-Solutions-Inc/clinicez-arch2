@@ -120,7 +120,7 @@ export default function ProfileContactTab({
                     />
                     <Input
                       containerStyle={styles.colWide}
-                      label="First name *"
+                      label="First name"
                       required
                       value={firstName}
                       onChangeText={onChangeFirstName}
@@ -138,7 +138,7 @@ export default function ProfileContactTab({
                     />
                     <Input
                       containerStyle={styles.colHalf}
-                      label="Last name *"
+                      label="Last name"
                       required
                       value={lastName}
                       onChangeText={onChangeLastName}

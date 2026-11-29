@@ -26,7 +26,9 @@ public sealed record RecordingSessionDto(
     DateTime? ExpiresAtUtc,
     bool IsLegalHold,
     string? LegalHoldReason,
-    bool IsPurged);
+    bool IsPurged,
+    DateTime? CreatedAtUtc = null,
+    DateTime? StoppedAtUtc = null);
 
 public sealed record RecordingSegmentDto(
     Guid Id,

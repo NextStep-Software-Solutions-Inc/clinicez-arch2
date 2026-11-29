@@ -1087,7 +1087,7 @@ describe('Challenger 2 Empirical Verification: 4 UX States & Deep Navigation', (
 
       expect(html).toContain('Stress Record #0');
       expect(html).toContain('Stress Record #199');
-      expect(html).toContain('200 result(s)');
+      expect(html).toContain('200 results');
     }, 60000);
 
     test('handles items with undefined optional fields gracefully', () => {

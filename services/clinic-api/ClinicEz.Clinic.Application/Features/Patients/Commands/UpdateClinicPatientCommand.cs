@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Exceptions;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Allergies.Dtos;
 using ClinicEz.Clinic.Application.Features.CustomFields.Validation;
@@ -46,7 +48,8 @@ public sealed record UpdateClinicPatientCommand(
     string? GenderIdentity = null,
     List<PatientAddressDto>? Addresses = null,
     List<PatientGuardianDto>? Guardians = null,
-    List<CreateAllergyRequest>? StructuredAllergies = null) : IRequest<ClinicPatientDto>;
+    List<CreateAllergyRequest>? StructuredAllergies = null,
+    DateTime? ExpectedUpdatedAt = null) : IRequest<ClinicPatientDto>;
 
 public sealed class UpdateClinicPatientCommandHandler : IRequestHandler<UpdateClinicPatientCommand, ClinicPatientDto>
 {
@@ -75,6 +78,12 @@ public sealed class UpdateClinicPatientCommandHandler : IRequestHandler<UpdateCl
 
     public async Task<ClinicPatientDto> Handle(UpdateClinicPatientCommand request, CancellationToken ct)
     {
+        var gateKey = ClinicConcurrencyGate.PatientWriteKey(_clinicContext?.ClinicId ?? Guid.Empty, request.Id);
+        return await ClinicConcurrencyGate.ExecuteAsync(gateKey, () => HandleCoreAsync(request, ct), ct);
+    }
+
+    private async Task<ClinicPatientDto> HandleCoreAsync(UpdateClinicPatientCommand request, CancellationToken ct)
+    {
         var patient = await _patientRepo.Query()
             .Include(p => p.MedicalHistories)
             .Include(p => p.Alerts)
@@ -87,6 +96,20 @@ public sealed class UpdateClinicPatientCommandHandler : IRequestHandler<UpdateCl
         if (patient == null)
         {
             throw new KeyNotFoundException($"Patient with ID {request.Id} was not found.");
+        }
+
+        if (request.ExpectedUpdatedAt.HasValue)
+        {
+            var currentVersion = (patient.UpdatedAt ?? patient.CreatedAt).ToUniversalTime();
+            var expectedVersion = request.ExpectedUpdatedAt.Value.ToUniversalTime();
+            if (Math.Abs((currentVersion - expectedVersion).TotalMilliseconds) > 1.0)
+            {
+                throw new ConcurrencyConflictException(
+                    "Patient",
+                    patient.Id,
+                    currentVersion,
+                    "This patient record was updated by another user. Reload the latest details before saving.");
+            }
         }
 
         // Safely merge and validate CustomFields on a cloned dictionary first so validation failures
@@ -577,7 +600,9 @@ public sealed class UpdateClinicPatientCommandHandler : IRequestHandler<UpdateCl
             }
         }
 
-        patient.UpdatedAt = DateTime.UtcNow;
+        var previousVersion = (patient.UpdatedAt ?? patient.CreatedAt).ToUniversalTime();
+        var utcNow = DateTime.UtcNow;
+        patient.UpdatedAt = utcNow > previousVersion ? utcNow : previousVersion.AddMilliseconds(1);
         patient.UpdatedBy = resolvedActor;
 
         if (request.MedicalHistories != null)

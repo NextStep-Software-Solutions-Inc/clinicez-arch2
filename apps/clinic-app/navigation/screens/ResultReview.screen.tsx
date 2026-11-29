@@ -171,7 +171,7 @@ export default function ResultReviewScreen({
         : prev.filter((i) => i.id !== updated.id)
     );
     setSelected(null);
-    notify.success(accepted ? `Result for ${updated.patientName} accepted.` : `Result for ${updated.patientName} rejected.`);
+    notify.success(accepted ? `Result for ${updated.patientName} verified.` : `Result for ${updated.patientName} rejected.`);
   };
 
   const renderList = () => {
@@ -245,7 +245,7 @@ export default function ResultReviewScreen({
   const actionable = selected ? canReviewResult(selected) : false;
 
   return (
-    <ResponsiveLayout headerTitle="Result review">
+    <ResponsiveLayout headerTitle="Result Review">
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.content}
@@ -278,7 +278,7 @@ export default function ResultReviewScreen({
                     onPress={() => submitReview(false)}
                   />
                   <Button
-                    title="Accept"
+                    title="Verify"
                     variant="success"
                     icon="check"
                     loading={submitting === 'accept'}
@@ -340,7 +340,7 @@ export default function ResultReviewScreen({
             {actionable && canReview ? (
               <Input
                 label="Remarks"
-                placeholder="Required when rejecting; optional when accepting"
+                placeholder="Required when rejecting; optional when verifying"
                 value={remarks}
                 onChangeText={(value) => {
                   setRemarks(value);

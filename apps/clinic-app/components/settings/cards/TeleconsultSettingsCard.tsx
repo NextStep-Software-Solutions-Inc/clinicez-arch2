@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, StyleSheet, Pressable, TextInput } from 'react-native';
+import { Platform, View, StyleSheet, Pressable, TextInput } from 'react-native';
 import ThemedText from '../../ui/ThemedText';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
@@ -259,7 +259,7 @@ export default function TeleconsultSettingsCard({
     <SettingsSplitCard
       icon="consultations"
       title="Teleconsultation & Media Vault"
-      subtitle="Configure recording retention, dual-party informed consent enforcement, and default outpatient billing gates."
+      subtitle="Recording retention, consent prompts, and payment rules."
       badgeLabel="Sovereign Telehealth"
       badgeVariant="purple"
       showSkeletons={showSkeletons}
@@ -277,7 +277,7 @@ export default function TeleconsultSettingsCard({
               <Badge label="Locked in Portal" variant="warning" size="sm" icon="lock" />
             </View>
             <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.lockedBannerText}>
-              Teleconsultation is not entitled for this workspace. The workspace owner must first enable Pay-As-You-Go Teleconsultation in the Portal under Billing &amp; Subscriptions before this clinic can activate it.
+              Teleconsultation is not entitled for this workspace. The workspace owner must enable Pay-As-You-Go Teleconsultation — and ensure Prepaid credits are funded when on Prepaid billing — in the Portal under Billing &amp; Subscriptions before this clinic can activate it.
             </ThemedText>
           </View>
         )}
@@ -290,7 +290,7 @@ export default function TeleconsultSettingsCard({
             </ThemedText>
             <ThemedText variant="caption" color={theme.colors.textSecondary}>
               {!isWorkspaceTeleconsultEntitled
-                ? 'Locked — enable teleconsultation in the Portal first.'
+                ? 'Locked — enable Teleconsultation and fund Prepaid credits in the Portal first.'
                 : 'Enable virtual teleconsultation appointments and video call staging for this facility.'}
             </ThemedText>
           </View>
@@ -391,10 +391,11 @@ export default function TeleconsultSettingsCard({
               {String(defaultFee)}
             </ThemedText>
             <TextInput
-              style={styles.textInput}
+              style={[styles.textInput, settingsDisabled && styles.textInputDisabled]}
               editable={!settingsDisabled}
               value={String(defaultFee)}
               onChangeText={(val) => {
+                if (settingsDisabled) return;
                 const parsed = parseInt(val.replace(/[^0-9]/g, ''), 10);
                 setDefaultFee(isNaN(parsed) ? 0 : parsed);
               }}
@@ -402,6 +403,14 @@ export default function TeleconsultSettingsCard({
               placeholder="500"
               placeholderTextColor={theme.colors.textLight}
               accessibilityLabel="Default Consultation Fee in Philippine Pesos"
+              accessibilityState={{ disabled: settingsDisabled }}
+              {...(Platform.OS === 'web'
+                ? ({
+                    disabled: settingsDisabled,
+                    readOnly: settingsDisabled,
+                    tabIndex: settingsDisabled ? -1 : 0,
+                  } as any)
+                : {})}
             />
           </View>
         </View>
@@ -490,6 +499,7 @@ export default function TeleconsultSettingsCard({
               editable={!isRecordingDisabled}
               value={String(retentionDays)}
               onChangeText={(val) => {
+                if (isRecordingDisabled) return;
                 const parsed = parseInt(val.replace(/[^0-9]/g, ''), 10);
                 setRetentionDays(isNaN(parsed) ? 0 : parsed);
               }}
@@ -498,6 +508,13 @@ export default function TeleconsultSettingsCard({
               placeholderTextColor={theme.colors.textLight}
               accessibilityLabel="Recording Retention Policy in Days"
               accessibilityState={{ disabled: isRecordingDisabled }}
+              {...(Platform.OS === 'web'
+                ? ({
+                    disabled: isRecordingDisabled,
+                    readOnly: isRecordingDisabled,
+                    tabIndex: isRecordingDisabled ? -1 : 0,
+                  } as any)
+                : {})}
             />
           </View>
         </View>

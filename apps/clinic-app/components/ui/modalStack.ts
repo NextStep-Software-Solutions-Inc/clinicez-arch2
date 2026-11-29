@@ -67,6 +67,15 @@ function safeAppendChildToBody(el: any): void {
     return;
   }
 
+  // Per W3C Fullscreen API, re-inserting any ancestor of document.fullscreenElement exits fullscreen immediately.
+  const fsEl =
+    (document as unknown as { fullscreenElement?: Element | null; webkitFullscreenElement?: Element | null })
+      .fullscreenElement ||
+    (document as unknown as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement;
+  if (fsEl && (el === fsEl || (typeof el.contains === 'function' && el.contains(fsEl)))) {
+    return;
+  }
+
   const bodyChildren = Array.from(document.body.children || []);
   const firstTopLayer = !isTopLayerPortalElement(el)
     ? bodyChildren.find((child) => isTopLayerPortalElement(child))

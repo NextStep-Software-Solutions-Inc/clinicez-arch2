@@ -99,7 +99,8 @@ public sealed class ClinicAppointmentUpdatedInteropHandler : IInteropHandler<Cli
                     PatientId = payload.PatientId,
                     ClinicId = payload.ClinicId,
                     ProviderId = providerId,
-                    Subject = dto.Provider.Name,
+                    Subject = !string.IsNullOrWhiteSpace(dto.Subject) ? dto.Subject : dto.Provider.Name,
+                    ChiefComplaint = dto.ChiefComplaint,
                     ServiceType = dto.ServiceType,
                     ScheduledAt = scheduledAt,
                     DurationMinutes = dto.DurationMinutes,
@@ -121,7 +122,8 @@ public sealed class ClinicAppointmentUpdatedInteropHandler : IInteropHandler<Cli
             }
 
             appt.ProviderId = providerId;
-            appt.Subject = dto.Provider.Name;
+            appt.Subject = !string.IsNullOrWhiteSpace(dto.Subject) ? dto.Subject : dto.Provider.Name;
+            appt.ChiefComplaint = dto.ChiefComplaint ?? appt.ChiefComplaint;
             appt.ServiceType = dto.ServiceType;
             appt.ScheduledAt = scheduledAt;
             appt.DurationMinutes = dto.DurationMinutes;

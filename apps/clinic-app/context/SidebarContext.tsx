@@ -43,20 +43,39 @@ function isValidMode(val: any): val is SidebarMode {
 
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const { width } = useWindowDimensions();
+  const isTabletWidth = width >= theme.breakpoints.tablet && width < theme.breakpoints.desktop;
+  const prevTabletRef = React.useRef(isTabletWidth);
 
   const [mode, setModeState] = useState<SidebarMode>(() => {
+    // Tablet widths (<1024px) always start in compact icon rail so content has breathing room
+    if (width < theme.breakpoints.desktop) {
+      return 'icon';
+    }
     const saved = getDeviceItem(SIDEBAR_MODE_STORAGE_KEY);
     if (isValidMode(saved)) {
       return saved;
     }
-    // Default: tablet (<1024px) starts with compact icon rail, desktop (>=1024px) starts open
-    return width < theme.breakpoints.desktop ? 'icon' : 'open';
+    return 'open';
   });
+
+  // React smoothly when crossing the 1024px tablet/desktop boundary
+  useEffect(() => {
+    if (prevTabletRef.current === isTabletWidth) return;
+    prevTabletRef.current = isTabletWidth;
+    if (isTabletWidth) {
+      setModeState('icon');
+    } else if (width >= theme.breakpoints.desktop) {
+      const saved = getDeviceItem(SIDEBAR_MODE_STORAGE_KEY);
+      setModeState(isValidMode(saved) ? saved : 'open');
+    }
+  }, [isTabletWidth, width]);
 
   const setMode = useCallback((newMode: SidebarMode) => {
     setModeState(newMode);
-    setDeviceItem(SIDEBAR_MODE_STORAGE_KEY, newMode);
-  }, []);
+    if (width >= theme.breakpoints.desktop) {
+      setDeviceItem(SIDEBAR_MODE_STORAGE_KEY, newMode);
+    }
+  }, [width]);
 
   const cycleMode = useCallback(() => {
     setMode(mode === 'open' ? 'icon' : 'open');

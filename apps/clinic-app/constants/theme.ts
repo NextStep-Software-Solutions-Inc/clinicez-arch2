@@ -80,6 +80,9 @@ const lightThemeColors = {
   surfaceSubtle: palette.slate[100],
   surfaceHighlight: palette.slate[200],
   surfaceInverse: palette.slate[900],
+  tooltipBg: palette.slate[900],
+  tooltipText: palette.slate[0],
+  tooltipBorder: palette.slate[800],
 
   // Skeletons
   skeletonBase: palette.slate[200],
@@ -97,19 +100,19 @@ const lightThemeColors = {
   textLight: palette.slate[400],
   textInverted: palette.slate[0],
 
-  // Overlays & Shadows (translucent rgba baked in so react-native-web CSS vars preserve alpha)
-  overlay: 'rgba(15, 23, 42, 0.55)',
+  // Overlays & Shadows (crisp single-layer hairline elevation; translucent rgba preserves alpha in CSS vars)
+  overlay: 'rgba(15, 23, 42, 0.48)',
   shadow: palette.slate[900],
-  shadowSmColor: 'rgba(15, 23, 42, 0.09)',
-  shadowMdColor: 'rgba(15, 23, 42, 0.14)',
-  shadowLgColor: 'rgba(15, 23, 42, 0.20)',
-  primaryShadowSubtle: 'rgba(13, 105, 99, 0.22)',
-  primaryShadowSm: 'rgba(13, 105, 99, 0.34)',
-  primaryShadowMd: 'rgba(13, 105, 99, 0.46)',
-  dangerShadowSm: 'rgba(220, 38, 38, 0.22)',
-  dangerShadowMd: 'rgba(220, 38, 38, 0.32)',
-  successShadowSm: 'rgba(22, 163, 74, 0.22)',
-  successShadowMd: 'rgba(22, 163, 74, 0.32)',
+  shadowSmColor: 'rgba(15, 23, 42, 0.04)',
+  shadowMdColor: 'rgba(15, 23, 42, 0.08)',
+  shadowLgColor: 'rgba(15, 23, 42, 0.14)',
+  primaryShadowSubtle: 'rgba(13, 105, 99, 0.08)',
+  primaryShadowSm: 'rgba(13, 105, 99, 0.14)',
+  primaryShadowMd: 'rgba(13, 105, 99, 0.22)',
+  dangerShadowSm: 'rgba(220, 38, 38, 0.14)',
+  dangerShadowMd: 'rgba(220, 38, 38, 0.22)',
+  successShadowSm: 'rgba(22, 163, 74, 0.14)',
+  successShadowMd: 'rgba(22, 163, 74, 0.22)',
   transparent: 'transparent',
 };
 
@@ -172,6 +175,9 @@ const darkThemeColors: Record<ThemeColor, string> = {
   surfaceSubtle: palette.slate[800],
   surfaceHighlight: palette.slate[700],
   surfaceInverse: palette.slate[50],
+  tooltipBg: palette.slate[800],
+  tooltipText: palette.slate[50],
+  tooltipBorder: palette.slate[700],
 
   // Skeletons
   skeletonBase: palette.slate[800],
@@ -190,18 +196,18 @@ const darkThemeColors: Record<ThemeColor, string> = {
   textInverted: palette.slate[950],
 
   // Overlays & Shadows
-  overlay: 'rgba(2, 6, 23, 0.7)',
+  overlay: 'rgba(2, 6, 23, 0.72)',
   shadow: '#000000',
-  shadowSmColor: 'rgba(2, 6, 23, 0.44)',
-  shadowMdColor: 'rgba(2, 6, 23, 0.56)',
-  shadowLgColor: 'rgba(2, 6, 23, 0.68)',
-  primaryShadowSubtle: 'rgba(46, 179, 159, 0.28)',
-  primaryShadowSm: 'rgba(46, 179, 159, 0.40)',
-  primaryShadowMd: 'rgba(46, 179, 159, 0.52)',
-  dangerShadowSm: 'rgba(248, 113, 113, 0.30)',
-  dangerShadowMd: 'rgba(248, 113, 113, 0.42)',
-  successShadowSm: 'rgba(74, 222, 128, 0.30)',
-  successShadowMd: 'rgba(74, 222, 128, 0.42)',
+  shadowSmColor: 'rgba(2, 6, 23, 0.24)',
+  shadowMdColor: 'rgba(2, 6, 23, 0.36)',
+  shadowLgColor: 'rgba(2, 6, 23, 0.52)',
+  primaryShadowSubtle: 'rgba(46, 179, 159, 0.12)',
+  primaryShadowSm: 'rgba(46, 179, 159, 0.18)',
+  primaryShadowMd: 'rgba(46, 179, 159, 0.26)',
+  dangerShadowSm: 'rgba(248, 113, 113, 0.18)',
+  dangerShadowMd: 'rgba(248, 113, 113, 0.26)',
+  successShadowSm: 'rgba(74, 222, 128, 0.18)',
+  successShadowMd: 'rgba(74, 222, 128, 0.26)',
   transparent: 'transparent',
 };
 
@@ -265,7 +271,11 @@ function applyCssVariablesToDom(
   if (document.body && document.body.style) {
     document.body.style.backgroundColor = resolved.background;
     document.body.style.color = resolved.text;
+    (document.body.style as any).webkitFontSmoothing = 'antialiased';
+    (document.body.style as any).mozOsxFontSmoothing = 'grayscale';
   }
+  (root.style as any).webkitFontSmoothing = 'antialiased';
+  (root.style as any).mozOsxFontSmoothing = 'grayscale';
 }
 
 let activeBrandColorHex: string = DEFAULT_CLINIC_BRAND_COLOR;
@@ -402,10 +412,10 @@ const fonts = {
 
 const typography = {
   display: { fontSize: fontSizeScale['4xl'], fontWeight: '700' as const, lineHeight: 44, letterSpacing: -0.6 },
-  h1: { fontSize: fontSizeScale['3xl'], fontWeight: '700' as const, lineHeight: 36, letterSpacing: -0.4 },
-  h2: { fontSize: fontSizeScale['2xl'], fontWeight: '600' as const, lineHeight: 30, letterSpacing: -0.2 },
-  title: { fontSize: fontSizeScale.xl, fontWeight: '600' as const, lineHeight: 26 },
-  h3: { fontSize: fontSizeScale.lg, fontWeight: '600' as const, lineHeight: 24 },
+  h1: { fontSize: fontSizeScale['3xl'], fontWeight: '700' as const, lineHeight: 34, letterSpacing: -0.5 },
+  h2: { fontSize: fontSizeScale['2xl'], fontWeight: '600' as const, lineHeight: 28, letterSpacing: -0.3 },
+  title: { fontSize: fontSizeScale.xl, fontWeight: '600' as const, lineHeight: 24, letterSpacing: -0.25 },
+  h3: { fontSize: fontSizeScale.lg, fontWeight: '600' as const, lineHeight: 22, letterSpacing: -0.2 },
   bodyLarge: { fontSize: fontSizeScale.lg, fontWeight: '400' as const, lineHeight: 24 },
   body: { fontSize: fontSizeScale.md, fontWeight: '400' as const, lineHeight: 20 },
   bodyBold: { fontSize: fontSizeScale.md, fontWeight: '600' as const, lineHeight: 20 },
@@ -413,7 +423,7 @@ const typography = {
   smallBold: { fontSize: fontSizeScale.sm, fontWeight: '600' as const, lineHeight: 18 },
   caption: { fontSize: fontSizeScale.xs, fontWeight: '400' as const, lineHeight: 16 },
   captionBold: { fontSize: fontSizeScale.xs, fontWeight: '600' as const, lineHeight: 16 },
-  badge: { fontSize: fontSizeScale.xs, fontWeight: '600' as const, lineHeight: 16, letterSpacing: 0.2 },
+  badge: { fontSize: fontSizeScale.xs, fontWeight: '500' as const, lineHeight: 16, letterSpacing: 0.1 },
   code: { fontSize: fontSizeScale.xs, fontWeight: '500' as const, lineHeight: 16, fontFamily: fonts.mono['500'] },
 };
 
@@ -455,34 +465,34 @@ export function createThemeShadows(
     return {
       none: { boxShadow: 'none' } as unknown as NativeShadowToken,
       sm: {
-        boxShadow: `0 2px 6px 0 ${c.shadowSmColor}, 0 6px 16px -2px ${c.shadowSmColor}`,
+        boxShadow: `0 1px 2px 0 ${c.shadowSmColor}`,
       } as unknown as NativeShadowToken,
       md: {
-        boxShadow: `0 4px 10px -1px ${c.shadowMdColor}, 0 10px 24px -3px ${c.shadowSmColor}`,
+        boxShadow: `0 4px 12px -2px ${c.shadowMdColor}, 0 1px 3px 0 ${c.shadowSmColor}`,
       } as unknown as NativeShadowToken,
       lg: {
-        boxShadow: `0 8px 18px -2px ${c.shadowMdColor}, 0 18px 36px -4px ${c.shadowLgColor}`,
+        boxShadow: `0 12px 28px -6px ${c.shadowLgColor}, 0 4px 10px -2px ${c.shadowMdColor}`,
       } as unknown as NativeShadowToken,
       brandSubtle: {
-        boxShadow: `0 2px 6px 0 ${c.primaryShadowSubtle}, 0 6px 14px -1px ${c.primaryShadowSubtle}`,
+        boxShadow: `0 1px 2px 0 ${c.primaryShadowSubtle}`,
       } as unknown as NativeShadowToken,
       brandSm: {
-        boxShadow: `0 4px 10px 0 ${c.primaryShadowSm}, 0 8px 20px -2px ${c.primaryShadowSubtle}`,
+        boxShadow: `0 1px 3px 0 ${c.primaryShadowSm}`,
       } as unknown as NativeShadowToken,
       brandMd: {
-        boxShadow: `0 6px 16px 0 ${c.primaryShadowMd}, 0 12px 28px -3px ${c.primaryShadowSm}`,
+        boxShadow: `0 4px 12px -2px ${c.primaryShadowMd}`,
       } as unknown as NativeShadowToken,
       dangerSm: {
-        boxShadow: `0 4px 10px 0 ${c.dangerShadowSm}, 0 8px 20px -2px ${c.dangerShadowSm}`,
+        boxShadow: `0 1px 3px 0 ${c.dangerShadowSm}`,
       } as unknown as NativeShadowToken,
       dangerMd: {
-        boxShadow: `0 6px 16px 0 ${c.dangerShadowMd}, 0 12px 28px -3px ${c.dangerShadowSm}`,
+        boxShadow: `0 4px 12px -2px ${c.dangerShadowMd}`,
       } as unknown as NativeShadowToken,
       successSm: {
-        boxShadow: `0 4px 10px 0 ${c.successShadowSm}, 0 8px 20px -2px ${c.successShadowSm}`,
+        boxShadow: `0 1px 3px 0 ${c.successShadowSm}`,
       } as unknown as NativeShadowToken,
       successMd: {
-        boxShadow: `0 6px 16px 0 ${c.successShadowMd}, 0 12px 28px -3px ${c.successShadowSm}`,
+        boxShadow: `0 4px 12px -2px ${c.successShadowMd}`,
       } as unknown as NativeShadowToken,
     };
   }
@@ -581,16 +591,16 @@ export function buildPreviewShadowStyle(
   if (useWebBoxShadow) {
     if (level === 'subtle') {
       return {
-        boxShadow: `0 2px 6px 0 ${rgbaColor}, 0 6px 14px -1px ${rgbaColor}`,
+        boxShadow: `0 1px 2px 0 ${rgbaColor}`,
       } as unknown as NativeShadowToken;
     }
     if (level === 'sm') {
       return {
-        boxShadow: `0 4px 10px 0 ${rgbaColor}, 0 8px 20px -2px ${rgbaColor}`,
+        boxShadow: `0 1px 3px 0 ${rgbaColor}`,
       } as unknown as NativeShadowToken;
     }
     return {
-      boxShadow: `0 6px 16px 0 ${rgbaColor}, 0 12px 28px -3px ${rgbaColor}`,
+      boxShadow: `0 4px 12px -2px ${rgbaColor}`,
     } as unknown as NativeShadowToken;
   }
 

@@ -85,6 +85,24 @@ public sealed class ClinicExceptionHandler : IExceptionHandler
             return true;
         }
 
+        if (exception is ConcurrencyConflictException concurrencyEx)
+        {
+            httpContext.Response.StatusCode = (int)HttpStatusCode.Conflict;
+            var response = new ApiResponse<ConcurrencyConflictData>
+            {
+                Succeeded = false,
+                Message = concurrencyEx.Message,
+                ErrorCode = ConcurrencyConflictException.ErrorCode,
+                Data = new ConcurrencyConflictData(
+                    concurrencyEx.EntityType,
+                    concurrencyEx.EntityId,
+                    concurrencyEx.CurrentUpdatedAt),
+                Errors = [new ApiFieldError(null, ConcurrencyConflictException.ErrorCode, concurrencyEx.Message)]
+            };
+            await httpContext.Response.WriteAsJsonAsync(response, cancellationToken);
+            return true;
+        }
+
         return false;
     }
 }

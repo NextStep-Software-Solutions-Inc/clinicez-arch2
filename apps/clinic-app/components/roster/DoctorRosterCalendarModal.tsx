@@ -10,6 +10,8 @@ import {
   Modal,
   ThemedText,
   Button,
+  Chip,
+  SegmentedControl,
   Input,
   Icon,
   Badge,
@@ -21,6 +23,7 @@ import {
 } from '@ui';
 import { notify, Alert } from '@utils/feedback';
 import { theme } from '../../constants/theme';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 import {
   clinicService,
   isVerificationConflictError,
@@ -34,6 +37,7 @@ import {
   PENDING_VERIFICATION_BUTTON_LABEL,
   PENDING_VERIFICATION_HELPER_NOTE,
 } from '../../utils/directoryVerification';
+import { DoctorChipAvatar, DOCTOR_AVATAR_CHIP_STYLE } from '../calendar/DoctorChipAvatar';
 
 export interface DoctorRosterCalendarModalProps {
   visible: boolean;
@@ -148,6 +152,7 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
   platformVerificationStatus,
   onRefreshVerificationState,
 }) => {
+  const { isCompact } = useBreakpoint();
   const [activeTab, setActiveTab] = useState<'templates' | 'leaves'>('templates');
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>(() =>
     resolveSelectedDoctorId(doctors, '', initialDoctorId)
@@ -608,7 +613,7 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
       subtitle="Configure weekly shift templates, intervals, and blackout dates"
       maxWidth={720}
     >
-      <ScrollView contentContainerStyle={styles.container}>
+      <View style={styles.container}>
         {doctors.length === 0 ? (
           <EmptyState {...resolveRosterEmptyStateProps(onAddStaff)} />
         ) : (
@@ -618,79 +623,84 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
               <ThemedText variant="captionBold" style={styles.sectionLabel}>
                 Select Physician:
               </ThemedText>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.doctorPills}>
-            {doctors.map((doc) => {
-              const isSelected = doc.id === selectedDoctorId;
-              return (
-                <Pressable
-                  key={doc.id}
-                  style={[styles.doctorPill, isSelected && styles.doctorPillSelected]}
-                  onPress={() => setSelectedDoctorId(doc.id)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Select Dr. ${doc.firstName} ${doc.lastName}`}
-                  accessibilityState={{ selected: isSelected }}
-                  disabled={savingTemplate || deletingTemplate || submittingLeave}
-                >
-                  <Icon
-                    name="consultations"
-                    size={theme.sizes.iconSm}
-                    color={isSelected ? theme.colors.onPrimary : theme.colors.primary}
-                  />
-                  <ThemedText
-                    variant="smallBold"
-                    style={[styles.doctorPillText, isSelected && styles.doctorPillTextSelected]}
-                  >
-                    Dr. {doc.firstName} {doc.lastName}
-                  </ThemedText>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
+              <View style={styles.doctorPills}>
+                {doctors.map((doc) => {
+                  const isSelected = doc.id === selectedDoctorId;
+                  const doctorName = `Dr. ${doc.firstName} ${doc.lastName}`;
+                  return (
+                    <Chip
+                      key={doc.id}
+                      label={doctorName}
+                      leftElement={
+                        <DoctorChipAvatar
+                          name={doctorName}
+                          avatarUrl={doc.avatarUrl}
+                          active={isSelected}
+                        />
+                      }
+                      size="sm"
+                      active={isSelected}
+                      style={DOCTOR_AVATAR_CHIP_STYLE}
+                      disabled={savingTemplate || deletingTemplate || submittingLeave}
+                      accessibilityLabel={`Select ${doctorName}`}
+                      onPress={() => setSelectedDoctorId(doc.id)}
+                    />
+                  );
+                })}
+              </View>
+            </View>
 
-        {/* Tab Toggle */}
-        <View style={styles.tabBar} accessibilityRole="tablist">
-          <Pressable
-            style={[styles.tabButton, activeTab === 'templates' && styles.tabButtonActive]}
-            onPress={() => setActiveTab('templates')}
-            accessibilityRole="tab"
-            accessibilityLabel="Weekly Templates"
-            accessibilityState={{ selected: activeTab === 'templates' }}
-            testID="roster-tab-templates"
-          >
-            <Icon
-              name="calendar"
-              size={theme.sizes.iconSm}
-              color={activeTab === 'templates' ? theme.colors.primary : theme.colors.textMuted}
-            />
-            <ThemedText
-              variant="smallBold"
-              style={[styles.tabButtonText, activeTab === 'templates' && styles.tabButtonTextActive]}
-            >
-              Weekly Templates
-            </ThemedText>
-          </Pressable>
-          <Pressable
-            style={[styles.tabButton, activeTab === 'leaves' && styles.tabButtonActive]}
-            onPress={() => setActiveTab('leaves')}
-            accessibilityRole="tab"
-            accessibilityLabel="Leaves & Blackout Dates"
-            accessibilityState={{ selected: activeTab === 'leaves' }}
-            testID="roster-tab-leaves"
-          >
-            <Icon
-              name="clock"
-              size={theme.sizes.iconSm}
-              color={activeTab === 'leaves' ? theme.colors.primary : theme.colors.textMuted}
-            />
-            <ThemedText
-              variant="smallBold"
-              style={[styles.tabButtonText, activeTab === 'leaves' && styles.tabButtonTextActive]}
-            >
-              Leaves & Blackout Dates
-            </ThemedText>
-          </Pressable>
-        </View>
+            {/* Tab Toggle (Canonical Underline Tabs styling with direct Pressables for test compatibility) */}
+            <View style={styles.tabBar} accessibilityRole="tablist">
+              <Pressable
+                style={({ hovered }: any) => [
+                  styles.tabButton,
+                  activeTab === 'templates' && styles.tabButtonActive,
+                  hovered && activeTab !== 'templates' && styles.tabButtonHover,
+                ]}
+                onPress={() => setActiveTab('templates')}
+                accessibilityRole="tab"
+                accessibilityLabel="Weekly Templates"
+                accessibilityState={{ selected: activeTab === 'templates' }}
+                testID="roster-tab-templates"
+              >
+                <Icon
+                  name="calendar"
+                  size={theme.sizes.iconSm}
+                  color={activeTab === 'templates' ? theme.colors.primary : theme.colors.textMuted}
+                />
+                <ThemedText
+                  variant="smallBold"
+                  style={[styles.tabButtonText, activeTab === 'templates' && styles.tabButtonTextActive]}
+                >
+                  Weekly Templates
+                </ThemedText>
+              </Pressable>
+              <Pressable
+                style={({ hovered }: any) => [
+                  styles.tabButton,
+                  activeTab === 'leaves' && styles.tabButtonActive,
+                  hovered && activeTab !== 'leaves' && styles.tabButtonHover,
+                ]}
+                onPress={() => setActiveTab('leaves')}
+                accessibilityRole="tab"
+                accessibilityLabel="Leaves & Blackout Dates"
+                accessibilityState={{ selected: activeTab === 'leaves' }}
+                testID="roster-tab-leaves"
+              >
+                <Icon
+                  name="clock"
+                  size={theme.sizes.iconSm}
+                  color={activeTab === 'leaves' ? theme.colors.primary : theme.colors.textMuted}
+                />
+                <ThemedText
+                  variant="smallBold"
+                  style={[styles.tabButtonText, activeTab === 'leaves' && styles.tabButtonTextActive]}
+                >
+                  Leaves & Blackout Dates
+                </ThemedText>
+              </Pressable>
+            </View>
 
         {activeTab === 'templates' ? (
           <View style={styles.tabContent} testID="roster-templates-tab-content">
@@ -740,43 +750,26 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
                 {/* Duty Status Segmented Toggle */}
                 <View style={styles.statusSection}>
                   <ThemedText variant="captionBold" style={styles.fieldLabel}>
-                    Duty Status for {getDayName(selectedDay)}:
+                    Duty Status for {getDayName(selectedDay)}
                   </ThemedText>
-                  <View style={styles.segmentedControl}>
-                    <Pressable
-                      style={[styles.segmentBtn, isActiveDay && styles.segmentBtnActiveWorking]}
-                      onPress={() => setIsActiveDay(true)}
-                    >
-                      <Icon
-                        name="checkCircle"
-                        size={theme.sizes.iconSm}
-                        color={isActiveDay ? theme.colors.routineText : theme.colors.textMuted}
-                      />
-                      <ThemedText
-                        variant="smallBold"
-                        style={[styles.segmentText, isActiveDay && styles.segmentTextActiveWorking]}
-                      >
-                        Working (On Duty)
-                      </ThemedText>
-                    </Pressable>
-
-                    <Pressable
-                      style={[styles.segmentBtn, !isActiveDay && styles.segmentBtnActiveOff]}
-                      onPress={() => setIsActiveDay(false)}
-                    >
-                      <Icon
-                        name="clock"
-                        size={theme.sizes.iconSm}
-                        color={!isActiveDay ? theme.colors.emergencyText : theme.colors.textMuted}
-                      />
-                      <ThemedText
-                        variant="smallBold"
-                        style={[styles.segmentText, !isActiveDay && styles.segmentTextActiveOff]}
-                      >
-                        Off Duty (Not Working)
-                      </ThemedText>
-                    </Pressable>
-                  </View>
+                  <SegmentedControl<'working' | 'off'>
+                    fullWidth
+                    size="md"
+                    value={isActiveDay ? 'working' : 'off'}
+                    onChange={(val) => setIsActiveDay(val === 'working')}
+                    options={[
+                      {
+                        value: 'working',
+                        label: 'Working (On Duty)',
+                        icon: 'checkCircle',
+                      },
+                      {
+                        value: 'off',
+                        label: 'Off Duty (Not Working)',
+                        icon: 'clock',
+                      },
+                    ]}
+                  />
                 </View>
 
                 {!isActiveDay ? (
@@ -796,7 +789,7 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
                 {isActiveDay ? (
                   <>
                     {/* Shift Times */}
-                    <View style={styles.formRow}>
+                    <View style={[styles.formRow, isCompact && styles.formRowCompact]}>
                       <View style={styles.flexFill}>
                         <TimeInput
                           label="Shift Start Time"
@@ -816,47 +809,35 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
                     </View>
 
                     {/* Overnight Shift & Interval Row */}
-                    <View style={styles.formRow}>
+                    <View style={[styles.formRowSpaced, isCompact && styles.formRowCompact]}>
                       <View style={styles.flexFill}>
                         <ThemedText variant="captionBold" style={styles.fieldLabel}>
                           Overnight Shift (crosses midnight)
                         </ThemedText>
-                        <Pressable
-                          style={[styles.toggleBadge, isOvernight ? styles.toggleBadgeActive : styles.toggleBadgeInactive]}
-                          onPress={() => setIsOvernight(!isOvernight)}
-                        >
-                          <ThemedText
-                            variant="captionBold"
-                            style={isOvernight ? styles.toggleTextActive : styles.toggleTextInactive}
-                          >
-                            {isOvernight ? 'Yes (Overnight)' : 'No (Standard)'}
-                          </ThemedText>
-                        </Pressable>
+                        <SegmentedControl<'standard' | 'overnight'>
+                          size="sm"
+                          value={isOvernight ? 'overnight' : 'standard'}
+                          onChange={(val) => setIsOvernight(val === 'overnight')}
+                          options={[
+                            { value: 'standard', label: 'No (Standard)' },
+                            { value: 'overnight', label: 'Yes (Overnight)' },
+                          ]}
+                        />
                       </View>
 
                       <View style={styles.flexFill}>
                         <ThemedText variant="captionBold" style={styles.fieldLabel}>
                           Slot Interval
                         </ThemedText>
-                        <View style={styles.intervalRow}>
-                          {SLOT_INTERVALS.map((mins) => {
-                            const isChosen = slotInterval === mins;
-                            return (
-                              <Pressable
-                                key={mins}
-                                style={[styles.intervalPill, isChosen && styles.intervalPillSelected]}
-                                onPress={() => setSlotInterval(mins)}
-                              >
-                                <ThemedText
-                                  variant="captionBold"
-                                  style={[styles.intervalPillText, isChosen && styles.intervalPillTextSelected]}
-                                >
-                                  {mins}m
-                                </ThemedText>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
+                        <SegmentedControl<string>
+                          size="sm"
+                          value={String(slotInterval)}
+                          onChange={(val) => setSlotInterval(Number(val))}
+                          options={SLOT_INTERVALS.map((mins) => ({
+                            value: String(mins),
+                            label: `${mins}m`,
+                          }))}
+                        />
                       </View>
                     </View>
 
@@ -896,9 +877,14 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
                               onChangeText={(v) => handleUpdateBreak(idx, 'endTime', v)}
                             />
                           </View>
-                          <Pressable style={styles.removeBreakBtn} onPress={() => handleRemoveBreak(idx)}>
-                            <Icon name="trash" size={theme.sizes.iconSm} color={theme.colors.emergency} />
-                          </Pressable>
+                          <Button
+                            size="xs"
+                            variant="dangerGhost"
+                            icon="trash"
+                            iconOnly
+                            accessibilityLabel="Remove break"
+                            onPress={() => handleRemoveBreak(idx)}
+                          />
                         </View>
                       ))}
                     </View>
@@ -914,11 +900,11 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
                   </View>
                 ) : null}
 
-                <View style={styles.submitRow}>
+                <View style={[styles.submitRow, currentTemplate && styles.submitRowSpread]}>
                   {currentTemplate ? (
                     <Button
                       title={`Remove ${getDayName(selectedDay)} Schedule`}
-                      variant="outline"
+                      variant="dangerOutline"
                       icon="trash"
                       loading={deletingTemplate}
                       disabled={loadingTemplates}
@@ -959,7 +945,7 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
                 Record Blackout Date / Leave
               </ThemedText>
 
-              <View style={styles.formRow}>
+              <View style={[styles.formRow, isCompact && styles.formRowCompact]}>
                 <View style={styles.flexFill}>
                   <ValidatedDateInput
                     label="Start Date"
@@ -985,13 +971,18 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
                   <ThemedText variant="captionBold" style={styles.fieldLabel}>
                     Leave Type
                   </ThemedText>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.typePills}>
+                  <View style={styles.typePills}>
                     {LEAVE_TYPE_OPTIONS.map((option) => {
                       const isChosen = leaveType === option.value;
                       return (
                         <Pressable
                           key={option.value}
-                          style={[styles.typePill, isChosen && styles.typePillSelected]}
+                          style={({ hovered, pressed }: any) => [
+                            styles.typePill,
+                            isChosen && styles.typePillSelected,
+                            !isChosen && hovered && styles.typePillHover,
+                            pressed && styles.pressed,
+                          ]}
                           onPress={() => setLeaveType(option.value)}
                           accessibilityRole="button"
                           accessibilityLabel={`Leave type ${option.label}`}
@@ -1007,26 +998,24 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
                         </Pressable>
                       );
                     })}
-                  </ScrollView>
+                  </View>
                 </View>
               </View>
 
-              <View style={styles.formRow}>
+              <View style={[styles.formRow, isCompact && styles.formRowCompact]}>
                 <View style={styles.flexFill}>
                   <ThemedText variant="captionBold" style={styles.fieldLabel}>
-                    Partial-Day Only?
+                    Duration
                   </ThemedText>
-                  <Pressable
-                    style={[styles.toggleBadge, isPartialDay ? styles.toggleBadgeActive : styles.toggleBadgeInactive]}
-                    onPress={() => setIsPartialDay(!isPartialDay)}
-                  >
-                    <ThemedText
-                      variant="captionBold"
-                      style={isPartialDay ? styles.toggleTextActive : styles.toggleTextInactive}
-                    >
-                      {isPartialDay ? 'Partial Day' : 'Full Day'}
-                    </ThemedText>
-                  </Pressable>
+                  <SegmentedControl<'full' | 'partial'>
+                    size="sm"
+                    value={isPartialDay ? 'partial' : 'full'}
+                    onChange={(val) => setIsPartialDay(val === 'partial')}
+                    options={[
+                      { value: 'full', label: 'Full Day' },
+                      { value: 'partial', label: 'Partial Day' },
+                    ]}
+                  />
                 </View>
 
                 {isPartialDay ? (
@@ -1103,7 +1092,16 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
                         </ThemedText>
                       ) : null}
                     </View>
-                    <Pressable style={styles.deleteLeaveBtn} onPress={() => handleDeleteLeave(l.id)}>
+                    <Pressable
+                      style={({ hovered, pressed }: any) => [
+                        styles.deleteLeaveBtn,
+                        hovered && styles.deleteLeaveBtnHover,
+                        pressed && styles.pressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Delete leave"
+                      onPress={() => handleDeleteLeave(l.id)}
+                    >
                       <Icon name="trash" size={theme.sizes.iconSm} color={theme.colors.emergency} />
                     </Pressable>
                   </View>
@@ -1114,14 +1112,15 @@ export const DoctorRosterCalendarModal: React.FC<DoctorRosterCalendarModalProps>
         )}
           </>
         )}
-      </ScrollView>
+      </View>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
-    padding: theme.spacing.md,
+    width: '100%',
+    minWidth: 0,
   },
   doctorSelectorRow: {
     marginBottom: theme.spacing.md,
@@ -1132,34 +1131,15 @@ const styles = StyleSheet.create({
   },
   doctorPills: {
     flexDirection: 'row',
-    gap: theme.spacing.sm,
-  },
-  doctorPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexWrap: 'wrap',
     gap: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  doctorPillSelected: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primaryDark,
-  },
-  doctorPillText: {
-    color: theme.colors.text,
-  },
-  doctorPillTextSelected: {
-    color: theme.colors.onPrimary,
   },
   tabBar: {
     flexDirection: 'row',
     borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.border,
     marginBottom: theme.spacing.md,
+    gap: theme.spacing.xs,
   },
   tabButton: {
     flexDirection: 'row',
@@ -1169,6 +1149,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.spacing.md,
     borderBottomWidth: 2,
     borderBottomColor: theme.colors.transparent,
+    marginBottom: -1,
+  },
+  tabButtonHover: {
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderTopLeftRadius: theme.radii.sm,
+    borderTopRightRadius: theme.radii.sm,
   },
   tabButtonActive: {
     borderBottomColor: theme.colors.primary,
@@ -1181,7 +1167,7 @@ const styles = StyleSheet.create({
   },
   tabContent: {
     paddingTop: theme.spacing.xs,
-    minHeight: 440,
+    minHeight: 400,
     position: 'relative',
   },
   tabContentDimmed: {
@@ -1226,12 +1212,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: theme.spacing.sm,
     backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.sm,
+    borderRadius: theme.radii.md,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
   },
   dayPillActive: {
-    borderColor: theme.colors.primaryLight,
+    borderColor: theme.colors.primaryBorder,
     backgroundColor: theme.colors.primarySubtle,
   },
   dayPillSelected: {
@@ -1247,7 +1233,7 @@ const styles = StyleSheet.create({
   dayPillOffDuty: {
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surfaceMuted,
-    opacity: 0.6,
+    opacity: 0.65,
   },
   dayPillTextActive: {
     color: theme.colors.primaryDark,
@@ -1265,44 +1251,6 @@ const styles = StyleSheet.create({
   statusSection: {
     marginBottom: theme.spacing.md,
   },
-  segmentedControl: {
-    flexDirection: 'row',
-    backgroundColor: theme.colors.surfaceMuted,
-    borderRadius: theme.radii.md,
-    padding: 3,
-    gap: 4,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-  },
-  segmentBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.sm,
-    gap: theme.spacing.xs,
-  },
-  segmentBtnActiveWorking: {
-    backgroundColor: theme.colors.routineBg,
-    borderWidth: 1,
-    borderColor: theme.colors.routineBorder,
-  },
-  segmentBtnActiveOff: {
-    backgroundColor: theme.colors.emergencyBg,
-    borderWidth: 1,
-    borderColor: theme.colors.emergencyBorder,
-  },
-  segmentText: {
-    color: theme.colors.textMuted,
-  },
-  segmentTextActiveWorking: {
-    color: theme.colors.routineText,
-  },
-  segmentTextActiveOff: {
-    color: theme.colors.emergencyText,
-  },
   offDutyNotice: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1318,62 +1266,31 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
-  toggleBadge: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-  },
-  toggleBadgeActive: {
-    backgroundColor: theme.colors.successBg,
-    borderColor: theme.colors.successBorder,
-  },
-  toggleBadgeInactive: {
-    backgroundColor: theme.colors.surfaceMuted,
-    borderColor: theme.colors.border,
-  },
-  toggleTextActive: {
-    color: theme.colors.successText,
-  },
-  toggleTextInactive: {
-    color: theme.colors.textMuted,
-  },
   formRow: {
     flexDirection: 'row',
     gap: theme.spacing.md,
-    marginBottom: theme.spacing.sm,
+    marginBottom: theme.spacing.md,
+  },
+  formRowSpaced: {
+    flexDirection: 'row',
+    gap: theme.spacing.xl,
+    marginBottom: theme.spacing.md,
+    alignItems: 'flex-start',
+  },
+  formRowCompact: {
+    flexDirection: 'column',
+    gap: theme.spacing.md,
   },
   flexFill: {
     flex: 1,
+    minWidth: 0,
   },
   fieldLabel: {
     color: theme.colors.textSecondary,
     marginBottom: theme.spacing.xs,
   },
-  intervalRow: {
-    flexDirection: 'row',
-    gap: theme.spacing.xs,
-  },
-  intervalPill: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.sm,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  intervalPillSelected: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-  },
-  intervalPillText: {
-    color: theme.colors.text,
-  },
-  intervalPillTextSelected: {
-    color: theme.colors.primaryDark,
-  },
   breaksSection: {
-    marginTop: theme.spacing.sm,
+    marginTop: theme.spacing.xs,
     marginBottom: theme.spacing.md,
   },
   breaksHeader: {
@@ -1390,20 +1307,25 @@ const styles = StyleSheet.create({
   },
   breakDescCol: {
     flex: 2,
+    minWidth: 0,
   },
   breakTimeCol: {
     flex: 1,
-  },
-  removeBreakBtn: {
-    padding: theme.spacing.sm,
+    minWidth: 0,
   },
   submitRow: {
     marginTop: theme.spacing.md,
+    paddingTop: theme.spacing.md,
+    borderTopWidth: theme.sizes.borderWidth,
+    borderTopColor: theme.colors.borderLight,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: theme.spacing.sm,
     flexWrap: 'wrap',
+  },
+  submitRowSpread: {
+    justifyContent: 'space-between',
   },
   pendingNoteRow: {
     marginTop: theme.spacing.sm,
@@ -1415,7 +1337,7 @@ const styles = StyleSheet.create({
   leaveFormCard: {
     backgroundColor: theme.colors.surfaceMuted,
     padding: theme.spacing.md,
-    borderRadius: theme.radii.md,
+    borderRadius: theme.radii.lg,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     marginBottom: theme.spacing.lg,
@@ -1425,28 +1347,38 @@ const styles = StyleSheet.create({
   },
   typePills: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: theme.spacing.xs,
   },
   typePill: {
-    paddingHorizontal: theme.spacing.sm,
+    minHeight: 28,
+    paddingHorizontal: theme.spacing.sm + 2,
     paddingVertical: theme.spacing.xs,
+    borderRadius: theme.radii.full,
     backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.sm,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  typePillHover: {
+    backgroundColor: theme.colors.surfaceMuted,
+    borderColor: theme.colors.primaryBorder,
   },
   typePillSelected: {
     backgroundColor: theme.colors.primaryLight,
     borderColor: theme.colors.primary,
   },
   typePillText: {
-    color: theme.colors.text,
+    color: theme.colors.textSecondary,
+    fontWeight: '500',
   },
   typePillTextSelected: {
     color: theme.colors.primaryDark,
+    fontWeight: '600',
   },
   leaveSubmitRow: {
-    marginTop: theme.spacing.sm,
+    marginTop: theme.spacing.md,
     alignItems: 'flex-end',
   },
   existingLeavesTitle: {
@@ -1483,7 +1415,14 @@ const styles = StyleSheet.create({
     color: theme.colors.textSecondary,
   },
   deleteLeaveBtn: {
-    padding: theme.spacing.sm,
+    padding: theme.spacing.xs,
+    borderRadius: theme.radii.sm,
+  },
+  deleteLeaveBtnHover: {
+    backgroundColor: theme.colors.emergencyBg,
+  },
+  pressed: {
+    opacity: 0.75,
   },
 });
 

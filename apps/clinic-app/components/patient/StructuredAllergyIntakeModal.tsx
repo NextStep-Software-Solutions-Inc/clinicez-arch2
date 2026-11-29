@@ -9,6 +9,7 @@ import Modal from '../ui/Modal';
 import Input from '../ui/Input';
 import Button from '../ui/Button';
 import Badge, { BadgeVariant } from '../ui/Badge';
+import Chip from '../ui/Chip';
 import Icon, { IconSlot } from '../ui/Icon';
 import ThemedText from '../ui/ThemedText';
 import ValidatedDateInput, { validateDateString } from '../ui/ValidatedDateInput';
@@ -200,7 +201,7 @@ export default function StructuredAllergyIntakeModal({
   externalError = null,
   onClearExternalError,
   existingAllergies,
-  title = 'Structured Allergy Intake',
+  title = 'Patient Allergies',
   testID = 'structured-allergy-modal',
 }: StructuredAllergyIntakeModalProps) {
   // Support both controlled allergies array and existingAllergies fallback
@@ -342,7 +343,7 @@ export default function StructuredAllergyIntakeModal({
       visible={visible}
       onClose={handleCloseModal}
       title={title}
-      subtitle="Document structured drug, food, and environmental hypersensitivities"
+      subtitle="Record drug, food, or environmental allergies"
       maxWidth={620}
       footer={
         <View style={styles.modalFooterRow}>
@@ -397,32 +398,25 @@ export default function StructuredAllergyIntakeModal({
           {/* 1. Category Picker */}
           <View style={styles.fieldGroup}>
             <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-              Allergy Category *
+              Allergy Category<ThemedText variant="captionBold" color={theme.colors.emergency}> *</ThemedText>
             </ThemedText>
             <View style={styles.chipRow}>
               {(Object.keys(CATEGORY_CONFIG) as AllergyCategory[]).map((cat) => {
                 const isSelected = category === cat;
                 return (
-                  <Pressable
+                  <Chip
                     key={cat}
-                    style={[
-                      styles.categoryChip,
-                      isSelected && styles.categoryChipSelected,
-                    ]}
+                    label={CATEGORY_CONFIG[cat].label}
+                    selected={isSelected}
+                    tone="primary"
+                    size="md"
+                    role="radio"
+                    accessibilityRole="radio"
                     onPress={() => {
                       setCategory(cat);
                       clearErrors();
                     }}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: isSelected }}
-                  >
-                    <ThemedText
-                      variant="captionBold"
-                      color={isSelected ? theme.colors.primaryDark : theme.colors.textSecondary}
-                    >
-                      {CATEGORY_CONFIG[cat].label}
-                    </ThemedText>
-                  </Pressable>
+                  />
                 );
               })}
             </View>
@@ -430,24 +424,24 @@ export default function StructuredAllergyIntakeModal({
             {/* Category Quick-Pick Presets */}
             <View style={styles.quickPickRow}>
               <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.quickPickLabel}>
-                Quick pick:
+                Common allergens:
               </ThemedText>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickPickScroll}>
+              <View style={styles.quickPickWrap}>
                 {CATEGORY_CONFIG[category].quickPicks.map((pick) => (
-                  <Pressable
+                  <Chip
                     key={pick}
-                    style={styles.quickPickBadge}
+                    label={pick}
+                    selected={allergen.trim().toLowerCase() === pick.toLowerCase()}
+                    tone="primary"
+                    size="sm"
+                    icon="plus"
                     onPress={() => {
                       setAllergen(pick);
                       clearErrors();
                     }}
-                  >
-                    <ThemedText variant="caption" color={theme.colors.primaryDark}>
-                      +{pick}
-                    </ThemedText>
-                  </Pressable>
+                  />
                 ))}
-              </ScrollView>
+              </View>
             </View>
           </View>
 
@@ -460,6 +454,7 @@ export default function StructuredAllergyIntakeModal({
               setAllergen(txt);
               clearErrors();
             }}
+            error={formError && /allergen|already documented/i.test(formError) ? formError : undefined}
             placeholder={
               category === 'Medication'
                 ? 'e.g. Amoxicillin, Penicillin, Aspirin'
@@ -471,37 +466,34 @@ export default function StructuredAllergyIntakeModal({
 
           {category === 'Medication' ? (
             <Input
-              label="Generic PNF / RxNorm Drug Code (Optional)"
+              label="Drug Code (Optional)"
               value={allergenDrugCode}
               onChangeText={setAllergenDrugCode}
-              placeholder="e.g. AMX500, PEN-G (enables automated CDS cross-reactivity screening)"
-              helperText="Enables CDS cross-reactivity screening (e.g. Penicillin to Cephalosporins)"
+              placeholder="e.g. AMX500, PEN-G"
+              helperText="Helps flag related medication allergies when prescribing"
             />
           ) : null}
 
           {/* 3. Severity Selector */}
           <View style={styles.fieldGroup}>
             <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-              Reaction Severity *
+              Reaction Severity<ThemedText variant="captionBold" color={theme.colors.emergency}> *</ThemedText>
             </ThemedText>
             <View style={styles.severityGrid}>
               {(Object.keys(SEVERITY_CONFIG) as AllergySeverity[]).map((sev) => {
                 const isSelected = severity === sev;
                 const info = SEVERITY_CONFIG[sev];
                 return (
-                  <Pressable
+                  <Chip
                     key={sev}
-                    style={[
-                      styles.severityChip,
-                      isSelected && styles.severityChipSelected,
-                      isSelected && sev === 'LifeThreatening' && styles.severityChipLifeThreatening,
-                    ]}
-                    onPress={() => handleSelectSeverity(sev)}
+                    label={info.label}
+                    selected={isSelected}
+                    tone={sev === 'LifeThreatening' || sev === 'Severe' ? 'danger' : 'primary'}
+                    size="md"
+                    role="radio"
                     accessibilityRole="radio"
-                    accessibilityState={{ selected: isSelected }}
-                  >
-                    <Badge label={info.label} variant={info.badgeVariant} size="sm" />
-                  </Pressable>
+                    onPress={() => handleSelectSeverity(sev)}
+                  />
                 );
               })}
             </View>
@@ -539,7 +531,7 @@ export default function StructuredAllergyIntakeModal({
                         : theme.colors.text
                     }
                   >
-                    High-Risk Anaphylaxis Alert (isAnaphylactic)
+                    Severe / Anaphylaxis Alert
                   </ThemedText>
                   <ThemedText
                     variant="caption"
@@ -549,36 +541,22 @@ export default function StructuredAllergyIntakeModal({
                         : theme.colors.textMuted
                     }
                   >
-                    Life-threatening systemic hypersensitivity (angioedema, airway obstruction, shock)
+                    Severe reaction (swelling, breathing difficulty, or shock)
                   </ThemedText>
                 </View>
               </View>
 
-              <View
-                style={[
-                  styles.switchPill,
-                  isAnaphylaxisActive
-                    ? styles.switchPillActive
-                    : styles.switchPillInactive,
-                ]}
-              >
-                <ThemedText
-                  variant="captionBold"
-                  color={
-                    isAnaphylaxisActive
-                      ? theme.colors.textInverted
-                      : theme.colors.textSecondary
-                  }
-                >
-                  {isAnaphylaxisActive ? 'FLAGGED STAT' : 'OFF'}
-                </ThemedText>
-              </View>
+              <Badge
+                label={isAnaphylaxisActive ? 'High Risk' : 'Off'}
+                variant={isAnaphylaxisActive ? 'emergency' : 'neutral'}
+                size="sm"
+              />
             </View>
 
             {isAnaphylaxisActive ? (
               <View style={styles.anaphylaxisNoticeBanner}>
                 <ThemedText variant="captionBold" color={theme.colors.emergencyText}>
-                  CRITICAL CLINICAL ALERT: Flagging anaphylaxis will activate persistent red emergency spine banners on active patient encounters, trigger CDS prescription blocking, and flag the patient on triage boards.
+                  Flags this allergy prominently across the patient&apos;s chart, prescriptions, and queue.
                 </ThemedText>
               </View>
             ) : null}
@@ -586,10 +564,10 @@ export default function StructuredAllergyIntakeModal({
 
           {/* 5. Reaction Manifestation & Onset */}
           <Input
-            label="Reaction Manifestation (Symptoms)"
+            label="Symptoms / Reaction"
             value={reactionManifestation}
             onChangeText={setReactionManifestation}
-            placeholder="e.g. Diffuse urticaria, facial angioedema, bronchospasm, hypotension"
+            placeholder="e.g. Hives, swelling, shortness of breath"
           />
 
           <View style={styles.notesRow}>
@@ -605,10 +583,10 @@ export default function StructuredAllergyIntakeModal({
           </View>
 
           <Input
-            label="Clinical Notes / Prior Treatment"
+            label="Notes / Prior Treatment"
             value={notes}
             onChangeText={setNotes}
-            placeholder="e.g. Diagnosed in ER, prescribed auto-injector EpiPen, advised to wear medical alert bracelet"
+            placeholder="e.g. Treated at ER, carries epinephrine auto-injector"
             multiline
             numberOfLines={2}
           />
@@ -616,7 +594,8 @@ export default function StructuredAllergyIntakeModal({
           {/* Action to Add */}
           <View style={styles.addBtnContainer}>
             <Button
-              title={saving ? 'Saving…' : '+ Add Allergy to Record'}
+              title={saving ? 'Saving…' : 'Add Allergy'}
+              icon="plus"
               variant="secondary"
               size="md"
               loading={saving}
@@ -731,6 +710,7 @@ const styles = StyleSheet.create({
   },
   quickPickRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     marginTop: theme.spacing.xs,
     gap: theme.spacing.xs,
@@ -738,8 +718,12 @@ const styles = StyleSheet.create({
   quickPickLabel: {
     fontStyle: 'italic',
   },
-  quickPickScroll: {
+  quickPickWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: theme.spacing.xs,
+    flex: 1,
   },
   quickPickBadge: {
     paddingVertical: theme.spacing.xs / 2,

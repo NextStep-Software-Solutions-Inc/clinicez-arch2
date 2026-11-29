@@ -1,6 +1,8 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Documents.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
@@ -57,7 +59,14 @@ public sealed class IssueReferralLetterCommandHandler : IRequestHandler<IssueRef
         _queueRepo = queueRepo;
     }
 
-    public async Task<ReferralLetterDto> Handle(IssueReferralLetterCommand request, CancellationToken ct)
+    public Task<ReferralLetterDto> Handle(IssueReferralLetterCommand request, CancellationToken ct)
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var key = ClinicConcurrencyGate.DocumentSequenceKey(_clinicContext.ClinicId, "referral", today);
+        return ClinicConcurrencyGate.ExecuteAsync(key, () => HandleCoreAsync(request, today, ct), ct);
+    }
+
+    private async Task<ReferralLetterDto> HandleCoreAsync(IssueReferralLetterCommand request, DateOnly today, CancellationToken ct)
     {
         Guid? resolvedConsultationId = request.ConsultationId;
         Guid? resolvedQueueItemId = request.QueueItemId;
@@ -180,13 +189,27 @@ public sealed class IssueReferralLetterCommandHandler : IRequestHandler<IssueRef
             }
         }
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var datePrefix = today.ToString("yyyyMMdd");
+        var prefixPattern = $"REF-{datePrefix}-";
 
-        var count = await _referralRepo.Query()
-            .CountAsync(r => r.ReferralDate == today, ct);
+        var existingRefs = await _referralRepo.Query()
+            .Where(r => r.ClinicId == _clinicContext.ClinicId && r.ReferralDate == today)
+            .Select(r => r.ReferralNumber)
+            .ToListAsync(ct);
 
-        var refNumber = $"REF-{datePrefix}-{(count + 1):D4}";
+        int maxSeq = existingRefs.Count;
+        foreach (var num in existingRefs)
+        {
+            if (num != null &&
+                num.StartsWith(prefixPattern, StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(num[prefixPattern.Length..], out var parsed) &&
+                parsed > maxSeq)
+            {
+                maxSeq = parsed;
+            }
+        }
+
+        var refNumber = $"{prefixPattern}{(maxSeq + 1):D4}";
 
         var referral = new ReferralLetter
         {

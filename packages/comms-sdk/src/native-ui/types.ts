@@ -210,8 +210,34 @@ export interface CallWaitingRoomProps {
   onToggleCamera?: () => void | Promise<void>;
   onToggleMic?: () => void | Promise<void>;
   micLevel?: number;
+  /** Optional 4-band real-time vocal energy levels (0–100) for responsive equalizer bars. */
+  micBands?: readonly number[];
+  /** Optional host-provided canonical segmented slider for Facility Payment Policy. */
+  renderPaymentPolicyControl?: (params: {
+    value: 'Prepaid' | 'Postpaid' | 'Exempt';
+    disabled: boolean;
+    onChange: (policy: 'Prepaid' | 'Postpaid' | 'Exempt') => void;
+  }) => React.ReactNode;
+  /** Optional host-provided canonical footer actions (Cancel / Leave + Admit / Retry). */
+  renderFooterActions?: (params: {
+    isCompact: boolean;
+    isDoctor: boolean;
+    isAdmitBlocked: boolean;
+    isAdmitting: boolean;
+    isReadyToAdmit: boolean;
+    videoServerUnavailable: boolean;
+    videoServerBannerMessage?: string;
+    isRetryingVideoServer: boolean;
+    onCancel: () => void;
+    onAdmit: () => void;
+    onEnterCall: () => void;
+    onRetryVideoServer: () => void;
+  }) => React.ReactNode;
+  /** Optional host-provided canonical button for Staff Admission Override. */
+  renderOverrideAction?: (params: { onPress: () => void }) => React.ReactNode;
   renderVideoPreview?: () => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
+  renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
   hideHeader?: boolean;
   mediaModeLabel?: string;
   isLoading?: boolean;
@@ -219,6 +245,8 @@ export interface CallWaitingRoomProps {
   style?: ViewStyle;
   videoOrientation?: 'portrait' | 'landscape';
   onToggleOrientation?: () => void;
+  isVideoMirrored?: boolean;
+  onToggleMirror?: () => void;
   patientLink?: string;
   onSharePatientLink?: () => void | Promise<void>;
   videoServerUnavailable?: boolean;
@@ -239,6 +267,9 @@ export interface CallStageParticipant {
   isMicActive?: boolean;
   isSpeaking?: boolean;
   isScreenSharing?: boolean;
+  isVideoMirrored?: boolean;
+  isRecording?: boolean;
+  recordingStartedAtUtc?: string | null;
   isLocal?: boolean;
   status?: 'In call' | 'Waiting to join';
 }
@@ -252,6 +283,7 @@ export interface CallStageProps {
   isMicEnabled: boolean;
   isCameraEnabled: boolean;
   isScreenSharing?: boolean;
+  isLocalSpeaking?: boolean;
   onToggleMic: () => void | Promise<void>;
   onToggleCamera: () => void | Promise<void>;
   onToggleScreenShare?: () => void | Promise<void>;
@@ -264,16 +296,19 @@ export interface CallStageProps {
   canStartRecording?: boolean;
   recordingConsentStatus?: 'none' | 'requested' | 'approved' | 'declined' | 'revoked';
   onApproveConsentPreview?: () => void | Promise<void>;
+  onCancelRecordingRequest?: () => void | Promise<void>;
   onStopRecording?: () => void | Promise<void>;
   canStopRecording?: boolean;
   isChatOpen?: boolean;
   unreadChatCount?: number;
   onToggleChat?: () => void;
   renderChatDrawer?: () => React.ReactNode;
+  renderParticipantsDrawer?: () => React.ReactNode;
   renderWorkstationAction?: () => React.ReactNode;
   renderCustomVideoSurface?: (trackType: 'remote' | 'local') => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
   renderParticipantsIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
+  renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
   isParticipantsOpen?: boolean;
   onToggleParticipants?: () => void;
   patientPin?: string;
@@ -284,6 +319,10 @@ export interface CallStageProps {
   participants?: CallStageParticipant[];
   hasRemoteParticipant?: boolean;
   hideHeader?: boolean;
+  /** Controlled elapsed call duration in seconds; when omitted, CallStage runs an internal 1s call timer. */
+  callDurationSeconds?: number;
+  /** Show the live call duration timer pill on the stage (defaults to true). */
+  showCallDuration?: boolean;
   remoteStatusLabel?: string;
   onEndCall: () => void | Promise<void>;
   isE2eeActive?: boolean;
@@ -293,6 +332,8 @@ export interface CallStageProps {
   style?: ViewStyle;
   videoOrientation?: 'portrait' | 'landscape';
   onToggleOrientation?: () => void;
+  isVideoMirrored?: boolean;
+  onToggleMirror?: () => void;
   patientLink?: string;
   onSharePatientLink?: () => void | Promise<void>;
   onDockCall?: () => void | Promise<void>;
@@ -302,6 +343,8 @@ export interface CallStageProps {
   onMessagePatient?: () => void | Promise<void>;
   isRecordDisabled?: boolean;
   recordButtonTooltip?: string;
+  /** When true, groups secondary layout/video controls (Orientation, Mirror, PiP, Dock, Switch Camera) inside the More menu on all screen sizes to keep the main toolbar uncluttered. */
+  groupSecondaryControls?: boolean;
   colors?: CommsThemeColors;
   shadows?: CommsThemeShadows;
 }

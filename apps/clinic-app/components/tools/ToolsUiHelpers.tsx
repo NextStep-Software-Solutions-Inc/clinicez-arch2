@@ -1,16 +1,11 @@
 import React from 'react';
 import {
-  Platform,
-  Pressable,
   StyleSheet,
   View,
-  type PressableStateCallbackType,
   type ViewStyle,
 } from 'react-native';
-import { Icon, ThemedText, type IconName } from '@ui';
+import { Chip, Icon, ThemedText, type IconName } from '@ui';
 import { theme } from '@constants/theme';
-
-type HoverState = PressableStateCallbackType & { hovered?: boolean };
 
 export interface FilterChipProps {
   label: string;
@@ -21,28 +16,17 @@ export interface FilterChipProps {
 
 /**
  * Lightweight flat filter chip used across Tools search and category toolbars.
+ * Delegates to the canonical `@ui` `<Chip />` primitive.
  */
 export function FilterChip({ label, active, onPress, testID }: FilterChipProps) {
   return (
-    <Pressable
+    <Chip
       testID={testID}
+      label={label}
+      active={active}
       onPress={onPress}
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}
-      style={(state: HoverState) => [
-        styles.chip,
-        active ? styles.chipActive : styles.chipIdle,
-        !active && state.hovered && styles.chipHover,
-        state.pressed && styles.chipPressed,
-      ]}
-    >
-      <ThemedText
-        variant={active ? 'smallBold' : 'small'}
-        color={active ? theme.colors.primaryDark : theme.colors.textSecondary}
-      >
-        {label}
-      </ThemedText>
-    </Pressable>
+      size="md"
+    />
   );
 }
 
@@ -135,36 +119,6 @@ export function PreviewCard({ icon, title, subtitle, bullets }: PreviewCardProps
 const styles = StyleSheet.create({
   flexFill: {
     flex: 1,
-  },
-  chip: {
-    paddingVertical: theme.spacing.xs + 2,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-    minHeight: theme.sizes.controlSm,
-    justifyContent: 'center',
-    alignItems: 'center',
-    ...Platform.select({
-      web: {
-        cursor: 'pointer',
-        transition: 'background-color 140ms ease, border-color 140ms ease',
-      } as any,
-    }),
-  },
-  chipIdle: {
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderColor: theme.colors.border,
-  },
-  chipActive: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-  },
-  chipHover: {
-    backgroundColor: theme.colors.surfaceMuted,
-    borderColor: theme.colors.primaryBorder,
-  },
-  chipPressed: {
-    opacity: 0.85,
   },
   labeledControl: {
     gap: theme.spacing.xs,

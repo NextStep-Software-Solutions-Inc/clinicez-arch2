@@ -1,17 +1,31 @@
-import React, { useMemo, useState, useEffect, useCallback } from 'react';
-import { View, StyleSheet, Pressable, ScrollView, PressableStateCallbackType, Image, Platform } from 'react-native';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
+import * as ReactNative from 'react-native';
+import {
+  View,
+  StyleSheet,
+  Pressable,
+  ScrollView,
+  PressableStateCallbackType,
+  Image,
+  Platform,
+  Animated,
+} from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Badge from '../ui/Badge';
 import Icon, { IconName } from '../ui/Icon';
 import { ClinicEzMark } from '../ui/ClinicEzLogo';
+import { buildWebTooltipProps } from '../ui/textUtils';
 import UserMenu from './UserMenu';
 import { subscribeActiveTheme, theme } from '../../constants/theme';
+import { motionDurations, prefersReducedMotion } from '../../constants/motion';
 import { useClinic } from '../../context/ClinicContext';
 import { useAuth } from '../../context/AuthContext';
 import { PERMISSIONS } from '../../constants/permissions';
 import { SidebarMode } from '../../context/SidebarContext';
 import { useSafeInsets } from '../../utils/useSafeInsets';
 import { useUiDensity } from '../../context/UiDensityContext';
+
+export type NavSectionKey = 'clinical' | 'operations' | 'admin';
 
 export interface NavItem {
   key: string;
@@ -22,11 +36,23 @@ export interface NavItem {
   roles?: string[];
 }
 
-interface TooltipData {
-  label: string;
-  badge?: string | number;
-  y: number;
-}
+const NAV_SECTIONS: ReadonlyArray<{ key: NavSectionKey; label: string }> = [
+  { key: 'clinical', label: 'Clinical' },
+  { key: 'operations', label: 'Operations' },
+  { key: 'admin', label: 'Administration' },
+];
+
+const NAV_ITEM_SECTION: Record<string, NavSectionKey> = {
+  Dashboard: 'clinical',
+  Patients: 'clinical',
+  Consultations: 'clinical',
+  Appointments: 'clinical',
+  ResultReview: 'clinical',
+  Billing: 'operations',
+  Tools: 'operations',
+  Audit: 'admin',
+  Settings: 'admin',
+};
 
 export const WORKSTATION_NAV_ITEMS: NavItem[] = [
   { key: 'Dashboard', label: 'Dashboard', icon: 'dashboard' },
@@ -34,7 +60,7 @@ export const WORKSTATION_NAV_ITEMS: NavItem[] = [
   { key: 'Consultations', label: 'Consultations', icon: 'consultations', permission: PERMISSIONS.consultationsRead, roles: ['Doctor', 'Nurse', 'Admin'] },
   { key: 'Appointments', label: 'Appointments', icon: 'appointments', permission: PERMISSIONS.appointmentsRead, roles: ['Doctor', 'Nurse', 'Receptionist', 'Admin'] },
   { key: 'Billing', label: 'Billing', icon: 'billing', permission: PERMISSIONS.billingRead, roles: ['Cashier', 'Receptionist', 'Admin'] },
-  { key: 'ResultReview', label: 'Result review', icon: 'lab', permission: PERMISSIONS.labOrdersRead, roles: ['Doctor', 'Admin'] },
+  { key: 'ResultReview', label: 'Result Review', icon: 'lab', permission: PERMISSIONS.labOrdersRead, roles: ['Doctor', 'Admin'] },
   { key: 'Tools', label: 'Tools', icon: 'tools' },
   { key: 'Audit', label: 'Audit Log', icon: 'scroll', permission: PERMISSIONS.auditRead, roles: ['Admin'] },
   { key: 'Settings', label: 'Settings', icon: 'settings', permission: PERMISSIONS.settingsRead, roles: ['Admin'] },
@@ -63,39 +89,49 @@ export default function WorkstationSidebar({
   const { sidebarWidth: densitySidebarWidth, multiplier } = useUiDensity();
 
   const isIconMode = mode === 'icon' || width === theme.sizes.sidebarCollapsedWidth;
-  const resolvedWidth = width ?? (isIconMode ? theme.sizes.sidebarCollapsedWidth : densitySidebarWidth);
+  const collapsedWidth = theme.sizes.sidebarCollapsedWidth;
+  const expandedWidth = width && width > collapsedWidth ? width : densitySidebarWidth;
+  const resolvedWidth = width ?? (isIconMode ? collapsedWidth : densitySidebarWidth);
 
+  const widthAnim = useRef(new Animated.Value(resolvedWidth)).current;
   const [, setThemeTick] = useState(0);
-  const [handleHovered, setHandleHovered] = useState(false);
-  const [activeTooltip, setActiveTooltip] = useState<TooltipData | null>(null);
 
   useEffect(() => subscribeActiveTheme(() => setThemeTick((t) => t + 1)), []);
 
+  // Smooth deterministic width interpolation:
+  // - Web uses native CSS width/opacity transitions (compositor-driven, immune to JS frame stalls)
+  // - Native uses Animated.timing
   useEffect(() => {
-    if (!isIconMode) {
-      setActiveTooltip(null);
+    if (Platform.OS === 'web') {
+      widthAnim.setValue(resolvedWidth);
+      return;
     }
-  }, [isIconMode]);
+    if (prefersReducedMotion() || typeof Animated.timing !== 'function') {
+      widthAnim.setValue(resolvedWidth);
+      return;
+    }
+    const rnEasing = (ReactNative as { Easing?: typeof ReactNative.Easing }).Easing;
+    const anim = Animated.timing(widthAnim, {
+      toValue: resolvedWidth,
+      duration: motionDurations.sidebar,
+      easing: rnEasing?.bezier ? rnEasing.bezier(0.2, 0, 0, 1) : undefined,
+      useNativeDriver: false,
+    });
+    anim.start();
+    return () => {
+      anim.stop();
+    };
+  }, [resolvedWidth, widthAnim]);
 
-  const handleHoverIn = useCallback(
-    (label: string, badge: string | number | undefined, event: any) => {
-      if (!isIconMode) return;
-      const target = event?.currentTarget as HTMLElement | null;
-      if (target && typeof target.getBoundingClientRect === 'function') {
-        const rect = target.getBoundingClientRect();
-        setActiveTooltip({
-          label,
-          badge,
-          y: rect.top + rect.height / 2,
-        });
-      }
-    },
-    [isIconMode],
+  const labelOpacity = useMemo(
+    () =>
+      widthAnim.interpolate({
+        inputRange: [collapsedWidth + 24, Math.max(collapsedWidth + 60, expandedWidth - 36)],
+        outputRange: [0, 1],
+        extrapolate: 'clamp',
+      }),
+    [widthAnim, collapsedWidth, expandedWidth]
   );
-
-  const handleHoverOut = useCallback(() => {
-    setActiveTooltip(null);
-  }, []);
 
   const visibleNavItems = useMemo(() => {
     return WORKSTATION_NAV_ITEMS.filter((item) => {
@@ -106,6 +142,15 @@ export default function WorkstationSidebar({
       return !item.permission && !item.roles;
     });
   }, [user, can]);
+
+  const groupedNavSections = useMemo(() => {
+    return NAV_SECTIONS.map((sec) => ({
+      ...sec,
+      items: visibleNavItems.filter(
+        (item) => (NAV_ITEM_SECTION[item.key] ?? 'clinical') === sec.key,
+      ),
+    })).filter((sec) => sec.items.length > 0);
+  }, [visibleNavItems]);
 
   const displayName = facilityName || 'Clinic EZ';
 
@@ -118,47 +163,56 @@ export default function WorkstationSidebar({
         }
       : null;
 
-  const densityIconOnlyStyle =
-    multiplier !== 1
-      ? {
-          minHeight: Math.max(30, Math.round(theme.sizes.controlMd * multiplier)),
-          width: Math.max(36, Math.round((theme.sizes.controlMd + 8) * multiplier)),
-        }
-      : null;
-
   const baseHeaderMinH =
     multiplier !== 1
       ? Math.max(46, Math.round(theme.sizes.headerHeight * multiplier))
       : theme.sizes.headerHeight;
 
+  const webContainerTransitionStyle =
+    Platform.OS === 'web'
+      ? ({
+          width: resolvedWidth,
+          transitionProperty: 'width',
+          transitionDuration: '220ms',
+          transitionTimingFunction: 'cubic-bezier(0.2, 0, 0, 1)',
+          willChange: 'width',
+        } as any)
+      : { width: widthAnim };
+
+  const webLabelTransitionStyle =
+    Platform.OS === 'web'
+      ? ({
+          opacity: isIconMode ? 0 : 1,
+          transitionProperty: 'opacity',
+          transitionDuration: '180ms',
+          transitionTimingFunction: 'ease',
+          transitionDelay: isIconMode ? '0ms' : '50ms',
+        } as any)
+      : { opacity: labelOpacity };
+
+  const ContainerComponent: any = Platform.OS === 'web' ? View : Animated.View;
+  const LabelFadeComponent: any = Platform.OS === 'web' ? View : Animated.View;
+
   return (
-    <View
+    <ContainerComponent
       style={[
         styles.container,
+        webContainerTransitionStyle,
         {
-          width: resolvedWidth,
           backgroundColor: theme.colors.surface,
           borderRightColor: theme.colors.border,
         },
         isIconMode && styles.containerIconMode,
-        Platform.select({
-          web: {
-            transition: 'width 250ms cubic-bezier(0.4, 0, 0.2, 1)',
-            willChange: 'width',
-          } as any,
-        }),
       ]}
     >
       <View style={styles.sidebarInner}>
-        {/* Brand Header */}
+        {/* Brand Header (single unified DOM tree so logo stays anchored while text fades smoothly) */}
         <View
           style={[
             styles.brandHeader,
             { borderBottomColor: theme.colors.border },
-            isIconMode && styles.brandHeaderIconMode,
             multiplier !== 1 && {
               minHeight: baseHeaderMinH,
-              paddingHorizontal: Math.max(8, Math.round(theme.spacing.md * multiplier)),
             },
             insets.top > 0 && {
               paddingTop: insets.top,
@@ -168,11 +222,8 @@ export default function WorkstationSidebar({
         >
           <Pressable
             onPress={() => {
-              setActiveTooltip(null);
               if (isIconMode && onToggleMode) onToggleMode();
             }}
-            onHoverIn={(e) => handleHoverIn('Expand sidebar', undefined, e)}
-            onHoverOut={handleHoverOut}
             disabled={!isIconMode}
             accessibilityRole={isIconMode ? 'button' : undefined}
             accessibilityLabel={isIconMode ? 'Expand sidebar' : `${displayName} logo`}
@@ -183,7 +234,13 @@ export default function WorkstationSidebar({
               isIconMode && state.hovered && styles.logoBadgeHover,
               isIconMode && state.pressed && styles.logoBadgePressed,
             ]}
-            {...(isIconMode ? ({ title: 'Expand sidebar' } as any) : {})}
+            {...(isIconMode
+              ? buildWebTooltipProps({
+                  slot: 'sidebar-logo',
+                  tooltipText: 'Expand sidebar',
+                  triggerMode: 'always',
+                })
+              : {})}
           >
             {clinicLogo ? (
               <Image
@@ -201,129 +258,136 @@ export default function WorkstationSidebar({
             )}
           </Pressable>
 
-          {isIconMode ? null : (
-            <View style={styles.brandText}>
-              <ThemedText
-                variant="title"
-                color={theme.colors.primary}
-                style={styles.brandTitle}
-                numberOfLines={1}
-              >
-                {displayName}
-              </ThemedText>
-              {planTier ? (
-                <Badge
-                  label={planTier.toUpperCase()}
-                  variant="primary"
-                  size="xs"
-                  style={styles.planTierBadge}
-                />
-              ) : null}
-            </View>
-          )}
+          <LabelFadeComponent
+            style={[styles.brandText, webLabelTransitionStyle]}
+            pointerEvents={isIconMode ? 'none' : 'auto'}
+          >
+            <ThemedText
+              variant="bodyBold"
+              color={theme.colors.text}
+              style={styles.brandTitle}
+              numberOfLines={1}
+            >
+              {displayName}
+            </ThemedText>
+            {planTier ? (
+              <Badge
+                label={planTier.toUpperCase()}
+                variant="primary"
+                size="xs"
+                style={styles.planTierBadge}
+              />
+            ) : null}
+          </LabelFadeComponent>
         </View>
 
-        {/* Nav Items */}
+        {/* Grouped Nav Items (icons stay anchored in a fixed left column while labels fade) */}
         <ScrollView
           style={styles.navList}
-          contentContainerStyle={[styles.navContent, isIconMode && styles.navContentIconMode]}
-          onScroll={handleHoverOut}
+          contentContainerStyle={styles.navContent}
           scrollEventThrottle={16}
         >
-          {visibleNavItems.map((item) => {
-            const isActive = currentRoute === item.key;
-
-            if (isIconMode) {
-              return (
-                <Pressable
-                  key={item.key}
-                  onPress={() => {
-                    setActiveTooltip(null);
-                    onNavigate(item.key);
-                  }}
-                  onHoverIn={(e) => handleHoverIn(item.label, item.badge, e)}
-                  onHoverOut={handleHoverOut}
-                  accessibilityRole="link"
-                  accessibilityLabel={item.label}
-                  accessibilityState={{ selected: isActive }}
-                  style={(state: InteractionState) => [
-                    styles.navItemIconOnly,
-                    densityIconOnlyStyle,
-                    state.hovered && !isActive && [
-                      styles.navItemHover,
-                      { backgroundColor: theme.colors.primarySubtle },
-                    ],
-                    isActive && [
-                      styles.navItemActive,
-                      {
-                        backgroundColor: theme.colors.primaryLight,
-                        borderColor: theme.colors.primaryBorder,
-                      },
-                      theme.shadows.brandSubtle,
-                    ],
-                    state.pressed && styles.navItemPressed,
-                  ]}
-                  {...({ title: item.label } as any)}
+          {groupedNavSections.map((section, sectionIdx) => (
+            <View
+              key={section.key}
+              style={[
+                styles.navSectionGroup,
+                sectionIdx > 0 && styles.navSectionGroupSpaced,
+              ]}
+            >
+              {isIconMode ? (
+                sectionIdx > 0 ? (
+                  <View
+                    style={[
+                      styles.iconModeSectionDivider,
+                      { backgroundColor: theme.colors.border },
+                    ]}
+                  />
+                ) : null
+              ) : (
+                <LabelFadeComponent
+                  style={[styles.navSectionHeader, webLabelTransitionStyle]}
+                  pointerEvents="none"
                 >
-                  <View style={styles.iconWrapper}>
-                    <Icon
-                      name={item.icon}
-                      size={theme.sizes.iconMd}
-                      color={isActive ? theme.colors.primaryDark : theme.colors.textMuted}
-                    />
-                    {item.badge ? (
-                      <View style={[styles.badgeDot, { backgroundColor: theme.colors.primary }]} />
-                    ) : null}
-                  </View>
-                </Pressable>
-              );
-            }
+                  <ThemedText
+                    variant="captionBold"
+                    color={theme.colors.textLight}
+                    style={styles.navSectionLabel}
+                    numberOfLines={1}
+                  >
+                    {section.label.toUpperCase()}
+                  </ThemedText>
+                </LabelFadeComponent>
+              )}
 
-            return (
-              <Pressable
-                key={item.key}
-                onPress={() => onNavigate(item.key)}
-                accessibilityRole="link"
-                accessibilityState={{ selected: isActive }}
-                style={(state: InteractionState) => [
-                  styles.navItem,
-                  densityNavItemStyle,
-                  state.hovered && !isActive && [
-                    styles.navItemHover,
-                    { backgroundColor: theme.colors.primarySubtle },
-                  ],
-                  isActive && [
-                    styles.navItemActive,
-                    {
-                      backgroundColor: theme.colors.primaryLight,
-                      borderColor: theme.colors.primaryBorder,
-                    },
-                    theme.shadows.brandSubtle,
-                  ],
-                  state.pressed && styles.navItemPressed,
-                ]}
-              >
-                <Icon
-                  name={item.icon}
-                  size={theme.sizes.iconMd}
-                  color={isActive ? theme.colors.primaryDark : theme.colors.textMuted}
-                />
-                <ThemedText
-                  variant={isActive ? 'bodyBold' : 'body'}
-                  color={isActive ? theme.colors.primaryDark : theme.colors.textSecondary}
-                  style={styles.navLabel}
-                >
-                  {item.label}
-                </ThemedText>
-                {item.badge ? (
-                  <Badge label={String(item.badge)} variant={isActive ? 'primary' : 'neutral'} size="sm" />
-                ) : null}
-              </Pressable>
-            );
-          })}
+              {section.items.map((item) => {
+                const isActive = currentRoute === item.key;
+
+                return (
+                  <Pressable
+                    key={item.key}
+                    onPress={() => {
+                      onNavigate(item.key);
+                    }}
+                    accessibilityRole="link"
+                    accessibilityLabel={item.label}
+                    accessibilityState={{ selected: isActive }}
+                    style={(state: InteractionState) => [
+                      styles.navItem,
+                      densityNavItemStyle,
+                      state.hovered && !isActive && [
+                        styles.navItemHover,
+                        { backgroundColor: theme.colors.surfaceSubtle },
+                      ],
+                      isActive && [
+                        styles.navItemActive,
+                        {
+                          backgroundColor: theme.colors.primarySubtle,
+                          borderColor: theme.colors.transparent,
+                        },
+                      ],
+                      state.pressed && styles.navItemPressed,
+                    ]}
+                    {...buildWebTooltipProps({
+                      slot: 'sidebar-nav',
+                      tooltipText: item.badge ? `${item.label} (${item.badge})` : item.label,
+                      triggerMode: isIconMode ? 'always' : 'auto',
+                    })}
+                  >
+                    <View style={styles.iconSlot}>
+                      <Icon
+                        name={item.icon}
+                        size={theme.sizes.iconSm + 2}
+                        color={isActive ? theme.colors.primary : theme.colors.textMuted}
+                      />
+                      {isIconMode && item.badge ? (
+                        <View style={[styles.badgeDot, { backgroundColor: theme.colors.primary }]} />
+                      ) : null}
+                    </View>
+                    <LabelFadeComponent
+                      style={[styles.navLabelWrap, webLabelTransitionStyle]}
+                      pointerEvents="none"
+                    >
+                      <ThemedText
+                        variant={isActive ? 'smallBold' : 'small'}
+                        color={isActive ? theme.colors.primaryDark : theme.colors.textSecondary}
+                        style={[styles.navLabel, !isActive && styles.navLabelMedium]}
+                        numberOfLines={1}
+                      >
+                        {item.label}
+                      </ThemedText>
+                      {item.badge ? (
+                        <Badge label={String(item.badge)} variant={isActive ? 'primary' : 'neutral'} size="sm" />
+                      ) : null}
+                    </LabelFadeComponent>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
         </ScrollView>
 
-        {/* Footer: User Profile */}
+        {/* Sleek Footer: User Profile (Theme toggle moved to top header utility bar) */}
         <View
           style={[
             styles.footer,
@@ -335,70 +399,14 @@ export default function WorkstationSidebar({
           <UserMenu
             variant="card"
             compact={isIconMode}
+            hideThemeToggle
+            hideSubtitle
             onNavigate={onNavigate}
             currentRoute={currentRoute}
           />
         </View>
       </View>
-
-      {/* Mid-Edge Hover-Scaling Collapsible Handle */}
-      {onToggleMode ? (
-        <Pressable
-          testID="sidebar-edge-toggle-handle"
-          hitSlop={10}
-          onPress={() => {
-            setActiveTooltip(null);
-            setHandleHovered(false);
-            onToggleMode();
-          }}
-          onHoverIn={() => setHandleHovered(true)}
-          onHoverOut={() => setHandleHovered(false)}
-          accessibilityRole="button"
-          accessibilityLabel={isIconMode ? 'Expand sidebar' : 'Collapse sidebar to icon rail'}
-          style={(state: InteractionState) => {
-            const isHovered = Boolean(state.hovered || handleHovered);
-            return [
-              styles.edgeToggleHandle,
-              {
-                backgroundColor: isHovered ? theme.colors.primaryLight : theme.colors.surface,
-                borderColor: isHovered ? theme.colors.primaryBorder : theme.colors.border,
-              },
-              isHovered ? theme.shadows.brandSm : theme.shadows.sm,
-              isHovered && styles.edgeToggleHandleHover,
-              state.pressed && styles.edgeToggleHandlePressed,
-            ];
-          }}
-        >
-          <Icon
-            name={isIconMode ? 'chevronRight' : 'chevronLeft'}
-            size={14}
-            color={handleHovered ? theme.colors.primaryDark : theme.colors.textMuted}
-          />
-        </Pressable>
-      ) : null}
-
-      {/* Floating Tooltip in Icon Mode */}
-      {isIconMode && activeTooltip ? (
-        <View
-          style={[styles.tooltipContainer, { top: activeTooltip.y }]}
-          {...({ role: 'tooltip' } as any)}
-          pointerEvents="none"
-        >
-          <View style={styles.tooltipArrow} />
-          <ThemedText
-            variant="smallBold"
-            color={theme.colors.textInverted}
-            style={styles.tooltipText}
-            numberOfLines={1}
-          >
-            {activeTooltip.label}
-          </ThemedText>
-          {activeTooltip.badge ? (
-            <Badge label={String(activeTooltip.badge)} variant="primary" size="sm" />
-          ) : null}
-        </View>
-      ) : null}
-    </View>
+    </ContainerComponent>
   );
 }
 
@@ -410,11 +418,11 @@ const styles = StyleSheet.create({
     borderRightWidth: theme.sizes.borderWidth,
     borderRightColor: theme.colors.border,
     flexDirection: 'column',
-    overflow: 'visible',
+    overflow: 'hidden',
     zIndex: 100,
   },
   containerIconMode: {
-    overflow: 'visible',
+    overflow: 'hidden',
   },
   sidebarInner: {
     flex: 1,
@@ -425,7 +433,8 @@ const styles = StyleSheet.create({
   brandHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: theme.spacing.lg,
+    paddingLeft: theme.spacing.lg,
+    paddingRight: theme.spacing.lg,
     paddingVertical: theme.spacing.xs,
     minHeight: theme.sizes.headerHeight,
     borderBottomWidth: theme.sizes.borderWidth,
@@ -433,14 +442,10 @@ const styles = StyleSheet.create({
     gap: theme.spacing.md,
     overflow: 'hidden',
   },
-  brandHeaderIconMode: {
-    paddingHorizontal: theme.spacing.lg,
-    justifyContent: 'center',
-    gap: 0,
-  },
   logoBadge: {
     width: theme.sizes.controlMd,
     height: theme.sizes.controlMd,
+    flexShrink: 0,
     borderRadius: theme.radii.md,
     backgroundColor: theme.colors.transparent,
     alignItems: 'center',
@@ -456,7 +461,7 @@ const styles = StyleSheet.create({
   },
   logoBadgeHover: {
     opacity: 0.9,
-    transform: [{ scale: 1.05 }],
+    transform: [{ scale: 1.04 }],
   },
   logoBadgePressed: {
     opacity: 0.8,
@@ -489,71 +494,73 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     flexShrink: 0,
   },
-  edgeToggleHandle: {
-    position: 'absolute',
-    right: -11,
-    top: '50%',
-    width: 22,
-    height: 36,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 120,
-    transform: [{ translateY: -18 }, { scale: 1 }],
-    ...theme.shadows.sm,
-    ...Platform.select({
-      web: {
-        cursor: 'pointer',
-        transition:
-          'transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease',
-      } as any,
-    }),
-  },
-  edgeToggleHandleHover: {
-    transform: [{ translateY: -18 }, { scale: 1.25 }],
-  },
-  edgeToggleHandlePressed: {
-    transform: [{ translateY: -18 }, { scale: 1.08 }],
-  },
   navList: {
     flex: 1,
   },
   navContent: {
-    paddingVertical: theme.spacing.lg,
+    paddingVertical: theme.spacing.md,
     paddingHorizontal: theme.spacing.md,
     gap: theme.spacing.xs,
   },
-  navContentIconMode: {
-    paddingHorizontal: theme.spacing.xs,
-    alignItems: 'center',
+  navSectionGroup: {
+    gap: theme.spacing.xs,
+  },
+  navSectionGroupSpaced: {
+    marginTop: theme.spacing.sm,
+  },
+  navSectionHeader: {
+    paddingHorizontal: theme.spacing.md,
+    paddingTop: theme.spacing.xs,
+    paddingBottom: 2,
+    overflow: 'hidden',
+  },
+  navSectionLabel: {
+    letterSpacing: 0.6,
+    ...Platform.select({
+      web: {
+        whiteSpace: 'nowrap',
+      } as any,
+    }),
+  },
+  iconModeSectionDivider: {
+    height: theme.sizes.borderWidth,
+    width: 24,
+    alignSelf: 'center',
+    marginBottom: theme.spacing.xs,
+    backgroundColor: theme.colors.border,
   },
   navItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.md,
-    paddingHorizontal: theme.spacing.md,
-    minHeight: theme.sizes.controlMd,
+    gap: theme.spacing.sm + 2,
+    paddingHorizontal: 13,
+    minHeight: 38,
     borderRadius: theme.radii.md,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.transparent,
     overflow: 'hidden',
+    ...(Platform.OS === 'web'
+      ? ({
+          cursor: 'pointer',
+          transition: 'background-color 130ms ease, border-color 130ms ease',
+        } as any)
+      : {}),
   },
-  navItemIconOnly: {
-    width: theme.sizes.controlMd + 8,
-    minHeight: theme.sizes.controlMd,
+  iconSlot: {
+    width: theme.sizes.iconMd,
+    height: theme.sizes.iconMd,
+    flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.transparent,
-  },
-  iconWrapper: {
     position: 'relative',
+  },
+  navLabelWrap: {
+    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: theme.spacing.sm,
+    minWidth: 0,
+    overflow: 'hidden',
   },
   badgeDot: {
     position: 'absolute',
@@ -565,15 +572,15 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
   },
   navItemHover: {
-    backgroundColor: theme.colors.primarySubtle,
+    backgroundColor: theme.colors.surfaceSubtle,
   },
   navItemActive: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primaryBorder,
+    backgroundColor: theme.colors.primarySubtle,
+    borderColor: theme.colors.transparent,
     ...theme.shadows.brandSubtle,
   },
   navItemPressed: {
-    opacity: 0.85,
+    opacity: 0.88,
   },
   navLabel: {
     flex: 1,
@@ -584,48 +591,19 @@ const styles = StyleSheet.create({
       } as any,
     }),
   },
+  navLabelMedium: {
+    fontWeight: '500',
+  },
   footer: {
-    padding: theme.spacing.md,
+    padding: theme.spacing.sm,
     borderTopWidth: theme.sizes.borderWidth,
     borderTopColor: theme.colors.border,
-    gap: theme.spacing.md,
+    gap: theme.spacing.xs,
     overflow: 'hidden',
   },
   footerIconMode: {
     padding: theme.spacing.xs,
     alignItems: 'center',
     gap: theme.spacing.xs,
-  },
-  tooltipContainer: {
-    position: Platform.OS === 'web' ? ('fixed' as 'absolute') : 'absolute',
-    left: theme.sizes.sidebarCollapsedWidth + theme.spacing.sm,
-    transform: [{ translateY: -16 }],
-    backgroundColor: theme.colors.surfaceInverse,
-    paddingVertical: theme.spacing.xs + 2,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    zIndex: 999999,
-    shadowColor: theme.colors.shadow,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 8,
-    pointerEvents: 'none',
-  },
-  tooltipArrow: {
-    position: 'absolute',
-    left: -4,
-    top: '50%',
-    marginTop: -4,
-    width: 8,
-    height: 8,
-    backgroundColor: theme.colors.surfaceInverse,
-    transform: [{ rotate: '45deg' }],
-  },
-  tooltipText: {
-    letterSpacing: -0.2,
   },
 });

@@ -1169,4 +1169,298 @@ public sealed class TeleconsultMilestone3MediaSignalingAndVaultTests
         apiResponse.Data.Should().ContainSingle();
         apiResponse.Data![0].AppointmentId.Should().Be(aptId);
     }
+
+    [Fact]
+    public async Task RecordingsController_UploadSegment_DuplicateIndex_Returns409WithoutOverwritingStorage()
+    {
+        var (db, _, _) = TestDbHelper.CreateTestContext(_clinicContext);
+        var sender = Substitute.For<ISender>();
+        var storage = Substitute.For<IClinicStorageService>();
+        var encryptionService = Substitute.For<IClinicEncryptionService>();
+        var config = Substitute.For<IConfiguration>();
+
+        var sessionId = Guid.NewGuid();
+        db.TeleconsultRecordingSessions.Add(new TeleconsultRecordingSession
+        {
+            Id = sessionId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            CallId = Guid.NewGuid(),
+            PatientId = Guid.NewGuid(),
+            PatientName = "Wave Ambray",
+            DoctorId = Guid.NewGuid(),
+            DoctorName = "Dr. Demo",
+            ConsentStatus = "Consented",
+            RecordingState = "Recording",
+            SegmentCount = 1
+        });
+        db.TeleconsultRecordingSegments.Add(new TeleconsultRecordingSegment
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            SessionId = sessionId,
+            SegmentIndex = 0,
+            DurationMs = 10000,
+            StorageKey = $"{_tenantId}/{_clinicId}/{sessionId}/seg_00000.cez",
+            SizeBytes = 100,
+            Sha256Checksum = "abc",
+            IvBase64 = "iv0",
+            TagBase64 = "tag0"
+        });
+        await db.SaveChangesAsync();
+
+        var controller = new TeleconsultRecordingsController(
+            sender, _clinicContext, storage, encryptionService, config, db,
+            NullLogger<TeleconsultRecordingsController>.Instance);
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Headers["X-Segment-Index"] = "0";
+        httpContext.Request.Headers["X-Segment-Duration-Ms"] = "10000";
+        httpContext.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes("OVERWRITE_ATTEMPT"));
+        controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
+
+        var actionResult = await controller.UploadSegment(sessionId, CancellationToken.None);
+
+        actionResult.Result.Should().BeOfType<ConflictObjectResult>();
+        await storage.DidNotReceive().SaveEncryptedFileAsync(Arg.Any<string>(), Arg.Any<byte[]>(), Arg.Any<CancellationToken>());
+        await storage.DidNotReceive().SaveEncryptedStreamAsync(Arg.Any<string>(), Arg.Any<Stream>(), Arg.Any<CancellationToken>());
+        await encryptionService.DidNotReceive().EncryptAsync(Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RecordingsController_StreamRecordingMedia_ConcatenatesDecryptedSegments_AndSelectsLatestEbmlClip()
+    {
+        var (db, _, _) = TestDbHelper.CreateTestContext(_clinicContext);
+        var sender = Substitute.For<ISender>();
+        var storage = Substitute.For<IClinicStorageService>();
+        var encryptionService = Substitute.For<IClinicEncryptionService>();
+        var config = Substitute.For<IConfiguration>();
+
+        var sessionId = Guid.NewGuid();
+        var signingKey = "playback-signing-secret-cmk-2026-very-secure-key";
+        config["RecordingPlayback:SigningKey"].Returns(signingKey);
+
+        db.TeleconsultRecordingSessions.Add(new TeleconsultRecordingSession
+        {
+            Id = sessionId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            CallId = Guid.NewGuid(),
+            PatientId = Guid.NewGuid(),
+            PatientName = "Wave Ambray",
+            DoctorId = Guid.NewGuid(),
+            DoctorName = "Dr. Demo",
+            ConsentStatus = "Revoked",
+            RecordingState = "Completed",
+            ContainerFormat = "video/webm; codecs=vp8,opus",
+            SegmentCount = 3
+        });
+
+        // Clip 0 (segment 0) and Clip 1 (segments 1 + 2)
+        var seg0Key = $"{_tenantId}/{_clinicId}/{sessionId}/seg_00000.cez";
+        var seg1Key = $"{_tenantId}/{_clinicId}/{sessionId}/seg_00001.cez";
+        var seg2Key = $"{_tenantId}/{_clinicId}/{sessionId}/seg_00002.cez";
+        db.TeleconsultRecordingSegments.AddRange(
+            new TeleconsultRecordingSegment { Id = Guid.NewGuid(), TenantId = _tenantId, ClinicId = _clinicId, SessionId = sessionId, SegmentIndex = 0, DurationMs = 5000, StorageKey = seg0Key, SizeBytes = 8, Sha256Checksum = "h0", IvBase64 = "iv0", TagBase64 = "tag0" },
+            new TeleconsultRecordingSegment { Id = Guid.NewGuid(), TenantId = _tenantId, ClinicId = _clinicId, SessionId = sessionId, SegmentIndex = 1, DurationMs = 10000, StorageKey = seg1Key, SizeBytes = 8, Sha256Checksum = "h1", IvBase64 = "iv1", TagBase64 = "tag1" },
+            new TeleconsultRecordingSegment { Id = Guid.NewGuid(), TenantId = _tenantId, ClinicId = _clinicId, SessionId = sessionId, SegmentIndex = 2, DurationMs = 3000, StorageKey = seg2Key, SizeBytes = 4, Sha256Checksum = "h2", IvBase64 = "iv2", TagBase64 = "tag2" }
+        );
+        await db.SaveChangesAsync();
+
+        var clip0Bytes = new byte[] { 0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x02 };
+        var clip1Seg1Bytes = new byte[] { 0x1A, 0x45, 0xDF, 0xA3, 0xAA, 0xBB };
+        var clip1Seg2Bytes = new byte[] { 0xCC, 0xDD, 0xEE, 0xFF };
+
+        storage.FileExistsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        storage.ReadEncryptedFileAsync(Arg.Is<string>(k => k.EndsWith(".key")), Arg.Any<CancellationToken>())
+            .Returns(Encoding.UTF8.GetBytes("{\"Alg\":\"AES-256-GCM\"}"));
+        storage.OpenReadEncryptedStreamAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult<Stream>(new MemoryStream(new byte[] { 0x00 })));
+
+        encryptionService.DecryptToStreamAsync(Arg.Any<Stream>(), "iv0", "tag0", Arg.Any<string>(), _tenantId, _clinicId, Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(new MemoryStream(clip0Bytes)));
+        encryptionService.DecryptToStreamAsync(Arg.Any<Stream>(), "iv1", "tag1", Arg.Any<string>(), _tenantId, _clinicId, Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(new MemoryStream(clip1Seg1Bytes)));
+        encryptionService.DecryptToStreamAsync(Arg.Any<Stream>(), "iv2", "tag2", Arg.Any<string>(), _tenantId, _clinicId, Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(new MemoryStream(clip1Seg2Bytes)));
+
+        var expires = DateTime.UtcNow.AddMinutes(10).Ticks;
+        var payload = $"{sessionId:N}:{_clinicId:N}:{expires}:{Guid.NewGuid()}";
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(signingKey));
+        var sig = Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload)))
+            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
+        var ticket = $"{payload}.{sig}";
+
+        var controller = new TeleconsultRecordingsController(
+            sender, _clinicContext, storage, encryptionService, config, db,
+            NullLogger<TeleconsultRecordingsController>.Instance);
+        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+
+        // Default selects latest playable EBML clip (clip 1 = seg1 + seg2)
+        var actionResult = await controller.StreamRecordingMedia(sessionId, ticket, clip: null, CancellationToken.None);
+        var fileResult = actionResult.Should().BeOfType<FileStreamResult>().Subject;
+        fileResult.ContentType.Should().Be("video/webm");
+        fileResult.EnableRangeProcessing.Should().BeTrue();
+        using var outMs = new MemoryStream();
+        await fileResult.FileStream.CopyToAsync(outMs);
+        outMs.ToArray().Should().Equal(clip1Seg1Bytes.Concat(clip1Seg2Bytes).ToArray());
+
+        // Explicit clip=0 selects earlier clip
+        var clip0Result = await controller.StreamRecordingMedia(sessionId, ticket, clip: 0, CancellationToken.None);
+        var clip0File = clip0Result.Should().BeOfType<FileStreamResult>().Subject;
+        using var outMs0 = new MemoryStream();
+        await clip0File.FileStream.CopyToAsync(outMs0);
+        outMs0.ToArray().Should().Equal(clip0Bytes);
+
+        // Verify [AllowAnonymous] attribute is applied so native <video src> works without JWT Bearer header
+        var mediaMethod = typeof(TeleconsultRecordingsController).GetMethod(nameof(TeleconsultRecordingsController.StreamRecordingMedia));
+        mediaMethod!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute), inherit: true).Should().NotBeEmpty();
+        var streamMethod = typeof(TeleconsultRecordingsController).GetMethod(nameof(TeleconsultRecordingsController.StreamRecording));
+        streamMethod!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute), inherit: true).Should().NotBeEmpty();
+
+        // Anonymous request (ClinicId == Guid.Empty) with valid HMAC ticket still loads and decrypts session via ticketClinicId
+        var anonymousContext = Substitute.For<IClinicContext>();
+        anonymousContext.ClinicId.Returns(Guid.Empty);
+        var anonController = new TeleconsultRecordingsController(
+            sender, anonymousContext, storage, encryptionService, config, db,
+            NullLogger<TeleconsultRecordingsController>.Instance);
+        anonController.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+        var anonResult = await anonController.StreamRecordingMedia(sessionId, ticket, clip: null, CancellationToken.None);
+        anonResult.Should().BeOfType<FileStreamResult>();
+    }
+
+    [Fact]
+    public async Task RecordingsController_GetPatientRecordings_ReturnsOnlySavedNonPurgedSessionsForPatient()
+    {
+        var (db, _, _) = TestDbHelper.CreateTestContext(_clinicContext);
+        var sender = Substitute.For<ISender>();
+        var storage = Substitute.For<IClinicStorageService>();
+        var encryptionService = Substitute.For<IClinicEncryptionService>();
+        var config = Substitute.For<IConfiguration>();
+
+        var patientId = Guid.NewGuid();
+        var savedId = Guid.NewGuid();
+        db.TeleconsultRecordingSessions.AddRange(
+            new TeleconsultRecordingSession
+            {
+                Id = savedId,
+                TenantId = _tenantId,
+                ClinicId = _clinicId,
+                CallId = Guid.NewGuid(),
+                PatientId = patientId,
+                PatientName = "Wave Ambray",
+                DoctorId = Guid.NewGuid(),
+                DoctorName = "Dr. Demo",
+                RecordingState = "Completed",
+                SegmentCount = 2,
+                TotalDurationSeconds = 18,
+                TotalSizeBytes = 204800
+            },
+            new TeleconsultRecordingSession
+            {
+                Id = Guid.NewGuid(),
+                TenantId = _tenantId,
+                ClinicId = _clinicId,
+                CallId = Guid.NewGuid(),
+                PatientId = patientId,
+                PatientName = "Wave Ambray",
+                DoctorId = Guid.NewGuid(),
+                DoctorName = "Dr. Demo",
+                RecordingState = "Stopped",
+                SegmentCount = 0
+            },
+            new TeleconsultRecordingSession
+            {
+                Id = Guid.NewGuid(),
+                TenantId = _tenantId,
+                ClinicId = _clinicId,
+                CallId = Guid.NewGuid(),
+                PatientId = patientId,
+                PatientName = "Wave Ambray",
+                DoctorId = Guid.NewGuid(),
+                DoctorName = "Dr. Demo",
+                RecordingState = "Purged",
+                SegmentCount = 3,
+                IsPurged = true
+            }
+        );
+        await db.SaveChangesAsync();
+
+        var controller = new TeleconsultRecordingsController(
+            sender, _clinicContext, storage, encryptionService, config, db,
+            NullLogger<TeleconsultRecordingsController>.Instance);
+
+        var response = await controller.GetPatientRecordings(patientId, CancellationToken.None);
+        var okResult = response.Result.Should().BeOfType<OkObjectResult>().Subject;
+        var apiResponse = okResult.Value.Should().BeOfType<ApiResponse<IReadOnlyList<RecordingSessionDto>>>().Subject;
+        apiResponse.Succeeded.Should().BeTrue();
+        apiResponse.Data.Should().ContainSingle(s => s.Id == savedId);
+    }
+
+    [Fact]
+    public async Task ConsentHandler_ReRequestAfterFinalize_ResetsConsentAndPreservesSegmentCount()
+    {
+        var permittedContext = Substitute.For<IClinicContext>();
+        permittedContext.ClinicId.Returns(_clinicId);
+        permittedContext.TenantId.Returns(_tenantId);
+        permittedContext.StaffId.Returns(Guid.NewGuid());
+        permittedContext.StaffName.Returns("Dr. Demo");
+        permittedContext.HasPermission(Arg.Any<string>()).Returns(true);
+
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(permittedContext);
+        var settingsRepo = TestDbHelper.CreateRepository<FacilitySettings>(context, sieve);
+        var sessionRepo = TestDbHelper.CreateRepository<TeleconsultRecordingSession>(context, sieve);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+        var staffRepo = TestDbHelper.CreateRepository<StaffMember>(context, sieve);
+        var auditRepo = TestDbHelper.CreateRepository<AuditEntry>(context, sieve);
+
+        context.Settings.Add(new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            ClinicName = "Apex Clinic",
+            TeleconsultRecordingPolicy = "WorkspaceVaultOnly",
+            TeleconsultRecordingConsentRequired = true
+        });
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientCode = "PAT-RE-REQ-001",
+            FirstName = "Wave",
+            LastName = "Ambray",
+            DateOfBirth = new DateOnly(1996, 8, 29),
+            ContactNumber = "09171234567"
+        };
+        context.Patients.Add(patient);
+        await context.SaveChangesAsync();
+
+        var handler = new ConsentCommandHandler(
+            settingsRepo, sessionRepo, patientRepo, staffRepo, auditRepo,
+            uow, permittedContext, NullLogger<ConsentCommandHandler>.Instance);
+
+        var callId = Guid.NewGuid();
+        var initial = await handler.Handle(new RequestRecordingConsentCommand(callId, patient.Id, Guid.NewGuid()), CancellationToken.None);
+        await handler.Handle(new SubmitPatientConsentCommand(initial.Id, Approved: true), CancellationToken.None);
+
+        // Simulate finalized clip with 2 segments, followed by revoke consent
+        var tracked = await context.TeleconsultRecordingSessions.FirstAsync(s => s.Id == initial.Id);
+        tracked.SegmentCount = 2;
+        tracked.RecordingState = "Completed";
+        await context.SaveChangesAsync();
+
+        var revoked = await handler.Handle(new RevokeRecordingConsentCommand(initial.Id, "Stopped by clinician"), CancellationToken.None);
+        revoked.ConsentStatus.Should().Be("Revoked");
+        revoked.RecordingState.Should().Be("Completed"); // Preserved Completed state!
+
+        // Re-request consent in the same call
+        var reRequested = await handler.Handle(new RequestRecordingConsentCommand(callId, patient.Id, Guid.NewGuid()), CancellationToken.None);
+        reRequested.Id.Should().Be(initial.Id);
+        reRequested.ConsentStatus.Should().Be("ConsentPending");
+        reRequested.RecordingState.Should().Be("PendingConsent");
+        reRequested.SegmentCount.Should().Be(2);
+    }
 }

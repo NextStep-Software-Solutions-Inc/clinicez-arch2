@@ -456,9 +456,9 @@ describe('Dynamic Brand Palette Derivation & Dark/Light Theme Engine', () => {
       routineBg: '#D9FAF1',
       routineBorder: '#A8EEDC',
       routineText: '#0A5651',
-      primaryShadowSubtle: 'rgba(13, 105, 99, 0.22)',
-      primaryShadowSm: 'rgba(13, 105, 99, 0.34)',
-      primaryShadowMd: 'rgba(13, 105, 99, 0.46)',
+      primaryShadowSubtle: 'rgba(13, 105, 99, 0.08)',
+      primaryShadowSm: 'rgba(13, 105, 99, 0.14)',
+      primaryShadowMd: 'rgba(13, 105, 99, 0.22)',
     });
   });
 
@@ -518,18 +518,17 @@ describe('Dynamic Brand Palette Derivation & Dark/Light Theme Engine', () => {
     }
   });
 
-  test('getToastStyle dynamically reflects active brand tokens for both success and info toasts while keeping warning amber and error crimson', () => {
+  test('getToastStyle keeps success emerald (clinically unambiguous under Rose branding) while tracking active brand tokens for info toasts, amber warning, and crimson error', () => {
     syncActiveTheme({ brandColorHex: '#E11D48', scheme: 'light' });
     const rosePalette = deriveBrandPalette('#E11D48', 'light');
 
     const successLook = getToastStyle('success');
     expect(successLook.icon).toBe('checkCircle');
-    expect(successLook.color).toBe(rosePalette.primaryDark);
-    expect(successLook.accent).toBe(rosePalette.primary);
-    expect(successLook.bg).toBe(rosePalette.primaryLight);
-    expect(successLook.border).toBe(rosePalette.primaryBorder);
-    expect(successLook.shadow).toEqual(theme.shadows.brandMd);
-    expect(TEAL_HEXES).not.toContain(successLook.bg);
+    expect(successLook.color).toBe(theme.colors.successText);
+    expect(successLook.accent).toBe(theme.colors.success);
+    expect(successLook.bg).toBe(theme.colors.successBg);
+    expect(successLook.border).toBe(theme.colors.successBorder);
+    expect(successLook.shadow).toEqual(theme.shadows.md);
 
     const infoLook = getToastStyle('info');
     expect(infoLook.icon).toBe('info');
@@ -567,11 +566,11 @@ describe('Dynamic Brand Palette Derivation & Dark/Light Theme Engine', () => {
     expect(overriddenState.userBrandColorHex).toBe('#E11D48');
     expect(overriddenState.brandColorHex).toBe('#E11D48');
     expect(theme.colors.primary).toBe('#E11D48');
-    expect(theme.colors.primaryShadowSubtle).toBe('rgba(225, 29, 72, 0.22)');
-    expect(theme.colors.primaryShadowSm).toBe('rgba(225, 29, 72, 0.34)');
-    expect(theme.colors.primaryShadowMd).toBe('rgba(225, 29, 72, 0.46)');
-    expect(theme.shadows.brandSubtle.shadowColor).toBe('rgba(225, 29, 72, 0.22)');
-    expect(theme.shadows.brandSm.shadowColor).toBe('rgba(225, 29, 72, 0.34)');
+    expect(theme.colors.primaryShadowSubtle).toBe('rgba(225, 29, 72, 0.08)');
+    expect(theme.colors.primaryShadowSm).toBe('rgba(225, 29, 72, 0.14)');
+    expect(theme.colors.primaryShadowMd).toBe('rgba(225, 29, 72, 0.22)');
+    expect(theme.shadows.brandSubtle.shadowColor).toBe('rgba(225, 29, 72, 0.08)');
+    expect(theme.shadows.brandSm.shadowColor).toBe('rgba(225, 29, 72, 0.14)');
 
     // Updating clinic brandColorHex alone preserves the user's personal override
     syncActiveTheme({ brandColorHex: '#059669' });
@@ -586,7 +585,7 @@ describe('Dynamic Brand Palette Derivation & Dark/Light Theme Engine', () => {
     expect(restoredState.userBrandColorHex).toBeNull();
     expect(restoredState.brandColorHex).toBe('#0284C7');
     expect(theme.colors.primary).toBe('#0284C7');
-    expect(theme.colors.primaryShadowSm).toBe('rgba(2, 132, 199, 0.34)');
-    expect(theme.shadows.brandSm.shadowColor).toBe('rgba(2, 132, 199, 0.34)');
+    expect(theme.colors.primaryShadowSm).toBe('rgba(2, 132, 199, 0.14)');
+    expect(theme.shadows.brandSm.shadowColor).toBe('rgba(2, 132, 199, 0.14)');
   });
 });

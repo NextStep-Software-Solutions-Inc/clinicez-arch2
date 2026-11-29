@@ -517,7 +517,7 @@ export default function DocumentTemplatesSettingsTab({
             <CardHeader
               icon="file"
               title="Facility Letterhead & Identity"
-              subtitle="Configure your institutional header, addresses, and regulatory identifiers"
+              subtitle="Clinic header, address, and registration details"
             />
             <View style={styles.formFields}>
               <Input
@@ -572,7 +572,7 @@ export default function DocumentTemplatesSettingsTab({
             <CardHeader
               icon="upload"
               title="Clinic Visual Emblem / Logo"
-              subtitle="Official institutional crest displayed on letterhead header"
+              subtitle="Logo displayed on printed document headers"
             />
             <View style={styles.logoSection}>
               {primaryLogoUrl ? (
@@ -608,7 +608,7 @@ export default function DocumentTemplatesSettingsTab({
             <CardHeader
               icon="palette"
               title="Document Accent Color"
-              subtitle="Visual brand tone applied to header divider bar, highlights, and borders"
+              subtitle="Accent color used on printed headers and borders"
             />
             <View style={styles.colorPaletteWrapper}>
               <View style={styles.presetsRow}>
@@ -651,7 +651,7 @@ export default function DocumentTemplatesSettingsTab({
             <CardHeader
               icon="clipboard"
               title="Stationery Paper Dimensions"
-              subtitle="Default page size for clinical printouts and QuestPDF generation"
+              subtitle="Default paper size for printed clinical documents and PDFs"
             />
             <View style={styles.paperSizeWrapper}>
               <SegmentedControl options={PAPER_SIZE_OPTIONS} value={paperSize} onChange={setPaperSize} />
@@ -665,8 +665,8 @@ export default function DocumentTemplatesSettingsTab({
           <Card variant="outlined" style={styles.sectionCard}>
             <CardHeader
               icon="shield"
-              title="Statutory Legal Disclaimer"
-              subtitle="Regulatory legal notice printed in the document footer"
+              title="Document Footer Disclaimer"
+              subtitle="Legal notice printed at the bottom of clinic documents"
             />
             <View style={styles.formFields}>
               <Input
@@ -687,7 +687,7 @@ export default function DocumentTemplatesSettingsTab({
             <CardHeader
               icon="userCheck"
               title="Report Signatory & Attestation Authority"
-              subtitle="Designated institutional approver for statutory and operational reports (Daily EOD, Morbidity, BIR Tax, Doctor Shares, Analytics)"
+              subtitle="Default approver printed on clinic reports (End of Day, Morbidity, Discounts, Doctor Shares, Analytics)"
             />
             <View style={styles.formFields}>
               <Input

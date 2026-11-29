@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
+import { View, StyleSheet, Pressable, ScrollView } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Badge from '../ui/Badge';
 import Icon from '../ui/Icon';
@@ -303,9 +303,9 @@ export default function SpecificEncounterFormsCard({
       ]}
     >
       {/* Header with expand / collapse toggle */}
-      <TouchableOpacity
+      <Pressable
         onPress={() => setIsExpanded((prev) => !prev)}
-        style={styles.headerRow}
+        style={({ pressed }) => [styles.headerRow, pressed && { opacity: 0.85 }]}
       >
         <View style={styles.titleInfo}>
           <ThemedText variant="bodyBold">Specific Encounter Forms</ThemedText>
@@ -324,7 +324,7 @@ export default function SpecificEncounterFormsCard({
             color={theme.colors.textSecondary}
           />
         </View>
-      </TouchableOpacity>
+      </Pressable>
 
       {isExpanded && (
         <View style={{ marginTop: theme.spacing.md }}>
@@ -338,13 +338,13 @@ export default function SpecificEncounterFormsCard({
               const selected = effectiveActiveTab === tab.id;
               const highlighted = !selected && (tab.isRecommended || tab.hasData);
               return (
-                <TouchableOpacity
+                <Pressable
                   key={tab.id}
                   testID={`encounter-form-tab-${tab.id}`}
                   accessibilityRole="tab"
                   accessibilityState={{ selected }}
                   onPress={() => setActiveTab(tab.id)}
-                  style={[
+                  style={({ pressed }) => [
                     styles.tabPill,
                     {
                       backgroundColor: selected
@@ -361,7 +361,7 @@ export default function SpecificEncounterFormsCard({
                       paddingHorizontal: theme.spacing.md,
                       paddingVertical: theme.spacing.xs,
                     },
-                    selected && theme.shadows.brandSubtle,
+                    pressed && { opacity: 0.85 },
                   ]}
                 >
                   {tab.hasData ? (
@@ -387,7 +387,7 @@ export default function SpecificEncounterFormsCard({
                       label="Recommended"
                     />
                   ) : null}
-                </TouchableOpacity>
+                </Pressable>
               );
             })}
           </ScrollView>

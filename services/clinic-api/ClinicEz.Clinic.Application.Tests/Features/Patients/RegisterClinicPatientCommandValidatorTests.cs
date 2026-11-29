@@ -183,4 +183,25 @@ public class RegisterClinicPatientCommandValidatorTests
         result.Errors.Should().Contain(e => e.PropertyName == nameof(RegisterClinicPatientCommand.Sex)
             && e.ErrorMessage.Contains("Sex must be 'Male' or 'Female'"));
     }
+
+    [Theory]
+    [InlineData("123")]
+    [InlineData("abc-def")]
+    public void Validate_InvalidPhoneNumber_FailsValidation(string invalidPhone)
+    {
+        var command = CreateValidCommand() with { ContactNumber = invalidPhone };
+        var result = _validator.Validate(command);
+        result.IsValid.Should().BeFalse();
+        result.Errors.Should().Contain(e => e.PropertyName == nameof(RegisterClinicPatientCommand.ContactNumber)
+            && e.ErrorMessage.Contains("7–15 digits"));
+    }
+
+    [Fact]
+    public void Validate_MalformedEmail_FailsValidation()
+    {
+        var command = CreateValidCommand() with { Email = "bad-email" };
+        var result = _validator.Validate(command);
+        result.IsValid.Should().BeFalse();
+        result.Errors.Should().Contain(e => e.PropertyName == nameof(RegisterClinicPatientCommand.Email));
+    }
 }

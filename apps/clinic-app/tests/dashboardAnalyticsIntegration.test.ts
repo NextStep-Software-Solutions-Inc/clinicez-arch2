@@ -235,14 +235,13 @@ describe('Milestone 4: Workstation Dashboard Modernization & PDF Streaming Integ
       expect(dashboardSource).toContain('setAnalyticsStartDate');
       expect(dashboardSource).toContain('setAnalyticsEndDate');
       expect(dashboardSource).toContain('loadAnalytics(analyticsStartDate, analyticsEndDate)');
-      expect(dashboardSource).toContain('Apply Filter');
+      expect(dashboardSource).toContain('Refresh analytics');
     });
 
-    test('3.4 Analytics tab provides 1-click vector PDF actions', () => {
-      expect(dashboardSource).toContain('Export Analytics PDF');
+    test('3.4 Analytics tab provides a single Export PDF action without redundant Print duplicate', () => {
       expect(dashboardSource).toContain('handleExportAnalyticsPdf');
-      expect(dashboardSource).toContain('accessibilityLabel="Export analytics vector PDF"');
-      expect(dashboardSource).toContain('accessibilityLabel="Print analytics vector PDF"');
+      expect(dashboardSource).toContain('accessibilityLabel="Export analytics PDF"');
+      expect(dashboardSource).not.toContain('View / Print PDF');
     });
 
     test('3.5 4-state lifecycle handling (loading, empty, error, active) is present in analytics', () => {
@@ -274,36 +273,34 @@ describe('Milestone 4: Workstation Dashboard Modernization & PDF Streaming Integ
       expect(dashboardSource).toContain("{ value: 'DOCTOR_SHARES', label: 'Doctor shares' }");
     });
 
-    test('4.2 Reports header provides Export PDF and Print vector streaming actions', () => {
-      expect(dashboardSource).toContain('accessibilityLabel="Export report vector PDF"');
-      expect(dashboardSource).toContain('accessibilityLabel="Print report vector PDF"');
-      expect(dashboardSource).toContain('onPress={() => handleExportReportPdf()}');
-      expect(dashboardSource).toContain('disabled={!currentReportReady || isExportingPdf}');
+    test('4.2 Reports header provides Export dropdown (PDF + Excel) for Census/Dispensing and single Export PDF button for PDF-only reports', () => {
+      expect(dashboardSource).toContain('triggerAriaLabel="Export report options"');
+      expect(dashboardSource).toContain("onPress: () => handleExportReportPdf('reports-header-pdf')");
+      expect(dashboardSource).toContain("onPress: () => handleExportCensusExcel('reports-header-excel')");
+      expect(dashboardSource).toContain('accessibilityLabel="Export report PDF"');
+      expect(dashboardSource).toContain("disabled: !currentReportReady || isActionBusy('reports-header-pdf')");
+      expect(dashboardSource).toContain("disabled: !currentReportReady || isActionBusy('reports-header-excel')");
     });
 
-    test('4.3 Individual report cards have direct rightAction export buttons with authenticated streaming URLs', () => {
-      // Daily EOD card
-      expect(dashboardSource).toContain('title="Export Daily EOD PDF"');
-      expect(dashboardSource).toContain('clinicService.getDailyEodPdfUrl(eodDate || eodReport.reportDate)');
-
-      // Morbidity card
-      expect(dashboardSource).toContain('title="Export Morbidity PDF"');
+    test('4.3 Consolidated report export bar routes all 4 statutory report PDFs without duplicate card-level export buttons', () => {
+      // Authenticated streaming URLs wired through getCurrentReportPdfUrl
+      expect(dashboardSource).toContain('clinicService.getDailyEodPdfUrl(eodDate || eodReport?.reportDate)');
       expect(dashboardSource).toContain('clinicService.getMorbidityPdfUrl(');
-
-      // Tax audit card
-      expect(dashboardSource).toContain('title="Export Tax Audit PDF"');
       expect(dashboardSource).toContain('clinicService.getTaxDiscountsPdfUrl(');
-
-      // Doctor shares card
-      expect(dashboardSource).toContain('title="Export Doctor Shares PDF"');
       expect(dashboardSource).toContain('clinicService.getDoctorSharesPdfUrl(');
+
+      // Zero redundant duplicate per-card export buttons
+      expect(dashboardSource).not.toContain('title="Export Daily EOD PDF"');
+      expect(dashboardSource).not.toContain('title="Export Morbidity PDF"');
+      expect(dashboardSource).not.toContain('title="Export Tax Audit PDF"');
+      expect(dashboardSource).not.toContain('title="Export Doctor Shares PDF"');
     });
 
     test('4.4 Reports date range filters allow user-driven report refreshing', () => {
       expect(dashboardSource).toContain('eodDate');
       expect(dashboardSource).toContain('reportsStartDate');
       expect(dashboardSource).toContain('reportsEndDate');
-      expect(dashboardSource).toContain('Apply Date');
+      expect(dashboardSource).toContain('Refresh report');
       expect(dashboardSource).toContain("loadReports('DAILY_EOD', undefined, undefined, eodDate)");
     });
   });

@@ -598,14 +598,19 @@ const styles = StyleSheet.create({
   },
   bentoGrid: {
     width: '100%',
+    minWidth: 0,
   },
   bentoRow: {
+    width: '100%',
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'stretch',
   },
   tile: {
     flex: 1,
+    flexBasis: 0,
     minWidth: 0,
+    overflow: 'hidden',
     borderWidth: 1,
     justifyContent: 'space-between',
   },

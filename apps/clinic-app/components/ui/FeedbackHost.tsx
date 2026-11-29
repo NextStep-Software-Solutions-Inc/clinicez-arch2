@@ -126,13 +126,23 @@ const styles = StyleSheet.create({
   },
   toastLayer: {
     position: Platform.OS === 'web' ? ('fixed' as 'absolute') : 'absolute',
-    top: theme.spacing.lg,
-    left: theme.spacing.lg,
-    right: theme.spacing.lg,
-    alignItems: 'center',
+    ...(Platform.OS === 'web'
+      ? {
+          bottom: theme.spacing.xl,
+          right: theme.spacing.xl,
+          left: theme.spacing.lg,
+          alignItems: 'flex-end' as const,
+        }
+      : {
+          top: theme.sizes.headerHeight + theme.spacing.md,
+          left: theme.spacing.lg,
+          right: theme.spacing.lg,
+          alignItems: 'center' as const,
+          elevation: 999999,
+        }),
     gap: theme.spacing.sm,
-    zIndex: 999999,
-    ...(Platform.OS === 'web' ? {} : { elevation: 999999 }),
+    // Keep clinical toast notifications above full-screen teleconsultation portals (zIndex: 2147483000)
+    zIndex: 2147483640,
     pointerEvents: 'box-none',
   },
 });

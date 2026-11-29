@@ -106,17 +106,25 @@ export default function ProfileHeroCard({
               ) : cleanFacility ? (
                 <View style={styles.metaInline}>
                   <Icon name="clinic" size={theme.fontSizes.xs} color={theme.colors.textMuted} />
-                  <ThemedText variant="small" color={theme.colors.textSecondary}>
+                  <ThemedText variant="small" color={theme.colors.textSecondary} style={{ flexShrink: 1 }}>
                     {cleanFacility}
-                    {planTier ? ` (${planTier} Plan)` : ''}
+                    {planTier
+                      ? ` (${planTier.charAt(0).toUpperCase()}${planTier.slice(1).toLowerCase()} Plan)`
+                      : ''}
                   </ThemedText>
                 </View>
               ) : null}
 
               {cleanEmail ? (
-                <View style={styles.metaInline}>
+                <View style={[styles.metaInline, { flexShrink: 1, minWidth: 0 }]}>
                   <Icon name="mail" size={theme.fontSizes.xs} color={theme.colors.textMuted} />
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
+                  <ThemedText
+                    variant="caption"
+                    color={theme.colors.textMuted}
+                    style={{ flexShrink: 1 }}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
                     Account: {cleanEmail}
                   </ThemedText>
                 </View>
