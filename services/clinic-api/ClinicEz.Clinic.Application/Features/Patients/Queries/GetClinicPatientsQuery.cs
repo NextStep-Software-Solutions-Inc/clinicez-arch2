@@ -551,6 +551,9 @@ public sealed class GetClinicPatientsQueryHandler : IRequestHandler<GetClinicPat
                 p.PreferredName,
                 p.Nationality,
                 p.Religion,
+                p.AvatarUrl,
+                p.AvatarEncryptionAlgorithm,
+                p.AvatarEncryptedHash,
                 p.IsDeceased,
                 p.DeceasedAt,
                 p.HasActiveSafetyAlert,
@@ -759,7 +762,8 @@ public sealed class GetClinicPatientsQueryHandler : IRequestHandler<GetClinicPat
                 Addresses: p.Addresses.Count > 0 ? p.Addresses : null,
                 Guardians: p.Guardians.Count > 0 ? p.Guardians : null,
                 ActiveQueueTickets: activeTicketsList,
-                UpdatedAt: p.UpdatedAt ?? p.CreatedAt);
+                UpdatedAt: p.UpdatedAt ?? p.CreatedAt,
+                AvatarUrl: PatientAvatarUrlResolver.Resolve(p.Id, p.AvatarUrl, p.AvatarEncryptionAlgorithm, p.AvatarEncryptedHash));
         }).ToList().AsReadOnly();
     }
 }

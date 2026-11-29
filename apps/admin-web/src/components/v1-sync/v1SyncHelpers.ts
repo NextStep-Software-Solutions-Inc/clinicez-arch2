@@ -2,6 +2,8 @@ import type { AdminMeDto, AdminTenantDto } from '@/services/admin.service';
 import { canManageMigrations } from '@/constants/permissions';
 import type { SelectFieldOption } from '@/components/ui';
 import type {
+  ConflictRecordStatus,
+  FieldDiffClassification,
   StorageObjectStatus,
   StorageSourceProvider,
   StorageTargetPlane,
@@ -321,12 +323,15 @@ export const STORAGE_ATTENTION_STATUS_OPTIONS: readonly SelectFieldOption[] = [
 export const STORAGE_PLANE_FILTER_OPTIONS: readonly SelectFieldOption[] = [
   { value: '', label: 'All Copies' },
   { value: 'CLINIC_ATTACHMENT', label: 'Clinic Files' },
+  { value: 'CLINIC_PATIENT_AVATAR', label: 'Clinic Avatars' },
   { value: 'PATIENT_FILE', label: 'Patient Files' },
+  { value: 'PATIENT_AVATAR', label: 'Patient Avatars' },
 ];
 
 export const STORAGE_LOG_SOURCE_FILTER_OPTIONS: readonly SelectFieldOption[] = [
   { value: '', label: 'All Sources' },
   { value: 'AZURE_BLOB_1', label: 'Primary Storage' },
+  { value: 'VERCEL_BLOB', label: 'Vercel Blob' },
   { value: 'GOOGLE_DRIVE', label: 'Google Drive' },
   { value: 'AZURE_BLOB_2', label: 'Legacy Storage' },
   { value: 'OTHER', label: 'Other Source' },
@@ -777,8 +782,12 @@ export function formatStoragePlane(plane: StorageTargetPlane | string): string {
   switch (plane) {
     case 'CLINIC_ATTACHMENT':
       return 'Clinic Files';
+    case 'CLINIC_PATIENT_AVATAR':
+      return 'Clinic Avatars';
     case 'PATIENT_FILE':
       return 'Patient Files';
+    case 'PATIENT_AVATAR':
+      return 'Patient Avatars';
     default:
       return 'File Copy';
   }
@@ -788,6 +797,8 @@ export function formatStorageProvider(provider: StorageSourceProvider | string):
   switch (provider) {
     case 'AZURE_BLOB_1':
       return 'Primary Storage';
+    case 'VERCEL_BLOB':
+      return 'Vercel Blob';
     case 'AZURE_BLOB_2':
       return 'Legacy Storage';
     case 'GOOGLE_DRIVE':
@@ -810,7 +821,10 @@ export function formatStorageLocationPreview(item: {
   const before = `${providerLabel} / …/${idToken}`;
 
   if (item.status === 'MIGRATED' || item.status === 'VERIFIED') {
-    if (item.targetPlane === 'CLINIC_ATTACHMENT') {
+    if (
+      item.targetPlane === 'CLINIC_ATTACHMENT' ||
+      item.targetPlane === 'CLINIC_PATIENT_AVATAR'
+    ) {
       const tenantPart = item.tenantId ? `${item.tenantId} / ` : '';
       return {
         before,
@@ -1011,4 +1025,52 @@ export function buildRunsHeadFingerprint(runs: readonly SyncRunRecordDto[]): str
     .map((r) => `${r.id}:${r.status}:${r.completedAt ?? ''}:${r.errorMessage ?? ''}`)
     .join(',');
   return `${runs.length}|${runningCount}|${head}`;
+}
+
+export function formatFieldDiffClassification(
+  classification: FieldDiffClassification | string
+): { label: string; tone: 'success' | 'danger' | 'warning' | 'info' | 'neutral' } {
+  switch (classification) {
+    case 'V2_FILLED_EMPTY':
+      return { label: 'v2 Filled Empty', tone: 'success' };
+    case 'V2_CLEARED_VALUE':
+      return { label: 'v2 Cleared Value', tone: 'danger' };
+    case 'FORMAT_ONLY':
+      return { label: 'Format Only', tone: 'info' };
+    case 'MODIFIED':
+      return { label: 'Modified', tone: 'warning' };
+    case 'UNCHANGED':
+    default:
+      return { label: 'Unchanged', tone: 'neutral' };
+  }
+}
+
+export function formatConflictRecordStatus(
+  status: ConflictRecordStatus | string
+): { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' } {
+  switch (status) {
+    case 'ACTIVE':
+      return { label: 'Active', tone: 'success' };
+    case 'SOFT_DELETED':
+      return { label: 'Soft-Deleted', tone: 'danger' };
+    case 'MISSING_OR_OUT_OF_SCOPE':
+      return { label: 'Missing / Out of Scope', tone: 'warning' };
+    case 'MISSING':
+      return { label: 'Missing', tone: 'danger' };
+    case 'UNAVAILABLE':
+    default:
+      return { label: 'Metadata Only', tone: 'neutral' };
+  }
+}
+
+export function compareConflictTimestamps(
+  v1Iso: string | null | undefined,
+  v2Iso: string | null | undefined
+): 'v1' | 'v2' | 'equal' | 'unknown' {
+  if (!v1Iso || !v2Iso) return 'unknown';
+  const t1 = Date.parse(v1Iso);
+  const t2 = Date.parse(v2Iso);
+  if (Number.isNaN(t1) || Number.isNaN(t2)) return 'unknown';
+  if (Math.abs(t1 - t2) < 1000) return 'equal';
+  return t2 > t1 ? 'v2' : 'v1';
 }

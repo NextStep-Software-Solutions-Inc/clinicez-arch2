@@ -773,7 +773,8 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
             Addresses: addressesDto,
             Guardians: guardiansDto,
             StructuredAllergies: structuredAllergiesDto,
-            UpdatedAt: p.UpdatedAt ?? p.CreatedAt);
+            UpdatedAt: p.UpdatedAt ?? p.CreatedAt,
+            AvatarUrl: Queries.PatientAvatarUrlResolver.Resolve(p));
     }
 
     public static List<PatientAddressDto>? MapAddresses(IEnumerable<PatientAddress>? addresses)
