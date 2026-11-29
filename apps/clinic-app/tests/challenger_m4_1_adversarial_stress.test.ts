@@ -472,19 +472,20 @@ describe('Milestone 4 Adversarial Challenge: Challenger 1 Empirical Stress Tests
       const dashboardPath = path.resolve(__dirname, '../navigation/screens/Dashboard.screen.tsx');
       const content = fs.readFileSync(dashboardPath, 'utf8');
 
-      // Top Reports header actions
-      expect(content).toContain('accessibilityLabel="Export report vector PDF"');
-      expect(content).toContain('accessibilityLabel="Print report vector PDF"');
+      // Top Reports header unified PDF export actions
+      expect(content).toContain('accessibilityLabel="Export report PDF"');
+      expect(content).toContain('handleExportReportPdf');
 
-      // Individual report card rightActions
-      expect(content).toContain('Export Daily EOD PDF');
-      expect(content).toContain('Export Morbidity PDF');
-      expect(content).toContain('Export Tax Audit PDF');
-      expect(content).toContain('Export Doctor Shares PDF');
+      // All statutory report PDF endpoints wired into getCurrentReportPdfUrl
+      expect(content).toContain('clinicService.getDailyEodPdfUrl(');
+      expect(content).toContain('clinicService.getMorbidityPdfUrl(');
+      expect(content).toContain('clinicService.getTaxDiscountsPdfUrl(');
+      expect(content).toContain('clinicService.getDoctorSharesPdfUrl(');
+      expect(content).toContain('clinicService.getCensusPdfUrl(');
 
-      // Analytics header vector PDF actions
-      expect(content).toContain('accessibilityLabel="Export analytics vector PDF"');
-      expect(content).toContain('accessibilityLabel="Print analytics vector PDF"');
+      // Analytics header PDF export action
+      expect(content).toContain('accessibilityLabel="Export analytics PDF"');
+      expect(content).toContain('handleExportAnalyticsPdf');
     });
   });
 

@@ -34,21 +34,22 @@ export function useResolvedThemeColors(): Record<ThemeColor, string> {
  */
 export function buildCleanNumericTicks(
   effectiveMax: number,
-  options: { isCurrency?: boolean; tickCount?: number } = {}
+  options: { isCurrency?: boolean; tickCount?: number; minValue?: number } = {}
 ): { ratio: number; val: number; label: string }[] {
-  const { isCurrency = false, tickCount = 4 } = options;
-  const safeMax = Math.max(1, effectiveMax);
+  const { isCurrency = false, tickCount = 4, minValue = 0 } = options;
+  const safeMin = Number.isFinite(minValue) && minValue < 0 ? minValue : 0;
+  const safeMax = Math.max(safeMin < 0 ? 0 : 1, effectiveMax);
 
   const formatVal = (val: number): string => {
     if (isCurrency) {
-      if (val >= 1000000) return `₱${(val / 1000000).toFixed(1)}M`;
-      if (val >= 1000) return `₱${Math.round(val / 1000)}k`;
+      if (Math.abs(val) >= 1000000) return `₱${(val / 1000000).toFixed(1)}M`;
+      if (Math.abs(val) >= 1000) return `₱${Math.round(val / 1000)}k`;
       return `₱${Math.round(val)}`;
     }
     return `${Math.round(val)}`;
   };
 
-  if (!isCurrency && safeMax < tickCount) {
+  if (!isCurrency && safeMin === 0 && safeMax < tickCount) {
     const intMax = Math.max(1, Math.ceil(safeMax));
     const ticks: { ratio: number; val: number; label: string }[] = [];
     for (let v = 0; v <= intMax; v++) {
@@ -57,9 +58,10 @@ export function buildCleanNumericTicks(
     return ticks;
   }
 
+  const range = Math.max(1, safeMax - safeMin);
   const ratios = Array.from({ length: tickCount }, (_, i) => i / (tickCount - 1));
   const raw = ratios.map((ratio) => {
-    const val = ratio * safeMax;
+    const val = safeMin + ratio * range;
     return { ratio, val, label: formatVal(val) };
   });
 

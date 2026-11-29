@@ -42,7 +42,15 @@ const WAVE_VIEW_HEIGHT = 14;
 const WAVE_STYLE_TAG_ID = 'clinicez-m3-progress-keyframes';
 
 function ensureWebProgressKeyframes() {
-  if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+  if (
+    Platform.OS !== 'web' ||
+    typeof document === 'undefined' ||
+    typeof document.getElementById !== 'function' ||
+    typeof document.createElement !== 'function' ||
+    !document.head
+  ) {
+    return;
+  }
   if (document.getElementById(WAVE_STYLE_TAG_ID)) return;
   const styleEl = document.createElement('style');
   styleEl.id = WAVE_STYLE_TAG_ID;

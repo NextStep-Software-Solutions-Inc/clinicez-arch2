@@ -38,6 +38,8 @@ function formatMessageTime(iso?: string): string {
 }
 
 export interface ClinicInCallChatPanelProps {
+  conversationId?: string;
+  conversationScope?: string;
   conversationTitle: string;
   scopeLabel: string;
   messages: ThreadMessage[];

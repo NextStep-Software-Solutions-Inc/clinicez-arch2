@@ -931,8 +931,8 @@ describe('Modal Stacking System — Nested & Layered Modals', () => {
       expect(openScreeningMarkup).toContain('History &amp; Risk');
       expect(openScreeningMarkup).toContain('Physical Exam &amp; Labs');
       expect(openScreeningMarkup).toContain('Summary &amp; Sign-Off');
-      expect(openScreeningMarkup).toContain('Intake &amp; PhilPEN');
-      expect(openScreeningMarkup).toContain('Disposition');
+      expect(openScreeningMarkup).toContain('Intake &amp; Risk');
+      expect(openScreeningMarkup).toContain('Outcome &amp; Sign-Off');
     });
 
     test('R4: Multi-level sub-modals layer on top and preserve parent intact on close', () => {

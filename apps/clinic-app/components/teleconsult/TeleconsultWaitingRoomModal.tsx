@@ -834,6 +834,8 @@ const SyncedPatientThreadChat: React.FC<TeleconsultInCallChatDrawerProps> = ({
 
   return (
     <ClinicInCallChatPanel
+      conversationId={activeConvId || callId}
+      conversationScope={matchedConv?.scope}
       conversationTitle={patientName}
       scopeLabel={matchedConv?.scope === 'PatientFacility' ? 'Patient Request' : 'In-Call'}
       messages={mergedMessages}
@@ -868,6 +870,7 @@ export const TeleconsultInCallChatDrawer: React.FC<TeleconsultInCallChatDrawerPr
 
   return (
     <ClinicInCallChatPanel
+      conversationId={props.callId}
       conversationTitle={props.patientName}
       scopeLabel="In-Call"
       messages={props.dataChannelMessages}
@@ -2481,15 +2484,16 @@ export function ActiveTeleconsultModal({
     [activeTheme.resolvedColors, isDarkTheme],
   );
 
+  const sessionParticipants = session.participants ?? [];
   const isLocalSpeaking = Boolean(
-    session.participants.find((p) => p.isLocal)?.isSpeaking || mediaAdapter.isLocalSpeaking(),
+    sessionParticipants.find((p) => p.isLocal)?.isSpeaking || mediaAdapter.isLocalSpeaking(),
   );
 
   // Merge live LiveKit remote snapshots with session participant labels so every remote tile has accurate name/role/tracks/speaking state
   const resolvedRemoteEntries = (() => {
     void mediaRevision;
     const sessionRemotesById = new Map(
-      session.participants.filter((p) => !p.isLocal).map((p) => [p.identity, p]),
+      sessionParticipants.filter((p) => !p.isLocal).map((p) => [p.identity, p]),
     );
     return remoteParticipants.map((rp) => {
       const sp = sessionRemotesById.get(rp.identity);
@@ -2997,7 +3001,7 @@ export function ActiveTeleconsultModal({
           onSharePatientLink={handleSharePatientLink}
           patientPin={activeInvite?.otp}
           onCopyPatientPin={handleCopyPatientPin}
-          participants={session.participants}
+          participants={sessionParticipants}
           hasRemoteParticipant={hasRemoteParticipant}
           onMessagePatient={handleMessagePatient}
           onTogglePip={handleTogglePip}
@@ -3219,7 +3223,7 @@ export function ActiveTeleconsultModal({
             <ClinicParticipantsSidebar
               selfName={authenticatedStaffName}
               participantName={resolvedPatientName}
-              participants={session.participants}
+              participants={sessionParticipants}
               hasRemoteParticipant={hasRemoteParticipant}
               isMicEnabled={session.mediaTracks.isMicEnabled}
               isCameraEnabled={session.mediaTracks.isCameraEnabled}

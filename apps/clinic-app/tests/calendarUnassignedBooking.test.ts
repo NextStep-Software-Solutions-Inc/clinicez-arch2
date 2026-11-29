@@ -366,7 +366,7 @@ describe('Calendar Unassigned Provider & Race-Free Booking Suite', () => {
   // 2. R3: Responsive 7-Column Month View Without Desktop Clipping
   // =========================================================================
   describe('2. Responsive MonthView Geometry', () => {
-    test('MonthView on desktop applies desktopGridWrapper (width 100%, minWidth 100%) and hides scrollbar', () => {
+    test('MonthView on desktop applies desktopGridWrapper (width 100%, maxWidth 100%, minWidth 0) without horizontal ScrollView', () => {
       mockWindowWidth = 1280;
 
       const html = renderToStaticMarkup(
@@ -381,11 +381,13 @@ describe('Calendar Unassigned Provider & Race-Free Booking Suite', () => {
         })
       );
 
-      // ScrollView showsHorizontalScrollIndicator is false on desktop
-      expect(html).toContain('data-shows-horizontal-scroll-indicator="false"');
-      // Grid wrapper includes width 100% and minWidth 100%
+      // On desktop, MonthView renders a non-scrolling 100%-width container (no horizontal ScrollView)
+      expect(html).not.toContain('data-component="ScrollView"');
+      // Grid wrapper includes width 100%, maxWidth 100%, minWidth 0, and overflow hidden
       expect(html).toContain('&quot;width&quot;:&quot;100%&quot;');
-      expect(html).toContain('&quot;minWidth&quot;:&quot;100%&quot;');
+      expect(html).toContain('&quot;maxWidth&quot;:&quot;100%&quot;');
+      expect(html).toContain('&quot;minWidth&quot;:0');
+      expect(html).toContain('&quot;overflow&quot;:&quot;hidden&quot;');
     });
 
     test('MonthView on compact screen enables horizontal scrollbar', () => {
@@ -420,8 +422,8 @@ describe('Calendar Unassigned Provider & Race-Free Booking Suite', () => {
         })
       );
 
-      // Check cell styling contains maxWidth 14.2857% and overflow hidden
-      expect(html).toContain('&quot;maxWidth&quot;:&quot;14.2857%&quot;');
+      // Check cell styling contains maxWidth 14.285714% (100% / 7 columns) and overflow hidden
+      expect(html).toContain('&quot;maxWidth&quot;:&quot;14.285714%&quot;');
       expect(html).toContain('&quot;minWidth&quot;:0');
       expect(html).toContain('&quot;overflow&quot;:&quot;hidden&quot;');
     });

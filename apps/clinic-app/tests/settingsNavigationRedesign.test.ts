@@ -487,8 +487,8 @@ describe('Settings Dual-Mode Navigation Redesign & Issue #163 Regression Suite',
     expect(expandedMarkup).not.toContain('Clinic Info &amp; Hours');
   });
 
-  test('8. SettingsVerticalRail (Mode A): 216px rail with 5 group headers, badges, full-width filter, and icon-only switcher', () => {
-    expect(SETTINGS_VERTICAL_RAIL_WIDTH).toBe(216);
+  test('8. SettingsVerticalRail (Mode A): 244px rail with 5 group headers, badges, full-width filter, and icon-only switcher', () => {
+    expect(SETTINGS_VERTICAL_RAIL_WIDTH).toBe(244);
 
     const railMarkup = renderToStaticMarkup(
       React.createElement(SettingsVerticalRail, {
@@ -503,7 +503,7 @@ describe('Settings Dual-Mode Navigation Redesign & Issue #163 Regression Suite',
     );
 
     expect(railMarkup).toContain('data-testid="settings-vertical-rail"');
-    expect(railMarkup).toContain('&quot;width&quot;:216');
+    expect(railMarkup).toContain('&quot;width&quot;:244');
     expect(railMarkup).toContain('OVERVIEW');
     expect(railMarkup).toContain('IDENTITY &amp; BRANDING');
     expect(railMarkup).toContain('CLINICAL &amp; FRONT DESK');
@@ -692,9 +692,9 @@ describe('Settings Dual-Mode Navigation Redesign & Issue #163 Regression Suite',
     expect(settingsScreenSource).toContain('}, [incomingTab, incomingOpenAddStaff]);');
     expect(settingsScreenSource).not.toContain('[incomingTab, incomingOpenAddStaff, activeTab');
 
-    // 4. SettingsTabBar & SettingsVerticalRail containers apply subtle floating elevation (...theme.shadows.sm)
-    expect(tabBarSource).toContain('...theme.shadows.sm');
-    expect(railSource).toContain('...theme.shadows.sm');
+    // 4. SettingsTabBar & SettingsVerticalRail active items apply subtle brand elevation (...theme.shadows.brandSubtle)
+    expect(tabBarSource).toContain('...theme.shadows.brandSubtle');
+    expect(railSource).toContain('...theme.shadows.brandSubtle');
 
     // 5. SettingsScreen wires usePersistedScrollPosition across browser refreshes with resetScrollPosition on tab change
     expect(settingsScreenSource).toContain('usePersistedScrollPosition');

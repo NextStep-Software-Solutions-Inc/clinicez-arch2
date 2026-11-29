@@ -85,9 +85,10 @@ describe('Part 1 Requirement R3: Clinical Safety & UI/UX Expert Compliance', () 
     test('TeleconsultWaitingRoom gates 2.5s doctor admission behind EXPO_PUBLIC_DEMO_TELECONSULT and purges mock appointmentId', () => {
       const content = readApp('navigation/screens/teleconsult/TeleconsultWaitingRoom.screen.tsx');
       expect(content.includes('EXPO_PUBLIC_DEMO_TELECONSULT')).toBe(true);
-      expect(
-        content.includes('Teleconsultation session will connect once your physician initiates the call room')
-      ).toBe(true);
+      expect(content.includes('setIsReadyToAdmit(false);')).toBe(true);
+      expect(content.includes('Boolean(callData.joinToken)')).toBe(true);
+      expect(content.includes('disabled={!isReadyToAdmit || isPrepaidBlocked}')).toBe(true);
+      expect(content.includes('Waiting for the clinician to start...')).toBe(true);
       expect(content.includes('APT-TC-001')).toBe(false);
     });
 

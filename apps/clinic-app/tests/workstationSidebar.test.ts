@@ -6,8 +6,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 (globalThis as any).__DEV__ = true;
 
 const createMockComponent = (name: string) => {
-  const Comp = ({ children, accessibilityLabel, accessibilityRole, placeholder, value, onPress, title, source, resizeMode, style }: any) =>
-    React.createElement(
+  const Comp = ({ children, accessibilityLabel, accessibilityRole, placeholder, value, onPress, title, source, resizeMode, style, dataSet }: any) => {
+    const resolvedStyle = typeof style === 'function' ? style({ pressed: false, hovered: false }) : style;
+    return React.createElement(
       'div',
       {
         'data-component': name,
@@ -16,12 +17,15 @@ const createMockComponent = (name: string) => {
         ...(placeholder ? { 'data-placeholder': placeholder } : {}),
         ...(value !== undefined ? { 'data-value': value } : {}),
         ...(title ? { 'data-title': title } : {}),
+        ...(dataSet?.uiTooltip ? { 'data-ui-tooltip': dataSet.uiTooltip } : {}),
+        ...(dataSet?.tooltipTrigger ? { 'data-tooltip-trigger': dataSet.tooltipTrigger } : {}),
         ...(source?.uri ? { 'data-src': source.uri } : {}),
-        ...(style ? { 'data-style': JSON.stringify(style) } : {}),
+        ...(resolvedStyle ? { 'data-style': JSON.stringify(resolvedStyle) } : {}),
         onClick: onPress,
       },
       title ?? placeholder ?? children
     );
+  };
   Comp.displayName = name;
   return Comp;
 };
@@ -299,7 +303,7 @@ describe('WorkstationSidebar Component', () => {
     expect(html).not.toContain('Scan patient QR');
   });
 
-  test('renders compact icon-rail mode (72px) without label texts', () => {
+  test('renders compact icon-rail mode (72px) with web tooltips and faded label opacity', () => {
     const html = renderToStaticMarkup(
       React.createElement(WorkstationSidebar, {
         currentRoute: 'Patients',
@@ -309,13 +313,15 @@ describe('WorkstationSidebar Component', () => {
       })
     );
 
-    // In icon mode, labels are in title/accessibility attributes, not rendered in body text
-    expect(html).toContain('data-title="Patients"');
+    // In icon mode, labels are surfaced via canonical web tooltip and accessibility attributes while label opacity fades to 0
+    expect(html).toContain('data-ui-tooltip="Patients"');
+    expect(html).toContain('data-tooltip-trigger="always"');
     expect(html).toContain('aria-label="Patients"');
+    expect(html).toContain('&quot;opacity&quot;:0');
     expect(html).not.toContain('Clinic workstation');
   });
 
-  test('has elevated zIndex and visible overflow in icon mode for floating tooltips', () => {
+  test('has elevated zIndex and clipped overflow in icon mode for smooth width transitions with portal tooltips', () => {
     const html = renderToStaticMarkup(
       React.createElement(WorkstationSidebar, {
         currentRoute: 'Patients',
@@ -326,7 +332,7 @@ describe('WorkstationSidebar Component', () => {
     );
 
     expect(html).toContain('&quot;zIndex&quot;:100');
-    expect(html).toContain('&quot;overflow&quot;:&quot;visible&quot;');
+    expect(html).toContain('&quot;overflow&quot;:&quot;hidden&quot;');
   });
 
   test('renders active user menu in footer', () => {
@@ -338,7 +344,7 @@ describe('WorkstationSidebar Component', () => {
     );
 
     expect(html).toContain('Wave Ambray');
-    expect(html).toContain('Clinic Administrator');
+    expect(html).toContain('data-ui-tooltip="Wave Ambray (Clinic Administrator) - My Profile &amp; Preferences"');
   });
 
   afterAll(() => {

@@ -478,7 +478,13 @@ function SpinningIconGlyph({
       : '0deg';
 
   useEffect(() => {
-    if (isWeb && typeof document !== 'undefined') {
+    if (
+      isWeb &&
+      typeof document !== 'undefined' &&
+      typeof document.getElementById === 'function' &&
+      typeof document.createElement === 'function' &&
+      document.head
+    ) {
       const styleId = 'clinicez-spin-style-v2';
       if (!document.getElementById(styleId)) {
         const styleEl = document.createElement('style');

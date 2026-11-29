@@ -8,6 +8,12 @@ const modalPath = path.join(
 );
 const modalSource = fs.readFileSync(modalPath, 'utf8');
 
+const drawersPath = path.join(
+  import.meta.dir,
+  '../components/teleconsult/TeleconsultInCallDrawers.tsx',
+);
+const drawersSource = fs.readFileSync(drawersPath, 'utf8');
+
 describe('Clinic Teleconsult Mobile Stage & Auto Orientation', () => {
   it('1. fullScreenStage preserves challenger_m9 layout invariants while capping to dynamic viewport bounds', () => {
     const fullScreenStyleMatch = modalSource.match(/fullScreenStage:\s*\{([\s\S]*?)\},/);
@@ -38,19 +44,20 @@ describe('Clinic Teleconsult Mobile Stage & Auto Orientation', () => {
   it('3. ActiveTeleconsultModal wires useAutoVideoOrientation across CallStage, CallWaitingRoom, and docked PiP', () => {
     expect(modalSource).toContain('useAutoVideoOrientation({');
 
-    const callStageMatch = modalSource.match(/<CallStage([\s\S]*?)\/>/);
+    const callStageMatch = modalSource.match(/<CallStage([\s\S]*?)renderParticipantsDrawer=/);
     expect(callStageMatch).not.toBeNull();
     expect(callStageMatch![1]).toContain('videoOrientation={videoOrientation}');
     expect(callStageMatch![1]).toContain('onToggleOrientation={handleToggleOrientation}');
+    expect(callStageMatch![1]).toContain('const isLocalScreen = session.mediaTracks.isScreenSharing;');
     expect(callStageMatch![1]).toContain(
-      'onIntrinsicDimensions={!session.mediaTracks.isScreenSharing ? reportVideoDimensions : undefined}',
+      'onIntrinsicDimensions={!isLocalScreen ? reportVideoDimensions : undefined}',
     );
 
-    const waitingRoomMatch = modalSource.match(/<CallWaitingRoom([\s\S]*?)\/>/);
+    const waitingRoomMatch = modalSource.match(/<CallWaitingRoom([\s\S]*?)renderVideoPreview=[\s\S]*?onIntrinsicDimensions=\{reportVideoDimensions\}/);
     expect(waitingRoomMatch).not.toBeNull();
-    expect(waitingRoomMatch![1]).toContain('videoOrientation={videoOrientation}');
-    expect(waitingRoomMatch![1]).toContain('onToggleOrientation={handleToggleOrientation}');
-    expect(waitingRoomMatch![1]).toContain('onIntrinsicDimensions={reportVideoDimensions}');
+    expect(waitingRoomMatch![0]).toContain('videoOrientation={videoOrientation}');
+    expect(waitingRoomMatch![0]).toContain('onToggleOrientation={handleToggleOrientation}');
+    expect(waitingRoomMatch![0]).toContain('onIntrinsicDimensions={reportVideoDimensions}');
 
     const dockedPipMatch = modalSource.match(/styles\.dockedPipSelfInset([\s\S]*?)pointerEvents="none"/);
     expect(dockedPipMatch).not.toBeNull();
@@ -78,7 +85,8 @@ describe('Clinic Teleconsult Mobile Stage & Auto Orientation', () => {
     expect(modalSource).toContain('onClose={handleToggleChat}');
     expect(modalSource).toContain('onClose={onClose}');
     expect(modalSource).toContain('onClose={props.onClose}');
-    expect(modalSource).toContain('renderCloseIcon={() => (');
+    expect(drawersSource).toContain('testID="btn-close-chat-drawer"');
+    expect(drawersSource).toContain('onPress={onClose}');
 
     expect(modalSource).toContain('const isCompactScreen = viewportWidth > 0 && viewportWidth < 640;');
     expect(modalSource).toContain('isCompactScreen && styles.overlayCompact');

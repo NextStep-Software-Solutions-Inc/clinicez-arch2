@@ -62,6 +62,9 @@ mock.module('react-native', () => ({
     spring: () => ({ start: (cb?: any) => cb && cb() }),
     sequence: () => ({ start: (cb?: any) => cb && cb() }),
     parallel: () => ({ start: (cb?: any) => cb && cb() }),
+    loop: () => ({ start: (cb?: any) => cb && cb(), stop: () => {} }),
+    View: createMockComponent('Animated.View'),
+    Text: createMockComponent('Animated.Text'),
   },
   processColor: (c: any) => c,
   Alert: { alert: () => {} },
@@ -218,7 +221,7 @@ describe('Issue #165: Pediatric Vitals Dialog & Triage UX', () => {
 
       // The collapsible disclosure button is present
       expect(html).toContain('data-testid="toggle-advanced-anthropometrics"');
-      expect(html).toContain('Advanced Anthropometrics (Waist &amp; Hip)');
+      expect(html).toContain('Add Waist &amp; Hip Measurements (Optional)');
     });
 
     test('reveals Waist and Hip Circumference inputs when pediatric form has existing waist or hip data', () => {
@@ -241,7 +244,7 @@ describe('Issue #165: Pediatric Vitals Dialog & Triage UX', () => {
       // Since waistCircumference is populated, disclosure is auto-expanded
       expect(html).toContain('Waist Circumference (cm)');
       expect(html).toContain('Hip Circumference (cm)');
-      expect(html).toContain('Hide Advanced Anthropometrics');
+      expect(html).toContain('Hide Waist &amp; Hip Measurements');
 
       // Omission of adult metabolic targets is preserved even when expanded
       expect(html).not.toContain('Target &lt; 90 cm');
@@ -260,8 +263,8 @@ describe('Issue #165: Pediatric Vitals Dialog & Triage UX', () => {
         })
       );
 
-      // Adult inputs are present directly in the grid
-      expect(htmlMale).toContain('Waist Circumference (cm) [M &lt; 90]');
+      // Adult inputs are present directly in the grid with sex-specific metabolic target placeholders
+      expect(htmlMale).toContain('Waist Circumference (cm)');
       expect(htmlMale).toContain('Target &lt; 90 cm');
       expect(htmlMale).toContain('Hip Circumference (cm)');
 
@@ -277,7 +280,7 @@ describe('Issue #165: Pediatric Vitals Dialog & Triage UX', () => {
           cohort: adultFemaleCohort,
         })
       );
-      expect(htmlFemale).toContain('Waist Circumference (cm) [F &lt; 80]');
+      expect(htmlFemale).toContain('Waist Circumference (cm)');
       expect(htmlFemale).toContain('Target &lt; 80 cm');
     });
   });

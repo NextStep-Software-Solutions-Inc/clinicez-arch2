@@ -18,8 +18,11 @@ const createMockComponent = (name: string) => {
     title,
     disabled,
     testID,
-  }: any) =>
-    React.createElement(
+    style,
+  }: any) => {
+    const resolvedStyle =
+      typeof style === 'function' ? style({ pressed: false, hovered: false }) : style;
+    return React.createElement(
       'div',
       {
         'data-component': name,
@@ -31,11 +34,13 @@ const createMockComponent = (name: string) => {
         ...(value !== undefined ? { 'data-value': String(value) } : {}),
         ...(title ? { 'data-title': title } : {}),
         ...(disabled !== undefined ? { 'data-disabled': String(disabled) } : {}),
+        ...(resolvedStyle !== undefined ? { 'data-style': JSON.stringify(resolvedStyle) } : {}),
         onClick: onPress,
       },
       title,
       children
     );
+  };
   Comp.displayName = name;
   return Comp;
 };
@@ -412,17 +417,25 @@ describe('Staff Management UX & Helper Enhancements', () => {
     const smEl = Chip({ label: 'Active (9)', active: true, onPress: () => {}, size: 'sm' }) as any;
     const mdEl = Chip({ label: 'Doctor', active: false, onPress: () => {} }) as any;
 
-    const smStyles = (smEl.props.style as any[]).filter(Boolean);
-    const mdStyles = (mdEl.props.style as any[]).filter(Boolean);
-
-    expect(smStyles.some((s) => s.paddingVertical === 4 && s.paddingHorizontal === 10)).toBe(true);
-    expect(mdStyles.some((s) => s.paddingVertical === 4)).toBe(false);
-    expect(smEl.props.children.props.variant).toBe('captionBold');
-    expect(mdEl.props.children.props.variant).toBe('small');
+    expect(smEl.props.size).toBe('sm');
+    expect(mdEl.props.size).toBe('md');
 
     const smMarkup = renderToStaticMarkup(
-      React.createElement(Chip, { label: 'All (15)', active: false, onPress: () => {}, size: 'sm' })
+      React.createElement(Chip, { label: 'Active (9)', active: true, onPress: () => {}, size: 'sm' })
     );
-    expect(smMarkup).toContain('All (15)');
+    const mdMarkup = renderToStaticMarkup(
+      React.createElement(Chip, { label: 'Doctor', active: false, onPress: () => {} })
+    );
+
+    expect(smMarkup).toContain('Active (9)');
+    expect(smMarkup).toContain('&quot;paddingVertical&quot;:4');
+    expect(smMarkup).toContain('&quot;paddingLeft&quot;:10');
+    expect(smMarkup).toContain('&quot;fontSize&quot;:12');
+    expect(smMarkup).toContain('&quot;fontWeight&quot;:&quot;600&quot;');
+
+    expect(mdMarkup).toContain('Doctor');
+    expect(mdMarkup).not.toContain('&quot;paddingVertical&quot;:4');
+    expect(mdMarkup).toContain('&quot;paddingLeft&quot;:12');
+    expect(mdMarkup).toContain('&quot;fontSize&quot;:13');
   });
 });

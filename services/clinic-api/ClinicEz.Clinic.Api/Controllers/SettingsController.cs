@@ -107,15 +107,14 @@ public sealed class SettingsController : ControllerBase
     /// <summary>
     /// Workspace brand (display name, logo, accent) and regional defaults inherited from the tenant's workspace.
     /// Any signed-in staff member may read it - the console uses it to theme itself.
+    /// Returns HTTP 200 with null data when no workspace profile has been synced yet so the workstation falls back cleanly without 404 console noise.
     /// </summary>
     [HttpGet("workspace-profile")]
     [Authorize]
-    public async Task<ActionResult<ApiResponse<WorkspaceProfile>>> GetWorkspaceProfile(CancellationToken ct)
+    public async Task<ActionResult<ApiResponse<WorkspaceProfile?>>> GetWorkspaceProfile(CancellationToken ct)
     {
         var profile = await _sender.Send(new GetWorkspaceProfileQuery(), ct);
-        return profile is null
-            ? NotFound(ApiResponse<WorkspaceProfile>.Fail("Workspace profile is not available yet."))
-            : Ok(ApiResponse<WorkspaceProfile>.Success(profile));
+        return Ok(ApiResponse<WorkspaceProfile?>.Success(profile));
     }
 
     [HttpPut]

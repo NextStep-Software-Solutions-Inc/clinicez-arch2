@@ -25,7 +25,14 @@ const CHIP_COLLAPSE_MS = 220;
 let chipMotionStylesInjected = false;
 
 function ensureChipMotionStyles(): void {
-  if (chipMotionStylesInjected || Platform.OS !== 'web' || typeof document === 'undefined') {
+  if (
+    chipMotionStylesInjected ||
+    Platform.OS !== 'web' ||
+    typeof document === 'undefined' ||
+    typeof document.getElementById !== 'function' ||
+    typeof document.createElement !== 'function' ||
+    !document.head
+  ) {
     return;
   }
   if (document.getElementById(CHIP_MOTION_STYLE_ID)) {

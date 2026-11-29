@@ -204,8 +204,8 @@ describe('Challenger 2 — Milestone 1 Frontend Empirical Stress Test Suite', ()
       // Check PatientFilter type union definition
       expect(screenCode).toContain("'ALL' | 'MY_PATIENTS' | 'STUDENTS' | 'EMPLOYEES' | 'ALERTS' | 'SENIOR_PWD'");
 
-      // Extract options passed into SegmentedControl<PatientFilter>
-      const segmentedControlMatch = screenCode.match(/<SegmentedControl<PatientFilter>[\s\S]*?options=\{\[([\s\S]*?)\]\}/);
+      // Extract options passed into segmented Tabs<PatientFilter>
+      const segmentedControlMatch = screenCode.match(/<Tabs<PatientFilter>[\s\S]*?variant="segmented"[\s\S]*?options=\{\(\[([\s\S]*?)\]\s+as\s+TabOption<PatientFilter>\[\]\)/);
       expect(segmentedControlMatch).toBeTruthy();
       const optionsBlock = segmentedControlMatch![1];
 

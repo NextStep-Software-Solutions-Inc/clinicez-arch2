@@ -269,10 +269,12 @@ describe('Challenger 2 Empirical Stress Test: UX States, Navigation & Scrolling'
         }),
       );
 
-      // Matches exactly 5 Animated.View skeleton rows
-      const matches = html.match(/data-component="Animated\.View"/g);
+      // Matches exactly 5 canonical SkeletonList progressbar rows with shimmer animation
+      const matches = html.match(/aria-label="Loading"/g);
       expect(matches).not.toBeNull();
       expect(matches?.length).toBe(5);
+      expect(html).toContain('role="progressbar"');
+      expect(html).toContain('clinicezSkeletonShimmer');
     });
 
     test('skeleton rows contain icon, title, subtitle, and badge placeholder elements', () => {
@@ -321,7 +323,8 @@ describe('Challenger 2 Empirical Stress Test: UX States, Navigation & Scrolling'
       );
 
       // Must render skeleton rows, NOT the results
-      expect(html).toContain('data-component="Animated.View"');
+      expect(html).toContain('role="progressbar"');
+      expect(html).toContain('clinicezSkeletonShimmer');
       expect(html).not.toContain('Juan Dela Cruz');
       expect(html).not.toContain('Maria Santos');
     });
@@ -344,7 +347,8 @@ describe('Challenger 2 Empirical Stress Test: UX States, Navigation & Scrolling'
       );
 
       // Must render skeleton rows, NOT the quick actions
-      expect(html).toContain('data-component="Animated.View"');
+      expect(html).toContain('role="progressbar"');
+      expect(html).toContain('clinicezSkeletonShimmer');
       expect(html).not.toContain('Quick Actions');
       expect(html).not.toContain('Register Walk-In Patient');
     });

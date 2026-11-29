@@ -685,6 +685,7 @@ export function AppointmentInspectionModal({
                     disabled={isUpdatingPolicy}
                     testID={`btn-switch-policy-${pol.toLowerCase()}`}
                     accessibilityLabel={`Switch payment policy to ${pol}`}
+                    style={isCompact ? styles.touchTargetControl : undefined}
                     onPress={() => handleUpdatePaymentPolicy(pol)}
                   />
                 );
@@ -1015,6 +1016,7 @@ export function AppointmentInspectionModal({
                     testID="btn-drawer-cancel"
                     {...({ 'data-testid': 'btn-drawer-cancel' } as Record<string, unknown>)}
                     accessibilityLabel="Cancel appointment"
+                    style={isCompact ? styles.touchTargetControl : undefined}
                     onPress={() => setShowCancelConfirm(true)}
                   />
                 ) : null}
@@ -1030,6 +1032,7 @@ export function AppointmentInspectionModal({
                         testID="btn-drawer-teleconsult"
                         {...({ 'data-testid': 'btn-drawer-teleconsult' } as Record<string, unknown>)}
                         accessibilityLabel="Enter teleconsultation waiting room"
+                        style={isCompact ? styles.touchTargetControl : undefined}
                         onPress={() => {
                           if (isPastDateOverdue) {
                             setLateVisitAction('teleconsult');
@@ -1049,6 +1052,7 @@ export function AppointmentInspectionModal({
                       title="Reschedule"
                       testID="btn-drawer-reschedule"
                       {...({ 'data-testid': 'btn-drawer-reschedule' } as Record<string, unknown>)}
+                      style={isCompact ? styles.touchTargetControl : undefined}
                       onPress={() => onReschedule(currentAppointment)}
                     />
                   ) : null}
@@ -1520,6 +1524,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
+  },
+  touchTargetControl: {
+    minHeight: theme.sizes.touchTarget,
+    minWidth: theme.sizes.touchTarget,
   },
   invitePinContainer: {
     backgroundColor: theme.colors.surfaceMuted,

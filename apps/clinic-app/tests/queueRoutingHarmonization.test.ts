@@ -184,7 +184,7 @@ describe('QueueRoutingSelector Harmonization Tests', () => {
     expect(markup).toContain('Any Available Doctor');
     expect(markup).toContain('Dr. Maria Santos · Room 1, Room 2');
     expect(markup).toContain('Room / Station (Optional)');
-    expect(markup).toContain('Auto / Unassigned');
+    expect(markup).toContain('Auto-assign');
   });
 
   test('2. Highlights selected doctor and marks primary room', () => {

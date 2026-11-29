@@ -520,9 +520,9 @@ describe('Challenger 2 Empirical Adversarial Stress Test Suite', () => {
         })
       );
 
-      // Must render modality badge as InPerson
+      // Must render modality badge as In-Person
       expect(markup).toContain('data-testid="appointment-modality-badge"');
-      expect(markup).toContain('InPerson');
+      expect(markup).toContain('In-Person');
 
       // MUST NOT render Enter Waiting Room button
       expect(markup).not.toContain('data-testid="btn-drawer-teleconsult"');

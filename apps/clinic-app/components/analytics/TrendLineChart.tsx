@@ -178,10 +178,11 @@ export default function TrendLineChart({
     areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${bottomY} L ${points[0].x.toFixed(1)} ${bottomY} Z`;
   }
 
-  // Horizontal Grid Ticks (clean deduplicated integers for small visit counts)
+  // Horizontal Grid Ticks (clean deduplicated integers for small visit counts, honoring negative baselines)
   const gridTicks = buildCleanNumericTicks(effectiveMax, {
     isCurrency: selectedMetric === 'revenue',
     tickCount: 4,
+    minValue: effectiveMin,
   }).map((tick) => ({
     ...tick,
     y: paddingTop + plotHeight - tick.ratio * plotHeight,

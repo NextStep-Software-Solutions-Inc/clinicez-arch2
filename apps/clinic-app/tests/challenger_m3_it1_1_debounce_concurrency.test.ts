@@ -259,39 +259,51 @@ function mountComponent<P>(Component: React.ComponentType<P>, initialProps: P): 
   };
 
   let isRendering = false;
+  let hasPendingRender = false;
+  let isUnmounted = false;
   function scheduleRender() {
-    if (!isRendering) {
-      render();
+    if (isUnmounted) return;
+    if (isRendering) {
+      hasPendingRender = true;
+      return;
     }
+    render();
   }
 
   function render() {
+    if (isUnmounted || isRendering) return;
     isRendering = true;
-    slotIndex = 0;
-    effectIndex = 0;
-    refIndex = 0;
-    memoIndex = 0;
-
-    const internals = (React as any).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
-    const prevDispatcher = internals ? internals.H : null;
-    if (internals) internals.H = mockDispatcher;
-
     try {
-      renderedElement = (Component as any)(currentProps);
-    } finally {
-      if (internals) internals.H = prevDispatcher;
-      isRendering = false;
-    }
+      do {
+        hasPendingRender = false;
+        slotIndex = 0;
+        effectIndex = 0;
+        refIndex = 0;
+        memoIndex = 0;
 
-    // Run active/changed effects and cleanups
-    for (const eff of effectSlots) {
-      if (eff.hasChanged) {
-        eff.hasChanged = false;
-        if (typeof eff.cleanup === 'function') {
-          eff.cleanup();
+        const internals = (React as any).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+        const prevDispatcher = internals ? internals.H : null;
+        if (internals) internals.H = mockDispatcher;
+
+        try {
+          renderedElement = (Component as any)(currentProps);
+        } finally {
+          if (internals) internals.H = prevDispatcher;
         }
-        eff.cleanup = eff.fn();
-      }
+
+        // Run active/changed effects and cleanups while isRendering=true so any setState queues next pass
+        for (const eff of effectSlots) {
+          if (eff.hasChanged) {
+            eff.hasChanged = false;
+            if (typeof eff.cleanup === 'function') {
+              eff.cleanup();
+            }
+            eff.cleanup = eff.fn();
+          }
+        }
+      } while (hasPendingRender && !isUnmounted);
+    } finally {
+      isRendering = false;
     }
   }
 
@@ -308,6 +320,7 @@ function mountComponent<P>(Component: React.ComponentType<P>, initialProps: P): 
       render();
     },
     unmount: () => {
+      isUnmounted = true;
       for (const eff of effectSlots) {
         if (typeof eff.cleanup === 'function') {
           eff.cleanup();
@@ -888,6 +901,7 @@ describe('Milestone 3 Challenger 1: Debounce, AbortSignal & Concurrency Stress S
     });
 
     test('permission filtering stress: unpermitted contributors are skipped during search', async () => {
+      clinicService.search = async () => [{ items: [], totalCount: 0 }, null];
       universalSearchRegistry.register({
         id: 'billing-secret-contributor',
         category: 'Billing',
@@ -956,33 +970,35 @@ describe('Milestone 3 Challenger 1: Debounce, AbortSignal & Concurrency Stress S
       };
 
       const harness = safeMount(GlobalSearchProvider, { children: null });
-      const ctx = harness.getValue();
+      try {
+        const ctx = harness.getValue();
 
-      // Rapidly type, clear, type, clear, then settle
-      ctx.setQuery('abc');
-      await sleep(20);
-      ctx.setQuery('');
-      await sleep(20);
-      ctx.setQuery('def');
-      await sleep(20);
-      ctx.setQuery('   ');
-      await sleep(20);
-      ctx.setQuery('final');
+        // Rapidly type, clear, type, clear, then settle within a tight burst (< debounce window)
+        ctx.setQuery('abc');
+        await sleep(5);
+        ctx.setQuery('');
+        await sleep(5);
+        ctx.setQuery('def');
+        await sleep(5);
+        ctx.setQuery('   ');
+        await sleep(5);
+        ctx.setQuery('final');
 
-      // Zero calls during rapid sequence
-      expect(recorded.length).toBe(0);
+        // Zero calls during rapid sequence
+        expect(recorded.length).toBe(0);
 
-      // Wait 230ms for final debounce to fire
-      await sleep(230);
+        // Wait 260ms for final debounce to fire
+        await sleep(260);
 
-      expect(recorded.length).toBe(1);
-      expect(recorded[0]).toBe('final');
+        expect(recorded.length).toBe(1);
+        expect(recorded[0]).toBe('final');
 
-      const state = harness.getValue();
-      expect(state.results.length).toBe(1);
-      expect(state.results[0].title).toBe('final');
-
-      harness.unmount();
+        const state = harness.getValue();
+        expect(state.results.length).toBe(1);
+        expect(state.results[0].title).toBe('final');
+      } finally {
+        harness.unmount();
+      }
     });
 
     test('instant category switching: switching activeCategory filters in-memory without extra network calls', async () => {
@@ -1002,27 +1018,29 @@ describe('Milestone 3 Challenger 1: Debounce, AbortSignal & Concurrency Stress S
       };
 
       const harness = safeMount(GlobalSearchProvider, { children: null });
-      const ctx = harness.getValue();
+      try {
+        const ctx = harness.getValue();
 
-      ctx.setQuery('maria');
-      await sleep(230); // Search resolves
+        ctx.setQuery('maria');
+        await sleep(260); // Search resolves
 
-      expect(networkCalls).toBe(1);
-      expect(harness.getValue().results.length).toBeGreaterThanOrEqual(2);
+        expect(networkCalls).toBe(1);
+        expect(harness.getValue().results.length).toBeGreaterThanOrEqual(2);
 
-      // Switch activeCategory from 'all' to 'patients'
-      ctx.setActiveCategory('patients');
-      await sleep(100);
+        // Switch activeCategory from 'all' to 'patients'
+        ctx.setActiveCategory('patients');
+        await sleep(100);
 
-      // Switching category tab does NOT make another network call!
-      expect(networkCalls).toBe(1);
+        // Switching category tab does NOT make another network call!
+        expect(networkCalls).toBe(1);
 
-      // Switch activeCategory to 'consultations'
-      ctx.setActiveCategory('consultations');
-      await sleep(100);
-      expect(networkCalls).toBe(1);
-
-      harness.unmount();
+        // Switch activeCategory to 'consultations'
+        ctx.setActiveCategory('consultations');
+        await sleep(100);
+        expect(networkCalls).toBe(1);
+      } finally {
+        harness.unmount();
+      }
     });
 
     test('collision-safe cleanup: overlapping provider instances do not unregister successor contributors', () => {

@@ -990,12 +990,11 @@ describe('Challenger M3 Empirical Stress Tests — PatientSummarySpine Evaluatio
         })
       );
 
-      // Exactly 1 Pressable button with accessibilitylabel="Record Vitals"
+      // Exactly 1 Pressable button with accessibilitylabel="Record Vitals" and 1 visible label text node
       const buttonMatches = spineMarkup.match(/accessibilitylabel="Record Vitals"/gi) || [];
       expect(buttonMatches.length).toBe(1);
-      // Visible string appears once as accessibilityLabel and once as text inside the single button
-      const recordVitalsMatches = spineMarkup.match(/Record Vitals/g) || [];
-      expect(recordVitalsMatches.length).toBe(2);
+      const visibleLabelMatches = spineMarkup.match(/>Record Vitals</g) || [];
+      expect(visibleLabelMatches.length).toBe(1);
       expect(spineMarkup).toContain('No triage vitals recorded for today.');
     });
 
@@ -1035,8 +1034,8 @@ describe('Challenger M3 Empirical Stress Tests — PatientSummarySpine Evaluatio
 
       const buttonMatches = spineMarkup.match(/accessibilitylabel="Update Vitals"/gi) || [];
       expect(buttonMatches.length).toBe(1);
-      const updateVitalsMatches = spineMarkup.match(/Update Vitals/g) || [];
-      expect(updateVitalsMatches.length).toBe(2);
+      const visibleLabelMatches = spineMarkup.match(/>Update Vitals</g) || [];
+      expect(visibleLabelMatches.length).toBe(1);
       const recordVitalsMatches = spineMarkup.match(/Record Vitals/g) || [];
       expect(recordVitalsMatches.length).toBe(0);
     });

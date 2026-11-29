@@ -302,6 +302,21 @@ describe("Public Route Token & Kind Strict Validation", () => {
     });
 
     test("renders TeleconsultGuestFlow when token is a valid invite token", async () => {
+      globalThis.fetch = mock(async () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              status: "Active",
+              isEnded: false,
+              isExpired: false,
+              clinicName: "ClinicEZ Healthcare",
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      ) as any;
+
       const jsx = await TeleconsultTokenPage({
         params: Promise.resolve({ token: "INV-VALID-12345" }),
       });

@@ -179,8 +179,10 @@ describe("Milestone M15 Challenger 2: Session Termination Signaling & Preflight 
         "utf-8"
       );
 
-      expect(modalSrc).toContain("const fitMode = isScreenShareActive ? 'contain' : 'cover'");
-      expect(modalSrc).toContain("objectFit={fitMode}");
+      expect(modalSrc).toContain("objectFit={isScreenShareActive ? 'contain' : 'cover'}");
+      expect(modalSrc).toContain("objectFit={isLocalScreen ? 'contain' : 'cover'}");
+      expect(modalSrc).toContain("objectFit={isScreen ? 'contain' : 'cover'}");
+      expect(modalSrc).toContain("objectFit={session.mediaTracks.isScreenSharing ? 'contain' : 'cover'}");
     });
 
     test("Screen share error handling surfaces notify.error on non-cancelled permission denials", () => {

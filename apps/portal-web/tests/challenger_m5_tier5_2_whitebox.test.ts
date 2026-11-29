@@ -40,16 +40,20 @@ mockClinicModule("react-native", () => ({
   Text: "Text",
   ActivityIndicator: "ActivityIndicator",
   Modal: "Modal",
+  KeyboardAvoidingView: "KeyboardAvoidingView",
+  TouchableOpacity: "TouchableOpacity",
   Dimensions: { get: () => ({ width: 1280, height: 800 }), addEventListener: () => ({ remove: () => {} }) },
   useWindowDimensions: () => ({ width: 1280, height: 800 }),
   Platform: { OS: "web", select: (obj: any) => obj.web ?? obj.default },
   Animated: {
+    View: "AnimatedView",
     Value: class {
       constructor(public val: any) {}
       setValue(val: any) { this.val = val; }
       interpolate() { return this; }
     },
     timing: () => ({ start: (cb?: any) => cb && cb() }),
+    parallel: () => ({ start: (cb?: any) => cb && cb() }),
     sequence: () => ({ start: (cb?: any) => cb && cb() }),
     loop: () => ({ start: (cb?: any) => cb && cb(), stop: () => {} }),
   },

@@ -261,7 +261,7 @@ describe('Dental Service Catalog Frontend Integration Tests (R3, R4, R5)', () =>
       expect(html).toContain('Procedure');
       expect(html).toContain('Diagnostic');
       expect(html).toContain('Medicine');
-      expect(html).toContain('NursingService');
+      expect(html).toContain('Nursing Services');
       expect(html).toContain('PhilHealth statutory code (optional)');
     });
 

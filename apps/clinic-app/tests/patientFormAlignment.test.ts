@@ -42,10 +42,25 @@ mock.module('react-native', () => ({
   ActivityIndicator: createStyledMock('ActivityIndicator'),
   Modal: ({ visible, children }: any) => (visible ? React.createElement('div', null, children) : null),
   KeyboardAvoidingView: createStyledMock('KeyboardAvoidingView'),
+  TouchableOpacity: createStyledMock('TouchableOpacity'),
   Platform: { OS: 'web', select: (obj: any) => obj.web ?? obj.default },
   Dimensions: {
     get: () => ({ width: 1280, height: 800 }),
     addEventListener: () => ({ remove: () => {} }),
+  },
+  Animated: {
+    Value: class {
+      constructor(public val: any) {}
+      setValue(val: any) { this.val = val; }
+      interpolate() { return this; }
+    },
+    timing: () => ({ start: (cb?: any) => cb && cb() }),
+    spring: () => ({ start: (cb?: any) => cb && cb() }),
+    sequence: () => ({ start: (cb?: any) => cb && cb() }),
+    parallel: () => ({ start: (cb?: any) => cb && cb() }),
+    loop: () => ({ start: (cb?: any) => cb && cb(), stop: () => {} }),
+    View: createStyledMock('Animated.View'),
+    Text: createStyledMock('Animated.Text'),
   },
 }));
 

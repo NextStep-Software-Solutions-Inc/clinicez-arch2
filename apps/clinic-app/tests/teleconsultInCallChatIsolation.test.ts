@@ -368,6 +368,15 @@ mock.module('@clinicez/comms-sdk/native-ui', () => ({
   },
 }));
 
+const realDrawers = await import('../components/teleconsult/TeleconsultInCallDrawers');
+mock.module('../components/teleconsult/TeleconsultInCallDrawers', () => ({
+  ...realDrawers,
+  ClinicInCallChatPanel: (props: any) => {
+    capturedMessageThreadProps = props;
+    return React.createElement('div', { 'data-testid': 'mock-in-call-chat-panel' });
+  },
+}));
+
 const {
   TeleconsultInCallChatDrawer,
   ActiveTeleconsultModal,

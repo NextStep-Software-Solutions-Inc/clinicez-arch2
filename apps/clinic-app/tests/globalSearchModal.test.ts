@@ -1269,7 +1269,9 @@ describe('Milestone 3: Clinic Workstation Command Palette UX & Deep Navigation',
         }),
       );
 
-      expect(html).toContain('data-component="Animated.View"');
+      expect(html).toContain('role="progressbar"');
+      expect(html).toContain('clinicezSkeletonShimmer');
+      expect((html.match(/aria-label="Loading"/g) || []).length).toBe(5);
     });
   });
 

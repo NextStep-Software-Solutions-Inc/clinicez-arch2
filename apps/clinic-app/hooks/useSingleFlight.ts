@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 export interface SingleFlightController {
   isLocked: () => boolean;
@@ -63,11 +63,14 @@ export function useSingleFlight() {
     return controllerRef.current!.run(fn, setBusy);
   }, []);
 
-  return {
-    busy,
-    isLocked: controllerRef.current.isLocked,
-    run,
-  };
+  return useMemo(
+    () => ({
+      busy,
+      isLocked: controllerRef.current!.isLocked,
+      run,
+    }),
+    [busy, run]
+  );
 }
 
 /**
@@ -83,5 +86,8 @@ export function useLatestRequest() {
   const isLatest = useCallback((token: number) => controllerRef.current!.isLatest(token), []);
   const invalidate = useCallback(() => controllerRef.current!.invalidate(), []);
 
-  return { nextToken, isLatest, invalidate };
+  return useMemo(
+    () => ({ nextToken, isLatest, invalidate }),
+    [nextToken, isLatest, invalidate]
+  );
 }
