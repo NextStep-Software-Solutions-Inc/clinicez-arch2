@@ -3,6 +3,7 @@ import { View, StyleSheet, ScrollView, Pressable, Platform } from 'react-native'
 import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Icon, EmptyState, Button, StatCard, type BadgeVariant } from '../ui';
 import { ensureChartMotionStyles } from './chartMotion';
+import { collectOngoingMedications } from './ongoingMedications';
 
 export function formatLabOrderStatusBadge(status?: string | null): {
   label: string;
@@ -223,40 +224,8 @@ export default function ExecutiveSummaryTab({
     return allergies.some((a) => a.isAnaphylactic || a.severity === 'LifeThreatening');
   }, [allergies]);
 
-  // Active prescriptions extracted from recent consultations (deduplicated to stay in sync with PatientSummarySpine)
-  const activePrescriptions = useMemo(() => {
-    const list: Array<{
-      id: string;
-      genericName: string;
-      dosage: string;
-      form?: string;
-      sig?: string;
-      doctorName?: string;
-      date?: string;
-      philHealthDrugCode?: string;
-    }> = [];
-    const seen = new Set<string>();
-
-    const consultations = chart?.consultations || [];
-    consultations.slice(0, 5).forEach((c) => {
-      (c.prescriptions || []).forEach((rx) => {
-        const dedupeKey = `${(rx.genericName || '').trim().toLowerCase()}|${(rx.dosage || '').trim().toLowerCase()}`;
-        if (!dedupeKey || dedupeKey === '|' || seen.has(dedupeKey)) return;
-        seen.add(dedupeKey);
-        list.push({
-          id: rx.id || `${c.id}-${rx.genericName}`,
-          genericName: rx.genericName,
-          dosage: rx.dosage || '',
-          form: rx.form,
-          sig: rx.sig,
-          doctorName: c.doctorName,
-          date: c.encounterDate,
-          philHealthDrugCode: (rx as any)?.philHealthDrugCode,
-        });
-      });
-    });
-    return list;
-  }, [chart?.consultations]);
+  // Active medications reconciled across recent consultations, home/patient-reported meds, and shared external Rx
+  const activePrescriptions = useMemo(() => collectOngoingMedications(chart), [chart]);
 
   // Latest vitals and recent labs
   const latestVitals: TriageVitals | null = chart?.vitalsHistory?.[0] || null;
@@ -486,11 +455,14 @@ export default function ExecutiveSummaryTab({
               activePrescriptions.slice(0, 5).map((rx) => (
                 <View key={rx.id} style={styles.medItem}>
                   <View style={styles.medItemTop}>
-                    <ThemedText variant="bodyBold" color={theme.colors.text} numberOfLines={1}>
+                    <ThemedText variant="bodyBold" color={theme.colors.text} numberOfLines={1} style={{ flex: 1 }}>
                       {rx.genericName}
                     </ThemedText>
                     {rx.dosage ? (
                       <Badge label={rx.dosage} variant="routine" size="sm" />
+                    ) : null}
+                    {rx.sourceLabel ? (
+                      <Badge label={rx.sourceLabel} variant="info" size="sm" />
                     ) : null}
                   </View>
                   {rx.sig ? (
@@ -509,7 +481,7 @@ export default function ExecutiveSummaryTab({
               <EmptyState
                 icon="pill"
                 title="No active medications"
-                description="No active prescriptions found from recent clinical encounters."
+                description="No active prescriptions or patient-reported home medications found."
               />
             )}
           </View>

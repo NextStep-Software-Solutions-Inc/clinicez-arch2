@@ -329,12 +329,46 @@ public record PatientShareRedeemPayload
     public string? Code { get; init; }
 }
 
+public record ShareAddressDto
+{
+    public string? AddressType { get; init; }
+    public bool IsPrimary { get; init; }
+    public bool IsSameAsPermanent { get; init; }
+    public string? StreetAddress { get; init; }
+    public string? Barangay { get; init; }
+    public string? CityMunicipality { get; init; }
+    public string? Province { get; init; }
+    public string? Region { get; init; }
+    public string? ZipCode { get; init; }
+    public string? Country { get; init; }
+    public string? RegionPsgc { get; init; }
+    public string? ProvincePsgc { get; init; }
+    public string? CityMunicipalityPsgc { get; init; }
+    public string? BarangayPsgc { get; init; }
+}
+
+public record ShareEmergencyContactDto
+{
+    public string FullName { get; init; } = string.Empty;
+    public string? Relationship { get; init; }
+    public string? Mobile { get; init; }
+    public string? AltPhone { get; init; }
+    public bool IsPrimary { get; init; }
+}
+
 public record ShareItemDto
 {
     public string Kind { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public string? Detail { get; init; }
     public DateTime? RecordedAtUtc { get; init; }
+    public string? Category { get; init; }
+    public string? Severity { get; init; }
+    public string? Status { get; init; }
+    public string? Notes { get; init; }
+    public DateTime? EndOrResolvedAtUtc { get; init; }
+    public Dictionary<string, string>? Attributes { get; init; }
+    public List<ShareItemDto>? Children { get; init; }
 }
 
 public record ShareDemographicsDto
@@ -346,10 +380,29 @@ public record ShareDemographicsDto
     public string FullName { get; init; } = string.Empty;
     public string? DateOfBirth { get; init; }
     public string? Sex { get; init; }
+    public string? BloodType { get; init; }
+    public string? CivilStatus { get; init; }
+    public string? Nationality { get; init; }
+    public string? Religion { get; init; }
+    public string? EducationLevel { get; init; }
+    public string? Occupation { get; init; }
     public string? MobileNumber { get; init; }
+    public string? AlternatePhone { get; init; }
     public string? Email { get; init; }
     public string? Address { get; init; }
     public string? PhilHealthPin { get; init; }
+    public string? PhilHealthCategory { get; init; }
+    public string? PhilHealthSponsorPin { get; init; }
+    public string? PhilHealthSponsorFirstName { get; init; }
+    public string? PhilHealthSponsorMiddleName { get; init; }
+    public string? PhilHealthSponsorLastName { get; init; }
+    public string? PhilHealthSponsorSuffix { get; init; }
+    public string? PhilHealthSponsorDob { get; init; }
+    public string? PhilHealthSponsorRelationship { get; init; }
+    public string? SeniorCitizenId { get; init; }
+    public string? PersonWithDisabilityId { get; init; }
+    public List<ShareAddressDto>? Addresses { get; init; }
+    public List<ShareEmergencyContactDto>? EmergencyContacts { get; init; }
 }
 
 /// <summary>Why a redeem was answered with <c>Granted = false</c>; <see cref="PatientShareSnapshotPayload.DenialReason"/> carries the human text.</summary>

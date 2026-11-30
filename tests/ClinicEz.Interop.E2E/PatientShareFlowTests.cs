@@ -282,6 +282,94 @@ public class PatientShareFlowTests
         foreach (var host in cell.Hosts) await host.AssertNothingStuckAsync();
     }
 
+    [Fact]
+    public async Task AllScopesShare_EndToEnd_CopiesBloodTypeMedicationsAndHistoriesIntoClinicChart()
+    {
+        await using var cell = new TestCell();
+        var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-a"));
+        var accountId = await PatientSeed.AccountAsync(cell.Patient, allergy: "Penicillin");
+
+        await cell.Patient.DbAsync(async db =>
+        {
+            var pat = await db.Patients.SingleAsync(p => p.Id == accountId);
+            pat.BloodType = ClinicEz.Patient.Domain.Enums.BloodType.BPositive;
+            pat.CivilStatus = ClinicEz.Patient.Domain.Enums.CivilStatus.Married;
+            pat.Nationality = "Filipino";
+            pat.Religion = "Catholic";
+            db.PatientMedications.Add(new ClinicEz.Patient.Domain.Entities.PatientMedication
+            {
+                PatientId = accountId,
+                MedicationName = "Paracetamol",
+                Dosage = "500 mg",
+                Frequency = "PRN",
+                Route = "Oral",
+                IsCurrentlyTaking = true
+            });
+            db.PatientPastIllnesses.Add(new ClinicEz.Patient.Domain.Entities.PatientPastIllness
+            {
+                PatientId = accountId,
+                IllnessName = "Chickenpox",
+                DiagnosedAt = new DateOnly(2005, 3, 1),
+                ResolvedAt = new DateOnly(2005, 3, 15)
+            });
+            db.PatientSurgicalHistories.Add(new ClinicEz.Patient.Domain.Entities.PatientSurgicalHistory
+            {
+                PatientId = accountId,
+                ProcedureName = "Appendectomy",
+                Hospital = "City General Hospital",
+                SurgeryDate = new DateOnly(2019, 7, 10)
+            });
+            db.PatientImmunizationsSelf.Add(new ClinicEz.Patient.Domain.Entities.PatientImmunizationSelf
+            {
+                PatientId = accountId,
+                VaccineName = "Hepatitis B",
+                DoseNumber = "2",
+                Date = new DateOnly(2024, 5, 1)
+            });
+            db.EmergencyContacts.Add(new ClinicEz.Patient.Domain.Entities.EmergencyContact
+            {
+                PatientId = accountId,
+                FullName = "Jose Santos",
+                Relationship = "Spouse",
+                Mobile = "+639175551234",
+                IsPrimary = true
+            });
+            return await db.SaveChangesAsync();
+        });
+
+        var codeDto = await cell.Patient.SendAsync(new CreateShareCodeCommand(
+            accountId,
+            ["Demographics", "Allergies", "Medications", "Conditions", "Immunizations"],
+            "Consultation"));
+
+        var accepted = await cell.Clinic.SendAsync(clinic.Tenant, clinic.Id, new RedeemPatientShareCommand(
+            ShareToken: null,
+            Purpose: "Consultation",
+            AddToQueue: false,
+            ChiefComplaint: null,
+            ClinicEzId: codeDto.ClinicEzId,
+            Code: codeDto.Code));
+
+        await cell.PumpAsync();
+
+        var import = await cell.Clinic.DbAsync(db => db.ShareImports.IgnoreQueryFilters().SingleAsync(i => i.Id == accepted.CorrelationId));
+        import.Status.Should().Be(ShareImportStatus.Imported);
+
+        var chartDto = await cell.Clinic.SendAsync(clinic.Tenant, clinic.Id, new ClinicEz.Clinic.Application.Features.Patients.Queries.GetPatientChartQuery(import.PatientId!.Value));
+        chartDto.Demographics.Should().NotBeNull();
+        chartDto.Demographics!.BloodType.Should().Be("B+");
+        chartDto.Demographics.CivilStatus.Should().Be("Married");
+        chartDto.Demographics.Nationality.Should().Be("Filipino");
+        chartDto.Demographics.EmergencyContactName.Should().Be("Jose Santos");
+        chartDto.HomeMedications.Should().ContainSingle(m => m.GenericDrugName == "Paracetamol" && m.DoseStrength == "500 mg" && m.IsActive);
+        chartDto.Allergies.Should().Contain(a => a.Allergen == "Penicillin");
+        chartDto.MedicalHistories.Should().Contain(m => m.ConditionTitle == "Chickenpox" && m.Status == "Resolved");
+        chartDto.SurgicalHistories.Should().ContainSingle(s => s.ProcedureName == "Appendectomy");
+        chartDto.Immunizations.Should().ContainSingle(i => i.VaccineName == "Hepatitis B" && i.DoseSequence == 2);
+
+        foreach (var host in cell.Hosts) await host.AssertNothingStuckAsync();
+    }
+
     private static async Task<ShareImport> RedeemAsync(TestCell cell, Fac clinic, Guid accountId, params string[] scopes)
     {
         var token = await cell.Patient.SendAsync(new CreateShareTokenCommand(accountId, scopes, "Consultation"));

@@ -19,7 +19,7 @@ export const SHARING_SCOPES: readonly SharingScopeInfo[] = [
   {
     key: 'Demographics',
     label: 'Personal details',
-    description: 'Name, date of birth, sex, contact details and address, used to match you to a chart.',
+    description: 'Name, date of birth, sex, blood type, government IDs, contact details, emergency contacts and address, used to match you to a chart.',
     defaultEnabled: true,
   },
   {
@@ -37,7 +37,7 @@ export const SHARING_SCOPES: readonly SharingScopeInfo[] = [
   {
     key: 'Conditions',
     label: 'Medical conditions',
-    description: 'Chronic conditions and past illnesses that affect your care.',
+    description: 'Chronic conditions, past illnesses, and surgical, family, social and reproductive history that affect your care.',
     defaultEnabled: true,
   },
   {
