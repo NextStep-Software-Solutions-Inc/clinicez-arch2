@@ -29,12 +29,14 @@ import {
 } from '@db/schema/index';
 import { isNull, count, and, eq } from 'drizzle-orm';
 import ProfileCard from 'components/ProfileCard';
+import ReproductiveHealthSection from 'components/profile/ReproductiveHealthSection';
 import { SettingsSection, SettingsRow } from '@ui/SettingsItem';
 import { useContentInsets } from 'hooks/useContentInsets';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { useAuth } from 'contexts/AuthContext';
 import { useOfflineAlert } from 'contexts/OfflineAlertContext';
 import { syncFullProfile } from 'services/api/syncService';
+import { loadPatientSex, type PatientSexLookupResult } from 'services/profile/patientSex';
 import { useProfileSync } from 'hooks/useProfileSync';
 import { dialog } from '@utils/dialog';
 import { pluralizeCount as plural } from '@utils/pluralize';
@@ -116,16 +118,28 @@ export default function ProfileScreen() {
   const { internalPatientId, getToken, isSessionExpired, startReauth } = useAuth();
   const { showOfflineAlert } = useOfflineAlert();
   const [counts, setCounts] = useState<Counts | null>(null);
+  const [patientSex, setPatientSex] = useState<PatientSexLookupResult>({ sex: null, loaded: false });
   const [isRefreshing, setIsRefreshing] = useState(false);
   // Track whether a background full-record fetch has been attempted this session
   const hasBackgroundFetchedRef = useRef(false);
+  const loadSeqRef = useRef(0);
 
   // ── helpers ──────────────────────────────────────────────────────────────
 
-  const reloadCounts = useCallback(() => {
-    if (internalPatientId) {
-      loadCounts(internalPatientId).then(setCounts).catch(console.error);
+  const reloadProfileData = useCallback(() => {
+    const seq = ++loadSeqRef.current;
+    if (!internalPatientId) {
+      setCounts(null);
+      setPatientSex({ sex: null, loaded: false });
+      return;
     }
+    Promise.all([loadCounts(internalPatientId), loadPatientSex(internalPatientId)])
+      .then(([nextCounts, nextSex]) => {
+        if (seq !== loadSeqRef.current) return;
+        setCounts(nextCounts);
+        setPatientSex(nextSex);
+      })
+      .catch(console.error);
   }, [internalPatientId]);
 
   /**
@@ -138,8 +152,8 @@ export default function ProfileScreen() {
     return res.success;
   }, [internalPatientId, getToken, isSessionExpired]);
 
-  // Keep counts in sync on navigation focus and whenever a background sync completes
-  useProfileSync(reloadCounts);
+  // Keep counts and patient sex in sync on navigation focus and whenever a background sync completes
+  useProfileSync(reloadProfileData);
 
   useEffect(() => {
     if (isSessionExpired) {
@@ -150,7 +164,7 @@ export default function ProfileScreen() {
   // ── initial mount: load local counts + background full-record fetch ───────
 
   useEffect(() => {
-    reloadCounts();
+    reloadProfileData();
 
     // Background full-record fetch — runs once per session when the screen
     // is first mounted. Does NOT block the UI; counts are refreshed afterward.
@@ -159,11 +173,11 @@ export default function ProfileScreen() {
       NetInfo.fetch().then(async (state) => {
         if (state.isConnected) {
           const ok = await fetchAndHydrateFullRecord();
-          if (ok) reloadCounts();
+          if (ok) reloadProfileData();
         }
       }).catch(() => { /* offline or error — silent */ });
     }
-  }, [fetchAndHydrateFullRecord, isSessionExpired, reloadCounts]);
+  }, [fetchAndHydrateFullRecord, isSessionExpired, reloadProfileData]);
 
   // ── pull-to-refresh ────────────────────────────────────────────────────────
 
@@ -190,11 +204,11 @@ export default function ProfileScreen() {
         return;
       }
       const ok = await fetchAndHydrateFullRecord();
-      if (ok) reloadCounts();
+      if (ok) reloadProfileData();
     } finally {
       setIsRefreshing(false);
     }
-  }, [fetchAndHydrateFullRecord, isSessionExpired, reloadCounts, showOfflineAlert, startReauth]);
+  }, [fetchAndHydrateFullRecord, isSessionExpired, reloadProfileData, showOfflineAlert, startReauth]);
 
   // ── render ────────────────────────────────────────────────────────────────
 
@@ -361,23 +375,13 @@ export default function ProfileScreen() {
         />
       </SettingsSection>
 
-      <SettingsSection title="Reproductive Health">
-        <SettingsRow
-          title="Obstetric Profile"
-          subtitle="Menstrual history, pregnancies"
-          icon={{ android: 'pregnant_woman', ios: 'waveform.path.ecg' }}
-          iconColor={colors.purple}
-          right={c ? { type: 'value', label: plural(c.pregnancies, 'pregnancy') } : { type: 'loading' }}
-          onPress={() => navigation.navigate('Main', { screen: 'ObstetricProfileScreen' })}
-        />
-        <SettingsRow
-          title="Male Reproductive Health"
-          icon={{ android: 'male', ios: 'person.fill' }}
-          iconColor={colors.primary}
-          right={{ type: 'chevron' }}
-          onPress={() => navigation.navigate('Main', { screen: 'MaleReproductiveScreen' })}
-        />
-      </SettingsSection>
+      <ReproductiveHealthSection
+        sex={patientSex.sex}
+        hasLoadedSex={patientSex.loaded}
+        pregnancyCount={c ? c.pregnancies : null}
+        onPressObstetricProfile={() => navigation.navigate('Main', { screen: 'ObstetricProfileScreen' })}
+        onPressMaleReproductive={() => navigation.navigate('Main', { screen: 'MaleReproductiveScreen' })}
+      />
 
       <SettingsSection title="Specialized Care">
         <SettingsRow

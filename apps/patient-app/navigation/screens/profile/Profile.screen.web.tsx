@@ -29,12 +29,14 @@ import {
 } from '@db/schema/index';
 import { isNull, count, and, eq } from 'drizzle-orm';
 import ProfileCard from 'components/ProfileCard';
+import ReproductiveHealthSection from 'components/profile/ReproductiveHealthSection';
 import { SettingsSection, SettingsRow } from '@ui/SettingsItem';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { useAuth } from 'contexts/AuthContext';
 import { useOfflineAlert } from 'contexts/OfflineAlertContext';
 import { useBreakpoint } from 'hooks/useBreakpoint';
 import { syncFullProfile } from 'services/api/syncService';
+import { loadPatientSex, type PatientSexLookupResult } from 'services/profile/patientSex';
 import { useProfileSync } from 'hooks/useProfileSync';
 import { dialog } from '@utils/dialog';
 import { pluralizeCount as plural } from '@utils/pluralize';
@@ -119,13 +121,25 @@ export default function ProfileScreenWeb() {
   const { isCompact } = useBreakpoint();
 
   const [counts, setCounts] = useState<Counts | null>(null);
+  const [patientSex, setPatientSex] = useState<PatientSexLookupResult>({ sex: null, loaded: false });
   const [isRefreshing, setIsRefreshing] = useState(false);
   const hasBackgroundFetchedRef = useRef(false);
+  const loadSeqRef = useRef(0);
 
-  const reloadCounts = useCallback(() => {
-    if (internalPatientId) {
-      loadCounts(internalPatientId).then(setCounts).catch(console.error);
+  const reloadProfileData = useCallback(() => {
+    const seq = ++loadSeqRef.current;
+    if (!internalPatientId) {
+      setCounts(null);
+      setPatientSex({ sex: null, loaded: false });
+      return;
     }
+    Promise.all([loadCounts(internalPatientId), loadPatientSex(internalPatientId)])
+      .then(([nextCounts, nextSex]) => {
+        if (seq !== loadSeqRef.current) return;
+        setCounts(nextCounts);
+        setPatientSex(nextSex);
+      })
+      .catch(console.error);
   }, [internalPatientId]);
 
   const fetchAndHydrateFullRecord = useCallback(async (): Promise<boolean> => {
@@ -134,7 +148,7 @@ export default function ProfileScreenWeb() {
     return res.success;
   }, [internalPatientId, getToken, isSessionExpired]);
 
-  useProfileSync(reloadCounts);
+  useProfileSync(reloadProfileData);
 
   useEffect(() => {
     if (isSessionExpired) {
@@ -143,19 +157,19 @@ export default function ProfileScreenWeb() {
   }, [isSessionExpired]);
 
   useEffect(() => {
-    reloadCounts();
+    reloadProfileData();
     if (!isSessionExpired && !hasBackgroundFetchedRef.current) {
       hasBackgroundFetchedRef.current = true;
       NetInfo.fetch()
         .then(async (state) => {
           if (state.isConnected) {
             const ok = await fetchAndHydrateFullRecord();
-            if (ok) reloadCounts();
+            if (ok) reloadProfileData();
           }
         })
         .catch(() => {});
     }
-  }, [fetchAndHydrateFullRecord, isSessionExpired, reloadCounts]);
+  }, [fetchAndHydrateFullRecord, isSessionExpired, reloadProfileData]);
 
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
@@ -180,11 +194,11 @@ export default function ProfileScreenWeb() {
         return;
       }
       const ok = await fetchAndHydrateFullRecord();
-      if (ok) reloadCounts();
+      if (ok) reloadProfileData();
     } finally {
       setIsRefreshing(false);
     }
-  }, [fetchAndHydrateFullRecord, isSessionExpired, reloadCounts, showOfflineAlert, startReauth]);
+  }, [fetchAndHydrateFullRecord, isSessionExpired, reloadProfileData, showOfflineAlert, startReauth]);
 
   const c = counts;
 
@@ -354,23 +368,13 @@ export default function ProfileScreenWeb() {
           />
         </SettingsSection>
 
-        <SettingsSection title="Reproductive Health">
-          <SettingsRow
-            title="Obstetric Profile"
-            subtitle="Menstrual history, pregnancies"
-            icon={{ android: 'pregnant_woman', ios: 'waveform.path.ecg' }}
-            iconColor={colors.purple}
-            right={c ? { type: 'value', label: plural(c.pregnancies, 'pregnancy') } : { type: 'loading' }}
-            onPress={() => navigation.navigate('Main', { screen: 'ObstetricProfileScreen' })}
-          />
-          <SettingsRow
-            title="Male Reproductive Health"
-            icon={{ android: 'male', ios: 'person.fill' }}
-            iconColor={colors.primary}
-            right={{ type: 'chevron' }}
-            onPress={() => navigation.navigate('Main', { screen: 'MaleReproductiveScreen' })}
-          />
-        </SettingsSection>
+        <ReproductiveHealthSection
+          sex={patientSex.sex}
+          hasLoadedSex={patientSex.loaded}
+          pregnancyCount={c ? c.pregnancies : null}
+          onPressObstetricProfile={() => navigation.navigate('Main', { screen: 'ObstetricProfileScreen' })}
+          onPressMaleReproductive={() => navigation.navigate('Main', { screen: 'MaleReproductiveScreen' })}
+        />
 
         <SettingsSection title="Specialized Care">
           <SettingsRow
