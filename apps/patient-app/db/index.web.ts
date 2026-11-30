@@ -2,6 +2,7 @@ import { drizzle } from 'drizzle-orm/sql-js';
 import type { Database } from 'sql.js';
 import * as schema from './schema/index';
 import { createDbWithInterceptor, registerSyncTrigger } from './interceptor';
+import { patchSqlJsSession } from './sqlJsPatch';
 import migrations from '../drizzle/migrations';
 
 const IDB_NAME = 'ClinicEzPatientDb';
@@ -341,7 +342,7 @@ export async function initWebDatabase(): Promise<ReturnType<typeof drizzle>> {
     instrumentWrites(rawSqlDatabase);
     registerFlushOnHide();
 
-    initializedDrizzleDb = drizzle(rawSqlDatabase, { schema });
+    initializedDrizzleDb = patchSqlJsSession(drizzle(rawSqlDatabase, { schema }));
     return initializedDrizzleDb;
   })();
 

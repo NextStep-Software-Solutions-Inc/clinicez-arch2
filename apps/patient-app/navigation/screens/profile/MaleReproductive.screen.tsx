@@ -114,7 +114,7 @@ export default function MaleReproductiveScreen() {
         dialog.alert('Saved Offline', 'Your reproductive health record has been saved locally and will sync when you are back online.', [
           { text: 'OK', onPress: () => navigation.goBack() },
         ]);
-      } else if (!syncResult.success && syncResult.failed > 0) {
+      } else if (!syncResult.success) {
         reset(data);
         isDirtyRef.current = false;
         dialog.alert(

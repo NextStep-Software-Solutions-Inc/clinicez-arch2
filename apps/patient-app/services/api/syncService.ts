@@ -69,8 +69,18 @@ const SINGLETON_ENTITY_TYPES = new Set([
   'patient_ncd_questionnaire',
 ]);
 
-let isSyncing = false;
-let pendingFollowUpSync = false;
+let activeSyncPromise: Promise<ProfileSyncResult> | null = null;
+let queuedFollowUpPromise: Promise<ProfileSyncResult> | null = null;
+let queuedFollowUpTarget: { patientId: string; getToken: () => Promise<string | null> } | null = null;
+let cancelDebouncedSyncCallback: (() => void) | null = null;
+
+/**
+ * Registers a callback (from SyncManager) to cancel any pending write-debounced
+ * background sync whenever an explicit sync cycle begins.
+ */
+export function registerCancelDebouncedSync(cancel: (() => void) | null): void {
+  cancelDebouncedSyncCallback = cancel;
+}
 
 /**
  * Adds an entity write operation to the local sync queue.
@@ -421,54 +431,71 @@ export async function syncFullProfile(
   }
   const resolvedGetToken = () => Promise.resolve(token);
 
-  if (isSyncing) {
-    pendingFollowUpSync = true;
-    return { success: true, synced: 0, failed: 0, skipped: true, reason: 'Sync already in progress.' };
+  // Cancel any pending debounced background sync since we are executing/scheduling a cycle now.
+  cancelDebouncedSyncCallback?.();
+
+  if (activeSyncPromise) {
+    // Coalesce concurrent callers into a single follow-up sync cycle that awaits the in-flight
+    // cycle and then pushes any newly queued writes before returning the real result.
+    queuedFollowUpTarget = { patientId, getToken };
+    if (!queuedFollowUpPromise) {
+      const inFlight = activeSyncPromise;
+      queuedFollowUpPromise = (async () => {
+        try {
+          await inFlight;
+        } catch {
+          // Proceed with follow-up sync even if the prior cycle threw
+        }
+        const target = queuedFollowUpTarget ?? { patientId, getToken };
+        queuedFollowUpPromise = null;
+        queuedFollowUpTarget = null;
+        return syncFullProfile(target.patientId, target.getToken);
+      })();
+    }
+    return queuedFollowUpPromise;
   }
 
-  isSyncing = true;
-  try {
-    // 1. Push Phase
-    const pushResult = await executePushSync(patientId, resolvedGetToken);
-
-    // 2. Pull Phase
-    let pullResult: ProfileSyncResult | null = null;
+  const runCycle = async (): Promise<ProfileSyncResult> => {
     try {
-      const fullRecord = await getPatientFullRecord(resolvedGetToken, patientId);
-      if (fullRecord) {
-        await hydrateFullRecord(fullRecord);
-        await flushDatabaseSnapshot();
-        DeviceEventEmitter.emit('profile-synced', { patientId, timestamp: Date.now() });
-        pullResult = { success: true, synced: 1, failed: 0, skipped: false };
+      // 1. Push Phase
+      const pushResult = await executePushSync(patientId, resolvedGetToken);
+
+      // 2. Pull Phase
+      let pullResult: ProfileSyncResult | null = null;
+      try {
+        const fullRecord = await getPatientFullRecord(resolvedGetToken, patientId);
+        if (fullRecord) {
+          await hydrateFullRecord(fullRecord);
+          await flushDatabaseSnapshot();
+          DeviceEventEmitter.emit('profile-synced', { patientId, timestamp: Date.now() });
+          pullResult = { success: true, synced: 1, failed: 0, skipped: false };
+        }
+      } catch (pullErr: any) {
+        console.warn('[SyncService] Pull phase failed during full sync:', pullErr);
+        pullResult = { success: false, synced: 0, failed: 1, skipped: false, reason: pullErr?.message };
       }
-    } catch (pullErr: any) {
-      console.warn('[SyncService] Pull phase failed during full sync:', pullErr);
-      pullResult = { success: false, synced: 0, failed: 1, skipped: false, reason: pullErr?.message };
-    }
 
-    // 3. Documents: incremental pull of facility-written records (cursor-based, failures are non-fatal)
-    try {
-      await pullDocumentChanges(patientId, resolvedGetToken);
-    } catch (documentsErr) {
-      console.warn('[SyncService] Document pull failed during full sync:', documentsErr);
-    }
+      // 3. Documents: incremental pull of facility-written records (cursor-based, failures are non-fatal)
+      try {
+        await pullDocumentChanges(patientId, resolvedGetToken);
+      } catch (documentsErr) {
+        console.warn('[SyncService] Document pull failed during full sync:', documentsErr);
+      }
 
-    return {
-      success: pushResult.success && (pullResult?.success ?? true),
-      synced: pushResult.synced + (pullResult?.synced ?? 0),
-      failed: pushResult.failed + (pullResult?.failed ?? 0),
-      skipped: false,
-      reason: pushResult.reason || pullResult?.reason,
-    };
-  } finally {
-    isSyncing = false;
-    if (pendingFollowUpSync) {
-      pendingFollowUpSync = false;
-      setTimeout(() => {
-        syncFullProfile(patientId, getToken).catch(console.error);
-      }, 500);
+      return {
+        success: pushResult.success && (pullResult?.success ?? true),
+        synced: pushResult.synced + (pullResult?.synced ?? 0),
+        failed: pushResult.failed + (pullResult?.failed ?? 0),
+        skipped: false,
+        reason: pushResult.reason || pullResult?.reason,
+      };
+    } finally {
+      activeSyncPromise = null;
     }
-  }
+  };
+
+  activeSyncPromise = runCycle();
+  return activeSyncPromise;
 }
 
 /**

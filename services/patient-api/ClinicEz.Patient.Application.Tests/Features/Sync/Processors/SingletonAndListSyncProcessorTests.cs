@@ -185,4 +185,97 @@ public sealed class SingletonAndListSyncProcessorTests
         var missingResult = await new PatientPregnancySyncProcessor(db).ProcessAsync(missingPregLog, CancellationToken.None);
         missingResult.IsConflict.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task Issue304_DentalVisionAndSocialHistoryAndObstetric_PreserveEhrLabelsAndExtendedFields()
+    {
+        await using var db = CreateDb();
+        var patientId = await SeedPatientAsync(db);
+        var ts = DateTime.UtcNow;
+
+        var dvLog = MakeLog(patientId, SyncableEntityTypes.PatientDentalVision, SyncOperation.Create, null, new
+        {
+            clientId = Guid.NewGuid(),
+            patientId,
+            dentistName = "Dr. Dela Cruz",
+            dentistClinic = "Manila Dental",
+            orthodonticDevice = "Retainer",
+            eyeDoctorName = "Dr. Reyes",
+            correctiveLenses = "Eyeglasses",
+            updatedAt = ts,
+        });
+
+        var shLog = MakeLog(patientId, SyncableEntityTypes.PatientSocialHistory, SyncOperation.Create, null, new
+        {
+            clientId = Guid.NewGuid(),
+            patientId,
+            tobaccoStatus = "Former Smoker (Quit)",
+            activityLevel = "Moderate Activity (≥150 mins/week)",
+            dietPattern = "Vegetarian",
+            sleepAvgHours = 7m,
+            sleepQuality = "Restful / Adequate (7–9 hrs/night)",
+            waterIntake = "8",
+            caffeineUse = "2 cups coffee/day",
+            dailyScreenTime = "6 hours",
+            updatedAt = ts,
+        });
+
+        var obsLog = MakeLog(patientId, SyncableEntityTypes.PatientObstetricProfile, SyncOperation.Create, null, new
+        {
+            clientId = Guid.NewGuid(),
+            patientId,
+            ageAtMenarche = 12,
+            cycleLength = 28,
+            cycleDuration = 5,
+            dysmenorrheaSeverity = "Severe",
+            ageAtMenopause = 51,
+            gravida = 2,
+            para = 2,
+            abortion = 0,
+            livingChildren = 2,
+            lmp = "2026-10-01",
+            updatedAt = ts,
+        });
+
+        (await new PatientDentalVisionSyncProcessor(db).ProcessAsync(dvLog, CancellationToken.None)).Applied.Should().BeTrue();
+        (await new PatientSocialHistorySyncProcessor(db).ProcessAsync(shLog, CancellationToken.None)).Applied.Should().BeTrue();
+        (await new PatientObstetricProfileSyncProcessor(db).ProcessAsync(obsLog, CancellationToken.None)).Applied.Should().BeTrue();
+        await db.SaveChangesAsync();
+
+        var dv = await db.PatientDentalVisions.SingleAsync(x => x.PatientId == patientId);
+        dv.CorrectiveLenses.Should().Be(CorrectiveLenses.Glasses);
+        dv.DentistName.Should().Be("Dr. Dela Cruz");
+
+        // Update with Contact Lenses label
+        var dvUpdateLog = MakeLog(patientId, SyncableEntityTypes.PatientDentalVision, SyncOperation.Update, dv.Id, new
+        {
+            clientId = dv.ClientId,
+            patientId,
+            dentistName = "Dr. Dela Cruz",
+            correctiveLenses = "Contact Lenses",
+            updatedAt = ts.AddMinutes(1),
+        });
+        (await new PatientDentalVisionSyncProcessor(db).ProcessAsync(dvUpdateLog, CancellationToken.None)).Applied.Should().BeTrue();
+        await db.SaveChangesAsync();
+        (await db.PatientDentalVisions.SingleAsync(x => x.PatientId == patientId)).CorrectiveLenses.Should().Be(CorrectiveLenses.Contacts);
+
+        var sh = await db.PatientSocialHistories.SingleAsync(x => x.PatientId == patientId);
+        sh.SmokingStatus.Should().Be(SmokingStatus.FormerSmoker);
+        sh.ActivityLevel.Should().Be(ActivityLevel.ModeratelyActive);
+        sh.SleepQuality.Should().Be(SleepQuality.Good);
+        sh.DietPattern.Should().Be("Vegetarian");
+        sh.SleepAvgHours.Should().Be(7m);
+        sh.WaterIntake.Should().Be("8");
+        sh.OccupationalHazards.Should().Contain("Caffeine: 2 cups coffee/day");
+        sh.OccupationalHazards.Should().Contain("Screen time: 6 hours");
+
+        var obs = await db.PatientObstetricProfiles.SingleAsync(x => x.PatientId == patientId);
+        obs.Gravida.Should().Be(2);
+        obs.Para.Should().Be(2);
+        obs.HasDysmenorrhea.Should().BeTrue();
+        obs.Notes.Should().Contain("Age at menarche: 12");
+        obs.Notes.Should().Contain("Cycle duration: 5");
+        obs.Notes.Should().Contain("Age at menopause: 51");
+        obs.Notes.Should().Contain("Dysmenorrhea: Severe");
+    }
 }

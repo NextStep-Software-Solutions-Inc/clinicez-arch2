@@ -54,6 +54,27 @@ function toDate(iso: string | null | undefined): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
+function parseStructuredNoteToken(notes: string | null | undefined, prefix: string): string | null {
+  if (!notes) return null;
+  const segments = notes.split(';');
+  const lowerPrefix = prefix.toLowerCase();
+  for (const segment of segments) {
+    const trimmed = segment.trim();
+    if (trimmed.toLowerCase().startsWith(lowerPrefix)) {
+      const value = trimmed.slice(prefix.length).trim();
+      return value.length > 0 ? value : null;
+    }
+  }
+  return null;
+}
+
+function parseStructuredNoteInt(notes: string | null | undefined, prefix: string): number | null {
+  const raw = parseStructuredNoteToken(notes, prefix);
+  if (!raw) return null;
+  const parsed = parseInt(raw, 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function now(): Date {
   return new Date();
 }
@@ -687,15 +708,19 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       else if (s.includes('current')) mappedSmokingStatus = 'Current';
     }
 
+    const parsedCaffeineUse = parseStructuredNoteToken(sh.occupationalHazards, 'Caffeine:');
+    const parsedDailyScreenTime = parseStructuredNoteToken(sh.occupationalHazards, 'Screen time:');
+    const parsedAlcoholLevel = parseStructuredNoteToken(sh.occupationalHazards, 'Alcohol level:');
+
     const row = {
       id: sh.id,
       patientId,
-      tobaccoStatus: mappedSmokingStatus ?? existingSh?.tobaccoStatus ?? 'Never',
+      tobaccoStatus: mappedSmokingStatus ?? existingSh?.tobaccoStatus ?? null,
       cigsPerDay: sh.cigsPerDay ?? existingSh?.cigsPerDay ?? null,
       packYears: sh.packYears ?? existingSh?.packYears ?? null,
       quitDate: sh.quitDate ?? existingSh?.quitDate ?? null,
       otherTobaccoProducts: sh.otherTobaccoProducts ?? existingSh?.otherTobaccoProducts ?? null,
-      alcoholUseLevel: sh.alcoholUse ?? existingSh?.alcoholUseLevel ?? null,
+      alcoholUseLevel: sh.alcoholUse ?? parsedAlcoholLevel ?? existingSh?.alcoholUseLevel ?? null,
       alcoholType: sh.alcoholType ?? existingSh?.alcoholType ?? null,
       alcoholFrequencyDaysPerWeek: sh.alcoholFrequencyDaysPerWeek ?? existingSh?.alcoholFrequencyDaysPerWeek ?? null,
       alcoholQuantityPerOccasion: sh.alcoholQuantityPerOccasion ?? existingSh?.alcoholQuantityPerOccasion ?? null,
@@ -712,8 +737,8 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       sleepQuality: (sh.sleepQuality as any) ?? existingSh?.sleepQuality ?? null,
       isSexuallyActive: sh.isSexuallyActive ?? existingSh?.isSexuallyActive ?? null,
       waterIntake: sh.waterIntake ?? existingSh?.waterIntake ?? null,
-      caffeineUse: existingSh?.caffeineUse ?? null,
-      dailyScreenTime: existingSh?.dailyScreenTime ?? null,
+      caffeineUse: parsedCaffeineUse ?? existingSh?.caffeineUse ?? null,
+      dailyScreenTime: parsedDailyScreenTime ?? existingSh?.dailyScreenTime ?? null,
       createdAt: existingSh?.createdAt ?? ts,
       updatedAt: toDate(sh.updatedAt) ?? ts,
       syncedAt: ts,
@@ -822,8 +847,8 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       // Ignore query error
     }
 
-    let ageAtMenarche: number | null = null;
-    if (op.menarche) {
+    let ageAtMenarche: number | null = parseStructuredNoteInt(op.notes, 'Age at menarche:');
+    if (ageAtMenarche === null && op.menarche) {
       const parsed = parseInt(op.menarche, 10);
       if (!isNaN(parsed)) {
         if (parsed > 0 && parsed < 100) {
@@ -840,6 +865,21 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       ageAtMenarche = existingOp.ageAtMenarche;
     }
 
+    const parsedCycleDuration = parseStructuredNoteInt(op.notes, 'Cycle duration:');
+    const parsedAgeAtMenopause = parseStructuredNoteInt(op.notes, 'Age at menopause:');
+    const parsedDysmenorrhea = parseStructuredNoteToken(op.notes, 'Dysmenorrhea:') as
+      | 'None'
+      | 'Mild'
+      | 'Moderate'
+      | 'Severe'
+      | null;
+    const resolvedDysmenorrhea = parsedDysmenorrhea
+      ?? (op.hasDysmenorrhea
+        ? ((existingOp?.dysmenorrheaSeverity && existingOp.dysmenorrheaSeverity !== 'None'
+            ? existingOp.dysmenorrheaSeverity
+            : 'Mild') as 'None' | 'Mild' | 'Moderate' | 'Severe')
+        : (existingOp?.dysmenorrheaSeverity ?? null));
+
     const row = {
       id: op.id,
       patientId,
@@ -850,11 +890,11 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       lmp: op.lastMenstrualPeriod ?? existingOp?.lmp ?? null,
       ageAtMenarche,
       cycleLength: op.menstrualCycleLengthDays ?? existingOp?.cycleLength ?? null,
-      cycleDuration: existingOp?.cycleDuration ?? null,
+      cycleDuration: parsedCycleDuration ?? existingOp?.cycleDuration ?? null,
       regularity: existingOp?.regularity ?? null,
-      dysmenorrheaSeverity: op.hasDysmenorrhea ? ('Mild' as const) : (existingOp?.dysmenorrheaSeverity ?? ('None' as const)),
+      dysmenorrheaSeverity: resolvedDysmenorrhea,
       menopausalStatus: existingOp?.menopausalStatus ?? null,
-      ageAtMenopause: existingOp?.ageAtMenopause ?? null,
+      ageAtMenopause: parsedAgeAtMenopause ?? existingOp?.ageAtMenopause ?? null,
       padsPerDay: existingOp?.padsPerDay ?? null,
       ageAtOnsetSexualActivity: existingOp?.ageAtOnsetSexualActivity ?? null,
       currentContraceptiveMethod: existingOp?.currentContraceptiveMethod ?? null,
@@ -972,9 +1012,10 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       inactive: 'Inactive',
       none: 'None',
     };
-    const mappedPsychotherapyStatus = mh.sessionFrequency?.toLowerCase() && statusMap[mh.sessionFrequency.toLowerCase()]
-      ? statusMap[mh.sessionFrequency.toLowerCase()]
-      : mh.therapistName ? 'Active' : 'None';
+    const rawSessionFreq = mh.sessionFrequency?.trim() || null;
+    const mappedPsychotherapyStatus = rawSessionFreq
+      ? (statusMap[rawSessionFreq.toLowerCase()] ?? rawSessionFreq)
+      : null;
 
     const row = {
       id: mh.id,
