@@ -16,6 +16,8 @@ import {
   isRedundantCategorySubject,
 } from '@clinicez/comms-sdk/core';
 import Screen from '../../../components/layout/Screen';
+import Badge from '../../../components/ui/Badge';
+import { AppIcon } from '../../../components/ui/Icon';
 import IconButton from '../../../components/ui/IconButton';
 import ThemedText from '../../../components/ui/ThemedText';
 import {
@@ -380,6 +382,22 @@ export default function ConversationThreadScreen({ route }: Props) {
       ? `${formattedCategory} • ${distinctSubject}`
       : formattedCategory
     : distinctSubject || scope;
+  const showScopeBadge = Boolean(
+    scope &&
+    scope.trim().length > 0 &&
+    scope.trim().toLowerCase() !== headerSubtitle.trim().toLowerCase(),
+  );
+
+  const handleGoBack = useCallback(() => {
+    if (typeof navigation.canGoBack === 'function' && navigation.canGoBack()) {
+      navigation.goBack();
+    } else if (typeof navigation.navigate === 'function') {
+      navigation.navigate('BottomTabs', { screen: 'MessagesInboxScreen' });
+    } else {
+      navigation.goBack();
+    }
+  }, [navigation]);
+
   return (
     <Screen width="full" contentContainerStyle={styles.screenContainer}>
       {/* Thread Header Bar */}
@@ -399,14 +417,19 @@ export default function ConversationThreadScreen({ route }: Props) {
           icon="back"
           accessibilityLabel="Back to Inbox"
           hitSize={44}
-          onPress={() => navigation.goBack()}
+          onPress={handleGoBack}
         />
 
         <View style={styles.headerInfo}>
-          <ThemedText variant="bodyBold" numberOfLines={1}>
-            {title}
-          </ThemedText>
-          <ThemedText variant="caption" color="textMuted">
+          <View style={styles.headerTitleRow}>
+            <ThemedText variant="bodyBold" numberOfLines={1} style={styles.headerTitleText}>
+              {title}
+            </ThemedText>
+            {showScopeBadge ? (
+              <Badge label={scope} tone="neutral" size="sm" />
+            ) : null}
+          </View>
+          <ThemedText variant="caption" color="textMuted" numberOfLines={1}>
             {headerSubtitle}
           </ThemedText>
         </View>
@@ -445,8 +468,11 @@ export default function ConversationThreadScreen({ route }: Props) {
           onAcknowledgeMessage={handleAcknowledge}
           onPickAttachment={handlePickAttachment}
           onOpenAttachment={handleOpenAttachment}
+          allowAttachmentRename
+          renderRenameIcon={() => <AppIcon name="edit" size={14} color="primaryText" />}
           privacyBlurEnabled={privacyBlurEnabled}
           onTogglePrivacyBlur={togglePrivacyBlur}
+          showHeader={false}
           canWriteInternalNotes={false}
           isLoading={isLoading}
           error={error}
@@ -488,6 +514,14 @@ const styles = StyleSheet.create({
   headerInfo: {
     flex: 1,
     marginHorizontal: 8,
+  },
+  headerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  headerTitleText: {
+    flexShrink: 1,
   },
   headerActions: {
     flexDirection: 'row',

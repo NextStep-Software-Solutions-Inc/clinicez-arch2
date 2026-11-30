@@ -22,6 +22,11 @@ import {
   ThreadAttachment,
   ThreadMessage
 } from './types';
+import {
+  buildRenamedAttachmentFileName,
+  MAX_ATTACHMENT_FILENAME_LENGTH,
+  splitAttachmentFileName
+} from '../core/attachmentFileName';
 import { OverlayTooltip } from './OverlayTooltip';
 
 function formatAttachmentSize(bytes: number): string {
@@ -43,6 +48,8 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   onAcknowledgeMessage,
   onOpenAttachment,
   onPickAttachment,
+  allowAttachmentRename = false,
+  renderRenameIcon,
   privacyBlurEnabled,
   onTogglePrivacyBlur,
   renderPrivacyIcon,
@@ -79,6 +86,8 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   const [inputText, setInputText] = useState('');
   const [isInternal, setIsInternal] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<ThreadAttachment[]>([]);
+  const [editingAttachmentKey, setEditingAttachmentKey] = useState<string | null>(null);
+  const [editingAttachmentDraft, setEditingAttachmentDraft] = useState('');
   const [isPickingAttachment, setIsPickingAttachment] = useState(false);
   const [peekingMessageId, setPeekingMessageId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -156,6 +165,48 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
 
   const handleRemovePendingAttachment = (fileKey: string) => {
     setPendingAttachments((prev) => prev.filter((a) => a.fileKey !== fileKey));
+    if (editingAttachmentKey === fileKey) {
+      setEditingAttachmentKey(null);
+      setEditingAttachmentDraft('');
+    }
+  };
+
+  const handleStartRenamePendingAttachment = (att: ThreadAttachment) => {
+    const { baseName } = splitAttachmentFileName(att.fileName);
+    setEditingAttachmentKey(att.fileKey);
+    setEditingAttachmentDraft(baseName);
+  };
+
+  const handleConfirmRenamePendingAttachment = (fileKey: string) => {
+    setPendingAttachments((prev) =>
+      prev.map((a) =>
+        a.fileKey === fileKey
+          ? { ...a, fileName: buildRenamedAttachmentFileName(editingAttachmentDraft, a.fileName) }
+          : a
+      )
+    );
+    setEditingAttachmentKey(null);
+    setEditingAttachmentDraft('');
+  };
+
+  const handleCancelRenamePendingAttachment = () => {
+    setEditingAttachmentKey(null);
+    setEditingAttachmentDraft('');
+  };
+
+  const handleRenameKeyPress = (e: any, fileKey: string) => {
+    const key = e.nativeEvent?.key;
+    if (key === 'Enter') {
+      if (typeof e.preventDefault === 'function') {
+        e.preventDefault();
+      }
+      handleConfirmRenamePendingAttachment(fileKey);
+    } else if (key === 'Escape') {
+      if (typeof e.preventDefault === 'function') {
+        e.preventDefault();
+      }
+      handleCancelRenamePendingAttachment();
+    }
   };
 
   const handleSend = async () => {
@@ -164,11 +215,19 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     if (effectiveReadOnly || (!trimmed && !hasAttachments) || isSubmitting) return;
     setIsSubmitting(true);
     try {
-      const attachmentsToSend = hasAttachments ? [...pendingAttachments] : undefined;
+      const attachmentsToSend = hasAttachments
+        ? pendingAttachments.map((a) =>
+            editingAttachmentKey && a.fileKey === editingAttachmentKey
+              ? { ...a, fileName: buildRenamedAttachmentFileName(editingAttachmentDraft, a.fileName) }
+              : a
+          )
+        : undefined;
       await onSendMessage(trimmed || 'Sent attachment', isInternal, attachmentsToSend);
       setInputText('');
       setIsInternal(false);
       setPendingAttachments([]);
+      setEditingAttachmentKey(null);
+      setEditingAttachmentDraft('');
     } catch {
       // Handled by parent or queue
     } finally {
@@ -619,20 +678,127 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
 
           {pendingAttachments.length > 0 && (
             <View style={styles.pendingAttachmentsRow} testID="pending-attachments-row">
-              {pendingAttachments.map((att) => (
-                <View key={att.fileKey} style={styles.pendingAttachmentPill}>
-                  <Text style={styles.pendingAttachmentText} numberOfLines={1}>
-                    {att.fileName}
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => handleRemovePendingAttachment(att.fileKey)}
-                    accessibilityLabel={`Remove attachment ${att.fileName}`}
-                    style={styles.pendingAttachmentRemove}
-                  >
-                    <Text style={styles.pendingAttachmentRemoveText}>×</Text>
-                  </TouchableOpacity>
-                </View>
-              ))}
+              {pendingAttachments.map((att) => {
+                const isEditing = allowAttachmentRename && editingAttachmentKey === att.fileKey;
+                const { extension } = splitAttachmentFileName(att.fileName);
+
+                if (isEditing) {
+                  const maxBaseLength = Math.max(1, MAX_ATTACHMENT_FILENAME_LENGTH - extension.length);
+                  return (
+                    <View
+                      key={att.fileKey}
+                      style={[styles.pendingAttachmentPill, styles.pendingAttachmentPillEditing]}
+                      testID={`pending-attachment-editing-${att.fileKey}`}
+                    >
+                      <TextInput
+                        testID="input-rename-attachment"
+                        style={styles.pendingAttachmentInput}
+                        value={editingAttachmentDraft}
+                        onChangeText={setEditingAttachmentDraft}
+                        placeholder="File name"
+                        placeholderTextColor={c.textMuted}
+                        maxLength={maxBaseLength}
+                        autoFocus
+                        onKeyPress={(e) => handleRenameKeyPress(e, att.fileKey)}
+                        onSubmitEditing={() => handleConfirmRenamePendingAttachment(att.fileKey)}
+                        returnKeyType="done"
+                        accessibilityLabel={`Edit filename for ${att.fileName}`}
+                      />
+                      {extension ? (
+                        <Text style={styles.pendingAttachmentExt} testID="rename-attachment-ext">
+                          {extension}
+                        </Text>
+                      ) : null}
+                      <TouchableOpacity
+                        testID="btn-save-attachment-rename"
+                        onPress={() => handleConfirmRenamePendingAttachment(att.fileKey)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Save filename for ${att.fileName}`}
+                        style={styles.pendingAttachmentSaveBtn}
+                      >
+                        <Text style={styles.pendingAttachmentSaveText}>Save</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        testID="btn-cancel-attachment-rename"
+                        onPress={handleCancelRenamePendingAttachment}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Cancel renaming ${att.fileName}`}
+                        style={styles.pendingAttachmentRemove}
+                      >
+                        <Text style={styles.pendingAttachmentRemoveText}>×</Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                }
+
+                return (
+                  <View key={att.fileKey} style={styles.pendingAttachmentPill}>
+                    {allowAttachmentRename ? (
+                      <TouchableOpacity
+                        style={styles.pendingAttachmentNameButton}
+                        onPress={() => handleStartRenamePendingAttachment(att)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Rename attachment ${att.fileName}`}
+                      >
+                        <Text style={styles.pendingAttachmentText} numberOfLines={1}>
+                          {att.fileName}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <Text style={styles.pendingAttachmentText} numberOfLines={1}>
+                        {att.fileName}
+                      </Text>
+                    )}
+                    {allowAttachmentRename && (
+                      <TouchableOpacity
+                        testID={`btn-rename-attachment-${att.fileKey}`}
+                        onPress={() => handleStartRenamePendingAttachment(att)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Rename attachment ${att.fileName}`}
+                        style={styles.pendingAttachmentRenameBtn}
+                      >
+                        {renderRenameIcon ? (
+                          renderRenameIcon()
+                        ) : isLiveWebDom ? (
+                          React.createElement(
+                            'svg',
+                            {
+                              width: 12,
+                              height: 12,
+                              viewBox: '0 0 24 24',
+                              fill: 'none',
+                              stroke: brandLabelColor,
+                              strokeWidth: 2,
+                              strokeLinecap: 'round',
+                              strokeLinejoin: 'round',
+                              'aria-hidden': true
+                            },
+                            [
+                              React.createElement('path', {
+                                key: 'p1',
+                                d: 'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z'
+                              }),
+                              React.createElement('path', {
+                                key: 'p2',
+                                d: 'm15 5 4 4'
+                              })
+                            ]
+                          )
+                        ) : (
+                          <Text style={styles.pendingAttachmentRenameText}>Edit</Text>
+                        )}
+                      </TouchableOpacity>
+                    )}
+                    <TouchableOpacity
+                      onPress={() => handleRemovePendingAttachment(att.fileKey)}
+                      accessibilityLabel={`Remove attachment ${att.fileName}`}
+                      style={styles.pendingAttachmentRemove}
+                    >
+                      <Text style={styles.pendingAttachmentRemoveText}>×</Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
             </View>
           )}
 
@@ -1149,14 +1315,71 @@ function createStyles(
       paddingLeft: spaceScale.sm,
       paddingRight: spaceScale.xs,
       paddingVertical: 4,
-      maxWidth: 220,
+      maxWidth: 260,
       gap: 4,
+    },
+    pendingAttachmentPillEditing: {
+      maxWidth: '100%',
+      minWidth: 220,
+      borderRadius: radiusScale.md,
+      backgroundColor: c.surface,
+      borderColor: c.primary,
+      paddingLeft: spaceScale.xs,
+      paddingRight: spaceScale.xs,
+      paddingVertical: 4,
+      gap: spaceScale.xs,
+    },
+    pendingAttachmentNameButton: {
+      flexShrink: 1,
     },
     pendingAttachmentText: {
       fontSize: fontSizeScale.xs,
       color: brandLabelColor,
       fontWeight: '600',
       flexShrink: 1,
+    },
+    pendingAttachmentInput: {
+      flex: 1,
+      minWidth: 110,
+      minHeight: 28,
+      paddingHorizontal: spaceScale.xs,
+      paddingVertical: 2,
+      fontSize: fontSizeScale.xs,
+      color: c.text,
+      backgroundColor: c.surfaceSubtle,
+      borderRadius: radiusScale.sm,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    pendingAttachmentExt: {
+      fontSize: fontSizeScale.xs,
+      fontWeight: '600',
+      color: c.textMuted,
+    },
+    pendingAttachmentRenameBtn: {
+      minWidth: 22,
+      height: 22,
+      paddingHorizontal: 2,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    pendingAttachmentRenameText: {
+      fontSize: fontSizeScale.xs,
+      color: brandLabelColor,
+      fontWeight: '600',
+    },
+    pendingAttachmentSaveBtn: {
+      minHeight: 26,
+      paddingHorizontal: spaceScale.xs,
+      borderRadius: radiusScale.sm,
+      backgroundColor: c.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    pendingAttachmentSaveText: {
+      fontSize: fontSizeScale.xs,
+      color: c.onPrimary,
+      fontWeight: '600',
     },
     pendingAttachmentRemove: {
       width: 22,

@@ -225,14 +225,16 @@ public sealed class CommsRequestSubmitHandler : IInteropHandler<CommsRequestSubm
         {
             foreach (var att in message.Attachments)
             {
+                var safeFileName = CommsAttachmentTransferHelper.SanitizeInboundFileName(att.FileName, maxLength: 120);
+                var originalFileName = CommsAttachmentTransferHelper.SanitizeInboundFileName(att.FileName, maxLength: 255);
                 var attEntity = new MessageAttachment
                 {
                     Id = Guid.NewGuid(),
                     TenantId = message.TenantId,
                     FacilityId = message.FacilityId,
                     MessageId = initialMessage.Id,
-                    OriginalFileName = att.FileName,
-                    SafeFileName = att.FileName,
+                    OriginalFileName = originalFileName,
+                    SafeFileName = safeFileName,
                     ContentType = att.ContentType,
                     OriginalSizeBytes = att.SizeBytes,
                     SanitizedSizeBytes = att.SizeBytes,
