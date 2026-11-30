@@ -400,3 +400,45 @@ export async function fetchProvinceDependentCities(
     cities,
   };
 }
+
+/**
+ * Normalizes an address type code, display label, or backend `isPrimary` flag
+ * into the canonical local SQLite enum `'primary' | 'secondary'`.
+ */
+export function normalizeAddressType(
+  type?: string | null,
+  isPrimary?: boolean | null,
+): 'primary' | 'secondary' {
+  const normalized = type?.trim().toLowerCase();
+  if (normalized === 'primary' || normalized === 'secondary') {
+    return normalized;
+  }
+  if (isPrimary === false) {
+    return 'secondary';
+  }
+  return 'primary';
+}
+
+/**
+ * Resolves the capitalized human-readable label for an address type value using
+ * dynamic EHR options first, with capitalized fallback while options load.
+ */
+export function formatAddressTypeLabel(
+  type: string | null | undefined,
+  options?: ReadonlyArray<{ label: string; value: string }>,
+): string {
+  const trimmed = type?.trim() ?? '';
+  if (!trimmed) return '';
+
+  const lower = trimmed.toLowerCase();
+  const matched = options?.find(
+    (opt) =>
+      opt.value.trim().toLowerCase() === lower ||
+      opt.label.trim().toLowerCase() === lower,
+  );
+  if (matched) {
+    return matched.label;
+  }
+
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+}
