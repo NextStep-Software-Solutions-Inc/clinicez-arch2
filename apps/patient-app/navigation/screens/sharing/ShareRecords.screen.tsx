@@ -91,7 +91,7 @@ export default function ShareRecordsScreen() {
         icon="key"
         variant="outline"
         fullWidth
-        onPress={() => navigation.navigate('Main', { screen: 'ShareCodeScreen' })}
+        onPress={() => navigation.navigate('Main', { screen: 'ShareCodeScreen', params: { scopes } })}
       />
 
       <Button
