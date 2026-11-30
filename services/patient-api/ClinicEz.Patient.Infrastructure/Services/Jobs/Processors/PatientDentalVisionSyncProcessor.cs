@@ -32,14 +32,29 @@ internal sealed class PatientDentalVisionSyncProcessor
     {
         ClientId = p.ClientId, PatientId = p.PatientId, DentistName = p.DentistName, DentistClinic = p.DentistClinic,
         OrthodonticDevice = p.OrthodonticDevice, EyeDoctorName = p.EyeDoctorName,
-        CorrectiveLenses = Enum.TryParse<CorrectiveLenses>(p.CorrectiveLenses, true, out var cl) ? cl : null,
+        CorrectiveLenses = ParseCorrectiveLenses(p.CorrectiveLenses),
     };
 
     protected override void ApplyUpdate(PatientDentalVision e, DentalVisionPayload p)
     {
         e.DentistName = p.DentistName; e.DentistClinic = p.DentistClinic; e.OrthodonticDevice = p.OrthodonticDevice;
         e.EyeDoctorName = p.EyeDoctorName;
-        e.CorrectiveLenses = Enum.TryParse<CorrectiveLenses>(p.CorrectiveLenses, true, out var cl) ? cl : e.CorrectiveLenses;
+        e.CorrectiveLenses = ParseCorrectiveLenses(p.CorrectiveLenses) ?? e.CorrectiveLenses;
+    }
+
+    private static CorrectiveLenses? ParseCorrectiveLenses(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var normalized = value.Trim();
+        if (Enum.TryParse<CorrectiveLenses>(normalized, true, out var parsed)) return parsed;
+        return normalized.ToLowerInvariant() switch
+        {
+            "none" => Domain.Enums.CorrectiveLenses.None,
+            "glasses" or "eyeglasses" => Domain.Enums.CorrectiveLenses.Glasses,
+            "contacts" or "contact lenses" => Domain.Enums.CorrectiveLenses.Contacts,
+            "both" => Domain.Enums.CorrectiveLenses.Both,
+            _ => null,
+        };
     }
 
     protected override DateTime GetPayloadTimestamp(DentalVisionPayload p) => p.UpdatedAt;

@@ -128,7 +128,7 @@ export default function OccupationScreen() {
         dialog.alert('Saved Offline', 'Your occupation details have been saved locally and will sync when you are back online.', [
           { text: 'OK', onPress: () => navigation.goBack() },
         ]);
-      } else if (!syncResult.success && syncResult.failed > 0) {
+      } else if (!syncResult.success) {
         reset(data);
         isDirtyRef.current = false;
         dialog.alert(
@@ -177,7 +177,7 @@ export default function OccupationScreen() {
             <ProfileFormField label="Industry / Sector" value={field.value} onChangeText={field.onChange} placeholder="e.g. Healthcare, IT, Education" />
           )} />
           <Controller control={control} name="workEnvironment" render={({ field }) => (
-            <ProfileFormField label="Work Environment" value={workEnvOptions.find(o => o.value === field.value)?.label || ''} onPressIn={() => setEnvModal(true)} placeholder="Select environment" picker />
+            <ProfileFormField label="Work Environment" value={workEnvOptions.find(o => o.value === field.value || o.label === field.value)?.label || field.value || ''} onPressIn={() => setEnvModal(true)} placeholder="Select environment" picker />
           )} />
           <Controller control={control} name="yearsInOccupation" render={({ field }) => (
             <ProfileFormField label="Years in Current Occupation" value={field.value} onChangeText={field.onChange} keyboardType="numeric" placeholder="Optional" />

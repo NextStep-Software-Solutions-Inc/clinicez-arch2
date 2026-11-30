@@ -49,6 +49,14 @@ export default function MentalHealthScreen() {
   const isDirtyRef = useRef(isDirty);
   isDirtyRef.current = isDirty;
   const isSavingRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const subscription = watch((_value, { type }) => {
@@ -66,7 +74,7 @@ export default function MentalHealthScreen() {
       const row = await db.query.patientMentalHealthProfile.findFirst({
         where: eq(patientMentalHealthProfile.patientId, patientId),
       });
-      if (row && !isDirtyRef.current && !isSavingRef.current) {
+      if (row && isMountedRef.current && !isDirtyRef.current && !isSavingRef.current) {
         setHasRecord(true);
         reset({
           hasPriorDiagnosis: row.hasPriorDiagnosis ?? false,
@@ -129,7 +137,7 @@ export default function MentalHealthScreen() {
         dialog.alert('Saved Offline', 'Your mental health profile has been saved locally and will sync when you are back online.', [
           { text: 'OK', onPress: () => navigation.goBack() },
         ]);
-      } else if (!syncResult.success && syncResult.failed > 0) {
+      } else if (!syncResult.success) {
         reset(data);
         isDirtyRef.current = false;
         dialog.alert(
