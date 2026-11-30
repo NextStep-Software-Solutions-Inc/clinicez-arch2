@@ -90,6 +90,37 @@ export function fromApiScopes(scopes: readonly string[]): ScopeSelection {
   return selection;
 }
 
+/** Parses a comma-separated `scopes` query parameter into canonical API scopes. */
+export function parseShareScopesParam(raw: string): SharingScope[] {
+  if (!raw.trim()) return [];
+  return toApiScopes(
+    fromApiScopes(
+      raw
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean),
+    ),
+  );
+}
+
+/** Serializes selected API scopes into a stable comma-separated query parameter. */
+export function stringifyShareScopesParam(scopes: readonly string[] | string | undefined): string {
+  if (scopes === undefined) return '';
+  if (typeof scopes === 'string') return parseShareScopesParam(scopes).join(',');
+  return toApiScopes(fromApiScopes(scopes)).join(',');
+}
+
+/**
+ * Resolves initial toggle selection from optional navigation params (`scopes` array or
+ * comma-separated query string). Falls back to `defaultScopeSelection()` only when no
+ * `scopes` parameter was provided (e.g. direct navigation to `/share/code`).
+ */
+export function resolveScopeSelection(scopes?: readonly string[] | string): ScopeSelection {
+  if (scopes === undefined) return defaultScopeSelection();
+  if (typeof scopes === 'string') return fromApiScopes(parseShareScopesParam(scopes));
+  return fromApiScopes(scopes);
+}
+
 export function scopeLabel(scope: string): string {
   return SHARING_SCOPES.find((info) => info.key === scope)?.label ?? scope;
 }

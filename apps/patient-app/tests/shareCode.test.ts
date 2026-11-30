@@ -1,4 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { getStateFromPath } from '@react-navigation/core';
+import { linking } from '../navigation/linking';
+import { SHARING_SCOPE_KEYS } from '../services/api/wireEnums';
+import { resolveScopeSelection, toApiScopes } from '../services/sharing/scopes';
 import {
   DEFAULT_SHARE_REDEMPTIONS,
   SHARE_REDEMPTION_OPTIONS,
@@ -157,5 +163,100 @@ describe('redemptions', () => {
   test('labels singular and plural', () => {
     expect(redemptionLabel(1)).toBe('1 scan');
     expect(redemptionLabel(5)).toBe('5 scans');
+  });
+});
+
+describe('Issue #306 — ShareRecordsScreen to ShareCodeScreen scope preservation', () => {
+  const APP_ROOT = path.resolve(import.meta.dir, '..');
+
+  test('ShareRecordsScreen passes selected scopes to ShareCodeScreen and ShareCodeScreen hydrates from route params', () => {
+    const shareRecordsSrc = fs.readFileSync(
+      path.join(APP_ROOT, 'navigation/screens/sharing/ShareRecords.screen.tsx'),
+      'utf8',
+    );
+    const shareCodeSrc = fs.readFileSync(
+      path.join(APP_ROOT, 'navigation/screens/sharing/ShareCode.screen.tsx'),
+      'utf8',
+    );
+
+    expect(shareRecordsSrc).toContain(
+      "navigation.navigate('Main', { screen: 'ShareCodeScreen', params: { scopes } })",
+    );
+    expect(shareCodeSrc).toContain('resolveScopeSelection(routeScopes)');
+    expect(shareCodeSrc).not.toContain('useState<ScopeSelection>(defaultScopeSelection)');
+  });
+
+  test('web linking round-trips all 8 selected scopes (including Immunizations) through /share/code', () => {
+    const allScopes = [...SHARING_SCOPE_KEYS];
+    const url = linking.getPathFromState!(
+      {
+        routes: [
+          {
+            name: 'Main',
+            state: {
+              routes: [
+                {
+                  name: 'ShareCodeScreen',
+                  params: { scopes: allScopes },
+                },
+              ],
+            },
+          },
+        ],
+      } as any,
+      linking.config,
+    );
+
+    expect(url).toContain('/share/code');
+    expect(url).toContain('Immunizations');
+
+    const parsedState = getStateFromPath(url, linking.config as any);
+    const mainRoute = parsedState?.routes?.[0] as any;
+    const shareCodeRoute = mainRoute?.state?.routes?.[0];
+    expect(shareCodeRoute?.name).toBe('ShareCodeScreen');
+    expect(shareCodeRoute?.params?.scopes).toEqual(allScopes);
+    expect(toApiScopes(resolveScopeSelection(shareCodeRoute?.params?.scopes))).toEqual(allScopes);
+  });
+
+  test('direct /share/code visit without query params falls back to the 4 default scopes', () => {
+    const parsedState = getStateFromPath('/share/code', linking.config as any);
+    const mainRoute = parsedState?.routes?.[0] as any;
+    const shareCodeRoute = mainRoute?.state?.routes?.[0];
+    expect(shareCodeRoute?.name).toBe('ShareCodeScreen');
+    expect(shareCodeRoute?.params?.scopes).toBeUndefined();
+    expect(toApiScopes(resolveScopeSelection(shareCodeRoute?.params?.scopes))).toEqual([
+      'Demographics',
+      'Allergies',
+      'Medications',
+      'Conditions',
+    ]);
+  });
+
+  test('web linking preserves explicit empty scope selection (?scopes=) instead of resetting to defaults', () => {
+    const url = linking.getPathFromState!(
+      {
+        routes: [
+          {
+            name: 'Main',
+            state: {
+              routes: [
+                {
+                  name: 'ShareCodeScreen',
+                  params: { scopes: [] },
+                },
+              ],
+            },
+          },
+        ],
+      } as any,
+      linking.config,
+    );
+
+    const parsedState = getStateFromPath(url, linking.config as any);
+    const mainRoute = parsedState?.routes?.[0] as any;
+    const shareCodeRoute = mainRoute?.state?.routes?.[0];
+    expect(shareCodeRoute?.name).toBe('ShareCodeScreen');
+    expect(shareCodeRoute?.params?.scopes).toEqual([]);
+    expect(toApiScopes(resolveScopeSelection(shareCodeRoute?.params?.scopes))).toEqual([]);
   });
 });

@@ -6,7 +6,10 @@ import {
   defaultScopeSelection,
   fromApiScopes,
   isSharingScope,
+  parseShareScopesParam,
+  resolveScopeSelection,
   scopeLabel,
+  stringifyShareScopesParam,
   toApiScopes,
 } from '../services/sharing/scopes';
 import { formatAccessActor } from '../services/sharing/presentation';
@@ -71,5 +74,45 @@ describe('sharing scopes', () => {
     expect(formatAccessActor('system')).toBe('System');
     expect(formatAccessActor('')).toBe('Clinic staff');
     expect(formatAccessActor('Dr. Santos')).toBe('Dr. Santos');
+  });
+
+  test('resolveScopeSelection falls back to default 4 scopes only when route scopes are omitted', () => {
+    expect(toApiScopes(resolveScopeSelection(undefined))).toEqual([
+      'Demographics',
+      'Allergies',
+      'Medications',
+      'Conditions',
+    ]);
+  });
+
+  test('resolveScopeSelection preserves all 8 scopes (including Immunizations) and explicit empty selection', () => {
+    const allEight = resolveScopeSelection([...SHARING_SCOPE_KEYS]);
+    expect(countSelectedScopes(allEight)).toBe(8);
+    expect(allEight.Immunizations).toBe(true);
+    expect(toApiScopes(allEight)).toEqual([...SHARING_SCOPE_KEYS]);
+
+    const emptyExplicit = resolveScopeSelection([]);
+    expect(countSelectedScopes(emptyExplicit)).toBe(0);
+    expect(toApiScopes(emptyExplicit)).toEqual([]);
+
+    const fromQueryString = resolveScopeSelection('Vitals,Immunizations,Demographics,unknown');
+    expect(toApiScopes(fromQueryString)).toEqual(['Demographics', 'Immunizations', 'Vitals']);
+  });
+
+  test('parseShareScopesParam and stringifyShareScopesParam normalize canonical order and filter junk', () => {
+    expect(parseShareScopesParam('Vitals, Immunizations, invalid, Allergies')).toEqual([
+      'Allergies',
+      'Immunizations',
+      'Vitals',
+    ]);
+    expect(parseShareScopesParam('')).toEqual([]);
+    expect(parseShareScopesParam('   ')).toEqual([]);
+
+    expect(stringifyShareScopesParam(['Vitals', 'Immunizations', 'Demographics'])).toBe(
+      'Demographics,Immunizations,Vitals',
+    );
+    expect(stringifyShareScopesParam([...SHARING_SCOPE_KEYS])).toBe(SHARING_SCOPE_KEYS.join(','));
+    expect(stringifyShareScopesParam([])).toBe('');
+    expect(stringifyShareScopesParam(undefined)).toBe('');
   });
 });
