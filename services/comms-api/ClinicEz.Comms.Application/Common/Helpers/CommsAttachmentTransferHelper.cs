@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Comms.Application.Common.Interfaces;
@@ -166,6 +167,60 @@ public static class CommsAttachmentTransferHelper
                 conversation.Id,
                 chunkPayload);
         }
+    }
+
+    private static readonly Regex ValidExtensionRegex =
+        new(@"^\.[A-Za-z0-9]{1,10}$", RegexOptions.Compiled);
+
+    private static readonly Regex IllegalDisplayCharsRegex =
+        new(@"[\\/:*?""<>|\x00-\x1F\x7F]+", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Sanitizes an inbound attachment display filename while preserving spaces and
+    /// readable punctuation and capping total length (120 chars for SafeFileName)
+    /// without truncating the file extension.
+    /// </summary>
+    public static string SanitizeInboundFileName(string? fileName, int maxLength = 120)
+    {
+        var trimmed = (fileName ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return "attachment";
+        }
+
+        var extension = string.Empty;
+        var baseName = trimmed;
+        var lastDot = trimmed.LastIndexOf('.');
+        if (lastDot > 0 && lastDot < trimmed.Length - 1)
+        {
+            var candidateExt = trimmed[lastDot..];
+            if (ValidExtensionRegex.IsMatch(candidateExt))
+            {
+                extension = candidateExt;
+                baseName = trimmed[..lastDot];
+            }
+        }
+
+        var cleanedBase = Regex.Replace(baseName, @"\.{2,}", " ");
+        cleanedBase = IllegalDisplayCharsRegex.Replace(cleanedBase, " ");
+        cleanedBase = Regex.Replace(cleanedBase, @"\s+", " ").Trim(' ', '.');
+        if (string.IsNullOrEmpty(cleanedBase))
+        {
+            cleanedBase = "attachment";
+        }
+
+        var safeMaxLength = Math.Max(extension.Length + 1, maxLength);
+        var maxBaseLength = Math.Max(1, safeMaxLength - extension.Length);
+        if (cleanedBase.Length > maxBaseLength)
+        {
+            cleanedBase = cleanedBase[..maxBaseLength].TrimEnd(' ', '.');
+            if (string.IsNullOrEmpty(cleanedBase))
+            {
+                cleanedBase = "attachment";
+            }
+        }
+
+        return $"{cleanedBase}{extension}";
     }
 
     public static ConversationDto MapConversationDto(Conversation c) => new(

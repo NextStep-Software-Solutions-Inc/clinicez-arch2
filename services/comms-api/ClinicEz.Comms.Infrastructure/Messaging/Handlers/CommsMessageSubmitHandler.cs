@@ -127,14 +127,16 @@ public sealed class CommsMessageSubmitHandler : IInteropHandler<CommsMessageSubm
         {
             foreach (var att in message.Attachments)
             {
+                var safeFileName = CommsAttachmentTransferHelper.SanitizeInboundFileName(att.FileName, maxLength: 120);
+                var originalFileName = CommsAttachmentTransferHelper.SanitizeInboundFileName(att.FileName, maxLength: 255);
                 var attEntity = new MessageAttachment
                 {
                     Id = Guid.NewGuid(),
                     TenantId = conversation.TenantId,
                     FacilityId = conversation.FacilityId,
                     MessageId = entity.Id,
-                    OriginalFileName = att.FileName,
-                    SafeFileName = att.FileName,
+                    OriginalFileName = originalFileName,
+                    SafeFileName = safeFileName,
                     ContentType = att.ContentType,
                     OriginalSizeBytes = att.SizeBytes,
                     SanitizedSizeBytes = att.SizeBytes,
@@ -153,7 +155,7 @@ public sealed class CommsMessageSubmitHandler : IInteropHandler<CommsMessageSubm
                     ct);
 
                 entity.Attachments.Add(attEntity);
-                attachmentRefs.Add(att with { FileKey = attEntity.StoragePath, AttachmentId = attEntity.Id });
+                attachmentRefs.Add(att with { FileKey = attEntity.StoragePath, FileName = safeFileName, AttachmentId = attEntity.Id });
             }
         }
 

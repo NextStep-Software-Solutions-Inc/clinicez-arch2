@@ -57,6 +57,7 @@ mock.module('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
   Image: 'Image',
   Modal: 'Modal',
+  Linking: { openURL: async () => {} },
   NativeEventEmitter: class {
     addListener() {
       return { remove: () => {} };

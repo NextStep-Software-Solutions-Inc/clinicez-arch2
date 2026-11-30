@@ -131,6 +131,8 @@ export interface MessageThreadProps {
   onAcknowledgeMessage?: (messageId: string) => Promise<void>;
   onOpenAttachment?: (attachment: ThreadAttachment, message: ThreadMessage) => void | Promise<void>;
   onPickAttachment?: () => Promise<ThreadAttachment | ThreadAttachment[] | null>;
+  allowAttachmentRename?: boolean;
+  renderRenameIcon?: () => React.ReactNode;
   privacyBlurEnabled: boolean;
   onTogglePrivacyBlur: () => void;
   renderPrivacyIcon?: (privacyBlurEnabled: boolean) => React.ReactNode;
