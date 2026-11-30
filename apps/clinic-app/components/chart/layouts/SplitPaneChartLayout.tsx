@@ -209,8 +209,8 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                   ) : (
                     <Badge label="Unverified" variant="warning" size="sm" icon="alert" />
                   )}
-                  {formatBloodTypeLabel(patient.bloodType) ? (
-                    <Badge label={`Type ${formatBloodTypeLabel(patient.bloodType)}`} variant="neutral" size="sm" icon="droplet" />
+                  {formatBloodTypeLabel(patient.bloodType || patientChart?.demographics?.bloodType) ? (
+                    <Badge label={`Type ${formatBloodTypeLabel(patient.bloodType || patientChart?.demographics?.bloodType)}`} variant="neutral" size="sm" icon="droplet" />
                   ) : null}
                 </View>
               </View>

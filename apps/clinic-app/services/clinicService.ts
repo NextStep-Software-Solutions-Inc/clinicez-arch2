@@ -2951,6 +2951,51 @@ export interface PatientDemographics {
   hasActiveCaseNo?: boolean;
   patientName?: string;
   avatarUrl?: string | null;
+  nationality?: string | null;
+  religion?: string | null;
+  occupation?: string | null;
+  alternateContactNumber?: string | null;
+}
+
+export interface PatientHomeMedicationRecord {
+  id: string;
+  genericDrugName: string;
+  brandName?: string | null;
+  doseStrength?: string | null;
+  form?: string | null;
+  route?: string | null;
+  frequency?: string | null;
+  duration?: string | null;
+  prescribingPhysicianName?: string | null;
+  startDate?: string | null;
+  stoppedDate?: string | null;
+  isActive: boolean;
+  indication?: string | null;
+  source?: string | null;
+  recordedAtUtc: string;
+}
+
+export interface SharedPrescriptionLineRecord {
+  medicationName: string;
+  genericName?: string | null;
+  brandName?: string | null;
+  dosage?: string | null;
+  frequency?: string | null;
+  duration?: string | null;
+  quantity?: number | null;
+  instructions?: string | null;
+  isDispensed: boolean;
+}
+
+export interface SharedPrescriptionRecord {
+  prescriptionNumber: string;
+  orderingFacilityName?: string | null;
+  prescriberName?: string | null;
+  diagnosis?: string | null;
+  status?: string | null;
+  instructions?: string | null;
+  issuedAtUtc?: string | null;
+  lines: SharedPrescriptionLineRecord[];
 }
 
 export interface PatientImmunizationRecord {
@@ -3056,6 +3101,8 @@ export interface PatientChart {
   addresses?: PatientAddressDto[];
   guardians?: PatientGuardianDto[];
   healthScreenings?: HealthScreeningRecord[];
+  homeMedications?: PatientHomeMedicationRecord[];
+  sharedPrescriptions?: SharedPrescriptionRecord[];
 }
 
 export type ToothStatus =

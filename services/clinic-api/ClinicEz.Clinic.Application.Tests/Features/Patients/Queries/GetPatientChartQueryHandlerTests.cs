@@ -565,4 +565,151 @@ public class GetPatientChartQueryHandlerTests
         chart.PersonalMedicalHistoryNotes.Should().Be("Controlled hypertension since 2022");
         chart.FamilyMedicalHistoryNotes.Should().Be("Maternal diabetes mellitus");
     }
+
+    [Fact]
+    public async Task Handle_ReturnsBloodTypeHomeMedicationsSharedPrescriptionsAndLabObservations()
+    {
+        // Arrange
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var consultRepo = TestDbHelper.CreateRepository<ConsultationEncounter>(context, sieve);
+        var triageRepo = TestDbHelper.CreateRepository<PatientVitals>(context, sieve);
+        var procRepo = TestDbHelper.CreateRepository<Procedure>(context, sieve);
+        var labRepo = TestDbHelper.CreateRepository<LabOrder>(context, sieve);
+        var invoiceRepo = TestDbHelper.CreateRepository<Invoice>(context, sieve);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+        var homeMedRepo = TestDbHelper.CreateRepository<PatientHomeMedication>(context, sieve);
+        var shareImportRepo = TestDbHelper.CreateRepository<ShareImport>(context, sieve);
+
+        var patientId = Guid.NewGuid();
+        await patientRepo.AddAsync(new Patient
+        {
+            Id = patientId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientCode = "PAT-2026-307",
+            FirstName = "Ana",
+            LastName = "Villanueva",
+            ContactNumber = "+639171112222",
+            AlternateContactNumber = "+639189998888",
+            BloodType = BloodType.BPositive,
+            Nationality = "Filipino",
+            Religion = "Catholic",
+            Occupation = "Engineer"
+        }, CancellationToken.None);
+
+        await homeMedRepo.AddAsync(new PatientHomeMedication
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            GenericDrugName = "Paracetamol",
+            DoseStrength = "500 mg",
+            Frequency = "Every 6 hours PRN",
+            Route = "Oral",
+            IsActive = true,
+            Source = "PatientShare"
+        }, CancellationToken.None);
+
+        var labOrder = new LabOrder
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            OrderNumber = "EXT-SH-307-001",
+            PatientId = patientId,
+            PatientName = "Villanueva, Ana",
+            IsSigned = true,
+            Status = LabOrderStatus.CompletedWithExternalReport,
+            ExternalLabName = "Hi-Precision Diagnostics"
+        };
+        labOrder.Items.Add(new LabOrderItem
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            LabOrderId = labOrder.Id,
+            TestName = "CBC",
+            Category = "Hematology"
+        });
+        labOrder.Observations.Add(new LabObservation
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            LabOrderId = labOrder.Id,
+            AnalyteCode = "HEMOGLOBIN",
+            AnalyteName = "Hemoglobin",
+            ValueText = "13.8",
+            NumericValue = 13.8m,
+            Unit = "g/dL"
+        });
+        await labRepo.AddAsync(labOrder, CancellationToken.None);
+
+        await shareImportRepo.AddAsync(new ShareImport
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            Status = ShareImportStatus.Imported,
+            ItemsJson = System.Text.Json.JsonSerializer.Serialize(new[]
+            {
+                new ClinicEz.Shared.Interoperability.ShareItemDto
+                {
+                    Kind = "prescription",
+                    Name = "RX-2026-0099",
+                    Status = "Issued",
+                    Attributes = new Dictionary<string, string>
+                    {
+                        ["prescriptionNumber"] = "RX-2026-0099",
+                        ["orderingFacilityName"] = "St. Luke's Clinic",
+                        ["prescriberName"] = "Dr. Tan"
+                    },
+                    Children =
+                    [
+                        new ClinicEz.Shared.Interoperability.ShareItemDto
+                        {
+                            Kind = "prescriptionLine",
+                            Name = "Amoxicillin",
+                            Attributes = new Dictionary<string, string>
+                            {
+                                ["genericName"] = "Amoxicillin",
+                                ["dosage"] = "500 mg",
+                                ["frequency"] = "TID"
+                            }
+                        }
+                    ]
+                }
+            })
+        }, CancellationToken.None);
+
+        await uow.SaveChangesAsync(CancellationToken.None);
+
+        var handler = new GetPatientChartQueryHandler(
+            consultRepo, triageRepo, procRepo, labRepo, invoiceRepo, _clinicContext,
+            patientRepo: patientRepo,
+            homeMedicationRepo: homeMedRepo,
+            shareImportRepo: shareImportRepo);
+
+        // Act
+        var chart = await handler.Handle(new GetPatientChartQuery(patientId), CancellationToken.None);
+
+        // Assert
+        chart.Demographics.Should().NotBeNull();
+        chart.Demographics!.BloodType.Should().Be("B+");
+        chart.Demographics.Nationality.Should().Be("Filipino");
+        chart.Demographics.Religion.Should().Be("Catholic");
+        chart.Demographics.Occupation.Should().Be("Engineer");
+        chart.Demographics.AlternateContactNumber.Should().Be("+639189998888");
+
+        chart.HomeMedications.Should().NotBeNull();
+        chart.HomeMedications!.Should().ContainSingle(m => m.GenericDrugName == "Paracetamol" && m.DoseStrength == "500 mg" && m.IsActive);
+
+        chart.SharedPrescriptions.Should().NotBeNull();
+        chart.SharedPrescriptions!.Should().ContainSingle(r => r.PrescriptionNumber == "RX-2026-0099" && r.Lines.Count == 1 && r.Lines[0].MedicationName == "Amoxicillin");
+
+        chart.LabOrdersHistory.Should().ContainSingle();
+        chart.LabOrdersHistory[0].Observations.Should().ContainSingle(o => o.AnalyteName == "Hemoglobin" && o.ValueText == "13.8");
+    }
 }
