@@ -82,7 +82,7 @@ mock.module('react-native', () => ({
 
 // Load services under test
 const { optionsService } = await import('../services/api/optionsService');
-const { useEhrOptions } = await import('../hooks/useEhrOptions');
+const { useEhrOptions, mapEhrOptionsToSelectOptions } = await import('../hooks/useEhrOptions');
 import type { EhrOptionDescriptor } from '@shared/safe';
 
 /* ========================================================================= */
@@ -339,19 +339,24 @@ describe('CHALLENGER R1 PATIENT OPTIONS - Suite 2: Dropdown Rendering from Backe
       { code: 'POST_GRADUATE', label: 'Post Graduate' },
     ];
 
-    // Emulate useEhrOptions selectOptions derivation
-    const selectOptions = sampleOptions.map((o) => {
-      let val = o.label;
-      if (o.label === 'High School') val = 'HighSchool';
-      else if (o.label === 'Post Graduate') val = 'PostGraduate';
-      return { label: o.label, value: val };
-    });
+    // Verify actual useEhrOptions selectOptions derivation in default label mode
+    const selectOptions = mapEhrOptionsToSelectOptions(sampleOptions);
 
     expect(selectOptions).toEqual([
       { label: 'Elementary', value: 'Elementary' },
       { label: 'High School', value: 'HighSchool' },
       { label: 'College', value: 'College' },
       { label: 'Post Graduate', value: 'PostGraduate' },
+    ]);
+
+    // Verify code valueField mode for code/enum-backed option sets such as address_type
+    const addressTypeDescriptors: EhrOptionDescriptor[] = [
+      { code: 'primary', label: 'Primary' },
+      { code: 'secondary', label: 'Secondary' },
+    ];
+    expect(mapEhrOptionsToSelectOptions(addressTypeDescriptors, 'code')).toEqual([
+      { label: 'Primary', value: 'primary' },
+      { label: 'Secondary', value: 'secondary' },
     ]);
   });
 
@@ -458,6 +463,7 @@ describe('CHALLENGER R1 PATIENT OPTIONS - Suite 3: Zero Static Option Arrays Inv
       'navigation/screens/profile/SocialHistory.screen.tsx',
       'navigation/screens/profile/GovernmentIds.screen.tsx',
       'navigation/screens/profile/PersonalDemographics.screen.tsx',
+      'navigation/screens/profile/Addresses.screen.tsx',
     ];
 
     for (const screenPath of targetScreens) {

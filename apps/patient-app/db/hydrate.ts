@@ -45,6 +45,7 @@ import {
   type PatientSummary,
   type PatientNcdQuestionnaireDto,
 } from '../services/api/patientApi';
+import { normalizeAddressType } from '../utils/addressValidation';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -439,7 +440,7 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
     (addr) => ({
       id: addr.id,
       patientId,
-      type: (['primary', 'secondary'].includes(addr.type) ? addr.type : 'primary') as 'primary' | 'secondary',
+      type: normalizeAddressType(addr.type, addr.isPrimary),
       houseStreet: addr.houseStreet ?? addr.street ?? null,
       barangay: addr.barangay ?? null,
       cityMunicipality: addr.cityMunicipality ?? addr.city ?? null,
