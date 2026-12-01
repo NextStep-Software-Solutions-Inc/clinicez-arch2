@@ -25,6 +25,7 @@ import {
 
 const SCOPES: ConversationScopeFilter[] = [
   'All',
+  'Unread',
   'PatientFacility',
   'StaffContext',
   'Facility',
@@ -47,6 +48,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
   onSelectConversation,
   selectedScope,
   onSelectScope,
+  unreadFilterCount,
   searchQuery,
   onSearchChange,
   isCollapsed = false,
@@ -71,6 +73,19 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
     [c, shadowsProp]
   );
   const styles = useMemo(() => createStyles(c, s), [c, s]);
+
+  const resolvedUnreadFilterCount = useMemo(() => {
+    if (typeof unreadFilterCount === 'number') {
+      return Math.max(0, unreadFilterCount);
+    }
+    if (selectedScope === 'All' || selectedScope === 'Unread') {
+      return items.reduce(
+        (count, item) => (!item.isArchived && item.unreadCount > 0 ? count + 1 : count),
+        0
+      );
+    }
+    return 0;
+  }, [items, selectedScope, unreadFilterCount]);
 
   if (isCollapsed) {
     return (
@@ -141,21 +156,29 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.scopesScroll}>
           {SCOPES.map((scope) => {
             const isSelected = selectedScope === scope;
+            const scopeLabel =
+              scope === 'Unread'
+                ? resolvedUnreadFilterCount > 0
+                  ? `Unread (${resolvedUnreadFilterCount > 99 ? '99+' : resolvedUnreadFilterCount})`
+                  : 'Unread'
+                : scope === 'PatientFacility'
+                  ? 'Triage'
+                  : scope === 'StaffContext'
+                    ? 'Care Team'
+                    : scope;
             return (
               <TouchableOpacity
                 key={scope}
+                testID={`scope-chip-${scope}`}
                 style={[styles.scopePill, isSelected && styles.scopePillActive]}
                 onPress={() => onSelectScope(scope)}
                 accessibilityRole="button"
+                accessibilityLabel={scopeLabel}
                 accessibilityState={{ selected: isSelected }}
                 hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
               >
                 <Text style={[styles.scopePillText, isSelected && styles.scopePillTextActive]}>
-                  {scope === 'PatientFacility'
-                    ? 'Triage'
-                    : scope === 'StaffContext'
-                      ? 'Care Team'
-                      : scope}
+                  {scopeLabel}
                 </Text>
               </TouchableOpacity>
             );
@@ -183,6 +206,15 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
             <Text style={styles.emptyTitle}>No Archived Conversations</Text>
             <Text style={styles.emptySubtitle}>No closed or archived conversations found.</Text>
           </View>
+        ) : selectedScope === 'Unread' ? (
+          <View style={styles.stateContainer}>
+            <Text style={styles.emptyTitle}>No Unread Conversations</Text>
+            <Text style={styles.emptySubtitle}>
+              {searchQuery.trim()
+                ? 'No unread conversations match your search.'
+                : 'You are all caught up. No unread conversations.'}
+            </Text>
+          </View>
         ) : (
           <View style={styles.stateContainer}>
             <Text style={styles.emptyTitle}>No Conversations</Text>
@@ -198,11 +230,17 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
         <ScrollView style={styles.listContainer}>
           {items.map((item) => {
             const isActive = item.id === activeConversationId;
+            const isUnread = !item.isArchived && item.unreadCount > 0;
             const hasRecentMessage = Boolean(item.lastMessageSnippet);
             return (
               <TouchableOpacity
                 key={item.id}
-                style={[styles.card, isActive && styles.cardActive]}
+                testID={`conversation-row-${item.id}`}
+                style={[
+                  styles.card,
+                  isUnread && !isActive && styles.cardUnread,
+                  isActive && styles.cardActive,
+                ]}
                 onPress={() => onSelectConversation(item.id)}
                 activeOpacity={0.7}
                 accessibilityRole="button"
@@ -238,16 +276,25 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
 
                   <View style={[styles.cardMain, !hasRecentMessage && styles.cardMainCentered]}>
                     <View style={[styles.cardHeader, !hasRecentMessage && styles.cardHeaderCentered]}>
-                      <Text
-                        style={[
-                          styles.cardTitle,
-                          !item.isArchived && item.unreadCount > 0 && styles.cardTitleUnread,
-                          isActive && styles.cardTitleActive,
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {item.title}
-                      </Text>
+                      <View style={styles.cardTitleRow}>
+                        {isUnread && (
+                          <View
+                            style={styles.unreadDot}
+                            testID={`unread-dot-${item.id}`}
+                            accessible={false}
+                          />
+                        )}
+                        <Text
+                          style={[
+                            styles.cardTitle,
+                            isUnread && styles.cardTitleUnread,
+                            isActive && styles.cardTitleActive,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {item.title}
+                        </Text>
+                      </View>
                       <View style={styles.cardHeaderRight}>
                         <View style={styles.scopeTag}>
                           <Text style={styles.scopeTagText}>
@@ -261,7 +308,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                           </Text>
                         </View>
                         {item.lastMessageAtUtc && (
-                          <Text style={styles.cardTime}>
+                          <Text style={[styles.cardTime, isUnread && styles.cardTimeUnread]}>
                             {new Date(item.lastMessageAtUtc).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </Text>
                         )}
@@ -278,7 +325,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                       <Text
                         style={[
                           styles.cardSnippet,
-                          !item.isArchived && item.unreadCount > 0 && styles.cardSnippetUnread,
+                          isUnread && styles.cardSnippetUnread,
                         ]}
                         numberOfLines={2}
                       >
@@ -286,7 +333,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                       </Text>
                     )}
 
-                    {(item.isArchived || item.isMuted || item.isEmergency || (item.urgentCount !== undefined && item.urgentCount > 0) || (!item.isArchived && item.unreadCount > 0)) && (
+                    {(item.isArchived || item.isMuted || item.isEmergency || (item.urgentCount !== undefined && item.urgentCount > 0) || isUnread) && (
                       <View style={styles.cardMeta}>
                         {item.isArchived && (
                           <View style={styles.archivedBadge} testID={`badge-archived-${item.id}`}>
@@ -308,9 +355,11 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                             <Text style={styles.urgentBadgeText}>Urgent</Text>
                           </View>
                         )}
-                        {!item.isArchived && item.unreadCount > 0 && (
-                          <View style={styles.unreadBadge}>
-                            <Text style={styles.unreadBadgeText}>{item.unreadCount}</Text>
+                        {isUnread && (
+                          <View style={styles.unreadBadge} testID={`unread-badge-${item.id}`}>
+                            <Text style={styles.unreadBadgeText}>
+                              {item.unreadCount > 99 ? '99+' : item.unreadCount}
+                            </Text>
                           </View>
                         )}
                       </View>
@@ -510,9 +559,13 @@ function createStyles(
     },
     card: {
       padding: spaceScale.md,
+      backgroundColor: c.surface,
       borderBottomWidth: 1,
       borderBottomColor: c.borderLight,
       minHeight: sizes.touchTarget
+    },
+    cardUnread: {
+      backgroundColor: c.surfaceMuted
     },
     cardActive: {
       backgroundColor: c.primarySubtle,
@@ -596,9 +649,23 @@ function createStyles(
     cardHeaderCentered: {
       marginBottom: 0,
     },
+    cardTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spaceScale.xs,
+      flex: 1,
+      minWidth: 0
+    },
+    unreadDot: {
+      width: 8,
+      height: 8,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.primary,
+      flexShrink: 0
+    },
     cardTitle: {
       fontSize: fontSizeScale.md,
-      fontWeight: '600',
+      fontWeight: '400',
       color: c.text,
       flex: 1
     },
@@ -617,7 +684,12 @@ function createStyles(
     },
     cardTime: {
       fontSize: fontSizeScale.xs,
+      fontWeight: '400',
       color: c.textMuted,
+    },
+    cardTimeUnread: {
+      fontWeight: '700',
+      color: c.primary,
     },
     cardSubtitle: {
       fontSize: fontSizeScale.xs,
@@ -627,6 +699,7 @@ function createStyles(
     },
     cardSnippet: {
       fontSize: fontSizeScale.sm,
+      fontWeight: '400',
       color: c.textSecondary,
       marginBottom: spaceScale.xs
     },

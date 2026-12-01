@@ -32,6 +32,7 @@ export interface WebChatDrawerProps {
   onSelectConversation: (id: string) => void;
   selectedScope: ConversationScopeFilter;
   onSelectScope: (scope: ConversationScopeFilter) => void;
+  unreadFilterCount?: number;
   searchQuery: string;
   onSearchChange: (query: string) => void;
   onNewConversation?: () => void;

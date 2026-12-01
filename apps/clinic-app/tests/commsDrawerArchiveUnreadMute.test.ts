@@ -1366,4 +1366,118 @@ describe('Comms Drawer Archive, Unread Reset, Mute Suppression & Department Guar
     expect(threadHtml).not.toContain('PostVisitFollowUp Inquiry');
     expect(capturedMessageThreadProps.messages[0].senderDisplayName).toBe('Justine Mae Tabasan');
   });
+
+  test('#330: ClinicChatDrawerHost supports Unread filter chip count, Unread filtering with search, real-time read update, and empty Unread state', async () => {
+    mockConversations = [
+      {
+        id: 'conv-unread-direct',
+        scope: 'Direct',
+        status: 'Submitted',
+        title: 'Dr. Maria Santos',
+        lastMessageSnippet: 'Please review ECG',
+        unreadCount: 2,
+        participants: [],
+      },
+      {
+        id: 'conv-unread-care',
+        scope: 'StaffContext',
+        contextType: 'Patient',
+        contextId: 'pat-42',
+        status: 'Submitted',
+        title: 'Care Team: Juan Dela Cruz',
+        lastMessageSnippet: 'Labs uploaded',
+        unreadCount: 1,
+        participants: [],
+      },
+      {
+        id: 'conv-read-fac',
+        scope: 'Facility',
+        status: 'Submitted',
+        title: 'Nursing Station',
+        lastMessageSnippet: 'All clear',
+        unreadCount: 0,
+        participants: [],
+      },
+      {
+        id: 'conv-teleconsult-unread',
+        scope: 'StaffContext',
+        contextType: 'TeleconsultCall',
+        contextId: 'call-999',
+        status: 'Submitted',
+        title: 'Teleconsult Chat',
+        unreadCount: 4,
+        participants: [],
+      },
+      {
+        id: 'conv-archived-unread',
+        scope: 'Facility',
+        status: 'Closed',
+        title: 'Archived Channel',
+        unreadCount: 5,
+        participants: [],
+      },
+    ];
+
+    const harness = createClinicHookHarness(() => ClinicChatDrawerHost());
+    renderToStaticMarkup(harness.result.current);
+
+    // 2 active non-teleconsult conversations have unreadCount > 0
+    expect(capturedChatDrawerProps.unreadFilterCount).toBe(2);
+
+    // Switch to 'Unread' scope -> shows only active unread conversations
+    await act(async () => {
+      capturedChatDrawerProps.onSelectScope('Unread');
+    });
+    const unreadHtml = renderToStaticMarkup(harness.result.current);
+    expect(capturedChatDrawerProps.items.map((i: any) => i.id)).toEqual([
+      'conv-unread-direct',
+      'conv-unread-care',
+    ]);
+    expect(unreadHtml).toContain('Unread (2)');
+
+    // Search inside Unread scope
+    await act(async () => {
+      capturedChatDrawerProps.onSearchChange('ECG');
+    });
+    renderToStaticMarkup(harness.result.current);
+    expect(capturedChatDrawerProps.items.map((i: any) => i.id)).toEqual(['conv-unread-direct']);
+
+    // Clear search and open first unread conversation -> marks read and updates Unread list & count
+    await act(async () => {
+      capturedChatDrawerProps.onSearchChange('');
+      capturedChatDrawerProps.onSelectConversation('conv-unread-direct');
+    });
+    await act(async () => {
+      harness.rerender();
+    });
+    expect(markReadCalls).toContain('conv-unread-direct');
+
+    // Simulate real-time unreadCount=0 update from useConversations.markConversationRead and return to list
+    mockConversations = mockConversations.map((c) =>
+      c.id === 'conv-unread-direct' ? { ...c, unreadCount: 0 } : c,
+    );
+    await act(async () => {
+      mockActiveConversationId = undefined;
+      harness.rerender();
+    });
+    const afterFirstReadHtml = renderToStaticMarkup(harness.result.current);
+    expect(capturedChatDrawerProps.unreadFilterCount).toBe(1);
+    expect(capturedChatDrawerProps.items.map((i: any) => i.id)).toEqual(['conv-unread-care']);
+    expect(afterFirstReadHtml).toContain('Unread (1)');
+
+    // Mark remaining unread conversation read -> Unread list transitions to dedicated empty state without CTA
+    mockConversations = mockConversations.map((c) =>
+      c.id === 'conv-unread-care' ? { ...c, unreadCount: 0 } : c,
+    );
+    await act(async () => {
+      harness.rerender();
+    });
+    const emptyUnreadHtml = renderToStaticMarkup(harness.result.current);
+    expect(capturedChatDrawerProps.unreadFilterCount).toBe(0);
+    expect(capturedChatDrawerProps.items).toEqual([]);
+    expect(emptyUnreadHtml).toContain('No Unread Conversations');
+    expect(emptyUnreadHtml).toContain('You are all caught up. No unread conversations.');
+    expect(emptyUnreadHtml).not.toContain('Start Conversation');
+    harness.unmount();
+  });
 });
