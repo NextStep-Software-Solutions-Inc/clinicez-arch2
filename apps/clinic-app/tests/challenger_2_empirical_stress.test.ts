@@ -324,7 +324,8 @@ mock.module('@clinicez/comms-sdk/react', () => ({
 let capturedSelectCard: ((id: string) => void) | null = null;
 mock.module('@clinicez/comms-sdk/native-ui', () => ({
   ChatDrawer: createMockComponent('ChatDrawer'),
-  MessageThread: createMockComponent('MessageThread'),
+  MessageThread: (props: any) =>
+    React.createElement('div', { 'data-component': 'MessageThread' }, props.composerTopSlot, props.children),
   AttachmentPreviewModal: createMockComponent('AttachmentPreviewModal'),
   TriageQueueView: (props: any) => {
     capturedSelectCard = props.onSelectCard;
