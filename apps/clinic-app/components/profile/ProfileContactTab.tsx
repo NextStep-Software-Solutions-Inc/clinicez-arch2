@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
@@ -23,6 +23,10 @@ export interface ProfileContactTabProps {
   offline: boolean;
   showSkeletons?: boolean;
   error?: string | null;
+  publicBio?: string;
+  onChangePublicBio?: (value: string) => void;
+  isClinician?: boolean;
+  isDirectoryOptIn?: boolean;
   onChangeTitle: (value: string) => void;
   onChangeFirstName: (value: string) => void;
   onChangeMiddleName: (value: string) => void;
@@ -32,6 +36,8 @@ export interface ProfileContactTabProps {
   onSave: () => void | Promise<void>;
   onReset: () => void;
 }
+
+const PUBLIC_BIO_MAX_LENGTH = 2000;
 
 export default function ProfileContactTab({
   title,
@@ -47,6 +53,10 @@ export default function ProfileContactTab({
   offline,
   showSkeletons = false,
   error,
+  publicBio,
+  onChangePublicBio,
+  isClinician = false,
+  isDirectoryOptIn = false,
   onChangeTitle,
   onChangeFirstName,
   onChangeMiddleName,
@@ -56,6 +66,11 @@ export default function ProfileContactTab({
   onSave,
   onReset,
 }: ProfileContactTabProps) {
+  const { width } = useWindowDimensions();
+  const isDesktopSplit = width >= theme.breakpoints.desktop;
+  const isCompact = width < 640;
+  const bioValue = publicBio ?? '';
+
   return (
     <View style={styles.tabContainer}>
       {error ? (
@@ -67,10 +82,10 @@ export default function ProfileContactTab({
         </View>
       ) : null}
 
-      <Card>
-        <CardContent style={styles.cardBody}>
-          <View style={styles.splitRow}>
-            <View style={styles.contextColumn}>
+      <Card style={isCompact ? styles.compactCard : undefined}>
+        <CardContent style={isCompact ? styles.cardBodyCompact : styles.cardBody}>
+          <View style={isDesktopSplit ? styles.splitRowDesktop : styles.splitRowStacked}>
+            <View style={isDesktopSplit ? styles.contextColumnDesktop : styles.contextColumnStacked}>
               <View style={styles.contextHeader}>
                 <View style={styles.iconTile}>
                   <Icon name="patient" size={theme.sizes.iconMd} color={theme.colors.primary} />
@@ -102,7 +117,9 @@ export default function ProfileContactTab({
                     <Input
                       label="Sign-in email address"
                       value={accountEmail}
+                      disabled
                       editable={false}
+                      leftIcon="lock"
                       placeholder="Email address"
                       helperText="Your sign-in email address (contact your clinic admin to change it)."
                     />
@@ -110,16 +127,16 @@ export default function ProfileContactTab({
                 </>
               ) : (
                 <>
-                  <View style={styles.gridRow}>
+                  <View style={isCompact ? styles.gridRowStacked : styles.gridRow}>
                     <Input
-                      containerStyle={styles.colNarrow}
+                      containerStyle={isCompact ? styles.colFull : styles.colNarrow}
                       label="Title"
                       value={title}
                       onChangeText={onChangeTitle}
                       placeholder="Title (optional)"
                     />
                     <Input
-                      containerStyle={styles.colWide}
+                      containerStyle={isCompact ? styles.colFull : styles.colWide}
                       label="First name"
                       required
                       value={firstName}
@@ -128,16 +145,16 @@ export default function ProfileContactTab({
                     />
                   </View>
 
-                  <View style={styles.gridRow}>
+                  <View style={isCompact ? styles.gridRowStacked : styles.gridRow}>
                     <Input
-                      containerStyle={styles.colHalf}
+                      containerStyle={isCompact ? styles.colFull : styles.colHalf}
                       label="Middle name"
                       value={middleName}
                       onChangeText={onChangeMiddleName}
                       placeholder="Middle name (optional)"
                     />
                     <Input
-                      containerStyle={styles.colHalf}
+                      containerStyle={isCompact ? styles.colFull : styles.colHalf}
                       label="Last name"
                       required
                       value={lastName}
@@ -146,17 +163,19 @@ export default function ProfileContactTab({
                     />
                   </View>
 
-                  <View style={styles.gridRow}>
+                  <View style={isCompact ? styles.gridRowStacked : styles.gridRow}>
                     <Input
-                      containerStyle={styles.colHalf}
+                      containerStyle={isCompact ? styles.colFull : styles.colHalf}
                       label="Sign-in email address"
                       value={accountEmail}
+                      disabled
                       editable={false}
+                      leftIcon="lock"
                       placeholder="Email address"
                       helperText="Your sign-in email address (contact your clinic admin to change it)."
                     />
                     <Input
-                      containerStyle={styles.colHalf}
+                      containerStyle={isCompact ? styles.colFull : styles.colHalf}
                       label="Contact phone number"
                       value={phone}
                       onChangeText={onChangePhone}
@@ -172,6 +191,45 @@ export default function ProfileContactTab({
                     placeholder={isPhysician ? 'Medical specialty' : 'Role or department'}
                     helperText="Shown on consultation summaries, prescriptions, and clinic printouts."
                   />
+
+                  {onChangePublicBio ? (
+                    <View style={styles.bioSection}>
+                      <Input
+                        label="Public Bio"
+                        multiline
+                        numberOfLines={4}
+                        maxLength={PUBLIC_BIO_MAX_LENGTH}
+                        value={bioValue}
+                        onChangeText={onChangePublicBio}
+                        placeholder={
+                          isClinician
+                            ? 'Share your clinical background, training, and areas of care for patients'
+                            : 'Optional short bio about your role at the clinic'
+                        }
+                        inputStyle={styles.bioInput}
+                        helperText={
+                          isClinician
+                            ? 'Clinician bios appear in the public Clinic Directory once your profile is verified.'
+                            : 'Optional short bio for your staff profile.'
+                        }
+                      />
+                      <View style={styles.bioMetaRow}>
+                        {isClinician && isDirectoryOptIn ? (
+                          <View style={styles.bioDirectoryHint}>
+                            <Icon name="info" size={theme.fontSizes.xs} color={theme.colors.info} />
+                            <ThemedText variant="caption" color={theme.colors.infoText} style={styles.flex1}>
+                              Saving updates your Clinic Directory profile.
+                            </ThemedText>
+                          </View>
+                        ) : (
+                          <View style={styles.flex1} />
+                        )}
+                        <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.bioCounter}>
+                          {bioValue.length} / 2,000
+                        </ThemedText>
+                      </View>
+                    </View>
+                  ) : null}
                 </>
               )}
             </View>
@@ -179,7 +237,7 @@ export default function ProfileContactTab({
 
           {!showSkeletons && (isDirty || saving) ? (
             <View style={[styles.dirtyBar, styles.dirtyBarActive]}>
-              <View style={styles.dirtyInfo}>
+              <View style={[styles.dirtyInfo, isCompact && styles.dirtyInfoCompact]}>
                 <Icon
                   name="alertCircle"
                   size={theme.sizes.iconSm}
@@ -188,6 +246,7 @@ export default function ProfileContactTab({
                 <ThemedText
                   variant="captionBold"
                   color={theme.colors.warningText}
+                  style={styles.flex1}
                 >
                   You have unsaved changes in Personal Info.
                 </ThemedText>
@@ -226,19 +285,32 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     gap: theme.spacing.md,
   },
+  compactCard: {
+    padding: theme.spacing.md,
+  },
   cardBody: {
     gap: theme.spacing.lg,
   },
-  splitRow: {
+  cardBodyCompact: {
+    gap: theme.spacing.md,
+  },
+  splitRowDesktop: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: theme.spacing.xl,
     alignItems: 'flex-start',
   },
-  contextColumn: {
-    flex: 1,
-    minWidth: 220,
-    maxWidth: 280,
+  splitRowStacked: {
+    flexDirection: 'column',
+    gap: theme.spacing.lg,
+    alignItems: 'stretch',
+  },
+  contextColumnDesktop: {
+    width: 260,
+    flexShrink: 0,
+    gap: theme.spacing.sm,
+  },
+  contextColumnStacked: {
+    width: '100%',
     gap: theme.spacing.sm,
   },
   contextHeader: {
@@ -257,25 +329,58 @@ const styles = StyleSheet.create({
   },
   formColumn: {
     flex: 1,
-    minWidth: 280,
+    minWidth: 0,
+    width: '100%',
     gap: theme.spacing.md,
   },
   gridRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: theme.spacing.md,
+  },
+  gridRowStacked: {
+    flexDirection: 'column',
+    gap: theme.spacing.md,
+  },
+  colFull: {
+    width: '100%',
+    minWidth: 0,
   },
   colNarrow: {
     flex: 1,
-    minWidth: 120,
+    minWidth: 0,
   },
   colWide: {
     flex: 2,
-    minWidth: 200,
+    minWidth: 0,
   },
   colHalf: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 0,
+  },
+  bioSection: {
+    gap: theme.spacing.xs,
+  },
+  bioInput: {
+    minHeight: theme.sizes.controlLg * 2,
+    textAlignVertical: 'top',
+  },
+  bioMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+    flexWrap: 'wrap',
+  },
+  bioDirectoryHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flex: 1,
+    minWidth: 0,
+  },
+  bioCounter: {
+    textAlign: 'right',
+    flexShrink: 0,
   },
   dirtyBar: {
     flexDirection: 'row',
@@ -302,6 +407,9 @@ const styles = StyleSheet.create({
     gap: theme.spacing.xs,
     flex: 1,
     minWidth: 200,
+  },
+  dirtyInfoCompact: {
+    minWidth: 0,
   },
   dirtyActions: {
     flexDirection: 'row',

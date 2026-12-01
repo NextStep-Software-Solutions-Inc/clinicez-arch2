@@ -54,7 +54,6 @@ public class DocumentAttestation : BaseEntity
     public string ClinicName { get; set; } = string.Empty;
     public string? ClinicAddress { get; set; }
     public string? ClinicContact { get; set; }
-    public string? ClinicLogoUrl { get; set; }
     public string? DoctorName { get; set; }
     public string? DoctorPrcLicense { get; set; }
     public string? DoctorPtr { get; set; }

@@ -5016,6 +5016,23 @@ export const clinicService = {
     return clinicApiClient.put<StaffMember>('/staff/me', finalPayload);
   },
 
+  async uploadMyStaffAvatar(
+    fileInput: FormData | Blob | { uri: string; name: string; type: string },
+    fileName?: string,
+  ) {
+    return clinicApiClient.post<StaffMember>(
+      '/staff/me/avatar',
+      toEvidenceUploadFormData(fileInput, fileName),
+      {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      },
+    );
+  },
+
+  async deleteMyStaffAvatar() {
+    return clinicApiClient.delete<StaffMember>('/staff/me/avatar');
+  },
+
   async deactivateStaff(id: string) {
     return clinicApiClient.delete<boolean>(`/staff/${id}`);
   },

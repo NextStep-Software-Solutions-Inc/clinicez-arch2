@@ -4581,4 +4581,81 @@ describe('V1SyncPage UI/UX, Custom SelectField & Hierarchical Tenant Scoping', (
 
     tree.unmount();
   });
+
+  test('Force Re-Migrate toggle defaults off, sends forceRemigrate: true only when enabled, and resets across tracks', async () => {
+    const tree = mountReactTree(
+      <V1SyncPage
+        initialProfile={adminWithPerm}
+        initialPermissionsLoading={false}
+        initialSelectedBindingId="11111111-1111-1111-1111-111111111111"
+      />
+    );
+    await flushMicrotasks();
+
+    const toggle = findElements(
+      tree.tree,
+      (el) => el.props?.['data-testid'] === 'force-remigrate-toggle'
+    )[0];
+    expect(toggle).toBeDefined();
+    expect(toggle.props['aria-checked']).toBe(false);
+    expect(tree.html).toContain('Force Re-Migrate');
+    expect(tree.html).toContain('without touching native v2 records');
+
+    // Run Migrate All Records while toggle is OFF -> omits forceRemigrate
+    const migrateBtnBefore = findElements(
+      tree.tree,
+      (el) => el.type === 'button' && textContent(el).includes('Migrate All Records')
+    )[0];
+    expect(migrateBtnBefore).toBeDefined();
+    migrateBtnBefore.props.onClick();
+    await flushMicrotasks();
+
+    expect(v1SyncService.runBackfill).toHaveBeenLastCalledWith(
+      '11111111-1111-1111-1111-111111111111',
+      null,
+      { asyncMode: true, batchSize: 200 }
+    );
+
+    // Turn Force Re-Migrate toggle ON -> sends forceRemigrate: true
+    toggle.props.onClick();
+    await flushMicrotasks();
+
+    const toggleAfter = findElements(
+      tree.tree,
+      (el) => el.props?.['data-testid'] === 'force-remigrate-toggle'
+    )[0];
+    expect(toggleAfter.props['aria-checked']).toBe(true);
+    expect(tree.html).toContain('Native v2 records stay untouched');
+
+    const migrateBtnAfter = findElements(
+      tree.tree,
+      (el) => el.type === 'button' && textContent(el).includes('Migrate All Records')
+    )[0];
+    migrateBtnAfter.props.onClick();
+    await flushMicrotasks();
+
+    expect(v1SyncService.runBackfill).toHaveBeenLastCalledWith(
+      '11111111-1111-1111-1111-111111111111',
+      null,
+      { asyncMode: true, batchSize: 200, forceRemigrate: true }
+    );
+
+    // Switching to Patient Accounts track resets toggle back to OFF
+    const patientTrackTab = findElements(
+      tree.tree,
+      (el) => el.type === 'button' && textContent(el).includes('Patient Accounts')
+    )[0];
+    expect(patientTrackTab).toBeDefined();
+    patientTrackTab.props.onClick();
+    await flushMicrotasks();
+
+    const toggleOnTrack2 = findElements(
+      tree.tree,
+      (el) => el.props?.['data-testid'] === 'force-remigrate-toggle'
+    )[0];
+    expect(toggleOnTrack2).toBeDefined();
+    expect(toggleOnTrack2.props['aria-checked']).toBe(false);
+
+    tree.unmount();
+  });
 });

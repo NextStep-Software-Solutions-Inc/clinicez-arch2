@@ -319,24 +319,18 @@ public class PublicDocumentVerifyEndpointTests : IDisposable
     }
 
     [Fact]
-    public async Task VerifyDocument_ReturnsFacilityLogoUrl_PreferringClinicLogoOverWorkspaceLogo()
+    public async Task VerifyDocument_VerifiesMigratedV1MedicalCertificate_WithLegacyHexDigestAndShortSig()
     {
-        _context.WorkspaceSettings.Add(new WorkspaceSettings
-        {
-            Id = Guid.NewGuid(),
-            TenantId = _tenant.Id,
-            LogoUrl = "https://cdn.asian.ph/workspace-logo.png"
-        });
+        const string legacyHexDigest = "0e2af9d2a26b44556677889900aabbccddeeff00112233445566778899aabbcc";
         _context.DocumentAttestations.Add(new DocumentAttestation
         {
             Id = Guid.NewGuid(),
             TenantId = _tenant.Id,
             FacilityId = _clinic.Id,
             DocumentKind = "medical-certificate",
-            DocumentNumber = "V1-MC-000101",
-            SecurityDigest = "SEC-SHA256-1122334455667788",
-            ClinicName = "Asian Hospital Main",
-            ClinicLogoUrl = "https://cdn.asian.ph/clinic-logo.png",
+            DocumentNumber = "EZC470QH5-V1-5",
+            SecurityDigest = legacyHexDigest,
+            ClinicName = "USTP CDO Medical Clinic",
             DoctorName = "Dr. Elena Cruz",
             DoctorPrcLicense = "PRC-54321",
             IssuedAtUtc = DateTime.UtcNow.AddDays(-600),
@@ -344,77 +338,16 @@ public class PublicDocumentVerifyEndpointTests : IDisposable
         });
         await _context.SaveChangesAsync();
 
-        var result = await PublicDocumentVerifyEndpoints.VerifyDocumentAsync("med-cert", "V1-MC-000101", "112233445566", _context);
+        var result = await PublicDocumentVerifyEndpoints.VerifyDocumentAsync("med-cert", "EZC470QH5-V1-5", "0e2af9d2a26b", _context);
         var okResult = Assert.IsAssignableFrom<IValueHttpResult>(result);
         var response = Assert.IsAssignableFrom<ApiResponse<DocumentVerificationResult>>(okResult.Value);
 
         Assert.True(response.Succeeded);
         Assert.NotNull(response.Data);
         Assert.True(response.Data.IsVerified);
-        Assert.Equal("https://cdn.asian.ph/clinic-logo.png", response.Data.FacilityLogoUrl);
-    }
-
-    [Fact]
-    public async Task VerifyDocument_FallsBackToWorkspaceLogoUrl_WhenClinicLogoAbsent()
-    {
-        _context.WorkspaceSettings.Add(new WorkspaceSettings
-        {
-            Id = Guid.NewGuid(),
-            TenantId = _tenant.Id,
-            LogoUrl = "https://cdn.asian.ph/workspace-fallback.png"
-        });
-        _context.DocumentAttestations.Add(new DocumentAttestation
-        {
-            Id = Guid.NewGuid(),
-            TenantId = _tenant.Id,
-            FacilityId = _clinic.Id,
-            DocumentKind = "medical-certificate",
-            DocumentNumber = "V1-MC-000102",
-            SecurityDigest = new string('c', 64),
-            ClinicName = "Asian Hospital Main",
-            ClinicLogoUrl = null,
-            DoctorName = "Dr. Elena Cruz",
-            DoctorPrcLicense = "PRC-54321",
-            IssuedAtUtc = DateTime.UtcNow.AddDays(-900),
-            Status = "VALID"
-        });
-        await _context.SaveChangesAsync();
-
-        // Also verifies legacy 64-char hex digest with 12-char ?sig= seal
-        var result = await PublicDocumentVerifyEndpoints.VerifyDocumentAsync("med-cert", "V1-MC-000102", "cccccccccccc", _context);
-        var okResult = Assert.IsAssignableFrom<IValueHttpResult>(result);
-        var response = Assert.IsAssignableFrom<ApiResponse<DocumentVerificationResult>>(okResult.Value);
-
-        Assert.True(response.Succeeded);
-        Assert.NotNull(response.Data);
-        Assert.True(response.Data.IsVerified);
-        Assert.Equal("https://cdn.asian.ph/workspace-fallback.png", response.Data.FacilityLogoUrl);
-    }
-
-    [Fact]
-    public async Task VerifyDocument_ReturnsNullFacilityLogoUrl_WhenNoClinicOrWorkspaceLogoConfigured()
-    {
-        _context.DocumentAttestations.Add(new DocumentAttestation
-        {
-            Id = Guid.NewGuid(),
-            TenantId = _tenant.Id,
-            FacilityId = _clinic.Id,
-            DocumentKind = "medical-certificate",
-            DocumentNumber = "V1-MC-000103",
-            SecurityDigest = "SEC-SHA256-9988776655443322",
-            ClinicName = "Asian Hospital Main",
-            ClinicLogoUrl = null,
-            IssuedAtUtc = DateTime.UtcNow.AddDays(-700),
-            Status = "VALID"
-        });
-        await _context.SaveChangesAsync();
-
-        var result = await PublicDocumentVerifyEndpoints.VerifyDocumentAsync("med-cert", "V1-MC-000103", null, _context);
-        var okResult = Assert.IsAssignableFrom<IValueHttpResult>(result);
-        var response = Assert.IsAssignableFrom<ApiResponse<DocumentVerificationResult>>(okResult.Value);
-
-        Assert.True(response.Succeeded);
-        Assert.NotNull(response.Data);
-        Assert.Null(response.Data.FacilityLogoUrl);
+        Assert.Equal("EZC470QH5-V1-5", response.Data.DocumentNumber);
+        Assert.Equal("USTP CDO Medical Clinic", response.Data.FacilityName);
+        Assert.DoesNotContain("control plane", response.Data.VerificationMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Clinic EZ", response.Data.VerificationMessage);
     }
 }

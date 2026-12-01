@@ -294,7 +294,7 @@ public sealed class ClinicPortalStartupBackfillHostedService : BackgroundService
                 var payload = DocumentAttestationPayloadBuilder.BuildMedicalCertificate(cert, clinic, securityService);
                 publisher.Enqueue(
                     InteropTypes.DocumentAttestationPublished,
-                    Party.ForFacility(cert.TenantId, cert.ClinicId.ToString(), FacilityType.Clinic),
+                    Party.ForFacility(payload.TenantId, cert.ClinicId.ToString(), FacilityType.Clinic),
                     Party.Portal,
                     cert.Id,
                     payload);
@@ -334,7 +334,7 @@ public sealed class ClinicPortalStartupBackfillHostedService : BackgroundService
                 var payload = DocumentAttestationPayloadBuilder.BuildReferralLetter(referral, clinic, securityService);
                 publisher.Enqueue(
                     InteropTypes.DocumentAttestationPublished,
-                    Party.ForFacility(referral.TenantId, referral.ClinicId.ToString(), FacilityType.Clinic),
+                    Party.ForFacility(payload.TenantId, referral.ClinicId.ToString(), FacilityType.Clinic),
                     Party.Portal,
                     referral.Id,
                     payload);
@@ -376,7 +376,7 @@ public sealed class ClinicPortalStartupBackfillHostedService : BackgroundService
                 var payload = DocumentAttestationPayloadBuilder.BuildPrescription(encounter, clinic, securityService);
                 publisher.Enqueue(
                     InteropTypes.DocumentAttestationPublished,
-                    Party.ForFacility(encounter.TenantId, encounter.ClinicId.ToString(), FacilityType.Clinic),
+                    Party.ForFacility(payload.TenantId, encounter.ClinicId.ToString(), FacilityType.Clinic),
                     Party.Portal,
                     encounter.Id,
                     payload);

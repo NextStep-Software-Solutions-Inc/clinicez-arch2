@@ -172,7 +172,8 @@ public sealed record RunSyncRequest(
     string? ProviderFilter = null,
     string? TargetPlaneFilter = null,
     int? MaxConcurrency = null,
-    bool RetryFailedOnly = false
+    bool RetryFailedOnly = false,
+    bool ForceRemigrate = false
 );
 
 public sealed record FreezeBindingRequest(

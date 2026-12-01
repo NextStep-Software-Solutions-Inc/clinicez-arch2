@@ -198,6 +198,7 @@ export function V1SyncPage({
   const [storageProviderFilter, setStorageProviderFilter] = useState<StorageProviderFilter>('ALL');
   const [storageTargetPlaneFilter, setStorageTargetPlaneFilter] =
     useState<StorageTargetPlaneFilter>('BOTH');
+  const [forceRemigrate, setForceRemigrate] = useState(false);
   const [storageObjects, setStorageObjects] = useState<StorageObjectItemDto[]>([]);
   const [storageObjectsTotal, setStorageObjectsTotal] = useState(0);
   const [storageFailedRetryableCount, setStorageFailedRetryableCount] = useState<number | null>(
@@ -337,6 +338,10 @@ export function V1SyncPage({
   }, [selectedConnection, activeDetailTrack]);
 
   const activeBindingId = activeBinding?.id ?? null;
+
+  useEffect(() => {
+    setForceRemigrate(false);
+  }, [activeBindingId]);
 
   const activeBindingIdRef = useRef<string | null>(activeBindingId);
   activeBindingIdRef.current = activeBindingId;
@@ -2600,6 +2605,8 @@ export function V1SyncPage({
                 onChangeStorageTargetPlane={setStorageTargetPlaneFilter}
                 storageSourceFilter={storageProviderFilter}
                 onChangeStorageSourceFilter={setStorageProviderFilter}
+                forceRemigrate={forceRemigrate}
+                onToggleForceRemigrate={setForceRemigrate}
                 onToggleCohortMode={() =>
                   void handleRunAction('Scope Update', () =>
                     v1SyncService.updateBinding(activeBinding.id, {
@@ -2630,7 +2637,9 @@ export function V1SyncPage({
                               providerFilter: storageProviderFilter,
                               targetPlaneFilter: storageTargetPlaneFilter,
                             }
-                          : {}),
+                          : forceRemigrate
+                            ? { forceRemigrate: true }
+                            : {}),
                       })
                   )
                 }
@@ -2650,7 +2659,9 @@ export function V1SyncPage({
                               providerFilter: storageProviderFilter,
                               targetPlaneFilter: storageTargetPlaneFilter,
                             }
-                          : {}),
+                          : forceRemigrate
+                            ? { forceRemigrate: true }
+                            : {}),
                       })
                   )
                 }
@@ -2663,7 +2674,9 @@ export function V1SyncPage({
                             providerFilter: storageProviderFilter,
                             targetPlaneFilter: storageTargetPlaneFilter,
                           }
-                        : undefined
+                        : forceRemigrate
+                          ? { forceRemigrate: true }
+                          : undefined
                     )
                   )
                 }
@@ -2677,7 +2690,9 @@ export function V1SyncPage({
                             providerFilter: storageProviderFilter,
                             targetPlaneFilter: storageTargetPlaneFilter,
                           }
-                        : {}),
+                        : forceRemigrate
+                          ? { forceRemigrate: true }
+                          : {}),
                     })
                   )
                 }

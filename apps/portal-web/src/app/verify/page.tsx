@@ -20,15 +20,15 @@ export async function generateMetadata({ searchParams }: VerifyIndexPageProps) {
 
   if (ref) {
     return {
-      title: `Verify Medical Document (${ref}) - Clinic EZ Public Registry`,
-      description: `Official Philippine healthcare document cryptographic verification portal for reference: ${ref}.`,
+      title: `Verify Document (${ref}) - Clinic EZ`,
+      description: `Verify the authenticity of Clinic EZ healthcare document reference ${ref}.`,
     };
   }
 
   return {
-    title: 'Philippine National Health Document Registry - Clinic EZ',
+    title: 'Document Verification Portal - Clinic EZ',
     description:
-      'Verify the cryptographic authenticity of digital Medical Certificates, Clinical Referral Letters, Electronic Prescriptions, and Diagnostic Requests.',
+      'Verify the authenticity of Medical Certificates, Clinical Referral Letters, Electronic Prescriptions, and Laboratory Reports issued through Clinic EZ.',
   };
 }
 
@@ -71,10 +71,10 @@ export default async function VerifyIndexPage({ searchParams }: VerifyIndexPageP
           doctorName: '—',
           doctorPrcLicense: '—',
           issueDate: '—',
-          status: 'Action Required: Security Seal Verification',
+          status: 'Verification Code Required',
           securityDigest: ref,
           verificationMessage:
-            'This document reference is shared across multiple clinic branches. Please enter the cryptographic security seal printed on your official document to complete verification.',
+            'This document number is shared across more than one clinic. Please enter the verification code printed on your official document to complete verification.',
           notes: null,
         };
       } else {
@@ -86,19 +86,19 @@ export default async function VerifyIndexPage({ searchParams }: VerifyIndexPageP
       const errorMsg =
         err?.message && !err.message.startsWith('API returned')
           ? err.message
-          : 'Unable to verify this document reference against the Clinic EZ registry. Please confirm the verification token on the printed document or contact the issuing healthcare facility directly.';
+          : 'We could not verify this document in the Clinic EZ registry. Please double-check the reference number on the printed document or contact the issuing clinic.';
 
       verificationData = {
         isVerified: false,
-        documentType: 'Unverified Clinical Document',
+        documentType: 'Clinical Document',
         documentNumber: ref,
-        facilityName: 'Not Found in Registry',
+        facilityName: 'Not Found',
         facilityAddress: '—',
         patientMaskedName: '—',
         doctorName: '—',
         doctorPrcLicense: '—',
         issueDate: '—',
-        status: 'Unverified / Record Not Found',
+        status: 'Not Found',
         securityDigest: ref,
         verificationMessage: errorMsg,
         notes: null,

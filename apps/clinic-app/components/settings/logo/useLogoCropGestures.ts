@@ -97,15 +97,56 @@ function getTouchesMidpoint(t1: any, t2: any): CropPan {
   };
 }
 
-export function useLogoCropGestures(params: {
+function clampPanForViewport(
+  candidate: CropPan,
+  naturalSize: ImageSize,
+  targetZoom: number,
+  viewportSize: number,
+  shouldClamp: boolean,
+): CropPan {
+  const rounded = {
+    x: Math.round(candidate.x),
+    y: Math.round(candidate.y),
+  };
+  if (!shouldClamp) return rounded;
+
+  const layout = computeCenteredCrop(naturalSize, targetZoom, { x: 0, y: 0 }, viewportSize);
+  const maxPanX = Math.floor(Math.abs(layout.displayedWidth - viewportSize) / 2);
+  const maxPanY = Math.floor(Math.abs(layout.displayedHeight - viewportSize) / 2);
+
+  return {
+    x: Math.max(-maxPanX, Math.min(maxPanX, rounded.x)),
+    y: Math.max(-maxPanY, Math.min(maxPanY, rounded.y)),
+  };
+}
+
+export interface UseLogoCropGesturesParams {
   visible: boolean;
   imageUri: string | null;
-}) {
-  const { visible, imageUri } = params;
+  initialMode?: 'fit' | 'fill';
+  viewportSize?: number;
+  minZoom?: number;
+  clampPan?: boolean;
+}
+
+export function useLogoCropGestures(params: UseLogoCropGesturesParams) {
+  const {
+    visible,
+    imageUri,
+    initialMode = 'fit',
+    viewportSize = VIEWPORT_SIZE,
+    minZoom = MIN_ZOOM,
+    clampPan = false,
+  } = params;
+
+  const safeViewportSize = viewportSize > 0 ? viewportSize : VIEWPORT_SIZE;
+  const safeMinZoom = Math.min(MAX_ZOOM, Math.max(0.1, minZoom));
+
   const [naturalSize, setNaturalSize] = useState<ImageSize>({ width: 300, height: 300 });
-  const [zoom, setZoom] = useState<number>(1);
+  const [zoom, setZoom] = useState<number>(() => Math.max(safeMinZoom, 1));
   const [pan, setPan] = useState<CropPan>({ x: 0, y: 0 });
 
+  const naturalSizeRef = useRef<ImageSize>(naturalSize);
   const panRef = useRef<CropPan>(pan);
   const zoomRef = useRef<number>(zoom);
   const pinchRef = useRef<{
@@ -119,6 +160,10 @@ export function useLogoCropGestures(params: {
   const viewportWrapperRef = useRef<any>(null);
 
   useEffect(() => {
+    naturalSizeRef.current = naturalSize;
+  }, [naturalSize]);
+
+  useEffect(() => {
     panRef.current = pan;
   }, [pan]);
 
@@ -126,18 +171,87 @@ export function useLogoCropGestures(params: {
     zoomRef.current = zoom;
   }, [zoom]);
 
-  useEffect(() => {
-    if (visible && imageUri) {
-      setZoom(1);
-      zoomRef.current = 1;
-      setPan({ x: 0, y: 0 });
-      panRef.current = { x: 0, y: 0 };
+  const applyClampedPan = useCallback(
+    (candidate: CropPan, targetZoom: number = zoomRef.current) => {
+      const nextPan = clampPanForViewport(
+        candidate,
+        naturalSizeRef.current,
+        targetZoom,
+        safeViewportSize,
+        clampPan,
+      );
+      panRef.current = nextPan;
+      setPan(nextPan);
+    },
+    [safeViewportSize, clampPan],
+  );
 
-      getImageDimensions(imageUri).then((size) => {
-        setNaturalSize(size);
-      });
+  const setZoomValue = useCallback(
+    (nextZoomRaw: number) => {
+      const clamped = Math.min(MAX_ZOOM, Math.max(safeMinZoom, Number(nextZoomRaw.toFixed(2))));
+      zoomRef.current = clamped;
+      setZoom(clamped);
+      if (clampPan) {
+        const nextPan = clampPanForViewport(
+          panRef.current,
+          naturalSizeRef.current,
+          clamped,
+          safeViewportSize,
+          true,
+        );
+        panRef.current = nextPan;
+        setPan(nextPan);
+      }
+    },
+    [safeMinZoom, clampPan, safeViewportSize],
+  );
+
+  useEffect(() => {
+    if (!visible || !imageUri) return undefined;
+
+    let cancelled = false;
+    const baseZoom = Math.max(safeMinZoom, 1);
+    setZoom(baseZoom);
+    zoomRef.current = baseZoom;
+    setPan({ x: 0, y: 0 });
+    panRef.current = { x: 0, y: 0 };
+
+    getImageDimensions(imageUri).then((size) => {
+      if (cancelled) return;
+      naturalSizeRef.current = size;
+      setNaturalSize(size);
+      if (initialMode === 'fill') {
+        const initialLayout = computeCenteredCrop(size, 1, { x: 0, y: 0 }, safeViewportSize);
+        const fillZoom = Math.min(
+          MAX_ZOOM,
+          Math.max(safeMinZoom, Number(initialLayout.fillScaleRatio.toFixed(2))),
+        );
+        zoomRef.current = fillZoom;
+        setZoom(fillZoom);
+        panRef.current = { x: 0, y: 0 };
+        setPan({ x: 0, y: 0 });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, imageUri, initialMode, safeMinZoom, safeViewportSize]);
+
+  useEffect(() => {
+    if (!clampPan) return;
+    const nextPan = clampPanForViewport(
+      panRef.current,
+      naturalSizeRef.current,
+      zoomRef.current,
+      safeViewportSize,
+      true,
+    );
+    if (nextPan.x !== panRef.current.x || nextPan.y !== panRef.current.y) {
+      panRef.current = nextPan;
+      setPan(nextPan);
     }
-  }, [visible, imageUri]);
+  }, [safeViewportSize, clampPan]);
 
   const handlePointerDown = useCallback((e: any) => {
     if (e.pointerType === 'touch') return;
@@ -152,17 +266,18 @@ export function useLogoCropGestures(params: {
     };
   }, []);
 
-  const handlePointerMove = useCallback((e: any) => {
-    if (e.pointerType === 'touch' || !isDraggingRef.current) return;
-    const clientX = e.clientX ?? e.nativeEvent?.clientX ?? e.nativeEvent?.pageX ?? 0;
-    const clientY = e.clientY ?? e.nativeEvent?.clientY ?? e.nativeEvent?.pageY ?? 0;
-    const nextPan = {
-      x: Math.round(dragStartRef.current.panX + (clientX - dragStartRef.current.x)),
-      y: Math.round(dragStartRef.current.panY + (clientY - dragStartRef.current.y)),
-    };
-    panRef.current = nextPan;
-    setPan(nextPan);
-  }, []);
+  const handlePointerMove = useCallback(
+    (e: any) => {
+      if (e.pointerType === 'touch' || !isDraggingRef.current) return;
+      const clientX = e.clientX ?? e.nativeEvent?.clientX ?? e.nativeEvent?.pageX ?? 0;
+      const clientY = e.clientY ?? e.nativeEvent?.clientY ?? e.nativeEvent?.pageY ?? 0;
+      applyClampedPan({
+        x: dragStartRef.current.panX + (clientX - dragStartRef.current.x),
+        y: dragStartRef.current.panY + (clientY - dragStartRef.current.y),
+      });
+    },
+    [applyClampedPan],
+  );
 
   const handlePointerUp = useCallback(() => {
     if (isDraggingRef.current) {
@@ -199,43 +314,45 @@ export function useLogoCropGestures(params: {
     }
   }, []);
 
-  const handleTouchMove = useCallback((e: any) => {
-    const touches = e.touches || e.nativeEvent?.touches;
-    if (!touches || touches.length === 0) return;
+  const handleTouchMove = useCallback(
+    (e: any) => {
+      const touches = e.touches || e.nativeEvent?.touches;
+      if (!touches || touches.length === 0) return;
 
-    if (touches.length >= 2 && pinchRef.current) {
-      if (e.cancelable && e.preventDefault) e.preventDefault();
-      const currentDist = getTouchesDistance(touches[0], touches[1]);
-      if (pinchRef.current.initialDist > 0) {
-        const factor = currentDist / pinchRef.current.initialDist;
-        const nextZoom = Math.min(
-          MAX_ZOOM,
-          Math.max(MIN_ZOOM, Number((pinchRef.current.initialZoom * factor).toFixed(2)))
-        );
-        setZoom(nextZoom);
-        zoomRef.current = nextZoom;
+      if (touches.length >= 2 && pinchRef.current) {
+        if (e.cancelable && e.preventDefault) e.preventDefault();
+        const currentDist = getTouchesDistance(touches[0], touches[1]);
+        if (pinchRef.current.initialDist > 0) {
+          const factor = currentDist / pinchRef.current.initialDist;
+          const nextZoom = Math.min(
+            MAX_ZOOM,
+            Math.max(safeMinZoom, Number((pinchRef.current.initialZoom * factor).toFixed(2))),
+          );
+          setZoom(nextZoom);
+          zoomRef.current = nextZoom;
 
-        const currentMid = getTouchesMidpoint(touches[0], touches[1]);
-        const nextPan = {
-          x: Math.round(pinchRef.current.initialPan.x + (currentMid.x - pinchRef.current.initialMid.x)),
-          y: Math.round(pinchRef.current.initialPan.y + (currentMid.y - pinchRef.current.initialMid.y)),
-        };
-        panRef.current = nextPan;
-        setPan(nextPan);
+          const currentMid = getTouchesMidpoint(touches[0], touches[1]);
+          applyClampedPan(
+            {
+              x: pinchRef.current.initialPan.x + (currentMid.x - pinchRef.current.initialMid.x),
+              y: pinchRef.current.initialPan.y + (currentMid.y - pinchRef.current.initialMid.y),
+            },
+            nextZoom,
+          );
+        }
+        return;
       }
-      return;
-    }
 
-    if (touches.length === 1 && isDraggingRef.current) {
-      const c = getTouchCoords(touches[0]);
-      const nextPan = {
-        x: Math.round(dragStartRef.current.panX + (c.x - dragStartRef.current.x)),
-        y: Math.round(dragStartRef.current.panY + (c.y - dragStartRef.current.y)),
-      };
-      panRef.current = nextPan;
-      setPan(nextPan);
-    }
-  }, []);
+      if (touches.length === 1 && isDraggingRef.current) {
+        const c = getTouchCoords(touches[0]);
+        applyClampedPan({
+          x: dragStartRef.current.panX + (c.x - dragStartRef.current.x),
+          y: dragStartRef.current.panY + (c.y - dragStartRef.current.y),
+        });
+      }
+    },
+    [safeMinZoom, applyClampedPan],
+  );
 
   const handleTouchEnd = useCallback((e: any) => {
     const touches = e.touches || e.nativeEvent?.touches;
@@ -258,26 +375,21 @@ export function useLogoCropGestures(params: {
     }
   }, []);
 
-  const handleWheel = useCallback((e: any) => {
-    if (e?.preventDefault) e.preventDefault();
-    if (Platform.OS !== 'web') return;
+  const handleWheel = useCallback(
+    (e: any) => {
+      if (e?.preventDefault) e.preventDefault();
+      if (Platform.OS !== 'web') return;
 
-    if (e?.ctrlKey) {
-      const factor = Math.exp(-e.deltaY * 0.01);
-      setZoom((prev) => {
-        const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number((prev * factor).toFixed(2))));
-        zoomRef.current = next;
-        return next;
-      });
-    } else if (e?.deltaY) {
-      const delta = e.deltaY > 0 ? -0.1 : 0.1;
-      setZoom((prev) => {
-        const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number((prev + delta).toFixed(2))));
-        zoomRef.current = next;
-        return next;
-      });
-    }
-  }, []);
+      if (e?.ctrlKey) {
+        const factor = Math.exp(-e.deltaY * 0.01);
+        setZoomValue(zoomRef.current * factor);
+      } else if (e?.deltaY) {
+        const delta = e.deltaY > 0 ? -0.1 : 0.1;
+        setZoomValue(zoomRef.current + delta);
+      }
+    },
+    [setZoomValue],
+  );
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -300,13 +412,11 @@ export function useLogoCropGestures(params: {
       handleWheel(e);
     };
     const onGlobalPointerMove = (e: MouseEvent) => {
-      if (!isDraggingRef.current) return;
-      const nextPan = {
-        x: Math.round(dragStartRef.current.panX + (e.clientX - dragStartRef.current.x)),
-        y: Math.round(dragStartRef.current.panY + (e.clientY - dragStartRef.current.y)),
-      };
-      panRef.current = nextPan;
-      setPan(nextPan);
+      if ((e as PointerEvent).pointerType === 'touch' || !isDraggingRef.current) return;
+      applyClampedPan({
+        x: dragStartRef.current.panX + (e.clientX - dragStartRef.current.x),
+        y: dragStartRef.current.panY + (e.clientY - dragStartRef.current.y),
+      });
     };
     const onGlobalPointerUp = () => {
       isDraggingRef.current = false;
@@ -329,35 +439,50 @@ export function useLogoCropGestures(params: {
       window.removeEventListener('pointermove', onGlobalPointerMove);
       window.removeEventListener('pointerup', onGlobalPointerUp);
     };
-  }, [visible, imageUri, handleTouchStart, handleTouchMove, handleTouchEnd, handleWheel]);
+  }, [visible, imageUri, handleTouchStart, handleTouchMove, handleTouchEnd, handleWheel, applyClampedPan]);
 
   const cropLayout = useMemo(
-    () => computeCenteredCrop(naturalSize, zoom, pan, VIEWPORT_SIZE),
-    [naturalSize, zoom, pan]
+    () => computeCenteredCrop(naturalSize, zoom, pan, safeViewportSize),
+    [naturalSize, zoom, pan, safeViewportSize],
   );
 
   const handleZoomIn = useCallback(() => {
-    setZoom((prev) => Math.min(MAX_ZOOM, Number((prev + 0.15).toFixed(2))));
-  }, []);
+    setZoomValue(zoomRef.current + 0.15);
+  }, [setZoomValue]);
 
   const handleZoomOut = useCallback(() => {
-    setZoom((prev) => Math.max(MIN_ZOOM, Number((prev - 0.15).toFixed(2))));
-  }, []);
+    setZoomValue(zoomRef.current - 0.15);
+  }, [setZoomValue]);
 
   const handleFit = useCallback(() => {
-    setZoom(1);
+    const nextZoom = Math.max(safeMinZoom, 1);
+    zoomRef.current = nextZoom;
+    setZoom(nextZoom);
+    panRef.current = { x: 0, y: 0 };
     setPan({ x: 0, y: 0 });
-  }, []);
+  }, [safeMinZoom]);
 
   const handleFill = useCallback(() => {
-    setZoom(Number(cropLayout.fillScaleRatio.toFixed(2)));
+    const nextZoom = Math.min(
+      MAX_ZOOM,
+      Math.max(safeMinZoom, Number(cropLayout.fillScaleRatio.toFixed(2))),
+    );
+    zoomRef.current = nextZoom;
+    setZoom(nextZoom);
+    panRef.current = { x: 0, y: 0 };
     setPan({ x: 0, y: 0 });
-  }, [cropLayout.fillScaleRatio]);
+  }, [cropLayout.fillScaleRatio, safeMinZoom]);
 
   const handleReset = useCallback(() => {
-    setZoom(1);
+    const nextZoom =
+      initialMode === 'fill'
+        ? Math.min(MAX_ZOOM, Math.max(safeMinZoom, Number(cropLayout.fillScaleRatio.toFixed(2))))
+        : Math.max(safeMinZoom, 1);
+    zoomRef.current = nextZoom;
+    setZoom(nextZoom);
+    panRef.current = { x: 0, y: 0 };
     setPan({ x: 0, y: 0 });
-  }, []);
+  }, [initialMode, cropLayout.fillScaleRatio, safeMinZoom]);
 
   const exportCroppedDataUri = useCallback(async (): Promise<string | null> => {
     if (!imageUri) return null;
@@ -382,14 +507,14 @@ export function useLogoCropGestures(params: {
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
 
-          const canvasScale = OUTPUT_SIZE / VIEWPORT_SIZE;
+          const canvasScale = OUTPUT_SIZE / safeViewportSize;
           ctx.clearRect(0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
           ctx.drawImage(
             img,
             cropLayout.imgLeft * canvasScale,
             cropLayout.imgTop * canvasScale,
             cropLayout.displayedWidth * canvasScale,
-            cropLayout.displayedHeight * canvasScale
+            cropLayout.displayedHeight * canvasScale,
           );
 
           resolve(canvas.toDataURL('image/png'));
@@ -400,7 +525,7 @@ export function useLogoCropGestures(params: {
       img.onerror = () => resolve(imageUri);
       img.src = imageUri;
     });
-  }, [imageUri, cropLayout]);
+  }, [imageUri, cropLayout, safeViewportSize]);
 
   return {
     zoom,
@@ -416,9 +541,14 @@ export function useLogoCropGestures(params: {
     handleWheel,
     handleZoomIn,
     handleZoomOut,
+    setZoomValue,
     handleFit,
     handleFill,
     handleReset,
     exportCroppedDataUri,
+    minZoom: safeMinZoom,
+    maxZoom: MAX_ZOOM,
+    viewportSize: safeViewportSize,
+    naturalSize,
   };
 }

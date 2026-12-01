@@ -25,8 +25,10 @@ export interface ProfilePreferencesTabProps {
   clinicPrimaryColorHex?: string | null;
   soundTheme: SoundTheme;
   isAlertMuted: boolean;
+  soundVolume?: number;
   customAudioDataUri: string | null;
   customAudioFileName: string | null;
+  customAudioSizeBytes?: number | null;
   audioUploadError: string | null;
   syncState: PreferencesSyncState;
   syncErrorMessage?: string | null;
@@ -39,9 +41,11 @@ export interface ProfilePreferencesTabProps {
   onStepScaleUp: () => void;
   onSelectChartLayout: (layout: PersonalChartLayoutMode) => void;
   onToggleAlertMute: (muted: boolean) => void;
+  onChangeSoundVolume?: (volume: number) => void;
   onSelectSoundTheme: (themeId: SoundTheme) => void;
   onPreviewTone: (themeId: SoundTheme) => void;
   onSelectCustomAudio: () => void;
+  onRemoveCustomAudio?: () => void;
   onRetrySync: () => void;
 }
 
@@ -56,8 +60,10 @@ export default function ProfilePreferencesTab({
   clinicPrimaryColorHex,
   soundTheme,
   isAlertMuted,
+  soundVolume,
   customAudioDataUri,
   customAudioFileName,
+  customAudioSizeBytes,
   audioUploadError,
   syncState,
   syncErrorMessage,
@@ -70,9 +76,11 @@ export default function ProfilePreferencesTab({
   onStepScaleUp,
   onSelectChartLayout,
   onToggleAlertMute,
+  onChangeSoundVolume,
   onSelectSoundTheme,
   onPreviewTone,
   onSelectCustomAudio,
+  onRemoveCustomAudio,
   onRetrySync,
 }: ProfilePreferencesTabProps) {
   if (showSkeletons) {
@@ -125,6 +133,8 @@ export default function ProfilePreferencesTab({
         userBrandColorHex={userBrandColorHex}
         clinicPrimaryColorHex={clinicPrimaryColorHex}
         syncStatusBadge={statusBadge}
+        syncState={syncState}
+        onRetrySync={onRetrySync}
         onSelectThemeMode={onSelectThemeMode}
         onSelectUserBrandColor={onSelectUserBrandColor}
         onSelectDensity={onSelectDensity}
@@ -137,14 +147,18 @@ export default function ProfilePreferencesTab({
       <AlertChimesCard
         soundTheme={soundTheme}
         isAlertMuted={isAlertMuted}
+        soundVolume={soundVolume}
         customAudioDataUri={customAudioDataUri}
         customAudioFileName={customAudioFileName}
+        customAudioSizeBytes={customAudioSizeBytes}
         audioUploadError={audioUploadError}
         syncStatusBadge={statusBadge}
         onToggleAlertMute={onToggleAlertMute}
+        onChangeSoundVolume={onChangeSoundVolume}
         onSelectSoundTheme={onSelectSoundTheme}
         onPreviewTone={onPreviewTone}
         onSelectCustomAudio={onSelectCustomAudio}
+        onRemoveCustomAudio={onRemoveCustomAudio}
       />
     </View>
   );
@@ -173,9 +187,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.sm,
     flex: 1,
-    minWidth: 200,
+    minWidth: 0,
   },
   flex1: {
     flex: 1,
+    minWidth: 0,
   },
 });

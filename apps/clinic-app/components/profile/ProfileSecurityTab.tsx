@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, Platform } from 'react-native';
+import { View, StyleSheet, Platform, Pressable, useWindowDimensions } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
@@ -7,8 +7,13 @@ import Icon from '../ui/Icon';
 import Input from '../ui/Input';
 import { Card, CardContent, CardHeader } from '../ui/Card';
 import { Skeleton, SkeletonList } from '../ui/Skeleton';
+import { CollapsibleSection } from '../chart/chartMotion';
 import { theme } from '../../constants/theme';
 import { PIN_LENGTH, isWeakPin } from '../../services/pinCrypto';
+import {
+  MIN_PASSWORD_LENGTH,
+  validatePasswordPolicy,
+} from '../../services/passwordPolicy';
 import { notify } from '../../utils/feedback';
 
 export interface ProfileSecurityTabProps {
@@ -26,6 +31,9 @@ export interface ProfileSecurityTabProps {
   clinicLoading?: boolean;
   hasQuickUnlockPin?: boolean;
   allowStaffPinUnlock?: boolean;
+  canQuickLock?: boolean;
+  idleLockMinutes?: number | null;
+  onLockWorkstation?: () => void;
   onSetQuickUnlockPin?: (currentPassword: string, pin: string) => Promise<string | null>;
   onRemoveQuickUnlockPin?: (currentPassword: string) => Promise<string | null>;
   onChangeCurrentPassword: (value: string) => void;
@@ -50,6 +58,9 @@ export default function ProfileSecurityTab({
   clinicLoading = false,
   hasQuickUnlockPin = false,
   allowStaffPinUnlock = true,
+  canQuickLock = false,
+  idleLockMinutes,
+  onLockWorkstation,
   onSetQuickUnlockPin,
   onRemoveQuickUnlockPin,
   onChangeCurrentPassword,
@@ -58,17 +69,38 @@ export default function ProfileSecurityTab({
   onUpdatePassword,
   onChangeServer,
 }: ProfileSecurityTabProps) {
+  const { width } = useWindowDimensions();
   const isNative = Platform.OS !== 'web';
+  const isDesktopSplit = width >= theme.breakpoints.desktop;
+  const isCompact = width < 640;
+
   const cleanServerLabel = (serverLabel ?? '').trim();
   const cleanServerUrl = (serverUrl ?? '').trim();
   const cleanFacility = (facilityName ?? '').trim();
 
+  // Password field visibility toggles
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [showPinPassword, setShowPinPassword] = useState(false);
+
+  // Quick-Unlock PIN inline collapsible form state
   const [pinMode, setPinMode] = useState<'idle' | 'set' | 'remove'>('idle');
+  const [activePinFormMode, setActivePinFormMode] = useState<'set' | 'remove'>('set');
   const [pinPassword, setPinPassword] = useState('');
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
+
+  const showPinForm = pinMode !== 'idle';
+
+  const openPinForm = (mode: 'set' | 'remove') => {
+    setPinError(null);
+    setShowPinPassword(false);
+    setActivePinFormMode(mode);
+    setPinMode(mode);
+  };
 
   const resetPinForm = () => {
     setPinMode('idle');
@@ -76,6 +108,7 @@ export default function ProfileSecurityTab({
     setNewPin('');
     setConfirmPin('');
     setPinError(null);
+    setShowPinPassword(false);
   };
 
   const handleSavePin = async () => {
@@ -122,13 +155,81 @@ export default function ProfileSecurityTab({
     resetPinForm();
   };
 
+  // Live password policy evaluation mirrored from services/passwordPolicy.ts
+  const hasTypedNewPassword = newPassword.length > 0;
+  const passwordProblems = validatePasswordPolicy(newPassword);
+  const meetsMinLength =
+    hasTypedNewPassword && !passwordProblems.some((problem) => problem.includes('characters'));
+  const meetsLetter =
+    hasTypedNewPassword && !passwordProblems.some((problem) => problem.includes('letter'));
+  const meetsNumber =
+    hasTypedNewPassword && !passwordProblems.some((problem) => problem.includes('number'));
+  const hasTypedConfirm = confirmPassword.length > 0;
+  const passwordsMatch = hasTypedNewPassword && newPassword === confirmPassword;
+
+  const passwordChecklist = [
+    {
+      key: 'length',
+      label: `At least ${MIN_PASSWORD_LENGTH} characters`,
+      met: meetsMinLength,
+    },
+    {
+      key: 'letter',
+      label: 'Includes a letter (A–Z)',
+      met: meetsLetter,
+    },
+    {
+      key: 'number',
+      label: 'Includes a number (0–9)',
+      met: meetsNumber,
+    },
+  ];
+
+  const validIdleMinutes =
+    typeof idleLockMinutes === 'number' && Number.isFinite(idleLockMinutes) && idleLockMinutes > 0
+      ? Math.round(idleLockMinutes)
+      : null;
+  const showWorkstationLockBar = Boolean(
+    (canQuickLock && onLockWorkstation) || validIdleMinutes !== null,
+  );
+
+  const renderPasswordToggle = (
+    visible: boolean,
+    onToggle: () => void,
+    fieldLabel: string,
+    testID: string,
+  ) => (
+    <Pressable
+      onPress={onToggle}
+      accessibilityRole="button"
+      accessibilityLabel={visible ? `Hide ${fieldLabel}` : `Show ${fieldLabel}`}
+      hitSlop={theme.spacing.sm}
+      style={styles.visibilityToggleBtn}
+      testID={testID}
+    >
+      <Icon
+        name={visible ? 'eyeOff' : 'eye'}
+        size={theme.sizes.iconSm}
+        color={theme.colors.textMuted}
+      />
+    </Pressable>
+  );
+
+  const splitRowStyle = isDesktopSplit ? styles.splitRowDesktop : styles.splitRowStacked;
+  const contextColumnStyle = isDesktopSplit
+    ? styles.contextColumnDesktop
+    : styles.contextColumnFull;
+  const formColumnStyle = isDesktopSplit ? styles.formColumnDesktop : styles.formColumnFull;
+  const gridRowStyle = isCompact ? styles.gridRowStacked : styles.gridRow;
+  const colHalfStyle = isCompact ? styles.colFull : styles.colHalf;
+
   return (
     <View style={styles.tabContainer}>
       {/* Card 1: Password Change */}
       <Card>
         <CardContent style={styles.cardBody}>
-          <View style={styles.splitRow}>
-            <View style={styles.contextColumn}>
+          <View style={splitRowStyle}>
+            <View style={contextColumnStyle}>
               <View style={styles.iconTile}>
                 <Icon name="key" size={theme.sizes.iconMd} color={theme.colors.primary} />
               </View>
@@ -136,11 +237,11 @@ export default function ProfileSecurityTab({
                 Change Password
               </ThemedText>
               <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                Update the password you use to sign in. Use at least 10 characters with both letters and numbers.
+                Update the password you use to sign in. Use at least {MIN_PASSWORD_LENGTH} characters with both letters and numbers.
               </ThemedText>
             </View>
 
-            <View style={styles.formColumn}>
+            <View style={formColumnStyle}>
               {showSkeletons ? (
                 <SkeletonList rows={3} />
               ) : (
@@ -158,31 +259,102 @@ export default function ProfileSecurityTab({
                     label="Current password"
                     value={currentPassword}
                     onChangeText={onChangeCurrentPassword}
-                    secureTextEntry
+                    secureTextEntry={!showCurrentPassword}
                     autoCapitalize="none"
                     placeholder="Enter current password"
+                    rightElement={renderPasswordToggle(
+                      showCurrentPassword,
+                      () => setShowCurrentPassword((v) => !v),
+                      'current password',
+                      'toggle-current-password-visibility',
+                    )}
                   />
 
-                  <View style={styles.gridRow}>
+                  <View style={gridRowStyle}>
                     <Input
-                      containerStyle={styles.colHalf}
+                      containerStyle={colHalfStyle}
                       label="New password"
                       value={newPassword}
                       onChangeText={onChangeNewPassword}
-                      secureTextEntry
+                      secureTextEntry={!showNewPassword}
                       autoCapitalize="none"
-                      placeholder="Minimum 10 characters"
-                      helperText="At least 10 characters with letters and numbers."
+                      placeholder={`Minimum ${MIN_PASSWORD_LENGTH} characters`}
+                      rightElement={renderPasswordToggle(
+                        showNewPassword,
+                        () => setShowNewPassword((v) => !v),
+                        'new password',
+                        'toggle-new-password-visibility',
+                      )}
                     />
                     <Input
-                      containerStyle={styles.colHalf}
+                      containerStyle={colHalfStyle}
                       label="Confirm new password"
                       value={confirmPassword}
                       onChangeText={onChangeConfirmPassword}
-                      secureTextEntry
+                      secureTextEntry={!showConfirmPassword}
                       autoCapitalize="none"
                       placeholder="Re-type new password"
+                      rightElement={renderPasswordToggle(
+                        showConfirmPassword,
+                        () => setShowConfirmPassword((v) => !v),
+                        'confirm new password',
+                        'toggle-confirm-password-visibility',
+                      )}
                     />
+                  </View>
+
+                  {/* Compact live password-policy checklist & match indicator */}
+                  <View style={styles.policyChecklistBox} testID="password-policy-checklist">
+                    <View style={styles.policyChecklistRow}>
+                      {passwordChecklist.map((item) => {
+                        const iconName = item.met
+                          ? 'checkCircle'
+                          : hasTypedNewPassword
+                            ? 'alertCircle'
+                            : 'dot';
+                        const iconColor = item.met
+                          ? theme.colors.success
+                          : hasTypedNewPassword
+                            ? theme.colors.warning
+                            : theme.colors.textLight;
+                        const textColor = item.met
+                          ? theme.colors.successText
+                          : hasTypedNewPassword
+                            ? theme.colors.text
+                            : theme.colors.textMuted;
+
+                        return (
+                          <View key={item.key} style={styles.policyItem}>
+                            <Icon name={iconName} size={theme.sizes.iconSm - 2} color={iconColor} />
+                            <ThemedText variant="caption" color={textColor}>
+                              {item.label}
+                            </ThemedText>
+                          </View>
+                        );
+                      })}
+
+                      {hasTypedConfirm ? (
+                        <View style={styles.policyItem} testID="password-match-indicator">
+                          <Icon
+                            name={passwordsMatch ? 'checkCircle' : 'alertCircle'}
+                            size={theme.sizes.iconSm - 2}
+                            color={
+                              passwordsMatch ? theme.colors.success : theme.colors.emergency
+                            }
+                          />
+                          <ThemedText
+                            variant="caption"
+                            color={
+                              passwordsMatch
+                                ? theme.colors.successText
+                                : theme.colors.emergencyText
+                            }
+                          >
+                            {passwordsMatch ? 'Passwords match' : 'Passwords do not match'}
+                          </ThemedText>
+                        </View>
+                      ) : null}
+                    </View>
                   </View>
 
                   {currentPassword.length > 0 ||
@@ -211,8 +383,8 @@ export default function ProfileSecurityTab({
       {/* Card 2: Workstation Quick-Unlock PIN */}
       <Card>
         <CardContent style={styles.cardBody}>
-          <View style={styles.splitRow}>
-            <View style={styles.contextColumn}>
+          <View style={splitRowStyle}>
+            <View style={contextColumnStyle}>
               <View style={styles.iconTile}>
                 <Icon name="lock" size={theme.sizes.iconMd} color={theme.colors.primary} />
               </View>
@@ -243,156 +415,229 @@ export default function ProfileSecurityTab({
               </ThemedText>
             </View>
 
-            <View style={styles.formColumn}>
+            <View style={formColumnStyle}>
               {showSkeletons ? (
                 <SkeletonList rows={2} />
               ) : !allowStaffPinUnlock ? (
                 <ThemedText variant="small" color={theme.colors.textSecondary}>
                   Quick-Unlock PINs are currently disabled in your clinic security settings. Unlocking a locked workstation requires your account password.
                 </ThemedText>
-              ) : pinMode === 'set' ? (
+              ) : (
                 <>
-                  {pinError ? (
-                    <View style={styles.errorBox}>
-                      <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergency} />
-                      <ThemedText variant="small" color={theme.colors.emergencyText} style={styles.flex1}>
-                        {pinError}
-                      </ThemedText>
+                  {!showPinForm ? (
+                    <View style={styles.pinActionsRow}>
+                      <Button
+                        title={hasQuickUnlockPin ? 'Change 6-digit PIN' : 'Set 6-digit PIN'}
+                        variant="primary"
+                        size="sm"
+                        icon="lock"
+                        disabled={offline || !onSetQuickUnlockPin}
+                        onPress={() => openPinForm('set')}
+                        testID="quick-pin-open-setup"
+                      />
+                      {hasQuickUnlockPin ? (
+                        <Button
+                          title="Remove PIN"
+                          variant="secondary"
+                          size="sm"
+                          disabled={offline || !onRemoveQuickUnlockPin}
+                          onPress={() => openPinForm('remove')}
+                          testID="quick-pin-open-remove"
+                        />
+                      ) : null}
                     </View>
                   ) : null}
-                  <Input
-                    label="Current password"
-                    value={pinPassword}
-                    onChangeText={(val) => {
-                      setPinPassword(val);
-                      if (pinError) setPinError(null);
-                    }}
-                    secureTextEntry
-                    autoCapitalize="none"
-                    placeholder="Confirm your current password"
-                    testID="quick-pin-current-password"
-                  />
-                  <View style={styles.gridRow}>
-                    <Input
-                      containerStyle={styles.colHalf}
-                      label={`New ${PIN_LENGTH}-digit PIN`}
-                      value={newPin}
-                      onChangeText={(val) => {
-                        setNewPin(val.replace(/\D/g, '').slice(0, PIN_LENGTH));
-                        if (pinError) setPinError(null);
-                      }}
-                      keyboardType="number-pad"
-                      secureTextEntry
-                      maxLength={PIN_LENGTH}
-                      placeholder="6 digits"
-                      helperText="Avoid repeating or sequential digits."
-                      testID="quick-pin-new"
+
+                  <CollapsibleSection
+                    expanded={showPinForm}
+                    innerStyle={styles.pinFormInner}
+                    testID="quick-pin-collapsible"
+                  >
+                    {activePinFormMode === 'set' ? (
+                      <View style={styles.pinFormStack}>
+                        {pinError ? (
+                          <View style={styles.errorBox}>
+                            <Icon
+                              name="alertCircle"
+                              size={theme.sizes.iconSm}
+                              color={theme.colors.emergency}
+                            />
+                            <ThemedText
+                              variant="small"
+                              color={theme.colors.emergencyText}
+                              style={styles.flex1}
+                            >
+                              {pinError}
+                            </ThemedText>
+                          </View>
+                        ) : null}
+                        <Input
+                          label="Current password"
+                          value={pinPassword}
+                          onChangeText={(val) => {
+                            setPinPassword(val);
+                            if (pinError) setPinError(null);
+                          }}
+                          secureTextEntry={!showPinPassword}
+                          autoCapitalize="none"
+                          placeholder="Confirm your current password"
+                          rightElement={renderPasswordToggle(
+                            showPinPassword,
+                            () => setShowPinPassword((v) => !v),
+                            'current password',
+                            'toggle-pin-password-visibility',
+                          )}
+                          testID="quick-pin-current-password"
+                        />
+                        <View style={gridRowStyle}>
+                          <Input
+                            containerStyle={colHalfStyle}
+                            label={`New ${PIN_LENGTH}-digit PIN`}
+                            value={newPin}
+                            onChangeText={(val) => {
+                              setNewPin(val.replace(/\D/g, '').slice(0, PIN_LENGTH));
+                              if (pinError) setPinError(null);
+                            }}
+                            keyboardType="number-pad"
+                            secureTextEntry
+                            maxLength={PIN_LENGTH}
+                            placeholder="6 digits"
+                            helperText="Avoid repeating or sequential digits."
+                            testID="quick-pin-new"
+                          />
+                          <Input
+                            containerStyle={colHalfStyle}
+                            label="Confirm PIN"
+                            value={confirmPin}
+                            onChangeText={(val) => {
+                              setConfirmPin(val.replace(/\D/g, '').slice(0, PIN_LENGTH));
+                              if (pinError) setPinError(null);
+                            }}
+                            keyboardType="number-pad"
+                            secureTextEntry
+                            maxLength={PIN_LENGTH}
+                            placeholder="Re-type 6-digit PIN"
+                            testID="quick-pin-confirm"
+                          />
+                        </View>
+                        <View style={styles.pinActionsRow}>
+                          <Button
+                            title="Cancel"
+                            variant="secondary"
+                            size="sm"
+                            onPress={resetPinForm}
+                            disabled={pinBusy}
+                          />
+                          <Button
+                            title={hasQuickUnlockPin ? 'Update PIN' : 'Save PIN'}
+                            variant="primary"
+                            size="sm"
+                            icon="lock"
+                            loading={pinBusy}
+                            disabled={offline || !onSetQuickUnlockPin}
+                            onPress={() => void handleSavePin()}
+                            testID="quick-pin-save"
+                          />
+                        </View>
+                      </View>
+                    ) : (
+                      <View style={styles.pinFormStack}>
+                        {pinError ? (
+                          <View style={styles.errorBox}>
+                            <Icon
+                              name="alertCircle"
+                              size={theme.sizes.iconSm}
+                              color={theme.colors.emergency}
+                            />
+                            <ThemedText
+                              variant="small"
+                              color={theme.colors.emergencyText}
+                              style={styles.flex1}
+                            >
+                              {pinError}
+                            </ThemedText>
+                          </View>
+                        ) : null}
+                        <Input
+                          label="Current password"
+                          value={pinPassword}
+                          onChangeText={(val) => {
+                            setPinPassword(val);
+                            if (pinError) setPinError(null);
+                          }}
+                          secureTextEntry={!showPinPassword}
+                          autoCapitalize="none"
+                          placeholder="Confirm password to remove PIN"
+                          rightElement={renderPasswordToggle(
+                            showPinPassword,
+                            () => setShowPinPassword((v) => !v),
+                            'current password',
+                            'toggle-pin-remove-password-visibility',
+                          )}
+                          testID="quick-pin-remove-password"
+                        />
+                        <View style={styles.pinActionsRow}>
+                          <Button
+                            title="Cancel"
+                            variant="secondary"
+                            size="sm"
+                            onPress={resetPinForm}
+                            disabled={pinBusy}
+                          />
+                          <Button
+                            title="Remove PIN"
+                            variant="danger"
+                            size="sm"
+                            loading={pinBusy}
+                            disabled={offline || !onRemoveQuickUnlockPin}
+                            onPress={() => void handleRemovePin()}
+                            testID="quick-pin-confirm-remove"
+                          />
+                        </View>
+                      </View>
+                    )}
+                  </CollapsibleSection>
+                </>
+              )}
+
+              {!showSkeletons && showWorkstationLockBar ? (
+                <View
+                  style={[
+                    styles.workstationLockRow,
+                    isCompact && styles.workstationLockRowStacked,
+                  ]}
+                  testID="workstation-idle-lock-summary"
+                >
+                  <View style={styles.workstationLockMeta}>
+                    <Icon
+                      name="timer"
+                      size={theme.sizes.iconSm}
+                      color={theme.colors.textMuted}
                     />
-                    <Input
-                      containerStyle={styles.colHalf}
-                      label="Confirm PIN"
-                      value={confirmPin}
-                      onChangeText={(val) => {
-                        setConfirmPin(val.replace(/\D/g, '').slice(0, PIN_LENGTH));
-                        if (pinError) setPinError(null);
-                      }}
-                      keyboardType="number-pad"
-                      secureTextEntry
-                      maxLength={PIN_LENGTH}
-                      placeholder="Re-type 6-digit PIN"
-                      testID="quick-pin-confirm"
-                    />
+                    <ThemedText
+                      variant="caption"
+                      color={theme.colors.textSecondary}
+                      style={styles.flex1}
+                    >
+                      {validIdleMinutes !== null
+                        ? `Auto-locks after ${validIdleMinutes} ${validIdleMinutes === 1 ? 'minute' : 'minutes'} of inactivity`
+                        : 'Lock this workstation immediately when stepping away.'}
+                    </ThemedText>
                   </View>
-                  <View style={styles.pinActionsRow}>
+
+                  {canQuickLock && onLockWorkstation ? (
                     <Button
-                      title="Cancel"
+                      title="Lock Screen Now"
                       variant="secondary"
-                      size="sm"
-                      onPress={resetPinForm}
-                      disabled={pinBusy}
-                    />
-                    <Button
-                      title={hasQuickUnlockPin ? 'Update PIN' : 'Save PIN'}
-                      variant="primary"
                       size="sm"
                       icon="lock"
-                      loading={pinBusy}
-                      disabled={offline || !onSetQuickUnlockPin}
-                      onPress={() => void handleSavePin()}
-                      testID="quick-pin-save"
-                    />
-                  </View>
-                </>
-              ) : pinMode === 'remove' ? (
-                <>
-                  {pinError ? (
-                    <View style={styles.errorBox}>
-                      <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergency} />
-                      <ThemedText variant="small" color={theme.colors.emergencyText} style={styles.flex1}>
-                        {pinError}
-                      </ThemedText>
-                    </View>
-                  ) : null}
-                  <Input
-                    label="Current password"
-                    value={pinPassword}
-                    onChangeText={(val) => {
-                      setPinPassword(val);
-                      if (pinError) setPinError(null);
-                    }}
-                    secureTextEntry
-                    autoCapitalize="none"
-                    placeholder="Confirm password to remove PIN"
-                    testID="quick-pin-remove-password"
-                  />
-                  <View style={styles.pinActionsRow}>
-                    <Button
-                      title="Cancel"
-                      variant="secondary"
-                      size="sm"
-                      onPress={resetPinForm}
-                      disabled={pinBusy}
-                    />
-                    <Button
-                      title="Remove PIN"
-                      variant="danger"
-                      size="sm"
-                      loading={pinBusy}
-                      disabled={offline || !onRemoveQuickUnlockPin}
-                      onPress={() => void handleRemovePin()}
-                      testID="quick-pin-confirm-remove"
-                    />
-                  </View>
-                </>
-              ) : (
-                <View style={styles.pinActionsRow}>
-                  <Button
-                    title={hasQuickUnlockPin ? 'Change 6-digit PIN' : 'Set 6-digit PIN'}
-                    variant="primary"
-                    size="sm"
-                    icon="lock"
-                    disabled={offline || !onSetQuickUnlockPin}
-                    onPress={() => {
-                      setPinError(null);
-                      setPinMode('set');
-                    }}
-                    testID="quick-pin-open-setup"
-                  />
-                  {hasQuickUnlockPin ? (
-                    <Button
-                      title="Remove PIN"
-                      variant="secondary"
-                      size="sm"
-                      disabled={offline || !onRemoveQuickUnlockPin}
-                      onPress={() => {
-                        setPinError(null);
-                        setPinMode('remove');
-                      }}
-                      testID="quick-pin-open-remove"
+                      disabled={offline}
+                      onPress={onLockWorkstation}
+                      testID="profile-security-lock-now"
                     />
                   ) : null}
                 </View>
-              )}
+              ) : null}
             </View>
           </View>
         </CardContent>
@@ -418,8 +663,8 @@ export default function ProfileSecurityTab({
           }
         />
         <CardContent style={styles.connectionBody}>
-          <View style={styles.nodeGrid}>
-            <View style={styles.nodeTile}>
+          <View style={isCompact ? styles.nodeGridStacked : styles.nodeGrid}>
+            <View style={isCompact ? styles.nodeTileFull : styles.nodeTile}>
               <ThemedText variant="caption" color={theme.colors.textMuted}>
                 Clinic Server
               </ThemedText>
@@ -439,7 +684,7 @@ export default function ProfileSecurityTab({
               )}
             </View>
 
-            <View style={styles.nodeTile}>
+            <View style={isCompact ? styles.nodeTileFull : styles.nodeTile}>
               <ThemedText variant="caption" color={theme.colors.textMuted}>
                 Clinic
               </ThemedText>
@@ -459,7 +704,7 @@ export default function ProfileSecurityTab({
               )}
             </View>
 
-            <View style={styles.nodeTile}>
+            <View style={isCompact ? styles.nodeTileFull : styles.nodeTile}>
               <ThemedText variant="caption" color={theme.colors.textMuted}>
                 Connection Status
               </ThemedText>
@@ -504,16 +749,24 @@ const styles = StyleSheet.create({
   cardBody: {
     gap: theme.spacing.lg,
   },
-  splitRow: {
+  splitRowDesktop: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: theme.spacing.xl,
     alignItems: 'flex-start',
   },
-  contextColumn: {
-    flex: 1,
-    minWidth: 220,
+  splitRowStacked: {
+    flexDirection: 'column',
+    gap: theme.spacing.lg,
+    alignItems: 'stretch',
+  },
+  contextColumnDesktop: {
+    width: 260,
     maxWidth: 280,
+    flexShrink: 0,
+    gap: theme.spacing.sm,
+  },
+  contextColumnFull: {
+    width: '100%',
     gap: theme.spacing.sm,
   },
   iconTile: {
@@ -524,19 +777,59 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  formColumn: {
+  formColumnDesktop: {
     flex: 1,
-    minWidth: 280,
+    minWidth: 0,
+    gap: theme.spacing.md,
+  },
+  formColumnFull: {
+    width: '100%',
+    minWidth: 0,
     gap: theme.spacing.md,
   },
   gridRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    gap: theme.spacing.md,
+  },
+  gridRowStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
     gap: theme.spacing.md,
   },
   colHalf: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 0,
+  },
+  colFull: {
+    width: '100%',
+    minWidth: 0,
+  },
+  visibilityToggleBtn: {
+    padding: theme.spacing.xs,
+    borderRadius: theme.radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
+  },
+  policyChecklistBox: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.borderLight,
+  },
+  policyChecklistRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+  },
+  policyItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -549,12 +842,39 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
+  pinFormInner: {
+    paddingTop: theme.spacing.xs,
+  },
+  pinFormStack: {
+    gap: theme.spacing.md,
+  },
   pinActionsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'flex-start',
     gap: theme.spacing.sm,
     paddingTop: theme.spacing.xs,
+  },
+  workstationLockRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.md,
+    paddingTop: theme.spacing.md,
+    borderTopWidth: theme.sizes.borderWidth,
+    borderTopColor: theme.colors.borderLight,
+  },
+  workstationLockRowStacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+  },
+  workstationLockMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flex: 1,
+    minWidth: 0,
   },
   connectionBody: {
     gap: theme.spacing.md,
@@ -564,15 +884,29 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.md,
   },
+  nodeGridStacked: {
+    flexDirection: 'column',
+    gap: theme.spacing.md,
+  },
   nodeTile: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 160,
     padding: theme.spacing.md,
     borderRadius: theme.radii.md,
     backgroundColor: theme.colors.surfaceSubtle,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
-    gap: 2,
+    gap: theme.spacing.xs,
+  },
+  nodeTileFull: {
+    width: '100%',
+    minWidth: 0,
+    padding: theme.spacing.md,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.borderLight,
+    gap: theme.spacing.xs,
   },
   nativeActionRow: {
     flexDirection: 'row',

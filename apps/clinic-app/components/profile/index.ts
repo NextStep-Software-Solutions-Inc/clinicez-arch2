@@ -15,9 +15,21 @@ export {
 } from './types';
 
 export { default as ProfileHeroCard, type ProfileHeroCardProps } from './ProfileHeroCard';
+export {
+  default as AvatarCropModal,
+  type AvatarCropModalProps,
+  type AvatarCropResult,
+} from './AvatarCropModal';
 export { default as ProfileTabBar, type ProfileTabBarProps } from './ProfileTabBar';
 export { default as ProfileContactTab, type ProfileContactTabProps } from './ProfileContactTab';
-export { default as ProfileCredentialsTab, type ProfileCredentialsTabProps } from './ProfileCredentialsTab';
+export {
+  default as ProfileCredentialsTab,
+  evaluatePrcExpiry,
+  getPrcFormatHint,
+  type ProfileCredentialsTabProps,
+  type ProfileDirectoryVerificationInfo,
+  type PrcExpiryEvaluation,
+} from './ProfileCredentialsTab';
 export {
   default as PhysicianStampSpecimenCard,
   type PhysicianStampSpecimenCardProps,

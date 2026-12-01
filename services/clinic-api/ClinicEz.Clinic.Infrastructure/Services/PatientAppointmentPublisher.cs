@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.DTOs;
 using ClinicEz.Clinic.Application.Common.Interfaces;
+using ClinicEz.Clinic.Application.Features.Staff;
 using ClinicEz.Clinic.Infrastructure.Messaging;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interoperability;
@@ -67,7 +68,7 @@ public sealed class PatientAppointmentPublisher : IPatientAppointmentPublisher
             Id = a.Provider.Id,
             Name = a.Provider.Name,
             Specialty = a.Provider.Specialty,
-            AvatarUrl = a.Provider.AvatarUrl
+            AvatarUrl = StaffAvatarUrlResolver.ResolveForPublicDirectory(a.Provider.AvatarUrl)
         },
         ServiceType = a.ServiceType,
         ScheduledAt = a.ScheduledAt,

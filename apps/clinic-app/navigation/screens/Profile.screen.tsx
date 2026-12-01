@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { View, StyleSheet, ScrollView, Platform } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { Input, Card, CardHeader, CardContent, SkeletonList } from '@ui';
-import Badge from '../../components/ui/Badge';
+import { Input, Card, CardContent, SkeletonList, Button } from '@ui';
 import Icon from '../../components/ui/Icon';
 import ThemedText from '../../components/ui/ThemedText';
+import { AnimatedChartPanel } from '../../components/chart/chartMotion';
 import { ResponsiveLayout } from '@layout';
 import { theme } from '@constants/theme';
 import { HEX_COLOR } from '../../constants/color';
@@ -22,14 +22,20 @@ import {
 import { useTextScale } from '../../context/TextScaleContext';
 import {
   THEME_MODE_OPTIONS,
+  THEME_MODE_STORAGE_KEY,
   useThemeMode,
   type ThemeMode,
 } from '../../context/ThemeModeContext';
 import { useUiDensity } from '../../context/UiDensityContext';
 import { usePersistedScrollPosition } from '../../hooks/usePersistedScrollPosition';
+import { getDeviceItem } from '../../utils/deviceStorage';
+import { invalidateAuthenticatedAvatarCache } from '../../utils/avatarUri';
+import { formatByteSize, validateAvatarFile } from '../../utils/imageCompression';
 import {
   SoundTheme,
   UserAudioPreferences,
+  DEFAULT_SOUND_VOLUME,
+  clampSoundVolume,
   playAlertTone,
   validateAudioFile,
   setActiveAudioPreferences,
@@ -42,12 +48,15 @@ import {
   type PersonalChartLayoutMode,
   type ExistingCredentialsInput,
   type ProfileCredentialVisibility,
+  type ProfileDirectoryVerificationInfo,
+  type AvatarCropResult,
   PROFILE_TAB_CATALOG,
   initialsOf,
   resolveProfileCredentialVisibility,
   getVisibleProfileTabs,
   resolveProfileTabIntent,
   ProfileHeroCard,
+  AvatarCropModal,
   ProfileTabBar,
   ProfileContactTab,
   ProfileCredentialsTab,
@@ -116,17 +125,52 @@ function syncWebHistoryTabParam(nextTab: ProfileTabKey): void {
   }
 }
 
+function estimateDataUriBytes(dataUri?: string | null): number | null {
+  if (!dataUri) return null;
+  const commaIdx = dataUri.indexOf(',');
+  if (commaIdx < 0) return null;
+  const base64 = dataUri.slice(commaIdx + 1);
+  if (!base64) return null;
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
+}
+
+function buildStaffFormFingerprint(s: StaffMember | null): string {
+  if (!s) return '';
+  return JSON.stringify([
+    s.id,
+    s.title ?? '',
+    s.firstName ?? '',
+    s.middleName ?? '',
+    s.lastName ?? '',
+    s.phoneNumber ?? '',
+    s.specialty ?? '',
+    s.publicBio ?? '',
+    s.prcLicenseNumber ?? '',
+    s.ptrNumber ?? '',
+    s.s2LicenseNumber ?? '',
+    s.philHealthPan ?? '',
+    s.signatureSpecimen ?? '',
+    s.defaultSignatureMode ?? 'ESignatureSpecimen',
+  ]);
+}
+
 export function serializeAudioPreferences(prefs: UserAudioPreferences): string {
   const layout = prefs.preferredChartLayout as PersonalChartLayoutMode | undefined;
   const cleanUserHex =
     typeof prefs.userBrandColorHex === 'string' && HEX_COLOR.test(prefs.userBrandColorHex.trim())
       ? prefs.userBrandColorHex.trim().toUpperCase()
       : null;
+  const volume =
+    typeof prefs.soundVolume === 'number' && Number.isFinite(prefs.soundVolume)
+      ? clampSoundVolume(prefs.soundVolume)
+      : undefined;
   return JSON.stringify({
     soundTheme: prefs.soundTheme || 'gentleBell',
     customAudioDataUri: prefs.soundTheme === 'custom' ? prefs.customAudioDataUri || null : null,
     customAudioFileName: prefs.soundTheme === 'custom' ? prefs.customAudioFileName || null : null,
     isMuted: Boolean(prefs.isMuted),
+    ...(volume !== undefined && volume !== DEFAULT_SOUND_VOLUME ? { soundVolume: volume } : {}),
     preferredChartLayout: layout && layout !== 'default' ? layout : undefined,
     themeMode: prefs.themeMode || 'light',
     userBrandColorHex: cleanUserHex,
@@ -144,6 +188,7 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
     changePassword,
     setQuickUnlockPin,
     removeQuickUnlockPin,
+    lockWorkstation,
   } = useAuth();
   const { current: staffCurrent, loading: staffLoading, reload: reloadStaff } = useStaff();
   const { facilityName, planTier, primaryColorHex, loading: clinicLoading } = useClinic();
@@ -160,6 +205,7 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
 
   // Authoritative profile record fetched directly from GET /staff/me
   const [selfStaff, setSelfStaff] = useState<StaffMember | null>(null);
+  const [profileLoadError, setProfileLoadError] = useState<string | null>(null);
   const effectiveStaff = (selfStaff && selfStaff.id === user?.id ? selfStaff : null) ?? staffCurrent;
 
   const resolveDefaultNames = useCallback(
@@ -182,8 +228,14 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
   const [lastName, setLastName] = useState(() => resolveDefaultNames(effectiveStaff, user).lastName);
   const [phone, setPhone] = useState(() => effectiveStaff?.phoneNumber || '');
   const [specialty, setSpecialty] = useState(() => effectiveStaff?.specialty || '');
+  const [publicBio, setPublicBio] = useState(() => effectiveStaff?.publicBio || '');
 
-  // Clinical Credentials & Signature Specimen State
+  // Profile Photo / Avatar Upload & Crop State
+  const [avatarCropUri, setAvatarCropUri] = useState<string | null>(null);
+  const [avatarOriginalBytes, setAvatarOriginalBytes] = useState<number | undefined>(undefined);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  // Clinical Credentials & Signature State
   const [prc, setPrc] = useState(() => effectiveStaff?.prcLicenseNumber || '');
   const [ptr, setPtr] = useState(() => effectiveStaff?.ptrNumber || '');
   const [s2, setS2] = useState(() => effectiveStaff?.s2LicenseNumber || '');
@@ -218,8 +270,14 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
   const [customAudioFileName, setCustomAudioFileName] = useState<string | null>(
     () => getActiveAudioPreferences().customAudioFileName || null,
   );
+  const [customAudioSizeBytes, setCustomAudioSizeBytes] = useState<number | null>(() =>
+    estimateDataUriBytes(getActiveAudioPreferences().customAudioDataUri),
+  );
   const [isAlertMuted, setIsAlertMuted] = useState<boolean>(() =>
     Boolean(getActiveAudioPreferences().isMuted),
+  );
+  const [soundVolume, setSoundVolume] = useState<number>(() =>
+    clampSoundVolume(getActiveAudioPreferences().soundVolume ?? DEFAULT_SOUND_VOLUME),
   );
   const [personalChartLayout, setPersonalChartLayout] = useState<PersonalChartLayoutMode>(
     () => (getActiveAudioPreferences().preferredChartLayout as PersonalChartLayoutMode) || 'default',
@@ -235,6 +293,7 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
   const [syncErrorMessage, setSyncErrorMessage] = useState<string | null>(null);
 
   const hydratedStaffIdRef = useRef<string | null>(effectiveStaff?.id ?? null);
+  const hydratedFormFingerprintRef = useRef<string>(buildStaffFormFingerprint(effectiveStaff));
   const lastSyncedPrefsJsonRef = useRef<string>(
     serializeAudioPreferences({
       ...getActiveAudioPreferences(),
@@ -242,7 +301,9 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
       userBrandColorHex: userBrandColorHex ?? null,
     }),
   );
+  const lastFailedPrefsJsonRef = useRef<string | null>(null);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const avatarPreviewObjectUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     setSelectedThemeMode(themeMode);
@@ -251,6 +312,24 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
   useEffect(() => {
     setSelectedUserBrandColorHex(userBrandColorHex ?? null);
   }, [userBrandColorHex]);
+
+  // Revoke any temporary crop blob URL on unmount
+  useEffect(() => {
+    return () => {
+      if (
+        avatarPreviewObjectUrlRef.current &&
+        typeof URL !== 'undefined' &&
+        typeof URL.revokeObjectURL === 'function'
+      ) {
+        try {
+          URL.revokeObjectURL(avatarPreviewObjectUrlRef.current);
+        } catch {
+          // Ignore revoke errors
+        }
+        avatarPreviewObjectUrlRef.current = null;
+      }
+    };
+  }, []);
 
   // Role-aware credential visibility
   const roleArchetype =
@@ -376,7 +455,12 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
   // Load authoritative staff record from GET /staff/me on mount / user switch
   const loadMyProfile = useCallback(async () => {
     if (!user?.id || offline) return;
-    const [data] = await clinicService.getMyProfile();
+    setProfileLoadError(null);
+    const [data, err] = await clinicService.getMyProfile();
+    if (err) {
+      setProfileLoadError(err.message || 'Could not refresh your latest profile from the clinic server.');
+      return;
+    }
     if (data && data.id === user.id) {
       setSelfStaff(data);
     }
@@ -401,7 +485,8 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
         const nextTheme = prefs.soundTheme || 'gentleBell';
         const nextDataUri = prefs.customAudioDataUri || null;
         const nextFileName = prefs.customAudioFileName || null;
-        const nextMuted = typeof prefs.isMuted === 'boolean' ? prefs.isMuted : false;
+        const nextMuted = typeof prefs.isMuted === 'boolean' ? prefs.isMuted : nextTheme === 'silent';
+        const nextVolume = clampSoundVolume(prefs.soundVolume ?? DEFAULT_SOUND_VOLUME);
         const nextLayout: PersonalChartLayoutMode = prefs.preferredChartLayout || 'default';
         const savedThemeMode =
           prefs.themeMode === 'light' || prefs.themeMode === 'dark' || prefs.themeMode === 'system'
@@ -416,27 +501,42 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
         setSoundTheme(nextTheme);
         setCustomAudioDataUri(nextDataUri);
         setCustomAudioFileName(nextFileName);
+        setCustomAudioSizeBytes(estimateDataUriBytes(nextDataUri));
         setIsAlertMuted(nextMuted);
+        setSoundVolume(nextVolume);
         setPersonalChartLayout(nextLayout);
-        if (savedThemeMode) {
+
+        // Preserve explicit local Dark/Light quick-toggle from UserMenu on the same account
+        // rather than snapping back to stale server preferencesJson on mount.
+        const localDeviceTheme = getDeviceItem(THEME_MODE_STORAGE_KEY);
+        const hasExplicitLocalTheme =
+          !switchedStaffAccount &&
+          (localDeviceTheme === 'light' || localDeviceTheme === 'dark' || localDeviceTheme === 'system');
+        const resolvedMode = hasExplicitLocalTheme ? themeMode : (savedThemeMode ?? selectedThemeMode);
+
+        if (!hasExplicitLocalTheme && savedThemeMode) {
           setSelectedThemeMode(savedThemeMode);
           setThemeMode(savedThemeMode);
         }
         setSelectedUserBrandColorHex(savedUserColor);
         setUserBrandColorHex(savedUserColor);
 
-        const resolvedMode = savedThemeMode ?? selectedThemeMode;
-        const normalizedPrefs: UserAudioPreferences = {
+        const serverNormalizedPrefs: UserAudioPreferences = {
           soundTheme: nextTheme,
           customAudioDataUri: nextTheme === 'custom' ? nextDataUri : null,
           customAudioFileName: nextTheme === 'custom' ? nextFileName : null,
           isMuted: nextMuted,
+          soundVolume: nextVolume,
           preferredChartLayout: nextLayout !== 'default' ? nextLayout : undefined,
-          themeMode: resolvedMode,
+          themeMode: savedThemeMode ?? resolvedMode,
           userBrandColorHex: savedUserColor,
         };
-        lastSyncedPrefsJsonRef.current = serializeAudioPreferences(normalizedPrefs);
-        setActiveAudioPreferences(normalizedPrefs);
+        lastSyncedPrefsJsonRef.current = serializeAudioPreferences(serverNormalizedPrefs);
+        lastFailedPrefsJsonRef.current = null;
+        setActiveAudioPreferences({
+          ...serverNormalizedPrefs,
+          themeMode: resolvedMode,
+        });
       } catch {
         // Ignore malformed preferencesJson
       }
@@ -447,7 +547,8 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveStaff?.id, effectiveStaff?.preferencesJson, setThemeMode, setUserBrandColorHex]);
 
-  // Sync form fields with authoritative staff record
+  // Sync form fields with authoritative staff record ONLY when identity or non-preference fields change,
+  // so preferences autosave or avatar updates never clobber unsaved Contact/Credentials keystrokes.
   const syncFormFromStaff = useCallback(
     (s: StaffMember | null) => {
       const { firstName: nextFirst, lastName: nextLast } = resolveDefaultNames(s, user);
@@ -457,6 +558,7 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
       setMiddleName(s?.middleName || '');
       setPhone(s?.phoneNumber || '');
       setSpecialty(s?.specialty || '');
+      setPublicBio(s?.publicBio || '');
       setPrc(s?.prcLicenseNumber || '');
       setPtr(s?.ptrNumber || '');
       setS2(s?.s2LicenseNumber || '');
@@ -468,6 +570,11 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
   );
 
   useEffect(() => {
+    const nextFingerprint = buildStaffFormFingerprint(effectiveStaff);
+    if (nextFingerprint === hydratedFormFingerprintRef.current) {
+      return;
+    }
+    hydratedFormFingerprintRef.current = nextFingerprint;
     syncFormFromStaff(effectiveStaff);
   }, [effectiveStaff, syncFormFromStaff]);
 
@@ -477,6 +584,7 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
       customAudioDataUri: soundTheme === 'custom' ? customAudioDataUri : null,
       customAudioFileName: soundTheme === 'custom' ? customAudioFileName : null,
       isMuted: isAlertMuted,
+      soundVolume,
       preferredChartLayout: personalChartLayout !== 'default' ? personalChartLayout : undefined,
       themeMode: selectedThemeMode,
       userBrandColorHex: selectedUserBrandColorHex,
@@ -486,12 +594,15 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
       customAudioDataUri,
       customAudioFileName,
       isAlertMuted,
+      soundVolume,
       personalChartLayout,
       selectedThemeMode,
       selectedUserBrandColorHex,
     ],
   );
 
+  // Sync preferences using SAVED baseline staff fields so unsaved Personal Info / Credentials drafts
+  // are never silently committed when flipping a preference toggle.
   const syncPreferencesToServer = useCallback(
     async (payload: UserAudioPreferences) => {
       setActiveAudioPreferences(payload);
@@ -508,57 +619,41 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
       const serialized = serializeAudioPreferences(payload);
 
       const [updated, err] = await clinicService.updateMyProfile({
-        firstName: firstName.trim() || defaults.firstName,
-        lastName: lastName.trim() || defaults.lastName,
-        middleName: middleName.trim() || effectiveStaff?.middleName || undefined,
-        title: title.trim() || effectiveStaff?.title || undefined,
-        phoneNumber: phone.trim() || effectiveStaff?.phoneNumber || undefined,
-        specialty: specialty.trim() || effectiveStaff?.specialty || undefined,
-        prcLicenseNumber: isDoc
-          ? prc.trim() || effectiveStaff?.prcLicenseNumber || undefined
-          : prc.trim() || effectiveStaff?.prcLicenseNumber || undefined,
-        ptrNumber: ptr.trim() || effectiveStaff?.ptrNumber || undefined,
-        s2LicenseNumber: s2.trim() || effectiveStaff?.s2LicenseNumber || undefined,
-        philHealthPan: pan.trim() || effectiveStaff?.philHealthPan || undefined,
-        signatureSpecimen: isDoc ? signatureSpecimen : effectiveStaff?.signatureSpecimen,
-        defaultSignatureMode: isDoc ? defaultSignatureMode : effectiveStaff?.defaultSignatureMode,
+        firstName: (effectiveStaff?.firstName || defaults.firstName).trim(),
+        lastName: (effectiveStaff?.lastName || defaults.lastName).trim(),
+        middleName: effectiveStaff?.middleName || undefined,
+        title: effectiveStaff?.title || undefined,
+        phoneNumber: effectiveStaff?.phoneNumber || undefined,
+        specialty: effectiveStaff?.specialty || undefined,
+        publicBio: effectiveStaff?.publicBio ?? undefined,
+        prcLicenseNumber: effectiveStaff?.prcLicenseNumber || undefined,
+        ptrNumber: effectiveStaff?.ptrNumber || undefined,
+        s2LicenseNumber: effectiveStaff?.s2LicenseNumber || undefined,
+        philHealthPan: effectiveStaff?.philHealthPan || undefined,
+        signatureSpecimen: isDoc ? effectiveStaff?.signatureSpecimen : effectiveStaff?.signatureSpecimen,
+        defaultSignatureMode: isDoc ? effectiveStaff?.defaultSignatureMode : effectiveStaff?.defaultSignatureMode,
         preferencesJson: serialized,
       });
 
       if (err || !updated) {
+        lastFailedPrefsJsonRef.current = serialized;
         setSyncState('error');
         setSyncErrorMessage(err?.message || 'Could not save your preferences online.');
         return;
       }
 
       lastSyncedPrefsJsonRef.current = serialized;
+      lastFailedPrefsJsonRef.current = null;
       setSelfStaff(updated);
-      await reloadStaff();
       setSyncState('synced');
       setSyncErrorMessage(null);
+      void reloadStaff();
     },
-    [
-      user,
-      offline,
-      resolveDefaultNames,
-      effectiveStaff,
-      firstName,
-      lastName,
-      middleName,
-      title,
-      phone,
-      specialty,
-      prc,
-      ptr,
-      s2,
-      pan,
-      signatureSpecimen,
-      defaultSignatureMode,
-      reloadStaff,
-    ],
+    [user, offline, resolveDefaultNames, effectiveStaff, reloadStaff],
   );
 
   // Automatic debounced unified persistence for Workstation & Alert preferences
+  // (Deliberately excludes syncState from deps & checks lastFailedPrefsJsonRef to prevent infinite retry storms)
   useEffect(() => {
     setActiveAudioPreferences(currentPreferencesPayload);
     const serialized = serializeAudioPreferences(currentPreferencesPayload);
@@ -569,9 +664,12 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
     }
 
     if (serialized === lastSyncedPrefsJsonRef.current) {
-      if (syncState !== 'error') {
-        setSyncState('synced');
-      }
+      lastFailedPrefsJsonRef.current = null;
+      setSyncState('synced');
+      return;
+    }
+
+    if (serialized === lastFailedPrefsJsonRef.current) {
       return;
     }
 
@@ -588,14 +686,14 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
         clearTimeout(syncTimerRef.current);
       }
     };
-  }, [currentPreferencesPayload, offline, syncPreferencesToServer, syncState]);
+  }, [currentPreferencesPayload, offline, syncPreferencesToServer]);
 
   if (!user) {
     if (authState === 'booting') {
       return (
         <ResponsiveLayout
           headerTitle="My Profile & Preferences"
-          headerSubtitle="Update your personal details, professional licenses, display and sound settings, and password"
+          headerSubtitle="Update your personal details, display and sound settings, and account security"
         >
           <ScrollView
             style={[styles.scrollContainer, { backgroundColor: theme.colors.background }]}
@@ -632,6 +730,35 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
   );
   const listedClinicsCount = effectiveStaff?.affiliatedVerifiedClinicCount ?? 0;
 
+  const directoryVerificationInfo: ProfileDirectoryVerificationInfo | null =
+    isClinician && directoryBadge
+      ? {
+          statusLabel: directoryBadge.label,
+          statusVariant: directoryBadge.variant,
+          statusIcon: directoryBadge.icon,
+          prcExpiryDate: effectiveStaff?.prcExpiryDate ?? null,
+          listedClinicsCount,
+          verificationReason: showVerificationReason
+            ? effectiveStaff?.publicVerificationReason ?? null
+            : null,
+        }
+      : null;
+
+  const heroVerificationBadge =
+    isClinician && directoryBadge
+      ? {
+          label: directoryBadge.label,
+          variant: (directoryBadge.variant === 'emergency'
+            ? 'error'
+            : directoryBadge.variant === 'success' ||
+              directoryBadge.variant === 'warning' ||
+              directoryBadge.variant === 'info' ||
+              directoryBadge.variant === 'neutral'
+            ? directoryBadge.variant
+            : 'neutral') as 'success' | 'warning' | 'info' | 'neutral' | 'error',
+        }
+      : null;
+
   const baselineNames = resolveDefaultNames(effectiveStaff, user);
   const baselineTitle = effectiveStaff?.title || '';
 
@@ -641,7 +768,8 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
     middleName.trim() !== (effectiveStaff?.middleName || '').trim() ||
     lastName.trim() !== (baselineNames.lastName || '').trim() ||
     phone.trim() !== (effectiveStaff?.phoneNumber || '').trim() ||
-    specialty.trim() !== (effectiveStaff?.specialty || '').trim();
+    specialty.trim() !== (effectiveStaff?.specialty || '').trim() ||
+    publicBio.trim() !== (effectiveStaff?.publicBio || '').trim();
 
   const isCredentialsDirty =
     prc.trim() !== (effectiveStaff?.prcLicenseNumber || '').trim() ||
@@ -656,6 +784,16 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
   const permissionProfileLabel = effectiveStaff?.roleName || user.roleName || null;
   const roleSummaryLabel = permissionProfileLabel || roleArchetype;
 
+  const headerSubtitle = credentialVisibility.showCredentialsTab
+    ? 'Update your personal details, bio, professional licenses, display and sound settings, and password'
+    : 'Update your personal details, bio, display and sound settings, and password';
+
+  const canQuickLock =
+    !offline &&
+    typeof lockWorkstation === 'function' &&
+    Boolean(user?.hasQuickUnlockPin) &&
+    (user?.sessionPolicy?.allowStaffPinUnlock ?? true);
+
   const handleResetContact = () => {
     setContactError(null);
     setTitle(baselineTitle);
@@ -664,6 +802,7 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
     setLastName(baselineNames.lastName);
     setPhone(effectiveStaff?.phoneNumber || '');
     setSpecialty(effectiveStaff?.specialty || '');
+    setPublicBio(effectiveStaff?.publicBio || '');
   };
 
   const handleResetCredentials = () => {
@@ -674,6 +813,116 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
     setS2(effectiveStaff?.s2LicenseNumber || '');
     setSignatureSpecimen(effectiveStaff?.signatureSpecimen || null);
     setDefaultSignatureMode(effectiveStaff?.defaultSignatureMode || 'ESignatureSpecimen');
+  };
+
+  const revokePreviewObjectUrl = () => {
+    if (
+      avatarPreviewObjectUrlRef.current &&
+      typeof URL !== 'undefined' &&
+      typeof URL.revokeObjectURL === 'function'
+    ) {
+      try {
+        URL.revokeObjectURL(avatarPreviewObjectUrlRef.current);
+      } catch {
+        // Ignore revoke errors
+      }
+      avatarPreviewObjectUrlRef.current = null;
+    }
+  };
+
+  const handleCloseAvatarCrop = () => {
+    revokePreviewObjectUrl();
+    setAvatarCropUri(null);
+    setAvatarOriginalBytes(undefined);
+  };
+
+  const handlePickAvatar = () => {
+    if (offline) {
+      notify.info('Reconnect to upload a profile photo.');
+      return;
+    }
+    if (Platform.OS !== 'web' || typeof document === 'undefined') {
+      notify.info('Profile photo upload is available in your web browser.');
+      return;
+    }
+
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
+    input.onchange = (e: any) => {
+      const file = e.target?.files?.[0];
+      if (!file) return;
+
+      const check = validateAvatarFile({
+        name: file.name,
+        size: file.size,
+        type: file.type,
+      });
+
+      if (!check.valid) {
+        notify.error(check.error || 'Please choose a valid JPEG, PNG, or WebP photo.');
+        return;
+      }
+
+      setAvatarOriginalBytes(typeof file.size === 'number' ? file.size : undefined);
+
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        revokePreviewObjectUrl();
+        const objectUrl = URL.createObjectURL(file);
+        avatarPreviewObjectUrlRef.current = objectUrl;
+        setAvatarCropUri(objectUrl);
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          setAvatarCropUri(reader.result);
+        }
+      };
+      reader.onerror = () => {
+        notify.error('Could not read the selected photo.');
+      };
+      reader.readAsDataURL(file);
+    };
+    input.click();
+  };
+
+  const handleConfirmCroppedAvatar = async (result: AvatarCropResult) => {
+    setUploadingAvatar(true);
+    const previousAvatarUrl = effectiveStaff?.avatarUrl;
+    const [updated, err] = await clinicService.uploadMyStaffAvatar(result.blob, result.fileName);
+    setUploadingAvatar(false);
+
+    if (err || !updated) {
+      notify.error(err?.message || 'Could not save your profile photo.');
+      throw new Error(err?.message || 'Avatar upload failed');
+    }
+
+    invalidateAuthenticatedAvatarCache(previousAvatarUrl);
+    invalidateAuthenticatedAvatarCache(updated.avatarUrl);
+    setSelfStaff(updated);
+    handleCloseAvatarCrop();
+    void reloadStaff();
+    notify.success(`Profile photo updated (${formatByteSize(result.byteLength)}).`);
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (offline || uploadingAvatar) return;
+    setUploadingAvatar(true);
+    const previousAvatarUrl = effectiveStaff?.avatarUrl;
+    const [updated, err] = await clinicService.deleteMyStaffAvatar();
+    setUploadingAvatar(false);
+
+    if (err || !updated) {
+      notify.error(err?.message || 'Could not remove your profile photo.');
+      return;
+    }
+
+    invalidateAuthenticatedAvatarCache(previousAvatarUrl);
+    setSelfStaff(updated);
+    void reloadStaff();
+    notify.info('Profile photo removed.');
   };
 
   const handleSaveContactProfile = async () => {
@@ -695,12 +944,15 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
       title: title.trim() || undefined,
       phoneNumber: phone.trim() || undefined,
       specialty: specialty.trim() || undefined,
-      prcLicenseNumber: prc.trim() || effectiveStaff?.prcLicenseNumber || undefined,
-      ptrNumber: ptr.trim() || effectiveStaff?.ptrNumber || undefined,
-      s2LicenseNumber: s2.trim() || effectiveStaff?.s2LicenseNumber || undefined,
-      philHealthPan: pan.trim() || effectiveStaff?.philHealthPan || undefined,
-      signatureSpecimen: isDoctor ? signatureSpecimen : effectiveStaff?.signatureSpecimen,
-      defaultSignatureMode: isDoctor ? defaultSignatureMode : effectiveStaff?.defaultSignatureMode,
+      publicBio: publicBio.trim(),
+      prcLicenseNumber: effectiveStaff?.prcLicenseNumber || undefined,
+      ptrNumber: effectiveStaff?.ptrNumber || undefined,
+      s2LicenseNumber: effectiveStaff?.s2LicenseNumber || undefined,
+      philHealthPan: effectiveStaff?.philHealthPan || undefined,
+      signatureSpecimen: isDoctor ? effectiveStaff?.signatureSpecimen : effectiveStaff?.signatureSpecimen,
+      defaultSignatureMode: isDoctor
+        ? effectiveStaff?.defaultSignatureMode
+        : effectiveStaff?.defaultSignatureMode,
       preferencesJson: serializedPrefs,
     });
 
@@ -712,6 +964,8 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
     }
 
     lastSyncedPrefsJsonRef.current = serializedPrefs;
+    lastFailedPrefsJsonRef.current = null;
+    hydratedFormFingerprintRef.current = buildStaffFormFingerprint(updated);
     setSelfStaff(updated);
     syncFormFromStaff(updated);
     await reloadStaff();
@@ -741,6 +995,7 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
       middleName: middleName.trim() || undefined,
       title: title.trim() || undefined,
       phoneNumber: phone.trim() || undefined,
+      publicBio: effectiveStaff?.publicBio ?? undefined,
       prcLicenseNumber: credentialVisibility.showPrc ? prc.trim() || undefined : undefined,
       ptrNumber: isDoctor ? ptr.trim() || undefined : ptr.trim() || undefined,
       s2LicenseNumber: isDoctor ? s2.trim() || undefined : undefined,
@@ -759,6 +1014,8 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
     }
 
     lastSyncedPrefsJsonRef.current = serializedPrefs;
+    lastFailedPrefsJsonRef.current = null;
+    hydratedFormFingerprintRef.current = buildStaffFormFingerprint(updated);
     setSelfStaff(updated);
     syncFormFromStaff(updated);
     await reloadStaff();
@@ -796,8 +1053,10 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
         const base64Uri = reader.result as string;
         setCustomAudioDataUri(base64Uri);
         setCustomAudioFileName(file.name);
+        setCustomAudioSizeBytes(typeof file.size === 'number' ? file.size : estimateDataUriBytes(base64Uri));
+        setIsAlertMuted(false);
         setSoundTheme('custom');
-        playAlertTone('custom', base64Uri);
+        playAlertTone('custom', base64Uri, soundVolume);
         notify.success(`Loaded custom sound: ${file.name}`);
       };
       reader.onerror = () => {
@@ -806,6 +1065,17 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
       reader.readAsDataURL(file);
     };
     input.click();
+  };
+
+  const handleRemoveCustomAudio = () => {
+    setCustomAudioDataUri(null);
+    setCustomAudioFileName(null);
+    setCustomAudioSizeBytes(null);
+    setAudioUploadError(null);
+    if (soundTheme === 'custom') {
+      setSoundTheme('gentleBell');
+    }
+    notify.info('Custom sound removed.');
   };
 
   const handleUpdatePassword = async () => {
@@ -845,17 +1115,17 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
       containerStyle={styles.panSlotCol}
       label="PhilHealth Accreditation Number (PAN)"
       value={pan}
-      onChangeText={setPan}
+      onChangeText={(next) => {
+        setPan(next);
+        setCredentialsError(null);
+      }}
       placeholder="PhilHealth accreditation number"
       helperText="Filled in automatically on PhilHealth consultations."
     />
   );
 
   return (
-    <ResponsiveLayout
-      headerTitle="My Profile & Preferences"
-      headerSubtitle="Update your personal details, professional licenses, display and sound settings, and password"
-    >
+    <ResponsiveLayout headerTitle="My Profile & Preferences" headerSubtitle={headerSubtitle}>
       <ScrollView
         ref={scrollViewRef}
         style={[styles.scrollContainer, { backgroundColor: theme.colors.background }]}
@@ -864,6 +1134,24 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
         onContentSizeChange={onContentSizeChange}
         scrollEventThrottle={100}
       >
+        {profileLoadError ? (
+          <View style={styles.errorBox}>
+            <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergency} />
+            <ThemedText variant="small" color={theme.colors.emergencyText} style={styles.flex1}>
+              {profileLoadError}
+            </ThemedText>
+            <Button
+              title="Retry"
+              variant="secondary"
+              size="xs"
+              icon="refresh"
+              onPress={() => {
+                void loadMyProfile();
+              }}
+            />
+          </View>
+        ) : null}
+
         <ProfileHeroCard
           displayName={displayName}
           roleArchetype={roleArchetype}
@@ -872,42 +1160,79 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
           facilityName={resolvedFacilityName}
           planTier={planTier}
           accountEmail={accountEmail}
+          avatarUrl={effectiveStaff?.avatarUrl ?? null}
+          assignedRoomNames={effectiveStaff?.assignedRoomNames ?? null}
+          verificationBadge={heroVerificationBadge}
+          uploadingAvatar={uploadingAvatar}
           offline={offline}
           isPhysician={credentialVisibility.isPhysician}
           showSkeletons={showProfileSkeletons}
           clinicLoading={isClinicMetaLoading}
+          onUploadAvatar={handlePickAvatar}
+          onRemoveAvatar={effectiveStaff?.avatarUrl ? handleRemoveAvatar : undefined}
         />
 
         <ProfileTabBar
           tabs={visibleTabs}
           activeTab={activeTab}
+          dirtyTabs={{
+            profile: isContactDirty,
+            credentials: isCredentialsDirty,
+          }}
           onSelectTab={handleSelectTab}
         />
 
         {activeTab === 'profile' ? (
-          <ProfileContactTab
-            title={title}
-            firstName={firstName}
-            middleName={middleName}
-            lastName={lastName}
-            accountEmail={accountEmail}
-            phone={phone}
-            specialty={specialty}
-            isPhysician={credentialVisibility.isPhysician}
-            isDirty={isContactDirty}
-            saving={savingContact}
-            offline={offline}
-            showSkeletons={showProfileSkeletons}
-            error={contactError}
-            onChangeTitle={setTitle}
-            onChangeFirstName={setFirstName}
-            onChangeMiddleName={setMiddleName}
-            onChangeLastName={setLastName}
-            onChangePhone={setPhone}
-            onChangeSpecialty={setSpecialty}
-            onSave={handleSaveContactProfile}
-            onReset={handleResetContact}
-          />
+          <AnimatedChartPanel key="profile-tab-panel">
+            <ProfileContactTab
+              title={title}
+              firstName={firstName}
+              middleName={middleName}
+              lastName={lastName}
+              accountEmail={accountEmail}
+              phone={phone}
+              specialty={specialty}
+              publicBio={publicBio}
+              isClinician={isClinician}
+              isDirectoryOptIn={Boolean(effectiveStaff?.isDirectoryOptIn)}
+              isPhysician={credentialVisibility.isPhysician}
+              isDirty={isContactDirty}
+              saving={savingContact}
+              offline={offline}
+              showSkeletons={showProfileSkeletons}
+              error={contactError}
+              onChangeTitle={(next) => {
+                setTitle(next);
+                setContactError(null);
+              }}
+              onChangeFirstName={(next) => {
+                setFirstName(next);
+                setContactError(null);
+              }}
+              onChangeMiddleName={(next) => {
+                setMiddleName(next);
+                setContactError(null);
+              }}
+              onChangeLastName={(next) => {
+                setLastName(next);
+                setContactError(null);
+              }}
+              onChangePhone={(next) => {
+                setPhone(next);
+                setContactError(null);
+              }}
+              onChangeSpecialty={(next) => {
+                setSpecialty(next);
+                setContactError(null);
+              }}
+              onChangePublicBio={(next) => {
+                setPublicBio(next);
+                setContactError(null);
+              }}
+              onSave={handleSaveContactProfile}
+              onReset={handleResetContact}
+            />
+          </AnimatedChartPanel>
         ) : null}
 
         {credentialVisibility.showCredentialsTab &&
@@ -916,201 +1241,189 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
             style={activeTab === 'credentials' ? styles.activeTabPanel : styles.hiddenTabPanel}
             pointerEvents={activeTab === 'credentials' ? 'auto' : 'none'}
           >
-            <ProfileCredentialsTab
-              visibility={credentialVisibility}
-              title={title}
-              firstName={firstName}
-              lastName={lastName}
-              specialty={specialty}
-              prc={prc}
-              ptr={ptr}
-              pan={pan}
-              s2={s2}
-              signatureSpecimen={signatureSpecimen}
-              defaultSignatureMode={defaultSignatureMode}
-              isDirty={isCredentialsDirty}
-              saving={savingCredentials}
-              offline={offline}
-              showSkeletons={showProfileSkeletons}
-              error={credentialsError}
-              panInputSlot={panInputSlot}
-              onChangePrc={setPrc}
-              onChangePtr={setPtr}
-              onChangePan={setPan}
-              onChangeS2={setS2}
-              onChangeSignature={(nextSig, nextMode) => {
-                setSignatureSpecimen(nextSig);
-                setDefaultSignatureMode(nextMode);
-              }}
-              onChangeSignatureMode={setDefaultSignatureMode}
-              onSave={handleSaveCredentials}
-              onReset={handleResetCredentials}
-            />
-
-            {isClinician && directoryBadge ? (
-              <Card>
-                <CardHeader
-                  title="Patient Directory Verification"
-                  subtitle="Synced from Portal via Hub (no Portal login required)"
-                  rightAction={
-                    <Badge
-                      label={directoryBadge.label}
-                      variant={directoryBadge.variant}
-                      size="sm"
-                      icon={directoryBadge.icon}
-                    />
-                  }
-                />
-                <CardContent style={styles.cardSection}>
-                  {showVerificationReason ? (
-                    <View style={styles.errorBox}>
-                      <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergency} />
-                      <ThemedText variant="small" color={theme.colors.emergencyText} style={styles.flex1}>
-                        {effectiveStaff?.publicVerificationReason}
-                      </ThemedText>
-                    </View>
-                  ) : null}
-
-                  <View style={styles.sessionGrid}>
-                    <View style={styles.sessionItem}>
-                      <ThemedText variant="caption" color={theme.colors.textMuted}>
-                        Directory Status
-                      </ThemedText>
-                      <Badge
-                        label={directoryBadge.label}
-                        variant={directoryBadge.variant}
-                        size="sm"
-                        icon={directoryBadge.icon}
-                      />
-                    </View>
-
-                    <View style={styles.sessionItem}>
-                      <ThemedText variant="caption" color={theme.colors.textMuted}>
-                        PRC Expiry Date
-                      </ThemedText>
-                      <ThemedText variant="smallBold" color={theme.colors.text}>
-                        {effectiveStaff?.prcExpiryDate || 'Not set'}
-                      </ThemedText>
-                    </View>
-
-                    <View style={styles.sessionItem}>
-                      <ThemedText variant="caption" color={theme.colors.textMuted}>
-                        Listed Clinics
-                      </ThemedText>
-                      <ThemedText variant="smallBold" color={theme.colors.text}>
-                        {String(listedClinicsCount)}
-                      </ThemedText>
-                    </View>
-                  </View>
-
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Verification status and multi-clinic listings sync from Portal via Hub without a separate Portal sign-in. Editing a PRC license triggers re-verification.
-                  </ThemedText>
-                </CardContent>
-              </Card>
-            ) : null}
+            <AnimatedChartPanel key={activeTab === 'credentials' ? 'credentials-tab-panel' : 'credentials-hidden'}>
+              <ProfileCredentialsTab
+                visibility={credentialVisibility}
+                title={title}
+                firstName={firstName}
+                lastName={lastName}
+                specialty={specialty}
+                prc={prc}
+                ptr={ptr}
+                pan={pan}
+                s2={s2}
+                prcExpiryDate={effectiveStaff?.prcExpiryDate ?? null}
+                directoryVerification={directoryVerificationInfo}
+                signatureSpecimen={signatureSpecimen}
+                defaultSignatureMode={defaultSignatureMode}
+                isDirty={isCredentialsDirty}
+                saving={savingCredentials}
+                offline={offline}
+                showSkeletons={showProfileSkeletons}
+                error={credentialsError}
+                panInputSlot={panInputSlot}
+                onChangePrc={(next) => {
+                  setPrc(next);
+                  setCredentialsError(null);
+                }}
+                onChangePtr={(next) => {
+                  setPtr(next);
+                  setCredentialsError(null);
+                }}
+                onChangePan={(next) => {
+                  setPan(next);
+                  setCredentialsError(null);
+                }}
+                onChangeS2={(next) => {
+                  setS2(next);
+                  setCredentialsError(null);
+                }}
+                onChangeSignature={(nextSig, nextMode) => {
+                  setSignatureSpecimen(nextSig);
+                  setDefaultSignatureMode(nextMode);
+                  setCredentialsError(null);
+                }}
+                onChangeSignatureMode={(nextMode) => {
+                  setDefaultSignatureMode(nextMode);
+                  setCredentialsError(null);
+                }}
+                onSave={handleSaveCredentials}
+                onReset={handleResetCredentials}
+              />
+            </AnimatedChartPanel>
           </View>
         ) : null}
 
         {activeTab === 'preferences' ? (
-          <ProfilePreferencesTab
-            density={density}
-            scale={scale}
-            textPreset={preset}
-            personalChartLayout={personalChartLayout}
-            themeMode={selectedThemeMode}
-            isDark={isDark}
-            userBrandColorHex={selectedUserBrandColorHex}
-            clinicPrimaryColorHex={primaryColorHex}
-            soundTheme={soundTheme}
-            isAlertMuted={isAlertMuted}
-            customAudioDataUri={customAudioDataUri}
-            customAudioFileName={customAudioFileName}
-            audioUploadError={audioUploadError}
-            syncState={syncState}
-            syncErrorMessage={syncErrorMessage}
-            showSkeletons={showProfileSkeletons}
-            onSelectThemeMode={(nextMode) => {
-              setSelectedThemeMode(nextMode);
-              setThemeMode(nextMode);
-              const meta = THEME_MODE_OPTIONS.find((opt) => opt.mode === nextMode);
-              notify.info(`Color theme updated to ${meta?.badgeLabel || nextMode}`);
-            }}
-            onSelectUserBrandColor={(nextHex, label) => {
-              const normalized =
-                typeof nextHex === 'string' && HEX_COLOR.test(nextHex.trim())
-                  ? nextHex.trim().toUpperCase()
-                  : null;
-              setSelectedUserBrandColorHex(normalized);
-              setUserBrandColorHex(normalized);
-              if (normalized) {
-                notify.info(`Personal accent color updated to ${label || normalized}`);
-              } else {
-                notify.info('Personal accent color reset to clinic default.');
-              }
-            }}
-            onSelectDensity={(nextDensity, label) => {
-              setDensity(nextDensity);
-              notify.info(`Screen spacing updated to ${label}`);
-            }}
-            onSelectTextPreset={(nextPreset, label) => {
-              setPreset(nextPreset);
-              notify.info(`Text size updated to ${label}`);
-            }}
-            onStepScaleDown={stepDown}
-            onStepScaleUp={stepUp}
-            onSelectChartLayout={(nextLayout) => {
-              setPersonalChartLayout(nextLayout);
-            }}
-            onToggleAlertMute={(muted) => {
-              setIsAlertMuted(muted);
-              if (muted) {
-                notify.info('Notification sounds muted on this device.');
-              } else {
-                playAlertTone(soundTheme, customAudioDataUri);
-                notify.info('Notification sounds turned on.');
-              }
-            }}
-            onSelectSoundTheme={(nextTheme) => {
-              setSoundTheme(nextTheme);
-              if (!isAlertMuted && nextTheme !== 'silent') {
-                playAlertTone(nextTheme, customAudioDataUri);
-              }
-            }}
-            onPreviewTone={(themeId) => {
-              playAlertTone(themeId, customAudioDataUri);
-            }}
-            onSelectCustomAudio={handleSelectCustomAudio}
-            onRetrySync={() => {
-              void syncPreferencesToServer(currentPreferencesPayload);
-            }}
-          />
+          <AnimatedChartPanel key="preferences-tab-panel">
+            <ProfilePreferencesTab
+              density={density}
+              scale={scale}
+              textPreset={preset}
+              personalChartLayout={personalChartLayout}
+              themeMode={selectedThemeMode}
+              isDark={isDark}
+              userBrandColorHex={selectedUserBrandColorHex}
+              clinicPrimaryColorHex={primaryColorHex}
+              soundTheme={soundTheme}
+              isAlertMuted={isAlertMuted}
+              soundVolume={soundVolume}
+              customAudioDataUri={customAudioDataUri}
+              customAudioFileName={customAudioFileName}
+              customAudioSizeBytes={customAudioSizeBytes}
+              audioUploadError={audioUploadError}
+              syncState={syncState}
+              syncErrorMessage={syncErrorMessage}
+              showSkeletons={showProfileSkeletons}
+              onSelectThemeMode={(nextMode) => {
+                setSelectedThemeMode(nextMode);
+                setThemeMode(nextMode);
+                const meta = THEME_MODE_OPTIONS.find((opt) => opt.mode === nextMode);
+                notify.info(`Color theme updated to ${meta?.badgeLabel || nextMode}`);
+              }}
+              onSelectUserBrandColor={(nextHex, label) => {
+                const normalized =
+                  typeof nextHex === 'string' && HEX_COLOR.test(nextHex.trim())
+                    ? nextHex.trim().toUpperCase()
+                    : null;
+                setSelectedUserBrandColorHex(normalized);
+                setUserBrandColorHex(normalized);
+                if (normalized) {
+                  notify.info(`Personal accent color updated to ${label || normalized}`);
+                } else {
+                  notify.info('Personal accent color reset to clinic default.');
+                }
+              }}
+              onSelectDensity={(nextDensity, label) => {
+                setDensity(nextDensity);
+                notify.info(`Screen spacing updated to ${label}`);
+              }}
+              onSelectTextPreset={(nextPreset, label) => {
+                setPreset(nextPreset);
+                notify.info(`Text size updated to ${label}`);
+              }}
+              onStepScaleDown={stepDown}
+              onStepScaleUp={stepUp}
+              onSelectChartLayout={(nextLayout) => {
+                setPersonalChartLayout(nextLayout);
+              }}
+              onToggleAlertMute={(muted) => {
+                setIsAlertMuted(muted);
+                if (muted) {
+                  notify.info('Notification sounds muted on this device.');
+                } else {
+                  const nextAudibleTheme = soundTheme === 'silent' ? 'gentleBell' : soundTheme;
+                  if (soundTheme === 'silent') {
+                    setSoundTheme('gentleBell');
+                  }
+                  playAlertTone(nextAudibleTheme, customAudioDataUri, soundVolume);
+                  notify.info('Notification sounds turned on.');
+                }
+              }}
+              onSelectSoundTheme={(nextTheme) => {
+                setSoundTheme(nextTheme);
+                if (nextTheme === 'silent') {
+                  setIsAlertMuted(true);
+                } else {
+                  setIsAlertMuted(false);
+                  playAlertTone(nextTheme, customAudioDataUri, soundVolume);
+                }
+              }}
+              onChangeSoundVolume={(nextVolume) => {
+                setSoundVolume(clampSoundVolume(nextVolume));
+              }}
+              onPreviewTone={(themeId) => {
+                if (isAlertMuted || themeId === 'silent') return;
+                playAlertTone(themeId, customAudioDataUri, soundVolume);
+              }}
+              onSelectCustomAudio={handleSelectCustomAudio}
+              onRemoveCustomAudio={handleRemoveCustomAudio}
+              onRetrySync={() => {
+                lastFailedPrefsJsonRef.current = null;
+                void syncPreferencesToServer(currentPreferencesPayload);
+              }}
+            />
+          </AnimatedChartPanel>
         ) : null}
 
         {activeTab === 'security' ? (
-          <ProfileSecurityTab
-            currentPassword={currentPassword}
-            newPassword={newPassword}
-            confirmPassword={confirmPassword}
-            savingPassword={savingPassword}
-            passwordError={passwordError}
-            offline={offline}
-            serverLabel={serverLabel}
-            serverUrl={serverUrl}
-            facilityName={resolvedFacilityName}
-            planTier={planTier}
-            showSkeletons={showProfileSkeletons}
-            clinicLoading={isClinicMetaLoading}
-            hasQuickUnlockPin={Boolean(user?.hasQuickUnlockPin)}
-            allowStaffPinUnlock={user?.sessionPolicy?.allowStaffPinUnlock ?? true}
-            onSetQuickUnlockPin={setQuickUnlockPin}
-            onRemoveQuickUnlockPin={removeQuickUnlockPin}
-            onChangeCurrentPassword={setCurrentPassword}
-            onChangeNewPassword={setNewPassword}
-            onChangeConfirmPassword={setConfirmPassword}
-            onUpdatePassword={handleUpdatePassword}
-            onChangeServer={changeServer}
-          />
+          <AnimatedChartPanel key="security-tab-panel">
+            <ProfileSecurityTab
+              currentPassword={currentPassword}
+              newPassword={newPassword}
+              confirmPassword={confirmPassword}
+              savingPassword={savingPassword}
+              passwordError={passwordError}
+              offline={offline}
+              serverLabel={serverLabel}
+              serverUrl={serverUrl}
+              facilityName={resolvedFacilityName}
+              planTier={planTier}
+              showSkeletons={showProfileSkeletons}
+              clinicLoading={isClinicMetaLoading}
+              hasQuickUnlockPin={Boolean(user?.hasQuickUnlockPin)}
+              allowStaffPinUnlock={user?.sessionPolicy?.allowStaffPinUnlock ?? true}
+              canQuickLock={canQuickLock}
+              idleLockMinutes={user?.sessionPolicy?.idleLockMinutes ?? null}
+              onLockWorkstation={lockWorkstation}
+              onSetQuickUnlockPin={setQuickUnlockPin}
+              onRemoveQuickUnlockPin={removeQuickUnlockPin}
+              onChangeCurrentPassword={(next) => {
+                setCurrentPassword(next);
+                setPasswordError(null);
+              }}
+              onChangeNewPassword={(next) => {
+                setNewPassword(next);
+                setPasswordError(null);
+              }}
+              onChangeConfirmPassword={(next) => {
+                setConfirmPassword(next);
+                setPasswordError(null);
+              }}
+              onUpdatePassword={handleUpdatePassword}
+              onChangeServer={changeServer}
+            />
+          </AnimatedChartPanel>
         ) : null}
 
         <ProfileSessionFooter
@@ -1122,10 +1435,22 @@ export default function ProfileScreen({ route: propRoute }: ProfileScreenProps =
           offline={offline}
           showSkeletons={showProfileSkeletons}
           clinicLoading={isClinicMetaLoading}
+          hasUnsavedChanges={isContactDirty || isCredentialsDirty}
+          onChangeServer={changeServer}
           onSignOut={async () => {
             await logout();
           }}
         />
+
+        {avatarCropUri ? (
+          <AvatarCropModal
+            visible={Boolean(avatarCropUri)}
+            imageUri={avatarCropUri}
+            originalBytes={avatarOriginalBytes}
+            onClose={handleCloseAvatarCrop}
+            onConfirm={handleConfirmCroppedAvatar}
+          />
+        ) : null}
       </ScrollView>
     </ResponsiveLayout>
   );
@@ -1145,7 +1470,7 @@ const styles = StyleSheet.create({
   },
   panSlotCol: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 0,
   },
   activeTabPanel: {
     width: '100%',
@@ -1154,9 +1479,6 @@ const styles = StyleSheet.create({
   },
   hiddenTabPanel: {
     display: 'none',
-  },
-  cardSection: {
-    gap: theme.spacing.md,
   },
   errorBox: {
     flexDirection: 'row',
@@ -1170,14 +1492,5 @@ const styles = StyleSheet.create({
   },
   flex1: {
     flex: 1,
-  },
-  sessionGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.spacing.lg,
-  },
-  sessionItem: {
-    minWidth: 180,
-    gap: theme.spacing.xs,
   },
 });
