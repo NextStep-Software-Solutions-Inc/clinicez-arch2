@@ -26,6 +26,7 @@ export interface DocumentVerificationData {
   documentNumber: string;
   facilityName: string;
   facilityAddress: string;
+  facilityLogoUrl?: string | null;
   patientMaskedName: string;
   doctorName: string;
   doctorPrcLicense: string;
@@ -36,6 +37,29 @@ export interface DocumentVerificationData {
   notes?: string | null;
   requiresSignatureSeal?: boolean;
   statusCode?: number;
+}
+
+const SAFE_DATA_IMAGE_PREFIX_REGEX = /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,[a-z0-9+/=\s]+$/i;
+
+export function getSafeFacilityLogoUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  if (SAFE_DATA_IMAGE_PREFIX_REGEX.test(trimmed)) {
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
 }
 
 export interface VerifyClientProps {
@@ -50,6 +74,10 @@ export default function VerifyClient({ token, kind, data, initialSig = '' }: Ver
   const [copied, setCopied] = useState(false);
   const [sealInput, setSealInput] = useState(initialSig);
   const [isSubmittingSeal, setIsSubmittingSeal] = useState(false);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
+
+  const safeFacilityLogoUrl = getSafeFacilityLogoUrl(data.facilityLogoUrl);
+  const showFacilityLogo = Boolean(safeFacilityLogoUrl && failedLogoUrl !== safeFacilityLogoUrl);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(data.securityDigest || token);
@@ -80,12 +108,38 @@ export default function VerifyClient({ token, kind, data, initialSig = '' }: Ver
         {/* Top Header */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 border-b border-border pb-5">
           <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-xl bg-primary flex items-center justify-center text-primary-foreground font-black text-xl shadow-md">
-              Ez
-            </div>
+            {showFacilityLogo ? (
+              <div
+                data-testid="clinic-logo-container"
+                className="h-12 w-12 rounded-xl bg-card border border-border flex items-center justify-center p-1 shadow-sm overflow-hidden shrink-0"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={safeFacilityLogoUrl!}
+                  alt={data.facilityName ? `${data.facilityName} logo` : 'Clinic logo'}
+                  className="h-full w-full object-contain"
+                  onError={() => setFailedLogoUrl(safeFacilityLogoUrl)}
+                />
+              </div>
+            ) : (
+              <div
+                data-testid="clinicez-fallback-badge"
+                className="h-10 w-10 rounded-xl bg-primary flex items-center justify-center text-primary-foreground font-black text-xl shadow-md shrink-0"
+              >
+                Ez
+              </div>
+            )}
             <div>
-              <h1 className="text-xl font-bold text-foreground">ClinicEZ Document Verification</h1>
-              <p className="text-xs text-muted-foreground">Official healthcare document verification portal</p>
+              <h1 className="text-xl font-bold text-foreground">
+                {showFacilityLogo && data.isVerified && data.facilityName
+                  ? data.facilityName
+                  : 'ClinicEZ Document Verification'}
+              </h1>
+              <p className="text-xs text-muted-foreground">
+                {showFacilityLogo && data.isVerified && data.facilityName
+                  ? 'Official ClinicEZ Document Verification Portal'
+                  : 'Official healthcare document verification portal'}
+              </p>
             </div>
           </div>
           <Link

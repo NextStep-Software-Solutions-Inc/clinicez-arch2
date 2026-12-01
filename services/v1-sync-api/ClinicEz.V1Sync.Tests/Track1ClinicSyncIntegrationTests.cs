@@ -237,14 +237,17 @@ public sealed class Track1ClinicSyncIntegrationTests
             Assert.False(r.GetBoolean(1));
         }
 
-        // Verify MedicalCertificate Purpose <= 50 & full reason preserved in Remarks
-        await using (var cmd = new NpgsqlCommand("""SELECT length("Purpose"), "Remarks" FROM public."MedicalCertificates" LIMIT 1""", v2))
+        // Verify MedicalCertificate Purpose <= 50, full reason preserved in Remarks, signed, and SecurityDigest left NULL for clinic-api attestation
+        await using (var cmd = new NpgsqlCommand("""SELECT length("Purpose"), "Remarks", "IsSigned", "SignedAt", "SecurityDigest" FROM public."MedicalCertificates" LIMIT 1""", v2))
         await using (var r = await cmd.ExecuteReaderAsync())
         {
             Assert.True(await r.ReadAsync());
             Assert.True(r.GetInt32(0) <= 50);
             Assert.Contains("Reason: Extended Pre-Employment Medical Clearance Evaluation Exceeding Fifty Characters", r.GetString(1));
             Assert.Contains("Initial remark", r.GetString(1));
+            Assert.True(r.GetBoolean(2));
+            Assert.False(r.IsDBNull(3));
+            Assert.True(r.IsDBNull(4), "Migrated v1 medical certificates must leave SecurityDigest NULL so clinic-api computes canonical SEC-SHA256-* digest and publishes portal attestation.");
         }
 
         // Verify PatientVitals overflow metrics sanitized to NULL

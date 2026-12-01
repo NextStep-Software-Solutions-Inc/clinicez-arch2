@@ -53,5 +53,8 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
                 .HasFilter("\"IsDeleted\" = false");
             entity.HasIndex(e => new { e.TenantId, e.ClinicId, e.InvoiceDate });
             entity.HasIndex(e => new { e.ClinicId, e.PatientId });
+            entity.HasIndex(e => new { e.ClinicId, e.Id })
+                .HasDatabaseName("IX_Invoices_ClinicId_Id_Unattested")
+                .HasFilter("\"IsDeleted\" = false AND \"PortalAttestedAt\" IS NULL");
     }
 }

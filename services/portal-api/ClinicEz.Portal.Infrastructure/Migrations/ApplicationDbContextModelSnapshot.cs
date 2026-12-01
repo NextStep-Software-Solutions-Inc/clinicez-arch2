@@ -426,6 +426,9 @@ namespace ClinicEz.Portal.Infrastructure.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<string>("ClinicLogoUrl")
+                        .HasColumnType("text");
+
                     b.Property<string>("ClinicName")
                         .IsRequired()
                         .HasMaxLength(256)

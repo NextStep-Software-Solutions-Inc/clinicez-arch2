@@ -419,6 +419,7 @@ public class DocumentSecurityAdversarialTests
             ClinicName = "Metro Health Family Clinic",
             ClinicAddress = "E. Rodriguez Ave, Quezon City",
             ClinicContact = "+63 2 8123 4567",
+            ClinicLogoUrl = "https://cdn.metrohealth.ph/logo.png",
             DoctorName = "Dr. Juan dela Cruz, MD",
             DoctorPrcLicense = "PRC-0123456",
             DoctorPtr = "PTR-7654321",

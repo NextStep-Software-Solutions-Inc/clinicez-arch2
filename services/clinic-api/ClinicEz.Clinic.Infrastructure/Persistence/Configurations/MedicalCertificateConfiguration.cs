@@ -41,5 +41,8 @@ public sealed class MedicalCertificateConfiguration : IEntityTypeConfiguration<M
             entity.HasIndex(e => new { e.TenantId, e.ClinicId, e.PatientId });
             entity.HasIndex(e => new { e.ClinicId, e.PatientId });
             entity.HasIndex(e => new { e.TenantId, e.ClinicId, e.SecurityDigest });
+            entity.HasIndex(e => new { e.ClinicId, e.Id })
+                .HasDatabaseName("IX_MedicalCertificates_ClinicId_Id_Unattested")
+                .HasFilter("\"IsDeleted\" = false AND \"IsSigned\" = true AND \"PortalAttestedAt\" IS NULL");
     }
 }
