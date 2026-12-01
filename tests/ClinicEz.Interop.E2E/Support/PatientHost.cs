@@ -23,11 +23,18 @@ public sealed class PatientHost : ServiceHostBase
 {
     public const string SigningKey = "e2e-signing-key-e2e-signing-key-0123456789";
 
-    public PatientHost(HubFixture hub) : base(InteropServices.Patient)
+    public PatientHost(HubFixture hub, IDictionary<string, string?>? extraSettings = null) : base(InteropServices.Patient)
     {
         var settings = BaseConfig(InteropServices.Patient, "public");
         settings["Sharing:SigningKey"] = SigningKey;
         settings["PatientEncryption:MasterSecret"] = "e2e-patient-encryption-master-secret-at-least-32-chars!";
+        if (extraSettings is not null)
+        {
+            foreach (var (key, value) in extraSettings)
+            {
+                settings[key] = value;
+            }
+        }
         var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
 
         var dbName = $"e2e-patient-{Guid.NewGuid():N}";

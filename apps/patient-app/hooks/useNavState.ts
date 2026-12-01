@@ -3,7 +3,7 @@ import { useAuth as useClerkAuth } from '@clerk/expo';
 import { useOnboarding } from 'contexts/OnboardingContext';
 import { resolveNavAccess } from 'utils/sessionExpiry';
 
-function useResolvedNavAccess() {
+export function useResolvedNavAccess() {
   const auth = useAuth();
   const onboarding = useOnboarding();
   const clerkAuth = useClerkAuth();

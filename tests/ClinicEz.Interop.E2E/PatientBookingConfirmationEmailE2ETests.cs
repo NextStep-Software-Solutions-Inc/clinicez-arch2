@@ -68,7 +68,10 @@ public sealed class PatientBookingConfirmationEmailE2ETests
     public async Task SubmitBookingDraft_DeliversAppointmentSummaryEmailThroughInteropHubToPortalMailer()
     {
         await using var hub = HubFixture.Start();
-        using var patient = new PatientHost(hub);
+        using var patient = new PatientHost(hub, new Dictionary<string, string?>
+        {
+            ["Facility:BaseDomain"] = "dev.clinicez.net"
+        });
         using var clinic = new ClinicHost(hub);
         using var portal = new PortalEmailHost(hub);
 
@@ -134,9 +137,12 @@ public sealed class PatientBookingConfirmationEmailE2ETests
             .And.Contain("Dr. Maria Santos")
             .And.Contain("10:30 AM PHT")
             .And.Contain("In-Person Visit")
-            .And.Contain("General Consultation");
+            .And.Contain("General Consultation")
+            .And.Contain("href=\"https://my.dev.clinicez.net/appointments\"")
+            .And.Contain(">https://my.dev.clinicez.net/appointments</a>");
         delivered.TextBody.Should().Contain("#EZ-A21EAB7")
             .And.Contain("Dr. Maria Santos")
-            .And.Contain("10:30 AM PHT");
+            .And.Contain("10:30 AM PHT")
+            .And.Contain("https://my.dev.clinicez.net/appointments");
     }
 }

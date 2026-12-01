@@ -596,7 +596,7 @@ public sealed class SubmitBookingDraftCommandHandlerTests
         capturedEmail.Model["scheduledTime"].Should().Be("2:00 PM PHT");
         capturedEmail.Model["consultationMode"].Should().Be("Telehealth Video");
         capturedEmail.Model["reason"].Should().Be("General Checkup");
-        capturedEmail.Model["appointmentsUrl"].Should().Be("https://my.dev.clinicez.net");
+        capturedEmail.Model["appointmentsUrl"].Should().Be("https://my.dev.clinicez.net/appointments");
 
         Received.InOrder(() =>
         {
@@ -655,5 +655,56 @@ public sealed class SubmitBookingDraftCommandHandlerTests
 
         result.Should().Be($"PENDING-{_draftId:N}");
         _publisher.DidNotReceiveWithAnyArgs().Enqueue<NotificationEmailRequestedPayload>(default!, default!, default!, default, default!);
+    }
+
+    [Theory]
+    [InlineData("https://my.clinicez.net", "https://my.clinicez.net/appointments")]
+    [InlineData("https://my.clinicez.net/", "https://my.clinicez.net/appointments")]
+    [InlineData("https://my.clinicez.net/appointments", "https://my.clinicez.net/appointments")]
+    [InlineData("https://my.clinicez.net/appointments/", "https://my.clinicez.net/appointments")]
+    public async Task Handle_WithExplicitPatientAppBaseUrl_DeepLinksDirectlyToAppointments(
+        string configuredBaseUrl,
+        string expectedAppointmentsUrl)
+    {
+        ArrangeDraft();
+
+        NotificationEmailRequestedPayload? capturedEmail = null;
+        _publisher.Enqueue(
+                InteropTypes.NotificationEmailRequested,
+                Arg.Any<Party>(),
+                Arg.Any<Party>(),
+                _draftId,
+                Arg.Any<NotificationEmailRequestedPayload>(),
+                Arg.Any<int>(),
+                Arg.Any<TimeSpan?>())
+            .Returns(call =>
+            {
+                capturedEmail = call.ArgAt<NotificationEmailRequestedPayload>(4);
+                return InteropEnvelope.Create(
+                    InteropTypes.NotificationEmailRequested,
+                    call.ArgAt<Party>(1),
+                    call.ArgAt<Party>(2),
+                    _draftId,
+                    capturedEmail);
+            });
+
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["PatientApp:BaseUrl"] = configuredBaseUrl
+            })
+            .Build();
+
+        var handler = new SubmitBookingDraftCommandHandler(
+            _draftRepo, _clinicRepo, _uow, _membershipRepo, _publisher, _patientRepo, _accessRepo, _storage,
+            Options.Create(new SharingOptions { BookingGrantDays = 30 }),
+            new PatientShareSnapshotBuilder(_patientRepo, Substitute.For<IPatientDocumentRepository>()),
+            _fileRepo,
+            configuration: config);
+
+        await handler.Handle(new SubmitBookingDraftCommand(_patientId, _draftId), CancellationToken.None);
+
+        capturedEmail.Should().NotBeNull();
+        capturedEmail!.Model["appointmentsUrl"].Should().Be(expectedAppointmentsUrl);
     }
 }
