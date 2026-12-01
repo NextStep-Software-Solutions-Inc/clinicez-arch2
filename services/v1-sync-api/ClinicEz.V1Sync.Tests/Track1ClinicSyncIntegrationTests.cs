@@ -1297,6 +1297,249 @@ public sealed class Track1ClinicSyncIntegrationTests
         Assert.Equal(0, await fx.Ledger.CountOpenConflictsAsync(binding.Id));
     }
 
+    [Fact]
+    public async Task SecondaryEmergencyContact_MigratesFirstNonPrimaryWithNormalizedRelationships_AndSafelyBackfillsWithV2Wins()
+    {
+        await using var fx = await CreateInitializedTrack1FixtureAsync();
+        var binding = await CreateClinicBindingAsync(fx, "Track1 Secondary Emergency Contact Sync");
+
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, """
+            INSERT INTO public."User" (id, "firstName", "lastName", dob, gender, mobile, email, "isActive")
+            VALUES
+                (5020, 'John Mark', 'Balingit', '2001-05-10', 'MALE', '09170005020', 'p5020@example.test', true),
+                (5021, 'PrimaryOnly', 'Patient', '2000-02-14', 'FEMALE', '09170005021', 'p5021@example.test', true),
+                (5022, 'SingleNonPrimary', 'Patient', '1999-08-22', 'MALE', '09170005022', 'p5022@example.test', true),
+                (5023, 'EditedInV2', 'Patient', '1998-11-30', 'FEMALE', '09170005023', 'p5023@example.test', true);
+
+            INSERT INTO public."ClinicPatient" (id, "clinicId", "patientId") VALUES
+                (5020, 101, 5020),
+                (5021, 101, 5021),
+                (5022, 101, 5022),
+                (5023, 101, 5023);
+
+            -- Patient 5020: primary + soft-deleted non-primary (ignored) + 2 active non-primary (first active id=102 picked)
+            INSERT INTO public."UserEmergencyContact" (id, "userId", name, phone, relationship, address, "isPrimary", "isActive", "deletedAt")
+            VALUES
+                (100, 5020, 'Jaycon M. Balingit', '09103139222', 'relative', 'Block 21 Lot 24, Phase 2, Bugo, Cagayan de Oro, Misamis Oriental, 9000', true, true, NULL),
+                (101, 5020, 'Deleted Backup', '09111111111', 'friend', 'Deleted Address', false, true, now()),
+                (102, 5020, 'Rhea Mae Cabasag', '09676172799', 'others', 'Cugman, Cagayan de Oro, Misamis Oriental, 9000', false, true, NULL),
+                (103, 5020, 'Third Contact', '09222222222', 'colleague', 'Tertiary Address', false, true, NULL);
+
+            -- Patient 5021: primary contact only -> secondary_emergency_contact_* must be absent
+            INSERT INTO public."UserEmergencyContact" (id, "userId", "firstName", "lastName", phone, relationship, address, "isPrimary", "isActive")
+            VALUES
+                (200, 5021, 'Maria', 'Santos', '09175551111', 'mother', 'Lapasan, CDO', true, true);
+
+            -- Patient 5022: single contact with isPrimary=false -> used as primary, NOT duplicated into secondary
+            INSERT INTO public."UserEmergencyContact" (id, "userId", name, phone, relationship, address, "isPrimary", "isActive")
+            VALUES
+                (300, 5022, 'Solo Contact', '09175552222', 'siblings', 'Carmen, CDO', false, true);
+
+            -- Patient 5023: primary + secondary; will simulate pre-fix migrated state AND manual edit in v2
+            INSERT INTO public."UserEmergencyContact" (id, "userId", name, phone, relationship, address, "isPrimary", "isActive")
+            VALUES
+                (400, 5023, 'Primary Contact', '09175553333', 'relative', 'Primary Addr', true, true),
+                (401, 5023, 'Secondary Contact', '09175554444', 'others', 'Secondary Addr', false, true);
+            """);
+
+        // Pre-seed Patient 5020 & 5023 in v2 as if migrated BEFORE the fix (lowercase relationship, missing secondary fields)
+        var p5020 = DeterministicUuid.ClinicPatientId(V2ClinicId, 5020);
+        var p5021 = DeterministicUuid.ClinicPatientId(V2ClinicId, 5021);
+        var p5022 = DeterministicUuid.ClinicPatientId(V2ClinicId, 5022);
+        var p5023 = DeterministicUuid.ClinicPatientId(V2ClinicId, 5023);
+
+        var preFix5020Cf = SyncTransforms.SerializeSortedJson(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["campus_location"] = "Cagayan de Oro (Main)",
+            ["emergency_contact_address"] = "Block 21 Lot 24, Phase 2, Bugo, Cagayan de Oro, Misamis Oriental, 9000",
+            ["emergency_contact_name"] = "Jaycon M. Balingit",
+            ["emergency_contact_phone"] = "09103139222",
+            ["emergency_contact_relationship"] = "relative"
+        });
+        var preFix5020Hash = DeterministicUuid.ComputeCanonicalHash(new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["firstName"] = "John Mark",
+            ["lastName"] = "Balingit",
+            ["middleName"] = null,
+            ["suffix"] = null,
+            ["dateOfBirth"] = "2001-05-10",
+            ["sex"] = "Male",
+            ["civilStatus"] = null,
+            ["bloodType"] = null,
+            ["contactNumber"] = "09170005020",
+            ["landlineNumber"] = null,
+            ["email"] = "p5020@example.test",
+            ["occupation"] = null,
+            ["nationality"] = null,
+            ["religion"] = null,
+            ["preferredName"] = null,
+            ["philHealthNumber"] = null,
+            ["emergencyContactName"] = "Jaycon M. Balingit",
+            ["emergencyContactNumber"] = "09103139222",
+            ["emergencyContactRelationship"] = "relative",
+            ["verificationStatus"] = "Verified",
+            ["customFields"] = preFix5020Cf,
+            ["avatarUrl"] = null
+        });
+
+        var preFix5023Cf = SyncTransforms.SerializeSortedJson(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["campus_location"] = "Cagayan de Oro (Main)",
+            ["emergency_contact_address"] = "Primary Addr",
+            ["emergency_contact_name"] = "Primary Contact",
+            ["emergency_contact_phone"] = "09175553333",
+            ["emergency_contact_relationship"] = "relative"
+        });
+        var preFix5023Hash = DeterministicUuid.ComputeCanonicalHash(new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["firstName"] = "EditedInV2",
+            ["lastName"] = "Patient",
+            ["middleName"] = null,
+            ["suffix"] = null,
+            ["dateOfBirth"] = "1998-11-30",
+            ["sex"] = "Female",
+            ["civilStatus"] = null,
+            ["bloodType"] = null,
+            ["contactNumber"] = "09170005023",
+            ["landlineNumber"] = null,
+            ["email"] = "p5023@example.test",
+            ["occupation"] = null,
+            ["nationality"] = null,
+            ["religion"] = null,
+            ["preferredName"] = null,
+            ["philHealthNumber"] = null,
+            ["emergencyContactName"] = "Primary Contact",
+            ["emergencyContactNumber"] = "09175553333",
+            ["emergencyContactRelationship"] = "relative",
+            ["verificationStatus"] = "Verified",
+            ["customFields"] = preFix5023Cf,
+            ["avatarUrl"] = null
+        });
+        var staffEdited5023Cf = SyncTransforms.SerializeSortedJson(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["campus_location"] = "Cagayan de Oro (Main)",
+            ["emergency_contact_address"] = "Primary Addr",
+            ["emergency_contact_name"] = "Primary Contact",
+            ["emergency_contact_phone"] = "09175553333",
+            ["emergency_contact_relationship"] = "Relative",
+            ["secondary_emergency_contact_name"] = "Staff Edited Secondary",
+            ["secondary_emergency_contact_relationship"] = "Friend",
+            ["secondary_emergency_contact_phone"] = "09998887777"
+        });
+
+        await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, $"""
+            INSERT INTO public."Patients" (
+                "Id","PatientCode","FirstName","LastName","DateOfBirth","Sex","ContactNumber","Email",
+                "EmergencyContactName","EmergencyContactNumber","EmergencyContactRelationship",
+                "CustomFields","VerificationStatus","ShareGrantScopes","TenantId","ClinicId"
+            ) VALUES
+                (
+                    '{p5020}','V1-005020','John Mark','Balingit','2001-05-10','Male','09170005020','p5020@example.test',
+                    'Jaycon M. Balingit','09103139222','relative',
+                    '{preFix5020Cf.Replace("'", "''")}'::jsonb,'Verified','','{V2TenantId}','{V2ClinicId}'
+                ),
+                (
+                    '{p5023}','V1-005023','EditedInV2','Patient','1998-11-30','Female','09170005023','p5023@example.test',
+                    'Primary Contact','09175553333','Relative',
+                    '{staffEdited5023Cf.Replace("'", "''")}'::jsonb,'Verified','','{V2TenantId}','{V2ClinicId}'
+                );
+            """);
+
+        await fx.Ledger.UpsertIdMapAndHashBatchAsync(binding.Id, "Patient", new[]
+        {
+            ("5020", p5020, preFix5020Hash, preFix5020Hash),
+            ("5023", p5023, preFix5023Hash, preFix5023Hash)
+        });
+
+        // Run Backfill (forceV1OnConflict: false)
+        var backfill1 = await fx.Coordinator.ExecuteAsync(binding.Id, SyncRunMode.Backfill, null, forceV1OnConflict: false, "test", CancellationToken.None);
+        Assert.Equal(SyncRunStatus.Completed, backfill1.Status);
+
+        await using var v2 = new NpgsqlConnection(fx.ClinicConnectionString);
+        await v2.OpenAsync();
+
+        // 1. Patient 5020 (unedited pre-fix record) safely backfilled with normalized relationships + first non-primary contact
+        Assert.Equal("Relative", await ScalarStringAsync(v2, $"""SELECT "EmergencyContactRelationship" FROM public."Patients" WHERE "Id" = '{p5020}'"""));
+        using (var doc5020 = JsonDocument.Parse(await ScalarStringAsync(v2, $"""SELECT "CustomFields"::text FROM public."Patients" WHERE "Id" = '{p5020}'""") ?? "{}"))
+        {
+            var root = doc5020.RootElement;
+            Assert.Equal("Jaycon M. Balingit", root.GetProperty("emergency_contact_name").GetString());
+            Assert.Equal("09103139222", root.GetProperty("emergency_contact_phone").GetString());
+            Assert.Equal("Relative", root.GetProperty("emergency_contact_relationship").GetString());
+            Assert.Equal("Block 21 Lot 24, Phase 2, Bugo, Cagayan de Oro, Misamis Oriental, 9000", root.GetProperty("emergency_contact_address").GetString());
+
+            Assert.Equal("Rhea Mae Cabasag", root.GetProperty("secondary_emergency_contact_name").GetString());
+            Assert.Equal("Other", root.GetProperty("secondary_emergency_contact_relationship").GetString());
+            Assert.Equal("09676172799", root.GetProperty("secondary_emergency_contact_phone").GetString());
+            Assert.Equal("Cugman, Cagayan de Oro, Misamis Oriental, 9000", root.GetProperty("secondary_emergency_contact_address").GetString());
+        }
+
+        // 2. Patient 5021 (primary only) migrates cleanly with normalized primary relationship and no secondary keys
+        Assert.Equal("Parent", await ScalarStringAsync(v2, $"""SELECT "EmergencyContactRelationship" FROM public."Patients" WHERE "Id" = '{p5021}'"""));
+        using (var doc5021 = JsonDocument.Parse(await ScalarStringAsync(v2, $"""SELECT "CustomFields"::text FROM public."Patients" WHERE "Id" = '{p5021}'""") ?? "{}"))
+        {
+            var root = doc5021.RootElement;
+            Assert.Equal("Maria Santos", root.GetProperty("emergency_contact_name").GetString());
+            Assert.Equal("Parent", root.GetProperty("emergency_contact_relationship").GetString());
+            Assert.False(root.TryGetProperty("secondary_emergency_contact_name", out _));
+            Assert.False(root.TryGetProperty("secondary_emergency_contact_relationship", out _));
+            Assert.False(root.TryGetProperty("secondary_emergency_contact_phone", out _));
+            Assert.False(root.TryGetProperty("secondary_emergency_contact_address", out _));
+        }
+
+        // 3. Patient 5022 (single isPrimary=false contact) does NOT duplicate into secondary
+        Assert.Equal("Sibling", await ScalarStringAsync(v2, $"""SELECT "EmergencyContactRelationship" FROM public."Patients" WHERE "Id" = '{p5022}'"""));
+        using (var doc5022 = JsonDocument.Parse(await ScalarStringAsync(v2, $"""SELECT "CustomFields"::text FROM public."Patients" WHERE "Id" = '{p5022}'""") ?? "{}"))
+        {
+            var root = doc5022.RootElement;
+            Assert.Equal("Solo Contact", root.GetProperty("emergency_contact_name").GetString());
+            Assert.Equal("Sibling", root.GetProperty("emergency_contact_relationship").GetString());
+            Assert.False(root.TryGetProperty("secondary_emergency_contact_name", out _));
+            Assert.False(root.TryGetProperty("secondary_emergency_contact_phone", out _));
+        }
+
+        // 4. Patient 5023 (manually edited in v2) is NOT overwritten and raises a V2_MODIFIED conflict
+        using (var doc5023 = JsonDocument.Parse(await ScalarStringAsync(v2, $"""SELECT "CustomFields"::text FROM public."Patients" WHERE "Id" = '{p5023}'""") ?? "{}"))
+        {
+            var root = doc5023.RootElement;
+            Assert.Equal("Staff Edited Secondary", root.GetProperty("secondary_emergency_contact_name").GetString());
+            Assert.Equal("Friend", root.GetProperty("secondary_emergency_contact_relationship").GetString());
+            Assert.Equal("09998887777", root.GetProperty("secondary_emergency_contact_phone").GetString());
+        }
+        var (openConflicts, _) = await fx.Ledger.ListConflictsAsync(binding.Id, SyncConflictStatus.Open, 50, 0);
+        Assert.Contains(openConflicts, c => c.EntityType == "Patient" && c.V1Id == "5023" && c.ConflictType == SyncConflictType.V2Modified);
+        Assert.DoesNotContain(openConflicts, c => c.EntityType == "Patient" && c.V1Id == "5020");
+
+        // 5. Idempotent second Backfill re-run reports 0 new updates for 5020/5021/5022
+        var backfill2 = await fx.Coordinator.ExecuteAsync(binding.Id, SyncRunMode.Backfill, null, forceV1OnConflict: false, "test", CancellationToken.None);
+        Assert.Equal(SyncRunStatus.Completed, backfill2.Status);
+        var summary2 = JsonSerializer.Deserialize<SyncRunSummary>(
+            backfill2.Summary.GetRawText(),
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        var patientCounter2 = summary2.Entities["Patient"];
+        Assert.Equal(0, patientCounter2.Created);
+        Assert.Equal(0, patientCounter2.Updated);
+        Assert.Equal(3, patientCounter2.Unchanged);
+        Assert.Equal(1, patientCounter2.SkippedV2Wins);
+
+        // 6. Incremental CDC: adding a secondary contact for Patient 5021 syncs live
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, """
+            INSERT INTO public."UserEmergencyContact" (id, "userId", name, phone, relationship, address, "isPrimary", "isActive")
+            VALUES (201, 5021, 'Pedro Santos', '09179998888', 'workplace_colleague', 'Divisoria, CDO', false, true);
+            """);
+        var inc = await fx.Coordinator.ExecuteAsync(binding.Id, SyncRunMode.Incremental, null, forceV1OnConflict: false, "test", CancellationToken.None);
+        Assert.Equal(SyncRunStatus.Completed, inc.Status);
+
+        using (var doc5021After = JsonDocument.Parse(await ScalarStringAsync(v2, $"""SELECT "CustomFields"::text FROM public."Patients" WHERE "Id" = '{p5021}'""") ?? "{}"))
+        {
+            var root = doc5021After.RootElement;
+            Assert.Equal("Pedro Santos", root.GetProperty("secondary_emergency_contact_name").GetString());
+            Assert.Equal("Workplace Colleague", root.GetProperty("secondary_emergency_contact_relationship").GetString());
+            Assert.Equal("09179998888", root.GetProperty("secondary_emergency_contact_phone").GetString());
+            Assert.Equal("Divisoria, CDO", root.GetProperty("secondary_emergency_contact_address").GetString());
+        }
+    }
+
     private static async Task<Pg17TestFixture> CreateInitializedTrack1FixtureAsync()
     {
         var fx = new Pg17TestFixture();

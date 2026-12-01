@@ -714,6 +714,33 @@ public static class SyncTransforms
     }
 
     /// <summary>
+    /// Normalizes v1 `UserEmergencyContact.relationship` strings (case/plural/synonym variants such as
+    /// `relative`, `others`, `mother`, `father`) to the canonical v2 `Select` option set defined in
+    /// `ClinicCustomFieldTemplatesCatalog` (`Parent`, `Spouse`, `Child`, `Sibling`, `Guardian`,
+    /// `Relative`, `Friend`, `Workplace Colleague`, `Other`).
+    /// </summary>
+    public static string? NormalizeEmergencyContactRelationship(string? v1Relationship)
+    {
+        var raw = Clean(v1Relationship);
+        if (raw is null) return null;
+
+        var normalized = Regex.Replace(raw.Replace('_', ' ').Replace('-', ' '), @"\s+", " ").ToUpperInvariant();
+        return normalized switch
+        {
+            "PARENT" or "PARENTS" or "MOTHER" or "FATHER" or "MOM" or "DAD" or "MAMA" or "PAPA" => "Parent",
+            "SPOUSE" or "SPOUSES" or "HUSBAND" or "WIFE" or "PARTNER" => "Spouse",
+            "CHILD" or "CHILDREN" or "SON" or "DAUGHTER" => "Child",
+            "SIBLING" or "SIBLINGS" or "BROTHER" or "SISTER" => "Sibling",
+            "GUARDIAN" or "GUARDIANS" or "LEGAL GUARDIAN" => "Guardian",
+            "RELATIVE" or "RELATIVES" or "AUNT" or "UNCLE" or "COUSIN" or "GRANDPARENT" or "GRANDMOTHER" or "GRANDFATHER" or "NIECE" or "NEPHEW" or "IN LAW" or "INLAW" or "FAMILY" or "FAMILY MEMBER" => "Relative",
+            "FRIEND" or "FRIENDS" or "BEST FRIEND" or "CLOSE FRIEND" => "Friend",
+            "WORKPLACE COLLEAGUE" or "WORKPLACE COLLEAGUES" or "COLLEAGUE" or "COLLEAGUES" or "COWORKER" or "CO WORKER" or "WORKMATE" or "WORKMATES" or "OFFICEMATE" or "OFFICEMATES" => "Workplace Colleague",
+            "OTHER" or "OTHERS" or "OTHER SPECIFY" => "Other",
+            _ => "Other"
+        };
+    }
+
+    /// <summary>
     /// Builds the lossless JSONB `CustomFields` dictionary for a Track 1 `clinic-api` Patient,
     /// matching `university_ustp` + `patient_intake_contacts` + all 9 dedicated dynamic v1 fields
     /// (`lrn`, `student_level`, `office`, `position`, `designation`, `place_of_birth`,
@@ -753,7 +780,11 @@ public static class SyncTransforms
         string? secondaryProvince = null,
         string? secondaryPostalCode = null,
         string? emergencyContactAddress = null,
-        IReadOnlyList<IReadOnlyDictionary<string, object?>>? philHealthDependents = null)
+        IReadOnlyList<IReadOnlyDictionary<string, object?>>? philHealthDependents = null,
+        string? secondaryEmergencyContactName = null,
+        string? secondaryEmergencyContactPhone = null,
+        string? secondaryEmergencyContactRelationship = null,
+        string? secondaryEmergencyContactAddress = null)
     {
         var dict = new Dictionary<string, object?>(StringComparer.Ordinal);
 
@@ -791,8 +822,14 @@ public static class SyncTransforms
         Put("primary_province", province);
         Put("emergency_contact_name", emergencyContactName);
         Put("emergency_contact_phone", emergencyContactPhone);
-        Put("emergency_contact_relationship", emergencyContactRelationship);
+        Put("emergency_contact_relationship", NormalizeEmergencyContactRelationship(emergencyContactRelationship));
         Put("emergency_contact_address", emergencyContactAddress);
+
+        // Secondary emergency contact template keys (populated when a non-primary UserEmergencyContact exists)
+        Put("secondary_emergency_contact_name", secondaryEmergencyContactName);
+        Put("secondary_emergency_contact_relationship", NormalizeEmergencyContactRelationship(secondaryEmergencyContactRelationship));
+        Put("secondary_emergency_contact_phone", secondaryEmergencyContactPhone);
+        Put("secondary_emergency_contact_address", secondaryEmergencyContactAddress);
 
         // Secondary address template keys (populated when a non-primary UserAddress exists)
         Put("secondary_address_line", secondaryAddressLine);

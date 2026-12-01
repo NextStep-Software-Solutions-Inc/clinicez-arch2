@@ -469,7 +469,8 @@ public sealed class Track1PatientConflictInspector(SyncLedgerRepository? ledger 
                                AND NOT EXISTS (SELECT 1 FROM public."ClinicPatient" cp_del WHERE cp_del."patientId" = u.id AND cp_del."clinicId" = @cid AND cp_del."deletedAt" IS NOT NULL)
                            )
                        ) AS in_active_scope,
-                       u.picture
+                       u.picture,
+                       sec_emc.sec_ec_name, sec_emc.sec_ec_phone, sec_emc.sec_ec_rel, sec_emc.sec_ec_addr
                 FROM public."User" u
                 LEFT JOIN LATERAL (
                     SELECT s."studentId", s.lrn, s.level, s."collegeId", s."programId", s."yearLevel"
@@ -514,12 +515,22 @@ public sealed class Track1PatientConflictInspector(SyncLedgerRepository? ledger 
                     ORDER BY a.id DESC LIMIT 1
                 ) sec_addr ON true
                 LEFT JOIN LATERAL (
-                    SELECT COALESCE(NULLIF(trim(c.name), ''), trim(concat_ws(' ', c."firstName", c."middleName", c."lastName", c.suffix))) AS ec_name,
+                    SELECT c.id AS ec_id,
+                           COALESCE(NULLIF(trim(c.name), ''), trim(concat_ws(' ', c."firstName", c."middleName", c."lastName", c.suffix))) AS ec_name,
                            c.phone AS ec_phone, c.relationship AS ec_rel, {ecAddrExpr} AS ec_addr
                     FROM public."UserEmergencyContact" c
                     WHERE c."userId" = u.id AND c."deletedAt" IS NULL AND c."isActive" = true
                     ORDER BY c."isPrimary" DESC, c.id DESC LIMIT 1
                 ) emc ON true
+                LEFT JOIN LATERAL (
+                    SELECT COALESCE(NULLIF(trim(c.name), ''), trim(concat_ws(' ', c."firstName", c."middleName", c."lastName", c.suffix))) AS sec_ec_name,
+                           c.phone AS sec_ec_phone, c.relationship AS sec_ec_rel, {ecAddrExpr} AS sec_ec_addr
+                    FROM public."UserEmergencyContact" c
+                    WHERE c."userId" = u.id AND c."deletedAt" IS NULL AND c."isActive" = true
+                      AND c."isPrimary" = false
+                      AND c.id IS DISTINCT FROM emc.ec_id
+                    ORDER BY c.id ASC LIMIT 1
+                ) sec_emc ON true
                 WHERE u.id = @uid
                 """;
 
@@ -596,13 +607,17 @@ public sealed class Track1PatientConflictInspector(SyncLedgerRepository? ledger 
                 var province = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 42));
                 var ecName = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 43));
                 var ecPhone = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 44));
-                var ecRel = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 45));
+                var ecRel = SyncTransforms.NormalizeEmergencyContactRelationship(InspectorDbHelpers.GetStr(r, 45));
                 var ecAddr = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 46));
                 var secAddrLine = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 47));
                 var secBarangay = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 48));
                 var secCity = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 49));
                 var secProvince = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 50));
                 var secZip = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 51), 10);
+                var secEcName = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 54));
+                var secEcPhone = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 55));
+                var secEcRel = SyncTransforms.NormalizeEmergencyContactRelationship(InspectorDbHelpers.GetStr(r, 56));
+                var secEcAddr = SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 57));
 
                 var affiliation = studentId is not null || studentProgram is not null
                     ? "Student"
@@ -641,7 +656,11 @@ public sealed class Track1PatientConflictInspector(SyncLedgerRepository? ledger 
                     secondaryProvince: secProvince,
                     secondaryPostalCode: secZip,
                     emergencyContactAddress: ecAddr,
-                    philHealthDependents: phDeps);
+                    philHealthDependents: phDeps,
+                    secondaryEmergencyContactName: secEcName,
+                    secondaryEmergencyContactPhone: secEcPhone,
+                    secondaryEmergencyContactRelationship: secEcRel,
+                    secondaryEmergencyContactAddress: secEcAddr);
 
                 var customFieldsJson = SyncTransforms.SerializeSortedJson(customFields);
                 var v1AvatarUrl = SyncTransforms.NormalizeAvatarUrl(InspectorDbHelpers.GetStr(r, 53));

@@ -299,7 +299,104 @@ public sealed class SyncTransformsAndDeterminismTests
         cf["primary_province"].Should().Be("Misamis Oriental");
         cf["emergency_contact_name"].Should().Be("Parent Name");
         cf["emergency_contact_phone"].Should().Be("09171234567");
-        cf["emergency_contact_relationship"].Should().Be("Mother");
+        cf["emergency_contact_relationship"].Should().Be("Parent");
+
+        // Secondary emergency contact keys omitted when not supplied
+        cf.Should().NotContainKey("secondary_emergency_contact_name");
+        cf.Should().NotContainKey("secondary_emergency_contact_relationship");
+        cf.Should().NotContainKey("secondary_emergency_contact_phone");
+        cf.Should().NotContainKey("secondary_emergency_contact_address");
+    }
+
+    [Theory]
+    [InlineData("relative", "Relative")]
+    [InlineData("RELATIVE", "Relative")]
+    [InlineData("relatives", "Relative")]
+    [InlineData("others", "Other")]
+    [InlineData("OTHER", "Other")]
+    [InlineData("other_specify", "Other")]
+    [InlineData("parent", "Parent")]
+    [InlineData("parents", "Parent")]
+    [InlineData("Mother", "Parent")]
+    [InlineData("father", "Parent")]
+    [InlineData("spouse", "Spouse")]
+    [InlineData("husband", "Spouse")]
+    [InlineData("wife", "Spouse")]
+    [InlineData("child", "Child")]
+    [InlineData("children", "Child")]
+    [InlineData("son", "Child")]
+    [InlineData("daughter", "Child")]
+    [InlineData("sibling", "Sibling")]
+    [InlineData("siblings", "Sibling")]
+    [InlineData("brother", "Sibling")]
+    [InlineData("sister", "Sibling")]
+    [InlineData("guardian", "Guardian")]
+    [InlineData("legal_guardian", "Guardian")]
+    [InlineData("friend", "Friend")]
+    [InlineData("friends", "Friend")]
+    [InlineData("workplace colleague", "Workplace Colleague")]
+    [InlineData("workplace_colleague", "Workplace Colleague")]
+    [InlineData("colleague", "Workplace Colleague")]
+    [InlineData("co-worker", "Workplace Colleague")]
+    [InlineData("coworker", "Workplace Colleague")]
+    [InlineData("aunt", "Relative")]
+    [InlineData("uncle", "Relative")]
+    [InlineData("cousin", "Relative")]
+    [InlineData("in-law", "Relative")]
+    [InlineData("Landlord", "Other")]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    public void NormalizeEmergencyContactRelationship_MapsV1VariantsToCanonicalV2SelectOptions(string? raw, string? expected)
+    {
+        SyncTransforms.NormalizeEmergencyContactRelationship(raw).Should().Be(expected);
+    }
+
+    [Fact]
+    public void BuildClinicPatientCustomFields_MapsSecondaryEmergencyContactAndNormalizesRelationships()
+    {
+        var cf = SyncTransforms.BuildClinicPatientCustomFields(
+            affiliation: "Student",
+            studentId: null,
+            lrn: null,
+            studentLevel: null,
+            collegeName: null,
+            programName: null,
+            yearLevel: null,
+            employeeId: null,
+            departmentName: null,
+            officeName: null,
+            position: null,
+            designation: null,
+            placeOfBirth: null,
+            legacyCaseNumber: null,
+            tin: null,
+            philSysId: null,
+            addressLine: null,
+            barangay: null,
+            city: null,
+            province: null,
+            emergencyContactName: "Jaycon M. Balingit",
+            emergencyContactPhone: "09103139222",
+            emergencyContactRelationship: "relative",
+            v1AccountType: null,
+            v1OnboardingStatus: null,
+            v1Nickname: null,
+            emergencyContactAddress: "Block 21 Lot 24, Phase 2, Bugo, Cagayan de Oro, Misamis Oriental, 9000",
+            secondaryEmergencyContactName: "Rhea Mae Cabasag",
+            secondaryEmergencyContactPhone: "09676172799",
+            secondaryEmergencyContactRelationship: "others",
+            secondaryEmergencyContactAddress: "Cugman, Cagayan de Oro, Misamis Oriental, 9000");
+
+        cf["emergency_contact_name"].Should().Be("Jaycon M. Balingit");
+        cf["emergency_contact_phone"].Should().Be("09103139222");
+        cf["emergency_contact_relationship"].Should().Be("Relative");
+        cf["emergency_contact_address"].Should().Be("Block 21 Lot 24, Phase 2, Bugo, Cagayan de Oro, Misamis Oriental, 9000");
+
+        cf["secondary_emergency_contact_name"].Should().Be("Rhea Mae Cabasag");
+        cf["secondary_emergency_contact_phone"].Should().Be("09676172799");
+        cf["secondary_emergency_contact_relationship"].Should().Be("Other");
+        cf["secondary_emergency_contact_address"].Should().Be("Cugman, Cagayan de Oro, Misamis Oriental, 9000");
     }
 
     [Fact]
