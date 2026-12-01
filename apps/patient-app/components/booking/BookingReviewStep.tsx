@@ -557,7 +557,7 @@ function BookingReviewStepComponent({
           <Pressable
             accessibilityRole="checkbox"
             accessibilityState={{ checked: sendReminders }}
-            accessibilityLabel="SMS and Calendar reminders"
+            accessibilityLabel="Appointment reminders"
             onPress={onToggleSendReminders}
             style={[
               styles.remindersBox,
@@ -572,12 +572,12 @@ function BookingReviewStepComponent({
             <AppIcon name="notifications" size={18} color={colors.primary} />
             <View style={{ flex: 1, marginLeft: spacing.sm }}>
               <Text style={[typography.labelSm, { color: colors.navyText }]}>
-                SMS &amp; Calendar reminders
+                Appointment reminders
               </Text>
               <Text
                 style={[typography.bodySm, { color: colors.mutedText, marginTop: spacing.xxs }]}
               >
-                Sends updates 24h &amp; 2h before consultation
+                Sends in-app &amp; push updates 24h &amp; 2h before consultation
               </Text>
             </View>
 

@@ -59,4 +59,26 @@ public sealed class CreatePatientCommandHandlerTests
         await _repo.DidNotReceive().AddAsync(Arg.Any<Patient>(), Arg.Any<CancellationToken>());
         await _uow.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task Handle_WhenVerifiedEmailsProvided_PersistsPrimaryVerifiedEmailOnNewPatient()
+    {
+        _repo.GetByClerkUserIdAsync("clerk_new_email", Arg.Any<CancellationToken>())
+            .Returns((Patient?)null);
+        _repo.GetSingleUnlinkedByVerifiedEmailsAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+            .Returns((Patient?)null);
+        _uow.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(1);
+
+        var cmd = new CreatePatientCommand(
+            "clerk_new_email", "Justine", null, "Tabasan", null, "Female", null, "Filipino",
+            ["justinemae.tabasan@nextstep-software.com"]);
+
+        await CreateHandler().Handle(cmd, CancellationToken.None);
+
+        await _repo.Received(1).AddAsync(
+            Arg.Is<Patient>(p =>
+                p.ClerkUserId == "clerk_new_email" &&
+                p.Email == "justinemae.tabasan@nextstep-software.com"),
+            Arg.Any<CancellationToken>());
+    }
 }

@@ -69,6 +69,7 @@ public sealed class CreatePatientCommandHandler : IRequestHandler<CreatePatientC
             Sex = Enum.TryParse<SexType>(request.Sex, true, out var sex) ? sex : null,
             DateOfBirth = request.DateOfBirth,
             Nationality = request.Nationality ?? "Filipino",
+            Email = request.VerifiedEmails?.FirstOrDefault(),
         };
 
         await _patientRepository.AddAsync(patient, cancellationToken);
