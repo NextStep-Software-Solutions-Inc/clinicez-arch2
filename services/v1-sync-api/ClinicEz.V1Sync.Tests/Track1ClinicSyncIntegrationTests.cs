@@ -1834,19 +1834,15 @@ public sealed class Track1ClinicSyncIntegrationTests
         await using var fx = await CreateInitializedTrack1FixtureAsync();
         var canonicalTenantGuid = Guid.NewGuid().ToString("D");
 
-        // Extend test clinic schema with Settings (canonical GUID TenantId), PortalAttestedAt columns, and interop_outbox
+        // Binding stores legacy slug ("ustp-cdo-tenant") in V2TenantId; update Settings to canonical GUID TenantId
+        var binding = await CreateClinicBindingAsync(fx, "USTP Slug Binding");
+
         const string emptyJson = "{}";
         await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, $"""
-            CREATE TABLE IF NOT EXISTS public."Settings" (
-                "Id" UUID PRIMARY KEY,
-                "ClinicId" UUID NOT NULL,
-                "ClinicName" TEXT NOT NULL,
-                "TenantId" TEXT NOT NULL,
-                "TenantSlug" TEXT,
-                "IsDeleted" BOOLEAN NOT NULL DEFAULT FALSE
-            );
-            INSERT INTO public."Settings" ("Id","ClinicId","ClinicName","TenantId","TenantSlug","IsDeleted")
-            VALUES ('{Guid.NewGuid()}','{V2ClinicId}','USTP CDO Clinic','{canonicalTenantGuid}','{V2TenantId}',false);
+            UPDATE public."Settings"
+            SET "TenantId" = '{canonicalTenantGuid}',
+                "TenantSlug" = '{V2TenantId}'
+            WHERE "ClinicId" = '{V2ClinicId}';
 
             ALTER TABLE public."MedicalCertificates" ADD COLUMN IF NOT EXISTS "PortalAttestedAt" TIMESTAMPTZ;
             ALTER TABLE public."Consultations" ADD COLUMN IF NOT EXISTS "PortalAttestedAt" TIMESTAMPTZ;
@@ -1862,21 +1858,20 @@ public sealed class Track1ClinicSyncIntegrationTests
             """);
 
         // Seed 1 v1 patient with a consultation, lab order, and medical certificate
-        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, """
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, $"""
             INSERT INTO public."User" (id, "firstName", "lastName", email, "isActive")
             VALUES (9010, 'Elena', 'Santos', 'elena.santos@ustp.edu.ph', true);
-            INSERT INTO public."ClinicPatient" (id, "clinicId", "patientId", "isActive")
-            VALUES (9010, 3, 9010, true);
-            INSERT INTO public."ConsultationTicket" (id, "clinicId", "clinicPatientId", "isActive", "status", "createdAt", "updatedAt")
-            VALUES (9010, 3, 9010, true, 'COMPLETED', now() - interval '400 days', now() - interval '400 days');
+            INSERT INTO public."ClinicPatient" (id, "clinicId", "patientId")
+            VALUES (9010, {V1ClinicId}, 9010);
+            INSERT INTO public."ConsultationTicket" (id, "clinicId", "clinicPatientId", "isActive", "createdAt", "updatedAt")
+            VALUES (9010, {V1ClinicId}, 9010, true, now() - interval '400 days', now() - interval '400 days');
+            INSERT INTO public."ConsultationTicketAttribute" (id, "consultationTicketId", status)
+            VALUES (9010, 9010, 'COMPLETED');
             INSERT INTO public."ClinicLaboratoryRequest" (id, "clinicId", "clinicPatientId", "consultationTicketId", "serialNumber", impression, "isActive", "createdAt", "updatedAt")
-            VALUES (9010, 3, 9010, 9010, 'LAB9010', 'CBC', true, now() - interval '400 days', now() - interval '400 days');
+            VALUES (9010, {V1ClinicId}, 9010, 9010, 'LAB9010', 'CBC', true, now() - interval '400 days', now() - interval '400 days');
             INSERT INTO public."ClinicMedicalCertificate" (id, "clinicId", "clinicPatientId", "consultationTicketId", "serialNumber", impression, remarks, "isActive", "createdAt", "updatedAt")
-            VALUES (5, 3, 9010, 9010, 'EZC470QH5', 'Fit for enrollment', 'Cleared', true, now() - interval '400 days', now() - interval '400 days');
+            VALUES (5, {V1ClinicId}, 9010, 9010, 'EZC470QH5', 'Fit for enrollment', 'Cleared', true, now() - interval '400 days', now() - interval '400 days');
             """);
-
-        // Binding stores legacy slug ("ustp-cdo-tenant") in V2TenantId
-        var binding = await CreateClinicBindingAsync(fx, "USTP Slug Binding");
 
         // Initial backfill succeeds and maps rows into sync_row_hashes
         var run1 = await fx.Coordinator.ExecuteAsync(
@@ -1897,6 +1892,10 @@ public sealed class Track1ClinicSyncIntegrationTests
         var nativeOutboxId = Guid.NewGuid();
 
         await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, $"""
+            UPDATE public."Patients"
+            SET "TenantId" = '{V2TenantId}'
+            WHERE "Id" = '{migratedPatientId}';
+
             UPDATE public."MedicalCertificates"
             SET "TenantId" = '{V2TenantId}',
                 "SecurityDigest" = '{legacyHexDigest}',
@@ -1939,7 +1938,11 @@ public sealed class Track1ClinicSyncIntegrationTests
             triggeredBy: "test-idempotent", ct: CancellationToken.None,
             request: new RunSyncRequest(ForceRemigrate: false));
         Assert.Equal(SyncRunStatus.Completed, run2.Status);
-        Assert.Equal(0, run2.Summary.GetProperty("entities").GetProperty("MedicalCertificate").GetProperty("updated").GetInt32());
+        var summary2 = JsonSerializer.Deserialize<SyncRunSummary>(
+            run2.Summary.GetRawText(),
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        Assert.Equal(0, summary2.Entities["MedicalCertificate"].Updated);
+        Assert.Equal(0, summary2.Entities["Patient"].Updated);
 
         // Force Re-Migrate rerun (ForceRemigrate = true) re-applies ONLY previously migrated rows
         var run3 = await fx.Coordinator.ExecuteAsync(
@@ -1947,9 +1950,13 @@ public sealed class Track1ClinicSyncIntegrationTests
             triggeredBy: "test-force-remigrate", ct: CancellationToken.None,
             request: new RunSyncRequest(ForceRemigrate: true));
         Assert.Equal(SyncRunStatus.Completed, run3.Status);
-        Assert.Equal(1, run3.Summary.GetProperty("entities").GetProperty("MedicalCertificate").GetProperty("updated").GetInt32());
-        Assert.Equal(1, run3.Summary.GetProperty("entities").GetProperty("Consultation").GetProperty("updated").GetInt32());
-        Assert.Equal(1, run3.Summary.GetProperty("entities").GetProperty("LabOrder").GetProperty("updated").GetInt32());
+        var summary3 = JsonSerializer.Deserialize<SyncRunSummary>(
+            run3.Summary.GetRawText(),
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        Assert.Equal(1, summary3.Entities["Patient"].Updated);
+        Assert.Equal(1, summary3.Entities["MedicalCertificate"].Updated);
+        Assert.Equal(1, summary3.Entities["Consultation"].Updated);
+        Assert.Equal(1, summary3.Entities["LabOrder"].Updated);
 
         await using var v2 = new NpgsqlConnection(fx.ClinicConnectionString);
         await v2.OpenAsync();

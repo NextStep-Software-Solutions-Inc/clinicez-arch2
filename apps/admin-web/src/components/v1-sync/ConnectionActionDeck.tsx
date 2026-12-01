@@ -221,15 +221,15 @@ export function ConnectionActionDeck({
                 : 'Overwrite previously migrated v1 records on re-run to apply migration fixes and refresh document verification without touching native v2 records.'}
             </Text>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="unstyled"
             role="switch"
             aria-checked={forceRemigrate}
             aria-label="Force Re-Migrate previously migrated records"
             data-testid="force-remigrate-toggle"
             disabled={actionsLocked || binding.isFrozen}
             onClick={() => onToggleForceRemigrate(!forceRemigrate)}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border p-0 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
               forceRemigrate
                 ? 'bg-primary border-primary'
                 : 'bg-surface-muted border-border'
@@ -240,7 +240,7 @@ export function ConnectionActionDeck({
                 forceRemigrate ? 'translate-x-5' : 'translate-x-1'
               }`}
             />
-          </button>
+          </Button>
         </div>
       )}
 
