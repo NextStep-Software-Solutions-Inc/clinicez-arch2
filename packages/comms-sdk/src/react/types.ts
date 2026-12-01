@@ -101,6 +101,7 @@ export interface UseCommsResult {
 // 2. useConversations
 export type ConversationScopeFilter =
   | 'All'
+  | 'Unread'
   | 'Workspace'
   | 'Facility'
   | 'Branch'

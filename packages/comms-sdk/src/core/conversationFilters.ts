@@ -79,7 +79,7 @@ export function getClosedConversationLabel(
 
 export type ScopeFilterableConversation = Pick<
   ConversationDto,
-  'id' | 'scope' | 'status' | 'title' | 'lastMessageSnippet' | 'participants'
+  'id' | 'scope' | 'status' | 'title' | 'lastMessageSnippet' | 'participants' | 'unreadCount'
 > & {
   closedAtUtc?: string | null;
 };
@@ -95,6 +95,9 @@ export function filterConversationsByScopeAndQuery<T extends ScopeFilterableConv
     const isArchived = c.status === 'Closed' || Boolean(c.closedAtUtc);
     if (selectedScope === 'Archived') {
       if (!isArchived) return false;
+    } else if (selectedScope === 'Unread') {
+      if (isArchived) return false;
+      if ((c.unreadCount ?? 0) <= 0) return false;
     } else {
       if (isArchived) return false;
       if (selectedScope !== 'All' && c.scope !== selectedScope) return false;
@@ -122,4 +125,15 @@ export function countActiveUnreadConversations(
     (acc, c) => (c.status === 'Closed' || Boolean(c.closedAtUtc) ? acc : acc + (c.unreadCount || 0)),
     0,
   );
+}
+
+export function countUnreadConversations(
+  conversations: ReadonlyArray<
+    Pick<ConversationDto, 'status' | 'unreadCount'> & { closedAtUtc?: string | null }
+  >,
+): number {
+  return conversations.reduce((acc, c) => {
+    if (isConversationClosed(c)) return acc;
+    return (c.unreadCount ?? 0) > 0 ? acc + 1 : acc;
+  }, 0);
 }

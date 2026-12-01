@@ -73,7 +73,7 @@ export function useConversations(
         const headers = await resolveCommsAuthHeaders(activeTicket, refreshTicket);
         const params = new URLSearchParams();
         if (facilityId) params.append('facilityId', facilityId);
-        if (scope && scope !== 'All' && scope !== 'Archived' && !Array.isArray(scope)) {
+        if (scope && scope !== 'All' && scope !== 'Unread' && scope !== 'Archived' && !Array.isArray(scope)) {
           params.append('scope', scope);
         }
         const queryString = params.toString();
@@ -479,6 +479,8 @@ export function useConversations(
     return conversations.filter((c) => {
       if (scope === 'Archived') {
         if (!isConversationClosed(c)) return false;
+      } else if (scope === 'Unread') {
+        if (isConversationClosed(c) || (c.unreadCount ?? 0) <= 0) return false;
       } else if (scope && scope !== 'All') {
         if (!explicitlyIncludesClosed && isConversationClosed(c)) return false;
         if (Array.isArray(scope)) {

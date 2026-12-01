@@ -6,6 +6,7 @@ export type CommsThemeShadows = Partial<ShadowScale>;
 
 export type ConversationScopeFilter =
   | 'All'
+  | 'Unread'
   | 'PatientFacility'
   | 'StaffContext'
   | 'Facility'
@@ -36,6 +37,7 @@ export interface ChatDrawerProps {
   onSelectConversation: (id: string) => void;
   selectedScope: ConversationScopeFilter;
   onSelectScope: (scope: ConversationScopeFilter) => void;
+  unreadFilterCount?: number;
   searchQuery: string;
   onSearchChange: (query: string) => void;
   isCollapsed?: boolean;

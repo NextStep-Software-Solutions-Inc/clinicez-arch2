@@ -114,6 +114,18 @@ export default function ClinicChatDrawerHost() {
     }, 0);
   }, [conversations, unreadCount, removedConversationIds, locallyArchivedIds]);
 
+  const unreadConversationCount = useMemo(() => {
+    if (!Array.isArray(conversations) || conversations.length === 0) {
+      return 0;
+    }
+    return conversations.reduce((count, c) => {
+      if (removedConversationIds.has(c.id)) return count;
+      if (locallyArchivedIds.has(c.id) || isConversationClosed(c)) return count;
+      if (c.scope === 'StaffContext' && c.contextType === 'TeleconsultCall') return count;
+      return (c.unreadCount ?? 0) > 0 ? count + 1 : count;
+    }, 0);
+  }, [conversations, removedConversationIds, locallyArchivedIds]);
+
   const mutedConversationIds = useMemo(() => {
     const ids = new Set<string>();
     for (const c of conversations) {
@@ -273,6 +285,9 @@ export default function ClinicChatDrawerHost() {
         const isArchived = isConversationClosed(c) || locallyArchivedIds.has(c.id);
         if (selectedScope === 'Archived') {
           if (!isArchived) return false;
+        } else if (selectedScope === 'Unread') {
+          if (isArchived) return false;
+          if ((c.unreadCount ?? 0) <= 0) return false;
         } else {
           if (isArchived) return false;
           if (selectedScope !== 'All' && c.scope !== selectedScope) return false;
@@ -751,6 +766,7 @@ export default function ClinicChatDrawerHost() {
             onSelectConversation={(id) => setActiveConversationId(id)}
             selectedScope={selectedScope}
             onSelectScope={(scope) => setSelectedScope(scope)}
+            unreadFilterCount={unreadConversationCount}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             connectionState={connectionStateDisplay}
@@ -788,6 +804,20 @@ export default function ClinicChatDrawerHost() {
                     {searchQuery.trim()
                       ? 'No archived conversations match your search.'
                       : 'Closed and archived conversations will appear here.'}
+                  </ThemedText>
+                </View>
+              ) : selectedScope === 'Unread' ? (
+                <View style={styles.emptyContainer}>
+                  <View style={styles.emptyIconBadge}>
+                    <Icon name="checkCircle" size={28} color={theme.colors.primary} />
+                  </View>
+                  <ThemedText variant="bodyBold" style={styles.emptyTitle}>
+                    No Unread Conversations
+                  </ThemedText>
+                  <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.emptySubtitle}>
+                    {searchQuery.trim()
+                      ? 'No unread conversations match your search.'
+                      : 'You are all caught up. No unread conversations.'}
                   </ThemedText>
                 </View>
               ) : (

@@ -801,6 +801,25 @@ describe('useConversations Hook Backend Wireup', () => {
       expect(allHarness.result.current.unreadCountsByScope.Direct).toBe(2);
       expect(allHarness.result.current.unreadCountsByScope.Facility).toBe(0);
       allHarness.unmount();
+
+      // 4. useConversations('Unread') -> must NOT pass scope=Unread, filters to active unread only,
+      //    and removes thread in real time once marked read (#330)
+      const unreadHarness = createHookHarness(() => useConversations('Unread'), {
+        contextValues: contextMap
+      });
+      await unreadHarness.result.current.refresh();
+      const unreadUrl = fetchUrls[fetchUrls.length - 1];
+      expect(unreadUrl).toContain('facilityId=facility-50');
+      expect(unreadUrl).not.toContain('scope=Unread');
+      expect(unreadHarness.result.current.conversations.map((c) => c.id)).toEqual([
+        'conv-open-direct'
+      ]);
+      expect(unreadHarness.result.current.unreadCount).toBe(2);
+
+      await unreadHarness.result.current.markConversationRead('conv-open-direct');
+      expect(unreadHarness.result.current.conversations).toEqual([]);
+      expect(unreadHarness.result.current.unreadCount).toBe(0);
+      unreadHarness.unmount();
     } finally {
       globalThis.fetch = originalFetch;
     }

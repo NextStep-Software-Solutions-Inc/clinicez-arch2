@@ -7,6 +7,7 @@ import {
   useSendMessage,
 } from '@clinicez/comms-sdk/react';
 import {
+  countUnreadConversations,
   filterConversationsByScopeAndQuery,
   resolveConversationDisplayTitle,
 } from '@clinicez/comms-sdk/core';
@@ -130,6 +131,11 @@ export default function PharmacyChatModal() {
   const [selectedScope, setSelectedScope] = useState<ConversationScopeFilter>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
+  const unreadConversationCount = useMemo(
+    () => countUnreadConversations(conversations),
+    [conversations],
+  );
+
   const chatItems: ChatDrawerItem[] = useMemo(() => {
     return filterConversationsByScopeAndQuery(conversations, selectedScope, searchQuery).map(
       (c) => ({
@@ -197,6 +203,7 @@ export default function PharmacyChatModal() {
                 onSelectConversation={(id) => setActiveConversationId(id)}
                 selectedScope={selectedScope}
                 onSelectScope={(scope) => setSelectedScope(scope)}
+                unreadFilterCount={unreadConversationCount}
                 searchQuery={searchQuery}
                 onSearchChange={setSearchQuery}
                 connectionState={connectionStateDisplay}
