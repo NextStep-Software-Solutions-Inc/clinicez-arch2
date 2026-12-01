@@ -1574,7 +1574,7 @@ public sealed class Track2PatientSyncEngine
                         }
                     }
 
-                    if (!forceV1OnConflict && !matchesExpected)
+                    if (!forceV1OnConflict && !IsForceRemigrate && !matchesExpected)
                     {
                         counter.SkippedV2Wins++;
                         diffBatch.Add(("PatientAccount", v1Key, targetId, SyncDiffAction.SkipV2Wins, changed));
@@ -4622,7 +4622,7 @@ public sealed class Track2PatientSyncEngine
 
                     var liveV2Hash = DeterministicUuid.ComputeCanonicalHash(liveFields!);
                     var changedFields = DeterministicUuid.ComputeChangedFieldNames(liveFields!, c.CanonicalFields);
-                    if (!forceV1OnConflict && !string.Equals(liveV2Hash, prevHash.V2ExpectedHash, StringComparison.Ordinal))
+                    if (!forceV1OnConflict && !IsForceRemigrate && !string.Equals(liveV2Hash, prevHash.V2ExpectedHash, StringComparison.Ordinal))
                     {
                         counter.SkippedV2Wins++;
                         if (diffBatch.Count < 500)

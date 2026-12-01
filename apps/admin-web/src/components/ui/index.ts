@@ -1,4 +1,5 @@
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from './Button';
+export { Switch, type SwitchProps, type SwitchSize } from './Switch';
 export { Chip, Badge, type ChipProps, type BadgeProps, type ChipSize, type ChipTone } from './Chip';
 export {
   Tabs,

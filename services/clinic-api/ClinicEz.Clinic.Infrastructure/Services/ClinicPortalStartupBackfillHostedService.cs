@@ -30,7 +30,7 @@ namespace ClinicEz.Clinic.Infrastructure.Services;
 public sealed class ClinicPortalStartupBackfillHostedService : BackgroundService
 {
     public const int DefaultAttestationBatchSize = 250;
-    public static readonly TimeSpan DefaultSweepInterval = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan DefaultSweepInterval = TimeSpan.FromSeconds(15);
 
     private readonly IServiceProvider _services;
     private readonly ILogger<ClinicPortalStartupBackfillHostedService> _logger;

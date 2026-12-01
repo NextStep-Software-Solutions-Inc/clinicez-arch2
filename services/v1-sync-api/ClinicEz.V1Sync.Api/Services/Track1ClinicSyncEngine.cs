@@ -2256,6 +2256,9 @@ public sealed class Track1ClinicSyncEngine
 
             // Read existing v2 rows for v2-wins drift check
             var existingV2 = await LoadExistingClinicPatientStatesAsync(v2, v2Ids, hasAvatarCol, hasAvatarCryptoCol, ct);
+            var v1CreatedPatientIds = IsForceRemigrate
+                ? await LoadV1MigratedTargetIdsAsync(v2, "Patient", v2Ids, ct)
+                : [];
 
             // Pre-query natural unique PatientCode owners (IX_Patients_TenantId_ClinicId_PatientCode)
             var candidateCodes = chunkIds.Select(uid => $"V1-{uid:D6}").ToArray();
@@ -2591,7 +2594,7 @@ public sealed class Track1ClinicSyncEngine
                             }
                         }
 
-                        if (!forceV1OnConflict && !matchesExpected)
+                        if (!forceV1OnConflict && !IsForceRemigrate && !matchesExpected)
                         {
                             counter.SkippedV2Wins++;
                             diffBatch.Add(("Patient", v1IdStr, v2PatientId, SyncDiffAction.SkipV2Wins, changedFields));
@@ -2610,13 +2613,14 @@ public sealed class Track1ClinicSyncEngine
                     else if (existsInV2)
                     {
                         var changedFields = DeterministicUuid.ComputeChangedFieldNames(currentV2State!.Fields, canonicalFields);
-                        if (changedFields.Count == 0)
+                        var isPreviouslyMigratedV1Row = IsForceRemigrate && v1CreatedPatientIds.Contains(v2PatientId);
+                        if (!isPreviouslyMigratedV1Row && changedFields.Count == 0)
                         {
                             counter.Unchanged++;
                             ledgerUpdates.Add((v1IdStr, v2PatientId, v1Hash, v1Hash));
                             continue;
                         }
-                        if (!forceV1OnConflict)
+                        if (!forceV1OnConflict && !isPreviouslyMigratedV1Row)
                         {
                             var liveV2Hash = DeterministicUuid.ComputeCanonicalHash(currentV2State.Fields);
                             counter.SkippedV2Wins++;
@@ -2630,7 +2634,7 @@ public sealed class Track1ClinicSyncEngine
                         }
                         counter.Updated++;
                         if (diffBatch.Count < 500)
-                            diffBatch.Add(("Patient", v1IdStr, v2PatientId, SyncDiffAction.ForceV1, changedFields));
+                            diffBatch.Add(("Patient", v1IdStr, v2PatientId, forceV1OnConflict ? SyncDiffAction.ForceV1 : SyncDiffAction.Update, changedFields));
                     }
                     else
                     {
@@ -5048,7 +5052,7 @@ public sealed class Track1ClinicSyncEngine
                             continue;
                         }
 
-                        if (!forceV1OnConflict && !string.Equals(liveV2Hash, prevHash.V2ExpectedHash, StringComparison.Ordinal))
+                        if (!forceV1OnConflict && !IsForceRemigrate && !string.Equals(liveV2Hash, prevHash.V2ExpectedHash, StringComparison.Ordinal))
                         {
                             vitalsCounter.SkippedV2Wins++;
                             if (preAssessDiffs.Count < 500)
@@ -6748,6 +6752,9 @@ public sealed class Track1ClinicSyncEngine
 
             var storedHashes = await _ledger.LoadRowHashesForIdsAsync(binding.Id, entityType, v1Ids, ct);
             var existingStates = await loadExistingStatesAsync(targetIds);
+            var v1CreatedTargetIds = IsForceRemigrate
+                ? await LoadV1MigratedTargetIdsAsync(v2, entityType, targetIds, ct)
+                : [];
 
             var ledgerUpdates = new List<(string V1Id, Guid V2Id, string V1Hash, string V2ExpectedHash)>();
             await using var writeBatch = new NpgsqlBatch(v2);
@@ -6768,7 +6775,7 @@ public sealed class Track1ClinicSyncEngine
 
                     var liveV2Hash = DeterministicUuid.ComputeCanonicalHash(liveFields!);
                     var changedFields = DeterministicUuid.ComputeChangedFieldNames(liveFields!, c.CanonicalFields);
-                    if (!forceV1OnConflict && !string.Equals(liveV2Hash, prevHash.V2ExpectedHash, StringComparison.Ordinal))
+                    if (!forceV1OnConflict && !IsForceRemigrate && !string.Equals(liveV2Hash, prevHash.V2ExpectedHash, StringComparison.Ordinal))
                     {
                         counter.SkippedV2Wins++;
                         if (diffBatch.Count < 500)
@@ -6788,13 +6795,14 @@ public sealed class Track1ClinicSyncEngine
                 else if (existsInV2)
                 {
                     var changedFields = DeterministicUuid.ComputeChangedFieldNames(liveFields!, c.CanonicalFields);
-                    if (changedFields.Count == 0)
+                    var isPreviouslyMigratedV1Row = IsForceRemigrate && v1CreatedTargetIds.Contains(targetId);
+                    if (!isPreviouslyMigratedV1Row && changedFields.Count == 0)
                     {
                         counter.Unchanged++;
                         if (!isDryRun) ledgerUpdates.Add((c.V1Id, targetId, v1Hash, v1Hash));
                         continue;
                     }
-                    if (!forceV1OnConflict)
+                    if (!forceV1OnConflict && !isPreviouslyMigratedV1Row)
                     {
                         var liveV2Hash = DeterministicUuid.ComputeCanonicalHash(liveFields!);
                         counter.SkippedV2Wins++;
@@ -6810,7 +6818,7 @@ public sealed class Track1ClinicSyncEngine
 
                     counter.Updated++;
                     if (diffBatch.Count < 500)
-                        diffBatch.Add((entityType, c.V1Id, targetId, SyncDiffAction.ForceV1, changedFields));
+                        diffBatch.Add((entityType, c.V1Id, targetId, forceV1OnConflict ? SyncDiffAction.ForceV1 : SyncDiffAction.Update, changedFields));
                 }
                 else
                 {
@@ -6852,6 +6860,43 @@ public sealed class Track1ClinicSyncEngine
         }
 
         return new ChildSyncOutcome(writtenV1Ids, writtenTargetIds);
+    }
+
+    private static async Task<HashSet<Guid>> LoadV1MigratedTargetIdsAsync(
+        NpgsqlConnection v2,
+        string entityType,
+        Guid[] targetIds,
+        CancellationToken ct)
+    {
+        var result = new HashSet<Guid>();
+        if (targetIds.Length == 0) return result;
+
+        var tableName = GetV2TableNameForEntity(entityType);
+        if (tableName is null) return result;
+
+        try
+        {
+            await using var cmd = new NpgsqlCommand($"""
+                SELECT "Id"
+                FROM public."{tableName}"
+                WHERE "Id" = ANY(@ids)
+                  AND "CreatedBy" = @actor
+                  AND "IsDeleted" = false
+                """, v2);
+            cmd.Parameters.AddWithValue("ids", targetIds);
+            cmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                result.Add(r.GetGuid(0));
+            }
+        }
+        catch (PostgresException ex) when (ex.SqlState is "42P01" or "42703")
+        {
+            // Minimal test tables without CreatedBy fall back strictly to sync_row_hashes tracking
+        }
+
+        return result;
     }
 
     private static async Task<Dictionary<Guid, Dictionary<string, string?>>> LoadStringMapRowsAsync(

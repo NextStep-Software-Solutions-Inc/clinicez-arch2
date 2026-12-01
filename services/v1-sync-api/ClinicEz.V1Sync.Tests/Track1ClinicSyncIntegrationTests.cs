@@ -1870,7 +1870,9 @@ public sealed class Track1ClinicSyncIntegrationTests
             INSERT INTO public."ClinicLaboratoryRequest" (id, "clinicId", "clinicPatientId", "consultationTicketId", "serialNumber", impression, "isActive", "createdAt", "updatedAt")
             VALUES (9010, {V1ClinicId}, 9010, 9010, 'LAB9010', 'CBC', true, now() - interval '400 days', now() - interval '400 days');
             INSERT INTO public."ClinicMedicalCertificate" (id, "clinicId", "clinicPatientId", "consultationTicketId", "serialNumber", impression, remarks, "isActive", "createdAt", "updatedAt")
-            VALUES (5, {V1ClinicId}, 9010, 9010, 'EZC470QH5', 'Fit for enrollment', 'Cleared', true, now() - interval '400 days', now() - interval '400 days');
+            VALUES
+                (5, {V1ClinicId}, 9010, 9010, 'EZC470QH5', 'Fit for enrollment', 'Cleared', true, now() - interval '400 days', now() - interval '400 days'),
+                (6, {V1ClinicId}, 9010, 9010, 'EZC470QH6', 'Fit for sports', 'Cleared', true, now() - interval '400 days', now() - interval '400 days');
             """);
 
         // Initial backfill succeeds and maps rows into sync_row_hashes
@@ -1880,16 +1882,27 @@ public sealed class Track1ClinicSyncIntegrationTests
         Assert.Equal(SyncRunStatus.Completed, run1.Status);
 
         var migratedMcId = DeterministicUuid.SharedMedicalCertificateId(V2ClinicId, 5);
+        var unledgeredMigratedMcId = DeterministicUuid.SharedMedicalCertificateId(V2ClinicId, 6);
         var migratedConsultId = DeterministicUuid.SharedConsultationId(V2ClinicId, 9010);
         var migratedLabId = DeterministicUuid.SharedLabOrderId(V2ClinicId, "lab", 9010);
         var migratedPatientId = DeterministicUuid.ClinicPatientId(V2ClinicId, 9010);
 
-        // Simulate legacy pre-fix state on migrated rows: slug TenantId, pre-populated hex digest, stale PortalAttestedAt, and stuck unsent outbox row
+        // Simulate legacy pre-fix state on migrated rows: slug TenantId, pre-populated hex digest, stale PortalAttestedAt,
+        // stale v2_expected_hash drift on mc 5, missing sync_row_hashes entry on mc 6 (recreated binding), and stuck unsent outbox row
         const string legacyHexDigest = "0e2af9d2a26b44556677889900aabbccddeeff00112233445566778899aabbcc";
         var nativePatientId = Guid.NewGuid();
         var nativeMcId = Guid.NewGuid();
         var staleMigratedOutboxId = Guid.NewGuid();
         var nativeOutboxId = Guid.NewGuid();
+
+        await Pg17TestFixture.ExecuteSqlAsync(fx.SyncConnectionString, $"""
+            UPDATE sync_row_hashes
+            SET v2_expected_hash = 'stale-legacy-hash-from-earlier-deploy'
+            WHERE binding_id = '{binding.Id}' AND entity_type = 'MedicalCertificate' AND v1_id = '5';
+
+            DELETE FROM sync_row_hashes
+            WHERE binding_id = '{binding.Id}' AND entity_type = 'MedicalCertificate' AND v1_id = '6';
+            """);
 
         await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, $"""
             UPDATE public."Patients"
@@ -1901,6 +1914,11 @@ public sealed class Track1ClinicSyncIntegrationTests
                 "SecurityDigest" = '{legacyHexDigest}',
                 "PortalAttestedAt" = now() - interval '1 hour'
             WHERE "Id" = '{migratedMcId}';
+
+            UPDATE public."MedicalCertificates"
+            SET "TenantId" = '{V2TenantId}',
+                "PortalAttestedAt" = now() - interval '1 hour'
+            WHERE "Id" = '{unledgeredMigratedMcId}';
 
             UPDATE public."Consultations"
             SET "TenantId" = '{V2TenantId}',
@@ -1918,17 +1936,17 @@ public sealed class Track1ClinicSyncIntegrationTests
                 ('{nativeOutboxId}','document.attestation.published','{nativeMcId}',NULL);
 
             -- Seed an unrelated native v2 patient and native v2 medical certificate (NOT part of v1 migration)
-            INSERT INTO public."Patients" ("Id","PatientCode","FirstName","LastName","Sex","ContactNumber","CustomFields","VerificationStatus","ShareGrantScopes","IsDeceased","HasActiveSafetyAlert","IsDeleted","TenantId","ClinicId")
-            VALUES ('{nativePatientId}','V2-NATIVE-01','Native','Patient','Female','09170009999','{emptyJson}'::jsonb,'Verified','',false,false,false,'{canonicalTenantGuid}','{V2ClinicId}');
+            INSERT INTO public."Patients" ("Id","PatientCode","FirstName","LastName","Sex","ContactNumber","CustomFields","VerificationStatus","ShareGrantScopes","IsDeceased","HasActiveSafetyAlert","CreatedBy","IsDeleted","TenantId","ClinicId")
+            VALUES ('{nativePatientId}','V2-NATIVE-01','Native','Patient','Female','09170009999','{emptyJson}'::jsonb,'Verified','',false,false,'dr.native@clinic.test',false,'{canonicalTenantGuid}','{V2ClinicId}');
 
             INSERT INTO public."MedicalCertificates" (
                 "Id","CertificateNumber","PatientId","PatientName","DoctorName","PrcLicenseNumber","IssueDate",
                 "Diagnosis","FitnessStatus","Purpose","IsSigned","SignedAt","SecurityDigest","PortalAttestedAt",
-                "IsDeleted","TenantId","ClinicId"
+                "CreatedBy","IsDeleted","TenantId","ClinicId"
             ) VALUES (
                 '{nativeMcId}','MC-V2-NATIVE-01','{nativePatientId}','Native, Patient','Dr. Native','PRC-99999',CURRENT_DATE,
                 'Native v2 diagnosis','Fit','Employment',true,now(),'SEC-SHA256-NATIVE123456',now(),
-                false,'{canonicalTenantGuid}','{V2ClinicId}'
+                'dr.native@clinic.test',false,'{canonicalTenantGuid}','{V2ClinicId}'
             );
             """);
 
@@ -1944,7 +1962,13 @@ public sealed class Track1ClinicSyncIntegrationTests
         Assert.Equal(0, summary2.Entities["MedicalCertificate"].Updated);
         Assert.Equal(0, summary2.Entities["Patient"].Updated);
 
-        // Force Re-Migrate rerun (ForceRemigrate = true) re-applies ONLY previously migrated rows
+        // Delete mc 6's re-seeded hash again so run3 specifically exercises the recreated-binding unledgered CreatedBy='v1-sync-api' path
+        await Pg17TestFixture.ExecuteSqlAsync(fx.SyncConnectionString, $"""
+            DELETE FROM sync_row_hashes
+            WHERE binding_id = '{binding.Id}' AND entity_type = 'MedicalCertificate' AND v1_id = '6';
+            """);
+
+        // Force Re-Migrate rerun (ForceRemigrate = true) re-applies ONLY previously migrated rows (both ledgered/drifted and CreatedBy='v1-sync-api')
         var run3 = await fx.Coordinator.ExecuteAsync(
             binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false,
             triggeredBy: "test-force-remigrate", ct: CancellationToken.None,
@@ -1954,17 +1978,19 @@ public sealed class Track1ClinicSyncIntegrationTests
             run3.Summary.GetRawText(),
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
         Assert.Equal(1, summary3.Entities["Patient"].Updated);
-        Assert.Equal(1, summary3.Entities["MedicalCertificate"].Updated);
+        Assert.Equal(2, summary3.Entities["MedicalCertificate"].Updated);
         Assert.Equal(1, summary3.Entities["Consultation"].Updated);
         Assert.Equal(1, summary3.Entities["LabOrder"].Updated);
 
         await using var v2 = new NpgsqlConnection(fx.ClinicConnectionString);
         await v2.OpenAsync();
 
-        // 1. Migrated MedicalCertificate upgraded to canonical GUID TenantId, preserved legacy SecurityDigest, cleared PortalAttestedAt
+        // 1. Migrated MedicalCertificates (both ledgered+drifted mc 5 and recreated-binding unledgered mc 6) upgraded to canonical GUID TenantId, preserved legacy SecurityDigest, cleared PortalAttestedAt
         Assert.Equal(canonicalTenantGuid, await ScalarStringAsync(v2, $"""SELECT "TenantId" FROM public."MedicalCertificates" WHERE "Id" = '{migratedMcId}'"""));
         Assert.Equal(legacyHexDigest, await ScalarStringAsync(v2, $"""SELECT "SecurityDigest" FROM public."MedicalCertificates" WHERE "Id" = '{migratedMcId}'"""));
         Assert.Null(await ScalarStringAsync(v2, $"""SELECT "PortalAttestedAt"::text FROM public."MedicalCertificates" WHERE "Id" = '{migratedMcId}'"""));
+        Assert.Equal(canonicalTenantGuid, await ScalarStringAsync(v2, $"""SELECT "TenantId" FROM public."MedicalCertificates" WHERE "Id" = '{unledgeredMigratedMcId}'"""));
+        Assert.Null(await ScalarStringAsync(v2, $"""SELECT "PortalAttestedAt"::text FROM public."MedicalCertificates" WHERE "Id" = '{unledgeredMigratedMcId}'"""));
 
         // 2. Migrated Consultation, LabOrder, and Patient upgraded to canonical GUID TenantId and cleared PortalAttestedAt
         Assert.Equal(canonicalTenantGuid, await ScalarStringAsync(v2, $"""SELECT "TenantId" FROM public."Consultations" WHERE "Id" = '{migratedConsultId}'"""));

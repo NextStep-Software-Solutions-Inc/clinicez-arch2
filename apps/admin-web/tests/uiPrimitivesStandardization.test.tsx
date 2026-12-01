@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Button, Chip, Tabs, TabList, TabButton, Text } from '../src/components/ui';
+import { Button, Chip, Switch, Tabs, TabList, TabButton, Text } from '../src/components/ui';
 
 const ADMIN_SRC_ROOT = path.resolve(__dirname, '../src');
 const UI_PRIMITIVES_DIR = path.resolve(ADMIN_SRC_ROOT, 'components/ui');
@@ -55,6 +55,39 @@ describe('Admin Web Unified Single-Line UI Primitives (Button, Chip, Tabs, Text)
     );
     expect(iconOnlyHtml).toContain('title="Close modal"');
     expect(iconOnlyHtml).toContain('aria-label="Close modal"');
+  });
+
+  test('Switch renders an accessible pill track with left/right sliding circular thumb and zero Button overrides', () => {
+    const offHtml = renderToStaticMarkup(
+      <Switch
+        checked={false}
+        onCheckedChange={() => {}}
+        aria-label="Force Re-Migrate previously migrated records"
+      />
+    );
+    expect(offHtml).toContain('role="switch"');
+    expect(offHtml).toContain('aria-checked="false"');
+    expect(offHtml).toContain('data-slot="switch"');
+    expect(offHtml).toContain('data-slot="switch-thumb"');
+    expect(offHtml).toContain('data-state="unchecked"');
+    expect(offHtml).toContain('justify-start');
+    expect(offHtml).not.toContain('justify-center');
+    expect(offHtml).toContain('rounded-full');
+    expect(offHtml).toContain('h-6 w-11');
+    expect(offHtml).toContain('bg-border');
+    expect(offHtml).toContain('translate-x-0');
+
+    const onHtml = renderToStaticMarkup(
+      <Switch
+        checked={true}
+        onCheckedChange={() => {}}
+        aria-label="Force Re-Migrate previously migrated records"
+      />
+    );
+    expect(onHtml).toContain('aria-checked="true"');
+    expect(onHtml).toContain('data-state="checked"');
+    expect(onHtml).toContain('bg-primary');
+    expect(onHtml).toContain('translate-x-5');
   });
 
   test('Chip enforces single-line truncation, no-wrap, optional dot, and hover tooltip', () => {
