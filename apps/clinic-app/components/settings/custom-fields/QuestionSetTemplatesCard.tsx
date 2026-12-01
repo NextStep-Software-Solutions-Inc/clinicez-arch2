@@ -12,6 +12,10 @@ import {
 } from '../../ui';
 import { theme } from '../../../constants/theme';
 import { webTransition } from '../../../constants/motion';
+import {
+  resolveBackendTemplateKey,
+  type CustomFieldTemplateDto,
+} from '../../../services/clinicService';
 
 export interface TemplateBundlePreset {
   key: string;
@@ -56,7 +60,9 @@ export interface QuestionSetTemplatesCardProps {
   expanded: boolean;
   onToggleExpanded: () => void;
   installingBundle: string | null;
-  onInstallBundle: (templateKey: string) => void;
+  onInstallBundle: (templateKey: string) => void | Promise<unknown>;
+  onPreviewBundle?: (bundle: TemplateBundlePreset) => void;
+  templatesByKey?: Record<string, CustomFieldTemplateDto>;
 }
 
 export default function QuestionSetTemplatesCard({
@@ -64,6 +70,8 @@ export default function QuestionSetTemplatesCard({
   onToggleExpanded,
   installingBundle,
   onInstallBundle,
+  onPreviewBundle,
+  templatesByKey,
 }: QuestionSetTemplatesCardProps) {
   return (
     <Card testID="question-set-templates-card" style={styles.collapsibleCard}>
@@ -101,6 +109,21 @@ export default function QuestionSetTemplatesCard({
           <View style={styles.templatesGrid}>
             {TEMPLATE_BUNDLES.map((bundle) => {
               const isInstalling = installingBundle === bundle.key;
+              const isAnyInstalling = installingBundle !== null;
+              const backendKey = resolveBackendTemplateKey(bundle.key).toLowerCase();
+              const resolvedTemplate = templatesByKey?.[backendKey];
+              const dynamicCount = resolvedTemplate
+                ? resolvedTemplate.fieldCount ?? resolvedTemplate.fields.length
+                : null;
+              const badgeLabel =
+                dynamicCount !== null
+                  ? `${dynamicCount} ${dynamicCount === 1 ? 'Question' : 'Questions'}`
+                  : bundle.badge;
+              const subtitleText =
+                dynamicCount !== null
+                  ? bundle.subtitle.replace(/^\d+\s+Questions?\s*·\s*/i, `${badgeLabel} · `)
+                  : bundle.subtitle;
+
               return (
                 <View key={bundle.key} style={styles.templateCard}>
                   <View style={styles.templateHeaderRow}>
@@ -108,20 +131,36 @@ export default function QuestionSetTemplatesCard({
                       <Icon name={bundle.icon} size={theme.sizes.iconSm} color={theme.colors.primary} />
                       <ThemedText variant="bodyBold">{bundle.title}</ThemedText>
                     </View>
-                    <Badge label={bundle.badge} variant="purple" size="sm" />
+                    <Badge label={badgeLabel} variant="purple" size="sm" />
                   </View>
                   <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                    {bundle.subtitle}
+                    {subtitleText}
                   </ThemedText>
-                  <Button
-                    title={isInstalling ? 'Adding...' : 'Add Question Set'}
-                    variant="secondary"
-                    size="sm"
-                    icon="plus"
-                    loading={isInstalling}
-                    disabled={isInstalling}
-                    onPress={() => onInstallBundle(bundle.key)}
-                  />
+                  <View style={styles.templateActionsRow}>
+                    <Button
+                      title="Preview"
+                      variant="outline"
+                      size="sm"
+                      icon="eye"
+                      accessibilityLabel={`Preview ${bundle.title}`}
+                      testID={`preview-question-set-${bundle.key}`}
+                      style={styles.cardActionBtn}
+                      onPress={() => onPreviewBundle?.(bundle)}
+                    />
+                    <Button
+                      title={isInstalling ? 'Adding...' : 'Add Question Set'}
+                      variant="primary"
+                      size="sm"
+                      icon="plus"
+                      loading={isInstalling}
+                      disabled={isAnyInstalling}
+                      testID={`install-question-set-${bundle.key}`}
+                      style={styles.cardActionBtn}
+                      onPress={() => {
+                        void onInstallBundle(bundle.key);
+                      }}
+                    />
+                  </View>
                 </View>
               );
             })}
@@ -206,5 +245,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
+  },
+  templateActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.xs,
+  },
+  cardActionBtn: {
+    flex: 1,
+    minWidth: 140,
   },
 });

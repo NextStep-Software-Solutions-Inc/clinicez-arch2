@@ -3448,6 +3448,80 @@ export interface ClinicCustomFieldDefinition {
   boundaryMode?: BoundaryMode | null;
 }
 
+export interface CustomFieldTemplateFieldDto {
+  fieldKey: string;
+  label: string;
+  dataType: ClinicCustomFieldDefinition['dataType'];
+  category?: string | null;
+  isRequired: boolean;
+  displayOrder: number;
+  optionsJson?: string | null;
+  placeholder?: string | null;
+  visibilityRuleJson?: string | null;
+  conditionalOptionsJson?: string | null;
+  boundaryMode?: BoundaryMode | null;
+}
+
+export interface CustomFieldTemplateDto {
+  key: string;
+  name: string;
+  description: string;
+  entityType: string;
+  fieldCount: number;
+  fields: CustomFieldTemplateFieldDto[];
+}
+
+export function resolveBackendTemplateKey(templateKey: string): string {
+  const normalizedKey = templateKey.trim().toLowerCase();
+  if (
+    normalizedKey === 'university' ||
+    normalizedKey === 'ustp' ||
+    normalizedKey === 'school_clinic' ||
+    normalizedKey === 'university_ustp'
+  ) {
+    return 'university_ustp';
+  }
+  if (
+    normalizedKey === 'workplace' ||
+    normalizedKey === 'corporate' ||
+    normalizedKey === 'workplace_corporate'
+  ) {
+    return 'workplace_corporate';
+  }
+  if (
+    normalizedKey === 'demographics' ||
+    normalizedKey === 'general' ||
+    normalizedKey === 'general_demographics'
+  ) {
+    return 'general_demographics';
+  }
+  if (
+    normalizedKey === 'intake' ||
+    normalizedKey === 'patient_intake' ||
+    normalizedKey === 'patient_intake_contacts' ||
+    normalizedKey === 'contacts' ||
+    normalizedKey === 'address_emergency' ||
+    normalizedKey === 'intake_contacts'
+  ) {
+    return 'patient_intake_contacts';
+  }
+  if (
+    normalizedKey === 'address' ||
+    normalizedKey === 'addresses' ||
+    normalizedKey === 'patient_intake_address'
+  ) {
+    return 'patient_intake_address';
+  }
+  if (
+    normalizedKey === 'emergency' ||
+    normalizedKey === 'emergency_contacts' ||
+    normalizedKey === 'patient_intake_emergency'
+  ) {
+    return 'patient_intake_emergency';
+  }
+  return templateKey;
+}
+
 export interface MedicalCertificateRecord {
   id: string;
   tenantId: string;
@@ -5521,28 +5595,7 @@ export const clinicService = {
   },
 
   async installTemplateBundle(templateKey: string, entityType = 'ClinicPatient') {
-    const normalizedKey = templateKey.toLowerCase();
-    let backendKey = templateKey;
-    if (normalizedKey === 'university' || normalizedKey === 'ustp' || normalizedKey === 'university_ustp') {
-      backendKey = 'university_ustp';
-    } else if (normalizedKey === 'workplace' || normalizedKey === 'workplace_corporate') {
-      backendKey = 'workplace_corporate';
-    } else if (normalizedKey === 'demographics' || normalizedKey === 'general_demographics') {
-      backendKey = 'general_demographics';
-    } else if (
-      normalizedKey === 'intake' ||
-      normalizedKey === 'patient_intake' ||
-      normalizedKey === 'patient_intake_contacts' ||
-      normalizedKey === 'contacts' ||
-      normalizedKey === 'address_emergency' ||
-      normalizedKey === 'intake_contacts'
-    ) {
-      backendKey = 'patient_intake_contacts';
-    } else if (normalizedKey === 'address' || normalizedKey === 'addresses' || normalizedKey === 'patient_intake_address') {
-      backendKey = 'patient_intake_address';
-    } else if (normalizedKey === 'emergency' || normalizedKey === 'emergency_contacts' || normalizedKey === 'patient_intake_emergency') {
-      backendKey = 'patient_intake_emergency';
-    }
+    const backendKey = resolveBackendTemplateKey(templateKey);
     return clinicApiClient.post<ClinicCustomFieldDefinition[]>('/custom-fields/templates/install', {
       templateKey: backendKey,
       entityType,
@@ -5554,7 +5607,9 @@ export const clinicService = {
   },
 
   async getCustomFieldTemplates(entityType = 'ClinicPatient') {
-    return clinicApiClient.get<any[]>(`/custom-fields/templates?entityType=${encodeURIComponent(entityType)}`);
+    return clinicApiClient.get<CustomFieldTemplateDto[]>(
+      `/custom-fields/templates?entityType=${encodeURIComponent(entityType)}`
+    );
   },
 
   // Clinic Preferences / Settings
