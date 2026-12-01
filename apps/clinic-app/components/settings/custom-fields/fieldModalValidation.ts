@@ -178,7 +178,7 @@ export function formatLiveRulePreview(
 
 export function formatRuleBadgeLabel(
   rule: VisibilityRule,
-  fields: ClinicCustomFieldDefinition[]
+  fields: ReadonlyArray<Pick<ClinicCustomFieldDefinition, 'fieldKey' | 'dataType'>>
 ): string {
   const target = fields.find((f) => f.fieldKey === rule.field);
   const isBoolean = target?.dataType === 'Boolean';
@@ -217,6 +217,101 @@ export function formatRuleBadgeLabel(
   }
 
   return `If ${rule.field} ${opLabel} '${displayVal}'`;
+}
+
+export function parseCustomFieldOptions(optionsJson?: string | null): string[] {
+  if (!optionsJson) return [];
+  try {
+    const parsed = JSON.parse(optionsJson);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => (typeof item === 'string' ? item.trim() : String(item ?? '').trim()))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function parseVisibilityRule(visibilityRuleJson?: string | null): VisibilityRule | null {
+  if (!visibilityRuleJson) return null;
+  try {
+    const parsed = JSON.parse(visibilityRuleJson);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const field =
+      typeof parsed.field === 'string'
+        ? parsed.field
+        : typeof parsed.parentFieldKey === 'string'
+        ? parsed.parentFieldKey
+        : '';
+    if (!field.trim()) return null;
+    const operator: VisibilityRule['operator'] =
+      parsed.operator === 'equals' ||
+      parsed.operator === 'not_equals' ||
+      parsed.operator === 'in' ||
+      parsed.operator === 'contains' ||
+      parsed.operator === 'not_empty'
+        ? parsed.operator
+        : 'equals';
+    return {
+      source: parsed.source === 'static' ? 'static' : 'custom_field',
+      field: field.trim(),
+      operator,
+      value: parsed.value !== undefined ? parsed.value : parsed.expectedValue,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function parseConditionalOptions(
+  conditionalOptionsJson?: string | null
+): ConditionalOptionsConfig | null {
+  if (!conditionalOptionsJson) return null;
+  try {
+    const parsed = JSON.parse(conditionalOptionsJson);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const parentField =
+      typeof parsed.parentField === 'string'
+        ? parsed.parentField.trim()
+        : typeof parsed.parentFieldKey === 'string'
+        ? parsed.parentFieldKey.trim()
+        : '';
+    if (!parentField) return null;
+
+    const rawMapping = parsed.mapping ?? parsed.optionsMap;
+    const mapping: Record<string, string[]> = {};
+    if (rawMapping && typeof rawMapping === 'object' && !Array.isArray(rawMapping)) {
+      for (const [key, val] of Object.entries(rawMapping)) {
+        if (Array.isArray(val)) {
+          mapping[key] = val.map((item) => String(item ?? '').trim()).filter(Boolean);
+        } else if (typeof val === 'string' && val.trim()) {
+          mapping[key] = [val.trim()];
+        }
+      }
+    }
+
+    const defaultOptions = Array.isArray(parsed.defaultOptions)
+      ? parsed.defaultOptions.map((item: unknown) => String(item ?? '').trim()).filter(Boolean)
+      : [];
+
+    return {
+      parentField,
+      mapping,
+      defaultOptions,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function sortCustomFieldsByDisplayOrder<
+  T extends { displayOrder?: number | null; label?: string | null }
+>(fields: readonly T[]): T[] {
+  return [...fields].sort((a, b) => {
+    const orderDiff = (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
+    if (orderDiff !== 0) return orderDiff;
+    return (a.label ?? '').localeCompare(b.label ?? '');
+  });
 }
 
 export function isDateBoundaryModeChanged(

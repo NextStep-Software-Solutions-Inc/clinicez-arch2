@@ -2,15 +2,17 @@ import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { Badge, type BadgeVariant, Button, ThemedText } from '../../ui';
 import { theme } from '../../../constants/theme';
-import {
-  ClinicCustomFieldDefinition,
-  ConditionalOptionsConfig,
-  VisibilityRule,
-} from '../../../services/clinicService';
+import { ClinicCustomFieldDefinition } from '../../../services/clinicService';
 import { resolveCustomFieldPlaceholderPresentation } from '../../custom-fields/DynamicCustomFieldsRenderer';
-import { DATA_TYPE_LABELS, formatRuleBadgeLabel } from './fieldModalValidation';
+import {
+  DATA_TYPE_LABELS,
+  formatRuleBadgeLabel,
+  parseConditionalOptions,
+  parseCustomFieldOptions,
+  parseVisibilityRule,
+} from './fieldModalValidation';
 
-const FIELD_TYPE_BADGE: Record<ClinicCustomFieldDefinition['dataType'], BadgeVariant> = {
+export const FIELD_TYPE_BADGE: Record<ClinicCustomFieldDefinition['dataType'], BadgeVariant> = {
   Text: 'neutral',
   Number: 'primary',
   Date: 'warning',
@@ -33,33 +35,9 @@ export default function CustomFieldRowContent({
   onEdit,
   onDelete,
 }: CustomFieldRowContentProps) {
-  let options: string[] = [];
-  if (field.optionsJson) {
-    try {
-      const parsed = JSON.parse(field.optionsJson);
-      options = Array.isArray(parsed) ? parsed : [];
-    } catch {
-      options = [];
-    }
-  }
-
-  let visibilityRule: VisibilityRule | null = null;
-  if (field.visibilityRuleJson) {
-    try {
-      visibilityRule = JSON.parse(field.visibilityRuleJson);
-    } catch {
-      visibilityRule = null;
-    }
-  }
-
-  let conditionalOptions: ConditionalOptionsConfig | null = null;
-  if (field.conditionalOptionsJson) {
-    try {
-      conditionalOptions = JSON.parse(field.conditionalOptionsJson);
-    } catch {
-      conditionalOptions = null;
-    }
-  }
+  const options = parseCustomFieldOptions(field.optionsJson);
+  const visibilityRule = parseVisibilityRule(field.visibilityRuleJson);
+  const conditionalOptions = parseConditionalOptions(field.conditionalOptionsJson);
 
   const isSingleLineField =
     field.dataType === 'Text' || field.dataType === 'Number' || field.dataType === 'Date';

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
 import { useBreakpoint } from '../../utils/useBreakpoint';
 import {
@@ -16,16 +16,25 @@ import {
 import { theme } from '../../constants/theme';
 import { notify } from '../../utils/feedback';
 import { getDeviceItem, setDeviceItem } from '../../utils/deviceStorage';
-import { clinicService, ClinicCustomFieldDefinition } from '../../services/clinicService';
+import {
+  clinicService,
+  resolveBackendTemplateKey,
+  type ClinicCustomFieldDefinition,
+  type CustomFieldTemplateDto,
+} from '../../services/clinicService';
 import { Chip } from './common';
 import AddEditFieldModal from './AddEditFieldModal';
 import SortableCustomFieldsList, { ReorderControlsMode } from './SortableCustomFieldsList';
-import { formatRuleBadgeLabel } from './custom-fields/fieldModalValidation';
+import {
+  formatRuleBadgeLabel,
+  sortCustomFieldsByDisplayOrder,
+} from './custom-fields/fieldModalValidation';
 import QuestionSetTemplatesCard, {
   TEMPLATE_BUNDLES,
   type TemplateBundlePreset,
 } from './custom-fields/QuestionSetTemplatesCard';
 import CustomFieldRowContent from './custom-fields/CustomFieldRowContent';
+import TemplateBundlePreviewModal from './custom-fields/TemplateBundlePreviewModal';
 
 export { formatRuleBadgeLabel, TEMPLATE_BUNDLES, type TemplateBundlePreset };
 
@@ -67,6 +76,12 @@ export default function CustomFieldsTab({
   const [modalSaveError, setModalSaveError] = useState<string | null>(null);
   const [showTemplatesSection, setShowTemplatesSection] = useState(false);
   const [installingBundle, setInstallingBundle] = useState<string | null>(null);
+  const [templatesCatalog, setTemplatesCatalog] = useState<CustomFieldTemplateDto[] | null>(null);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatesLoadError, setTemplatesLoadError] = useState<string | null>(null);
+  const [previewBundle, setPreviewBundle] = useState<TemplateBundlePreset | null>(null);
+  const templatesLoadedRef = useRef(false);
+  const templatesFetchInFlightRef = useRef(false);
   const [isReordering, setIsReordering] = useState(false);
   const [reorderMode, setReorderMode] = useState<ReorderControlsMode>(() => {
     const saved = getDeviceItem('clinicez_intake_reorder_mode');
@@ -78,7 +93,72 @@ export default function CustomFieldsTab({
     setDeviceItem('clinicez_intake_reorder_mode', mode);
   };
 
-  const sortedFields = [...fields].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
+  const loadTemplatesCatalog = useCallback(async (force = false) => {
+    if (!force && templatesLoadedRef.current) return;
+    if (templatesFetchInFlightRef.current) return;
+    templatesFetchInFlightRef.current = true;
+    setTemplatesLoading(true);
+    setTemplatesLoadError(null);
+    try {
+      const [templates, err] = await clinicService.getCustomFieldTemplates('ClinicPatient');
+      if (err || !templates) {
+        setTemplatesLoadError(
+          err?.message || 'Could not load question set details. Please try again.'
+        );
+        return;
+      }
+      templatesLoadedRef.current = true;
+      setTemplatesCatalog(templates);
+    } catch (error: any) {
+      setTemplatesLoadError(
+        error?.message || 'Could not load question set details. Please try again.'
+      );
+    } finally {
+      templatesFetchInFlightRef.current = false;
+      setTemplatesLoading(false);
+    }
+  }, []);
+
+  const handleToggleTemplatesSection = () => {
+    const next = !showTemplatesSection;
+    setShowTemplatesSection(next);
+    if (next) {
+      void loadTemplatesCatalog();
+    }
+  };
+
+  const handleOpenTemplatesSection = () => {
+    setShowTemplatesSection(true);
+    void loadTemplatesCatalog();
+  };
+
+  const handlePreviewBundle = (bundle: TemplateBundlePreset) => {
+    setPreviewBundle(bundle);
+    void loadTemplatesCatalog();
+  };
+
+  const templatesByKey = useMemo(() => {
+    const map: Record<string, CustomFieldTemplateDto> = {};
+    if (templatesCatalog) {
+      for (const template of templatesCatalog) {
+        if (template?.key) {
+          map[template.key.toLowerCase()] = template;
+        }
+      }
+    }
+    return map;
+  }, [templatesCatalog]);
+
+  const existingFieldKeys = useMemo(
+    () => new Set(fields.map((f) => f.fieldKey.toLowerCase())),
+    [fields]
+  );
+
+  const activePreviewTemplate = previewBundle
+    ? templatesByKey[resolveBackendTemplateKey(previewBundle.key).toLowerCase()] ?? null
+    : null;
+
+  const sortedFields = sortCustomFieldsByDisplayOrder(fields);
   const canDrag = selectedCategory === 'All';
 
   const visibleFields =
@@ -204,26 +284,36 @@ export default function CustomFieldsTab({
     );
   };
 
-  const handleInstallBundle = async (templateKey: string) => {
+  const handleInstallBundle = async (templateKey: string): Promise<boolean> => {
     setInstallingBundle(templateKey);
     const [installed, err] = await clinicService.installTemplateBundle(templateKey);
     setInstallingBundle(null);
     if (err || !installed) {
       notify.error(err?.message || `Could not add question set (${templateKey}).`);
-      return;
+      return false;
     }
     setFields(installed);
     notify.success('Question set added to registration form.');
     await onRefreshFields();
+    return true;
+  };
+
+  const handleInstallFromPreview = async (templateKey: string) => {
+    const ok = await handleInstallBundle(templateKey);
+    if (ok) {
+      setPreviewBundle(null);
+    }
   };
 
   return (
     <View style={styles.container}>
       <QuestionSetTemplatesCard
         expanded={showTemplatesSection}
-        onToggleExpanded={() => setShowTemplatesSection((prev) => !prev)}
+        onToggleExpanded={handleToggleTemplatesSection}
         installingBundle={installingBundle}
         onInstallBundle={handleInstallBundle}
+        onPreviewBundle={handlePreviewBundle}
+        templatesByKey={templatesByKey}
       />
 
       <Card testID="custom-fields-tab">
@@ -309,7 +399,7 @@ export default function CustomFieldsTab({
                   title="No extra registration questions yet"
                   description="Add your own registration questions or choose a ready-made question set."
                   actionTitle="Browse Question Sets"
-                  onAction={() => setShowTemplatesSection(true)}
+                  onAction={handleOpenTemplatesSection}
                 />
               ) : (
                 <SortableCustomFieldsList
@@ -344,6 +434,22 @@ export default function CustomFieldsTab({
         existingFields={fields}
         onSave={handleSaveField}
         saveError={modalSaveError}
+      />
+
+      <TemplateBundlePreviewModal
+        visible={previewBundle !== null}
+        bundle={previewBundle}
+        template={activePreviewTemplate}
+        loading={templatesLoading}
+        loadError={templatesLoadError}
+        onRetry={() => {
+          void loadTemplatesCatalog(true);
+        }}
+        existingFieldKeys={existingFieldKeys}
+        isInstalling={previewBundle !== null && installingBundle === previewBundle.key}
+        installDisabled={installingBundle !== null}
+        onInstall={handleInstallFromPreview}
+        onClose={() => setPreviewBundle(null)}
       />
     </View>
   );
