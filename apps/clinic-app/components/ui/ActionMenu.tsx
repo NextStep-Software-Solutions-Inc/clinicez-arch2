@@ -54,12 +54,15 @@ export default function ActionMenu({
 
   const calculatePosition = useCallback((x: number, y: number, width: number, height: number) => {
     const { width: windowWidth, height: windowHeight } = Dimensions.get('window');
-    const estimatedMenuHeight = items.length * 40 + 16;
+    const estimatedMenuHeight = items.reduce(
+      (sum, item) => sum + (item.hint ? 56 : 40) + (item.dividerBefore ? 10 : 0),
+      16
+    );
     const estimatedMenuWidth = 260;
     const shouldOpenUp = y + height + estimatedMenuHeight > windowHeight - 16;
 
     const top = shouldOpenUp
-      ? Math.max(16, y - estimatedMenuHeight)
+      ? Math.max(16, y - estimatedMenuHeight - 4)
       : Math.min(windowHeight - estimatedMenuHeight - 16, y + height + 4);
 
     const spaceToLeft = x + width;
@@ -83,7 +86,7 @@ export default function ActionMenu({
       ...(targetLeft != null ? { left: targetLeft } : {}),
       ...(targetRight != null ? { right: targetRight } : {}),
     });
-  }, [align, items.length]);
+  }, [align, items]);
 
   const handleOpen = () => {
     if (disabled) return;

@@ -5,7 +5,6 @@ import {
   ScrollView,
   Pressable,
   RefreshControl,
-  Platform,
   useWindowDimensions,
 } from 'react-native';
 import { Alert, notify } from '@utils/feedback';
@@ -14,10 +13,18 @@ import {
   ThemedText,
   Badge,
   Button,
+  Chip,
   Input,
+  SearchBar,
+  ValidatedDateInput,
+  validateDateString,
   Card,
   CardHeader,
   StatCard,
+  AnimatedNumber,
+  Tabs,
+  AnimatedChartPanel,
+  CollapsibleSection,
   Icon,
   EmptyState,
   ErrorState,
@@ -25,11 +32,16 @@ import {
   SkeletonList,
   SkeletonStat,
   Modal,
+  ActionMenu,
+  type ActionMenuItem,
+  type IconName,
+  type TabOption,
 } from '@ui';
 import { ResponsiveLayout } from '@layout';
 import { theme } from '@constants/theme';
 import { useClinic } from '../../context/ClinicContext';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
+import { useIsolatedActionState } from '../../hooks/useIsolatedActionState';
 import {
   parseConfiguredSearchFields,
 } from '../../components/patient/PatientSearchResultRow';
@@ -56,17 +68,19 @@ import {
   formatClinicTime,
 } from '../../services/clinicService';
 import {
-  printReceiptDialog,
   printThermalReceipt,
   printProfessionalReceipt,
   type PrintLetterhead,
   type ReceiptData,
-  type InvoicePdfData,
   type ReceiptItem,
 } from '../../utils/printHelper';
 import {
   type BillingLineItem,
   consolidateLineItems,
+  computeBillingDiscount,
+  parseOptionalNonNegativeNumber,
+  requiresPaymentReference,
+  getPaymentReferenceCopy,
 } from '../../utils/billingUtils';
 
 export type LineItemForm = BillingLineItem;
@@ -123,19 +137,130 @@ interface LoadErrors {
   invoices?: string;
 }
 
-const DISCOUNT_OPTIONS: Array<{ key: DiscountType; label: string }> = [
-  { key: 'None', label: 'Regular' },
-  { key: 'SeniorCitizen', label: 'Senior (20%)' },
-  { key: 'Pwd', label: 'PWD (20%)' },
-  { key: 'PhilHealthKonsulta', label: 'PhilHealth (100%)' },
+const DISCOUNT_OPTIONS: Array<{ key: DiscountType; label: string; icon?: IconName }> = [
+  { key: 'None', label: 'None' },
+  { key: 'SeniorCitizen', label: 'Senior Citizen (20%)', icon: 'discount' },
+  { key: 'Pwd', label: 'PWD (20%)', icon: 'discount' },
+  { key: 'PhilHealthKonsulta', label: 'PhilHealth YAKAP', icon: 'shieldCheck' },
 ];
 
-const PAYMENT_METHODS: PaymentMethod[] = ['Cash', 'GCash', 'Maya', 'CreditCard', 'PhilHealthKonsulta'];
+const PAYMENT_METHOD_OPTIONS: Array<{ key: PaymentMethod; label: string; icon: IconName }> = [
+  { key: 'Cash', label: 'Cash', icon: 'cash' },
+  { key: 'GCash', label: 'GCash', icon: 'smartphone' },
+  { key: 'Maya', label: 'Maya', icon: 'smartphone' },
+  { key: 'CreditCard', label: 'Card', icon: 'billing' },
+  { key: 'PhilHealthKonsulta', label: 'PhilHealth', icon: 'shieldCheck' },
+];
 
-function paymentMethodLabel(method: PaymentMethod): string {
+const CUSTOM_ITEM_CATEGORIES: Array<{ key: string; label: string; icon: IconName }> = [
+  { key: 'Supply', label: 'Supply', icon: 'bandage' },
+  { key: 'Medication', label: 'Medication', icon: 'pill' },
+  { key: 'Service', label: 'Service', icon: 'clipboard' },
+];
+
+const PHILHEALTH_COVERAGE_PRESETS: Array<{ label: string; value: string }> = [
+  { label: '100%', value: '100' },
+  { label: '80%', value: '80' },
+  { label: '50%', value: '50' },
+];
+
+const PHILHEALTH_CAP_PRESETS: Array<{ key: string; label: string; value: string }> = [
+  { key: 'none', label: 'No cap', value: '' },
+  { key: '500', label: '₱500', value: '500' },
+  { key: '1700', label: '₱1,700', value: '1700' },
+  { key: '2000', label: '₱2,000', value: '2000' },
+];
+
+function formatDiscountLabel(type?: DiscountType | string): string {
+  switch (type) {
+    case 'SeniorCitizen':
+      return 'Senior Citizen (20%)';
+    case 'Pwd':
+      return 'PWD (20%)';
+    case 'PhilHealthKonsulta':
+      return 'PhilHealth YAKAP';
+    case 'None':
+    case undefined:
+    case '':
+      return 'None';
+    default:
+      return type;
+  }
+}
+
+function formatPaymentMethodDisplay(method?: PaymentMethod | string): string {
   if (method === 'CreditCard') return 'Card';
-  if (method === 'PhilHealthKonsulta') return 'PhilHealth';
-  return method;
+  if (method === 'PhilHealthKonsulta') return 'PhilHealth YAKAP';
+  return method || 'Cash';
+}
+
+function formatInvoiceStatusLabel(status?: string): string {
+  switch (status) {
+    case 'Draft':
+      return 'Draft SOA';
+    case 'PartiallyPaid':
+      return 'Partially Paid';
+    case 'Paid':
+      return 'Paid';
+    case 'Voided':
+      return 'Voided';
+    case 'Refunded':
+      return 'Refunded';
+    default:
+      return status || 'Open';
+  }
+}
+
+function parsePromissoryNote(notes?: string): {
+  dueDate?: string;
+  reason?: string;
+  guarantor?: string;
+  summary?: string;
+} {
+  if (!notes) return {};
+  const trimmed = notes.trim();
+  const dueDateMatch = trimmed.match(/due on (\d{4}-\d{2}-\d{2}|[^.]+)\./i);
+  const dueDate = dueDateMatch?.[1]?.trim();
+
+  const guarantorMatch = trimmed.match(/\(Guarantor:\s*([^)]+)\)/i);
+  const guarantor = guarantorMatch?.[1]?.trim();
+
+  let cleaned = trimmed
+    .replace(/^\[PROMISSORY NOTE\]\s*/i, '')
+    .replace(/Patient deferred payment due on [^.]+\.\s*/i, '')
+    .replace(/\(Auth:\s*[^)]+\)/gi, '')
+    .replace(/\(Guarantor:\s*[^)]+\)/gi, '')
+    .replace(/\bCreditCard\b/g, 'Card')
+    .replace(/\bDebitCard\b/g, 'Debit Card')
+    .replace(/\bPhilHealthKonsulta\b/g, 'PhilHealth YAKAP')
+    .replace(/\bHmoInsurance\b/g, 'HMO / Insurance')
+    .trim();
+
+  const reasonMatch = cleaned.match(/^Reason:\s*(.+)$/i);
+  const reason = (reasonMatch ? reasonMatch[1] : cleaned).replace(/\.\s*$/, '').trim() || undefined;
+
+  const parts: string[] = [];
+  if (reason) parts.push(reason);
+  if (guarantor) parts.push(`Guarantor: ${guarantor}`);
+  return {
+    dueDate,
+    reason,
+    guarantor,
+    summary: parts.length > 0 ? parts.join(' · ') : undefined,
+  };
+}
+
+function addDaysToIsoDate(isoDate: string, days: number): string {
+  const parts = isoDate.split('-').map((n) => parseInt(n, 10));
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    return getManilaTodayStr();
+  }
+  const utc = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
+  return `${utc.getUTCFullYear()}-${String(utc.getUTCMonth() + 1).padStart(2, '0')}-${String(utc.getUTCDate()).padStart(2, '0')}`;
+}
+
+function getDefaultDeferDueDate(): string {
+  return addDaysToIsoDate(getManilaTodayStr(), 7);
 }
 
 function formatPeso(value?: number | null): string {
@@ -177,10 +302,12 @@ export default function BillingScreen() {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const { width } = useWindowDimensions();
-  const isWide = width >= theme.breakpoints.desktop;
+  const isWide = width >= 1120;
+  const isMobile = width < theme.breakpoints.tablet;
 
   const { facilityName, accreditationNumber, taxIdentificationNumber, letterhead, settings } = useClinic();
   const { current: currentStaff, currentName } = useStaff();
+  const { isBusy: isDocBusy, runAction: runDocAction } = useIsolatedActionState();
 
   const [billingMode, setBillingMode] = usePersistedTab<BillingMode>({
     storageKey: 'clinicez_billing_mode',
@@ -200,6 +327,7 @@ export default function BillingScreen() {
   const [isSearchingRegistry, setIsSearchingRegistry] = useState(false);
   const [hasSearchedRegistry, setHasSearchedRegistry] = useState(false);
   const [isRegistrySearchExpanded, setIsRegistrySearchExpanded] = useState(false);
+  const [serviceSearch, setServiceSearch] = useState('');
   const [services, setServices] = useState<ClinicServiceItem[]>([]);
   const [patients, setPatients] = useState<BillingPatient[]>([]);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
@@ -232,11 +360,14 @@ export default function BillingScreen() {
   // Discount
   const [discountType, setDiscountType] = useState<DiscountType>('None');
   const [discountId, setDiscountId] = useState('');
+  const [philHealthCoveragePct, setPhilHealthCoveragePct] = useState('100');
+  const [philHealthCeilingCap, setPhilHealthCeilingCap] = useState('');
 
   // Payment
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
   const [cashTendered, setCashTendered] = useState('');
   const [referenceNumber, setReferenceNumber] = useState('');
+  const [referenceNumberTouched, setReferenceNumberTouched] = useState(false);
   const [isPartialPayment, setIsPartialPayment] = useState(false);
   const [partialAmount, setPartialAmount] = useState('');
 
@@ -255,11 +386,7 @@ export default function BillingScreen() {
   // Defer / Promissory Note Modal State
   const [deferModalVisible, setDeferModalVisible] = useState(false);
   const [deferReason, setDeferReason] = useState('Patient requested deferred settlement / promissory note signed');
-  const [deferDueDate, setDeferDueDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 7);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  });
+  const [deferDueDate, setDeferDueDate] = useState(getDefaultDeferDueDate);
   const [deferGuarantor, setDeferGuarantor] = useState('');
   const [isDeferring, setIsDeferring] = useState(false);
 
@@ -315,7 +442,7 @@ export default function BillingScreen() {
     const paidByQueueId = new Map<string, string>();
 
     for (const inv of allInvoices) {
-      if (inv.status === 'Voided' || !inv.queueItemId) continue;
+      if (inv.status === 'Voided' || inv.status === 'Refunded' || !inv.queueItemId) continue;
       if (inv.status === 'Draft' || inv.status === 'PartiallyPaid') {
         openSoaByQueueId.set(inv.queueItemId, inv);
       } else if (inv.status === 'Paid') {
@@ -338,7 +465,7 @@ export default function BillingScreen() {
       setRemittance(null);
     } else {
       const totalUnpaidBalances = allInvoices
-        .filter((i) => i.status !== 'Paid' && i.status !== 'Voided')
+        .filter((i) => i.status !== 'Paid' && i.status !== 'Voided' && i.status !== 'Refunded')
         .reduce((sum, i) => sum + (i.balanceDue ?? Math.max(0, i.netAmount - (i.amountPaid ?? 0))), 0);
 
       setRemittance({
@@ -366,6 +493,9 @@ export default function BillingScreen() {
     setPartialAmount('');
     setCashTendered('');
     setReferenceNumber('');
+    setReferenceNumberTouched(false);
+    setPhilHealthCoveragePct('100');
+    setPhilHealthCeilingCap('');
     setSelectedHealthScreening(null);
     setYakapCoverage(null);
     setTrackYakapCoPayment(false);
@@ -388,6 +518,23 @@ export default function BillingScreen() {
       setLineItems(consolidateLineItems(initialItems));
       setDiscountType(p.activeInvoice.discountType || 'None');
       setDiscountId(p.activeInvoice.discountIdNumber || '');
+      if (
+        p.activeInvoice.discountType === 'PhilHealthKonsulta' &&
+        p.activeInvoice.grossAmount > 0 &&
+        p.activeInvoice.discountAmount < p.activeInvoice.grossAmount
+      ) {
+        if (
+          p.activeInvoice.discountPercentage > 0 &&
+          p.activeInvoice.discountPercentage < 100 &&
+          Number.isInteger(p.activeInvoice.discountPercentage)
+        ) {
+          setPhilHealthCoveragePct(String(p.activeInvoice.discountPercentage));
+          setPhilHealthCeilingCap('');
+        } else {
+          setPhilHealthCoveragePct('100');
+          setPhilHealthCeilingCap(String(p.activeInvoice.discountAmount));
+        }
+      }
     } else {
       setActiveInvoice(null);
       setLineItems([]);
@@ -847,26 +994,54 @@ export default function BillingScreen() {
   }, [loadInitialData]);
 
   // Financial Computations
-  const grossAmount = lineItems.reduce((sum, item) => sum + item.price * item.qty, 0);
-  let discountPercentage = 0;
-  if (discountType === 'SeniorCitizen' || discountType === 'Pwd') {
-    discountPercentage = 20;
-  } else if (discountType === 'PhilHealthKonsulta') {
-    discountPercentage = 100;
-  }
-  const discountAmount = Math.round(grossAmount * (discountPercentage / 100));
-  const netAmount = Math.max(0, grossAmount - discountAmount);
+  const grossAmount = Math.round(
+    lineItems.reduce((sum, item) => sum + item.price * item.qty, 0) * 100
+  ) / 100;
+  const discountBreakdown = computeBillingDiscount({
+    grossAmount,
+    discountType,
+    philHealthCoveragePct,
+    philHealthCeilingCap,
+  });
+  const discountPercentage = discountBreakdown.effectivePercentage;
+  const discountAmount = discountBreakdown.discountAmount;
+  const netAmount = discountBreakdown.netAmount;
+  const philHealthCustomPctParam =
+    discountType === 'PhilHealthKonsulta'
+      ? parseOptionalNonNegativeNumber(philHealthCoveragePct) ?? 100
+      : undefined;
+  const philHealthCapParam =
+    discountType === 'PhilHealthKonsulta'
+      ? parseOptionalNonNegativeNumber(philHealthCeilingCap)
+      : undefined;
   const previousPayments = activeInvoice?.amountPaid ?? 0;
-  const balanceDue = Math.max(0, netAmount - previousPayments);
+  const balanceDue = Math.max(0, Math.round((netAmount - previousPayments) * 100) / 100);
+  const paymentReferenceRequired = requiresPaymentReference(paymentMethod);
+  const paymentReferenceCopy = getPaymentReferenceCopy(paymentMethod);
+  const isMissingRequiredReference = paymentReferenceRequired && !referenceNumber.trim();
 
   const parsedPartial = parseFloat(partialAmount);
   const amountToCollect =
     isPartialPayment && !isNaN(parsedPartial) && parsedPartial > 0
-      ? Math.min(balanceDue, parsedPartial)
+      ? Math.min(balanceDue, Math.round(parsedPartial * 100) / 100)
       : balanceDue;
 
   const tenderedVal = parseFloat(cashTendered) || 0;
-  const changeDue = paymentMethod === 'Cash' ? Math.max(0, tenderedVal - amountToCollect) : 0;
+  const changeDue =
+    paymentMethod === 'Cash'
+      ? Math.max(0, Math.round((tenderedVal - amountToCollect) * 100) / 100)
+      : 0;
+
+  const filteredServices = useMemo(() => {
+    const q = serviceSearch.trim().toLowerCase();
+    if (!q) return services;
+    return services.filter(
+      (svc) =>
+        svc.name.toLowerCase().includes(q) ||
+        (svc.code && svc.code.toLowerCase().includes(q)) ||
+        (svc.category && svc.category.toLowerCase().includes(q))
+    );
+  }, [services, serviceSearch]);
 
   const patientChoices =
     selectedPatient && !selectedPatient.isWalkInRetail && !patients.some((p) => p.key === selectedPatient.key)
@@ -928,14 +1103,23 @@ export default function BillingScreen() {
 
   const handleAddCustomItem = () => {
     const name = customItemName.trim();
-    const price = parseFloat(customItemPrice) || 0;
-    const qty = parseInt(customItemQty, 10) || 1;
+    const parsedPrice = parseFloat(customItemPrice);
+    const qty = Math.max(1, parseInt(customItemQty, 10) || 1);
     const targetDoctorId = selectedPatient?.doctorId;
     const targetDoctorName = customItemDoctorName.trim() || selectedPatient?.doctorName || currentName;
     if (!name) {
-      notify.error('Item description is required.');
+      notify.warning('Item description required', {
+        description: 'Enter a description for the custom supply, medication, or service.',
+      });
       return;
     }
+    if (isNaN(parsedPrice) || parsedPrice <= 0) {
+      notify.warning('Invalid unit price', {
+        description: 'Enter a unit price greater than ₱0.00.',
+      });
+      return;
+    }
+    const price = Math.round(parsedPrice * 100) / 100;
 
     setLineItems((prev) => {
       const targetName = name.toLowerCase();
@@ -956,7 +1140,7 @@ export default function BillingScreen() {
 
       if (existingIndex >= 0) {
         return prev.map((item, idx) =>
-          idx === existingIndex ? { ...item, qty: item.qty + Math.max(1, qty) } : item
+          idx === existingIndex ? { ...item, qty: item.qty + qty } : item
         );
       }
 
@@ -968,7 +1152,7 @@ export default function BillingScreen() {
           name,
           category: customItemCategory || 'Supply',
           price,
-          qty: Math.max(1, qty),
+          qty,
           doctorId: targetDoctorId,
           doctorName: targetDoctorName,
         },
@@ -977,28 +1161,39 @@ export default function BillingScreen() {
     setCustomItemName('');
     setCustomItemPrice('');
     setCustomItemQty('1');
+    setCustomItemCategory('Supply');
     setCustomItemModalVisible(false);
-    notify.success(`Added ${name} with clinician attribution.`);
+    notify.success('Custom item added', {
+      description: `${qty} × ${name} (${formatPeso(price)}) added to this invoice.`,
+      icon: 'listChecks',
+    });
   };
 
   const handleDeferPayment = async () => {
     if (!selectedPatient) return;
     if (lineItems.length === 0) {
-      Alert.alert('Empty invoice', 'Add at least one billable item before generating a promissory note.');
+      notify.warning('Empty invoice', {
+        description: 'Add at least one billable item before deferring payment.',
+      });
       return;
     }
-    if (!deferDueDate.trim()) {
-      notify.error('Promissory due date is mandatory.');
+    const dueValidation = validateDateString(deferDueDate, { boundaryMode: 'futureOrToday' });
+    if (!deferDueDate.trim() || !dueValidation.isValid) {
+      notify.warning('Valid due date required', {
+        description: dueValidation.errorMessage || 'Choose today or a future promissory due date.',
+      });
       return;
     }
     if (!deferReason.trim()) {
-      notify.error('Audit reason for promissory note is mandatory.');
+      notify.warning('Reason required', {
+        description: 'Enter a brief reason for deferring payment.',
+      });
       return;
     }
 
     setIsDeferring(true);
     const guarantorText = deferGuarantor.trim() ? ` (Guarantor: ${deferGuarantor.trim()})` : '';
-    const promissoryNote = `[PROMISSORY NOTE] Patient deferred payment due on ${deferDueDate.trim()}. Reason: ${deferReason.trim()} (Auth: ${currentName || 'Authorized Cashier'})${guarantorText}`.trim();
+    const promissoryNote = `[PROMISSORY NOTE] Patient deferred payment due on ${dueValidation.formattedDate}. Reason: ${deferReason.trim()} (Auth: ${currentName || 'Authorized Cashier'})${guarantorText}`.trim();
 
     try {
       const lineItemsPayload = lineItems.map((l) => ({
@@ -1016,11 +1211,13 @@ export default function BillingScreen() {
         const [updated, err] = await clinicService.updateInvoice(activeInvoice.id, {
           discountType,
           discountIdNumber: discountId,
+          customDiscountPercentage: philHealthCustomPctParam,
+          discountAmountCap: philHealthCapParam,
           notes: promissoryNote,
           lineItems: lineItemsPayload,
         });
         if (err || !updated) {
-          throw new Error(err?.message || 'Unable to update invoice with promissory note.');
+          throw new Error(err?.message || 'Could not update invoice with promissory note.');
         }
       } else {
         const [created, err] = await clinicService.createInvoice({
@@ -1030,12 +1227,14 @@ export default function BillingScreen() {
           attendingDoctorId: selectedPatient.doctorId,
           discountType,
           discountIdNumber: discountId,
+          customDiscountPercentage: philHealthCustomPctParam,
+          discountAmountCap: philHealthCapParam,
           notes: promissoryNote,
           allowDuplicate: true,
           lineItems: lineItemsPayload,
         });
         if (err || !created) {
-          throw new Error(err?.message || 'Unable to create invoice for promissory note.');
+          throw new Error(err?.message || 'Could not create deferred invoice.');
         }
       }
 
@@ -1043,7 +1242,10 @@ export default function BillingScreen() {
         await clinicService.completeQueueItem(selectedPatient.queueItemId);
       }
 
-      notify.success(`Promissory note logged for ${selectedPatient.patientName}. Moved to Unsettled.`);
+      notify.success('Payment deferred', {
+        description: `Promissory note saved for ${selectedPatient.patientName} (due ${dueValidation.formattedDate}). Moved to Unpaid Balances.`,
+        icon: 'overdue',
+      });
       setDeferModalVisible(false);
       setSelectedPatient(null);
       setActiveInvoice(null);
@@ -1051,7 +1253,9 @@ export default function BillingScreen() {
       await loadInitialData();
       setBillingMode('unsettled');
     } catch (err: any) {
-      Alert.alert('Promissory note failed', err?.message || 'Unable to log promissory note.');
+      notify.error('Could not defer payment', {
+        description: err?.message || 'Please check your connection and try again.',
+      });
     } finally {
       setIsDeferring(false);
     }
@@ -1073,15 +1277,53 @@ export default function BillingScreen() {
 
   const handleDiscountTypeChange = (type: DiscountType) => {
     setDiscountType(type);
+    setReferenceNumberTouched(false);
     if (type === 'SeniorCitizen') {
       setDiscountId(currentPatientProfile?.seniorCitizenId || '');
+      setPhilHealthCoveragePct('100');
+      setPhilHealthCeilingCap('');
     } else if (type === 'Pwd') {
       setDiscountId(currentPatientProfile?.pwdId || '');
+      setPhilHealthCoveragePct('100');
+      setPhilHealthCeilingCap('');
     } else if (type === 'PhilHealthKonsulta') {
       setDiscountId(currentPatientProfile?.philHealthNumber || '');
-      setPaymentMethod('PhilHealthKonsulta');
+      const projected = computeBillingDiscount({
+        grossAmount,
+        discountType: 'PhilHealthKonsulta',
+        philHealthCoveragePct,
+        philHealthCeilingCap,
+      });
+      if (projected.netAmount === 0) {
+        setPaymentMethod('PhilHealthKonsulta');
+      } else if (paymentMethod === 'PhilHealthKonsulta') {
+        setPaymentMethod('Cash');
+      }
     } else {
       setDiscountId('');
+      setPhilHealthCoveragePct('100');
+      setPhilHealthCeilingCap('');
+      if (paymentMethod === 'PhilHealthKonsulta') {
+        setPaymentMethod('Cash');
+      }
+    }
+  };
+
+  const handlePhilHealthLimitChange = (nextPct: string, nextCap: string) => {
+    setPhilHealthCoveragePct(nextPct);
+    setPhilHealthCeilingCap(nextCap);
+    const projected = computeBillingDiscount({
+      grossAmount,
+      discountType: 'PhilHealthKonsulta',
+      philHealthCoveragePct: nextPct,
+      philHealthCeilingCap: nextCap,
+    });
+    if (projected.netAmount > 0 && paymentMethod === 'PhilHealthKonsulta') {
+      setPaymentMethod('Cash');
+      setReferenceNumberTouched(false);
+    } else if (projected.netAmount === 0 && grossAmount > 0 && paymentMethod === 'Cash') {
+      setPaymentMethod('PhilHealthKonsulta');
+      setReferenceNumberTouched(false);
     }
   };
 
@@ -1090,15 +1332,48 @@ export default function BillingScreen() {
     printThermalReceipt(lastReceipt, printLetterhead);
   };
 
-  const handlePrintOfficialReceiptPdf = (receipt?: ReceiptSummary | InvoiceRecord) => {
+  const handlePrintOfficialReceiptPdf = async (
+    receipt?: ReceiptSummary | InvoiceRecord,
+    actionKey = 'or-pdf'
+  ) => {
     const target = receipt || lastReceipt;
     if (!target) return;
     const invId = 'invoiceId' in target ? target.invoiceId : ('id' in target ? target.id : undefined);
     if (invId) {
-      openDocument(clinicService.getReceiptPdfUrl(invId));
+      await runDocAction(actionKey, async () => {
+        try {
+          const opened = await openDocument(clinicService.getReceiptPdfUrl(invId));
+          if (!opened) {
+            notify.error('Could not open Receipt PDF', {
+              description: 'The receipt PDF could not be loaded or your browser blocked the popup.',
+            });
+          }
+        } catch {
+          notify.error('Could not open Receipt PDF', {
+            description: 'Please check your connection and try again.',
+          });
+        }
+      });
       return;
     }
     handlePrintProfessionalReceipt(target);
+  };
+
+  const handleOpenInvoicePdf = async (invoiceId: string, actionKey: string) => {
+    await runDocAction(actionKey, async () => {
+      try {
+        const opened = await openDocument(clinicService.getInvoicePdfUrl(invoiceId));
+        if (!opened) {
+          notify.error('Could not open SOA PDF', {
+            description: 'The SOA PDF could not be loaded or your browser blocked the popup.',
+          });
+        }
+      } catch {
+        notify.error('Could not open SOA PDF', {
+          description: 'Please check your connection and try again.',
+        });
+      }
+    });
   };
 
   const handlePrintProfessionalReceipt = (receipt?: ReceiptSummary | InvoiceRecord) => {
@@ -1178,17 +1453,31 @@ export default function BillingScreen() {
     printThermalReceipt(receiptData, printLetterhead);
   };
 
-  const handlePrintReceipt = () => {
-    handlePrintThermalReceipt();
-  };
-
   const handlePrintInvoicePdf = async () => {
-    if (activeInvoice?.id) {
-      openDocument(clinicService.getInvoicePdfUrl(activeInvoice.id));
-      return;
-    }
+    await runDocAction('soa-banner-pdf', async () => {
+      if (activeInvoice?.id) {
+        try {
+          const opened = await openDocument(clinicService.getInvoicePdfUrl(activeInvoice.id));
+          if (!opened) {
+            notify.error('Could not open SOA PDF', {
+              description: 'The SOA PDF could not be loaded or your browser blocked the popup.',
+            });
+          }
+        } catch {
+          notify.error('Could not open SOA PDF', {
+            description: 'Please check your connection and try again.',
+          });
+        }
+        return;
+      }
 
-    if (selectedPatient) {
+      if (!selectedPatient) {
+        notify.warning('Select a patient first', {
+          description: 'Choose a patient and add items before printing an SOA PDF.',
+        });
+        return;
+      }
+
       try {
         const [blob, err] = await clinicService.downloadInvoicePreviewPdf({
           patientId: selectedPatient.patientId,
@@ -1197,6 +1486,8 @@ export default function BillingScreen() {
           attendingDoctorName: selectedPatient.doctorName,
           discountType,
           discountIdNumber: discountId.trim() || undefined,
+          customDiscountPercentage: philHealthCustomPctParam,
+          discountAmountCap: philHealthCapParam,
           lineItems: lineItems.map((li) => ({
             serviceItemId: undefined,
             itemCode: li.code,
@@ -1208,54 +1499,73 @@ export default function BillingScreen() {
           notes: 'Statement of Account Preview',
         });
         if (blob && !err) {
-          openDocumentBlob(blob);
+          const opened = openDocumentBlob(blob);
+          if (!opened) {
+            notify.warning('Popup blocked', {
+              description: 'Allow popups for this site to view the generated SOA PDF.',
+            });
+          }
         } else {
-          notify.error('Unable to generate backend SOA PDF.');
+          notify.error('Could not generate SOA PDF', {
+            description: err?.message || 'Please check your connection and try again.',
+          });
         }
       } catch {
-        notify.error('Failed to stream SOA PDF.');
+        notify.error('Could not generate SOA PDF', {
+          description: 'An unexpected error occurred while preparing the SOA PDF.',
+        });
       }
-    }
+    });
   };
 
   const handleSettlePayment = async () => {
     setLastReceipt(null);
 
     if (!selectedPatient) {
-      Alert.alert('Select a patient', 'Choose the patient to bill before collecting payment.');
+      notify.warning('Select a patient', {
+        description: 'Choose the patient to bill before collecting payment.',
+      });
       return;
     }
 
     if (!currentStaff) {
-      Alert.alert(
-        'Choose who you are working as',
-        "Select your name under 'Working as' in the sidebar so the receipt shows who collected this payment.",
-      );
+      notify.warning('Choose who you are working as', {
+        description: "Select your name under 'Working as' in the sidebar so the receipt shows who collected this payment.",
+      });
       return;
     }
 
     if (lineItems.length === 0) {
-      Alert.alert('Empty invoice', 'Please add at least one billable service or item.');
+      notify.warning('Empty invoice', {
+        description: 'Add at least one billable service or item before collecting payment.',
+      });
       return;
     }
 
     if ((discountType === 'SeniorCitizen' || discountType === 'Pwd') && discountId.trim().length < 3) {
-      notify.error('Enter a valid Senior OSCA ID or PWD ID number (at least 3 characters) to apply the 20% statutory discount.');
+      notify.warning('Valid discount ID required', {
+        description: 'Enter a valid Senior OSCA ID or PWD ID number (at least 3 characters) to apply the 20% statutory discount.',
+      });
       return;
     }
 
     if (amountToCollect <= 0 && balanceDue > 0) {
-      notify.error('No outstanding balance to collect.');
+      notify.warning('No outstanding balance to collect.');
       return;
     }
 
-    if (paymentMethod === 'PhilHealthKonsulta' && !referenceNumber.trim()) {
-      notify.error('Enter a valid PhilHealth claim or transaction reference number to settle this account.');
+    if (requiresPaymentReference(paymentMethod) && !referenceNumber.trim()) {
+      setReferenceNumberTouched(true);
+      notify.warning(paymentReferenceCopy.toastTitle, {
+        description: paymentReferenceCopy.toastDescription,
+      });
       return;
     }
 
     if (paymentMethod === 'Cash' && tenderedVal < amountToCollect) {
-      notify.error(`Insufficient cash tendered. Amount to collect is ${formatPeso(amountToCollect)}.`);
+      notify.warning('Insufficient cash tendered', {
+        description: `Amount to collect is ${formatPeso(amountToCollect)}.`,
+      });
       return;
     }
 
@@ -1264,7 +1574,9 @@ export default function BillingScreen() {
 
     if (isRetail && !effWalkInName) {
       setWalkInCustomerTouched(true);
-      notify.error('Customer name is required for Walk-In Retail POS.');
+      notify.warning('Customer name required', {
+        description: 'Enter a customer name before completing a walk-in sale.',
+      });
       return;
     }
 
@@ -1280,6 +1592,8 @@ export default function BillingScreen() {
       const [updatedInvoice, updateErr] = await clinicService.updateInvoice(activeInvoice.id, {
         discountType,
         discountIdNumber: discountId,
+        customDiscountPercentage: philHealthCustomPctParam,
+        discountAmountCap: philHealthCapParam,
         notes: isPartialPayment && amountToCollect < balanceDue
           ? `Partial payment via ${paymentMethod}`
           : isRetail
@@ -1298,16 +1612,17 @@ export default function BillingScreen() {
 
       if (updateErr || !updatedInvoice) {
         setIsProcessing(false);
-        Alert.alert('Invoice update failed', updateErr?.message || 'The Statement of Account could not be updated. Please try again.');
+        notify.error('Could not update invoice', {
+          description: updateErr?.message || 'The Statement of Account could not be updated. Please try again.',
+        });
         return;
       }
     } else {
       if (selectedPatient.isAlreadyBilled && !allowDuplicate && !isRetail && !selectedPatient.hasAddOnUnbilled) {
         setIsProcessing(false);
-        Alert.alert(
-          'Duplicate invoice blocked',
-          `Invoice #${selectedPatient.existingInvoiceNumber} has already been issued for this queue visit. To bill additional services, check 'Authorize additional / duplicate invoice' below.`,
-        );
+        notify.warning('Duplicate invoice blocked', {
+          description: `Invoice #${selectedPatient.existingInvoiceNumber} was already issued for this visit. Allow an extra bill below to proceed.`,
+        });
         return;
       }
 
@@ -1320,6 +1635,8 @@ export default function BillingScreen() {
         attendingDoctorId: selectedPatient.doctorId,
         discountType,
         discountIdNumber: discountId,
+        customDiscountPercentage: philHealthCustomPctParam,
+        discountAmountCap: philHealthCapParam,
         notes: isPartialPayment && amountToCollect < balanceDue
           ? `Partial payment via ${paymentMethod}`
           : isRetail
@@ -1342,7 +1659,9 @@ export default function BillingScreen() {
 
       if (invErr || !invoice) {
         setIsProcessing(false);
-        Alert.alert('Invoice not created', invErr?.message || 'The invoice could not be created. Please try again.');
+        notify.error('Invoice not created', {
+          description: invErr?.message || 'The invoice could not be created. Please try again.',
+        });
         return;
       }
 
@@ -1414,13 +1733,38 @@ export default function BillingScreen() {
     });
     setReceiptModalVisible(true);
 
+    const remainingAfterPayment = Math.max(0, Math.round((balanceDue - amountToCollect) * 100) / 100);
+    const methodLabel = formatPaymentMethodDisplay(paymentMethod);
     if (isPartialPayment && amountToCollect < balanceDue) {
-      const remaining = Math.max(0, balanceDue - amountToCollect);
-      notify.success(`Partial payment of ${formatPeso(amountToCollect)} recorded. Remaining balance: ${formatPeso(remaining)}.`);
+      notify.success('Partial payment collected', {
+        description: `${formatPeso(amountToCollect)} via ${methodLabel} (OR #${orNumber}). Remaining balance: ${formatPeso(remainingAfterPayment)}.`,
+        icon: 'paymentSettled',
+        action: {
+          label: 'View receipt',
+          icon: 'receiptText',
+          onPress: () => setReceiptModalVisible(true),
+        },
+      });
     } else if (balanceDue === 0) {
-      notify.success(`PhilHealth / zero-balance settlement recorded. Official receipt #${orNumber} issued.`);
+      notify.success('Payment collected', {
+        description: `Zero-balance settlement recorded via ${methodLabel}. OR #${orNumber} issued.`,
+        icon: 'paymentSettled',
+        action: {
+          label: 'View receipt',
+          icon: 'receiptText',
+          onPress: () => setReceiptModalVisible(true),
+        },
+      });
     } else {
-      notify.success(`Payment of ${formatPeso(amountToCollect)} recorded. Invoice settled.`);
+      notify.success('Payment collected', {
+        description: `${formatPeso(amountToCollect)} via ${methodLabel} for ${effWalkInName}. OR #${orNumber}.`,
+        icon: 'paymentSettled',
+        action: {
+          label: 'View receipt',
+          icon: 'receiptText',
+          onPress: () => setReceiptModalVisible(true),
+        },
+      });
     }
 
     // Auto-complete linked queue ticket on full payment settlement (F13)
@@ -1454,26 +1798,33 @@ export default function BillingScreen() {
       }
     }
 
+    const hadExistingInvoice = Boolean(activeInvoice);
     setRemittance(prev =>
       prev
         ? {
-            grossToday: prev.grossToday + grossAmount,
-            cashInDrawer: paymentMethod === 'Cash' ? prev.cashInDrawer + netAmount : prev.cashInDrawer,
-            gcashCollected: paymentMethod === 'GCash' ? prev.gcashCollected + netAmount : prev.gcashCollected,
-            discountsGiven: prev.discountsGiven + discountAmount,
+            grossToday: hadExistingInvoice ? prev.grossToday : prev.grossToday + grossAmount,
+            cashInDrawer: paymentMethod === 'Cash' ? prev.cashInDrawer + amountToCollect : prev.cashInDrawer,
+            gcashCollected: paymentMethod === 'GCash' ? prev.gcashCollected + amountToCollect : prev.gcashCollected,
+            discountsGiven: hadExistingInvoice ? prev.discountsGiven : prev.discountsGiven + discountAmount,
+            totalUnpaidBalances: hadExistingInvoice
+              ? Math.max(0, (prev.totalUnpaidBalances ?? 0) - amountToCollect)
+              : (prev.totalUnpaidBalances ?? 0) + remainingAfterPayment,
           }
         : prev,
     );
-
-    notify.success(`Payment recorded. Official receipt #${orNumber} issued.`);
 
     // Reset billing form to prevent accidental duplicate submission
     if (isRetail) {
       setLineItems([]);
       setCashTendered('');
       setReferenceNumber('');
+      setReferenceNumberTouched(false);
       setDiscountId('');
       setDiscountType('None');
+      setPhilHealthCoveragePct('100');
+      setPhilHealthCeilingCap('');
+      setIsPartialPayment(false);
+      setPartialAmount('');
       setWalkInCustomerName('');
       setWalkInCustomerTouched(false);
       setSelectedPatient({
@@ -1493,8 +1844,13 @@ export default function BillingScreen() {
       setLineItems([]);
       setCashTendered('');
       setReferenceNumber('');
+      setReferenceNumberTouched(false);
       setDiscountId('');
       setDiscountType('None');
+      setPhilHealthCoveragePct('100');
+      setPhilHealthCeilingCap('');
+      setIsPartialPayment(false);
+      setPartialAmount('');
       setAllowDuplicate(false);
     }
 
@@ -1512,9 +1868,10 @@ export default function BillingScreen() {
     <View style={styles.statsRow}>
       {loading ? (
         <>
-          <SkeletonStat style={styles.statItem} />
-          <SkeletonStat style={styles.statItem} />
-          <SkeletonStat style={styles.statItem} />
+          <SkeletonStat style={isMobile ? styles.statItemMobile : styles.statItem} />
+          <SkeletonStat style={isMobile ? styles.statItemMobile : styles.statItem} />
+          <SkeletonStat style={isMobile ? styles.statItemMobile : styles.statItem} />
+          <SkeletonStat style={isMobile ? styles.statItemMobile : styles.statItem} />
         </>
       ) : loadErrors.eod || !remittance ? (
         <ErrorState
@@ -1529,30 +1886,38 @@ export default function BillingScreen() {
           <StatCard
             label="Invoiced today"
             value={formatPeso(remittance.grossToday)}
-            icon="receipt"
-            style={styles.statItem}
+            icon="peso"
+            animated
+            compact={!isWide}
+            style={!isWide ? styles.statItemMobile : styles.statItem}
           />
           <StatCard
             label="Cash in drawer"
             value={formatPeso(remittance.cashInDrawer)}
             icon="cash"
             valueColor={theme.colors.successText}
-            style={styles.statItem}
+            animated
+            compact={!isWide}
+            style={!isWide ? styles.statItemMobile : styles.statItem}
           />
           <StatCard
-            label="GCash collected"
+            label="GCash"
             value={formatPeso(remittance.gcashCollected)}
             icon="smartphone"
             valueColor={theme.colors.primary}
-            style={styles.statItem}
+            animated
+            compact={!isWide}
+            style={!isWide ? styles.statItemMobile : styles.statItem}
           />
           {typeof remittance.totalUnpaidBalances === 'number' && remittance.totalUnpaidBalances > 0 && (
             <StatCard
-              label="Unpaid / Promissory"
+              label="Unpaid balance"
               value={formatPeso(remittance.totalUnpaidBalances)}
-              icon="alertCircle"
+              icon="overdue"
               valueColor={theme.colors.emergencyText}
-              style={styles.statItem}
+              animated
+              compact={!isWide}
+              style={!isWide ? styles.statItemMobile : styles.statItem}
             />
           )}
         </>
@@ -1568,7 +1933,7 @@ export default function BillingScreen() {
     : activePatients;
   const paidInvoicesToday = invoices.filter((i) => i.status === 'Paid');
   const unsettledInvoices = invoices.filter((i) => {
-    if (i.status === 'Paid' || i.status === 'Voided') return false;
+    if (i.status === 'Paid' || i.status === 'Voided' || i.status === 'Refunded') return false;
     const balance = i.balanceDue ?? Math.max(0, i.netAmount - (i.amountPaid ?? 0));
     return balance > 0;
   });
@@ -1590,21 +1955,24 @@ export default function BillingScreen() {
         <View style={styles.chipRow}>
           {patientsToBill.map(p => {
             const isSelected = selectedPatient?.key === p.key;
-            const statusTag = p.hasOpenSoa
-              ? ' (SOA Ready)'
-              : p.hasAddOnUnbilled
-              ? ' (Add-on Unbilled)'
-              : '';
             const isDv = p.isDirectVisit || p.queueNumber?.startsWith('DV-');
             const queueLabel = p.queueNumber ? (isDv ? `Direct • ${p.queueNumber}` : p.queueNumber) : null;
+            const chipLabel = queueLabel ? `${queueLabel} · ${p.patientName}` : p.patientName;
+            const statusMeta = p.hasOpenSoa
+              ? 'SOA Ready'
+              : p.hasAddOnUnbilled
+              ? 'Add-on Unbilled'
+              : undefined;
             return (
-              <Button
+              <Chip
                 key={p.key}
-                size="sm"
-                variant={isSelected ? 'primary' : p.hasOpenSoa ? 'secondary' : 'outline'}
-                title={
-                  (queueLabel ? `${queueLabel} · ${p.patientName}` : p.patientName) + statusTag
-                }
+                size="md"
+                selected={isSelected}
+                tone={p.hasOpenSoa && !isSelected ? 'warning' : 'primary'}
+                icon={isSelected ? 'check' : p.hasOpenSoa ? 'receipt' : 'patient'}
+                label={chipLabel}
+                meta={statusMeta}
+                testID={`billing-patient-chip-${p.key}`}
                 onPress={() => handleSelectPatient(p)}
               />
             );
@@ -1617,14 +1985,16 @@ export default function BillingScreen() {
   const renderBilledAndPaidToday = () => (
     <Card style={styles.billedCard}>
       <CardHeader
-        title="Billed & Paid Today"
-        icon="checkCircle"
+        title="Paid Receipts Today"
+        icon="paymentSettled"
         rightAction={<Badge label={`${paidInvoicesToday.length}`} variant="success" size="sm" />}
       />
       {paidInvoicesToday.length === 0 ? (
-        <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.emptyBilledText}>
-          No invoices have been settled today yet. Paid receipts will appear here for fast reprinting.
-        </ThemedText>
+        <EmptyState
+          icon="paymentSettled"
+          title="No receipts issued today"
+          description="Settled invoices will appear here for quick reprinting and SOA lookup."
+        />
       ) : (
         <View style={styles.billedList}>
           {paidInvoicesToday.map((inv) => {
@@ -1633,9 +2003,38 @@ export default function BillingScreen() {
             const payTime = payment?.paymentDate
               ? formatClinicTime(payment.paymentDate)
               : formatClinicTime(inv.invoiceDate);
+            const orActionKey = `or-pdf-${inv.id}`;
+            const soaActionKey = `soa-pdf-${inv.id}`;
+            const isReceiptBusy = isDocBusy(orActionKey) || isDocBusy(soaActionKey);
+            const mobileReceiptMenuItems: ActionMenuItem[] = [
+              {
+                id: 'thermal',
+                label: 'Print OR (Thermal Paper)',
+                hint: '80mm / 58mm thermal slip',
+                icon: 'print',
+                onPress: () => handleReprintPaidThermal(inv),
+              },
+              {
+                id: 'or-pdf',
+                label: isDocBusy(orActionKey) ? 'Opening OR PDF...' : 'Print OR (PDF)',
+                hint: 'Official Receipt document',
+                icon: 'receiptText',
+                disabled: isDocBusy(orActionKey),
+                onPress: () => handlePrintOfficialReceiptPdf(inv, orActionKey),
+              },
+              {
+                id: 'soa-pdf',
+                label: isDocBusy(soaActionKey) ? 'Opening SOA PDF...' : 'View SOA (PDF)',
+                hint: 'Statement of Account',
+                icon: 'receipt',
+                dividerBefore: true,
+                disabled: isDocBusy(soaActionKey),
+                onPress: () => handleOpenInvoicePdf(inv.id, soaActionKey),
+              },
+            ];
             return (
               <View key={inv.id} style={styles.billedRow}>
-                <View style={styles.flexFill}>
+                <View style={styles.listRowInfo}>
                   <View style={styles.billedTitleRow}>
                     <ThemedText variant="bodyBold" color={theme.colors.text}>
                       {inv.patientName}
@@ -1643,34 +2042,58 @@ export default function BillingScreen() {
                     <Badge label={`OR #${receiptOr}`} variant="success" size="sm" />
                   </View>
                   <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    {payTime} • {payment?.method || 'Cash'} • Net: {formatPeso(inv.netAmount)}
+                    {payTime} • {formatPaymentMethodDisplay(payment?.method)} • Net: {formatPeso(inv.netAmount)}
                     {inv.attendingDoctorName
                       ? ` • ${/^dr\.?\s/i.test(inv.attendingDoctorName.trim()) ? inv.attendingDoctorName.trim() : `Dr. ${inv.attendingDoctorName.trim()}`}`
                       : ''}
                   </ThemedText>
                 </View>
                 <View style={styles.billedActionsRow}>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    icon="print"
-                    title="Print OR (Thermal Paper)"
-                    onPress={() => handleReprintPaidThermal(inv)}
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    icon="fileText"
-                    title="Print OR (PDF)"
-                    onPress={() => handlePrintOfficialReceiptPdf(inv)}
-                  />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    icon="receipt"
-                    title="View SOA (PDF)"
-                    onPress={() => openDocument(clinicService.getInvoicePdfUrl(inv.id))}
-                  />
+                  {isMobile ? (
+                    <ActionMenu
+                      align="left"
+                      triggerAriaLabel={`Receipt actions for ${inv.patientName}`}
+                      items={mobileReceiptMenuItems}
+                      customTrigger={({ open, isOpen }) => (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          icon="print"
+                          rightIcon={isOpen ? 'chevronUp' : 'chevronDown'}
+                          title={isReceiptBusy ? 'Opening...' : 'Receipt actions'}
+                          loading={isReceiptBusy}
+                          onPress={open}
+                          testID={`paid-receipt-actions-${inv.id}`}
+                        />
+                      )}
+                    />
+                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        icon="print"
+                        title="Print OR (Thermal Paper)"
+                        onPress={() => handleReprintPaidThermal(inv)}
+                      />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        icon="receiptText"
+                        title="Print OR (PDF)"
+                        loading={isDocBusy(orActionKey)}
+                        onPress={() => handlePrintOfficialReceiptPdf(inv, orActionKey)}
+                      />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon="receipt"
+                        title="View SOA (PDF)"
+                        loading={isDocBusy(soaActionKey)}
+                        onPress={() => handleOpenInvoicePdf(inv.id, soaActionKey)}
+                      />
+                    </>
+                  )}
                 </View>
               </View>
             );
@@ -1685,114 +2108,205 @@ export default function BillingScreen() {
       visible={receiptModalVisible}
       onClose={() => setReceiptModalVisible(false)}
       title="Payment Received"
+      subtitle={
+        lastReceipt
+          ? `OR #${lastReceipt.orNumber}${facilityName ? ` · ${facilityName}` : ''} · ${lastReceipt.paidAt}`
+          : undefined
+      }
+      maxWidth={540}
+      footer={
+        lastReceipt ? (
+          <View style={styles.modalFooterRow}>
+            {isMobile ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title="Done"
+                  onPress={() => setReceiptModalVisible(false)}
+                />
+                <ActionMenu
+                  align="right"
+                  triggerAriaLabel="Print and download receipt options"
+                  items={[
+                    {
+                      id: 'receipt-modal-thermal',
+                      label: 'Thermal Receipt',
+                      hint: '80mm / 58mm thermal slip',
+                      icon: 'print',
+                      onPress: handlePrintThermalReceipt,
+                    },
+                    {
+                      id: 'receipt-modal-or-pdf',
+                      label: isDocBusy('or-pdf-modal') ? 'Opening Receipt PDF...' : 'Receipt PDF',
+                      hint: 'Official Receipt document',
+                      icon: 'receiptText',
+                      disabled: isDocBusy('or-pdf-modal'),
+                      onPress: () => handlePrintOfficialReceiptPdf(lastReceipt, 'or-pdf-modal'),
+                    },
+                    {
+                      id: 'receipt-modal-soa-pdf',
+                      label: isDocBusy('soa-pdf-modal') ? 'Opening SOA PDF...' : 'SOA PDF',
+                      hint: 'Statement of Account',
+                      icon: 'receipt',
+                      dividerBefore: true,
+                      disabled: !lastReceipt.invoiceId || isDocBusy('soa-pdf-modal'),
+                      onPress: () => {
+                        if (lastReceipt.invoiceId) {
+                          handleOpenInvoicePdf(lastReceipt.invoiceId, 'soa-pdf-modal');
+                        }
+                      },
+                    },
+                  ]}
+                  customTrigger={({ open, isOpen }) => {
+                    const isModalDocBusy = isDocBusy('or-pdf-modal') || isDocBusy('soa-pdf-modal');
+                    return (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        icon="print"
+                        rightIcon={isOpen ? 'chevronUp' : 'chevronDown'}
+                        title={isModalDocBusy ? 'Opening...' : 'Print & PDF'}
+                        loading={isModalDocBusy}
+                        onPress={open}
+                        testID="receipt-modal-actions-menu"
+                      />
+                    );
+                  }}
+                />
+              </>
+            ) : (
+              <>
+                <Button
+                  size="sm"
+                  icon="print"
+                  variant="primary"
+                  title="Thermal Receipt"
+                  onPress={handlePrintThermalReceipt}
+                />
+                <Button
+                  size="sm"
+                  icon="receiptText"
+                  variant="secondary"
+                  title="Receipt PDF"
+                  loading={isDocBusy('or-pdf-modal')}
+                  onPress={() => handlePrintOfficialReceiptPdf(lastReceipt, 'or-pdf-modal')}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  icon="receipt"
+                  title="SOA PDF"
+                  loading={isDocBusy('soa-pdf-modal')}
+                  disabled={!lastReceipt.invoiceId}
+                  onPress={() => {
+                    if (lastReceipt.invoiceId) {
+                      handleOpenInvoicePdf(lastReceipt.invoiceId, 'soa-pdf-modal');
+                    }
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title="Done"
+                  onPress={() => setReceiptModalVisible(false)}
+                />
+              </>
+            )}
+          </View>
+        ) : undefined
+      }
     >
       {lastReceipt && (
         <View style={styles.receiptModalBody}>
           <View style={styles.receiptModalHeader}>
-            <View style={styles.receiptModalIconWrap}>
-              <Icon name="checkCircle" size={theme.sizes.iconLg} color={theme.colors.successText} />
+            <View style={styles.receiptHeroBadge}>
+              <Icon name="paymentSettled" size={theme.sizes.iconLg} color={theme.colors.successText} />
             </View>
-            <ThemedText variant="h3" color={theme.colors.text}>
-              Payment Received
-            </ThemedText>
-            <ThemedText variant="title" color={theme.colors.primary}>
-              OR #{lastReceipt.orNumber}
-            </ThemedText>
-            <ThemedText variant="caption" color={theme.colors.textMuted}>
-              {facilityName ? `${facilityName} • ` : ''}{lastReceipt.paidAt}
-            </ThemedText>
+            <AnimatedNumber
+              value={formatPeso(lastReceipt.netAmount)}
+              variant="h2"
+              color={theme.colors.successText}
+              animateOnMount
+              durationMs={420}
+            />
+            <Badge
+              label={`OR #${lastReceipt.orNumber}`}
+              variant="success"
+              size="sm"
+              style={styles.receiptOrBadge}
+            />
           </View>
 
           <View style={styles.receiptModalInfoCard}>
             <View style={styles.summaryRow}>
               <ThemedText variant="body" color={theme.colors.textSecondary}>
-                Patient Name
+                Patient
               </ThemedText>
-              <ThemedText variant="bodyBold" color={theme.colors.text}>
+              <ThemedText variant="bodyBold" color={theme.colors.text} style={styles.summaryValue}>
                 {lastReceipt.patientName}
               </ThemedText>
             </View>
             <View style={styles.summaryRow}>
               <ThemedText variant="body" color={theme.colors.textSecondary}>
-                Payment Method
+                Payment method
               </ThemedText>
-              <ThemedText variant="bodyBold" color={theme.colors.text}>
-                {lastReceipt.paymentMethod} {lastReceipt.referenceNumber ? `(${lastReceipt.referenceNumber})` : ''}
+              <ThemedText variant="bodyBold" color={theme.colors.text} style={styles.summaryValue}>
+                {formatPaymentMethodDisplay(lastReceipt.paymentMethod)}
+                {lastReceipt.referenceNumber ? ` (${lastReceipt.referenceNumber})` : ''}
               </ThemedText>
             </View>
             <View style={styles.summaryRow}>
               <ThemedText variant="body" color={theme.colors.textSecondary}>
-                Cashier Officer
+                Cashier
               </ThemedText>
-              <ThemedText variant="bodyBold" color={theme.colors.text}>
+              <ThemedText variant="bodyBold" color={theme.colors.text} style={styles.summaryValue}>
                 {lastReceipt.cashierName}
               </ThemedText>
             </View>
             {lastReceipt.discountAmount > 0 && (
               <View style={styles.summaryRow}>
                 <ThemedText variant="body" color={theme.colors.emergencyText}>
-                  Statutory Discount ({lastReceipt.discountType})
+                  Discount ({formatDiscountLabel(lastReceipt.discountType)})
                 </ThemedText>
-                <ThemedText variant="bodyBold" color={theme.colors.emergencyText}>
-                  -{formatPeso(lastReceipt.discountAmount)}
-                </ThemedText>
+                <AnimatedNumber
+                  value={`-${formatPeso(lastReceipt.discountAmount)}`}
+                  variant="bodyBold"
+                  color={theme.colors.emergencyText}
+                  animateOnMount
+                  durationMs={340}
+                  style={styles.summaryValue}
+                />
               </View>
             )}
             <View style={[styles.summaryRow, styles.receiptNetRow]}>
               <ThemedText variant="bodyBold" color={theme.colors.text}>
-                Amount Settled
+                Amount settled
               </ThemedText>
-              <ThemedText variant="h3" color={theme.colors.successText}>
-                {formatPeso(lastReceipt.netAmount)}
-              </ThemedText>
+              <AnimatedNumber
+                value={formatPeso(lastReceipt.netAmount)}
+                variant="h3"
+                color={theme.colors.successText}
+                animateOnMount
+                durationMs={380}
+                style={styles.summaryValue}
+              />
             </View>
             {lastReceipt.change > 0 && (
               <View style={styles.summaryRow}>
                 <ThemedText variant="body" color={theme.colors.textSecondary}>
-                  Change Returned
+                  Change returned
                 </ThemedText>
-                <ThemedText variant="bodyBold" color={theme.colors.text}>
-                  {formatPeso(lastReceipt.change)}
-                </ThemedText>
+                <AnimatedNumber
+                  value={formatPeso(lastReceipt.change)}
+                  variant="bodyBold"
+                  color={theme.colors.text}
+                  animateOnMount
+                  durationMs={340}
+                  style={styles.summaryValue}
+                />
               </View>
             )}
-          </View>
-
-          <View style={styles.receiptModalActions}>
-            <Button
-              size="md"
-              icon="print"
-              variant="primary"
-              title="Print OR (Thermal Paper)"
-              onPress={handlePrintThermalReceipt}
-            />
-            <Button
-              size="md"
-              icon="fileText"
-              variant="secondary"
-              title="Print OR (PDF)"
-              onPress={() => handlePrintOfficialReceiptPdf(lastReceipt || undefined)}
-            />
-            <Button
-              size="md"
-              variant="outline"
-              icon="receipt"
-              title="View SOA (PDF)"
-              onPress={() => {
-                if (lastReceipt.invoiceId) {
-                  openDocument(clinicService.getInvoicePdfUrl(lastReceipt.invoiceId));
-                }
-              }}
-            />
-          </View>
-
-          <View style={styles.receiptModalDoneRow}>
-            <Button
-              size="md"
-              variant="ghost"
-              title="Close"
-              onPress={() => setReceiptModalVisible(false)}
-            />
           </View>
         </View>
       )}
@@ -1847,12 +2361,65 @@ export default function BillingScreen() {
     }
   };
 
-  const renderInvoiceItems = () => (
+  const renderInvoiceItems = () => {
+    const canPrintSoa = Boolean(activeInvoice || (!selectedPatient?.isWalkInRetail && lineItems.length > 0));
+    const mobileInvoiceMenuItems: ActionMenuItem[] = [
+      {
+        id: 'invoice-add-custom',
+        label: 'Custom Supply / Med',
+        hint: 'Add clinic supply, medication, or custom charge',
+        icon: 'plus',
+        onPress: () => {
+          setCustomItemDoctorName(selectedPatient?.doctorName || currentName);
+          setCustomItemModalVisible(true);
+        },
+      },
+      ...(canPrintSoa
+        ? [
+            {
+              id: 'invoice-print-soa',
+              label: isDocBusy('soa-banner-pdf') ? 'Opening SOA PDF...' : 'Print SOA (PDF)',
+              hint: 'Statement of Account document',
+              icon: 'receiptText' as IconName,
+              dividerBefore: true,
+              disabled: isDocBusy('soa-banner-pdf'),
+              onPress: handlePrintInvoicePdf,
+            },
+          ]
+        : []),
+    ];
+
+    return (
     <Card>
       <CardHeader
         title="Invoice items"
-        icon="receipt"
-        rightAction={<Badge label={`${lineItems.length}`} variant="neutral" />}
+        icon="listChecks"
+        rightAction={
+          isMobile ? (
+            <View style={styles.cardHeaderRightRow}>
+              <Badge label={`${lineItems.length}`} variant="neutral" />
+              <ActionMenu
+                align="right"
+                triggerAriaLabel="Invoice item actions"
+                items={mobileInvoiceMenuItems}
+                customTrigger={({ open, isOpen }) => (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    icon="receiptText"
+                    rightIcon={isOpen ? 'chevronUp' : 'chevronDown'}
+                    title="Actions"
+                    loading={isDocBusy('soa-banner-pdf')}
+                    onPress={open}
+                    testID="billing-invoice-actions-menu"
+                  />
+                )}
+              />
+            </View>
+          ) : (
+            <Badge label={`${lineItems.length}`} variant="neutral" />
+          )
+        }
       />
 
       {isSelectedYakapScreening && (
@@ -1891,7 +2458,7 @@ export default function BillingScreen() {
                 : ''}
             </ThemedText>
           ) : null}
-          <View style={styles.yakapCopayRow}>
+          <View style={styles.yakapCopayToggleRow}>
             <Button
               size="xs"
               variant={trackYakapCoPayment ? 'primary' : 'outline'}
@@ -1917,48 +2484,53 @@ export default function BillingScreen() {
                 }
               }}
             />
-            {trackYakapCoPayment ? (
-              <View style={styles.yakapCopayInputWrap}>
-                <Input
-                  label="Optional Co-Payment (₱)"
-                  keyboardType="numeric"
-                  placeholder="0.00"
-                  value={yakapCoPaymentAmount}
-                  onChangeText={(val) => {
-                    setYakapCoPaymentAmount(val);
-                    upsertYakapCoPaymentLineItem(true, val);
-                  }}
-                />
-              </View>
-            ) : null}
           </View>
+          <CollapsibleSection expanded={trackYakapCoPayment}>
+            <View style={styles.yakapCopayInputWrap}>
+              <Input
+                label="Optional Co-Payment (₱)"
+                keyboardType="numeric"
+                placeholder="0.00"
+                value={yakapCoPaymentAmount}
+                onChangeText={(val) => {
+                  setYakapCoPaymentAmount(val);
+                  upsertYakapCoPaymentLineItem(true, val);
+                }}
+              />
+            </View>
+          </CollapsibleSection>
         </View>
       )}
 
       {activeInvoice && (
         <View style={styles.soaHeaderBanner}>
-          <Icon name="receipt" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
-          <View style={styles.flexFill}>
-            <ThemedText variant="bodyBold" color={theme.colors.primaryDark}>
-              Statement of Account: #{activeInvoice.invoiceNumber}
-            </ThemedText>
-            <ThemedText variant="caption" color={theme.colors.primaryDark}>
-              {activeInvoice.attendingDoctorName
-                ? `Attending: ${/^dr\.?\s/i.test(activeInvoice.attendingDoctorName.trim()) ? activeInvoice.attendingDoctorName.trim() : `Dr. ${activeInvoice.attendingDoctorName.trim()}`} • `
-                : ''}
-              Status: {activeInvoice.status}
-            </ThemedText>
+          <View style={styles.soaBannerLead}>
+            <Icon name="receipt" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
+            <View style={styles.flexFill}>
+              <ThemedText variant="bodyBold" color={theme.colors.primaryDark}>
+                Statement of Account: #{activeInvoice.invoiceNumber}
+              </ThemedText>
+              <ThemedText variant="caption" color={theme.colors.primaryDark}>
+                {activeInvoice.attendingDoctorName
+                  ? `Attending: ${/^dr\.?\s/i.test(activeInvoice.attendingDoctorName.trim()) ? activeInvoice.attendingDoctorName.trim() : `Dr. ${activeInvoice.attendingDoctorName.trim()}`} • `
+                  : ''}
+                Status: {formatInvoiceStatusLabel(activeInvoice.status)}
+              </ThemedText>
+            </View>
           </View>
-          <View style={styles.chipRow}>
-            <Button
-              size="sm"
-              variant="outline"
-              icon="fileText"
-              title="Print SOA (PDF)"
-              onPress={handlePrintInvoicePdf}
-            />
+          <View style={styles.soaBannerActions}>
+            {!isMobile && (
+              <Button
+                size="sm"
+                variant="outline"
+                icon="receiptText"
+                title="Print SOA (PDF)"
+                loading={isDocBusy('soa-banner-pdf')}
+                onPress={handlePrintInvoicePdf}
+              />
+            )}
             <Badge
-              label={activeInvoice.status === 'Draft' ? 'Draft SOA' : activeInvoice.status}
+              label={formatInvoiceStatusLabel(activeInvoice.status)}
               variant={activeInvoice.status === 'Draft' ? 'warning' : 'info'}
               size="sm"
             />
@@ -1968,36 +2540,41 @@ export default function BillingScreen() {
 
       {!activeInvoice && lineItems.length > 0 && (
         <View style={styles.soaHeaderBanner}>
-          <Icon name="receipt" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
-          <View style={styles.flexFill}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <ThemedText variant="bodyBold" color={theme.colors.primaryDark}>
+          <View style={styles.soaBannerLead}>
+            <Icon name="receipt" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
+            <View style={styles.flexFill}>
+              <View style={styles.inlineBadgeRow}>
+                <ThemedText variant="bodyBold" color={theme.colors.primaryDark}>
+                  {selectedPatient?.isWalkInRetail
+                    ? 'Walk-In Retail Cart'
+                    : selectedPatient?.hasAddOnUnbilled
+                    ? 'Supplemental Statement of Account'
+                    : 'Draft Statement of Account'}
+                </ThemedText>
+                {selectedPatient?.hasAddOnUnbilled && (
+                  <Badge label="Add-on Unbilled" variant="warning" size="sm" />
+                )}
+              </View>
+              <ThemedText variant="caption" color={theme.colors.primaryDark}>
                 {selectedPatient?.isWalkInRetail
-                  ? 'Walk-In Retail Cart'
+                  ? `Customer: ${selectedPatient.patientName || '(Name required)'} • OTC medicines & supplies`
                   : selectedPatient?.hasAddOnUnbilled
-                  ? 'Supplemental Statement of Account'
-                  : 'Draft Statement of Account'}
+                  ? `${selectedPatient?.doctorName ? `Attending: Dr. ${selectedPatient.doctorName} • ` : ''}Add-on unbilled procedures for ${selectedPatient.queueNumber || 'this encounter'}`
+                  : `${selectedPatient?.doctorName ? `Attending: Dr. ${selectedPatient.doctorName} • ` : ''}Auto-populated from today's encounter & procedures`}
               </ThemedText>
-              {selectedPatient?.hasAddOnUnbilled && (
-                <Badge label="Add-on Unbilled" variant="warning" size="sm" />
-              )}
             </View>
-            <ThemedText variant="caption" color={theme.colors.primaryDark}>
-              {selectedPatient?.isWalkInRetail
-                ? `Customer: ${selectedPatient.patientName || '(Name required)'} • OTC medicines & supplies`
-                : selectedPatient?.hasAddOnUnbilled
-                ? `${selectedPatient?.doctorName ? `Attending: Dr. ${selectedPatient.doctorName} • ` : ''}Add-on unbilled procedures for ${selectedPatient.queueNumber || 'this encounter'}`
-                : `${selectedPatient?.doctorName ? `Attending: Dr. ${selectedPatient.doctorName} • ` : ''}Auto-populated from today's encounter & procedures`}
-            </ThemedText>
           </View>
-          {!selectedPatient?.isWalkInRetail && (
-            <Button
-              size="sm"
-              variant="outline"
-              icon="fileText"
-              title="Print SOA (PDF)"
-              onPress={handlePrintInvoicePdf}
-            />
+          {!selectedPatient?.isWalkInRetail && !isMobile && (
+            <View style={styles.soaBannerActions}>
+              <Button
+                size="sm"
+                variant="outline"
+                icon="receiptText"
+                title="Print SOA (PDF)"
+                loading={isDocBusy('soa-banner-pdf')}
+                onPress={handlePrintInvoicePdf}
+              />
+            </View>
           )}
         </View>
       )}
@@ -2023,65 +2600,85 @@ export default function BillingScreen() {
       ) : (
         lineItems.map(item => (
           <View key={item.id} style={styles.lineItemRow}>
-            <View style={styles.flexFill}>
+            <View style={styles.lineItemInfo}>
               <ThemedText variant="bodyBold">{item.name}</ThemedText>
               <ThemedText variant="caption" color={theme.colors.textMuted}>
                 {item.category}{item.doctorName ? ` • ${item.doctorName.startsWith('Dr.') ? item.doctorName : `Dr. ${item.doctorName}`}` : ''} · {formatPeso(item.price)}
               </ThemedText>
             </View>
-            <View style={styles.qtyStepperRow}>
-              <Button
-                variant="ghost"
-                size="xs"
-                icon="minus"
-                iconOnly
-                onPress={() => handleUpdateQty(item.id, item.qty - 1)}
-                accessibilityLabel={`Decrease quantity of ${item.name}`}
+            <View style={styles.lineItemControls}>
+              <View style={styles.qtyStepperRow}>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  icon="minus"
+                  iconOnly
+                  onPress={() => handleUpdateQty(item.id, item.qty - 1)}
+                  accessibilityLabel={`Decrease quantity of ${item.name}`}
+                />
+                <ThemedText variant="bodyBold" style={styles.qtyText}>
+                  {item.qty}
+                </ThemedText>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  icon="plus"
+                  iconOnly
+                  onPress={() => handleUpdateQty(item.id, item.qty + 1)}
+                  accessibilityLabel={`Increase quantity of ${item.name}`}
+                />
+              </View>
+              <AnimatedNumber
+                value={formatPeso(item.price * item.qty)}
+                variant="bodyBold"
+                color={theme.colors.primary}
+                animateOnMount={false}
+                durationMs={260}
+                style={styles.lineItemAmount}
               />
-              <ThemedText variant="bodyBold" style={styles.qtyText}>
-                {item.qty}
-              </ThemedText>
               <Button
-                variant="ghost"
+                variant="dangerGhost"
                 size="xs"
-                icon="plus"
+                icon="close"
                 iconOnly
-                onPress={() => handleUpdateQty(item.id, item.qty + 1)}
-                accessibilityLabel={`Increase quantity of ${item.name}`}
+                onPress={() => handleRemoveItem(item.id)}
+                accessibilityLabel={`Remove ${item.name}`}
               />
             </View>
-            <ThemedText variant="bodyBold" color={theme.colors.primary}>
-              {formatPeso(item.price * item.qty)}
-            </ThemedText>
-            <Button
-              variant="dangerGhost"
-              size="xs"
-              icon="close"
-              iconOnly
-              onPress={() => handleRemoveItem(item.id)}
-              accessibilityLabel={`Remove ${item.name}`}
-            />
           </View>
         ))
       )}
 
-      <View style={styles.customItemActionRow}>
-        <Button
-          size="sm"
-          variant="secondary"
-          icon="plus"
-          title="+ Custom Supply / Med"
-          onPress={() => {
-            setCustomItemDoctorName(selectedPatient?.doctorName || currentName);
-            setCustomItemModalVisible(true);
-          }}
-        />
-      </View>
+      {!isMobile && (
+        <View style={styles.customItemActionRow}>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon="plus"
+            title="Custom Supply / Med"
+            onPress={() => {
+              setCustomItemDoctorName(selectedPatient?.doctorName || currentName);
+              setCustomItemModalVisible(true);
+            }}
+          />
+        </View>
+      )}
 
       <View style={styles.catalogSection}>
         <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
           Add a service
         </ThemedText>
+        {!loading && !loadErrors.services && services.length > 6 && (
+          <SearchBar
+            size="sm"
+            value={serviceSearch}
+            onChangeText={setServiceSearch}
+            onClear={() => setServiceSearch('')}
+            placeholder="Filter services by name, code, or category..."
+            accessibilityLabel="Filter billable services"
+            testID="billing-service-search"
+          />
+        )}
         {loading ? (
           <View style={styles.chipRow}>
             <Skeleton width={theme.sizes.sidebarWidth / 2} height={theme.sizes.controlSm} radius={theme.radii.sm} />
@@ -2096,227 +2693,322 @@ export default function BillingScreen() {
             title="No services in the catalog"
             description="Add services to the fee schedule in Settings to bill them here."
           />
+        ) : filteredServices.length === 0 ? (
+          <ThemedText variant="caption" color={theme.colors.textMuted}>
+            No services match "{serviceSearch.trim()}".
+          </ThemedText>
         ) : (
           <View style={styles.chipRow}>
-            {services.map((svc) => (
-              <Pressable
+            {filteredServices.map((svc) => (
+              <Chip
                 key={svc.id}
-                style={styles.servicePriceChip}
+                icon="plus"
+                label={svc.name}
+                meta={formatPeso(svc.standardPrice)}
+                size="md"
+                tone="primary"
                 onPress={() => handleAddService(svc)}
-                accessibilityRole="button"
                 accessibilityLabel={`Add service ${svc.name} for ${formatPeso(svc.standardPrice)}`}
-              >
-                <Icon name="plus" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                <ThemedText variant="smallBold" color={theme.colors.text}>
-                  {svc.name}
-                </ThemedText>
-                <View style={styles.servicePriceBadge}>
-                  <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
-                    {formatPeso(svc.standardPrice)}
-                  </ThemedText>
-                </View>
-              </Pressable>
+              />
             ))}
           </View>
         )}
       </View>
     </Card>
-  );
+    );
+  };
 
   const renderDiscounts = () => (
     <Card>
-      <CardHeader title="Discounts" icon="tag" />
+      <CardHeader title="Discounts" icon="discount" />
       <View style={styles.chipRow}>
         {DISCOUNT_OPTIONS.map(d => (
-          <Button
+          <Chip
             key={d.key}
-            size="sm"
-            variant={discountType === d.key ? 'primary' : 'secondary'}
-            title={d.label}
+            size="md"
+            selected={discountType === d.key}
+            tone="primary"
+            icon={d.icon}
+            label={d.label}
+            testID={`billing-discount-${d.key}`}
             onPress={() => handleDiscountTypeChange(d.key)}
           />
         ))}
       </View>
 
-      {(discountType === 'SeniorCitizen' || discountType === 'Pwd') && (
-        <Input
-          label={discountType === 'SeniorCitizen' ? 'Senior Citizen OSCA ID number' : 'PWD ID number'}
-          placeholder="ID number"
-          value={discountId}
-          onChangeText={setDiscountId}
-          required
+      <CollapsibleSection expanded={discountType === 'SeniorCitizen' || discountType === 'Pwd'}>
+        <View style={styles.collapsibleField}>
+          <Input
+            label={discountType === 'SeniorCitizen' ? 'Senior Citizen OSCA ID number' : 'PWD ID number'}
+            placeholder="ID number"
+            value={discountId}
+            onChangeText={setDiscountId}
+            required
+          />
+        </View>
+      </CollapsibleSection>
+
+      <CollapsibleSection expanded={discountType === 'PhilHealthKonsulta'}>
+        <View style={styles.philHealthPanel} testID="billing-philhealth-ceiling-panel">
+          <Input
+            label="PhilHealth Identification Number (PIN)"
+            placeholder="e.g. 12-345678901-2"
+            value={discountId}
+            onChangeText={setDiscountId}
+            testID="billing-philhealth-pin-input"
+          />
+
+          <View style={styles.philHealthCeilingRow}>
+            <View style={styles.philHealthFieldWrap}>
+              <Input
+                label="Coverage (%)"
+                keyboardType="numeric"
+                placeholder="100"
+                value={philHealthCoveragePct}
+                onChangeText={(val) => handlePhilHealthLimitChange(val, philHealthCeilingCap)}
+                helperText="0–100% of gross charges"
+                testID="billing-philhealth-coverage-pct"
+              />
+            </View>
+            <View style={styles.philHealthFieldWrap}>
+              <Input
+                label="Benefit ceiling cap (₱)"
+                keyboardType="numeric"
+                placeholder="No limit"
+                value={philHealthCeilingCap}
+                onChangeText={(val) => handlePhilHealthLimitChange(philHealthCoveragePct, val)}
+                helperText="Optional max peso benefit"
+                testID="billing-philhealth-ceiling-cap"
+              />
+            </View>
+          </View>
+
+          <View style={styles.philHealthPresetRow}>
+            {PHILHEALTH_COVERAGE_PRESETS.map((preset) => (
+              <Chip
+                key={preset.value}
+                size="sm"
+                tone="primary"
+                selected={(philHealthCoveragePct.trim() || '100') === preset.value}
+                label={preset.label}
+                testID={`billing-philhealth-pct-${preset.value}`}
+                onPress={() => handlePhilHealthLimitChange(preset.value, philHealthCeilingCap)}
+              />
+            ))}
+            {PHILHEALTH_CAP_PRESETS.map((preset) => (
+              <Chip
+                key={preset.key}
+                size="sm"
+                tone="neutral"
+                selected={philHealthCeilingCap.trim() === preset.value}
+                label={preset.label}
+                testID={`billing-philhealth-cap-${preset.key}`}
+                onPress={() => handlePhilHealthLimitChange(philHealthCoveragePct, preset.value)}
+              />
+            ))}
+          </View>
+
+          {grossAmount > 0 && (
+            <View style={styles.philHealthSummaryBox} testID="billing-philhealth-coverage-summary">
+              <Icon
+                name="shieldCheck"
+                size={theme.sizes.iconSm}
+                color={discountBreakdown.netAmount > 0 ? theme.colors.warningText : theme.colors.successText}
+              />
+              <ThemedText
+                variant="caption"
+                color={discountBreakdown.netAmount > 0 ? theme.colors.warningText : theme.colors.successText}
+                style={styles.flexFill}
+              >
+                {discountBreakdown.ceilingApplied && discountBreakdown.appliedCap !== undefined
+                  ? `PhilHealth covers ${formatPeso(discountBreakdown.discountAmount)} (capped at ${formatPeso(discountBreakdown.appliedCap)} ceiling) · Patient co-pay: ${formatPeso(discountBreakdown.netAmount)}`
+                  : discountBreakdown.netAmount > 0
+                  ? `PhilHealth covers ${discountBreakdown.effectivePercentage}% (${formatPeso(discountBreakdown.discountAmount)}) · Patient co-pay: ${formatPeso(discountBreakdown.netAmount)}`
+                  : `Full PhilHealth coverage (${formatPeso(discountBreakdown.discountAmount)}) · ₱0.00 patient balance`}
+              </ThemedText>
+            </View>
+          )}
+        </View>
+      </CollapsibleSection>
+    </Card>
+  );
+
+  const renderPayment = () => {
+    const activeTargetLabel = selectedPatient
+      ? selectedPatient.isWalkInRetail
+        ? walkInCustomerName.trim() || 'Walk-in customer'
+        : selectedPatient.patientName
+      : null;
+
+    const paymentSplitOptions: TabOption<'full' | 'partial'>[] = [
+      { value: 'full', label: 'Full payment' },
+      { value: 'partial', label: 'Partial payment' },
+    ];
+
+    const exactStr = amountToCollect.toFixed(2);
+    const remainingAfterPartial = Math.max(0, Math.round((balanceDue - amountToCollect) * 100) / 100);
+
+    return (
+      <Card>
+        <CardHeader
+          title="Payment"
+          icon="handCoins"
+          rightAction={
+            activeTargetLabel ? (
+              <Badge
+                label={activeTargetLabel}
+                variant={selectedPatient?.isWalkInRetail ? 'info' : 'primary'}
+                icon="patient"
+                size="sm"
+              />
+            ) : undefined
+          }
         />
-      )}
-    </Card>
-  );
+        <View style={styles.chipRow}>
+          {PAYMENT_METHOD_OPTIONS.map(m => (
+            <Chip
+              key={m.key}
+              size="md"
+              selected={paymentMethod === m.key}
+              tone="primary"
+              icon={m.icon}
+              label={m.label}
+              testID={`billing-method-${m.key}`}
+              onPress={() => {
+                setPaymentMethod(m.key);
+                setReferenceNumberTouched(false);
+              }}
+            />
+          ))}
+        </View>
 
-  const renderPayment = () => (
-    <Card>
-      <CardHeader title="Payment" icon="billing" />
-      <View style={styles.chipRow}>
-        {PAYMENT_METHODS.map(m => (
-          <Button
-            key={m}
-            size="sm"
-            variant={paymentMethod === m ? 'primary' : 'secondary'}
-            title={paymentMethodLabel(m)}
-            onPress={() => setPaymentMethod(m)}
-          />
-        ))}
-      </View>
-
-      {paymentMethod === 'Cash' ? (
-        <>
-          {balanceDue > 0 && (
-            <View style={styles.paymentModeSegment}>
-              <Pressable
-                style={[styles.paymentModeTab, !isPartialPayment && styles.paymentModeTabActive]}
-                onPress={() => {
-                  setIsPartialPayment(false);
-                  setPartialAmount('');
-                }}
-              >
-                <ThemedText
-                  variant={!isPartialPayment ? 'bodyBold' : 'body'}
-                  color={!isPartialPayment ? theme.colors.primary : theme.colors.textSecondary}
-                >
-                  Full Payment ({formatPeso(balanceDue)})
-                </ThemedText>
-              </Pressable>
-              <Pressable
-                style={[styles.paymentModeTab, isPartialPayment && styles.paymentModeTabActive]}
-                onPress={() => {
+        {balanceDue > 0 && (
+          <View style={styles.paymentModeWrap}>
+            <Tabs
+              variant="segmented"
+              size="sm"
+              fullWidth
+              options={paymentSplitOptions}
+              value={isPartialPayment ? 'partial' : 'full'}
+              onChange={(nextMode) => {
+                if (nextMode === 'partial') {
                   setIsPartialPayment(true);
                   setPartialAmount((balanceDue / 2).toFixed(2));
-                }}
-              >
-                <ThemedText
-                  variant={isPartialPayment ? 'bodyBold' : 'body'}
-                  color={isPartialPayment ? theme.colors.primary : theme.colors.textSecondary}
-                >
-                  Partial Payment
-                </ThemedText>
-              </Pressable>
-            </View>
-          )}
-
-          {isPartialPayment && (
-            <View style={styles.partialPayBox}>
-              <Input
-                label="Partial amount to collect now"
-                keyboardType="numeric"
-                placeholder={balanceDue.toFixed(2)}
-                value={partialAmount}
-                onChangeText={setPartialAmount}
-              />
-              <ThemedText variant="caption" color={theme.colors.textMuted}>
-                Remaining balance after this payment: {formatPeso(Math.max(0, balanceDue - amountToCollect))}
-              </ThemedText>
-            </View>
-          )}
-
-          <Input
-            label="Cash tendered"
-            keyboardType="numeric"
-            placeholder={amountToCollect.toFixed(2)}
-            value={cashTendered}
-            onChangeText={setCashTendered}
-          />
-          <View style={styles.fastCashRow}>
-            <Button
-              size="sm"
-              variant={cashTendered === amountToCollect.toFixed(2) ? 'primary' : 'secondary'}
-              title="Exact"
-              onPress={() => setCashTendered(amountToCollect.toFixed(2))}
-            />
-            <Button
-              size="sm"
-              variant={cashTendered === '100' ? 'primary' : 'secondary'}
-              title="₱100"
-              onPress={() => setCashTendered('100')}
-            />
-            <Button
-              size="sm"
-              variant={cashTendered === '500' ? 'primary' : 'secondary'}
-              title="₱500"
-              onPress={() => setCashTendered('500')}
-            />
-            <Button
-              size="sm"
-              variant={cashTendered === '1000' ? 'primary' : 'secondary'}
-              title="₱1,000"
-              onPress={() => setCashTendered('1000')}
-            />
-          </View>
-          <View style={styles.summaryRow}>
-            <ThemedText variant="body" color={theme.colors.textSecondary}>
-              Change due
-            </ThemedText>
-            <ThemedText variant="bodyBold" color={theme.colors.successText}>
-              {formatPeso(changeDue)}
-            </ThemedText>
-          </View>
-        </>
-      ) : (
-        <>
-          {balanceDue > 0 && (
-            <View style={styles.paymentModeSegment}>
-              <Pressable
-                style={[styles.paymentModeTab, !isPartialPayment && styles.paymentModeTabActive]}
-                onPress={() => {
+                } else {
                   setIsPartialPayment(false);
                   setPartialAmount('');
-                }}
-              >
-                <ThemedText
-                  variant={!isPartialPayment ? 'bodyBold' : 'body'}
-                  color={!isPartialPayment ? theme.colors.primary : theme.colors.textSecondary}
-                >
-                  Full Payment ({formatPeso(balanceDue)})
-                </ThemedText>
-              </Pressable>
-              <Pressable
-                style={[styles.paymentModeTab, isPartialPayment && styles.paymentModeTabActive]}
-                onPress={() => {
-                  setIsPartialPayment(true);
-                  setPartialAmount((balanceDue / 2).toFixed(2));
-                }}
-              >
-                <ThemedText
-                  variant={isPartialPayment ? 'bodyBold' : 'body'}
-                  color={isPartialPayment ? theme.colors.primary : theme.colors.textSecondary}
-                >
-                  Partial Payment
-                </ThemedText>
-              </Pressable>
-            </View>
-          )}
+                }
+              }}
+              testID="billing-payment-split-tabs"
+            />
+          </View>
+        )}
 
-          {isPartialPayment && (
-            <View style={styles.partialPayBox}>
-              <Input
-                label="Partial amount to collect now"
-                keyboardType="numeric"
-                placeholder={balanceDue.toFixed(2)}
-                value={partialAmount}
-                onChangeText={setPartialAmount}
-              />
+        <CollapsibleSection expanded={isPartialPayment && balanceDue > 0}>
+          <View style={styles.partialPayBox}>
+            <Input
+              label="Partial amount to collect now"
+              keyboardType="numeric"
+              placeholder={balanceDue.toFixed(2)}
+              value={partialAmount}
+              onChangeText={setPartialAmount}
+            />
+            <View style={styles.summaryRow}>
               <ThemedText variant="caption" color={theme.colors.textMuted}>
-                Remaining balance after this payment: {formatPeso(Math.max(0, balanceDue - amountToCollect))}
+                Remaining balance after this payment
               </ThemedText>
+              <AnimatedNumber
+                value={formatPeso(remainingAfterPartial)}
+                variant="captionBold"
+                color={theme.colors.textSecondary}
+                animateOnMount={false}
+                durationMs={340}
+                style={styles.summaryValue}
+              />
             </View>
-          )}
+          </View>
+        </CollapsibleSection>
 
+        {paymentMethod === 'Cash' ? (
+          <>
+            <Input
+              label="Cash tendered"
+              keyboardType="numeric"
+              placeholder={exactStr}
+              value={cashTendered}
+              onChangeText={setCashTendered}
+            />
+            <View style={styles.fastCashRow}>
+              <Chip
+                size="sm"
+                selected={cashTendered === exactStr && amountToCollect > 0}
+                tone="primary"
+                label="Exact"
+                testID="billing-fast-cash-exact"
+                onPress={() => setCashTendered(exactStr)}
+              />
+              <Chip
+                size="sm"
+                selected={cashTendered === '100'}
+                tone="primary"
+                label="₱100"
+                testID="billing-fast-cash-100"
+                onPress={() => setCashTendered('100')}
+              />
+              <Chip
+                size="sm"
+                selected={cashTendered === '500'}
+                tone="primary"
+                label="₱500"
+                testID="billing-fast-cash-500"
+                onPress={() => setCashTendered('500')}
+              />
+              <Chip
+                size="sm"
+                selected={cashTendered === '1000'}
+                tone="primary"
+                label="₱1,000"
+                testID="billing-fast-cash-1000"
+                onPress={() => setCashTendered('1000')}
+              />
+            </View>
+            <View style={styles.summaryRow}>
+              <ThemedText variant="body" color={theme.colors.textSecondary}>
+                Change due
+              </ThemedText>
+              <AnimatedNumber
+                value={formatPeso(changeDue)}
+                variant="bodyBold"
+                color={theme.colors.successText}
+                animateOnMount={false}
+                durationMs={340}
+                style={styles.summaryValue}
+              />
+            </View>
+          </>
+        ) : (
           <Input
-            label="Transaction or reference number"
-            placeholder="Reference or approval number"
+            label={paymentReferenceCopy.label}
+            placeholder={paymentReferenceCopy.placeholder}
             value={referenceNumber}
-            onChangeText={setReferenceNumber}
+            onChangeText={(text) => {
+              setReferenceNumber(text);
+              if (!referenceNumberTouched) setReferenceNumberTouched(true);
+            }}
+            onBlur={() => setReferenceNumberTouched(true)}
+            required
+            helperText={paymentReferenceCopy.helperText}
+            error={
+              referenceNumberTouched && !referenceNumber.trim()
+                ? paymentReferenceCopy.missingError
+                : undefined
+            }
+            testID="billing-reference-number-input"
           />
-        </>
-      )}
-    </Card>
-  );
+        )}
+      </Card>
+    );
+  };
 
   const renderTotalsAndSettle = () => (
     <Card>
@@ -2324,23 +3016,43 @@ export default function BillingScreen() {
         <ThemedText variant="body" color={theme.colors.textSecondary}>
           Gross amount
         </ThemedText>
-        <ThemedText variant="bodyBold">{formatPeso(grossAmount)}</ThemedText>
+        <AnimatedNumber
+          value={formatPeso(grossAmount)}
+          variant="bodyBold"
+          animateOnMount={false}
+          durationMs={340}
+          style={styles.summaryValue}
+        />
       </View>
       {discountAmount > 0 && (
         <View style={styles.summaryRow}>
           <ThemedText variant="body" color={theme.colors.emergencyText}>
-            Discount ({discountPercentage}%)
+            {discountType === 'PhilHealthKonsulta'
+              ? discountBreakdown.ceilingApplied && discountBreakdown.appliedCap !== undefined
+                ? `PhilHealth coverage (capped at ${formatPeso(discountBreakdown.appliedCap)})`
+                : `PhilHealth coverage (${discountPercentage}%)`
+              : `Discount (${discountPercentage}%)`}
           </ThemedText>
-          <ThemedText variant="bodyBold" color={theme.colors.emergencyText}>
-            -{formatPeso(discountAmount)}
-          </ThemedText>
+          <AnimatedNumber
+            value={`-${formatPeso(discountAmount)}`}
+            variant="bodyBold"
+            color={theme.colors.emergencyText}
+            animateOnMount={false}
+            durationMs={340}
+            style={styles.summaryValue}
+          />
         </View>
       )}
       <View style={[styles.summaryRow, styles.netRow]}>
         <ThemedText variant="h3">Net total due</ThemedText>
-        <ThemedText variant="title" color={theme.colors.primary}>
-          {formatPeso(netAmount)}
-        </ThemedText>
+        <AnimatedNumber
+          value={formatPeso(netAmount)}
+          variant="title"
+          color={theme.colors.primary}
+          animateOnMount={false}
+          durationMs={340}
+          style={styles.summaryValue}
+        />
       </View>
       {previousPayments > 0 && (
         <>
@@ -2348,25 +3060,35 @@ export default function BillingScreen() {
             <ThemedText variant="body" color={theme.colors.successText}>
               Previously paid
             </ThemedText>
-            <ThemedText variant="bodyBold" color={theme.colors.successText}>
-              -{formatPeso(previousPayments)}
-            </ThemedText>
+            <AnimatedNumber
+              value={`-${formatPeso(previousPayments)}`}
+              variant="bodyBold"
+              color={theme.colors.successText}
+              animateOnMount={false}
+              durationMs={340}
+              style={styles.summaryValue}
+            />
           </View>
           <View style={[styles.summaryRow, styles.netRow]}>
             <ThemedText variant="h3">Remaining balance due</ThemedText>
-            <ThemedText variant="title" color={theme.colors.emergencyText}>
-              {formatPeso(balanceDue)}
-            </ThemedText>
+            <AnimatedNumber
+              value={formatPeso(balanceDue)}
+              variant="title"
+              color={theme.colors.emergencyText}
+              animateOnMount={false}
+              durationMs={340}
+              style={styles.summaryValue}
+            />
           </View>
         </>
       )}
 
       {selectedPatient?.isAlreadyBilled && !activeInvoice && (
         selectedPatient.hasAddOnUnbilled ? (
-          <View style={[styles.duplicateWarningBox, { borderColor: theme.colors.warningBorder, backgroundColor: theme.colors.warningBg }]}>
+          <View style={[styles.duplicateWarningBox, styles.addOnWarningBox]}>
             <Icon name="alertCircle" size={theme.sizes.iconMd} color={theme.colors.warningText} />
             <View style={styles.flexFill}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View style={styles.inlineBadgeRow}>
                 <ThemedText variant="bodyBold" color={theme.colors.warningText}>
                   Add-On Unbilled Procedures
                 </ThemedText>
@@ -2392,8 +3114,8 @@ export default function BillingScreen() {
                 size="xs"
                 title={
                   allowDuplicate
-                    ? '[Authorized] Additional billing permitted'
-                    : 'Authorize additional / duplicate invoice'
+                    ? 'Extra bill allowed'
+                    : 'Allow additional invoice'
                 }
                 onPress={() => setAllowDuplicate((prev) => !prev)}
                 style={styles.overrideCheck}
@@ -2426,7 +3148,7 @@ export default function BillingScreen() {
             lineItems.length === 0 ||
             (amountToCollect <= 0 && balanceDue > 0) ||
             (isPartialPayment && amountToCollect <= 0) ||
-            (paymentMethod === 'PhilHealthKonsulta' && balanceDue === 0 && !referenceNumber.trim()) ||
+            isMissingRequiredReference ||
             (Boolean(selectedPatient.isAlreadyBilled) && !activeInvoice && !allowDuplicate && !selectedPatient.hasAddOnUnbilled && !selectedPatient.isWalkInRetail)
           }
           onPress={handleSettlePayment}
@@ -2437,200 +3159,183 @@ export default function BillingScreen() {
             Enter customer name to collect payment and issue receipt.
           </ThemedText>
         )}
-        {paymentMethod === 'PhilHealthKonsulta' && balanceDue === 0 && !referenceNumber.trim() && (
-          <ThemedText variant="caption" color={theme.colors.emergencyText} style={styles.settleHelperText}>
-            Enter the PhilHealth transaction or claim number above to enable settlement.
+        {selectedPatient && lineItems.length > 0 && isMissingRequiredReference && (
+          <ThemedText
+            variant="caption"
+            color={theme.colors.emergencyText}
+            style={styles.settleHelperText}
+            testID="billing-reference-required-hint"
+          >
+            {paymentReferenceCopy.settleBlockedHint}
           </ThemedText>
         )}
         {selectedPatient && !selectedPatient.isWalkInRetail && lineItems.length > 0 && (
-          <Button
-            variant="outline"
-            size="md"
-            icon="clock"
-            title="Defer / Issue Promissory Note"
-            disabled={isProcessing || isDeferring}
-            onPress={() => {
-              setDeferReason('');
-              const defDate = new Date();
-              defDate.setDate(defDate.getDate() + 7);
-              setDeferDueDate(defDate.toISOString().split('T')[0]);
-              setDeferModalVisible(true);
-            }}
-            style={styles.settleDeferButton}
-          />
+          isMobile ? (
+            <View style={styles.settleMoreMenuWrap}>
+              <ActionMenu
+                align="right"
+                triggerAriaLabel="More billing options"
+                items={[
+                  {
+                    id: 'settle-defer-payment',
+                    label: 'Defer / Issue Promissory Note',
+                    hint: 'Discharge now and collect remaining balance later',
+                    icon: 'overdue',
+                    disabled: isProcessing || isDeferring,
+                    onPress: () => {
+                      setDeferReason('');
+                      setDeferGuarantor('');
+                      setDeferDueDate(getDefaultDeferDueDate());
+                      setDeferModalVisible(true);
+                    },
+                  },
+                  {
+                    id: 'settle-print-soa',
+                    label: isDocBusy('soa-banner-pdf') ? 'Opening SOA PDF...' : 'Print SOA (PDF)',
+                    hint: 'Statement of Account document',
+                    icon: 'receiptText',
+                    dividerBefore: true,
+                    disabled: isDocBusy('soa-banner-pdf'),
+                    onPress: handlePrintInvoicePdf,
+                  },
+                ]}
+                customTrigger={({ open, isOpen }) => (
+                  <Button
+                    variant="outline"
+                    size="md"
+                    icon="overdue"
+                    rightIcon={isOpen ? 'chevronUp' : 'chevronDown'}
+                    title="More billing actions"
+                    disabled={isProcessing || isDeferring}
+                    onPress={open}
+                    style={styles.settleDeferButton}
+                    testID="billing-settle-more-actions"
+                  />
+                )}
+              />
+            </View>
+          ) : (
+            <Button
+              variant="outline"
+              size="md"
+              icon="overdue"
+              title="Defer / Issue Promissory Note"
+              disabled={isProcessing || isDeferring}
+              onPress={() => {
+                setDeferReason('');
+                setDeferGuarantor('');
+                setDeferDueDate(getDefaultDeferDueDate());
+                setDeferModalVisible(true);
+              }}
+              style={styles.settleDeferButton}
+            />
+          )
         )}
       </View>
     </Card>
   );
 
+  useEffect(() => {
+    if (billingMode === 'retail' && !selectedPatient?.isWalkInRetail) {
+      setSelectedPatient({
+        key: 'retail-walk-in',
+        patientId: '',
+        patientName: '',
+        isWalkInRetail: true,
+      });
+      setActiveInvoice(null);
+    }
+  }, [billingMode, selectedPatient?.isWalkInRetail]);
+
+  const handleModeChange = useCallback(
+    (nextMode: BillingMode) => {
+      setBillingMode(nextMode);
+      if (nextMode === 'retail') {
+        setSelectedPatient({
+          key: 'retail-walk-in',
+          patientId: '',
+          patientName: walkInCustomerName.trim(),
+          isWalkInRetail: true,
+        });
+        setActiveInvoice(null);
+        setCurrentPatientProfile(null);
+        setSelectedHealthScreening(null);
+        setYakapCoverage(null);
+        setTrackYakapCoPayment(false);
+        setYakapCoPaymentAmount('');
+      } else if (selectedPatient?.isWalkInRetail) {
+        setSelectedPatient(null);
+        setLineItems([]);
+        setActiveInvoice(null);
+      }
+    },
+    [selectedPatient?.isWalkInRetail, setBillingMode, walkInCustomerName]
+  );
+
+  const modeTabOptions: TabOption<BillingMode>[] = useMemo(
+    () => [
+      {
+        value: 'queue',
+        label: "Today's Queue",
+        icon: 'clock',
+        count: activePatients.length,
+        testID: 'billing-tab-queue',
+      },
+      {
+        value: 'unsettled',
+        label: 'Unpaid Balances',
+        icon: 'overdue',
+        count: unsettledInvoices.length,
+        badgeVariant: unsettledInvoices.length > 0 ? 'emergency' : 'neutral',
+        testID: 'billing-tab-unsettled',
+      },
+      {
+        value: 'paid',
+        label: 'Paid Today',
+        icon: 'paymentSettled',
+        count: paidInvoicesToday.length,
+        testID: 'billing-tab-paid',
+      },
+      {
+        value: 'registry',
+        label: 'Find Patient',
+        icon: 'patientSearch',
+        testID: 'billing-tab-registry',
+      },
+      {
+        value: 'retail',
+        label: 'Walk-In Counter',
+        icon: 'retail',
+        testID: 'billing-tab-retail',
+      },
+    ],
+    [activePatients.length, paidInvoicesToday.length, unsettledInvoices.length]
+  );
+
   const renderModeSwitcher = () => (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={styles.modeSegmentScroll}
-      contentContainerStyle={styles.modeSegment}
-    >
-      <Pressable
-        style={[styles.modeTab, billingMode === 'queue' && styles.modeTabActive]}
-        onPress={() => {
-          setBillingMode('queue');
-          if (selectedPatient?.isWalkInRetail) {
-            setSelectedPatient(null);
-            setLineItems([]);
-            setActiveInvoice(null);
-          }
-        }}
-        accessibilityRole="tab"
-        accessibilityState={{ selected: billingMode === 'queue' }}
-      >
-        <Icon
-          name="clock"
-          size={theme.sizes.iconSm}
-          color={billingMode === 'queue' ? theme.colors.primary : theme.colors.textSecondary}
-        />
-        <ThemedText
-          variant={billingMode === 'queue' ? 'bodyBold' : 'body'}
-          color={billingMode === 'queue' ? theme.colors.primary : theme.colors.textSecondary}
-        >
-          Today's Queue
-        </ThemedText>
-        <Badge
-          label={`${activePatients.length}`}
-          variant={billingMode === 'queue' ? 'primary' : 'neutral'}
-          size="sm"
-        />
-      </Pressable>
-
-      <Pressable
-        style={[styles.modeTab, billingMode === 'unsettled' && styles.modeTabActive]}
-        onPress={() => {
-          setBillingMode('unsettled');
-          if (selectedPatient?.isWalkInRetail) {
-            setSelectedPatient(null);
-            setLineItems([]);
-            setActiveInvoice(null);
-          }
-        }}
-        accessibilityRole="tab"
-        accessibilityState={{ selected: billingMode === 'unsettled' }}
-      >
-        <Icon
-          name="alertCircle"
-          size={theme.sizes.iconSm}
-          color={billingMode === 'unsettled' ? theme.colors.emergencyText : theme.colors.textSecondary}
-        />
-        <ThemedText
-          variant={billingMode === 'unsettled' ? 'bodyBold' : 'body'}
-          color={billingMode === 'unsettled' ? theme.colors.emergencyText : theme.colors.textSecondary}
-        >
-          Unsettled / Promissory
-        </ThemedText>
-        <Badge
-          label={`${unsettledInvoices.length}`}
-          variant={billingMode === 'unsettled' ? 'emergency' : 'neutral'}
-          size="sm"
-        />
-      </Pressable>
-
-      <Pressable
-        style={[styles.modeTab, billingMode === 'paid' && styles.modeTabActive]}
-        onPress={() => {
-          setBillingMode('paid');
-          if (selectedPatient?.isWalkInRetail) {
-            setSelectedPatient(null);
-            setLineItems([]);
-            setActiveInvoice(null);
-          }
-        }}
-        accessibilityRole="tab"
-        accessibilityState={{ selected: billingMode === 'paid' }}
-      >
-        <Icon
-          name="checkCircle"
-          size={theme.sizes.iconSm}
-          color={billingMode === 'paid' ? theme.colors.successText : theme.colors.textSecondary}
-        />
-        <ThemedText
-          variant={billingMode === 'paid' ? 'bodyBold' : 'body'}
-          color={billingMode === 'paid' ? theme.colors.successText : theme.colors.textSecondary}
-        >
-          Billed & Paid Today
-        </ThemedText>
-        <Badge
-          label={`${paidInvoicesToday.length}`}
-          variant={billingMode === 'paid' ? 'success' : 'neutral'}
-          size="sm"
-        />
-      </Pressable>
-
-      <Pressable
-        style={[styles.modeTab, billingMode === 'registry' && styles.modeTabActive]}
-        onPress={() => {
-          setBillingMode('registry');
-          if (selectedPatient?.isWalkInRetail) {
-            setSelectedPatient(null);
-            setLineItems([]);
-            setActiveInvoice(null);
-          }
-        }}
-        accessibilityRole="tab"
-        accessibilityState={{ selected: billingMode === 'registry' }}
-      >
-        <Icon
-          name="search"
-          size={theme.sizes.iconSm}
-          color={billingMode === 'registry' ? theme.colors.primary : theme.colors.textSecondary}
-        />
-        <ThemedText
-          variant={billingMode === 'registry' ? 'bodyBold' : 'body'}
-          color={billingMode === 'registry' ? theme.colors.primary : theme.colors.textSecondary}
-        >
-          Patient Registry Search
-        </ThemedText>
-      </Pressable>
-
-      <Pressable
-        style={[styles.modeTab, billingMode === 'retail' && styles.modeTabActive]}
-        onPress={() => {
-          setBillingMode('retail');
-          setSelectedPatient({
-            key: 'retail-walk-in',
-            patientId: '',
-            patientName: walkInCustomerName.trim(),
-            isWalkInRetail: true,
-          });
-          setActiveInvoice(null);
-          setCurrentPatientProfile(null);
-          setSelectedHealthScreening(null);
-          setYakapCoverage(null);
-          setTrackYakapCoPayment(false);
-          setYakapCoPaymentAmount('');
-        }}
-        accessibilityRole="tab"
-        accessibilityState={{ selected: billingMode === 'retail' }}
-      >
-        <Icon
-          name="pill"
-          size={theme.sizes.iconSm}
-          color={billingMode === 'retail' ? theme.colors.primary : theme.colors.textSecondary}
-        />
-        <ThemedText
-          variant={billingMode === 'retail' ? 'bodyBold' : 'body'}
-          color={billingMode === 'retail' ? theme.colors.primary : theme.colors.textSecondary}
-        >
-          Walk-In Retail POS
-        </ThemedText>
-      </Pressable>
-    </ScrollView>
+    <View style={styles.modeTabsWrap}>
+      <Tabs
+        variant="underline"
+        autoRevealActive
+        edgeFade
+        constantLabelWeight
+        options={modeTabOptions}
+        value={billingMode}
+        onChange={handleModeChange}
+        accessibilityLabel="Billing workspace sections"
+        testID="billing-mode-tabs"
+      />
+    </View>
   );
 
   const renderRetailCustomerCard = () => {
     const isNameMissing = !walkInCustomerName.trim();
     return (
       <Card>
-        <CardHeader title="Walk-In Customer" icon="patient" />
+        <CardHeader title="Walk-in customer" icon="patient" />
         <Input
-          label="Customer Name *"
+          label="Customer name"
+          required
           placeholder="Enter customer name"
           value={walkInCustomerName}
           onChangeText={(text) => {
@@ -2643,7 +3348,7 @@ export default function BillingScreen() {
             );
           }}
           onBlur={() => setWalkInCustomerTouched(true)}
-          helperText="Customer name is required for walk-in retail transactions."
+          helperText="Required for walk-in counter receipts."
           error={walkInCustomerTouched && isNameMissing ? 'Customer name is required.' : undefined}
         />
       </Card>
@@ -2651,14 +3356,14 @@ export default function BillingScreen() {
   };
 
   const renderRegistrySearch = () => {
-    const isPatientSelected = selectedPatient && !selectedPatient.isWalkInRetail;
+    const isPatientSelected = Boolean(selectedPatient && !selectedPatient.isWalkInRetail);
 
     return (
       <>
-        {isPatientSelected && (
+        {isPatientSelected && selectedPatient && (
           <Card style={styles.activePatientCard}>
             <View style={styles.activePatientRow}>
-              <View style={[styles.flexFill, styles.activePatientDetails]}>
+              <View style={[styles.listRowInfo, styles.activePatientDetails]}>
                 <View style={styles.registryResultHeader}>
                   <Icon name="checkCircle" size={theme.sizes.iconMd} color={theme.colors.successText} />
                   <ThemedText variant="h3" color={theme.colors.text}>
@@ -2694,7 +3399,7 @@ export default function BillingScreen() {
               <Button
                 size="sm"
                 variant="outline"
-                icon="search"
+                icon="patientSearch"
                 title={isRegistrySearchExpanded ? 'Hide Search' : 'Change Patient'}
                 onPress={() => setIsRegistrySearchExpanded((prev) => !prev)}
               />
@@ -2702,11 +3407,11 @@ export default function BillingScreen() {
           </Card>
         )}
 
-        {(!isPatientSelected || isRegistrySearchExpanded) && (
+        <CollapsibleSection expanded={!isPatientSelected || isRegistrySearchExpanded}>
           <Card>
             <CardHeader
-              title="Search Patient Registry"
-              icon="search"
+              title="Find a Patient"
+              icon="patientSearch"
               rightAction={
                 registryResults.length > 0 ? (
                   <Badge label={`${registryResults.length} found`} variant="neutral" size="sm" />
@@ -2714,15 +3419,16 @@ export default function BillingScreen() {
               }
             />
             <View style={styles.registrySearchRow}>
-              <View style={styles.flexFill}>
-                <Input
-                  label="Patient Name / MRN / Mobile / PhilHealth"
-                  placeholder="Type name, MRN, phone, or PhilHealth #..."
+              <View style={styles.registrySearchInputWrap}>
+                <SearchBar
                   value={registrySearch}
                   onChangeText={setRegistrySearch}
+                  onClear={handleClearRegistrySearch}
                   onSubmitEditing={handleSearchRegistry}
-                  rightIcon={registrySearch.trim().length > 0 ? 'x' : undefined}
-                  onRightIconPress={handleClearRegistrySearch}
+                  loading={isSearchingRegistry}
+                  placeholder="Search name, MRN, phone, or PhilHealth #..."
+                  accessibilityLabel="Search patient registry by name, MRN, mobile, or PhilHealth number"
+                  testID="billing-registry-search"
                 />
               </View>
               <Button
@@ -2740,7 +3446,7 @@ export default function BillingScreen() {
               <SkeletonList rows={3} rowHeight={theme.sizes.controlMd} />
             ) : hasSearchedRegistry && registryResults.length === 0 ? (
               <EmptyState
-                icon="search"
+                icon="patientSearch"
                 title="No patients found"
                 description="Try searching with a different name, MRN, PhilHealth #, or phone number."
               />
@@ -2817,7 +3523,7 @@ export default function BillingScreen() {
                         isSelected && styles.registryResultItemSelected,
                       ]}
                     >
-                      <View style={styles.flexFill}>
+                      <View style={styles.listRowInfo}>
                         <View style={styles.registryResultHeader}>
                           <ThemedText variant="bodyBold" color={theme.colors.text}>
                             {displayName}
@@ -2856,43 +3562,43 @@ export default function BillingScreen() {
               </ScrollView>
             ) : (
               <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.registrySearchHint}>
-                Enter patient name, MRN, mobile number, or PhilHealth # and tap Search to retrieve their chart and Statement of Account.
+                Enter patient name, MRN, mobile number, or PhilHealth # to open their billing profile and Statement of Account.
               </ThemedText>
             )}
           </Card>
-        )}
+        </CollapsibleSection>
       </>
     );
   };
 
-
   const renderUnsettledPromissory = () => (
     <Card>
       <CardHeader
-        title="Unsettled Accounts & Promissory Notes"
-        icon="alertCircle"
-        rightAction={<Badge label={`${unsettledInvoices.length}`} variant="emergency" size="sm" />}
+        title="Unpaid & Deferred Bills"
+        icon="overdue"
+        rightAction={<Badge label={`${unsettledInvoices.length}`} variant={unsettledInvoices.length > 0 ? 'emergency' : 'neutral'} size="sm" />}
       />
       {unsettledInvoices.length === 0 ? (
         <EmptyState
-          icon="checkCircle"
-          title="No unsettled or promissory accounts"
-          description="Patients with open balances, deferred payments, or promissory notes will appear here for collection."
+          icon="paymentSettled"
+          title="No unpaid or deferred bills"
+          description="Patients with open balances, partial payments, or promissory notes will appear here for collection."
         />
       ) : (
         <View style={styles.unsettledList}>
           {unsettledInvoices.map((inv) => {
-            const dueDateMatch = inv.notes?.match(/due on ([^.]+)\./i);
-            const dueDate = dueDateMatch?.[1];
+            const parsedNote = parsePromissoryNote(inv.notes);
+            const dueDate = parsedNote.dueDate;
             const balance = inv.balanceDue ?? Math.max(0, inv.netAmount - (inv.amountPaid ?? 0));
             const isPromissory = Boolean(
               inv.notes?.includes('[PROMISSORY NOTE]') ||
               inv.notes?.toLowerCase().includes('promissory') ||
               (inv as any).isDeferred
             );
+            const soaActionKey = `unsettled-soa-${inv.id}`;
             return (
               <View key={inv.id} style={styles.unsettledRow}>
-                <View style={styles.flexFill}>
+                <View style={styles.listRowInfo}>
                   <View style={styles.unsettledTitleRow}>
                     <ThemedText variant="bodyBold" color={theme.colors.text}>
                       {inv.patientName}
@@ -2903,7 +3609,7 @@ export default function BillingScreen() {
                     ) : inv.status === 'PartiallyPaid' ? (
                       <Badge label="Partially Paid" variant="warning" size="sm" />
                     ) : (
-                      <Badge label="Unsettled SOA" variant="neutral" size="sm" />
+                      <Badge label="Open Balance" variant="neutral" size="sm" />
                     )}
                     {dueDate && (
                       <Badge label={`Due: ${dueDate}`} variant="emergency" size="sm" />
@@ -2915,27 +3621,71 @@ export default function BillingScreen() {
                       ? ` • ${/^dr\.?\s/i.test(inv.attendingDoctorName.trim()) ? inv.attendingDoctorName.trim() : `Dr. ${inv.attendingDoctorName.trim()}`}`
                       : ''}
                   </ThemedText>
-                  {inv.notes && (
-                    <ThemedText variant="caption" color={theme.colors.emergencyText} numberOfLines={2}>
-                      {inv.notes}
+                  {parsedNote.summary && (
+                    <ThemedText
+                      variant="caption"
+                      color={isPromissory ? theme.colors.emergencyText : theme.colors.textSecondary}
+                      numberOfLines={2}
+                    >
+                      {parsedNote.summary}
                     </ThemedText>
                   )}
                 </View>
                 <View style={styles.unsettledActionsRow}>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    icon="cash"
-                    title="Collect Payment"
-                    onPress={() => handleSelectUnsettledInvoice(inv)}
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    icon="fileText"
-                    title="View SOA (PDF)"
-                    onPress={() => openDocument(clinicService.getInvoicePdfUrl(inv.id))}
-                  />
+                  {isMobile ? (
+                    <ActionMenu
+                      align="left"
+                      triggerAriaLabel={`Bill actions for ${inv.patientName}`}
+                      items={[
+                        {
+                          id: 'unsettled-collect',
+                          label: 'Collect Payment',
+                          hint: `Load ${formatPeso(balance)} balance to cashier`,
+                          icon: 'handCoins',
+                          onPress: () => handleSelectUnsettledInvoice(inv),
+                        },
+                        {
+                          id: 'unsettled-soa',
+                          label: isDocBusy(soaActionKey) ? 'Opening SOA PDF...' : 'View SOA (PDF)',
+                          hint: 'Statement of Account document',
+                          icon: 'receiptText',
+                          dividerBefore: true,
+                          disabled: isDocBusy(soaActionKey),
+                          onPress: () => handleOpenInvoicePdf(inv.id, soaActionKey),
+                        },
+                      ]}
+                      customTrigger={({ open, isOpen }) => (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          icon="handCoins"
+                          rightIcon={isOpen ? 'chevronUp' : 'chevronDown'}
+                          title={isDocBusy(soaActionKey) ? 'Opening...' : 'Bill actions'}
+                          loading={isDocBusy(soaActionKey)}
+                          onPress={open}
+                          testID={`unpaid-bill-actions-${inv.id}`}
+                        />
+                      )}
+                    />
+                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        icon="handCoins"
+                        title="Collect Payment"
+                        onPress={() => handleSelectUnsettledInvoice(inv)}
+                      />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        icon="receiptText"
+                        title="View SOA (PDF)"
+                        loading={isDocBusy(soaActionKey)}
+                        onPress={() => handleOpenInvoicePdf(inv.id, soaActionKey)}
+                      />
+                    </>
+                  )}
                 </View>
               </View>
             );
@@ -2949,33 +3699,15 @@ export default function BillingScreen() {
     <Modal
       visible={deferModalVisible}
       onClose={() => setDeferModalVisible(false)}
-      title="Defer Payment (Promissory Note)"
-    >
-      <View style={styles.modalBody}>
-        <ThemedText variant="body" color={theme.colors.textSecondary}>
-          Discharge patient without full payment today. The balance due of {formatPeso(netAmount)} will remain open as Accounts Receivable under the Unsettled / Promissory tab.
-        </ThemedText>
-        <Input
-          label="Promissory Due Date"
-          placeholder="YYYY-MM-DD"
-          value={deferDueDate}
-          onChangeText={setDeferDueDate}
-          required
-        />
-        <Input
-          label="Audit Reason"
-          placeholder="e.g. Patient forgot wallet; agreed to settle next visit"
-          value={deferReason}
-          onChangeText={setDeferReason}
-          required
-        />
-        <Input
-          label="Guarantor / Contact (Optional)"
-          placeholder="Name and contact number of guarantor"
-          value={deferGuarantor}
-          onChangeText={setDeferGuarantor}
-        />
-        <View style={styles.modalActionsRow}>
+      title="Defer Payment"
+      subtitle={
+        selectedPatient
+          ? `${selectedPatient.patientName} · Balance due ${formatPeso(balanceDue)}`
+          : undefined
+      }
+      maxWidth={520}
+      footer={
+        <View style={styles.modalFooterRow}>
           <Button
             variant="ghost"
             size="md"
@@ -2985,12 +3717,39 @@ export default function BillingScreen() {
           <Button
             variant="danger"
             size="md"
-            icon="clock"
-            title="Confirm Promissory & Discharge"
+            icon="overdue"
+            title="Save & Defer"
             loading={isDeferring}
             onPress={handleDeferPayment}
           />
         </View>
+      }
+    >
+      <View style={styles.modalBody}>
+        <ThemedText variant="body" color={theme.colors.textSecondary}>
+          Discharge without full payment today. The remaining balance of {formatPeso(balanceDue)} will stay open under Unpaid Balances until settled.
+        </ThemedText>
+        <ValidatedDateInput
+          boundaryMode="futureOrToday"
+          label="Promissory due date"
+          required
+          value={deferDueDate}
+          onChangeText={setDeferDueDate}
+          testID="defer-due-date-input"
+        />
+        <Input
+          label="Reason for deferral"
+          placeholder="e.g. Patient forgot wallet; agreed to settle next visit"
+          value={deferReason}
+          onChangeText={setDeferReason}
+          required
+        />
+        <Input
+          label="Guarantor / contact (optional)"
+          placeholder="Name and contact number of guarantor"
+          value={deferGuarantor}
+          onChangeText={setDeferGuarantor}
+        />
       </View>
     </Modal>
   );
@@ -2999,18 +3758,56 @@ export default function BillingScreen() {
     <Modal
       visible={customItemModalVisible}
       onClose={() => setCustomItemModalVisible(false)}
-      title="Add Custom Supply or Medication"
+      title="Add Custom Item"
+      subtitle="Add a clinic supply, medication, or custom charge to this invoice."
+      maxWidth={480}
+      footer={
+        <View style={styles.modalFooterRow}>
+          <Button
+            variant="ghost"
+            size="md"
+            title="Cancel"
+            onPress={() => setCustomItemModalVisible(false)}
+          />
+          <Button
+            variant="primary"
+            size="md"
+            icon="plus"
+            title="Add Item"
+            onPress={handleAddCustomItem}
+          />
+        </View>
+      }
     >
       <View style={styles.modalBody}>
+        <View style={styles.customCategorySection}>
+          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+            Category
+          </ThemedText>
+          <View style={styles.chipRow}>
+            {CUSTOM_ITEM_CATEGORIES.map((cat) => (
+              <Chip
+                key={cat.key}
+                size="sm"
+                selected={customItemCategory === cat.key}
+                tone="primary"
+                icon={cat.icon}
+                label={cat.label}
+                testID={`custom-item-category-${cat.key.toLowerCase()}`}
+                onPress={() => setCustomItemCategory(cat.key)}
+              />
+            ))}
+          </View>
+        </View>
         <Input
-          label="Item Description"
+          label="Item description"
           placeholder="e.g. Syringe 10ml, Sterile Gauze, Salbutamol"
           value={customItemName}
           onChangeText={setCustomItemName}
           required
         />
         <Input
-          label="Unit Price (₱)"
+          label="Unit price (₱)"
           keyboardType="numeric"
           placeholder="0.00"
           value={customItemPrice}
@@ -3026,26 +3823,11 @@ export default function BillingScreen() {
           required
         />
         <Input
-          label="Ordering / Attending Clinician"
+          label="Ordering / attending clinician"
           placeholder="Dr. Name"
           value={customItemDoctorName}
           onChangeText={setCustomItemDoctorName}
         />
-        <View style={styles.modalActionsRow}>
-          <Button
-            variant="ghost"
-            size="md"
-            title="Cancel"
-            onPress={() => setCustomItemModalVisible(false)}
-          />
-          <Button
-            variant="primary"
-            size="md"
-            icon="plus"
-            title="Add Item"
-            onPress={handleAddCustomItem}
-          />
-        </View>
       </View>
     </Modal>
   );
@@ -3054,90 +3836,84 @@ export default function BillingScreen() {
     <ResponsiveLayout headerTitle="Billing">
       <ScrollView
         style={styles.container}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, isMobile && styles.contentMobile]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
       >
         {renderTotals()}
         {renderModeSwitcher()}
 
-        {billingMode === 'queue' && (
-          <View style={[styles.columns, isWide && styles.columnsWide]}>
-            <View style={[styles.column, isWide && styles.mainColumn]}>
-              {renderPatientSelector()}
-              {renderInvoiceItems()}
-              {renderDiscounts()}
-            </View>
-            <View style={[styles.column, isWide && styles.sideColumn]}>
-              {renderPayment()}
-              {renderTotalsAndSettle()}
-            </View>
-          </View>
-        )}
-
-        {billingMode === 'unsettled' && (
-          <View style={[styles.columns, isWide && styles.columnsWide]}>
-            <View style={[styles.column, isWide && styles.mainColumn]}>
-              {renderUnsettledPromissory()}
-            </View>
-            {selectedPatient && (
+        <AnimatedChartPanel key={billingMode}>
+          {billingMode === 'queue' && (
+            <View style={[styles.columns, isWide && styles.columnsWide]}>
+              <View style={[styles.column, isWide && styles.mainColumn]}>
+                {renderPatientSelector()}
+                {renderInvoiceItems()}
+                {renderDiscounts()}
+              </View>
               <View style={[styles.column, isWide && styles.sideColumn]}>
                 {renderPayment()}
                 {renderTotalsAndSettle()}
               </View>
-            )}
-          </View>
-        )}
+            </View>
+          )}
 
-        {billingMode === 'paid' && (
-          <View style={styles.columns}>
-            {renderBilledAndPaidToday()}
-          </View>
-        )}
+          {billingMode === 'unsettled' && (
+            <View style={styles.columns}>
+              {renderUnsettledPromissory()}
+            </View>
+          )}
 
-        {billingMode === 'registry' && (
-          <View style={[styles.columns, isWide && styles.columnsWide]}>
-            <View style={[styles.column, isWide && styles.mainColumn]}>
-              {renderRegistrySearch()}
-              {selectedPatient && !selectedPatient.isWalkInRetail && (
-                <>
-                  {renderInvoiceItems()}
-                  {renderDiscounts()}
-                </>
-              )}
+          {billingMode === 'paid' && (
+            <View style={styles.columns}>
+              {renderBilledAndPaidToday()}
             </View>
-            <View style={[styles.column, isWide && styles.sideColumn]}>
-              {selectedPatient && !selectedPatient.isWalkInRetail ? (
-                <>
-                  {renderPayment()}
-                  {renderTotalsAndSettle()}
-                </>
-              ) : (
-                <Card>
-                  <CardHeader title="Cashier Station" icon="billing" />
-                  <EmptyState
-                    icon="search"
-                    title="No Patient Selected"
-                    description="Search the master patient registry and select a patient to review their Statement of Account or bill clinical services."
-                  />
-                </Card>
-              )}
-            </View>
-          </View>
-        )}
+          )}
 
-        {billingMode === 'retail' && (
-          <View style={[styles.columns, isWide && styles.columnsWide]}>
-            <View style={[styles.column, isWide && styles.mainColumn]}>
-              {renderRetailCustomerCard()}
-              {renderInvoiceItems()}
-              {renderDiscounts()}
+          {billingMode === 'registry' && (
+            <View style={[styles.columns, isWide && styles.columnsWide]}>
+              <View style={[styles.column, isWide && styles.mainColumn]}>
+                {renderRegistrySearch()}
+                {selectedPatient && !selectedPatient.isWalkInRetail && (
+                  <>
+                    {renderInvoiceItems()}
+                    {renderDiscounts()}
+                  </>
+                )}
+              </View>
+              <View style={[styles.column, isWide && styles.sideColumn]}>
+                {selectedPatient && !selectedPatient.isWalkInRetail ? (
+                  <>
+                    {renderPayment()}
+                    {renderTotalsAndSettle()}
+                  </>
+                ) : (
+                  <Card>
+                    <CardHeader title="Cashier Station" icon="billing" />
+                    <EmptyState
+                      icon="patientSearch"
+                      title="No patient selected"
+                      description="Find a patient in the directory to open their Statement of Account or collect payment."
+                    />
+                  </Card>
+                )}
+              </View>
             </View>
-            <View style={[styles.column, isWide && styles.sideColumn]}>
-              {renderPayment()}
-              {renderTotalsAndSettle()}
+          )}
+
+          {billingMode === 'retail' && (
+            <View style={[styles.columns, isWide && styles.columnsWide]}>
+              <View style={[styles.column, isWide && styles.mainColumn]}>
+                {renderRetailCustomerCard()}
+                {renderInvoiceItems()}
+                {renderDiscounts()}
+              </View>
+              <View style={[styles.column, isWide && styles.sideColumn]}>
+                {renderPayment()}
+                {renderTotalsAndSettle()}
+              </View>
             </View>
-          </View>
-        )}
+          )}
+        </AnimatedChartPanel>
       </ScrollView>
       {renderReceiptModal()}
       {renderDeferModal()}
@@ -3155,8 +3931,18 @@ const styles = StyleSheet.create({
     padding: theme.spacing.xl,
     gap: theme.spacing.lg,
   },
+  contentMobile: {
+    padding: theme.spacing.md,
+    gap: theme.spacing.md,
+  },
   flexFill: {
     flex: 1,
+    minWidth: 0,
+  },
+  listRowInfo: {
+    flex: 1,
+    minWidth: 220,
+    maxWidth: '100%',
   },
   statsRow: {
     flexDirection: 'row',
@@ -3165,9 +3951,18 @@ const styles = StyleSheet.create({
   },
   statItem: {
     flex: 1,
+    minWidth: 160,
+  },
+  statItemMobile: {
+    flexBasis: '46%',
+    flexGrow: 1,
+    minWidth: 140,
   },
   statsError: {
     flex: 1,
+  },
+  modeTabsWrap: {
+    width: '100%',
   },
   columns: {
     gap: theme.spacing.lg,
@@ -3178,43 +3973,105 @@ const styles = StyleSheet.create({
   },
   column: {
     gap: theme.spacing.lg,
+    minWidth: 0,
   },
   mainColumn: {
     flex: 3,
+    minWidth: 0,
   },
   sideColumn: {
     flex: 2,
+    minWidth: 0,
   },
   chipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
-  receiptCard: {
-    backgroundColor: theme.colors.successBg,
-    borderColor: theme.colors.successBorder,
-  },
-  receiptHeader: {
+  inlineBadgeRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: theme.spacing.md,
+    gap: theme.spacing.xs,
   },
   lineItemRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: theme.spacing.sm,
     paddingBottom: theme.spacing.sm,
     borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.borderLight,
   },
+  lineItemInfo: {
+    flex: 1,
+    minWidth: 160,
+  },
+  lineItemControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    marginLeft: 'auto',
+    flexShrink: 0,
+  },
+  lineItemAmount: {
+    minWidth: 72,
+    textAlign: 'right',
+  },
   catalogSection: {
     gap: theme.spacing.sm,
   },
+  collapsibleField: {
+    paddingTop: theme.spacing.xs,
+  },
+  cardHeaderRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flexShrink: 0,
+  },
+  philHealthPanel: {
+    paddingTop: theme.spacing.sm,
+    gap: theme.spacing.sm,
+  },
+  philHealthCeilingRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
+  },
+  philHealthFieldWrap: {
+    flex: 1,
+    minWidth: 140,
+  },
+  philHealthPresetRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+  },
+  philHealthSummaryBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+    padding: theme.spacing.sm,
+    borderRadius: theme.radii.sm,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.borderLight,
+    backgroundColor: theme.colors.surfaceMuted,
+  },
+  settleMoreMenuWrap: {
+    width: '100%',
+  },
   summaryRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm,
+  },
+  summaryValue: {
+    flexShrink: 1,
+    textAlign: 'right',
   },
   netRow: {
     borderTopWidth: theme.sizes.borderWidth,
@@ -3232,14 +4089,20 @@ const styles = StyleSheet.create({
     padding: theme.spacing.md,
     marginBottom: theme.spacing.md,
   },
+  addOnWarningBox: {
+    borderColor: theme.colors.warningBorder,
+    backgroundColor: theme.colors.warningBg,
+  },
   overrideCheck: {
     marginTop: theme.spacing.xs,
     alignSelf: 'flex-start',
   },
   soaHeaderBanner: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: theme.spacing.md,
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
     backgroundColor: theme.colors.primaryLight,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.primaryBorder,
@@ -3247,9 +4110,24 @@ const styles = StyleSheet.create({
     padding: theme.spacing.md,
     marginBottom: theme.spacing.md,
   },
+  soaBannerLead: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+    flex: 1,
+    minWidth: 180,
+  },
+  soaBannerActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    maxWidth: '100%',
+    flexShrink: 1,
+  },
   cashierCounterBanner: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: theme.spacing.md,
     backgroundColor: theme.colors.emergencySubtle,
     borderWidth: theme.sizes.borderWidth,
@@ -3259,10 +4137,7 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.md,
   },
   billedCard: {
-    marginTop: theme.spacing.sm,
-  },
-  emptyBilledText: {
-    paddingVertical: theme.spacing.sm,
+    marginTop: theme.spacing.xs,
   },
   billedList: {
     gap: theme.spacing.sm,
@@ -3282,6 +4157,7 @@ const styles = StyleSheet.create({
   },
   billedTitleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing.sm,
     marginBottom: 2,
@@ -3291,17 +4167,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.xs,
     flexWrap: 'wrap',
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   receiptModalBody: {
     gap: theme.spacing.md,
   },
   receiptModalHeader: {
     alignItems: 'center',
-    gap: 4,
+    gap: theme.spacing.xs,
     paddingVertical: theme.spacing.sm,
   },
-  receiptModalIconWrap: {
+  receiptHeroBadge: {
+    width: theme.sizes.controlLg,
+    height: theme.sizes.controlLg,
+    borderRadius: theme.radii.full,
+    backgroundColor: theme.colors.successBg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.successBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
     marginBottom: theme.spacing.xs,
+  },
+  receiptOrBadge: {
+    alignSelf: 'center',
   },
   receiptModalInfoCard: {
     backgroundColor: theme.colors.surfaceMuted,
@@ -3317,67 +4206,12 @@ const styles = StyleSheet.create({
     paddingTop: theme.spacing.xs,
     marginTop: theme.spacing.xs,
   },
-  receiptModalActions: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: theme.spacing.sm,
-    flexWrap: 'wrap',
-    marginTop: theme.spacing.xs,
-  },
-  receiptModalDoneRow: {
-    alignItems: 'center',
-    marginTop: theme.spacing.xs,
-  },
-  tabBar: {
-    flexDirection: 'row',
-    gap: theme.spacing.sm,
-    backgroundColor: theme.colors.surface,
-    padding: theme.spacing.xs,
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  tabButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.sm,
-  },
-  tabButtonActive: {
-    backgroundColor: theme.colors.surfaceMuted,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-    ...theme.shadows.brandSubtle,
-  },
-  paymentModeSegment: {
-    flexDirection: 'row',
-    gap: theme.spacing.xs,
-    backgroundColor: theme.colors.surfaceMuted,
-    padding: theme.spacing.xs,
-    borderRadius: theme.radii.sm,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-    marginBottom: theme.spacing.sm,
-  },
-  paymentModeTab: {
-    flex: 1,
-    paddingVertical: theme.spacing.xs,
-    alignItems: 'center',
-    borderRadius: theme.radii.xs,
-  },
-  paymentModeTabActive: {
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
-    ...theme.shadows.brandSubtle,
+  paymentModeWrap: {
+    width: '100%',
   },
   partialPayBox: {
     gap: theme.spacing.xs,
-    marginBottom: theme.spacing.sm,
+    paddingTop: theme.spacing.xs,
   },
   qtyStepperRow: {
     flexDirection: 'row',
@@ -3427,16 +4261,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.xs,
     flexWrap: 'wrap',
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   modalBody: {
     gap: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
   },
-  modalActionsRow: {
+  modalFooterRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
+    alignItems: 'center',
     gap: theme.spacing.sm,
-    marginTop: theme.spacing.md,
+  },
+  customCategorySection: {
+    gap: theme.spacing.xs,
   },
   settleActionRow: {
     gap: theme.spacing.sm,
@@ -3444,82 +4283,30 @@ const styles = StyleSheet.create({
   },
   settlePrimaryButton: {
     width: '100%',
-    minHeight: 46,
+    minHeight: theme.sizes.controlLg,
     justifyContent: 'center',
   },
   settleDeferButton: {
     width: '100%',
     justifyContent: 'center',
   },
-  servicePriceChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radii.sm,
-  },
-  servicePriceBadge: {
-    backgroundColor: theme.colors.primarySubtle,
-    borderWidth: 1,
-    borderColor: theme.colors.primaryBorder,
-    paddingHorizontal: theme.spacing.xs,
-    paddingVertical: 1,
-    borderRadius: theme.radii.xs,
-  },
-  modeSegmentScroll: {
-    flexGrow: 0,
-    maxWidth: '100%',
-  },
-  modeSegment: {
-    flexDirection: 'row',
-    flexWrap: 'nowrap',
-    alignItems: 'center',
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    padding: theme.spacing.xs,
-    gap: theme.spacing.xs,
-    minWidth: '100%',
-  },
-  modeTab: {
-    flexGrow: 1,
-    flexShrink: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.sm,
-    ...(Platform.OS === 'web'
-      ? ({
-          cursor: 'pointer',
-          transition: 'background-color 130ms ease, border-color 130ms ease',
-        } as any)
-      : {}),
-  },
-  modeTabActive: {
-    backgroundColor: theme.colors.primarySubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
-  },
   fastCashRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
     marginTop: theme.spacing.xs,
-    marginBottom: theme.spacing.sm,
+    marginBottom: theme.spacing.xs,
   },
   registrySearchRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: theme.spacing.sm,
     marginBottom: theme.spacing.md,
+  },
+  registrySearchInputWrap: {
+    flex: 1,
+    minWidth: 180,
   },
   registrySearchBtn: {
     height: theme.sizes.controlMd,
@@ -3603,15 +4390,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.xs,
   },
-  yakapCopayRow: {
+  yakapCopayToggleRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    alignItems: 'flex-end',
-    gap: theme.spacing.sm,
+    alignItems: 'center',
     marginTop: theme.spacing.xs,
   },
   yakapCopayInputWrap: {
-    minWidth: 160,
-    flex: 1,
+    paddingTop: theme.spacing.sm,
   },
 });

@@ -60,11 +60,19 @@ export function CardHeader({
       : theme.sizes.controlSm;
   const iconSize = multiplier < 0.8 ? theme.sizes.iconSm - 2 : theme.sizes.iconSm;
 
+  const hasSubtitle = Boolean(subtitle);
+
   return (
-    <View style={[styles.header, densityHeaderStyle, style]}>
-      <View style={styles.titleRow}>
+    <View style={[styles.header, hasSubtitle && styles.headerWithSubtitle, densityHeaderStyle, style]}>
+      <View style={[styles.titleRow, hasSubtitle && styles.titleRowWithSubtitle]}>
         {resolveIconName(icon) ? (
-          <View style={[styles.headerIcon, multiplier !== 1 && { width: iconTileDim, height: iconTileDim }]}>
+          <View
+            style={[
+              styles.headerIcon,
+              hasSubtitle && styles.headerIconWithSubtitle,
+              multiplier !== 1 && { width: iconTileDim, height: iconTileDim },
+            ]}
+          >
             <IconSlot value={icon} size={iconSize} color={theme.colors.primary} />
           </View>
         ) : null}
@@ -168,19 +176,25 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.borderLight,
     paddingBottom: theme.spacing.sm + 2,
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
+  headerWithSubtitle: {
+    alignItems: 'flex-start',
+  },
   titleRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     flex: 1,
     minWidth: 200,
     gap: theme.spacing.sm + 2,
+  },
+  titleRowWithSubtitle: {
+    alignItems: 'flex-start',
   },
   headerIcon: {
     width: theme.sizes.controlSm,
@@ -190,6 +204,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+  },
+  headerIconWithSubtitle: {
     marginTop: 1,
   },
   titleText: {

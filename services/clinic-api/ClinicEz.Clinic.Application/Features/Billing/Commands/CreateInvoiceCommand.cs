@@ -33,7 +33,8 @@ public record CreateInvoiceCommand(
     bool AllowDuplicate = false,
     bool IsWalkInRetail = false,
     string? WalkInCustomerName = null,
-    VisitType? VisitType = null
+    VisitType? VisitType = null,
+    decimal? DiscountAmountCap = null
 ) : IRequest<InvoiceDto>
 {
     public CreateInvoiceCommand(
@@ -63,6 +64,7 @@ public record CreateInvoiceCommand(
             lineItems,
             allowDuplicate,
             false,
+            null,
             null,
             null)
     {
@@ -234,38 +236,37 @@ public class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceCommand,
 
                 var discountType = request.DiscountType != DiscountType.None ? request.DiscountType : existingInvoice.DiscountType;
                 var discountIdNumber = !string.IsNullOrWhiteSpace(request.DiscountIdNumber) ? request.DiscountIdNumber.Trim() : existingInvoice.DiscountIdNumber;
-                var customPct = request.CustomDiscountPercentage ?? (existingInvoice.DiscountPercentage > 0 ? existingInvoice.DiscountPercentage : (decimal?)null);
+                var customPct = request.CustomDiscountPercentage
+                    ?? (discountType == DiscountType.Custom && existingInvoice.DiscountPercentage > 0 ? existingInvoice.DiscountPercentage : (decimal?)null);
 
-                decimal discountPercentage = 0m;
-                decimal discountAmount = 0m;
-                if (discountType == DiscountType.SeniorCitizen || discountType == DiscountType.Pwd)
-                {
-                    discountPercentage = 20.00m;
-                    discountAmount = Math.Round(grossAmount * (discountPercentage / 100m), 2);
-                }
-                else if (discountType == DiscountType.PhilHealthKonsulta)
-                {
-                    discountPercentage = 100.00m;
-                    if (request.DiscountType == DiscountType.None && existingInvoice.DiscountAmount > 0m)
-                    {
-                        discountAmount = existingInvoice.DiscountAmount;
-                        if (grossAmount > 0m && discountAmount < grossAmount)
-                        {
-                            discountPercentage = Math.Round((discountAmount / grossAmount) * 100m, 2);
-                        }
-                    }
-                    else
-                    {
-                        discountAmount = grossAmount;
-                    }
-                }
-                else if (discountType == DiscountType.Custom && customPct.HasValue)
-                {
-                    discountPercentage = Math.Clamp(customPct.Value, 0m, 100m);
-                    discountAmount = Math.Round(grossAmount * (discountPercentage / 100m), 2);
-                }
+                decimal discountPercentage;
+                decimal discountAmount;
+                decimal netAmount;
 
-                var netAmount = Math.Max(0m, grossAmount - discountAmount);
+                if (discountType == DiscountType.PhilHealthKonsulta
+                    && request.DiscountType == DiscountType.None
+                    && !request.CustomDiscountPercentage.HasValue
+                    && !request.DiscountAmountCap.HasValue
+                    && existingInvoice.DiscountAmount > 0m)
+                {
+                    // Preserve statutory Konsulta coverage already applied to the draft when non-package charges merge in.
+                    discountAmount = Math.Min(existingInvoice.DiscountAmount, grossAmount);
+                    discountPercentage = grossAmount > 0m
+                        ? Math.Round((discountAmount / grossAmount) * 100m, 2, MidpointRounding.AwayFromZero)
+                        : 100.00m;
+                    netAmount = Math.Max(0m, grossAmount - discountAmount);
+                }
+                else
+                {
+                    var computed = BillingDiscountCalculator.Compute(
+                        grossAmount,
+                        discountType,
+                        customPct,
+                        request.DiscountAmountCap);
+                    discountPercentage = computed.DiscountPercentage;
+                    discountAmount = computed.DiscountAmount;
+                    netAmount = computed.NetAmount;
+                }
 
                 existingInvoice.DiscountType = discountType;
                 existingInvoice.DiscountIdNumber = discountIdNumber;
@@ -421,9 +422,7 @@ public class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceCommand,
             grossAmountNew = 500m;
         }
 
-        // Philippine Regulatory Discount Calculation (RA 9994 Senior Citizens / RA 10754 PWD)
-        decimal discountPercentageNew = 0m;
-        decimal discountAmountNew = 0m;
+        // Philippine Regulatory Discount Calculation (RA 9994 Senior Citizens / RA 10754 PWD / PhilHealth YAKAP Ceiling)
         if (request.DiscountType == DiscountType.SeniorCitizen || request.DiscountType == DiscountType.Pwd)
         {
             if (string.IsNullOrWhiteSpace(request.DiscountIdNumber))
@@ -434,21 +433,16 @@ public class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceCommand,
             {
                 throw new BadRequestException("Invalid Senior Citizen / PWD ID number format.");
             }
-            discountPercentageNew = 20.00m;
-            discountAmountNew = Math.Round(grossAmountNew * (discountPercentageNew / 100m), 2);
-        }
-        else if (request.DiscountType == DiscountType.PhilHealthKonsulta)
-        {
-            discountPercentageNew = 100.00m; // Full primary care package coverage
-            discountAmountNew = grossAmountNew;
-        }
-        else if (request.DiscountType == DiscountType.Custom && request.CustomDiscountPercentage.HasValue)
-        {
-            discountPercentageNew = Math.Clamp(request.CustomDiscountPercentage.Value, 0m, 100m);
-            discountAmountNew = Math.Round(grossAmountNew * (discountPercentageNew / 100m), 2);
         }
 
-        var netAmountNew = Math.Max(0m, grossAmountNew - discountAmountNew);
+        var computedNew = BillingDiscountCalculator.Compute(
+            grossAmountNew,
+            request.DiscountType,
+            request.CustomDiscountPercentage,
+            request.DiscountAmountCap);
+        var discountPercentageNew = computedNew.DiscountPercentage;
+        var discountAmountNew = computedNew.DiscountAmount;
+        var netAmountNew = computedNew.NetAmount;
 
         var invoice = new Invoice
         {

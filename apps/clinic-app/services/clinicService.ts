@@ -4016,6 +4016,7 @@ export interface CreateInvoiceRequest {
   discountType: DiscountType;
   discountIdNumber?: string;
   customDiscountPercentage?: number;
+  discountAmountCap?: number;
   notes?: string;
   allowDuplicate?: boolean;
   lineItems: Array<{
@@ -4041,6 +4042,7 @@ export interface UpdateInvoiceRequest {
   discountType?: DiscountType;
   discountIdNumber?: string;
   customDiscountPercentage?: number;
+  discountAmountCap?: number;
   notes?: string;
   lineItems?: Array<{
     serviceItemId?: string;
@@ -4446,6 +4448,8 @@ export const clinicService = {
     doctorPrcLicense?: string;
     discountType: DiscountType;
     discountIdNumber?: string;
+    customDiscountPercentage?: number;
+    discountAmountCap?: number;
     lineItems: Array<{
       serviceItemId?: string;
       itemCode?: string;

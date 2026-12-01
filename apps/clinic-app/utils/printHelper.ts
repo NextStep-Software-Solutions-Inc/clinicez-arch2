@@ -1,4 +1,4 @@
-import { Alert } from 'react-native';
+import { notify } from './feedback';
 import { openDocument } from '../services/documentOpener';
 import {
   buildReceiptHtml,
@@ -31,7 +31,9 @@ export async function openPrintableUrl(url: string): Promise<boolean> {
 function handlePrintError(error: unknown) {
   const message = error instanceof Error ? error.message : '';
   if (/cancel|dismiss/i.test(message)) return;
-  Alert.alert('Could not print', message || 'The print service is not available on this device.');
+  notify.error('Could not print', {
+    description: message || 'The print service is not available on this device.',
+  });
 }
 
 async function printHtmlAsync(html: string): Promise<void> {

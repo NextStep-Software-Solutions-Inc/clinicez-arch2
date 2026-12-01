@@ -285,11 +285,16 @@ describe('Billing Receipt & SOA Review Feature Tests', () => {
       expect(billingSource).toContain('procsData');
     });
 
-    test('5.3 Billing screen offers Print OR (Thermal Paper), Print OR (PDF), and View SOA (PDF) actions with Close button', () => {
+    test('5.3 Billing screen offers Print OR (Thermal Paper), Print OR (PDF), and View SOA (PDF) actions plus Receipt Modal footer controls', () => {
       expect(billingSource).toContain('title="Print OR (Thermal Paper)"');
       expect(billingSource).toContain('title="Print OR (PDF)"');
       expect(billingSource).toContain('title="View SOA (PDF)"');
-      expect(billingSource).toContain('title="Close"');
+      expect(billingSource).toContain('title="Thermal Receipt"');
+      expect(billingSource).toContain('title="Receipt PDF"');
+      expect(billingSource).toContain('title="SOA PDF"');
+      expect(billingSource).toContain('title="Done"');
+      expect(billingSource).toContain('icon="receiptText"');
+      expect(billingSource).not.toContain('icon="fileText"');
       expect(billingSource).not.toContain('Done (Call Next Patient)');
       expect(billingSource).not.toContain('title="Professional PDF"');
     });

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Billing.DTOs;
 using ClinicEz.Clinic.Application.Features.LabOrders.Queries;
@@ -1459,15 +1460,14 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         };
 
         tempInvoice.GrossAmount = tempInvoice.LineItems.Sum(li => li.TotalPrice);
-        tempInvoice.DiscountPercentage = preview.DiscountType switch
-        {
-            Domain.Enums.DiscountType.SeniorCitizen => 20,
-            Domain.Enums.DiscountType.Pwd => 20,
-            Domain.Enums.DiscountType.PhilHealthKonsulta => 100,
-            _ => 0
-        };
-        tempInvoice.DiscountAmount = Math.Round(tempInvoice.GrossAmount * (tempInvoice.DiscountPercentage / 100), 2);
-        tempInvoice.NetAmount = Math.Max(0, tempInvoice.GrossAmount - tempInvoice.DiscountAmount);
+        var previewDiscount = BillingDiscountCalculator.Compute(
+            tempInvoice.GrossAmount,
+            preview.DiscountType,
+            preview.CustomDiscountPercentage,
+            preview.DiscountAmountCap);
+        tempInvoice.DiscountPercentage = previewDiscount.DiscountPercentage;
+        tempInvoice.DiscountAmount = previewDiscount.DiscountAmount;
+        tempInvoice.NetAmount = previewDiscount.NetAmount;
         tempInvoice.BalanceDue = tempInvoice.NetAmount;
 
         return GenerateInvoicePdf(tempInvoice, settings, doctor, patient, preview.QueueNumber);

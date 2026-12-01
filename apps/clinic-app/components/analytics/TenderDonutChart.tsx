@@ -186,7 +186,7 @@ export default function TenderDonutChart({
     return (
       <View testID={`${testID}-empty`} style={[styles.card, style]}>
         <EmptyState
-          icon="creditCard"
+          icon="billing"
           title="No Collections Recorded"
           description="No collections or payments recorded in this period"
           actionTitle={onRetry ? 'Refresh' : undefined}

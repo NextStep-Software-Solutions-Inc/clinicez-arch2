@@ -105,7 +105,7 @@ export default function EodReconciliationSettingsCard({
   return (
     <Card testID="eod-reconciliation-settings-card">
       <CardHeader
-        icon="clock"
+        icon="calendarClock"
         title="End-of-Day (EOD) Reconciliation & Day Closure"
         subtitle="Automate daily queue closing or close today's queue now"
       />
@@ -163,7 +163,7 @@ export default function EodReconciliationSettingsCard({
             <View style={styles.manualClosureCard}>
               <View style={styles.manualClosureHeader}>
                 <View style={styles.manualIconWrap}>
-                  <Icon name="clock" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
+                  <Icon name="overdue" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
                 </View>
                 <View style={styles.manualInfo}>
                   <ThemedText variant="smallBold" color={theme.colors.text}>

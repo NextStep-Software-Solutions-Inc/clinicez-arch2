@@ -20,6 +20,7 @@ export { default as GlobalUiTooltip } from './GlobalUiTooltip';
 export { extractNodeText, resolveUiTooltip, buildWebTooltipProps, SINGLE_LINE_TEXT_STYLE } from './textUtils';
 export { Card, CardHeader, CardContent, CardFooter, type CardProps, type CardHeaderProps } from './Card';
 export { default as StatCard, type StatCardProps } from './StatCard';
+export { default as AnimatedNumber, type AnimatedNumberProps } from './AnimatedNumber';
 export { default as Input, type InputProps } from './Input';
 export { default as MarkdownText, type MarkdownTextProps } from './MarkdownText';
 export { default as MarkdownEditor, type MarkdownEditorProps, type MarkdownEditorMode } from './MarkdownEditor';
