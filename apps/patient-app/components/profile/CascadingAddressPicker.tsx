@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { View, StyleSheet } from 'react-native';
+import ThemedText from '@ui/ThemedText';
 import ProfileFormField from './ProfileFormField';
 import ProfileToggle from './ProfileToggle';
 import ProfileSelectModal, { SelectOption } from './ProfileSelectModal';
@@ -11,6 +12,9 @@ import {
   fetchProvinceDependentCities,
   resolveRegionPsgc,
   resolveLocationPsgc,
+  copyPrimaryAddressFields,
+  hasAnyAddressLocation,
+  type AddressLocationSource,
   type AddressValidationErrors,
 } from '../../utils/addressValidation';
 import type { StructuredPsgcAddress, PsgcLocationDto } from '@shared/safe';
@@ -20,6 +24,7 @@ export interface CascadingAddressPickerProps {
   onChange: (next: StructuredPsgcAddress) => void;
   disabled?: boolean;
   showSameAsPermanentToggle?: boolean;
+  permanentAddress?: AddressLocationSource | null;
   required?: boolean;
   errors?: AddressValidationErrors;
 }
@@ -29,6 +34,7 @@ export default function CascadingAddressPicker({
   onChange,
   disabled = false,
   showSameAsPermanentToggle = false,
+  permanentAddress = null,
   required = false,
   errors,
 }: CascadingAddressPickerProps) {
@@ -479,17 +485,34 @@ export default function CascadingAddressPicker({
   return (
     <View style={styles.container}>
       {showSameAsPermanentToggle && (
-        <ProfileToggle
-          label="Same as Permanent Address"
-          description="Copy full PSGC address and synchronize with permanent residence"
-          value={Boolean(value.isSameAsPermanent)}
-          onValueChange={(checked) => {
-            onChange({
-              ...value,
-              isSameAsPermanent: checked,
-            });
-          }}
-        />
+        <View>
+          <ProfileToggle
+            label="Same as Permanent Address"
+            description="Copy full PSGC address and synchronize with permanent residence"
+            value={Boolean(value.isSameAsPermanent)}
+            onValueChange={(checked) => {
+              if (checked && permanentAddress && hasAnyAddressLocation(permanentAddress)) {
+                lastBackfillSignatureRef.current = null;
+                onChange(copyPrimaryAddressFields(permanentAddress, value));
+                return;
+              }
+              onChange({
+                ...value,
+                isSameAsPermanent: checked,
+              });
+            }}
+          />
+          {errors?.sameAsPermanent ? (
+            <ThemedText
+              variant="small"
+              color="emergencyText"
+              style={styles.toggleError}
+              accessibilityRole="alert"
+            >
+              {errors.sameAsPermanent}
+            </ThemedText>
+          ) : null}
+        </View>
       )}
 
       {/* Region Picker */}
@@ -651,5 +674,9 @@ export default function CascadingAddressPicker({
 const styles = StyleSheet.create({
   container: {
     width: '100%',
+  },
+  toggleError: {
+    marginTop: -8,
+    marginBottom: 14,
   },
 });

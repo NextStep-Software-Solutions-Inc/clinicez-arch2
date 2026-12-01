@@ -11,6 +11,8 @@ import {
   shouldBypassProvinceTier,
   validateAddressForm,
   hasAddressValidationErrors,
+  hasAnyAddressLocation,
+  copyPrimaryAddressFields,
   fetchRegionDependentLocations,
   fetchProvinceDependentCities,
   normalizePsgcName,
@@ -19,6 +21,8 @@ import {
   resolveLocationPsgc,
   normalizeAddressType,
   formatAddressTypeLabel,
+  resolveAddressSlots,
+  resolveSaveTargetAddress,
   type AddressValidationInput,
 } from '../utils/addressValidation';
 import type { PsgcLocationDto } from '@shared/safe';
@@ -362,8 +366,8 @@ describe('Issue #238: NCR PSGC cascading selection & incomplete address validati
       expect(hasAddressValidationErrors(completeNonNcr)).toBe(false);
     });
 
-    test('allows secondary address with isSameAsPermanent=true without manual PSGC fields, but still validates primary addresses', () => {
-      const secondarySame = validateAddressForm({
+    test('rejects secondary address with isSameAsPermanent=true when fields are blank or no primary exists, and accepts copied primary fields', () => {
+      const secondaryBlankSame = validateAddressForm({
         type: 'secondary',
         isSameAsPermanent: true,
         regionPsgc: null,
@@ -371,7 +375,42 @@ describe('Issue #238: NCR PSGC cascading selection & incomplete address validati
         cityMunicipalityPsgc: null,
         barangayPsgc: null,
       });
-      expect(hasAddressValidationErrors(secondarySame)).toBe(false);
+      expect(hasAddressValidationErrors(secondaryBlankSame)).toBe(true);
+      expect(secondaryBlankSame.sameAsPermanent).toBeTruthy();
+
+      const secondaryWithoutPrimary = validateAddressForm(
+        {
+          type: 'secondary',
+          isSameAsPermanent: true,
+          regionPsgc: null,
+          provincePsgc: null,
+          cityMunicipalityPsgc: null,
+          barangayPsgc: null,
+        },
+        { hasPrimaryAddress: false },
+      );
+      expect(hasAddressValidationErrors(secondaryWithoutPrimary)).toBe(true);
+      expect(secondaryWithoutPrimary.sameAsPermanent).toContain('primary home address');
+
+      const copiedFromPrimary = copyPrimaryAddressFields({
+        regionPsgc: NCR_REGION_PSGC,
+        regionName: 'National Capital Region (NCR)',
+        cityMunicipalityPsgc: '1376020000',
+        cityMunicipalityName: 'City of Makati',
+        barangayPsgc: '137602002',
+        barangayName: 'Bel-Air',
+        houseStreet: 'Unit 402, 123 Ayala Ave',
+        zipCode: '1209',
+      });
+      const secondaryPopulatedSame = validateAddressForm(
+        {
+          type: 'secondary',
+          ...copiedFromPrimary,
+          barangay: copiedFromPrimary.barangayName,
+        },
+        { hasPrimaryAddress: true },
+      );
+      expect(hasAddressValidationErrors(secondaryPopulatedSame)).toBe(false);
 
       // A primary address cannot bypass validation via isSameAsPermanent
       const primaryWithFlag = validateAddressForm({
@@ -651,6 +690,118 @@ describe('Issue #238: NCR PSGC cascading selection & incomplete address validati
 
       const hydrateSrc = readAppFile('db/hydrate.ts');
       expect(hydrateSrc).toContain('normalizeAddressType(addr.type, addr.isPrimary)');
+    });
+  });
+
+  describe('Issue #321 — Secondary address slot enforcement & Same as Permanent Address sync', () => {
+    test('copyPrimaryAddressFields copies full non-NCR PSGC, street, ZIP, and country', () => {
+      const copied = copyPrimaryAddressFields({
+        regionPsgc: '0400000000',
+        regionName: 'Region IV-A (CALABARZON)',
+        provincePsgc: '0421000000',
+        provinceName: 'Cavite',
+        cityMunicipalityPsgc: '0421080000',
+        cityMunicipalityName: 'City of Imus',
+        barangayPsgc: '042108001',
+        barangayName: 'Alapan I-A',
+        houseStreet: 'Lot 8 Blk 2, Aguinaldo Hwy',
+        zipCode: '4103',
+        country: 'Philippines',
+      });
+
+      expect(copied.isSameAsPermanent).toBe(true);
+      expect(copied.regionPsgc).toBe('0400000000');
+      expect(copied.regionName).toBe('Region IV-A (CALABARZON)');
+      expect(copied.provincePsgc).toBe('0421000000');
+      expect(copied.provinceName).toBe('Cavite');
+      expect(copied.cityMunicipalityPsgc).toBe('0421080000');
+      expect(copied.cityMunicipalityName).toBe('City of Imus');
+      expect(copied.barangayPsgc).toBe('042108001');
+      expect(copied.barangayName).toBe('Alapan I-A');
+      expect(copied.houseStreet).toBe('Lot 8 Blk 2, Aguinaldo Hwy');
+      expect(copied.postalCode).toBe('4103');
+      expect(copied.zipCode).toBe('4103');
+      expect(copied.country).toBe('Philippines');
+    });
+
+    test('copyPrimaryAddressFields clears province fields when primary address is in NCR', () => {
+      const copied = copyPrimaryAddressFields({
+        regionPsgc: NCR_REGION_PSGC,
+        regionName: 'National Capital Region (NCR)',
+        provincePsgc: '1376000000',
+        provinceName: 'Metro Manila',
+        cityMunicipalityPsgc: '1376020000',
+        cityMunicipalityName: 'City of Makati',
+        barangayPsgc: '137602002',
+        barangayName: 'Bel-Air',
+        houseStreet: '123 Ayala Ave',
+        zipCode: '1209',
+      });
+
+      expect(copied.provincePsgc).toBeNull();
+      expect(copied.provinceName).toBeNull();
+      expect(copied.cityMunicipalityPsgc).toBe('1376020000');
+      expect(copied.barangayName).toBe('Bel-Air');
+    });
+
+    test('hasAnyAddressLocation returns false for completely blank address and true when any location exists', () => {
+      expect(hasAnyAddressLocation(null)).toBe(false);
+      expect(hasAnyAddressLocation({})).toBe(false);
+      expect(hasAnyAddressLocation({ houseStreet: '   ', region: '' })).toBe(false);
+      expect(hasAnyAddressLocation({ houseStreet: '123 Main St' })).toBe(true);
+      expect(hasAnyAddressLocation({ regionPsgc: NCR_REGION_PSGC })).toBe(true);
+    });
+
+    test('resolveAddressSlots and resolveSaveTargetAddress enforce max 1 Primary + 1 Secondary', () => {
+      const emptySlots = resolveAddressSlots([]);
+      expect(emptySlots.canAddMore).toBe(true);
+      expect(emptySlots.defaultNewType).toBe('primary');
+
+      const primaryOnly = [{ id: 'p1', type: 'primary' as const }];
+      const oneSlot = resolveAddressSlots(primaryOnly);
+      expect(oneSlot.canAddMore).toBe(true);
+      expect(oneSlot.defaultNewType).toBe('secondary');
+      expect(resolveSaveTargetAddress(primaryOnly, null, 'secondary')).toEqual({ mode: 'insert' });
+      expect(resolveSaveTargetAddress(primaryOnly, null, 'primary')).toEqual({
+        mode: 'update',
+        targetId: 'p1',
+      });
+
+      const bothSlots = [
+        { id: 'p1', type: 'primary' as const },
+        { id: 's1', type: 'secondary' as const },
+      ];
+      const fullSlots = resolveAddressSlots(bothSlots);
+      expect(fullSlots.canAddMore).toBe(false);
+      // Adding another secondary updates existing secondary instead of duplicating
+      expect(resolveSaveTargetAddress(bothSlots, null, 'secondary')).toEqual({
+        mode: 'update',
+        targetId: 's1',
+      });
+      // Editing existing secondary stays update
+      expect(resolveSaveTargetAddress(bothSlots, 's1', 'secondary')).toEqual({
+        mode: 'update',
+        targetId: 's1',
+      });
+      // Switching Primary into occupied Secondary slot raises conflict
+      expect(resolveSaveTargetAddress(bothSlots, 'p1', 'secondary')).toEqual({
+        mode: 'conflict',
+        conflictingId: 's1',
+      });
+    });
+
+    test('Addresses.screen and CascadingAddressPicker wire permanentAddress copy, slot disable, and sameAsPermanent inline error', () => {
+      const pickerSrc = readAppFile('components/profile/CascadingAddressPicker.tsx');
+      expect(pickerSrc).toContain('permanentAddress?: AddressLocationSource | null');
+      expect(pickerSrc).toContain('copyPrimaryAddressFields(permanentAddress, value)');
+      expect(pickerSrc).toContain('errors?.sameAsPermanent');
+
+      const screenSrc = readAppFile('navigation/screens/profile/Addresses.screen.tsx');
+      expect(screenSrc).toContain('resolveAddressSlots(addresses)');
+      expect(screenSrc).toContain('resolveSaveTargetAddress(addresses, data.id, normalizedType)');
+      expect(screenSrc).toContain('permanentAddress={effectivePermanentAddress}');
+      expect(screenSrc).toContain('disabled={!canAddMore}');
+      expect(screenSrc).toContain('copyPrimaryAddressFields(availablePrimary)');
     });
   });
 });

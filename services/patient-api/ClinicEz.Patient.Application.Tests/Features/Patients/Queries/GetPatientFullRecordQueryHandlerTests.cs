@@ -46,6 +46,21 @@ public sealed class GetPatientFullRecordQueryHandlerTests
             ?? throw new InvalidOperationException("Failed to instantiate PatientGovernmentIdSyncProcessor."));
     }
 
+    private static ISyncEntityProcessor CreateAddressSyncProcessor(ApplicationDbContext db)
+    {
+        var processorType = typeof(SyncPayloadProcessor).Assembly
+            .GetType("ClinicEz.Patient.Infrastructure.Services.Jobs.Processors.PatientAddressSyncProcessor")
+            ?? throw new InvalidOperationException("PatientAddressSyncProcessor type not found.");
+
+        return (ISyncEntityProcessor)(Activator.CreateInstance(
+            processorType,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+            binder: null,
+            args: [db],
+            culture: null)
+            ?? throw new InvalidOperationException("Failed to instantiate PatientAddressSyncProcessor."));
+    }
+
     [Fact]
     public async Task Handle_WhenGovernmentIdsExist_PreservesPhilhealthCategoryAndSponsorDetails()
     {
@@ -258,5 +273,285 @@ public sealed class GetPatientFullRecordQueryHandlerTests
         Func<Task> act = () => handler.Handle(new GetPatientFullRecordQuery(Guid.NewGuid()), CancellationToken.None);
 
         await act.Should().ThrowAsync<NotFoundException>();
+    }
+
+    [Fact]
+    public async Task AddressSync_EnforcesSingleSecondarySlot_CopiesPrimaryWhenSameAsPermanent_AndFullRecordPreservesPsgcFields()
+    {
+        using var db = CreateInMemoryDbContext();
+        var patientId = Guid.NewGuid();
+
+        await db.Patients.AddAsync(new Patient
+        {
+            Id = patientId,
+            ClinicEzId = "CE-ADDR-321",
+            FirstName = "Justine",
+            LastName = "Mae",
+            ConsentToShareInfo = true,
+        });
+        await db.SaveChangesAsync();
+
+        var patientRepo = new PatientRepository(db);
+        var syncLogRepo = new SyncLogRepository(db);
+        var uow = new UnitOfWork(db);
+        var notifications = Substitute.For<ISyncNotificationService>();
+        var batchProcessor = new SyncPayloadProcessor(
+            uow,
+            notifications,
+            [CreateAddressSyncProcessor(db)],
+            NullLogger<SyncPayloadProcessor>.Instance);
+        var pushHandler = new PushSyncPayloadCommandHandler(
+            patientRepo,
+            syncLogRepo,
+            Substitute.For<IBackgroundJobEnqueuer>(),
+            uow,
+            batchProcessor);
+
+        var t0 = DateTime.UtcNow;
+
+        // 1. Offline batch: Primary + Secondary (Same as Permanent with empty incoming fields)
+        var batch1 = new[]
+        {
+            new SyncItemRequest(
+                Guid.NewGuid(),
+                SyncableEntityTypes.PatientAddress,
+                SyncOperation.Create,
+                t0,
+                JsonSerializer.Serialize(new
+                {
+                    patientId,
+                    clientId = Guid.NewGuid(),
+                    type = "primary",
+                    isPrimary = true,
+                    isSameAsPermanent = false,
+                    houseStreet = "Unit 402, 123 Ayala Ave",
+                    barangay = "Bel-Air",
+                    cityMunicipality = "City of Makati",
+                    region = "National Capital Region (NCR)",
+                    zipCode = "1209",
+                    regionPsgc = "1300000000",
+                    cityMunicipalityPsgc = "1376020000",
+                    barangayPsgc = "137602002",
+                    regionName = "National Capital Region (NCR)",
+                    cityMunicipalityName = "City of Makati",
+                    barangayName = "Bel-Air",
+                    updatedAt = t0,
+                })),
+            new SyncItemRequest(
+                Guid.NewGuid(),
+                SyncableEntityTypes.PatientAddress,
+                SyncOperation.Create,
+                t0.AddSeconds(1),
+                JsonSerializer.Serialize(new
+                {
+                    patientId,
+                    clientId = Guid.NewGuid(),
+                    type = "secondary",
+                    isPrimary = false,
+                    isSameAsPermanent = true,
+                    updatedAt = t0.AddSeconds(1),
+                })),
+        };
+
+        var result1 = await pushHandler.Handle(new PushSyncPayloadCommand(patientId, batch1), CancellationToken.None);
+        result1.Applied.Should().Be(2);
+        result1.Rejected.Should().Be(0);
+
+        var fullRecordHandler = new GetPatientFullRecordQueryHandler(patientRepo);
+        var record1 = await fullRecordHandler.Handle(new GetPatientFullRecordQuery(patientId), CancellationToken.None);
+
+        record1.Addresses.Should().HaveCount(2);
+        var primaryDto = record1.Addresses.Single(a => a.IsPrimary);
+        var secondaryDto = record1.Addresses.Single(a => !a.IsPrimary);
+
+        // FullRecord must preserve all PSGC & IsSameAsPermanent fields
+        primaryDto.RegionPsgc.Should().Be("1300000000");
+        primaryDto.CityMunicipalityPsgc.Should().Be("1376020000");
+        primaryDto.BarangayPsgc.Should().Be("137602002");
+        primaryDto.IsSameAsPermanent.Should().BeFalse();
+
+        secondaryDto.IsSameAsPermanent.Should().BeTrue();
+        secondaryDto.RegionPsgc.Should().Be("1300000000");
+        secondaryDto.CityMunicipalityPsgc.Should().Be("1376020000");
+        secondaryDto.BarangayPsgc.Should().Be("137602002");
+        secondaryDto.HouseStreet.Should().Be("Unit 402, 123 Ayala Ave");
+        secondaryDto.ZipCode.Should().Be("1209");
+
+        // 2. Creating another Secondary with a brand-new clientId MUST update the existing Secondary (no duplicates!)
+        var t1 = t0.AddMinutes(1);
+        var batch2 = new[]
+        {
+            new SyncItemRequest(
+                Guid.NewGuid(),
+                SyncableEntityTypes.PatientAddress,
+                SyncOperation.Create,
+                t1,
+                JsonSerializer.Serialize(new
+                {
+                    patientId,
+                    clientId = Guid.NewGuid(),
+                    type = "secondary",
+                    isPrimary = false,
+                    isSameAsPermanent = false,
+                    houseStreet = "Lot 8, Aguinaldo Hwy",
+                    barangay = "Alapan I-A",
+                    cityMunicipality = "City of Imus",
+                    province = "Cavite",
+                    region = "Region IV-A (CALABARZON)",
+                    zipCode = "4103",
+                    regionPsgc = "0400000000",
+                    provincePsgc = "0421000000",
+                    cityMunicipalityPsgc = "0421080000",
+                    barangayPsgc = "042108001",
+                    regionName = "Region IV-A (CALABARZON)",
+                    provinceName = "Cavite",
+                    cityMunicipalityName = "City of Imus",
+                    barangayName = "Alapan I-A",
+                    updatedAt = t1,
+                })),
+        };
+
+        var result2 = await pushHandler.Handle(new PushSyncPayloadCommand(patientId, batch2), CancellationToken.None);
+        result2.Applied.Should().Be(1);
+
+        var record2 = await fullRecordHandler.Handle(new GetPatientFullRecordQuery(patientId), CancellationToken.None);
+        record2.Addresses.Should().HaveCount(2);
+        var updatedSecondary = record2.Addresses.Single(a => !a.IsPrimary);
+        updatedSecondary.Id.Should().Be(secondaryDto.Id);
+        updatedSecondary.IsSameAsPermanent.Should().BeFalse();
+        updatedSecondary.CityMunicipality.Should().Be("City of Imus");
+        updatedSecondary.ProvincePsgc.Should().Be("0421000000");
+
+        // 3. Re-linking Secondary as SameAsPermanent & updating Primary propagates updated Primary fields to Secondary
+        var t2 = t1.AddMinutes(1);
+        var batch3 = new[]
+        {
+            new SyncItemRequest(
+                Guid.NewGuid(),
+                SyncableEntityTypes.PatientAddress,
+                SyncOperation.Update,
+                t2,
+                JsonSerializer.Serialize(new
+                {
+                    patientId,
+                    clientId = updatedSecondary.ClientId,
+                    type = "secondary",
+                    isPrimary = false,
+                    isSameAsPermanent = true,
+                    updatedAt = t2,
+                }),
+                updatedSecondary.Id),
+            new SyncItemRequest(
+                Guid.NewGuid(),
+                SyncableEntityTypes.PatientAddress,
+                SyncOperation.Update,
+                t2.AddSeconds(2),
+                JsonSerializer.Serialize(new
+                {
+                    patientId,
+                    clientId = primaryDto.ClientId,
+                    type = "primary",
+                    isPrimary = true,
+                    isSameAsPermanent = false,
+                    houseStreet = "99 Bonifacio High St",
+                    barangay = "Fort Bonifacio",
+                    cityMunicipality = "City of Taguig",
+                    region = "National Capital Region (NCR)",
+                    zipCode = "1630",
+                    regionPsgc = "1300000000",
+                    cityMunicipalityPsgc = "1376070000",
+                    barangayPsgc = "137607001",
+                    regionName = "National Capital Region (NCR)",
+                    cityMunicipalityName = "City of Taguig",
+                    barangayName = "Fort Bonifacio",
+                    updatedAt = t2.AddSeconds(2),
+                }),
+                primaryDto.Id),
+        };
+
+        var result3 = await pushHandler.Handle(new PushSyncPayloadCommand(patientId, batch3), CancellationToken.None);
+        result3.Applied.Should().Be(2);
+
+        var record3 = await fullRecordHandler.Handle(new GetPatientFullRecordQuery(patientId), CancellationToken.None);
+        record3.Addresses.Should().HaveCount(2);
+        var syncedSecondary = record3.Addresses.Single(a => !a.IsPrimary);
+        syncedSecondary.IsSameAsPermanent.Should().BeTrue();
+        syncedSecondary.HouseStreet.Should().Be("99 Bonifacio High St");
+        syncedSecondary.CityMunicipality.Should().Be("City of Taguig");
+        syncedSecondary.Province.Should().BeNull();
+        syncedSecondary.ProvincePsgc.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AddressSync_RejectsBlankAddressAndSameAsPermanentWithoutPrimary()
+    {
+        using var db = CreateInMemoryDbContext();
+        var patientId = Guid.NewGuid();
+
+        await db.Patients.AddAsync(new Patient
+        {
+            Id = patientId,
+            ClinicEzId = "CE-BLANK-321",
+            FirstName = "Blank",
+            LastName = "Check",
+            ConsentToShareInfo = true,
+        });
+        await db.SaveChangesAsync();
+
+        var patientRepo = new PatientRepository(db);
+        var syncLogRepo = new SyncLogRepository(db);
+        var uow = new UnitOfWork(db);
+        var batchProcessor = new SyncPayloadProcessor(
+            uow,
+            Substitute.For<ISyncNotificationService>(),
+            [CreateAddressSyncProcessor(db)],
+            NullLogger<SyncPayloadProcessor>.Instance);
+        var pushHandler = new PushSyncPayloadCommandHandler(
+            patientRepo,
+            syncLogRepo,
+            Substitute.For<IBackgroundJobEnqueuer>(),
+            uow,
+            batchProcessor);
+
+        var now = DateTime.UtcNow;
+        var items = new[]
+        {
+            new SyncItemRequest(
+                Guid.NewGuid(),
+                SyncableEntityTypes.PatientAddress,
+                SyncOperation.Create,
+                now,
+                JsonSerializer.Serialize(new
+                {
+                    patientId,
+                    clientId = Guid.NewGuid(),
+                    type = "secondary",
+                    isPrimary = false,
+                    isSameAsPermanent = true,
+                    updatedAt = now,
+                })),
+            new SyncItemRequest(
+                Guid.NewGuid(),
+                SyncableEntityTypes.PatientAddress,
+                SyncOperation.Create,
+                now.AddSeconds(1),
+                JsonSerializer.Serialize(new
+                {
+                    patientId,
+                    clientId = Guid.NewGuid(),
+                    type = "primary",
+                    isPrimary = true,
+                    isSameAsPermanent = false,
+                    houseStreet = "",
+                    cityMunicipality = "",
+                    updatedAt = now.AddSeconds(1),
+                })),
+        };
+
+        var result = await pushHandler.Handle(new PushSyncPayloadCommand(patientId, items), CancellationToken.None);
+        result.Applied.Should().Be(0);
+        result.Rejected.Should().Be(2);
+
+        (await db.PatientAddresses.Where(a => a.PatientId == patientId).ToListAsync()).Should().BeEmpty();
     }
 }
