@@ -1662,7 +1662,12 @@ public sealed class Track1ClinicSyncEngine
                     existingStates.TryGetValue(patientId, out var state))
                 {
                     var preHash = DeterministicUuid.ComputeCanonicalHash(state.Fields);
-                    if (string.Equals(preHash, stored.Hash.V2ExpectedHash, StringComparison.Ordinal))
+                    var matchesExpected = string.Equals(preHash, stored.Hash.V2ExpectedHash, StringComparison.Ordinal) ||
+                        (hasAvatarCol &&
+                         state.Fields.GetValueOrDefault("avatarUrl") is null &&
+                         string.Equals(ComputeCanonicalHashWithoutKey(state.Fields, "avatarUrl"), stored.Hash.V2ExpectedHash, StringComparison.Ordinal));
+
+                    if (matchesExpected)
                     {
                         var updatedFields = new Dictionary<string, string?>(state.Fields, StringComparer.Ordinal)
                         {
