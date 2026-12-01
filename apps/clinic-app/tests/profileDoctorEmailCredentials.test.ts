@@ -358,9 +358,10 @@ describe('Issue 106: Doctor & Staff Account Email and Credentials in My Profile'
     test('2.1 Renders sign-in email in hero card and read-only input plus pre-populates PRC and clinical credentials', () => {
       const markup = renderToStaticMarkup(React.createElement(ProfileScreen));
 
-      // Hero card displays full formatted name and account email
+      // Hero card displays full formatted name and clean account email (without redundant "Account:" prefix)
       expect(markup).toContain('Dr. Ely An Real');
-      expect(markup).toContain('Account: lovelyjean.maureal@ustp.edu.ph');
+      expect(markup).toContain('lovelyjean.maureal@ustp.edu.ph');
+      expect(markup).not.toContain('Account: lovelyjean.maureal@ustp.edu.ph');
 
       // Sign-in email input and clinical credentials pre-populate with saved database values
       expect(markup).toContain('data-value="lovelyjean.maureal@ustp.edu.ph"');
@@ -388,7 +389,7 @@ describe('Issue 106: Doctor & Staff Account Email and Credentials in My Profile'
 
       const markup = renderToStaticMarkup(React.createElement(ProfileScreen));
 
-      expect(markup).toContain('Account: lovelyjean.maureal@ustp.edu.ph');
+      expect(markup).toContain('lovelyjean.maureal@ustp.edu.ph');
       expect(markup).toContain('data-value="lovelyjean.maureal@ustp.edu.ph"');
     });
   });
@@ -414,12 +415,13 @@ describe('Issue 106: Doctor & Staff Account Email and Credentials in My Profile'
 
       const markup = renderToStaticMarkup(React.createElement(ProfileScreen));
 
-      expect(markup).toContain('Patient Directory Verification');
+      expect(markup).toContain('Public Directory Verification');
       expect(markup).toContain('Verified');
-      expect(markup).toContain('2028-06-30');
+      expect(markup).toContain('Jun 30, 2028');
       expect(markup).toContain('Listed Clinics');
       expect(markup).toContain('>3<');
-      expect(markup).toContain('Synced from Portal via Hub (no Portal login required)');
+      expect(markup).toContain('Automatically synced with your verified clinician profile');
+      expect(markup).not.toContain('Synced from Portal via Hub');
       expect(markup).toContain('Editing a PRC license triggers re-verification');
     });
 

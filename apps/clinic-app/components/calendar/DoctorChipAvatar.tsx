@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import { theme } from '../../constants/theme';
+import { useAuthenticatedAvatarUri } from '../../utils/avatarUri';
 import ThemedText from '../ui/ThemedText';
 
 const HONORIFIC_PREFIXES = new Set(['dr', 'dra', 'md', 'rn', 'mr', 'ms', 'mrs', 'prof']);
@@ -29,17 +30,17 @@ export interface DoctorChipAvatarProps {
  * (2px top/bottom/left inset) inside a 28px-tall `size="sm"` `<Chip>` pill.
  */
 export function DoctorChipAvatar({ name, avatarUrl, active }: DoctorChipAvatarProps) {
+  const resolvedAvatarUri = useAuthenticatedAvatarUri(avatarUrl);
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
     setImgError(false);
-  }, [avatarUrl]);
+  }, [resolvedAvatarUri]);
 
-  const trimmedUrl = avatarUrl?.trim();
-  if (trimmedUrl && !imgError) {
+  if (resolvedAvatarUri && !imgError) {
     return (
       <Image
-        source={{ uri: trimmedUrl }}
+        source={{ uri: resolvedAvatarUri }}
         onError={() => setImgError(true)}
         style={styles.avatarImage}
         accessibilityIgnoresInvertColors

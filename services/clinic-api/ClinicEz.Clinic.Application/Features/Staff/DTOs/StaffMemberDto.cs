@@ -143,7 +143,7 @@ public sealed record StaffMemberDto(
             VerificationContact: staff.VerificationContact,
             CanonicalProviderId: staff.CanonicalProviderId,
             PublicBio: staff.PublicBio,
-            AvatarUrl: staff.AvatarUrl,
+            AvatarUrl: StaffAvatarUrlResolver.ResolveForDto(staff.Id, staff.AvatarUrl),
             PublicVerificationStatus: staff.PublicVerificationStatus,
             PublicVerificationReason: staff.PublicVerificationReason,
             AffiliatedVerifiedClinicCount: staff.AffiliatedVerifiedClinicCount);

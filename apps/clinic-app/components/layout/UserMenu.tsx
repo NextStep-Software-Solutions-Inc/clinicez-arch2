@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet, Pressable, PressableStateCallbackType } from 'react-native';
+import { Image, View, StyleSheet, Pressable, PressableStateCallbackType } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import ThemedText from '../ui/ThemedText';
 import Button from '../ui/Button';
@@ -19,6 +19,8 @@ import {
   getActiveAudioPreferences,
   setActiveAudioPreferences,
 } from '../../utils/alertSounds';
+import { useAuthenticatedAvatarUri } from '../../utils/avatarUri';
+import { initialsOf } from '../profile/types';
 
 type InteractionState = PressableStateCallbackType & { hovered?: boolean };
 
@@ -35,14 +37,6 @@ export interface UserMenuProps {
   onNavigate?: (route: string) => void;
   /** Currently active route name. */
   currentRoute?: string;
-}
-
-function initialsOf(name?: string | null): string {
-  const clean = (name ?? '').trim();
-  if (!clean) return '';
-  const parts = clean.split(/\s+/).filter(Boolean);
-  const letters = `${parts[0]?.[0] ?? ''}${parts.length > 1 ? parts[parts.length - 1][0] : ''}`;
-  return letters.toUpperCase();
 }
 
 /**
@@ -63,6 +57,12 @@ export default function UserMenu({
   const { isDark, toggleDarkMode } = useThemeMode();
   const navigation = useNavigation<any>();
   const [hasBiometric, setHasBiometric] = React.useState(false);
+  const resolvedAvatarUri = useAuthenticatedAvatarUri(staffCurrent?.avatarUrl);
+  const [avatarFailed, setAvatarFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setAvatarFailed(false);
+  }, [resolvedAvatarUri]);
 
   React.useEffect(() => {
     if (!offlineUnlockSupported || !user) {
@@ -207,9 +207,19 @@ export default function UserMenu({
       })}
     >
       <View style={[styles.avatar, isSelected && styles.avatarActive]}>
-        <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
-          {initialsOf(displayName)}
-        </ThemedText>
+        {resolvedAvatarUri && !avatarFailed ? (
+          <Image
+            source={{ uri: resolvedAvatarUri }}
+            style={styles.avatarImage}
+            resizeMode="cover"
+            onError={() => setAvatarFailed(true)}
+            accessibilityIgnoresInvertColors
+          />
+        ) : (
+          <ThemedText variant="captionBold" color={theme.colors.onPrimary}>
+            {initialsOf(displayName)}
+          </ThemedText>
+        )}
       </View>
       {compact ? null : (
         <View style={styles.identity}>
@@ -401,6 +411,12 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImage: {
+    width: 32,
+    height: 32,
+    borderRadius: theme.radii.full,
   },
   avatarActive: {
     backgroundColor: theme.colors.primary,

@@ -1,8 +1,12 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import * as ReactNative from 'react-native';
 import { Button, Icon, ThemedText } from '../../ui';
-import { theme } from '../../../constants/theme';
+import {
+  getActiveThemeState,
+  subscribeActiveTheme,
+  theme,
+} from '../../../constants/theme';
 import {
   PAD_HEIGHT,
   PAD_WIDTH,
@@ -16,6 +20,51 @@ const PanResponder = (ReactNative as any).PanResponder || {
     ...config,
   }),
 };
+
+/**
+ * Resolves a concrete dark-ink color string (never an unresolved CSS `var(...)` string)
+ * for HTML5 Canvas 2D `ctx.strokeStyle`, ensuring exported PNG signatures are always crisp
+ * dark ink suitable for white prescription printouts — even when the app is in Dark Mode.
+ */
+export function resolveCanvasInkColor(): string {
+  const activeState = getActiveThemeState();
+  const isDark =
+    activeState.scheme === 'dark' ||
+    (typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark');
+
+  if (
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    typeof document !== 'undefined' &&
+    typeof window.getComputedStyle === 'function' &&
+    document.documentElement
+  ) {
+    try {
+      const computed = window.getComputedStyle(document.documentElement);
+      const primaryInkVar = isDark ? '--ez-text-inverted' : '--ez-text';
+      const resolvedPrimary = computed.getPropertyValue(primaryInkVar).trim();
+      if (resolvedPrimary && !resolvedPrimary.startsWith('var(')) {
+        return resolvedPrimary;
+      }
+
+      const resolvedShadow = computed.getPropertyValue('--ez-shadow').trim();
+      if (resolvedShadow && !resolvedShadow.startsWith('var(')) {
+        return resolvedShadow;
+      }
+    } catch {
+      // Fall through to resolved theme tokens below
+    }
+  }
+
+  const resolvedFallback = isDark
+    ? activeState.resolvedColors.textInverted
+    : activeState.resolvedColors.text;
+  if (resolvedFallback && !resolvedFallback.startsWith('var(')) {
+    return resolvedFallback;
+  }
+
+  return activeState.resolvedColors.shadow || theme.colors.shadow;
+}
 
 export interface SignatureDrawPadProps {
   strokes: Point[][];
@@ -36,13 +85,27 @@ export default function SignatureDrawPad({
 }: SignatureDrawPadProps) {
   const isDrawingRef = useRef(false);
   const padRef = useRef<View>(null);
+  const [, setThemeTick] = useState(0);
+
+  useEffect(() => subscribeActiveTheme(() => setThemeTick((t) => t + 1)), []);
+
+  const isDark = getActiveThemeState().scheme === 'dark';
+
+  // Light paper pad with dark ink so drawn signatures stay crisp in both Light and Dark Mode
+  const paperBgColor = isDark ? theme.colors.surfaceInverse : theme.colors.surface;
+  const paperBorderColor = theme.colors.borderDark;
+  const inkStrokeColor = isDark ? theme.colors.textInverted : theme.colors.text;
+  const hintColor = isDark ? theme.colors.textLight : theme.colors.textMuted;
+  const guideLineColor = isDark ? theme.colors.textMuted : theme.colors.border;
 
   const commitCurrentStroke = () => {
     onCurrentStrokeChange((curr) => {
       if (curr.length > 0) {
         onStrokesChange((prev) => {
           const next = [...prev, curr];
-          onSignatureGenerated(strokesToPngDataUri(next, PAD_WIDTH, PAD_HEIGHT, theme.colors.text));
+          onSignatureGenerated(
+            strokesToPngDataUri(next, PAD_WIDTH, PAD_HEIGHT, resolveCanvasInkColor()),
+          );
           return next;
         });
       }
@@ -102,7 +165,7 @@ export default function SignatureDrawPad({
       onSignatureGenerated(
         next.length === 0
           ? null
-          : strokesToPngDataUri(next, PAD_WIDTH, PAD_HEIGHT, theme.colors.text),
+          : strokesToPngDataUri(next, PAD_WIDTH, PAD_HEIGHT, resolveCanvasInkColor()),
       );
       return next;
     });
@@ -111,7 +174,9 @@ export default function SignatureDrawPad({
   const handleApplyDrawing = () => {
     if (strokes.length === 0 && currentStroke.length === 0) return;
     const allStrokes = currentStroke.length > 0 ? [...strokes, currentStroke] : strokes;
-    onSignatureGenerated(strokesToPngDataUri(allStrokes, PAD_WIDTH, PAD_HEIGHT, theme.colors.text));
+    onSignatureGenerated(
+      strokesToPngDataUri(allStrokes, PAD_WIDTH, PAD_HEIGHT, resolveCanvasInkColor()),
+    );
   };
 
   const hasDrawing = strokes.length > 0 || currentStroke.length > 0;
@@ -124,7 +189,14 @@ export default function SignatureDrawPad({
 
       <View
         ref={padRef}
-        style={styles.drawPadContainer}
+        testID="signature-draw-pad"
+        style={[
+          styles.drawPadContainer,
+          {
+            backgroundColor: paperBgColor,
+            borderColor: paperBorderColor,
+          },
+        ]}
         {...panResponder.panHandlers}
         {...(Platform.OS === 'web'
           ? {
@@ -142,7 +214,14 @@ export default function SignatureDrawPad({
                 {stroke.map((pt, pIdx) => (
                   <View
                     key={pIdx}
-                    style={[styles.strokeDot, { left: pt.x - 2, top: pt.y - 2 }]}
+                    style={[
+                      styles.strokeDot,
+                      {
+                        backgroundColor: inkStrokeColor,
+                        left: pt.x - 2,
+                        top: pt.y - 2,
+                      },
+                    ]}
                   />
                 ))}
               </View>
@@ -150,20 +229,30 @@ export default function SignatureDrawPad({
             {currentStroke.map((pt, pIdx) => (
               <View
                 key={pIdx}
-                style={[styles.strokeDot, { left: pt.x - 2, top: pt.y - 2 }]}
+                style={[
+                  styles.strokeDot,
+                  {
+                    backgroundColor: inkStrokeColor,
+                    left: pt.x - 2,
+                    top: pt.y - 2,
+                  },
+                ]}
               />
             ))}
           </View>
         ) : (
           <View style={styles.drawPlaceholder} pointerEvents="none">
-            <Icon name="edit" size={theme.sizes.iconMd} color={theme.colors.textLight} />
-            <ThemedText variant="caption" color={theme.colors.textLight}>
-              Sign here using touch or mouse
+            <Icon name="edit" size={theme.sizes.iconMd} color={hintColor} />
+            <ThemedText variant="caption" color={hintColor}>
+              Sign inside the box
             </ThemedText>
           </View>
         )}
 
-        <View style={styles.signatureLineIndicator} pointerEvents="none" />
+        <View
+          style={[styles.signatureLineIndicator, { backgroundColor: guideLineColor }]}
+          pointerEvents="none"
+        />
       </View>
 
       <View style={styles.drawControlsRow}>
@@ -208,14 +297,19 @@ const styles = StyleSheet.create({
   drawPadContainer: {
     width: '100%',
     height: PAD_HEIGHT,
-    backgroundColor: theme.colors.surface,
     borderRadius: theme.radii.md,
     borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
     overflow: 'hidden',
     position: 'relative',
     justifyContent: 'center',
     alignItems: 'center',
+    ...(Platform.OS === 'web'
+      ? ({
+          cursor: 'crosshair',
+          userSelect: 'none',
+          touchAction: 'none',
+        } as any)
+      : {}),
   },
   svgContainer: {
     ...StyleSheet.absoluteFill,
@@ -228,7 +322,6 @@ const styles = StyleSheet.create({
     width: 4,
     height: 4,
     borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.text,
   },
   drawPlaceholder: {
     alignItems: 'center',
@@ -236,15 +329,15 @@ const styles = StyleSheet.create({
   },
   signatureLineIndicator: {
     position: 'absolute',
-    bottom: 24,
-    left: 40,
-    right: 40,
+    bottom: theme.spacing['2xl'],
+    left: theme.spacing['3xl'],
+    right: theme.spacing['3xl'],
     height: theme.sizes.borderWidth,
-    backgroundColor: theme.colors.borderLight,
   },
   drawControlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
   flex1: {
