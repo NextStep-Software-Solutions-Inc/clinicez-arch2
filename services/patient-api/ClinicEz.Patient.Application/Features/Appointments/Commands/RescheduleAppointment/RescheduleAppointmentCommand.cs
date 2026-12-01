@@ -133,6 +133,30 @@ public sealed class RescheduleAppointmentCommandHandler
 
             _appointmentRepository.Update(appt);
 
+            ClinicEz.Patient.Domain.Entities.BookingDraft? linkedDraft = null;
+            if (clinicDto?.DraftId is { } existingDraftId && existingDraftId != Guid.Empty)
+            {
+                var candidateDraft = await _bookingDraftRepository.GetByIdAsync(existingDraftId, cancellationToken);
+                if (candidateDraft is not null &&
+                    candidateDraft.PatientId == request.PatientId &&
+                    candidateDraft.ClinicId == appt.ClinicId)
+                {
+                    linkedDraft = candidateDraft;
+                }
+            }
+
+            var resolvedProvider = AppointmentProviderResolver.ResolveProviderSnapshot(
+                appt.ProviderId,
+                appt.Status,
+                clinic?.HealthcareProviders,
+                clinicDto,
+                linkedDraft);
+            var matchedClinicProvider = AppointmentProviderResolver.FindClinicProvider(
+                clinic?.HealthcareProviders,
+                appt.ProviderId,
+                clinicDto,
+                linkedDraft);
+
             if (clinic is not null && !string.IsNullOrWhiteSpace(clinic.TenantId))
             {
                 var draftId = clinicDto?.DraftId is { } d && d != Guid.Empty ? d : appt.Id;
@@ -147,6 +171,9 @@ public sealed class RescheduleAppointmentCommandHandler
                         RescheduledAppointmentId = appt.Id,
                         PatientId = request.PatientId,
                         ClinicId = clinic.Id,
+                        ProviderId = resolvedProvider.Id != Guid.Empty ? resolvedProvider.Id : null,
+                        ProviderName = AppointmentProviderResolver.FirstConcreteProviderName(resolvedProvider.Name),
+                        CanonicalProviderId = matchedClinicProvider?.PractitionerId,
                         TenantId = clinic.TenantId,
                         PreferredDate = DateOnly.FromDateTime(scheduledUtc),
                         PreferredTime = scheduledUtc.ToString("HH:mm"),
@@ -163,16 +190,11 @@ public sealed class RescheduleAppointmentCommandHandler
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-            var provider = clinic?.HealthcareProviders.FirstOrDefault(p => p.Id == appt.ProviderId);
             return new AppointmentDto(
                 appt.Id,
                 appt.ClinicId,
                 clinic?.Name ?? clinicDto?.ClinicName ?? "Clinic",
-                new AppointmentProviderSnapshot(
-                    appt.ProviderId,
-                    provider?.Name ?? clinicDto?.Provider?.Name ?? "To be assigned",
-                    provider?.Specialty ?? clinicDto?.Provider?.Specialty,
-                    provider?.AvatarUrl ?? clinicDto?.Provider?.AvatarUrl),
+                resolvedProvider,
                 appt.ServiceType ?? clinicDto?.ServiceType,
                 appt.ScheduledAt.ToString("O"),
                 appt.DurationMinutes,
@@ -202,6 +224,18 @@ public sealed class RescheduleAppointmentCommandHandler
         draft.Notes = updatedDraftNotes;
         _bookingDraftRepository.Update(draft);
 
+        var draftProviderSnapshot = AppointmentProviderResolver.ResolveProviderSnapshot(
+            draft.ProviderId ?? Guid.Empty,
+            AppointmentStatus.Pending,
+            draftClinic?.HealthcareProviders,
+            null,
+            draft);
+        var matchedDraftProvider = AppointmentProviderResolver.FindClinicProvider(
+            draftClinic?.HealthcareProviders,
+            draft.ProviderId ?? Guid.Empty,
+            null,
+            draft);
+
         if (draft.Status == BookingDraftStatus.Ready && draftClinic is not null && !string.IsNullOrWhiteSpace(draftClinic.TenantId))
         {
             _publisher.Enqueue(
@@ -215,6 +249,9 @@ public sealed class RescheduleAppointmentCommandHandler
                     RescheduledAppointmentId = draft.Id,
                     PatientId = request.PatientId,
                     ClinicId = draftClinic.Id,
+                    ProviderId = draftProviderSnapshot.Id != Guid.Empty ? draftProviderSnapshot.Id : draft.ProviderId,
+                    ProviderName = AppointmentProviderResolver.FirstConcreteProviderName(draftProviderSnapshot.Name),
+                    CanonicalProviderId = matchedDraftProvider?.PractitionerId,
                     TenantId = draftClinic.TenantId,
                     PreferredDate = draft.PreferredDate,
                     PreferredTime = draft.PreferredTime,
@@ -237,7 +274,7 @@ public sealed class RescheduleAppointmentCommandHandler
             draft.Id,
             draft.ClinicId,
             draftClinic?.Name ?? "Clinic",
-            new AppointmentProviderSnapshot(Guid.Empty, "To be assigned", null, null),
+            draftProviderSnapshot,
             draft.Reason ?? "Consultation",
             scheduledUtc.ToString("O"),
             30,

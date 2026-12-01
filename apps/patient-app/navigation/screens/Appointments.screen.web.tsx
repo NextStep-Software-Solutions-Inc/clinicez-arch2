@@ -21,6 +21,7 @@ import AppointmentsFilterBar, {
 } from '../../components/appointments/AppointmentsFilterBar';
 import UpcomingAppointmentCard from '../../components/appointments/UpcomingAppointmentCard';
 import PastAppointmentCard from '../../components/appointments/PastAppointmentCard';
+import VisitPrepGuideModal from '../../components/appointments/VisitPrepGuideModal';
 import EmptyAppointmentsView, {
   type SuggestedCareServiceItem,
 } from '../../components/appointments/EmptyAppointmentsView';
@@ -96,6 +97,7 @@ export default function AppointmentsScreenWeb() {
   const [activeTab, setActiveTab] = useState<AppointmentFilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
+  const [prepGuideAppointment, setPrepGuideAppointment] = useState<AppointmentItem | null>(null);
   const [patientProfile, setPatientProfile] = useState<{
     fullName: string;
     avatarUrl?: string | null;
@@ -717,6 +719,7 @@ export default function AppointmentsScreenWeb() {
                         onGetDirectionsPress={() =>
                           handleGetDirections(item.clinic.name, item.clinic.address)
                         }
+                        onPrepGuidePress={() => setPrepGuideAppointment(item)}
                         onReschedulePress={() => handleReschedule(item)}
                       />
                     ))}
@@ -784,6 +787,16 @@ export default function AppointmentsScreenWeb() {
         onApply={(keyword) => {
           setSearchQuery(keyword);
           setIsSearchModalOpen(false);
+        }}
+      />
+
+      <VisitPrepGuideModal
+        visible={Boolean(prepGuideAppointment)}
+        appointment={prepGuideAppointment}
+        onClose={() => setPrepGuideAppointment(null)}
+        onViewDetails={(appt) => {
+          setPrepGuideAppointment(null);
+          handleCardPress(appt.id);
         }}
       />
     </View>
