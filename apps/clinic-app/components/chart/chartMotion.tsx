@@ -10,7 +10,7 @@ import { motionDurations, motionEasings, prefersReducedMotion } from '../../cons
 import Icon from '../ui/Icon';
 import { theme } from '../../constants/theme';
 
-const STYLE_ELEMENT_ID = 'clinicez-chart-motion-styles-v4';
+const STYLE_ELEMENT_ID = 'clinicez-chart-motion-styles-v5';
 
 let stylesInjected = false;
 
@@ -33,6 +33,7 @@ export function ensureChartMotionStyles(): void {
     'clinicez-chart-motion-styles',
     'clinicez-chart-motion-styles-v2',
     'clinicez-chart-motion-styles-v3',
+    'clinicez-chart-motion-styles-v4',
   ]) {
     const legacyEl = document.getElementById(legacyId);
     if (legacyEl && legacyEl.parentNode) {
@@ -131,8 +132,7 @@ export function ensureChartMotionStyles(): void {
   transform: rotate(180deg);
 }
 [data-chart-tab-indicator="true"] {
-  transition: transform ${motionDurations.drawer}ms ${motionEasings.out}, width ${motionDurations.drawer}ms ${motionEasings.out}, opacity ${motionDurations.fast}ms ease;
-  will-change: transform, width;
+  transition: left ${motionDurations.drawer}ms ${motionEasings.out}, transform ${motionDurations.drawer}ms ${motionEasings.out}, width ${motionDurations.drawer}ms ${motionEasings.out}, opacity ${motionDurations.fast}ms ease;
 }
 [data-chart-tooth-cell="true"] {
   transition: transform 180ms ${motionEasings.out}, border-color 180ms ${motionEasings.standard}, background-color 180ms ${motionEasings.standard}, box-shadow 180ms ${motionEasings.standard};

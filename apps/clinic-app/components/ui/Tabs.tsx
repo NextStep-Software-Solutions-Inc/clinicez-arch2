@@ -289,10 +289,15 @@ export default function Tabs<T extends string = string>({
               {...({ dataSet: { chartTabIndicator: 'true' } } as Record<string, unknown>)}
               style={[
                 isUnderline ? styles.slidingUnderline : styles.slidingSegmentPill,
-                {
-                  width: activeLayout.width,
-                  transform: [{ translateX: activeLayout.x }],
-                },
+                isUnderline
+                  ? {
+                      width: activeLayout.width,
+                      transform: [{ translateX: activeLayout.x }],
+                    }
+                  : {
+                      left: activeLayout.x,
+                      width: activeLayout.width,
+                    },
               ]}
             />
           ) : (
@@ -532,6 +537,7 @@ const styles = StyleSheet.create({
     flexWrap: 'nowrap',
     flexShrink: 0,
     alignItems: 'center',
+    ...(Platform.OS === 'web' ? ({ isolation: 'isolate' } as any) : null),
   },
   groupDivider: {
     width: 1,
@@ -541,7 +547,8 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   tabLayer: {
-    zIndex: 1,
+    position: 'relative',
+    zIndex: 2,
   },
   slidingUnderline: {
     position: 'absolute',
@@ -550,7 +557,7 @@ const styles = StyleSheet.create({
     height: 2,
     borderRadius: theme.radii.full,
     backgroundColor: theme.colors.primary,
-    zIndex: 2,
+    zIndex: 3,
     ...(webTransition(['transform', 'width'], motionDurations.drawer, motionEasings.out) as any),
   },
   slidingSegmentPill: {
@@ -564,7 +571,7 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
     zIndex: 0,
     ...theme.shadows.brandSubtle,
-    ...(webTransition(['transform', 'width'], motionDurations.drawer, motionEasings.out) as any),
+    ...(webTransition(['left', 'width'], motionDurations.drawer, motionEasings.out) as any),
   },
   groupFullWidth: {
     width: '100%',

@@ -1,5 +1,7 @@
 // token-guard:ignore-file
 import { describe, expect, test, mock } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -337,5 +339,31 @@ describe('Canonical UI Primitives — Single-Line Enforcement & Hover Tooltips',
     );
     expect(codeHtml).toContain('data-animated-counter="false"');
     expect(codeHtml).toContain('I10');
+  });
+
+  test('9. Segmented Tabs avoid Safari GPU layer cover-up by isolating track, elevating tabLayer above slidingSegmentPill, and animating left/width without will-change: transform', () => {
+    const tabsSource = fs.readFileSync(
+      path.resolve(import.meta.dir, '../components/ui/Tabs.tsx'),
+      'utf8',
+    );
+    const motionSource = fs.readFileSync(
+      path.resolve(import.meta.dir, '../components/chart/chartMotion.tsx'),
+      'utf8',
+    );
+
+    // Track isolates stacking context on Web and keeps tabLayer strictly above slidingSegmentPill
+    expect(tabsSource).toContain("isolation: 'isolate'");
+    expect(tabsSource).toMatch(/tabLayer:\s*\{[^}]*position:\s*'relative'[^}]*zIndex:\s*2/s);
+    expect(tabsSource).toMatch(/slidingSegmentPill:\s*\{[^}]*zIndex:\s*0/s);
+    expect(tabsSource).toContain("webTransition(['left', 'width']");
+    expect(tabsSource).toContain('left: activeLayout.x,');
+
+    // Global chart motion rule transitions left/width without promoting opaque pill via will-change: transform
+    const tabIndicatorRule = motionSource.match(
+      /\[data-chart-tab-indicator="true"\]\s*\{([^}]*)\}/,
+    );
+    expect(tabIndicatorRule).not.toBeNull();
+    expect(tabIndicatorRule![1]).toContain('left ');
+    expect(tabIndicatorRule![1]).not.toContain('will-change: transform');
   });
 });
