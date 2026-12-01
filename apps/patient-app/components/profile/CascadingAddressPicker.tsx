@@ -11,6 +11,9 @@ import {
   fetchProvinceDependentCities,
   resolveRegionPsgc,
   resolveLocationPsgc,
+  copyPrimaryAddressFields,
+  hasAnyAddressLocation,
+  type AddressLocationSource,
   type AddressValidationErrors,
 } from '../../utils/addressValidation';
 import type { StructuredPsgcAddress, PsgcLocationDto } from '@shared/safe';
@@ -20,6 +23,7 @@ export interface CascadingAddressPickerProps {
   onChange: (next: StructuredPsgcAddress) => void;
   disabled?: boolean;
   showSameAsPermanentToggle?: boolean;
+  permanentAddress?: AddressLocationSource | null;
   required?: boolean;
   errors?: AddressValidationErrors;
 }
@@ -29,6 +33,7 @@ export default function CascadingAddressPicker({
   onChange,
   disabled = false,
   showSameAsPermanentToggle = false,
+  permanentAddress = null,
   required = false,
   errors,
 }: CascadingAddressPickerProps) {
@@ -483,7 +488,13 @@ export default function CascadingAddressPicker({
           label="Same as Permanent Address"
           description="Copy full PSGC address and synchronize with permanent residence"
           value={Boolean(value.isSameAsPermanent)}
+          error={errors?.sameAsPermanent}
           onValueChange={(checked) => {
+            if (checked && permanentAddress && hasAnyAddressLocation(permanentAddress)) {
+              lastBackfillSignatureRef.current = null;
+              onChange(copyPrimaryAddressFields(permanentAddress, value));
+              return;
+            }
             onChange({
               ...value,
               isSameAsPermanent: checked,

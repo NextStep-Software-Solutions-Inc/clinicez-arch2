@@ -116,6 +116,7 @@ const fakeDoc = createFakeDocument();
 // ── Captured rendered child props ────────────────────────────────────────────
 const capturedFields = new Map<string, any>();
 const capturedModals = new Map<string, any>();
+let capturedToggle: any = null;
 
 mock.module('../components/profile/ProfileFormField', () => ({
   default: (props: any) => {
@@ -125,7 +126,10 @@ mock.module('../components/profile/ProfileFormField', () => ({
 }));
 
 mock.module('../components/profile/ProfileToggle', () => ({
-  default: () => null,
+  default: (props: any) => {
+    capturedToggle = props;
+    return null;
+  },
 }));
 
 mock.module('../components/profile/ProfileSelectModal', () => ({
@@ -531,5 +535,75 @@ describe('Issue #298: CascadingAddressPicker hydration without PSGC codes', () =
     expect(capturedFields.get('Province').editable).toBe(true);
     expect(capturedFields.get('City / Municipality').editable).toBe(false);
     expect(capturedFields.get('Barangay').editable).toBe(false);
+  });
+
+  test('Toggling Same as Permanent Address ON immediately copies Primary PSGC & street/ZIP fields into rendered UI', async () => {
+    capturedToggle = null;
+    let latestValue: StructuredPsgcAddress | null = null;
+    const primary = {
+      regionPsgc: '0400000000',
+      regionName: 'Region IV-A (CALABARZON)',
+      provincePsgc: '0421000000',
+      provinceName: 'Cavite',
+      cityMunicipalityPsgc: '0421080000',
+      cityMunicipalityName: 'City of Imus',
+      barangayPsgc: '042108001',
+      barangayName: 'Alapan I-A',
+      houseStreet: 'Lot 8, Aguinaldo Hwy',
+      zipCode: '4103',
+    };
+
+    function SecondaryHarness() {
+      const [addr, setAddr] = useState<StructuredPsgcAddress>({
+        regionPsgc: null,
+        regionName: null,
+        provincePsgc: null,
+        provinceName: null,
+        cityMunicipalityPsgc: null,
+        cityMunicipalityName: null,
+        barangayPsgc: null,
+        barangayName: null,
+        houseStreet: '',
+        postalCode: '',
+        isSameAsPermanent: false,
+      });
+      latestValue = addr;
+      return React.createElement(CascadingAddressPicker, {
+        value: addr,
+        onChange: setAddr,
+        showSameAsPermanentToggle: true,
+        permanentAddress: primary,
+      });
+    }
+
+    await act(async () => {
+      root!.render(React.createElement(SecondaryHarness));
+    });
+    await flushAsync(4);
+
+    expect(capturedToggle).toBeTruthy();
+    expect(capturedToggle.value).toBe(false);
+
+    // User toggles Same as Permanent Address ON
+    await act(async () => {
+      capturedToggle.onValueChange(true);
+    });
+    await flushAsync(4);
+
+    expect(latestValue!.isSameAsPermanent).toBe(true);
+    expect(latestValue!.regionPsgc).toBe('0400000000');
+    expect(latestValue!.provincePsgc).toBe('0421000000');
+    expect(latestValue!.cityMunicipalityPsgc).toBe('0421080000');
+    expect(latestValue!.barangayPsgc).toBe('042108001');
+    expect(latestValue!.houseStreet).toBe('Lot 8, Aguinaldo Hwy');
+    expect(latestValue!.postalCode).toBe('4103');
+
+    expect(capturedFields.get('Region').value).toBe('Region IV-A (CALABARZON)');
+    expect(capturedFields.get('Region').editable).toBe(false);
+    expect(capturedFields.get('Province').value).toBe('Cavite');
+    expect(capturedFields.get('City / Municipality').value).toBe('City of Imus');
+    expect(capturedFields.get('Barangay').value).toBe('Alapan I-A');
+    expect(capturedFields.get('House / Unit / Building / Street').value).toBe('Lot 8, Aguinaldo Hwy');
+    expect(capturedFields.get('Postal Code / ZIP').value).toBe('4103');
   });
 });

@@ -30,10 +30,10 @@ public sealed class GetPatientProfileQueryHandler : IRequestHandler<GetPatientPr
             patient.ClinicEzId);
 
         var addresses = patient.Addresses
-            .Select(a => new PatientAddressDto(
-                a.Id, a.ClientId, a.Type.ToString(),
-                a.HouseStreet, a.Barangay, a.CityMunicipality, a.Province, a.Region, a.ZipCode, a.Country,
-                a.IsPrimary, a.UpdatedAt))
+            .Where(a => !a.IsDeleted)
+            .OrderByDescending(a => a.IsPrimary)
+            .ThenByDescending(a => a.UpdatedAt ?? a.CreatedAt)
+            .Select(ClinicEz.Patient.Application.Common.Helpers.PatientAddressHelper.ToDto)
             .ToList().AsReadOnly();
 
         var emergencyContacts = patient.EmergencyContacts

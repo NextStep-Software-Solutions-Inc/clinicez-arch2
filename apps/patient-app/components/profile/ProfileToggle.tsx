@@ -8,6 +8,7 @@ interface ProfileToggleProps {
   value: boolean;
   onValueChange: (v: boolean) => void;
   description?: string;
+  error?: string | null;
 }
 
 export default function ProfileToggle({
@@ -15,45 +16,62 @@ export default function ProfileToggle({
   value,
   onValueChange,
   description,
+  error,
 }: ProfileToggleProps) {
-  const { colors, radii } = useAppTheme();
+  const { colors, radii, spacing } = useAppTheme();
 
   return (
-    <Pressable
-      onPress={() => onValueChange(!value)}
-      style={({ pressed, hovered }: any) => [
-        styles.row,
-        {
-          borderColor: colors.border,
-          backgroundColor: colors.surface,
-          borderRadius: radii.md,
-        },
-        hovered && { backgroundColor: colors.surfaceSubtle },
-        pressed && { opacity: 0.8 },
-      ]}
-      accessibilityRole="switch"
-      accessibilityState={{ checked: value }}
-    >
-      <View style={styles.labelContainer}>
-        <ThemedText variant="body" style={{ color: colors.text }}>
-          {label}
-        </ThemedText>
-        {description && (
-          <ThemedText variant="small" color="textSecondary" style={styles.description}>
-            {description}
+    <View style={styles.container}>
+      <Pressable
+        onPress={() => onValueChange(!value)}
+        style={({ pressed, hovered }: any) => [
+          styles.row,
+          {
+            borderColor: error ? colors.emergency : colors.border,
+            borderWidth: error ? 2 : StyleSheet.hairlineWidth,
+            backgroundColor: colors.surface,
+            borderRadius: radii.md,
+          },
+          hovered && { backgroundColor: colors.surfaceSubtle },
+          pressed && { opacity: 0.8 },
+        ]}
+        accessibilityRole="switch"
+        accessibilityState={{ checked: value }}
+      >
+        <View style={styles.labelContainer}>
+          <ThemedText variant="body" style={{ color: colors.text }}>
+            {label}
           </ThemedText>
-        )}
-      </View>
-      <Switch
-        value={value}
-        onValueChange={onValueChange}
-        trackColor={{ true: colors.primary, false: colors.border }}
-      />
-    </Pressable>
+          {description && (
+            <ThemedText variant="small" color="textSecondary" style={styles.description}>
+              {description}
+            </ThemedText>
+          )}
+        </View>
+        <Switch
+          value={value}
+          onValueChange={onValueChange}
+          trackColor={{ true: colors.primary, false: colors.border }}
+        />
+      </Pressable>
+      {error ? (
+        <ThemedText
+          variant="small"
+          color="emergencyText"
+          style={{ marginTop: spacing.xs }}
+          accessibilityRole="alert"
+        >
+          {error}
+        </ThemedText>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  container: {
+    marginBottom: 14,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -61,7 +79,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 13,
     borderWidth: StyleSheet.hairlineWidth,
-    marginBottom: 14,
     minHeight: 52,
   },
   labelContainer: {

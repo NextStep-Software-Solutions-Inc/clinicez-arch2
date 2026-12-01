@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { ScrollView, StyleSheet } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { db } from '@db/index';
@@ -23,11 +23,16 @@ import { dialog } from '@utils/dialog';
 import {
   validateAddressForm,
   hasAddressValidationErrors,
+  hasAnyAddressLocation,
+  copyPrimaryAddressFields,
   isNcrRegion,
   normalizeAddressType,
   formatAddressTypeLabel,
+  resolveAddressSlots,
+  resolveSaveTargetAddress,
   type AddressValidationErrors,
 } from '@utils/addressValidation';
+import type { StructuredPsgcAddress } from '@shared/safe';
 import { flushAndSyncProfile, deleteProfileListItem } from 'services/api/syncService';
 import { deletePatientAddress } from 'services/api/patientApi';
 import { useProfileSync } from 'hooks/useProfileSync';
@@ -85,6 +90,7 @@ export default function AddressesScreen() {
   const [editing, setEditing] = useState<AddressForm | null>(null);
   const [saving, setSaving] = useState(false);
   const [typeModal, setTypeModal] = useState(false);
+  const [hydratedFromPrimary, setHydratedFromPrimary] = useState(false);
   const [validationErrors, setValidationErrors] = useState<AddressValidationErrors>({});
   const sheetRef = useRef<BottomSheetModalType>(null);
 
@@ -94,11 +100,54 @@ export default function AddressesScreen() {
 
   const { control, handleSubmit, reset, watch, setValue, formState: { isDirty } } = useForm<AddressForm>({ defaultValues: EMPTY_FORM });
 
+  const {
+    primary: primaryAddress,
+    canAddMore,
+    defaultNewType,
+  } = useMemo(() => resolveAddressSlots(addresses), [addresses]);
+
+  const effectivePermanentAddress = useMemo(() => {
+    if (!primaryAddress) return null;
+    if (editing?.id && primaryAddress.id === editing.id) return null;
+    return hasAnyAddressLocation(primaryAddress) ? primaryAddress : null;
+  }, [primaryAddress, editing?.id]);
+
+  const applyStructuredAddressToForm = useCallback(
+    (next: StructuredPsgcAddress) => {
+      setValue('regionPsgc', next.regionPsgc ?? null, { shouldDirty: true });
+      setValue('regionName', next.regionName ?? null, { shouldDirty: true });
+      setValue('region', next.regionName || '', { shouldDirty: true });
+      setValue('provincePsgc', next.provincePsgc ?? null, { shouldDirty: true });
+      setValue('provinceName', next.provinceName ?? null, { shouldDirty: true });
+      setValue('province', next.provinceName || '', { shouldDirty: true });
+      setValue('cityMunicipalityPsgc', next.cityMunicipalityPsgc ?? null, { shouldDirty: true });
+      setValue('cityMunicipalityName', next.cityMunicipalityName ?? null, { shouldDirty: true });
+      setValue('cityMunicipality', next.cityMunicipalityName || '', { shouldDirty: true });
+      setValue('barangayPsgc', next.barangayPsgc ?? null, { shouldDirty: true });
+      setValue('barangayName', next.barangayName ?? null, { shouldDirty: true });
+      setValue('streetBarangay', next.barangayName || '', { shouldDirty: true });
+      setValue('houseNo', next.houseStreet || next.streetAddress || '', { shouldDirty: true });
+      setValue('postalCode', next.postalCode || next.zipCode || '', { shouldDirty: true });
+      if (next.country) {
+        setValue('country', next.country, { shouldDirty: true });
+      }
+      setValue('isSameAsPermanent', Boolean(next.isSameAsPermanent), { shouldDirty: true });
+    },
+    [setValue],
+  );
+
   const load = useCallback(async () => {
     try {
       const rows = await db.select().from(patientAddresses)
         .where(eq(patientAddresses.patientId, patientId));
-      setAddresses(rows.filter((r) => !r.deletedAt));
+      const active = rows
+        .filter((r) => !r.deletedAt)
+        .sort((a, b) => {
+          const aPrimary = normalizeAddressType(a.type) === 'primary' ? 0 : 1;
+          const bPrimary = normalizeAddressType(b.type) === 'primary' ? 0 : 1;
+          return aPrimary - bPrimary;
+        });
+      setAddresses(active);
     } catch (err) {
       console.warn('[AddressesScreen] Failed to load addresses:', err);
     }
@@ -111,35 +160,53 @@ export default function AddressesScreen() {
   useProfileSync(load);
 
   const openAdd = () => {
-    reset(EMPTY_FORM);
-    setEditing(EMPTY_FORM);
+    if (!canAddMore) return;
+    const initialForm: AddressForm = {
+      ...EMPTY_FORM,
+      type: defaultNewType,
+    };
+    reset(initialForm);
+    setEditing(initialForm);
+    setHydratedFromPrimary(false);
     setValidationErrors({});
     sheetRef.current?.present();
   };
 
   const openEdit = (row: any) => {
+    const normalizedRowType = normalizeAddressType(row.type);
+    const isSame = normalizedRowType === 'secondary' && Boolean(row.isSameAsPermanent);
+    const shouldHydrateFromPrimary =
+      isSame &&
+      primaryAddress &&
+      primaryAddress.id !== row.id &&
+      hasAnyAddressLocation(primaryAddress) &&
+      !hasAnyAddressLocation(row);
+
+    const copied = shouldHydrateFromPrimary ? copyPrimaryAddressFields(primaryAddress) : null;
+
     const form: AddressForm = {
       id: row.id,
-      type: normalizeAddressType(row.type),
-      houseNo: row.houseStreet ?? '',
-      streetBarangay: row.barangay ?? '',
-      cityMunicipality: row.cityMunicipality ?? '',
-      province: row.province ?? '',
-      region: row.region ?? '',
-      postalCode: row.zipCode ?? '',
-      country: row.country ?? 'Philippines',
-      regionPsgc: row.regionPsgc ?? null,
-      provincePsgc: row.provincePsgc ?? null,
-      cityMunicipalityPsgc: row.cityMunicipalityPsgc ?? null,
-      barangayPsgc: row.barangayPsgc ?? null,
-      regionName: row.regionName ?? row.region ?? null,
-      provinceName: row.provinceName ?? row.province ?? null,
-      cityMunicipalityName: row.cityMunicipalityName ?? row.cityMunicipality ?? null,
-      barangayName: row.barangayName ?? row.barangay ?? null,
-      isSameAsPermanent: Boolean(row.isSameAsPermanent),
+      type: normalizedRowType,
+      houseNo: copied?.houseStreet ?? row.houseStreet ?? '',
+      streetBarangay: copied?.barangayName ?? row.barangay ?? '',
+      cityMunicipality: copied?.cityMunicipalityName ?? row.cityMunicipality ?? '',
+      province: copied?.provinceName ?? row.province ?? '',
+      region: copied?.regionName ?? row.region ?? '',
+      postalCode: copied?.postalCode ?? row.zipCode ?? '',
+      country: copied?.country ?? row.country ?? 'Philippines',
+      regionPsgc: copied?.regionPsgc ?? row.regionPsgc ?? null,
+      provincePsgc: copied?.provincePsgc ?? row.provincePsgc ?? null,
+      cityMunicipalityPsgc: copied?.cityMunicipalityPsgc ?? row.cityMunicipalityPsgc ?? null,
+      barangayPsgc: copied?.barangayPsgc ?? row.barangayPsgc ?? null,
+      regionName: copied?.regionName ?? row.regionName ?? row.region ?? null,
+      provinceName: copied?.provinceName ?? row.provinceName ?? row.province ?? null,
+      cityMunicipalityName: copied?.cityMunicipalityName ?? row.cityMunicipalityName ?? row.cityMunicipality ?? null,
+      barangayName: copied?.barangayName ?? row.barangayName ?? row.barangay ?? null,
+      isSameAsPermanent: isSame,
     };
     reset(form);
     setEditing(form);
+    setHydratedFromPrimary(Boolean(shouldHydrateFromPrimary));
     setValidationErrors({});
     sheetRef.current?.present();
   };
@@ -171,61 +238,126 @@ export default function AddressesScreen() {
   const onSave = handleSubmit(async (data) => {
     const normalizedType = normalizeAddressType(data.type);
     const effectiveSameAsPermanent = normalizedType === 'secondary' && Boolean(data.isSameAsPermanent);
+    const availablePrimary =
+      primaryAddress && primaryAddress.id !== data.id && hasAnyAddressLocation(primaryAddress)
+        ? primaryAddress
+        : null;
 
-    const errors = validateAddressForm({
-      type: normalizedType,
-      regionPsgc: data.regionPsgc,
-      regionName: data.regionName,
-      region: data.region,
-      provincePsgc: data.provincePsgc,
-      provinceName: data.provinceName,
-      province: data.province,
-      cityMunicipalityPsgc: data.cityMunicipalityPsgc,
-      cityMunicipalityName: data.cityMunicipalityName,
-      cityMunicipality: data.cityMunicipality,
-      barangayPsgc: data.barangayPsgc,
-      barangayName: data.barangayName,
-      barangay: data.barangayName || data.streetBarangay,
-      isSameAsPermanent: effectiveSameAsPermanent,
-    });
+    const copiedFromPrimary =
+      effectiveSameAsPermanent && availablePrimary
+        ? copyPrimaryAddressFields(availablePrimary)
+        : null;
+
+    const effectiveRegionPsgc = copiedFromPrimary ? copiedFromPrimary.regionPsgc : data.regionPsgc;
+    const effectiveRegionName = copiedFromPrimary ? copiedFromPrimary.regionName : data.regionName;
+    const effectiveRegion = copiedFromPrimary ? (copiedFromPrimary.regionName || '') : data.region;
+    const effectiveProvincePsgc = copiedFromPrimary ? copiedFromPrimary.provincePsgc : data.provincePsgc;
+    const effectiveProvinceName = copiedFromPrimary ? copiedFromPrimary.provinceName : data.provinceName;
+    const effectiveProvince = copiedFromPrimary ? (copiedFromPrimary.provinceName || '') : data.province;
+    const effectiveCityPsgc = copiedFromPrimary ? copiedFromPrimary.cityMunicipalityPsgc : data.cityMunicipalityPsgc;
+    const effectiveCityName = copiedFromPrimary ? copiedFromPrimary.cityMunicipalityName : data.cityMunicipalityName;
+    const effectiveCity = copiedFromPrimary ? (copiedFromPrimary.cityMunicipalityName || '') : data.cityMunicipality;
+    const effectiveBarangayPsgc = copiedFromPrimary ? copiedFromPrimary.barangayPsgc : data.barangayPsgc;
+    const effectiveBarangayName = copiedFromPrimary ? copiedFromPrimary.barangayName : data.barangayName;
+    const effectiveStreetBarangay = copiedFromPrimary ? (copiedFromPrimary.barangayName || '') : data.streetBarangay;
+    const effectiveHouseNo = copiedFromPrimary ? (copiedFromPrimary.houseStreet || '') : data.houseNo;
+    const effectivePostalCode = copiedFromPrimary ? (copiedFromPrimary.postalCode || '') : data.postalCode;
+    const effectiveCountry = copiedFromPrimary ? (copiedFromPrimary.country || 'Philippines') : data.country;
+
+    const errors = validateAddressForm(
+      {
+        type: normalizedType,
+        regionPsgc: effectiveRegionPsgc,
+        regionName: effectiveRegionName,
+        region: effectiveRegion,
+        provincePsgc: effectiveProvincePsgc,
+        provinceName: effectiveProvinceName,
+        province: effectiveProvince,
+        cityMunicipalityPsgc: effectiveCityPsgc,
+        cityMunicipalityName: effectiveCityName,
+        cityMunicipality: effectiveCity,
+        barangayPsgc: effectiveBarangayPsgc,
+        barangayName: effectiveBarangayName,
+        barangay: effectiveBarangayName || effectiveStreetBarangay,
+        houseStreet: effectiveHouseNo,
+        isSameAsPermanent: effectiveSameAsPermanent,
+      },
+      { hasPrimaryAddress: Boolean(availablePrimary) },
+    );
 
     if (hasAddressValidationErrors(errors)) {
       setValidationErrors(errors);
       return;
     }
 
+    const saveTarget = resolveSaveTargetAddress(addresses, data.id, normalizedType);
+    if (saveTarget.mode === 'conflict') {
+      dialog.alert(
+        'Address Slot Already Used',
+        normalizedType === 'primary'
+          ? 'You already have a Primary address. Please edit your existing Primary address instead.'
+          : 'You already have a Secondary address. Please edit your existing Secondary address instead.',
+      );
+      return;
+    }
+
     setValidationErrors({});
     setSaving(true);
-    const { id, houseNo, streetBarangay, postalCode, ...rest } = data;
-    const isNcr = isNcrRegion(data.regionPsgc, data.regionName || rest.region);
+    const isNcr = isNcrRegion(effectiveRegionPsgc, effectiveRegionName || effectiveRegion);
+    const now = new Date();
     const dbFields = {
-      ...rest,
       patientId,
       type: normalizedType,
-      houseStreet: houseNo.trim() || null,
-      barangay: (data.barangayName || streetBarangay || '').trim() || null,
-      cityMunicipality: (data.cityMunicipalityName || rest.cityMunicipality || '').trim(),
-      province: isNcr ? null : (data.provinceName || rest.province || '').trim() || null,
-      region: (data.regionName || rest.region || '').trim() || null,
-      zipCode: postalCode.trim() || null,
-      country: rest.country?.trim() || 'Philippines',
-      regionPsgc: data.regionPsgc ?? null,
-      provincePsgc: isNcr ? null : (data.provincePsgc ?? null),
-      cityMunicipalityPsgc: data.cityMunicipalityPsgc ?? null,
-      barangayPsgc: data.barangayPsgc ?? null,
-      regionName: data.regionName ?? null,
-      provinceName: isNcr ? null : (data.provinceName ?? null),
-      cityMunicipalityName: data.cityMunicipalityName ?? null,
-      barangayName: data.barangayName ?? null,
+      houseStreet: effectiveHouseNo.trim() || null,
+      barangay: (effectiveBarangayName || effectiveStreetBarangay || '').trim() || null,
+      cityMunicipality: (effectiveCityName || effectiveCity || '').trim(),
+      province: isNcr ? null : (effectiveProvinceName || effectiveProvince || '').trim() || null,
+      region: (effectiveRegionName || effectiveRegion || '').trim() || null,
+      zipCode: effectivePostalCode.trim() || null,
+      country: effectiveCountry?.trim() || 'Philippines',
+      regionPsgc: effectiveRegionPsgc ?? null,
+      provincePsgc: isNcr ? null : (effectiveProvincePsgc ?? null),
+      cityMunicipalityPsgc: effectiveCityPsgc ?? null,
+      barangayPsgc: effectiveBarangayPsgc ?? null,
+      regionName: effectiveRegionName ?? null,
+      provinceName: isNcr ? null : (effectiveProvinceName ?? null),
+      cityMunicipalityName: effectiveCityName ?? null,
+      barangayName: effectiveBarangayName ?? null,
       isSameAsPermanent: effectiveSameAsPermanent,
-      updatedAt: new Date(),
+      updatedAt: now,
     };
+
     try {
-      if (id) {
-        await db.update(patientAddresses).set(dbFields).where(eq(patientAddresses.id, id));
+      let savedId: string;
+      if (saveTarget.mode === 'update') {
+        savedId = saveTarget.targetId;
+        await db.update(patientAddresses).set(dbFields).where(eq(patientAddresses.id, savedId));
       } else {
-        await db.insert(patientAddresses).values({ id: randomUUID(), ...dbFields, createdAt: new Date() });
+        savedId = randomUUID();
+        await db.insert(patientAddresses).values({ id: savedId, ...dbFields, createdAt: now });
       }
+
+      // If Primary was saved, keep any linked Secondary (isSameAsPermanent) synchronized
+      if (normalizedType === 'primary') {
+        const linkedSecondaries = addresses.filter(
+          (a) =>
+            a.id !== savedId &&
+            normalizeAddressType(a.type) === 'secondary' &&
+            Boolean(a.isSameAsPermanent),
+        );
+        for (const sec of linkedSecondaries) {
+          await db
+            .update(patientAddresses)
+            .set({
+              ...dbFields,
+              type: 'secondary',
+              isSameAsPermanent: true,
+              updatedAt: new Date(),
+            })
+            .where(eq(patientAddresses.id, sec.id));
+        }
+      }
+
       const syncResult = await flushAndSyncProfile(patientId, getToken);
       sheetRef.current?.dismiss();
       load();
@@ -253,22 +385,38 @@ export default function AddressesScreen() {
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { padding: spacing.md }]}>
         <ProfileSectionHeader title="Your Addresses" description="You can add a primary home address and a secondary address." />
 
-        {addresses.map((a) => (
-          <ProfileListItemCard
-            key={a.id}
-            title={
-              a.isSameAsPermanent && !a.houseStreet && !a.barangay
-                ? 'Same as Permanent Address'
-                : [a.houseStreet, a.barangay].filter(Boolean).join(', ') || 'Address'
-            }
-            subtitle={[a.cityMunicipality, a.province || a.region].filter(Boolean).join(', ')}
-            badge={formatAddressTypeLabel(a.type, typeOptions)}
-            onEdit={() => openEdit(a)}
-            onDelete={() => onDelete(a.id, a.serverId)}
-          />
-        ))}
+        {addresses.map((a) => {
+          const normalizedRowType = normalizeAddressType(a.type);
+          const typeLabel = formatAddressTypeLabel(a.type, typeOptions);
+          const badgeLabel =
+            normalizedRowType === 'secondary' && a.isSameAsPermanent
+              ? `${typeLabel} · Same as Primary`
+              : typeLabel;
+          const titleLine =
+            [a.houseStreet, a.barangay].filter(Boolean).join(', ') ||
+            [a.cityMunicipality, a.province || a.region].filter(Boolean).join(', ') ||
+            (a.isSameAsPermanent ? 'Same as Permanent Address' : 'Address');
+          const subtitleLine = [a.cityMunicipality, a.province || a.region, a.zipCode]
+            .filter(Boolean)
+            .join(', ');
 
-        <ProfileAddButton label="Add Address" onPress={openAdd} />
+          return (
+            <ProfileListItemCard
+              key={a.id}
+              title={titleLine}
+              subtitle={subtitleLine !== titleLine ? subtitleLine : undefined}
+              badge={badgeLabel}
+              onEdit={() => openEdit(a)}
+              onDelete={() => onDelete(a.id, a.serverId)}
+            />
+          );
+        })}
+
+        <ProfileAddButton
+          label={canAddMore ? 'Add Address' : 'Primary & Secondary Addresses Added'}
+          onPress={openAdd}
+          disabled={!canAddMore}
+        />
       </ScrollView>
 
       <ThemedBottomSheetModal 
@@ -301,43 +449,43 @@ export default function AddressesScreen() {
               barangayName: watch('barangayName') || watch('streetBarangay'),
               houseStreet: watch('houseNo'),
               postalCode: watch('postalCode'),
+              country: watch('country'),
               isSameAsPermanent: watch('isSameAsPermanent'),
             }}
+            permanentAddress={effectivePermanentAddress}
             onChange={(next) => {
-              setValue('regionPsgc', next.regionPsgc, { shouldDirty: true });
-              setValue('regionName', next.regionName, { shouldDirty: true });
-              setValue('region', next.regionName || '', { shouldDirty: true });
-              setValue('provincePsgc', next.provincePsgc, { shouldDirty: true });
-              setValue('provinceName', next.provinceName, { shouldDirty: true });
-              setValue('province', next.provinceName || '', { shouldDirty: true });
-              setValue('cityMunicipalityPsgc', next.cityMunicipalityPsgc, { shouldDirty: true });
-              setValue('cityMunicipalityName', next.cityMunicipalityName, { shouldDirty: true });
-              setValue('cityMunicipality', next.cityMunicipalityName || '', { shouldDirty: true });
-              setValue('barangayPsgc', next.barangayPsgc, { shouldDirty: true });
-              setValue('barangayName', next.barangayName, { shouldDirty: true });
-              setValue('streetBarangay', next.barangayName || '', { shouldDirty: true });
-              setValue('houseNo', next.houseStreet || next.streetAddress || '', { shouldDirty: true });
-              setValue('postalCode', next.postalCode || next.zipCode || '', { shouldDirty: true });
-              setValue('isSameAsPermanent', next.isSameAsPermanent, { shouldDirty: true });
+              const currentType = normalizeAddressType(watch('type'));
+              const isSecondarySame = currentType === 'secondary' && Boolean(next.isSameAsPermanent);
 
-              if (hasAddressValidationErrors(validationErrors)) {
+              const resolvedNext =
+                isSecondarySame && effectivePermanentAddress
+                  ? copyPrimaryAddressFields(effectivePermanentAddress, next)
+                  : next;
+
+              applyStructuredAddressToForm(resolvedNext);
+
+              if (isSecondarySame || hasAddressValidationErrors(validationErrors)) {
                 setValidationErrors(
-                  validateAddressForm({
-                    type: watch('type'),
-                    regionPsgc: next.regionPsgc,
-                    regionName: next.regionName,
-                    region: next.regionName || '',
-                    provincePsgc: next.provincePsgc,
-                    provinceName: next.provinceName,
-                    province: next.provinceName || '',
-                    cityMunicipalityPsgc: next.cityMunicipalityPsgc,
-                    cityMunicipalityName: next.cityMunicipalityName,
-                    cityMunicipality: next.cityMunicipalityName || '',
-                    barangayPsgc: next.barangayPsgc,
-                    barangayName: next.barangayName,
-                    barangay: next.barangayName || '',
-                    isSameAsPermanent: next.isSameAsPermanent,
-                  }),
+                  validateAddressForm(
+                    {
+                      type: currentType,
+                      regionPsgc: resolvedNext.regionPsgc,
+                      regionName: resolvedNext.regionName,
+                      region: resolvedNext.regionName || '',
+                      provincePsgc: resolvedNext.provincePsgc,
+                      provinceName: resolvedNext.provinceName,
+                      province: resolvedNext.provinceName || '',
+                      cityMunicipalityPsgc: resolvedNext.cityMunicipalityPsgc,
+                      cityMunicipalityName: resolvedNext.cityMunicipalityName,
+                      cityMunicipality: resolvedNext.cityMunicipalityName || '',
+                      barangayPsgc: resolvedNext.barangayPsgc,
+                      barangayName: resolvedNext.barangayName,
+                      barangay: resolvedNext.barangayName || '',
+                      houseStreet: resolvedNext.houseStreet || resolvedNext.streetAddress || '',
+                      isSameAsPermanent: isSecondarySame,
+                    },
+                    { hasPrimaryAddress: Boolean(effectivePermanentAddress) },
+                  ),
                 );
               }
             }}
@@ -346,10 +494,15 @@ export default function AddressesScreen() {
             errors={validationErrors}
           />
           <Controller control={control} name="country" render={({ field }) => (
-            <ProfileFormField label="Country" value={field.value} onChangeText={field.onChange} />
+            <ProfileFormField
+              label="Country"
+              value={field.value}
+              onChangeText={field.onChange}
+              editable={!(normalizeAddressType(watch('type')) === 'secondary' && Boolean(watch('isSameAsPermanent')))}
+            />
           )} />
         </BottomSheetScrollView>
-        <ProfileSaveBar onSave={onSave} saving={saving} isDirty={isDirty} label="Save Address" />
+        <ProfileSaveBar onSave={onSave} saving={saving} isDirty={isDirty || hydratedFromPrimary} label="Save Address" />
       </ThemedBottomSheetModal>
 
       <Controller control={control} name="type" render={({ field }) => (
@@ -364,10 +517,41 @@ export default function AddressesScreen() {
             field.onChange(nextType);
             if (nextType !== 'secondary') {
               setValue('isSameAsPermanent', false, { shouldDirty: true });
-            }
-            if (hasAddressValidationErrors(validationErrors)) {
-              if (nextType === 'secondary' && watch('isSameAsPermanent')) {
-                setValidationErrors({});
+              if (validationErrors.sameAsPermanent) {
+                const { sameAsPermanent: _, ...restErrors } = validationErrors;
+                setValidationErrors(restErrors);
+              }
+            } else if (watch('isSameAsPermanent')) {
+              if (effectivePermanentAddress) {
+                const copied = copyPrimaryAddressFields(effectivePermanentAddress);
+                applyStructuredAddressToForm(copied);
+                setValidationErrors(
+                  validateAddressForm(
+                    {
+                      type: 'secondary',
+                      regionPsgc: copied.regionPsgc,
+                      regionName: copied.regionName,
+                      region: copied.regionName || '',
+                      provincePsgc: copied.provincePsgc,
+                      provinceName: copied.provinceName,
+                      province: copied.provinceName || '',
+                      cityMunicipalityPsgc: copied.cityMunicipalityPsgc,
+                      cityMunicipalityName: copied.cityMunicipalityName,
+                      cityMunicipality: copied.cityMunicipalityName || '',
+                      barangayPsgc: copied.barangayPsgc,
+                      barangayName: copied.barangayName,
+                      barangay: copied.barangayName || '',
+                      houseStreet: copied.houseStreet || '',
+                      isSameAsPermanent: true,
+                    },
+                    { hasPrimaryAddress: true },
+                  ),
+                );
+              } else {
+                setValidationErrors({
+                  sameAsPermanent:
+                    'Add a primary home address first before using Same as Permanent Address.',
+                });
               }
             }
           }}
