@@ -659,15 +659,41 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
                 .Where(m => !m.IsDeleted && m.ClinicId == clinic.ClinicId && m.PatientId == patient.Id)
                 .ToListAsync(ct);
 
-        var byTitle = new Dictionary<string, PatientMedicalHistory>(StringComparer.OrdinalIgnoreCase);
+        var hasDocumentedAllergies = items.Any(i =>
+                string.Equals(i.Kind, AllergyKind, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(i.Name))
+            || (!isNewPatient && await _dbContext.PatientAllergies
+                .IgnoreQueryFilters()
+                .AnyAsync(a => !a.IsDeleted && a.ClinicId == clinic.ClinicId && a.PatientId == patient.Id, ct));
+
+        var byProblemTitle = new Dictionary<string, PatientMedicalHistory>(StringComparer.OrdinalIgnoreCase);
+        var legacyImportedMedicalByTitle = new Dictionary<string, PatientMedicalHistory>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var e in existing)
         {
-            byTitle.TryAdd(e.ConditionTitle.Trim(), e);
+            var key = e.ConditionTitle.Trim();
+            if (string.IsNullOrWhiteSpace(key)) continue;
+
+            if (e.Category == MedicalHistoryCategory.ProblemListItem)
+            {
+                byProblemTitle.TryAdd(key, e);
+            }
+            else if (e.Category == MedicalHistoryCategory.MedicalHistory
+                     && string.Equals(e.CreatedBy, ImportAuthor, StringComparison.OrdinalIgnoreCase)
+                     && string.IsNullOrWhiteSpace(e.PhilHealthMdiseaseCode))
+            {
+                legacyImportedMedicalByTitle.TryAdd(key, e);
+            }
         }
 
         foreach (var item in conditionItems)
         {
             var title = item.Name.Trim();
+            if (string.IsNullOrWhiteSpace(title)) continue;
+
+            // Never create a generic "Allergy" problem when verified allergies already exist in PatientAllergies.
+            if (hasDocumentedAllergies && string.Equals(title, "Allergy", StringComparison.OrdinalIgnoreCase))
+                continue;
+
             var isChronic = ParseBool(Attr(item, "isChronic"))
                 ?? string.Equals(item.Category, "Chronic", StringComparison.OrdinalIgnoreCase);
             var resolvedDate = ToDateOnly(item.EndOrResolvedAtUtc);
@@ -677,18 +703,24 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
             var onsetDate = ToDateOnly(item.RecordedAtUtc);
             var notes = Clean(item.Notes) ?? Clean(item.Detail);
 
-            if (byTitle.TryGetValue(title, out var target))
+            if (byProblemTitle.TryGetValue(title, out var target))
             {
-                if (isChronic) target.IsChronicNcd = true;
-                if (status == ProblemStatus.Resolved && target.ResolvedDate == null && resolvedDate.HasValue)
+                UpdateConditionRow(target, isChronic, status, onsetDate, resolvedDate, notes, now);
+
+                // Soft-delete any stale legacy PatientShareImport MedicalHistory duplicate for the same condition.
+                if (legacyImportedMedicalByTitle.Remove(title, out var staleLegacy))
                 {
-                    target.Status = ProblemStatus.Resolved;
-                    target.ResolvedDate = resolvedDate;
+                    staleLegacy.IsDeleted = true;
+                    staleLegacy.DeletedAt = now;
+                    staleLegacy.UpdatedAt = now;
                 }
-                target.OnsetDate ??= onsetDate;
-                if (string.IsNullOrWhiteSpace(target.ClinicalNotes) && notes != null)
-                    target.ClinicalNotes = notes;
-                target.UpdatedAt = now;
+            }
+            else if (legacyImportedMedicalByTitle.Remove(title, out var legacyRow))
+            {
+                // Promote pre-existing PatientShareImport MedicalHistory row to ProblemListItem in place (zero duplicates).
+                legacyRow.Category = MedicalHistoryCategory.ProblemListItem;
+                UpdateConditionRow(legacyRow, isChronic, status, onsetDate, resolvedDate, notes, now);
+                byProblemTitle[title] = legacyRow;
             }
             else
             {
@@ -698,7 +730,7 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
                     TenantId = clinic.TenantId,
                     ClinicId = clinic.ClinicId,
                     PatientId = patient.Id,
-                    Category = MedicalHistoryCategory.MedicalHistory,
+                    Category = MedicalHistoryCategory.ProblemListItem,
                     VerificationStatus = ConditionVerificationStatus.Confirmed,
                     ConditionTitle = title,
                     Status = status,
@@ -711,9 +743,30 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
                     CreatedBy = ImportAuthor
                 };
                 _dbContext.PatientMedicalHistories.Add(row);
-                byTitle[title] = row;
+                byProblemTitle[title] = row;
             }
         }
+    }
+
+    private static void UpdateConditionRow(
+        PatientMedicalHistory target,
+        bool isChronic,
+        ProblemStatus status,
+        DateOnly? onsetDate,
+        DateOnly? resolvedDate,
+        string? notes,
+        DateTime now)
+    {
+        if (isChronic) target.IsChronicNcd = true;
+        if (status == ProblemStatus.Resolved && target.ResolvedDate == null && resolvedDate.HasValue)
+        {
+            target.Status = ProblemStatus.Resolved;
+            target.ResolvedDate = resolvedDate;
+        }
+        target.OnsetDate ??= onsetDate;
+        if (string.IsNullOrWhiteSpace(target.ClinicalNotes) && notes != null)
+            target.ClinicalNotes = notes;
+        target.UpdatedAt = now;
     }
 
     private async Task HydrateHomeMedicationsAsync(
@@ -1068,24 +1121,34 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
     {
         var item = items.FirstOrDefault(i => string.Equals(i.Kind, ObstetricProfileKind, StringComparison.OrdinalIgnoreCase));
         if (item == null) return;
+        if (patient.Sex == BiologicalSex.Male) return;
 
         var target = isNewPatient
             ? null
             : await _dbContext.PatientReproductiveHistories
                 .IgnoreQueryFilters()
-                .FirstOrDefaultAsync(r => !r.IsDeleted && r.ClinicId == clinic.ClinicId && r.PatientId == patient.Id, ct);
+                .FirstOrDefaultAsync(r => r.ClinicId == clinic.ClinicId && r.PatientId == patient.Id, ct);
 
         var isNewRow = target == null;
-        target ??= new PatientReproductiveHistory
+        if (target == null)
         {
-            Id = Guid.NewGuid(),
-            TenantId = clinic.TenantId,
-            ClinicId = clinic.ClinicId,
-            PatientId = patient.Id,
-            IsApplicable = true,
-            CreatedAt = now,
-            CreatedBy = ImportAuthor
-        };
+            target = new PatientReproductiveHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = clinic.TenantId,
+                ClinicId = clinic.ClinicId,
+                PatientId = patient.Id,
+                IsApplicable = true,
+                CreatedAt = now,
+                CreatedBy = ImportAuthor
+            };
+        }
+        else if (target.IsDeleted)
+        {
+            target.IsDeleted = false;
+            target.DeletedAt = null;
+            target.IsApplicable = true;
+        }
 
         if (ParseInt(Attr(item, "gravida")) is { } g) target.Gravidity = g;
         if (ParseInt(Attr(item, "para")) is { } p) target.Parity = p;
@@ -1098,22 +1161,95 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
             target.HasLastMenstrualPeriod = true;
         }
 
-        if (ParseDate(Attr(item, "menarche")) is { } menarche)
+        var menarcheAge = ParseInt(Attr(item, "menarcheAge") ?? Attr(item, "ageAtMenarche"))
+            ?? ParseStructuredNoteInt(item.Notes, "Age at menarche:", "Menarche age:");
+        if (menarcheAge == null)
         {
-            target.HasMenarche = true;
-            if (patient.DateOfBirth is { } dob && menarche > dob)
+            var rawMenarche = Attr(item, "menarche");
+            if (ParseDate(rawMenarche) is { } menarcheDate)
             {
-                var age = menarche.Year - dob.Year;
-                if (menarche < dob.AddYears(age)) age--;
-                if (age is > 0 and < 30) target.MenarcheAge = age;
+                target.HasMenarche = true;
+                if (patient.DateOfBirth is { } dob && menarcheDate > dob)
+                {
+                    var age = menarcheDate.Year - dob.Year;
+                    if (menarcheDate < dob.AddYears(age)) age--;
+                    if (age is > 0 and < 30) menarcheAge = age;
+                }
             }
+            else if (ParseInt(rawMenarche) is { } parsedMenarcheAge and > 0 and < 30)
+            {
+                menarcheAge = parsedMenarcheAge;
+            }
+        }
+        if (menarcheAge is > 0 and < 60)
+        {
+            target.MenarcheAge = menarcheAge.Value;
+            target.HasMenarche = true;
+        }
+
+        var periodDurationDays = ParseInt(
+                Attr(item, "periodDurationDays")
+                ?? Attr(item, "menstrualDurationDays")
+                ?? Attr(item, "cycleDuration"))
+            ?? ParseStructuredNoteInt(item.Notes, "Cycle duration:", "Menstrual duration:", "Period duration:");
+        if (periodDurationDays is > 0 and <= 31)
+        {
+            target.PeriodDurationDays = periodDurationDays.Value;
         }
 
         if (ParseBool(Attr(item, "isPregnant")) is { } preg) target.IsCurrentlyPregnant = preg;
-        if (ParseInt(Attr(item, "menstrualCycleLengthDays")) is { } cycle) target.CycleIntervalDays = cycle;
-        if (ParseBool(Attr(item, "hasDysmenorrhea")) is { } dys) target.HasDysmenorrhea = dys;
-        if (Clean(item.Notes) is { } notes && string.IsNullOrWhiteSpace(target.Remarks))
-            target.Remarks = Truncate(notes, 1000);
+        if (ParseInt(Attr(item, "menstrualCycleLengthDays") ?? Attr(item, "cycleIntervalDays") ?? Attr(item, "cycleLength")) is { } cycle)
+            target.CycleIntervalDays = cycle;
+
+        var menopauseAge = ParseInt(Attr(item, "menopauseAge") ?? Attr(item, "ageAtMenopause"))
+            ?? ParseStructuredNoteInt(item.Notes, "Age at menopause:");
+        if (menopauseAge is > 0 and < 100)
+        {
+            target.MenopauseAge = menopauseAge.Value;
+            target.IsMenopausal = true;
+        }
+
+        var menopausalStatus = Clean(Attr(item, "menopausalStatus")) ?? ParseStructuredNoteToken(item.Notes, "Menopausal:");
+        if (menopausalStatus != null)
+        {
+            if (string.Equals(menopausalStatus, "PostMenopausal", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(menopausalStatus, "Menopausal", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(menopausalStatus, "Yes", StringComparison.OrdinalIgnoreCase))
+            {
+                target.IsMenopausal = true;
+            }
+            else if (string.Equals(menopausalStatus, "PreMenopausal", StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(menopausalStatus, "No", StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(menopausalStatus, "NA", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!target.MenopauseAge.HasValue) target.IsMenopausal = false;
+            }
+        }
+
+        var dysmenorrheaSeverity = Clean(Attr(item, "dysmenorrheaSeverity")) ?? ParseStructuredNoteToken(item.Notes, "Dysmenorrhea:");
+        if (dysmenorrheaSeverity != null)
+        {
+            target.DysmenorrheaSeverity = Truncate(dysmenorrheaSeverity, 50);
+            target.HasDysmenorrhea = !string.Equals(dysmenorrheaSeverity, "None", StringComparison.OrdinalIgnoreCase);
+        }
+        else if (ParseBool(Attr(item, "hasDysmenorrhea")) is { } dys)
+        {
+            target.HasDysmenorrhea = dys;
+        }
+
+        var deliveryType = Clean(Attr(item, "deliveryType")) ?? ParseStructuredNoteToken(item.Notes, "Delivery type:");
+        if (deliveryType != null) target.DeliveryType = Truncate(deliveryType, 50);
+
+        var pih = ParseBool(Attr(item, "hadPreEclampsiaHypertension"))
+            ?? ParseYesNo(ParseStructuredNoteToken(item.Notes, "PIH:"));
+        if (pih.HasValue) target.HadPreEclampsiaHypertension = pih.Value;
+
+        var contraceptive = Clean(Attr(item, "contraceptiveMethod")) ?? ParseStructuredNoteToken(item.Notes, "Contraceptive:");
+        if (contraceptive != null) target.ContraceptiveMethod = Truncate(contraceptive, 100);
+
+        var freeformRemarks = StripStructuredObstetricNoteTokens(item.Notes);
+        if (freeformRemarks != null && string.IsNullOrWhiteSpace(target.Remarks))
+            target.Remarks = Truncate(freeformRemarks, 1000);
 
         target.UpdatedAt = now;
 
@@ -1513,6 +1649,62 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
 
     private static bool? ParseBool(string? value) =>
         bool.TryParse(value, out var parsed) ? parsed : null;
+
+    private static bool? ParseYesNo(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        return value.Trim().ToLowerInvariant() switch
+        {
+            "yes" or "true" or "1" => true,
+            "no" or "false" or "0" => false,
+            _ => null
+        };
+    }
+
+    private static readonly string[] StructuredObstetricNotePrefixes =
+    {
+        "Age at menarche:",
+        "Menarche age:",
+        "Cycle duration:",
+        "Menstrual duration:",
+        "Period duration:",
+        "Age at menopause:",
+        "Dysmenorrhea:",
+        "Menopausal:",
+        "Delivery type:",
+        "PIH:",
+        "Contraceptive:"
+    };
+
+    private static string? ParseStructuredNoteToken(string? notes, params string[] prefixes)
+    {
+        if (string.IsNullOrWhiteSpace(notes)) return null;
+        foreach (var rawSegment in notes.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            foreach (var prefix in prefixes)
+            {
+                if (rawSegment.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var val = rawSegment[prefix.Length..].Trim();
+                    if (!string.IsNullOrWhiteSpace(val)) return val;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int? ParseStructuredNoteInt(string? notes, params string[] prefixes) =>
+        ParseInt(ParseStructuredNoteToken(notes, prefixes));
+
+    private static string? StripStructuredObstetricNoteTokens(string? notes)
+    {
+        if (string.IsNullOrWhiteSpace(notes)) return null;
+        var remaining = notes
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(seg => !StructuredObstetricNotePrefixes.Any(prefix => seg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        return remaining.Count == 0 ? null : string.Join("; ", remaining);
+    }
 
     private static string? JoinParts(string separator, params string?[] parts)
     {

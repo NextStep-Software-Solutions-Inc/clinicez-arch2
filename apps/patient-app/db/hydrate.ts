@@ -848,7 +848,9 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       // Ignore query error
     }
 
-    let ageAtMenarche: number | null = parseStructuredNoteInt(op.notes, 'Age at menarche:');
+    let ageAtMenarche: number | null =
+      parseStructuredNoteInt(op.notes, 'Age at menarche:')
+      ?? parseStructuredNoteInt(op.notes, 'Menarche age:');
     if (ageAtMenarche === null && op.menarche) {
       const parsed = parseInt(op.menarche, 10);
       if (!isNaN(parsed)) {

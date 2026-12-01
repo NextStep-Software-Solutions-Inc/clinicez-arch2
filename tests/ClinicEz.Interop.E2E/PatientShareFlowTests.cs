@@ -370,6 +370,101 @@ public class PatientShareFlowTests
         foreach (var host in cell.Hosts) await host.AssertNothingStuckAsync();
     }
 
+    [Fact]
+    public async Task ReScanShare_EndToEnd_DeduplicatesActiveProblemsAndMapsMenarcheAndPeriodDuration()
+    {
+        await using var cell = new TestCell();
+        var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-a"));
+        var accountId = await PatientSeed.AccountAsync(cell.Patient, allergy: "Penicillin");
+
+        await cell.Patient.DbAsync(async db =>
+        {
+            var pat = await db.Patients.SingleAsync(p => p.Id == accountId);
+            pat.Sex = ClinicEz.Patient.Domain.Enums.SexType.Female;
+            db.PatientPastIllnesses.AddRange(
+                new ClinicEz.Patient.Domain.Entities.PatientPastIllness
+                {
+                    PatientId = accountId,
+                    IllnessName = "Acute Tonsillitis"
+                },
+                new ClinicEz.Patient.Domain.Entities.PatientPastIllness
+                {
+                    PatientId = accountId,
+                    IllnessName = "Chickenpox"
+                });
+            db.PatientObstetricProfiles.Add(new ClinicEz.Patient.Domain.Entities.PatientObstetricProfile
+            {
+                PatientId = accountId,
+                LastMenstrualPeriod = new DateOnly(2026, 10, 29),
+                MenstrualCycleLengthDays = 28,
+                HasDysmenorrhea = false,
+                Notes = "Age at menarche: 12; Cycle duration: 5; Dysmenorrhea: None"
+            });
+            return await db.SaveChangesAsync();
+        });
+
+        // Scan 1
+        var import1 = await RedeemAsync(cell, clinic, accountId, "Demographics", "Allergies", "Conditions");
+        import1.Status.Should().Be(ShareImportStatus.Imported);
+        var clinicPatientId = import1.PatientId!.Value;
+
+        // Simulate Clinical History auto-reconciliation saving '001' Allergy & '998' combined Others into MedicalHistory
+        await cell.Clinic.DbAsync(async db =>
+        {
+            db.PatientMedicalHistories.AddRange(
+                new PatientMedicalHistory
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = clinic.Tenant,
+                    ClinicId = clinic.Id,
+                    PatientId = clinicPatientId,
+                    Category = MedicalHistoryCategory.MedicalHistory,
+                    ConditionTitle = "Allergy",
+                    PhilHealthMdiseaseCode = "001",
+                    Status = ProblemStatus.Active,
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = "ClinicStaff"
+                },
+                new PatientMedicalHistory
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = clinic.Tenant,
+                    ClinicId = clinic.Id,
+                    PatientId = clinicPatientId,
+                    Category = MedicalHistoryCategory.MedicalHistory,
+                    ConditionTitle = "Acute Tonsillitis, Chickenpox",
+                    PhilHealthMdiseaseCode = "998",
+                    SpecificDescription = "Acute Tonsillitis, Chickenpox",
+                    Status = ProblemStatus.Active,
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = "ClinicStaff"
+                });
+            return await db.SaveChangesAsync();
+        });
+
+        // Scan 2 (Re-scan)
+        var import2 = await RedeemAsync(cell, clinic, accountId, "Demographics", "Allergies", "Conditions");
+        import2.Status.Should().Be(ShareImportStatus.Imported);
+        import2.PatientId.Should().Be(clinicPatientId);
+
+        var chartDto = await cell.Clinic.SendAsync(
+            clinic.Tenant,
+            clinic.Id,
+            new ClinicEz.Clinic.Application.Features.Patients.Queries.GetPatientChartQuery(clinicPatientId));
+
+        chartDto.Problems.Should().NotBeNull();
+        chartDto.Problems!.Select(p => p.ProblemTitle).Should().BeEquivalentTo(["Acute Tonsillitis", "Chickenpox"]);
+        chartDto.Allergies.Should().ContainSingle(a => a.Allergen == "Penicillin");
+
+        chartDto.ReproductiveHistory.Should().NotBeNull();
+        chartDto.ReproductiveHistory!.MenarcheAge.Should().Be(12);
+        chartDto.ReproductiveHistory.LastMenstrualPeriod.Should().Be(new DateOnly(2026, 10, 29));
+        chartDto.ReproductiveHistory.PeriodDurationDays.Should().Be(5);
+        chartDto.ReproductiveHistory.CycleIntervalDays.Should().Be(28);
+
+        foreach (var host in cell.Hosts) await host.AssertNothingStuckAsync();
+    }
+
     private static async Task<ShareImport> RedeemAsync(TestCell cell, Fac clinic, Guid accountId, params string[] scopes)
     {
         var token = await cell.Patient.SendAsync(new CreateShareTokenCommand(accountId, scopes, "Consultation"));

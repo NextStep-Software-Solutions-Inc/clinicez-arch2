@@ -339,8 +339,40 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
 
             if (problemDtos.Count == 0)
             {
-                problemDtos = medHistories
+                var fallbackHistories = medHistories
                     .Where(p => p.Category == MedicalHistoryCategory.MedicalHistory)
+                    .Where(p => !string.Equals(p.PhilHealthMdiseaseCode, "001", StringComparison.OrdinalIgnoreCase)
+                             && !string.Equals(p.ConditionTitle?.Trim(), "Allergy", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                var discreteTitles = new HashSet<string>(
+                    fallbackHistories
+                        .Where(p => !string.Equals(p.PhilHealthMdiseaseCode, "998", StringComparison.OrdinalIgnoreCase)
+                                 && !p.ConditionTitle.Contains(',')
+                                 && !p.ConditionTitle.Contains(';'))
+                        .Select(p => p.ConditionTitle.Trim()),
+                    StringComparer.OrdinalIgnoreCase);
+
+                var seenFallbackTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                problemDtos = fallbackHistories
+                    .Where(p =>
+                    {
+                        var title = p.ConditionTitle.Trim();
+                        if (string.IsNullOrWhiteSpace(title)) return false;
+
+                        if (string.Equals(p.PhilHealthMdiseaseCode, "998", StringComparison.OrdinalIgnoreCase)
+                            || title.Contains(',') || title.Contains(';'))
+                        {
+                            var tokens = title
+                                .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                            if (tokens.Length > 1 && tokens.All(t => discreteTitles.Contains(t)))
+                            {
+                                return false;
+                            }
+                        }
+
+                        return seenFallbackTitles.Add(title);
+                    })
                     .Select(p => new PatientProblemDto(
                         p.Id,
                         p.ClinicId,

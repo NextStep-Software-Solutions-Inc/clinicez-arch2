@@ -712,4 +712,86 @@ public class GetPatientChartQueryHandlerTests
         chart.LabOrdersHistory.Should().ContainSingle();
         chart.LabOrdersHistory[0].Observations.Should().ContainSingle(o => o.AnalyteName == "Hemoglobin" && o.ValueText == "13.8");
     }
+
+    [Fact]
+    public async Task Handle_LegacyMedicalHistoryFallback_ExcludesGenericAllergyAndCombinedDuplicateOthersRow()
+    {
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var consultRepo = TestDbHelper.CreateRepository<ConsultationEncounter>(context, sieve);
+        var triageRepo = TestDbHelper.CreateRepository<PatientVitals>(context, sieve);
+        var procRepo = TestDbHelper.CreateRepository<Procedure>(context, sieve);
+        var labRepo = TestDbHelper.CreateRepository<LabOrder>(context, sieve);
+        var invoiceRepo = TestDbHelper.CreateRepository<Invoice>(context, sieve);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+        var medHistoryRepo = TestDbHelper.CreateRepository<PatientMedicalHistory>(context, sieve);
+
+        var patientId = Guid.NewGuid();
+        await patientRepo.AddAsync(new Patient
+        {
+            Id = patientId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientCode = "PAT-2026-336",
+            FirstName = "Clara",
+            LastName = "Reyes",
+            Sex = BiologicalSex.Female,
+            ContactNumber = "09170000336"
+        }, CancellationToken.None);
+
+        await medHistoryRepo.AddAsync(new PatientMedicalHistory
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            Category = MedicalHistoryCategory.MedicalHistory,
+            ConditionTitle = "Acute Tonsillitis",
+            Status = ProblemStatus.Active
+        }, CancellationToken.None);
+        await medHistoryRepo.AddAsync(new PatientMedicalHistory
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            Category = MedicalHistoryCategory.MedicalHistory,
+            ConditionTitle = "Chickenpox",
+            Status = ProblemStatus.Active
+        }, CancellationToken.None);
+        await medHistoryRepo.AddAsync(new PatientMedicalHistory
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            Category = MedicalHistoryCategory.MedicalHistory,
+            ConditionTitle = "Allergy",
+            PhilHealthMdiseaseCode = "001",
+            Status = ProblemStatus.Active
+        }, CancellationToken.None);
+        await medHistoryRepo.AddAsync(new PatientMedicalHistory
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            Category = MedicalHistoryCategory.MedicalHistory,
+            ConditionTitle = "Acute Tonsillitis, Chickenpox",
+            PhilHealthMdiseaseCode = "998",
+            SpecificDescription = "Acute Tonsillitis, Chickenpox",
+            Status = ProblemStatus.Active
+        }, CancellationToken.None);
+
+        await uow.SaveChangesAsync(CancellationToken.None);
+
+        var handler = new GetPatientChartQueryHandler(
+            consultRepo, triageRepo, procRepo, labRepo, invoiceRepo, _clinicContext,
+            patientRepo: patientRepo,
+            medicalHistoryRepo: medHistoryRepo);
+
+        var chart = await handler.Handle(new GetPatientChartQuery(patientId), CancellationToken.None);
+
+        chart.Problems.Should().NotBeNull();
+        chart.Problems!.Select(p => p.ProblemTitle).Should().BeEquivalentTo(["Acute Tonsillitis", "Chickenpox"]);
+    }
 }

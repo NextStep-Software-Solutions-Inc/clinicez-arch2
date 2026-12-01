@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using ClinicEz.Patient.Application.Common.Constants;
 using ClinicEz.Patient.Domain.Entities;
@@ -61,7 +62,7 @@ internal sealed class PatientObstetricProfileSyncProcessor
         Para = p.Para,
         AbortusCount = p.Abortion,
         LivingChildren = p.LivingChildren,
-        LastMenstrualPeriod = DateOnly.TryParse(p.Lmp, out var lmp) ? lmp : null,
+        LastMenstrualPeriod = ParseDate(p.Lmp),
         MenstrualCycleLengthDays = p.CycleLength,
         HasDysmenorrhea = !string.IsNullOrWhiteSpace(p.DysmenorrheaSeverity)
                           && !string.Equals(p.DysmenorrheaSeverity.Trim(), "None", StringComparison.OrdinalIgnoreCase),
@@ -75,11 +76,22 @@ internal sealed class PatientObstetricProfileSyncProcessor
         e.Para = p.Para;
         e.AbortusCount = p.Abortion;
         e.LivingChildren = p.LivingChildren;
-        e.LastMenstrualPeriod = DateOnly.TryParse(p.Lmp, out var lmp) ? lmp : e.LastMenstrualPeriod;
+        e.LastMenstrualPeriod = ParseDate(p.Lmp) ?? e.LastMenstrualPeriod;
         e.MenstrualCycleLengthDays = p.CycleLength;
         e.HasDysmenorrhea = !string.IsNullOrWhiteSpace(p.DysmenorrheaSeverity)
                             && !string.Equals(p.DysmenorrheaSeverity.Trim(), "None", StringComparison.OrdinalIgnoreCase);
         e.Notes = BuildObstetricNotes(p);
+    }
+
+    private static DateOnly? ParseDate(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        if (DateOnly.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var iso))
+            return iso;
+        return DateOnly.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed
+            : null;
     }
 
     private static string? BuildObstetricNotes(ObstetricProfilePayload p)
