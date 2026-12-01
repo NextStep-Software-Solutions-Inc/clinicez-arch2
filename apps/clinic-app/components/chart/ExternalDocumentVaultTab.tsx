@@ -18,7 +18,7 @@ export interface ExternalDocumentVaultTabProps {
   onUploadDocument?: () => void;
   onUploadDoc?: () => void;
   onVerifyAttachment?: (attachmentId: string, isApproved: boolean, rejectionReason?: string) => Promise<void>;
-  onDownloadAttachment?: (attachmentId: string) => Promise<void>;
+  onDownloadAttachment?: (attachmentId: string, contentType?: string, fileName?: string) => Promise<void>;
   onRefreshChart?: () => void;
 }
 
@@ -302,7 +302,7 @@ export default function ExternalDocumentVaultTab({
                           size="xs"
                           icon="download"
                           title="View / Download"
-                          onPress={() => onDownloadAttachment(att.id)}
+                          onPress={() => onDownloadAttachment(att.id, att.contentType, att.fileName)}
                         />
                       ) : null}
 

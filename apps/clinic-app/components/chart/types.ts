@@ -165,7 +165,7 @@ export interface ChartLayoutProps {
   onAttachExternalResult?: (orderId: string) => void;
   onUploadDocument?: () => void;
   onVerifyAttachment?: (attachmentId: string, isApproved: boolean, rejectionReason?: string) => Promise<void>;
-  onDownloadAttachment?: (attachmentId: string) => Promise<void>;
+  onDownloadAttachment?: (attachmentId: string, contentType?: string, fileName?: string) => Promise<void>;
   onAdministerVaccine?: (payload: AdministerVaccinePayload) => Promise<void>;
   onRecordHistoricalVaccine?: (payload: RecordHistoricalImmunizationPayload) => Promise<void>;
   onRecordAefi?: (immId: string, payload: RecordAefiPayload) => Promise<void>;
@@ -211,7 +211,7 @@ export interface PatientChartModalProps {
   onAttachExternalResult?: (orderId: string) => void;
   onUploadDocument?: () => void;
   onVerifyAttachment?: (attachmentId: string, isApproved: boolean, rejectionReason?: string) => Promise<void>;
-  onDownloadAttachment?: (attachmentId: string) => Promise<void>;
+  onDownloadAttachment?: (attachmentId: string, contentType?: string, fileName?: string) => Promise<void>;
   onAdministerVaccine?: (payload: AdministerVaccinePayload) => Promise<void>;
   onRecordHistoricalVaccine?: (payload: RecordHistoricalImmunizationPayload) => Promise<void>;
   onRecordAefi?: (immId: string, payload: RecordAefiPayload) => Promise<void>;
