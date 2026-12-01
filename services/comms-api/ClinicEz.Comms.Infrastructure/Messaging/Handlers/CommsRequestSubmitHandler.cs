@@ -114,27 +114,25 @@ public sealed class CommsRequestSubmitHandler : IInteropHandler<CommsRequestSubm
             _logger.LogWarning(
                 "[CommsRequestSubmitHandler] 24h decline cooldown active for Patient {PatientId} category {Category}. Declining {RequestId}.",
                 message.PatientId, message.Category, message.RequestId);
-            await PublishRejectionStateAsync(message, "DECLINE-02", now, ct);
+            await PublishRejectionStateAsync(message, "COOLDOWN_ACTIVE", now, ct);
             return;
         }
 
         var openConversations = await _db.Conversations
             .IgnoreQueryFilters()
             .Where(c => c.TenantId == message.TenantId
-                     && c.PatientId == message.PatientId
-                     && c.Status != RequestStatus.Closed
-                     && c.Status != RequestStatus.Declined
-                     && c.Status != RequestStatus.Resolved)
+                     && c.PatientId == message.PatientId)
+            .Where(ConversationStatusRules.IsOpenExpression)
             .Select(c => new { c.Category, c.FacilityId })
             .ToListAsync(ct);
 
-        if (openConversations.Any(c => c.Category == message.Category) ||
+        if (openConversations.Any(c => c.FacilityId == message.FacilityId && c.Category == message.Category) ||
             openConversations.Count(c => c.FacilityId == message.FacilityId) >= 2)
         {
             _logger.LogWarning(
-                "[CommsRequestSubmitHandler] Open inquiry cap exceeded for Patient {PatientId}. Declining {RequestId}.",
-                message.PatientId, message.RequestId);
-            await PublishRejectionStateAsync(message, "DECLINE-02", now, ct);
+                "[CommsRequestSubmitHandler] Open inquiry cap exceeded for Patient {PatientId} at {FacilityId} category {Category}. Declining {RequestId}.",
+                message.PatientId, message.FacilityId, message.Category, message.RequestId);
+            await PublishRejectionStateAsync(message, "CAP_EXCEEDED", now, ct);
             return;
         }
 
@@ -150,7 +148,7 @@ public sealed class CommsRequestSubmitHandler : IInteropHandler<CommsRequestSubm
             _logger.LogWarning(
                 "[CommsRequestSubmitHandler] Hourly rate limit exceeded for Patient {PatientId}. Declining {RequestId}.",
                 message.PatientId, message.RequestId);
-            await PublishRejectionStateAsync(message, "DECLINE-02", now, ct);
+            await PublishRejectionStateAsync(message, "RATE_LIMIT_EXCEEDED", now, ct);
             return;
         }
 

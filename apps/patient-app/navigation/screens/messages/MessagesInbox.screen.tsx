@@ -34,6 +34,7 @@ import {
   formatRequestStatus,
   isRedundantCategorySubject,
 } from '@clinicez/comms-sdk/core';
+import { getPatientStatusBadgeTone } from '../../../services/comms/threadHelpers';
 import { dialog } from '../../../utils/dialog';
 
 type FacilityFilter = 'All' | 'Clinics' | 'Pharmacies' | 'Laboratories';
@@ -203,14 +204,7 @@ export default function MessagesInboxScreen() {
           ? 'primary'
           : 'neutral';
 
-    const statusTone =
-      item.status === 'Routed'
-        ? 'success'
-        : item.status === 'WithTriage'
-          ? 'warning'
-          : item.status === 'Closed'
-            ? 'neutral'
-            : 'info';
+    const statusTone = getPatientStatusBadgeTone(item.status);
 
     const isHidden = item.isHiddenByPatient || hiddenConversationIds.has(item.id);
     const categoryLabel = formatMessageCategory(item.category, 'patient');

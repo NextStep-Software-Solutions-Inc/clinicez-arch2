@@ -19,6 +19,8 @@ public interface IPatientCommunicationsRepository
 
     Task<PatientMessage?> GetMessageByIdAsync(Guid messageId, CancellationToken ct = default);
 
+    Task<PatientMessage?> GetMessageByClientMessageIdAsync(Guid conversationId, Guid clientMessageId, CancellationToken ct = default);
+
     Task<PatientEligibilityGrant?> GetActiveGrantAsync(Guid patientId, string facilityId, DateTime now, CancellationToken ct = default);
 
     Task<IReadOnlyList<PatientEligibilityGrant>> GetActiveGrantsForPatientsAsync(

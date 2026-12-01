@@ -50,12 +50,7 @@ public sealed class ReopenConversationCommandHandler : IRequestHandler<ReopenCon
             .FirstOrDefaultAsync(c => c.Id == request.ConversationId && c.TenantId == request.TenantId, ct)
             ?? throw new NotFoundException($"Conversation '{request.ConversationId}' not found.");
 
-        if (!conversation.ClosedAtUtc.HasValue
-            && conversation.Status != RequestStatus.Closed
-            && conversation.Status != RequestStatus.Declined
-            && conversation.Status != RequestStatus.Answered
-            && conversation.Status != RequestStatus.NeedsVisit
-            && conversation.Status != RequestStatus.Resolved)
+        if (!ConversationStatusRules.IsClosed(conversation))
         {
             throw new ValidationException("Only closed or terminal conversations can be reopened.");
         }

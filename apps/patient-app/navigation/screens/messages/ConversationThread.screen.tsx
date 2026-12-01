@@ -13,6 +13,8 @@ import type {
 } from '@clinicez/comms-sdk/native-ui';
 import {
   formatMessageCategory,
+  formatRequestStatus,
+  isConversationClosed,
   isRedundantCategorySubject,
 } from '@clinicez/comms-sdk/core';
 import Screen from '../../../components/layout/Screen';
@@ -32,6 +34,11 @@ import {
   type PatientConversationDetailDto,
 } from '../../../services/comms/communicationsService';
 import {
+  extractSendErrorMessage,
+  formatDeclineReasonCode,
+  getPatientClosedBannerText,
+  getPatientStatusBadgeTone,
+  isTerminalSendError,
   mapPatientMessageToThreadMessage,
   resolvePatientThreadSenderName,
   sortThreadMessages,
@@ -39,10 +46,19 @@ import {
 import { dialog } from '../../../utils/dialog';
 
 export {
+  formatDeclineReasonCode,
+  getPatientClosedBannerText,
+  isTerminalSendError,
   mapPatientMessageToThreadMessage,
   resolvePatientThreadSenderName,
   sortThreadMessages,
 };
+
+interface PendingOptimisticPayload {
+  clientMessageId: string;
+  contentText: string;
+  attachments?: ThreadAttachment[];
+}
 
 type Props = StaticScreenProps<{
   conversationId: string;
@@ -69,6 +85,7 @@ export default function ConversationThreadScreen({ route }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<ThreadAttachment | null>(null);
   const mountedRef = useRef(true);
+  const pendingPayloadsRef = useRef<Map<string, PendingOptimisticPayload>>(new Map());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -79,6 +96,10 @@ export default function ConversationThreadScreen({ route }: Props) {
 
   const title = conversation?.facilityName ?? initialTitle ?? 'Conversation';
   const scope = conversation?.homeFacilityType ?? initialScope ?? 'Facility';
+  const isClosed = isConversationClosed(conversation);
+  const isDeclined =
+    conversation?.status === 'Declined' || conversation?.triageDisposition === 'Declined';
+  const closedBannerText = isClosed ? getPatientClosedBannerText(conversation) : null;
 
   const knownPatientNames = useMemo(() => {
     const names: string[] = [];
@@ -101,7 +122,26 @@ export default function ConversationThreadScreen({ route }: Props) {
       const mapped = (detail.messages ?? []).map((m) =>
         mapPatientMessageToThreadMessage(m, detail.facilityName, patientSideNames),
       );
-      setMessages(sortThreadMessages(mapped));
+
+      if (isConversationClosed(detail)) {
+        pendingPayloadsRef.current.clear();
+        setMessages(sortThreadMessages(mapped));
+      } else {
+        const persistedClientIds = new Set(
+          (detail.messages ?? []).map((m) => m.clientMessageId).filter(Boolean),
+        );
+        for (const pendingId of Array.from(pendingPayloadsRef.current.keys())) {
+          if (persistedClientIds.has(pendingId)) {
+            pendingPayloadsRef.current.delete(pendingId);
+          }
+        }
+        setMessages((prev) => {
+          const retainedOptimistic = prev.filter(
+            (m) => pendingPayloadsRef.current.has(m.id) && !persistedClientIds.has(m.id),
+          );
+          return sortThreadMessages([...mapped, ...retainedOptimistic]);
+        });
+      }
       setError(null);
     } catch (err: any) {
       console.warn('[ConversationThread] Failed to load messages:', err);
@@ -243,9 +283,16 @@ export default function ConversationThreadScreen({ route }: Props) {
         throw new Error('Patients cannot author internal clinical notes.');
       }
 
+      if (isClosed) {
+        const notice = closedBannerText ?? 'Cannot send a message to a closed conversation.';
+        dialog.alert('Conversation Closed', notice);
+        throw new Error(notice);
+      }
+
       const clientMessageId = randomUUID();
       const optimisticMsg: ThreadMessage = {
         id: clientMessageId,
+        clientMessageId,
         seq: Date.now(),
         conversationId,
         senderType: 'Patient',
@@ -258,6 +305,11 @@ export default function ConversationThreadScreen({ route }: Props) {
         attachments: attachments ?? [],
       };
 
+      pendingPayloadsRef.current.set(clientMessageId, {
+        clientMessageId,
+        contentText: text,
+        attachments,
+      });
       setMessages((prev) => sortThreadMessages([...prev, optimisticMsg]));
 
       try {
@@ -275,6 +327,7 @@ export default function ConversationThreadScreen({ route }: Props) {
           })),
         );
 
+        pendingPayloadsRef.current.delete(clientMessageId);
         setMessages((prev) =>
           sortThreadMessages(
             prev.map((m) =>
@@ -285,6 +338,17 @@ export default function ConversationThreadScreen({ route }: Props) {
           ),
         );
       } catch (err: any) {
+        if (isTerminalSendError(err)) {
+          pendingPayloadsRef.current.delete(clientMessageId);
+          setMessages((prev) => prev.filter((m) => m.id !== clientMessageId));
+          dialog.alert(
+            'Cannot Send Message',
+            extractSendErrorMessage(err, 'This message could not be sent.'),
+          );
+          void loadThread();
+          throw err;
+        }
+
         setMessages((prev) =>
           prev.map((m) =>
             m.id === clientMessageId ? { ...m, state: 'NotReceived' } : m,
@@ -293,37 +357,108 @@ export default function ConversationThreadScreen({ route }: Props) {
         throw err;
       }
     },
-    [conversation?.facilityName, conversationId, getToken, initialTitle, internalPatientId, knownPatientNames, userId],
+    [
+      closedBannerText,
+      conversation?.facilityName,
+      conversationId,
+      getToken,
+      initialTitle,
+      internalPatientId,
+      isClosed,
+      knownPatientNames,
+      loadThread,
+      userId,
+    ],
   );
 
   const handleResendMessage = useCallback(
     async (messageId: string) => {
+      if (isClosed) {
+        pendingPayloadsRef.current.delete(messageId);
+        setMessages((prev) => prev.filter((m) => m.id !== messageId || m.state !== 'NotReceived'));
+        dialog.alert(
+          'Conversation Closed',
+          closedBannerText ?? 'Cannot send a message to a closed conversation.',
+        );
+        return;
+      }
+
+      const pendingPayload = pendingPayloadsRef.current.get(messageId);
+
       try {
         setMessages((prev) =>
           prev.map((m) => (m.id === messageId ? { ...m, state: 'Sending', isResending: true } : m)),
         );
-        const resent = await communicationsService.resendMessage(
-          getToken,
-          conversationId,
-          messageId,
-        );
+
+        const delivered = pendingPayload
+          ? await communicationsService.sendMessage(
+              getToken,
+              conversationId,
+              pendingPayload.contentText,
+              pendingPayload.clientMessageId,
+              pendingPayload.attachments?.map((a) => ({
+                attachmentId: a.attachmentId,
+                fileKey: a.fileKey,
+                fileName: a.fileName,
+                contentType: a.contentType,
+                sizeBytes: a.sizeBytes,
+              })),
+            )
+          : await communicationsService.resendMessage(
+              getToken,
+              conversationId,
+              messageId,
+            );
+
+        if (pendingPayload) {
+          pendingPayloadsRef.current.delete(messageId);
+        }
+
         setMessages((prev) =>
           sortThreadMessages(
             prev.map((m) =>
               m.id === messageId
-                ? mapPatientMessageToThreadMessage(resent, conversation?.facilityName ?? initialTitle, knownPatientNames)
+                ? mapPatientMessageToThreadMessage(delivered, conversation?.facilityName ?? initialTitle, knownPatientNames)
                 : m,
             ),
           ),
         );
       } catch (err) {
+        if (isTerminalSendError(err)) {
+          if (pendingPayload) {
+            pendingPayloadsRef.current.delete(messageId);
+            setMessages((prev) => prev.filter((m) => m.id !== messageId));
+          } else {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === messageId ? { ...m, state: 'NotReceived', isResending: false } : m,
+              ),
+            );
+          }
+          dialog.alert(
+            'Cannot Send Message',
+            extractSendErrorMessage(err, 'This message cannot be resent.'),
+          );
+          void loadThread();
+          return;
+        }
+
         setMessages((prev) =>
           prev.map((m) => (m.id === messageId ? { ...m, state: 'NotReceived', isResending: false } : m)),
         );
         dialog.alert('Resend Failed', 'Could not deliver message to facility. Please tap to try again.');
       }
     },
-    [conversation?.facilityName, conversationId, getToken, initialTitle, knownPatientNames],
+    [
+      closedBannerText,
+      conversation?.facilityName,
+      conversationId,
+      getToken,
+      initialTitle,
+      isClosed,
+      knownPatientNames,
+      loadThread,
+    ],
   );
 
   const handleAcknowledge = useCallback(
@@ -428,6 +563,13 @@ export default function ConversationThreadScreen({ route }: Props) {
             {showScopeBadge ? (
               <Badge label={scope} tone="neutral" size="sm" />
             ) : null}
+            {isClosed && conversation?.status ? (
+              <Badge
+                label={formatRequestStatus(conversation.status)}
+                tone={getPatientStatusBadgeTone(conversation.status)}
+                size="sm"
+              />
+            ) : null}
           </View>
           <ThemedText variant="caption" color="textMuted" numberOfLines={1}>
             {headerSubtitle}
@@ -466,8 +608,41 @@ export default function ConversationThreadScreen({ route }: Props) {
           onSendMessage={handleSendMessage}
           onResendMessage={handleResendMessage}
           onAcknowledgeMessage={handleAcknowledge}
-          onPickAttachment={handlePickAttachment}
+          onPickAttachment={isClosed ? undefined : handlePickAttachment}
           onOpenAttachment={handleOpenAttachment}
+          isArchived={isClosed}
+          isReadOnly={isClosed}
+          readOnlyBanner={
+            isClosed ? (
+              <View
+                style={[
+                  styles.readOnlyBanner,
+                  {
+                    backgroundColor: isDeclined ? colors.emergencyBg : colors.surfaceSubtle,
+                    borderTopColor: isDeclined ? colors.emergencyBorder : colors.border,
+                    paddingHorizontal: spacing.md,
+                    paddingVertical: spacing.sm + 2,
+                    paddingBottom: Math.max(insets.bottom, spacing.sm + 2),
+                  },
+                ]}
+                testID="patient-thread-closed-banner"
+                accessibilityRole="text"
+              >
+                <AppIcon
+                  name={isDeclined ? 'alert' : 'lock'}
+                  size={16}
+                  color={isDeclined ? colors.emergencyText : colors.textMuted}
+                />
+                <ThemedText
+                  variant="captionBold"
+                  color={isDeclined ? colors.emergencyText : colors.textMuted}
+                  style={styles.readOnlyBannerText}
+                >
+                  {closedBannerText}
+                </ThemedText>
+              </View>
+            ) : undefined
+          }
           allowAttachmentRename
           renderRenameIcon={() => <AppIcon name="edit" size={14} color="primaryText" />}
           privacyBlurEnabled={privacyBlurEnabled}
@@ -532,5 +707,15 @@ const styles = StyleSheet.create({
   },
   threadContent: {
     flex: 1,
+  },
+  readOnlyBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  readOnlyBannerText: {
+    flexShrink: 1,
   },
 });

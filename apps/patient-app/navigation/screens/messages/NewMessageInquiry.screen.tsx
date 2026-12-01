@@ -346,7 +346,10 @@ export default function NewMessageInquiryScreen() {
         );
       }
     } catch (err: any) {
-      dialog.alert('Submission Error', err?.message ?? 'Failed to submit inquiry. Please try again.');
+      dialog.alert(
+        'Submission Error',
+        err?.firstMessage ?? err?.message ?? 'Failed to submit inquiry. Please try again.',
+      );
     } finally {
       setIsSubmitting(false);
     }

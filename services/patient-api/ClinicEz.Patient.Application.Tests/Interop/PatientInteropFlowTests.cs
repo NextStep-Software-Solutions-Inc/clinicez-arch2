@@ -1452,7 +1452,7 @@ public sealed class PatientInteropFlowTests
             InteropTypes.CommsMessageReplicate, InteropTypes.CommsMessageReceived,
             InteropTypes.CommsAttachmentChunk,
             InteropTypes.CommsThreadStateChanged, InteropTypes.CommsEligibilitySynced,
-            InteropTypes.CommsCallStateChanged,
+            InteropTypes.CommsCallStateChanged, InteropTypes.CommsCallTokenRefreshResponded,
             InteropTypes.PatientIdentityDirectoryRequested, InteropTypes.PatientIdentityReconcileRequested);
     }
 

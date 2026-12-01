@@ -63,12 +63,56 @@ public sealed class SubmitPatientMessageCommandHandler : IRequestHandler<SubmitP
             throw new ForbiddenException("You do not have access to this conversation.");
         }
 
-        if (conversation.Status == RequestStatus.Closed || conversation.Status == RequestStatus.Declined)
+        if (CommunicationCommandRules.IsConversationClosed(conversation))
         {
             throw new ValidationException("Cannot send a message to a closed conversation.");
         }
 
         CommunicationCommandRules.ValidateContentText(request.ContentText);
+
+        // Idempotency guard: if the client retries sendMessage with the same ClientMessageId after a transient failure,
+        // return the already-persisted message instead of violating the unique ClientMessageId index.
+        if (request.ClientMessageId.HasValue)
+        {
+            var existing = await _commsRepo.GetMessageByClientMessageIdAsync(
+                conversation.Id,
+                request.ClientMessageId.Value,
+                ct);
+
+            if (existing != null)
+            {
+                var existingAttachmentDtos = existing.Attachments.Select(attachment => new PatientMessageAttachmentDto(
+                    attachment.Id,
+                    attachment.MessageId,
+                    attachment.StorageKey,
+                    attachment.FileName,
+                    attachment.ContentType,
+                    attachment.FileSizeBytes,
+                    attachment.HashSha256,
+                    attachment.ScanStatus)).ToList();
+
+                return new PatientMessageDto(
+                    existing.Id,
+                    existing.ConversationId,
+                    existing.Seq,
+                    existing.ClientMessageId,
+                    existing.SenderType,
+                    existing.SenderId,
+                    existing.SenderName,
+                    existing.ContentText,
+                    existing.RequiresAcknowledgement,
+                    existing.IsAcknowledged,
+                    existing.AcknowledgedAtUtc,
+                    existing.AcknowledgedByAccountId,
+                    existing.AcknowledgedByName,
+                    existing.DeliveryState,
+                    existing.CreatedAtUtc,
+                    existing.ReceivedAtUtc,
+                    existing.RetentionDeadlineUtc,
+                    existingAttachmentDtos
+                );
+            }
+        }
 
         var callerPatient = await _patientRepo.GetByClerkUserIdWithDetailsAsync(request.ClerkUserId, ct);
         var senderName = callerPatient != null

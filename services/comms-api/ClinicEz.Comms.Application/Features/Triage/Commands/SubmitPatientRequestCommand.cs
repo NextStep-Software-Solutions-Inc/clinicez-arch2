@@ -98,13 +98,11 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
         // 4. Volume Caps & Rate Limiting
         var openConversations = await _db.Conversations
             .Where(c => c.TenantId == request.TenantId
-                     && c.PatientId == request.PatientId
-                     && c.Status != RequestStatus.Closed
-                     && c.Status != RequestStatus.Declined
-                     && c.Status != RequestStatus.Resolved)
+                     && c.PatientId == request.PatientId)
+            .Where(ConversationStatusRules.IsOpenExpression)
             .ToListAsync(ct);
 
-        if (openConversations.Any(c => c.Category == request.Category))
+        if (openConversations.Any(c => c.FacilityId == request.FacilityId && c.Category == request.Category))
         {
             throw new ValidationException("CAP_EXCEEDED: Only 1 active open inquiry is allowed per category.");
         }

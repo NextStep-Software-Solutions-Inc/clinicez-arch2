@@ -77,7 +77,7 @@ public class DeliveryTruthAndMediaSecurityAdversarialTests
                 FacilityName = facilityName,
                 Category = MessageCategory.Scheduling,
                 Subject = "Consultation Request",
-                Status = RequestStatus.Answered,
+                Status = RequestStatus.Routed,
                 IsHiddenByPatient = false
             });
 
