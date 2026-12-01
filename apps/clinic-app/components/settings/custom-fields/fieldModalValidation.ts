@@ -101,6 +101,32 @@ export function normalizeMachineKeyOnBlur(value: string): string {
     .replace(/\s+/g, '_');
 }
 
+export function normalizeFieldLabelForComparison(label: string): string {
+  return label.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function validateFieldLabel(
+  rawLabel: string,
+  existingFields: Array<Pick<ClinicCustomFieldDefinition, 'id' | 'label' | 'isActive'>>,
+  editingFieldId?: string | null
+): string | null {
+  const trimmed = rawLabel.trim();
+  if (!trimmed) {
+    return 'Question label is required.';
+  }
+  const normalized = normalizeFieldLabelForComparison(trimmed);
+  const isDuplicate = existingFields.some(
+    (f) =>
+      f.id !== editingFieldId &&
+      f.isActive !== false &&
+      normalizeFieldLabelForComparison(f.label ?? '') === normalized
+  );
+  if (isDuplicate) {
+    return 'A registration question with this label already exists.';
+  }
+  return null;
+}
+
 export function validateMachineKey(
   rawKey: string,
   existingFields: Array<Pick<ClinicCustomFieldDefinition, 'id' | 'fieldKey'>>,
@@ -486,7 +512,7 @@ export function validateCustomFieldForm(params: {
   editingFieldId?: string | null;
 }): CustomFieldValidationResult {
   const trimmedLabel = params.label.trim();
-  const labelError = !trimmedLabel ? 'Question label is required.' : null;
+  const labelError = validateFieldLabel(params.label, params.existingFields, params.editingFieldId);
 
   const candidateKey =
     !params.isEditing && !params.isFieldKeyManuallyEdited && params.fieldKey.length === 0

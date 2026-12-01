@@ -57,12 +57,14 @@ public static class V1SyncMappingGuideCatalog
                 Rules:
                 [
                     "Seeds standard institutional template keys (affiliation, student_id, college, program, year_level, employee_id, department, campus_location) plus intake fallback contact/address keys.",
+                    "Reconciles v1 key aliases (e.g. degree_program -> program) and case-insensitive label duplicates across Patient/ClinicPatient definitions, folding legacy patient JSONB keys into canonical v2 keys.",
+                    "Normalizes v1 college acronyms (CEA, CITC, CSM, COT, CSTE, COM) to canonical v2 college names and aligns program ConditionalOptionsJson mappings with discovered student/program pairs.",
                     "Auto-creates 9 lossless v1 dynamic fields: lrn, student_level, office, position, designation, place_of_birth, legacy_case_number, tin, philsys_id."
                 ],
                 Columns:
                 [
-                    Col("Template + v1 dynamic field catalog", "FieldKey, Label, DataType, Category", "Idempotent upsert keyed by (TenantId, ClinicId, EntityType='Patient', FieldKey)"),
-                    Col("OrganizationCollege / Program / Department catalogs", "OptionsJson, VisibilityRuleJson", "Populated dynamically from v1 institutional lookup tables"),
+                    Col("Template + v1 dynamic field catalog", "FieldKey, Label, DataType, Category", "Idempotent upsert keyed by (TenantId, ClinicId, EntityType='Patient', FieldKey) with alias & duplicate-label reconciliation"),
+                    Col("OrganizationCollege / Program / Department catalogs", "OptionsJson, VisibilityRuleJson, ConditionalOptionsJson", "Normalized from v1 institutional lookup tables and student college-program pairs"),
                     Col("Tenant/Clinic binding", "TenantId, ClinicId, EntityType", "Scoped to bound v2 tenant & clinic; EntityType = 'Patient'")
                 ],
                 ConflictPolicy: "Idempotent upsert; existing active v2 field definitions are preserved and enriched."

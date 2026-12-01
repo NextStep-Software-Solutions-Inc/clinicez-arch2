@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -115,6 +116,14 @@ public sealed class UpdateCustomFieldDefinitionCommandHandler : IRequestHandler<
             throw new NotFoundException($"Custom field definition with ID '{request.Id}' was not found.");
         }
 
+        var isPatientEntity = CustomFieldDefinitionHelper.IsPatientEntityType(field.EntityType);
+        var existingOthers = await _repo.Query()
+            .Where(f => f.Id != request.Id && (isPatientEntity
+                ? (f.EntityType == "Patient" || f.EntityType == "ClinicPatient")
+                : f.EntityType == field.EntityType))
+            .Select(f => new { f.FieldKey, f.Label, f.IsActive })
+            .ToListAsync(ct);
+
         if (request.FieldKey is not null)
         {
             var normalizedKey = request.FieldKey.Trim().ToLowerInvariant().Replace(" ", "_");
@@ -130,18 +139,23 @@ public sealed class UpdateCustomFieldDefinitionCommandHandler : IRequestHandler<
 
             if (normalizedKey != field.FieldKey)
             {
-                var conflict = await _repo.Query().AnyAsync(f =>
-                    f.Id != request.Id &&
-                    f.EntityType == field.EntityType &&
-                    f.FieldKey == normalizedKey, ct);
-
-                if (conflict)
+                if (existingOthers.Any(f => string.Equals(f.FieldKey, normalizedKey, StringComparison.OrdinalIgnoreCase)))
                 {
                     throw new ConflictException("A custom field with this machine key already exists.");
                 }
 
                 field.FieldKey = normalizedKey;
             }
+        }
+
+        var trimmedLabel = request.Label.Trim();
+        var normalizedLabel = CustomFieldDefinitionHelper.NormalizeLabelForComparison(trimmedLabel);
+        if (request.IsActive && !string.IsNullOrEmpty(normalizedLabel) &&
+            existingOthers.Any(f =>
+                f.IsActive &&
+                string.Equals(CustomFieldDefinitionHelper.NormalizeLabelForComparison(f.Label), normalizedLabel, StringComparison.Ordinal)))
+        {
+            throw new ConflictException($"A custom field with the label '{trimmedLabel}' already exists.");
         }
 
         var normalizedVisibilityRule = await CustomFieldVisibilityRuleNormalizer.NormalizeAndValidateAsync(

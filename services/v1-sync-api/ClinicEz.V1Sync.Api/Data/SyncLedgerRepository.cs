@@ -1022,6 +1022,41 @@ public sealed class SyncLedgerRepository
         await tx.CommitAsync(ct);
     }
 
+    public async Task UpdateV2ExpectedHashBatchAsync(
+        Guid bindingId,
+        string entityType,
+        IReadOnlyList<(string V1Id, string V2ExpectedHash)> items,
+        CancellationToken ct = default)
+    {
+        if (items.Count == 0) return;
+
+        await using var conn = await _connections.OpenSyncLedgerDbAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        await using var batch = new NpgsqlBatch(conn, tx);
+
+        const string sql = """
+            UPDATE sync_row_hashes
+            SET v2_expected_hash = @v2Hash,
+                last_synced_at = now()
+            WHERE binding_id = @bindingId
+              AND entity_type = @entityType
+              AND v1_id = @v1Id
+            """;
+
+        foreach (var item in items)
+        {
+            var cmd = new NpgsqlBatchCommand(sql);
+            cmd.Parameters.AddWithValue("bindingId", bindingId);
+            cmd.Parameters.AddWithValue("entityType", entityType);
+            cmd.Parameters.AddWithValue("v1Id", item.V1Id);
+            cmd.Parameters.AddWithValue("v2Hash", item.V2ExpectedHash);
+            batch.BatchCommands.Add(cmd);
+        }
+
+        await batch.ExecuteNonQueryAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
     public async Task RecordDiffsBatchAsync(
         Guid runId,
         Guid bindingId,

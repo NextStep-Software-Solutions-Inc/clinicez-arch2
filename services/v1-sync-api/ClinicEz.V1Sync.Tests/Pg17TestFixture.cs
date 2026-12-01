@@ -505,6 +505,8 @@ public sealed class Pg17TestFixture : IAsyncLifetime
             "UpdatedAt"              TIMESTAMPTZ NOT NULL DEFAULT now(),
             "UpdatedBy"              TEXT,
             "IsDeleted"              BOOLEAN NOT NULL DEFAULT FALSE,
+            "DeletedAt"              TIMESTAMPTZ,
+            "DeletedBy"              TEXT,
             "TenantId"               TEXT NOT NULL,
             "ClinicId"               UUID NOT NULL
         );

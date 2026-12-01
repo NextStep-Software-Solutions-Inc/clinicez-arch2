@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.CustomFields.DTOs;
+using ClinicEz.Clinic.Application.Features.CustomFields.Helpers;
 using ClinicEz.Clinic.Application.Features.CustomFields.Templates;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Interfaces;
@@ -52,12 +53,13 @@ public sealed class InstallCustomFieldTemplateCommandHandler : IRequestHandler<I
         }
 
         var targetEntityType = string.IsNullOrWhiteSpace(request.EntityType) ? template.EntityType : request.EntityType.Trim();
+        var isPatientEntity = CustomFieldDefinitionHelper.IsPatientEntityType(targetEntityType);
 
         var existingFields = await _repo.Query()
-            .Where(f => f.EntityType == targetEntityType)
+            .Where(f => isPatientEntity
+                ? (f.EntityType == "Patient" || f.EntityType == "ClinicPatient")
+                : f.EntityType == targetEntityType)
             .ToListAsync(ct);
-
-        var existingMap = existingFields.ToDictionary(f => f.FieldKey, StringComparer.OrdinalIgnoreCase);
 
         if (string.Equals(template.Key, ClinicCustomFieldTemplatesCatalog.PatientIntakeContactsKey, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(template.Key, ClinicCustomFieldTemplatesCatalog.PatientIntakeAddressKey, StringComparison.OrdinalIgnoreCase))
@@ -80,11 +82,44 @@ public sealed class InstallCustomFieldTemplateCommandHandler : IRequestHandler<I
             }
         }
 
+        var templateKeys = new HashSet<string>(template.Fields.Select(f => f.FieldKey), StringComparer.OrdinalIgnoreCase);
+        var claimedIds = new HashSet<Guid>();
+
         foreach (var fieldTemplate in template.Fields)
         {
-            if (existingMap.TryGetValue(fieldTemplate.FieldKey, out var existing))
+            var normalizedTemplateLabel = CustomFieldDefinitionHelper.NormalizeLabelForComparison(fieldTemplate.Label);
+            var matches = existingFields
+                .Where(f => !claimedIds.Contains(f.Id))
+                .Where(f =>
+                    string.Equals(f.FieldKey, fieldTemplate.FieldKey, StringComparison.OrdinalIgnoreCase) ||
+                    (!templateKeys.Contains(f.FieldKey) &&
+                     (string.Equals(CustomFieldDefinitionHelper.ResolveCanonicalKey(f.FieldKey), fieldTemplate.FieldKey, StringComparison.OrdinalIgnoreCase) ||
+                      (!string.IsNullOrEmpty(normalizedTemplateLabel) &&
+                       string.Equals(CustomFieldDefinitionHelper.NormalizeLabelForComparison(f.Label), normalizedTemplateLabel, StringComparison.Ordinal)))))
+                .OrderBy(f => string.Equals(f.FieldKey, fieldTemplate.FieldKey, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(f => string.Equals(f.EntityType, targetEntityType, StringComparison.Ordinal) ? 0 : 1)
+                .ThenBy(f => f.IsActive ? 0 : 1)
+                .ThenBy(f => f.DisplayOrder)
+                .ToList();
+
+            if (matches.Count > 0)
             {
-                // Update in place (idempotent installation)
+                foreach (var m in matches) claimedIds.Add(m.Id);
+
+                var existing = matches[0];
+                foreach (var dup in matches.Skip(1))
+                {
+                    dup.IsActive = false;
+                    dup.IsDeleted = true;
+                    dup.DeletedAt = DateTime.UtcNow;
+                    dup.DeletedBy = "ClinicAdmin";
+                    dup.UpdatedAt = DateTime.UtcNow;
+                    dup.UpdatedBy = "ClinicAdmin";
+                }
+
+                // Update in place (idempotent installation + canonicalize alias/label match)
+                existing.EntityType = targetEntityType;
+                existing.FieldKey = fieldTemplate.FieldKey;
                 existing.Label = fieldTemplate.Label;
                 existing.DataType = fieldTemplate.DataType;
                 existing.Category = fieldTemplate.Category;
@@ -136,7 +171,9 @@ public sealed class InstallCustomFieldTemplateCommandHandler : IRequestHandler<I
         // Return all active definitions for this entity type ordered deterministically
         var activeFields = await _repo.Query()
             .AsNoTracking()
-            .Where(f => f.EntityType == targetEntityType && f.IsActive)
+            .Where(f => f.IsActive && (isPatientEntity
+                ? (f.EntityType == "Patient" || f.EntityType == "ClinicPatient")
+                : f.EntityType == targetEntityType))
             .OrderBy(f => f.DisplayOrder)
             .ThenBy(f => f.Label)
             .ToListAsync(ct);
