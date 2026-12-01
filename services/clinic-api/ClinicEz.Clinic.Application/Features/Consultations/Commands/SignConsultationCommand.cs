@@ -422,7 +422,7 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                     Stage = Interop.LabOrderStage.Issued,
                     StageChangedAt = signedAt,
                     LaboratoryName = clinic?.Name ?? "In-Clinic Diagnostic",
-                    ClinicalDiagnosis = string.IsNullOrWhiteSpace(encounter.Assessment) ? null : encounter.Assessment,
+                    ClinicalDiagnosis = MarkdownTextHelper.ToSingleLinePlainTextOrNull(encounter.Assessment),
                     Notes = "In-Clinic Diagnostic Order",
                     RequestingPhysicianName = ConsultationPlanManagementMapper.Truncate(encounter.DoctorName, 150),
                     RequestingPhysicianPrcNo = ConsultationPlanManagementMapper.Truncate(encounter.DoctorPrcLicense, 50),
@@ -806,6 +806,7 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
 
                         if (clinic != null && patient != null && !string.IsNullOrWhiteSpace(prc))
                         {
+                            var cleanOrderDiagnosis = MarkdownTextHelper.ToSingleLinePlainTextOrNull(order.ClinicalDiagnosis);
                             var requisition = new Interop.LabRequisitionIssuedEvent
                             {
                                 RequisitionId = order.Id,
@@ -836,8 +837,8 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                                     Gender = patient.Sex.ToString(),
                                     ContactNumber = patient.ContactNumber
                                 },
-                                Icd10Code = order.ClinicalDiagnosis,
-                                ProvisionalDiagnosis = order.ClinicalDiagnosis,
+                                Icd10Code = cleanOrderDiagnosis,
+                                ProvisionalDiagnosis = cleanOrderDiagnosis,
                                 FastingInstructions = order.Notes,
                                 Urgency = "Routine",
                                 Items = order.Items.Select(i => new Interop.RequisitionItemDto

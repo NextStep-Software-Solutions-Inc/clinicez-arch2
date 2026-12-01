@@ -7,6 +7,7 @@ using ClinicEz.Clinic.Domain.Constants;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Search;
 using Microsoft.EntityFrameworkCore;
 
@@ -55,9 +56,10 @@ public sealed class AppointmentSearchProvider : ISearchProvider
         return appointments.Select(a =>
         {
             var (badgeText, badgeVariant) = ResolveBadge(a.Status);
-            var reasonSnippet = string.IsNullOrWhiteSpace(a.Reason)
+            var cleanReason = MarkdownTextHelper.ToSingleLinePlainText(a.Reason);
+            var reasonSnippet = string.IsNullOrWhiteSpace(cleanReason)
                 ? string.Empty
-                : " • " + a.Reason;
+                : " • " + cleanReason;
 
             return new SearchResultItemDto(
                 id: a.Id.ToString(),

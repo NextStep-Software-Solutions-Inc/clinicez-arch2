@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { theme } from '@constants/theme';
 import { Modal, Button, Badge, Icon, ThemedText, SegmentedControl, type SegmentedOption } from '@ui';
+import MarkdownText from './ui/MarkdownText';
+import { stripMarkdownSingleLine } from '../utils/markdown';
 import { Alert } from '@utils/feedback';
 import { useClinic } from '../context/ClinicContext';
 import { useStaff } from '../context/StaffContext';
@@ -292,7 +294,7 @@ export default function PrescriptionSlipModal({
               Clinical diagnosis:
             </ThemedText>
             <ThemedText variant="smallBold" color={theme.colors.primaryDark}>
-              {slip.clinicalDiagnosis}
+              {stripMarkdownSingleLine(slip.clinicalDiagnosis)}
             </ThemedText>
           </View>
         ) : null}
@@ -394,9 +396,14 @@ export default function PrescriptionSlipModal({
                 </View>
 
                 {item.remarks ? (
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Note: {item.remarks}
-                  </ThemedText>
+                  <View style={styles.rxNoteBlock}>
+                    <ThemedText variant="captionBold" color={theme.colors.textMuted}>
+                      Note:
+                    </ThemedText>
+                    <MarkdownText size="small" compact color={theme.colors.textMuted}>
+                      {item.remarks}
+                    </MarkdownText>
+                  </View>
                 ) : null}
 
                 {item.uniquePrescriptionSecurityCode ? (
@@ -645,6 +652,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
+  },
+  rxNoteBlock: {
+    gap: theme.spacing.xs,
   },
   upscBox: {
     backgroundColor: theme.colors.infoBg,

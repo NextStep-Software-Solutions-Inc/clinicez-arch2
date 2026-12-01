@@ -532,17 +532,19 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                 .Select(kv => $"{kv.Key.Replace('_', ' ')}: {kv.Value}"));
 
             // Nurse Assessment & Snapshot
+            var cleanHomeInstructions = MarkdownTextHelper.ToSingleLinePlainTextOrNull(vital?.HomeInstructions);
             var nurseRemarks = new[]
                 {
-                    vital?.Notes,
-                    vital?.PreAssessmentNotes,
-                    vital?.PreAssessmentRemarks,
-                    vital?.TriageAcuityReason,
-                    !string.IsNullOrWhiteSpace(vital?.HomeInstructions) ? $"Home Care: {vital.HomeInstructions}" : null
+                    MarkdownTextHelper.ToSingleLinePlainTextOrNull(vital?.Notes),
+                    MarkdownTextHelper.ToSingleLinePlainTextOrNull(vital?.PreAssessmentNotes),
+                    MarkdownTextHelper.ToSingleLinePlainTextOrNull(vital?.PreAssessmentRemarks),
+                    MarkdownTextHelper.ToSingleLinePlainTextOrNull(vital?.TriageAcuityReason),
+                    !string.IsNullOrWhiteSpace(cleanHomeInstructions) ? $"Home Care: {cleanHomeInstructions}" : null
                 }
                 .Where(s => !string.IsNullOrWhiteSpace(s))
                 .ToList();
-            var nurseAssessment = nurseRemarks.Count > 0 ? string.Join(" | ", nurseRemarks) : (q.ChiefComplaint ?? "—");
+            var cleanChiefComplaint = MarkdownTextHelper.ToSingleLinePlainTextOrNull(q.ChiefComplaint);
+            var nurseAssessment = nurseRemarks.Count > 0 ? string.Join(" | ", nurseRemarks) : (cleanChiefComplaint ?? "—");
 
             var vparts = new List<string>();
             if (vital != null)
@@ -566,7 +568,7 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
             {
                 docDiagnoses = string.Join("; ", consult.Diagnoses
                     .OrderByDescending(d => d.IsPrimary)
-                    .Select(d => $"[{d.Icd10Code}] {d.Description}{(d.IsPrimary ? " (Primary)" : "")}"));
+                    .Select(d => $"[{d.Icd10Code}] {MarkdownTextHelper.ToSingleLinePlainText(d.Description)}{(d.IsPrimary ? " (Primary)" : "")}"));
             }
             else if (!q.VisitType.IsPhysicianConsultation())
             {
@@ -637,9 +639,10 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                 {
                     foreach (var ros in consult.ReviewOfSystemsItems)
                     {
+                        var cleanRosRemarks = MarkdownTextHelper.ToSingleLinePlainTextOrNull(ros.Remarks);
                         var label = ros.System == RosSystem.EssentiallyNormal
                             ? "Essentially Normal"
-                            : $"{ros.System}: {(ros.IsNormal ? "Normal" : (ros.Remarks ?? ros.SymptomTitle ?? "Abnormal"))}";
+                            : $"{ros.System}: {(ros.IsNormal ? "Normal" : (cleanRosRemarks ?? ros.SymptomTitle ?? "Abnormal"))}";
                         consultSysParts.Add(label);
                     }
                 }
@@ -651,7 +654,11 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                         {
                             foreach (var f in pe.Findings.Where(x => !x.IsNormal && !string.IsNullOrWhiteSpace(x.Remarks)))
                             {
-                                consultSysParts.Add($"{f.System}: {f.Remarks}");
+                                var cleanPeRemarks = MarkdownTextHelper.ToSingleLinePlainText(f.Remarks);
+                                if (!string.IsNullOrWhiteSpace(cleanPeRemarks))
+                                {
+                                    consultSysParts.Add($"{f.System}: {cleanPeRemarks}");
+                                }
                             }
                         }
                     }
@@ -682,10 +689,10 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
             string disposition;
             if (!string.IsNullOrWhiteSpace(q.DivertedToFacility))
                 disposition = $"Emergency Diversion to {q.DivertedToFacility} ({q.TransportMode ?? "Ambulance"})";
-            else if (!string.IsNullOrWhiteSpace(consult?.ClinicalDisposition))
-                disposition = consult.ClinicalDisposition;
-            else if (!string.IsNullOrWhiteSpace(q.DischargeNotes))
-                disposition = q.DischargeNotes;
+            else if (MarkdownTextHelper.ToSingleLinePlainTextOrNull(consult?.ClinicalDisposition) is { } cleanConsultDisposition)
+                disposition = cleanConsultDisposition;
+            else if (MarkdownTextHelper.ToSingleLinePlainTextOrNull(q.DischargeNotes) is { } cleanDischargeNotes)
+                disposition = cleanDischargeNotes;
             else if (visitScreening?.Disposition != null)
                 disposition = visitScreening.Disposition.Value.ToString();
             else if (q.Status == QueueStatus.Completed)
@@ -842,7 +849,7 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                     DosageOrSpec: d.DosageOrSpec,
                     FormOrUnit: d.FormOrUnit,
                     QuantityDispensed: d.QuantityDispensed,
-                    DirectionsOrInstructions: d.DirectionsOrInstructions,
+                    DirectionsOrInstructions: MarkdownTextHelper.ToSingleLinePlainTextOrNull(d.DirectionsOrInstructions),
                     RosCategory: RosCategoryHelper.ToDisplayLabel(d.RosCategory),
                     DispensedByStaffName: d.DispensedByStaffName,
                     DispensedByRole: d.DispensedByRole,
@@ -852,9 +859,9 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                     InterventionFlagged: d.InterventionFlagged,
                     PatientId: d.PatientId,
                     ReviewedAt: d.ReviewedAt,
-                    DoctorReviewNotes: d.DoctorReviewNotes,
+                    DoctorReviewNotes: MarkdownTextHelper.ToSingleLinePlainTextOrNull(d.DoctorReviewNotes),
                     InterventionResolvedAt: d.InterventionResolvedAt,
-                    InterventionResolutionNotes: d.InterventionResolutionNotes
+                    InterventionResolutionNotes: MarkdownTextHelper.ToSingleLinePlainTextOrNull(d.InterventionResolutionNotes)
                 ));
             }
 
@@ -878,8 +885,8 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                     procDetailParts.Add($"Site: {p.SiteRoute}");
                 if (!string.IsNullOrWhiteSpace(p.TargetRoomName))
                     procDetailParts.Add($"Room: {p.TargetRoomName}");
-                if (!string.IsNullOrWhiteSpace(p.ClinicalNotes))
-                    procDetailParts.Add(p.ClinicalNotes);
+                if (MarkdownTextHelper.ToSingleLinePlainTextOrNull(p.ClinicalNotes) is { } cleanProcNotes)
+                    procDetailParts.Add(cleanProcNotes);
 
                 decimal procFee = TryClaimInvoiceUnit(li =>
                     (!string.IsNullOrWhiteSpace(p.ProcedureCode) && string.Equals(li.ItemCode, p.ProcedureCode, StringComparison.OrdinalIgnoreCase)) ||
@@ -914,8 +921,9 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
             {
                 bool dispensedByDoctor = d.DispensedByRole.Contains("Doctor", StringComparison.OrdinalIgnoreCase);
                 var dispItemLabel = $"{d.ItemName}{(!string.IsNullOrWhiteSpace(d.DosageOrSpec) ? " " + d.DosageOrSpec : "")} (x{d.QuantityDispensed})";
+                var cleanDispDirections = MarkdownTextHelper.ToSingleLinePlainTextOrNull(d.DirectionsOrInstructions);
                 var dispDetail = $"{d.ItemName}{(!string.IsNullOrWhiteSpace(d.DosageOrSpec) ? " " + d.DosageOrSpec : "")} x{d.QuantityDispensed} {d.FormOrUnit}" +
-                                 $"{(!string.IsNullOrWhiteSpace(d.DirectionsOrInstructions) ? " • " + d.DirectionsOrInstructions : "")}" +
+                                 $"{(!string.IsNullOrWhiteSpace(cleanDispDirections) ? " • " + cleanDispDirections : "")}" +
                                  $" • ROS: {RosCategoryHelper.ToDisplayLabel(d.RosCategory)}";
 
                 decimal dispFee = 0m;
@@ -963,8 +971,11 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
             if (consult?.Prescriptions is { Count: > 0 })
             {
                 var rxSummary = string.Join("; ", consult.Prescriptions.Select(rx =>
-                    $"{rx.GenericName}{(!string.IsNullOrWhiteSpace(rx.Dosage) ? " " + rx.Dosage : "")} {rx.Form} #{rx.Quantity}" +
-                    $"{(!string.IsNullOrWhiteSpace(rx.Sig) ? " (" + rx.Sig + ")" : "")}"));
+                {
+                    var cleanSig = MarkdownTextHelper.ToSingleLinePlainTextOrNull(rx.Sig);
+                    return $"{rx.GenericName}{(!string.IsNullOrWhiteSpace(rx.Dosage) ? " " + rx.Dosage : "")} {rx.Form} #{rx.Quantity}" +
+                           $"{(!string.IsNullOrWhiteSpace(cleanSig) ? " (" + cleanSig + ")" : "")}";
+                }));
 
                 serviceRows.Add(new CensusServiceRowDto(
                     SubRowIndex: subRowIdx++,
@@ -1000,10 +1011,12 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                     mcParts.Add(formattedFitness);
                 if (mc.RecommendedRestDays is > 0)
                     mcParts.Add($"{mc.RecommendedRestDays} rest day(s)");
-                if (!string.IsNullOrWhiteSpace(mc.Purpose))
-                    mcParts.Add($"Purpose: {mc.Purpose}");
-                if (!string.IsNullOrWhiteSpace(mc.Remarks))
-                    mcParts.Add(mc.Remarks);
+                var cleanMcPurpose = MarkdownTextHelper.ToSingleLinePlainTextOrNull(mc.Purpose);
+                var cleanMcRemarks = MarkdownTextHelper.ToSingleLinePlainTextOrNull(mc.Remarks);
+                if (!string.IsNullOrWhiteSpace(cleanMcPurpose))
+                    mcParts.Add($"Purpose: {cleanMcPurpose}");
+                if (!string.IsNullOrWhiteSpace(cleanMcRemarks))
+                    mcParts.Add(cleanMcRemarks);
 
                 decimal medCertFee = TryClaimInvoiceUnit(li =>
                     (!string.IsNullOrWhiteSpace(mc.CertificateNumber) && li.Description.Contains(mc.CertificateNumber, StringComparison.OrdinalIgnoreCase)) ||
@@ -1015,8 +1028,8 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                         ? mcPrice
                         : LookupCatalogPrice("MED-CERT", "Med Cert"));
 
-                var mcItemLabel = !string.IsNullOrWhiteSpace(mc.Purpose)
-                    ? mc.Purpose
+                var mcItemLabel = !string.IsNullOrWhiteSpace(cleanMcPurpose)
+                    ? cleanMcPurpose
                     : (!string.IsNullOrWhiteSpace(formattedFitness) ? formattedFitness : "Medical Certificate");
 
                 serviceRows.Add(new CensusServiceRowDto(
@@ -1047,7 +1060,7 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                 var rfDoctor = !string.IsNullOrWhiteSpace(rf.ReferringDoctorPrcNumber)
                     ? $"{rf.ReferringDoctorName} (PRC: {rf.ReferringDoctorPrcNumber})"
                     : rf.ReferringDoctorName;
-                var rfDetail = $"{rf.ReferredToFacility} ({rf.ReferredDepartment}) • [{rf.Urgency}] {rf.ReasonForReferral}";
+                var rfDetail = $"{rf.ReferredToFacility} ({rf.ReferredDepartment}) • [{rf.Urgency}] {MarkdownTextHelper.ToSingleLinePlainText(rf.ReasonForReferral)}";
 
                 decimal referralFee = TryClaimInvoiceUnit(li =>
                     (!string.IsNullOrWhiteSpace(rf.ReferralNumber) && li.Description.Contains(rf.ReferralNumber, StringComparison.OrdinalIgnoreCase)) ||
@@ -1098,7 +1111,7 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
 
                 if (lo.Items == null || lo.Items.Count == 0)
                 {
-                    var loFallbackDetail = !string.IsNullOrWhiteSpace(lo.Notes) ? lo.Notes : "Diagnostic Requisition";
+                    var loFallbackDetail = MarkdownTextHelper.ToSingleLinePlainTextOrNull(lo.Notes) ?? "Diagnostic Requisition";
                     if (!string.IsNullOrWhiteSpace(loTargetLab))
                         loFallbackDetail = $"{loFallbackDetail} • {loTargetLab}";
 
@@ -1167,10 +1180,10 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                     var diagParts = new List<string> { diagItem.TestName };
                     if (!string.IsNullOrWhiteSpace(diagItem.Category))
                         diagParts.Add($"({diagItem.Category})");
-                    if (!string.IsNullOrWhiteSpace(diagItem.Instructions))
-                        diagParts.Add(diagItem.Instructions);
-                    if (!string.IsNullOrWhiteSpace(diagItem.ResultRemarks))
-                        diagParts.Add($"Result: {diagItem.ResultRemarks}");
+                    if (MarkdownTextHelper.ToSingleLinePlainTextOrNull(diagItem.Instructions) is { } cleanDiagInstructions)
+                        diagParts.Add(cleanDiagInstructions);
+                    if (MarkdownTextHelper.ToSingleLinePlainTextOrNull(diagItem.ResultRemarks) is { } cleanDiagRemarks)
+                        diagParts.Add($"Result: {cleanDiagRemarks}");
 
                     diagnosticGroupsAndTestsCount++;
                     serviceRows.Add(new CensusServiceRowDto(
@@ -1203,8 +1216,8 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                     var outParts = new List<string> { outItem.TestName };
                     if (!string.IsNullOrWhiteSpace(outItem.Category))
                         outParts.Add($"({outItem.Category})");
-                    if (!string.IsNullOrWhiteSpace(outItem.Instructions))
-                        outParts.Add(outItem.Instructions);
+                    if (MarkdownTextHelper.ToSingleLinePlainTextOrNull(outItem.Instructions) is { } cleanOutInstructions)
+                        outParts.Add(cleanOutInstructions);
                     if (!string.IsNullOrWhiteSpace(outsideTarget))
                         outParts.Add(outsideTarget);
 
@@ -1322,13 +1335,13 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                 CustomFields: customFields,
                 CustomFieldsSummary: string.IsNullOrWhiteSpace(customSummary) ? "None" : customSummary,
                 VisitType: Enum.IsDefined(q.VisitType) ? q.VisitType.ToString() : string.Empty,
-                ChiefComplaint: q.ChiefComplaint,
+                ChiefComplaint: cleanChiefComplaint,
                 NurseAssessment: nurseAssessment,
                 AttendingNurse: vital?.RecordedByNurseName ?? visitScreening?.ScreenedByNurseName ?? visitDispensings.FirstOrDefault(d => d.Source == ClinicDispenseSource.NurseVitalsCheck)?.DispensedByStaffName ?? procs.FirstOrDefault()?.PerformedByStaffName ?? "—",
                 VitalsSnapshot: vitalsSnapshot,
                 AttendingDoctor: string.IsNullOrWhiteSpace(attendingDoc) ? "—" : attendingDoc,
                 DoctorDiagnosis: docDiagnoses,
-                ClinicalAssessment: string.IsNullOrWhiteSpace(consult?.Assessment) ? "—" : consult.Assessment,
+                ClinicalAssessment: MarkdownTextHelper.ToSingleLinePlainTextOrNull(consult?.Assessment) ?? "—",
                 SystemsReviewed: systemsReviewed,
                 ProceduresPerformed: proceduresPerformed,
                 Acuity: q.Priority.ToString(),

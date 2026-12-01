@@ -9,6 +9,7 @@ using ClinicEz.Clinic.Application.Features.LabOrders.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Interoperability;
 using MediatR;
@@ -246,7 +247,7 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
             StageChangedAt = DateTime.UtcNow,
             TargetTenantId = targetTenantId,
             TargetFacilityId = targetFacilityId,
-            ClinicalDiagnosis = request.ClinicalDiagnosis?.Trim(),
+            ClinicalDiagnosis = MarkdownTextHelper.ToSingleLinePlainTextOrNull(request.ClinicalDiagnosis),
             Notes = request.Notes?.Trim(),
             Items = items
         };
@@ -384,6 +385,7 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
                 .FirstOrDefaultAsync(cancellationToken);
         }
         var visitKey = (resolvedQueueItemId ?? request.ConsultationId)?.ToString();
+        var cleanDiagnosis = MarkdownTextHelper.ToSingleLinePlainTextOrNull(request.ClinicalDiagnosis);
 
         return new LabRequisitionIssuedEvent
         {
@@ -415,8 +417,8 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
                 Gender = patient.Sex.ToString(),
                 ContactNumber = patient.ContactNumber
             },
-            Icd10Code = request.ClinicalDiagnosis,
-            ProvisionalDiagnosis = request.ClinicalDiagnosis,
+            Icd10Code = cleanDiagnosis,
+            ProvisionalDiagnosis = cleanDiagnosis,
             FastingInstructions = request.Notes,
             Urgency = "Routine",
             Items = items.Select(i => new RequisitionItemDto

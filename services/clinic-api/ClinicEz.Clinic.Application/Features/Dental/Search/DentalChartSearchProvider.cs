@@ -7,6 +7,7 @@ using ClinicEz.Clinic.Domain.Constants;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Search;
 using Microsoft.EntityFrameworkCore;
 
@@ -66,7 +67,8 @@ public sealed class DentalChartSearchProvider : ISearchProvider
             var statusText = tooth.Status.ToString();
             var badgeVariant = MapBadgeVariant(tooth.Status);
             var surfaceSuffix = string.IsNullOrWhiteSpace(tooth.Surface) ? string.Empty : $" ({tooth.Surface})";
-            var notesSuffix = string.IsNullOrWhiteSpace(tooth.Notes) ? string.Empty : $" • {tooth.Notes}";
+            var cleanNotes = MarkdownTextHelper.ToSingleLinePlainText(tooth.Notes);
+            var notesSuffix = string.IsNullOrWhiteSpace(cleanNotes) ? string.Empty : $" • {cleanNotes}";
 
             return new SearchResultItemDto(
                 id: $"dental-{tooth.Id}",

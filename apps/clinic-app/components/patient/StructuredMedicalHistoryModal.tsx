@@ -13,6 +13,7 @@ import Badge from '../ui/Badge';
 import Chip from '../ui/Chip';
 import Icon from '../ui/Icon';
 import ThemedText from '../ui/ThemedText';
+import MarkdownText from '../ui/MarkdownText';
 import { theme } from '../../constants/theme';
 
 export interface MedicalHistoryItem {
@@ -189,9 +190,14 @@ export const MedicalHistoryPillList: React.FC<MedicalHistoryPillListProps> = ({
               </ThemedText>
 
               {item.clinicalNotes ? (
-                <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.notesText}>
+                <MarkdownText
+                  size="small"
+                  compact
+                  color={theme.colors.textSecondary}
+                  style={styles.notesText}
+                >
                   {item.clinicalNotes}
-                </ThemedText>
+                </MarkdownText>
               ) : null}
             </View>
 

@@ -18,6 +18,7 @@ import {
   HelpCircle,
 } from 'lucide-react';
 import Link from 'next/link';
+import MarkdownText from '@/components/ui/MarkdownText';
 
 export interface DocumentVerificationData {
   isVerified: boolean;
@@ -254,8 +255,10 @@ export default function VerifyClient({ token, kind, data, initialSig = '' }: Ver
             {/* Remarks / Clinical Findings Note */}
             {data.notes && (
               <div className="bg-muted border border-border rounded-xl p-4 text-xs text-foreground leading-relaxed">
-                <span className="font-bold text-foreground block mb-1">Clinical Remarks / Order Summary:</span>
-                {data.notes}
+                <span className="font-bold text-foreground block mb-1.5">Clinical Remarks / Order Summary:</span>
+                <MarkdownText size="xs" compact>
+                  {data.notes}
+                </MarkdownText>
               </div>
             )}
           </div>

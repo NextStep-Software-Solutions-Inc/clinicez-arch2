@@ -47,6 +47,8 @@ import {
 } from '../../components/analytics';
 import DateRangePickerModal from '../../components/ui/DateRangePickerModal';
 import DatePickerModal from '../../components/ui/DatePickerModal';
+import MarkdownEditor from '../../components/ui/MarkdownEditor';
+import { stripMarkdownSingleLine } from '../../utils/markdown';
 import {
   clinicService,
   PatientQueueItem,
@@ -2782,8 +2784,8 @@ export default function DashboardScreen({
                   sr.referenceNumber ?? '',
                   sr.attendingDoctor ?? '',
                   sr.attendingNurse ?? '',
-                  sr.doctorDiagnosis ?? '',
-                  sr.serviceDetails ?? '',
+                  stripMarkdownSingleLine(sr.doctorDiagnosis),
+                  stripMarkdownSingleLine(sr.serviceDetails),
                   sr.disposition ?? '',
                 ].join(' '),
               )
@@ -2796,14 +2798,14 @@ export default function DashboardScreen({
               (item.servicesAvailed || []).join(' '),
               item.rosCategory ?? '',
               item.dispensedMedicinesSummary ?? '',
-              item.doctorDiagnosis ?? '',
-              item.clinicalAssessment ?? '',
-              item.nurseImpression ?? item.nurseAssessment ?? '',
+              stripMarkdownSingleLine(item.doctorDiagnosis),
+              stripMarkdownSingleLine(item.clinicalAssessment),
+              stripMarkdownSingleLine(item.nurseImpression ?? item.nurseAssessment),
               item.attendingDoctor ?? '',
               item.attendingNurse ?? '',
-              item.chiefComplaint ?? '',
-              item.systemsReviewed ?? '',
-              item.proceduresPerformed ?? '',
+              stripMarkdownSingleLine(item.chiefComplaint),
+              stripMarkdownSingleLine(item.systemsReviewed),
+              stripMarkdownSingleLine(item.proceduresPerformed),
               subRowsBlob,
               pills,
             ]
@@ -3747,6 +3749,12 @@ export default function DashboardScreen({
                                           : '';
 
                                     const rowFee = sub.serviceFee ?? 0;
+                                    const subChiefComplaint = stripMarkdownSingleLine(sub.chiefComplaint);
+                                    const subNurseAssessment = stripMarkdownSingleLine(sub.nurseAssessment);
+                                    const subDoctorDiagnosis = stripMarkdownSingleLine(sub.doctorDiagnosis);
+                                    const subClinicalAssessment = stripMarkdownSingleLine(sub.clinicalAssessment);
+                                    const subSystemsReviewed = stripMarkdownSingleLine(sub.systemsReviewed);
+                                    const subServiceDetails = stripMarkdownSingleLine(sub.serviceDetails);
 
                                     return (
                                       <View
@@ -3813,15 +3821,15 @@ export default function DashboardScreen({
 
                                         {/* Triage & Vitals */}
                                         <View style={styles.colSubNurse}>
-                                          {sub.chiefComplaint ? (
+                                          {subChiefComplaint ? (
                                             <ThemedText variant="caption" color={theme.colors.text}>
-                                              CC: {sub.chiefComplaint}
+                                              CC: {subChiefComplaint}
                                             </ThemedText>
                                           ) : null}
-                                          {sub.nurseAssessment &&
-                                          sub.nurseAssessment !== sub.chiefComplaint ? (
+                                          {subNurseAssessment &&
+                                          subNurseAssessment !== subChiefComplaint ? (
                                             <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                              Impression: {sub.nurseAssessment}
+                                              Impression: {subNurseAssessment}
                                             </ThemedText>
                                           ) : null}
                                           {sub.vitalsSnapshot ? (
@@ -3829,7 +3837,7 @@ export default function DashboardScreen({
                                               Vitals: {sub.vitalsSnapshot}
                                             </ThemedText>
                                           ) : null}
-                                          {!sub.chiefComplaint && !sub.nurseAssessment && !sub.vitalsSnapshot ? (
+                                          {!subChiefComplaint && !subNurseAssessment && !sub.vitalsSnapshot ? (
                                             <ThemedText variant="caption" color={theme.colors.textMuted}>
                                               —
                                             </ThemedText>
@@ -3838,9 +3846,9 @@ export default function DashboardScreen({
 
                                         {/* Doctor Diagnosis & Systems */}
                                         <View style={styles.colSubDoctor}>
-                                          {sub.doctorDiagnosis ? (
+                                          {subDoctorDiagnosis ? (
                                             <ThemedText variant="captionBold" color={theme.colors.text}>
-                                              {sub.doctorDiagnosis}
+                                              {subDoctorDiagnosis}
                                             </ThemedText>
                                           ) : null}
                                           {sub.rosCategory ? (
@@ -3857,20 +3865,20 @@ export default function DashboardScreen({
                                               />
                                             </View>
                                           ) : null}
-                                          {sub.clinicalAssessment ? (
+                                          {subClinicalAssessment ? (
                                             <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                              {sub.clinicalAssessment}
+                                              {subClinicalAssessment}
                                             </ThemedText>
                                           ) : null}
-                                          {sub.systemsReviewed ? (
+                                          {subSystemsReviewed ? (
                                             <ThemedText variant="caption" color={theme.colors.textMuted}>
-                                              Systems: {sub.systemsReviewed}
+                                              Systems: {subSystemsReviewed}
                                             </ThemedText>
                                           ) : null}
-                                          {!sub.doctorDiagnosis &&
+                                          {!subDoctorDiagnosis &&
                                           !sub.rosCategory &&
-                                          !sub.clinicalAssessment &&
-                                          !sub.systemsReviewed ? (
+                                          !subClinicalAssessment &&
+                                          !subSystemsReviewed ? (
                                             <ThemedText variant="caption" color={theme.colors.textMuted}>
                                               —
                                             </ThemedText>
@@ -3879,9 +3887,9 @@ export default function DashboardScreen({
 
                                         {/* Service Details & Outcome */}
                                         <View style={styles.colSubOutcome}>
-                                          {sub.serviceDetails ? (
+                                          {subServiceDetails ? (
                                             <ThemedText variant="caption" color={theme.colors.text}>
-                                              {sub.serviceDetails}
+                                              {subServiceDetails}
                                             </ThemedText>
                                           ) : null}
                                           {sub.disposition ? (
@@ -3898,7 +3906,7 @@ export default function DashboardScreen({
                                               />
                                             </View>
                                           ) : null}
-                                          {!sub.serviceDetails && !sub.disposition ? (
+                                          {!subServiceDetails && !sub.disposition ? (
                                             <ThemedText variant="caption" color={theme.colors.textMuted}>
                                               —
                                             </ThemedText>
@@ -4077,7 +4085,9 @@ export default function DashboardScreen({
           entry.dosageOrSpec ?? '',
           entry.dispensedByStaffName,
           entry.rosCategoryLabel || getRosShortLabel(entry.rosCategory),
-          entry.directionsOrInstructions ?? '',
+          stripMarkdownSingleLine(entry.directionsOrInstructions),
+          stripMarkdownSingleLine(entry.doctorReviewNotes),
+          stripMarkdownSingleLine(entry.interventionResolutionNotes),
           meta.sourceBadgeLabel,
           meta.categoryBadgeLabel,
         ]
@@ -4288,7 +4298,7 @@ export default function DashboardScreen({
                         <View style={styles.colDispReview}>
                           {entry.directionsOrInstructions ? (
                             <ThemedText variant="caption" color={theme.colors.text}>
-                              {entry.directionsOrInstructions}
+                              {stripMarkdownSingleLine(entry.directionsOrInstructions)}
                             </ThemedText>
                           ) : null}
                           <Badge
@@ -4298,12 +4308,12 @@ export default function DashboardScreen({
                           />
                           {entry.doctorReviewNotes ? (
                             <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                              MD Note: {entry.doctorReviewNotes}
+                              MD Note: {stripMarkdownSingleLine(entry.doctorReviewNotes)}
                             </ThemedText>
                           ) : null}
                           {entry.interventionResolutionNotes ? (
                             <ThemedText variant="caption" color={theme.colors.successText}>
-                              Resolved: {entry.interventionResolutionNotes}
+                              Resolved: {stripMarkdownSingleLine(entry.interventionResolutionNotes)}
                             </ThemedText>
                           ) : null}
                         </View>
@@ -5191,13 +5201,14 @@ export default function DashboardScreen({
           onChangeText={(text) => setTriageField('preAssessmentRemarks', text)}
         />
 
-        <Input
+        <MarkdownEditor
+          testID="dashboard-triage-preassessment-notes-editor"
+          compact
+          minHeight={84}
           label="Pre-assessment notes (optional)"
           placeholder="Detailed clinical triage notes for physician handoff..."
           value={triage.preAssessmentNotes}
           onChangeText={(text) => setTriageField('preAssessmentNotes', text)}
-          multiline
-          numberOfLines={2}
         />
 
         <Input

@@ -5,6 +5,7 @@ using System.Text;
 using ClinicEz.Laboratory.Application.Common.Interfaces;
 using ClinicEz.Laboratory.Domain.Entities;
 using ClinicEz.Laboratory.Domain.Enums;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Documents;
 using ClinicEz.Shared.Documents.Common;
 using ClinicEz.Shared.Documents.Components;
@@ -219,8 +220,19 @@ public class DiagnosticReportPdfGenerator : IDiagnosticReportPdfGenerator
                     {
                         col.Item().PaddingTop(10).Border(1).BorderColor("#DDD6FE").Background("#F5F3FF").Padding(8).Column(c =>
                         {
+                            c.Spacing(2);
                             c.Item().Text("PATHOLOGIST CLINICAL EVALUATION & IMPRESSION:").FontSize(8).Bold().FontColor(primaryColor);
-                            c.Item().PaddingTop(2).Text(impression).FontSize(8.5f).FontColor("#1F2937");
+                            c.Markdown(impression, new MarkdownPdfOptions
+                            {
+                                FontSize = 8.5f,
+                                LineHeight = 1.35f,
+                                BlockSpacing = 3.5f,
+                                TextColor = "#1F2937",
+                                AccentColor = primaryColor,
+                                BorderColor = "#DDD6FE",
+                                SubtleSurfaceColor = "#EDE9FE",
+                                CodeSurfaceColor = "#EDE9FE"
+                            });
                         });
                     }
 
@@ -359,8 +371,9 @@ public class DiagnosticReportPdfGenerator : IDiagnosticReportPdfGenerator
         sb.AppendLine($"    <div class='meta-row'><span class='meta-label'>Collection Time:</span><span class='meta-value'>{specCollect:MMM dd, yyyy HH:mm}</span></div>");
         if (report is not null)
             sb.AppendLine($"    <div class='meta-row'><span class='meta-label'>Report Released:</span><span class='meta-value'>{releasedDate:MMM dd, yyyy HH:mm}</span></div>");
-        if (!string.IsNullOrWhiteSpace(requisition.ClinicalDiagnosis))
-            sb.AppendLine($"    <div class='meta-row'><span class='meta-label'>Clinical Diagnosis:</span><span class='meta-value'>{WebUtility.HtmlEncode(requisition.ClinicalDiagnosis)}</span></div>");
+        var cleanClinicalDiagnosis = MarkdownTextHelper.ToSingleLinePlainText(requisition.ClinicalDiagnosis);
+        if (!string.IsNullOrWhiteSpace(cleanClinicalDiagnosis))
+            sb.AppendLine($"    <div class='meta-row'><span class='meta-label'>Clinical Diagnosis:</span><span class='meta-value'>{WebUtility.HtmlEncode(cleanClinicalDiagnosis)}</span></div>");
         sb.AppendLine("  </div>");
         sb.AppendLine("</div>");
 
@@ -407,7 +420,7 @@ public class DiagnosticReportPdfGenerator : IDiagnosticReportPdfGenerator
         {
             sb.AppendLine("<div class='impression-box'>");
             sb.AppendLine("  <div class='impression-title'>Pathologist Clinical Evaluation & Interpretation</div>");
-            sb.AppendLine($"  <div style='color: #1f2937;'>{WebUtility.HtmlEncode(impression)}</div>");
+            sb.AppendLine($"  <div style='color: #1f2937;'>{MarkdownTextHelper.ToSafeHtml(impression)}</div>");
             sb.AppendLine("</div>");
         }
 

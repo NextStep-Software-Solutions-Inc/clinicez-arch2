@@ -15,6 +15,7 @@ import type { StaticScreenProps } from '@react-navigation/native';
 import { differenceInMinutes, format, isToday, parseISO, subMinutes } from 'date-fns';
 import { useAuth as useClerkAuth } from '@clerk/expo';
 import { AppIcon } from '../../../components/ui/Icon';
+import MarkdownText from '../../../components/ui/MarkdownText';
 import Screen from '../../../components/layout/Screen';
 import { SkeletonCard } from '../../../components/ui/Skeleton';
 import DigitalClinicPassCard from '../../../components/appointments/DigitalClinicPassCard';
@@ -906,14 +907,14 @@ export default function AppointmentDetailScreen({ route }: Props) {
                   const detailText = (item.chiefComplaint || item.notes || '').trim();
                   const showNotes = detailText.length > 0 && detailText.toLowerCase() !== titleText.toLowerCase();
                   return showNotes ? (
-                    <Text
-                      style={[
-                        typography.bodySm,
-                        { color: colors.mutedText, marginTop: 4, lineHeight: 18 },
-                      ]}
+                    <MarkdownText
+                      size="small"
+                      compact
+                      color={colors.mutedText}
+                      style={{ marginTop: spacing.xs }}
                     >
                       {detailText}
-                    </Text>
+                    </MarkdownText>
                   ) : null;
                 })()}
               </View>
@@ -1015,14 +1016,24 @@ export default function AppointmentDetailScreen({ route }: Props) {
               </View>
             </View>
             {item.clinicalAssessment ? (
-              <Text style={[typography.bodySm, { color: colors.bodyText, marginTop: spacing.sm }]}>
+              <MarkdownText
+                size="small"
+                compact
+                color={colors.bodyText}
+                style={{ marginTop: spacing.sm }}
+              >
                 {item.clinicalAssessment}
-              </Text>
+              </MarkdownText>
             ) : null}
             {item.doctorPlan ? (
-              <Text style={[typography.bodySm, { color: colors.mutedText, marginTop: spacing.xs }]}>
+              <MarkdownText
+                size="small"
+                compact
+                color={colors.mutedText}
+                style={{ marginTop: spacing.xs }}
+              >
                 {item.doctorPlan}
-              </Text>
+              </MarkdownText>
             ) : null}
             {item.prescriptionsSummary ? (
               <Text style={[typography.bodySmMedium, { color: colors.primary, marginTop: spacing.xs }]}>

@@ -1,6 +1,13 @@
 import axios, { type AxiosRequestConfig } from 'axios';
 import { clinicApiClient, clinicApiUrl } from './apiClient';
-import { SyncStatus, ApiError, publicRoutes, type SearchResponseDto, type EhrOptionDescriptor } from '@shared/safe';
+import {
+  SyncStatus,
+  ApiError,
+  publicRoutes,
+  stripMarkdownSingleLine,
+  type SearchResponseDto,
+  type EhrOptionDescriptor,
+} from '@shared/safe';
 import { getSetting, getPortalBaseUrl } from './runtimeConfig';
 
 function toEvidenceUploadFormData(
@@ -1854,7 +1861,9 @@ function normalizeCensusField(value?: string | null): string {
   const trimmed = value.trim();
   if (!trimmed) return '';
   if (CENSUS_EMPTY_SENTINELS.has(trimmed.toLowerCase())) return '';
-  return trimmed;
+  const cleaned = stripMarkdownSingleLine(trimmed);
+  if (!cleaned || CENSUS_EMPTY_SENTINELS.has(cleaned.toLowerCase())) return '';
+  return cleaned;
 }
 
 export function mapCensusVisitTypeLabel(visitType?: string | null): string {

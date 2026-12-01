@@ -1,6 +1,7 @@
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.Patient.Domain.Interfaces;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop.Handling;
 using ClinicEz.Shared.Interoperability;
 using Microsoft.Extensions.Logging;
@@ -103,6 +104,7 @@ public sealed class LabResultReviewedInteropHandler : IInteropHandler<LabResultR
             ? $"{payload.ReviewedByName} reviewed and accepted your result."
             : $"{payload.ReviewedByName} could not accept your result.";
 
-        return string.IsNullOrWhiteSpace(payload.Remarks) ? verdict : $"{verdict} {payload.Remarks}";
+        var cleanRemarks = MarkdownTextHelper.ToSingleLinePlainText(payload.Remarks);
+        return string.IsNullOrWhiteSpace(cleanRemarks) ? verdict : $"{verdict} {cleanRemarks}";
     }
 }

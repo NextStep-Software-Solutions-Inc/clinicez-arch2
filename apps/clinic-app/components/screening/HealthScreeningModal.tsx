@@ -19,6 +19,7 @@ import {
 } from '../ui';
 import MarkdownEditor from '../ui/MarkdownEditor';
 import MarkdownText from '../ui/MarkdownText';
+import { stripMarkdownSingleLine } from '../../utils/markdown';
 import { notify } from '../../utils/feedback';
 import { useSingleFlight } from '../../hooks/useSingleFlight';
 import {
@@ -2305,10 +2306,10 @@ export default function HealthScreeningModal({
               currentScreeningId,
               {
                 escalationReason:
-                  reason ||
+                  stripMarkdownSingleLine(reason) ||
                   (redFlags.length > 0
                     ? `Red-flag vitals detected: ${redFlags.join('; ')}`
-                    : clinicalImpression.trim() || 'Escalated from Health Screening'),
+                    : stripMarkdownSingleLine(clinicalImpression) || 'Escalated from Health Screening'),
                 isUrgent: redFlags.length > 0,
               }
             );
@@ -2323,7 +2324,8 @@ export default function HealthScreeningModal({
           } else {
             await clinicService.escalateToConsultation(qId, {
               priority: redFlags.length > 0 ? 'Urgent' : 'Routine',
-              escalationReason: reason || redFlags.join('; ') || 'Escalated from Health Screening',
+              escalationReason:
+                stripMarkdownSingleLine(reason) || redFlags.join('; ') || 'Escalated from Health Screening',
             });
           }
 
@@ -2535,7 +2537,7 @@ export default function HealthScreeningModal({
   const handleCompleteSignOff = useCallback(async () => {
     if (!patient || saving) return;
     if (disposition === 'EscalatedToConsultation') {
-      await handleEscalateToConsultation(clinicalImpression.trim() || undefined);
+      await handleEscalateToConsultation(stripMarkdownSingleLine(clinicalImpression) || undefined);
       return;
     }
 

@@ -409,13 +409,14 @@ export default function IssueMedicalCertificateModal({
             </View>
           </View>
 
-          <Input
+          <MarkdownEditor
+            testID="issue-medcert-remarks-editor"
+            compact
+            minHeight={76}
             label="Special Remarks / Restrictions"
             value={remarks}
             onChangeText={setRemarks}
             placeholder="e.g. Avoid heavy lifting for 7 days; follow up if symptoms persist"
-            multiline
-            numberOfLines={2}
           />
         </View>
       </View>

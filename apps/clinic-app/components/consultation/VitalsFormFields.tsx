@@ -1972,13 +1972,14 @@ export function NurseCareAndOtcDispensingSection({
           </View>
         </View>
 
-        <Input
+        <MarkdownEditor
+          testID="vitals-home-care-instructions-editor"
+          compact
+          minHeight={76}
           label="Home Care Instructions (optional)"
           placeholder="Hydration, rest, red-flag return precautions..."
           value={homeInstructions}
           onChangeText={onChangeHomeInstructions}
-          multiline
-          numberOfLines={2}
           error={homeInstructionsError}
         />
       </View>

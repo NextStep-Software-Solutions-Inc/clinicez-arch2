@@ -9,6 +9,7 @@ import {
   ThemedText,
   type BadgeVariant,
 } from '@ui';
+import MarkdownText from '../ui/MarkdownText';
 import { theme } from '@constants/theme';
 import { PERMISSIONS } from '@constants/permissions';
 import { useAuth, usePermission } from '@context/AuthContext';
@@ -334,14 +335,11 @@ export default function PatientOtcDispensingCard({
           const isResolving = isBusy(`chart-otc:${log.id}:resolve`);
           const isRowBusy = isReviewing || isFlagging || isResolving;
 
-          const directions = [
-            log.directionsOrInstructions?.trim(),
-            homeInstructions && homeInstructions !== log.directionsOrInstructions?.trim()
+          const itemDirections = log.directionsOrInstructions?.trim() || null;
+          const homeInstructionsText =
+            homeInstructions && homeInstructions !== itemDirections
               ? homeInstructions
-              : null,
-          ]
-            .filter(Boolean)
-            .join(' · ');
+              : null;
 
           return (
             <View
@@ -378,10 +376,15 @@ export default function PatientOtcDispensingCard({
                 {chiefComplaint ? ` · CC: ${chiefComplaint}` : ''}
               </ThemedText>
 
-              {directions ? (
-                <ThemedText variant="caption" color={theme.colors.text}>
-                  {directions}
-                </ThemedText>
+              {itemDirections ? (
+                <MarkdownText size="small" compact color={theme.colors.text}>
+                  {itemDirections}
+                </MarkdownText>
+              ) : null}
+              {homeInstructionsText ? (
+                <MarkdownText size="small" compact color={theme.colors.text}>
+                  {homeInstructionsText}
+                </MarkdownText>
               ) : null}
 
               {statusMeta.status === 'flagged' ? (

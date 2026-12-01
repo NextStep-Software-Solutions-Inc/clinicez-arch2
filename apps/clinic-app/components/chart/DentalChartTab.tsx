@@ -15,6 +15,7 @@ import {
   StatCard,
   Tabs,
 } from '../ui';
+import MarkdownText from '../ui/MarkdownText';
 import {
   clinicService,
   formatClinicDate,
@@ -934,9 +935,9 @@ export default function DentalChartTab({
             <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
               CLINICAL NOTES
             </ThemedText>
-            <ThemedText variant="body" color={theme.colors.text}>
-              {selectedToothRecord?.notes || 'No remarks recorded.'}
-            </ThemedText>
+            <MarkdownText size="small" compact emptyText="No remarks recorded.">
+              {selectedToothRecord?.notes}
+            </MarkdownText>
           </View>
         </View>
 
@@ -978,9 +979,9 @@ export default function DentalChartTab({
                       {proc.orderedByDoctorName ? ` • Provider: ${proc.orderedByDoctorName}` : ''}
                     </ThemedText>
                     {proc.clinicalNotes ? (
-                      <ThemedText variant="small" color={theme.colors.text} style={styles.procNotes}>
+                      <MarkdownText size="small" compact style={styles.procNotes}>
                         {proc.clinicalNotes}
-                      </ThemedText>
+                      </MarkdownText>
                     ) : null}
                   </View>
                 </View>

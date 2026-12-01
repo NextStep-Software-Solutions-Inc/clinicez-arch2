@@ -5,6 +5,7 @@ import { ThemedText, Badge, Icon, EmptyState, Button, StatCard, type BadgeVarian
 import { ensureChartMotionStyles } from './chartMotion';
 import { collectOngoingMedications } from './ongoingMedications';
 import PatientOtcDispensingCard from './PatientOtcDispensingCard';
+import { stripMarkdownSingleLine } from '../../utils/markdown';
 
 export function formatLabOrderStatusBadge(status?: string | null): {
   label: string;
@@ -117,7 +118,7 @@ function OrganSystemSummaryCard({ system, code, remarks, onPress }: OrganSystemS
       </ThemedText>
       {remarks ? (
         <ThemedText variant="caption" color={theme.colors.textMuted} numberOfLines={1} style={{ marginTop: 2 }}>
-          {remarks}
+          {stripMarkdownSingleLine(remarks)}
         </ThemedText>
       ) : null}
     </Pressable>

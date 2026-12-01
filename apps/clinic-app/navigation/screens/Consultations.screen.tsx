@@ -71,6 +71,7 @@ import type {
 } from '../../services/clinicService';
 import EditPatientModal from '../../components/patient/EditPatientModal';
 import { formatLongAge } from '../../utils/age';
+import { stripMarkdownSingleLine } from '../../utils/markdown';
 import { getSessionItem, setSessionItem, getDeviceItem, setDeviceItem } from '../../utils/deviceStorage';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
 import {
@@ -1273,7 +1274,7 @@ export default function ConsultationsScreen() {
       patientGender: patientRecord.sex,
       philHealthNumber: patientRecord.philHealthNumber,
       patientAllergies: patientRecord.allergies || undefined,
-      clinicalDiagnosis: assessment || undefined,
+      clinicalDiagnosis: stripMarkdownSingleLine(assessment) || undefined,
       specialInstructions: homeInstructions.trim() || plan || undefined,
       items: prescriptions.map((p, idx) => ({
         itemId: p.id || `item-${idx}`,
@@ -1300,7 +1301,10 @@ export default function ConsultationsScreen() {
   };
 
   const primaryDiagnosisText = () =>
-    assessment.trim() || selectedDiagnoses.find((d) => d.isPrimary)?.description || selectedDiagnoses[0]?.description || '';
+    stripMarkdownSingleLine(assessment) ||
+    selectedDiagnoses.find((d) => d.isPrimary)?.description ||
+    selectedDiagnoses[0]?.description ||
+    '';
 
   type DraftSaveSnapshot = {
     epoch: number;
@@ -4090,7 +4094,7 @@ export default function ConsultationsScreen() {
           consultationId,
           orderedByDoctorId: doctor.id,
           orderedByDoctorName: doctor.name,
-          clinicalDiagnosis: assessment,
+          clinicalDiagnosis: stripMarkdownSingleLine(assessment),
           items: outsideLabs.map((l) => ({
             testName: l.name,
             category: l.category || (diagnosticCatalog.find((d) => d.name === l.name)?.category ?? 'Diagnostic'),
@@ -4692,7 +4696,8 @@ export default function ConsultationsScreen() {
       notify.info('Post-procedure findings are already included in Objective notes.');
       return;
     }
-    const postStr = `\nPost-${proc.procedureName} Vitals: ${formatProcedureVitals(proc.postProcedureVitalsJson)}. Nurse Notes: ${proc.clinicalNotes || 'Tolerated well'}. Complications: ${proc.complications || 'None'}.`;
+    const cleanNurseNotes = stripMarkdownSingleLine(proc.clinicalNotes) || 'Tolerated well';
+    const postStr = `\nPost-${proc.procedureName} Vitals: ${formatProcedureVitals(proc.postProcedureVitalsJson)}. Nurse Notes: ${cleanNurseNotes}. Complications: ${proc.complications || 'None'}.`;
     setObjective((prev) => {
       if (!prev) return postStr.trim();
       if (prev.includes(marker)) return prev;
@@ -4756,8 +4761,8 @@ export default function ConsultationsScreen() {
         toothNumber: proc.toothNumber,
         toothSurface: proc.toothSurface,
         clinicalNotes: proc.instructions
-          ? `${proc.instructions} (Assessment: ${assessment || 'Evaluation'})`
-          : `Ordered for in-clinic execution: ${assessment || 'Evaluation'}`,
+          ? `${proc.instructions} (Assessment: ${stripMarkdownSingleLine(assessment) || 'Evaluation'})`
+          : `Ordered for in-clinic execution: ${stripMarkdownSingleLine(assessment) || 'Evaluation'}`,
       });
 
       if (procErr) {
@@ -4867,8 +4872,8 @@ export default function ConsultationsScreen() {
       toothNumber: target?.toothNumber,
       toothSurface: target?.toothSurface,
       clinicalNotes: target?.instructions
-        ? `${target.instructions} (Assessment: ${assessment || 'Evaluation'})`
-        : `Ordered for in-clinic execution: ${assessment || 'Evaluation'}`,
+        ? `${target.instructions} (Assessment: ${stripMarkdownSingleLine(assessment) || 'Evaluation'})`
+        : `Ordered for in-clinic execution: ${stripMarkdownSingleLine(assessment) || 'Evaluation'}`,
     });
 
     if (procErr) {
@@ -7795,7 +7800,10 @@ export default function ConsultationsScreen() {
             value={medCertPurpose}
             onChangeText={setMedCertPurpose}
           />
-          <Input
+          <MarkdownEditor
+            testID="consultation-medcert-remarks-editor"
+            compact
+            minHeight={76}
             label="Physician remarks / advice"
             placeholder="e.g. Advised hydration and follow-up if fever persists"
             value={medCertRemarks}
@@ -8080,7 +8088,9 @@ export default function ConsultationsScreen() {
                   clinically evaluated on {issuedMedCert.issueDate} with the following diagnosis:
                 </ThemedText>
                 <View style={styles.paperBox}>
-                  <ThemedText variant="bodyBold">Diagnosis: {issuedMedCert.diagnosis}</ThemedText>
+                  <ThemedText variant="bodyBold">
+                    Diagnosis: {stripMarkdownSingleLine(issuedMedCert.diagnosis)}
+                  </ThemedText>
                   {issuedMedCert.clinicalFindings ? (
                     <View style={styles.stackXs}>
                       <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
@@ -8104,14 +8114,19 @@ export default function ConsultationsScreen() {
                     <ThemedText variant="bodyBold">{issuedMedCert.recommendedRestDays} day(s)</ThemedText>
                   </ThemedText>
                 ) : null}
-                {issuedMedCert.remarks || issuedMedCert.purpose ? (
+                {issuedMedCert.remarks ? (
+                  <View style={styles.stackXs}>
+                    <ThemedText variant="captionBold" color={theme.colors.textMuted}>
+                      Remarks
+                    </ThemedText>
+                    <MarkdownText size="small" compact color={theme.colors.textMuted}>
+                      {issuedMedCert.remarks}
+                    </MarkdownText>
+                  </View>
+                ) : null}
+                {issuedMedCert.purpose ? (
                   <ThemedText variant="small" color={theme.colors.textMuted}>
-                    {[
-                      issuedMedCert.remarks ? `Remarks: ${issuedMedCert.remarks}` : null,
-                      issuedMedCert.purpose ? `Purpose: ${issuedMedCert.purpose}` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' • ')}
+                    Purpose: {issuedMedCert.purpose}
                   </ThemedText>
                 ) : null}
               </View>
@@ -8130,7 +8145,14 @@ export default function ConsultationsScreen() {
                   </ThemedText>
                 </ThemedText>
                 <View style={styles.paperBox}>
-                  <ThemedText variant="bodyBold">Reason: {issuedReferral.reasonForReferral}</ThemedText>
+                  <View style={styles.stackXs}>
+                    <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                      Reason
+                    </ThemedText>
+                    <MarkdownText size="small" compact>
+                      {issuedReferral.reasonForReferral}
+                    </MarkdownText>
+                  </View>
                   {issuedReferral.clinicalSummary ? (
                     <View style={styles.stackXs}>
                       <ThemedText variant="captionBold" color={theme.colors.textSecondary}>

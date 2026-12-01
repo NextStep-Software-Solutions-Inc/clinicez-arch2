@@ -119,7 +119,7 @@ export default function LabRequestDetailScreen({ route }: Props) {
         <ProfileReadOnlyField label="Laboratory" value={request.laboratoryName} />
         <ProfileReadOnlyField label="Quoted amount" value={amount} />
         <ProfileReadOnlyField label="Accession number" value={request.accessionNumber} />
-        <ProfileReadOnlyField label="Reason" value={request.reason} />
+        <ProfileReadOnlyField label="Reason" value={request.reason} markdown />
       </Card>
 
       <Card>

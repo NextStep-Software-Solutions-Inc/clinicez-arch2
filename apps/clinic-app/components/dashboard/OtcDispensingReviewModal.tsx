@@ -16,6 +16,7 @@ import {
   ThemedText,
   type TabOption,
 } from '@ui';
+import MarkdownText from '../ui/MarkdownText';
 import { theme } from '@constants/theme';
 import { useClinic } from '@context/ClinicContext';
 import { notify } from '@utils/feedback';
@@ -748,12 +749,14 @@ export default function OtcDispensingReviewModal({
                 ) : null}
 
                 {group.preAssessmentNotes ? (
-                  <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                  <View style={styles.noteStack}>
                     <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                      Pre-Assessment Notes:{' '}
+                      Pre-Assessment Notes:
                     </ThemedText>
-                    {group.preAssessmentNotes}
-                  </ThemedText>
+                    <MarkdownText size="small" compact color={theme.colors.textSecondary}>
+                      {group.preAssessmentNotes}
+                    </MarkdownText>
+                  </View>
                 ) : null}
               </View>
 
@@ -761,15 +764,12 @@ export default function OtcDispensingReviewModal({
               <View style={styles.itemsList}>
                 {group.logs.map((log, index) => {
                   const isSupply = isMedicalSupplyCategory(log.itemCategory);
-                  const instructions = [
-                    log.directionsOrInstructions?.trim(),
+                  const itemDirections = log.directionsOrInstructions?.trim() || null;
+                  const homeInstructionsText =
                     log.homeInstructions?.trim() &&
-                    log.homeInstructions.trim() !== log.directionsOrInstructions?.trim()
+                    log.homeInstructions.trim() !== itemDirections
                       ? log.homeInstructions.trim()
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ');
+                      : null;
 
                   return (
                     <View
@@ -790,10 +790,15 @@ export default function OtcDispensingReviewModal({
                           size="xs"
                         />
                       </View>
-                      {instructions ? (
-                        <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                          {instructions}
-                        </ThemedText>
+                      {itemDirections ? (
+                        <MarkdownText size="small" compact color={theme.colors.textSecondary}>
+                          {itemDirections}
+                        </MarkdownText>
+                      ) : null}
+                      {homeInstructionsText ? (
+                        <MarkdownText size="small" compact color={theme.colors.textSecondary}>
+                          {homeInstructionsText}
+                        </MarkdownText>
                       ) : null}
                     </View>
                   );
@@ -1444,6 +1449,9 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceSubtle,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
+    gap: theme.spacing.xs,
+  },
+  noteStack: {
     gap: theme.spacing.xs,
   },
   inlineIconRow: {

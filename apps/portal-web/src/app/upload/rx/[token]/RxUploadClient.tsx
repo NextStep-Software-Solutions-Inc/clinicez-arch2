@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import { stripMarkdownSingleLine } from "@shared/safe";
 import { 
   IconUpload, 
   IconCheck, 
@@ -470,9 +471,9 @@ export default function RxUploadClient({ token }: { token: string }) {
                         <div className="text-[11px] text-primary font-medium mt-0.5">
                           Sig: {item.sig}
                         </div>
-                        {item.remarks && (
+                        {item.remarks && stripMarkdownSingleLine(item.remarks) && (
                           <div className="text-[10px] text-muted-foreground mt-0.5">
-                            Note: {item.remarks}
+                            Note: {stripMarkdownSingleLine(item.remarks)}
                           </div>
                         )}
                       </div>

@@ -15,6 +15,7 @@ import { ThemedText, Badge, Button, Chip, Input, SearchBar, Tabs, Card, Icon, Ic
 import * as DocumentPicker from 'expo-document-picker';
 import { pickLabResultDocument, type PickedDocumentResult } from '../../utils/documentPickerHelper';
 import { filterPhilHealthSexLabels } from '../../utils/philhealthSex';
+import { stripMarkdownSingleLine } from '../../utils/markdown';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
 import {
   PatientSummarySpine,
@@ -3035,7 +3036,9 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                   <ThemedText style={styles.slipBodyText}>PhilHealth PIN: {selectedSlip.philHealthNumber}</ThemedText>
                 )}
                 {selectedSlip?.clinicalDiagnosis && (
-                  <ThemedText style={styles.slipBodyText}>Diagnosis: {selectedSlip.clinicalDiagnosis}</ThemedText>
+                  <ThemedText style={styles.slipBodyText}>
+                    Diagnosis: {stripMarkdownSingleLine(selectedSlip.clinicalDiagnosis)}
+                  </ThemedText>
                 )}
               </View>
 

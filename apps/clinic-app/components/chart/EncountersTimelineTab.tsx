@@ -3,6 +3,7 @@ import { View, StyleSheet, ScrollView, Pressable, Platform } from 'react-native'
 import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Chip, SearchBar, Tabs, Icon, EmptyState, ErrorState, SkeletonList, Button, type BadgeVariant } from '../ui';
 import MarkdownText from '../ui/MarkdownText';
+import { stripMarkdown, stripMarkdownSingleLine } from '../../utils/markdown';
 import { CollapsibleSection, RotatingChevron } from './chartMotion';
 import { useClinic } from '../../context/ClinicContext';
 import ClinicRecordingPlayerModal from '../teleconsult/ClinicRecordingPlayerModal';
@@ -261,6 +262,11 @@ export default function EncountersTimelineTab({
   const filteredEntries = useMemo<TimelineEntry[]>(() => {
     const entries: TimelineEntry[] = [];
     const q = searchQuery.trim().toLowerCase();
+    const matchesMarkdownField = (value?: string | null): boolean => {
+      if (!value) return false;
+      if (value.toLowerCase().includes(q)) return true;
+      return stripMarkdown(value).toLowerCase().includes(q);
+    };
 
     for (const c of signedConsultations) {
       if (selectedDoctorFilter !== 'ALL' && c.doctorId !== selectedDoctorFilter) continue;
@@ -272,10 +278,11 @@ export default function EncountersTimelineTab({
         );
         const matchesDoctor = c.doctorName?.toLowerCase().includes(q);
         const matchesNotes =
-          c.subjective?.toLowerCase().includes(q) ||
-          c.objective?.toLowerCase().includes(q) ||
-          c.assessment?.toLowerCase().includes(q) ||
-          c.plan?.toLowerCase().includes(q);
+          matchesMarkdownField(c.subjective) ||
+          matchesMarkdownField(c.objective) ||
+          matchesMarkdownField(c.assessment) ||
+          matchesMarkdownField(c.plan) ||
+          matchesMarkdownField(c.homeInstructions);
         const matchesCase =
           c.hciCaseNo?.toLowerCase().includes(q) ||
           c.hciTransNo?.toLowerCase().includes(q) ||
@@ -301,9 +308,9 @@ export default function EncountersTimelineTab({
         const matchesScreening =
           typeLabel.includes(q) ||
           dispLabel.includes(q) ||
-          hs.clinicalImpression?.toLowerCase().includes(q) ||
-          hs.preventiveCounselingNotes?.toLowerCase().includes(q) ||
-          hs.nurseScreeningNotes?.toLowerCase().includes(q) ||
+          matchesMarkdownField(hs.clinicalImpression) ||
+          matchesMarkdownField(hs.preventiveCounselingNotes) ||
+          matchesMarkdownField(hs.nurseScreeningNotes) ||
           hs.screenedByNurseName?.toLowerCase().includes(q) ||
           hs.examinedByDoctorName?.toLowerCase().includes(q) ||
           hs.profilingTransNo?.toLowerCase().includes(q) ||
@@ -811,7 +818,7 @@ export default function EncountersTimelineTab({
                                     />
                                     {tooth.notes ? (
                                       <ThemedText variant="small" color={theme.colors.textSecondary} numberOfLines={1}>
-                                        {tooth.notes}
+                                        {stripMarkdownSingleLine(tooth.notes)}
                                       </ThemedText>
                                     ) : null}
                                     {tooth.recordedBy ? (

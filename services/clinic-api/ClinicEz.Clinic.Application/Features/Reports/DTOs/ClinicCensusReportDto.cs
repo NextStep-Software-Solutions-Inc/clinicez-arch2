@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ClinicEz.Shared.Common;
 
 namespace ClinicEz.Clinic.Application.Features.Reports.DTOs;
 
@@ -406,7 +407,8 @@ public static class ClinicCensusBreakdownResolver
     public static string NormalizeCensusDisplayValue(string? val, params string[] extraEmptySentinels)
     {
         if (string.IsNullOrWhiteSpace(val)) return string.Empty;
-        var trimmed = val.Trim();
+        var trimmed = MarkdownTextHelper.ToSingleLinePlainText(val);
+        if (string.IsNullOrWhiteSpace(trimmed)) return string.Empty;
         if (trimmed is "—" or "-" ||
             trimmed.Equals("N/A", StringComparison.OrdinalIgnoreCase) ||
             trimmed.Equals("N/A - Non-doctor visit", StringComparison.OrdinalIgnoreCase) ||

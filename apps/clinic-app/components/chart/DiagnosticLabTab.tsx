@@ -3,6 +3,8 @@ import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
 import { theme } from '../../constants/theme';
 import { useBreakpoint } from '../../utils/useBreakpoint';
 import { ThemedText, Badge, Chip, Icon, EmptyState, Button, Modal, Input } from '../ui';
+import MarkdownText from '../ui/MarkdownText';
+import { stripMarkdownSingleLine } from '../../utils/markdown';
 import { notify } from '@utils/feedback';
 import { clinicService } from '../../services/clinicService';
 import { openDocument } from '../../services/documentOpener';
@@ -331,7 +333,7 @@ export default function DiagnosticLabTab({
                     </View>
                     {order.clinicalDiagnosis ? (
                       <ThemedText variant="small" color={theme.colors.textSecondary}>
-                        Diagnosis: {order.clinicalDiagnosis}
+                        Diagnosis: {stripMarkdownSingleLine(order.clinicalDiagnosis)}
                       </ThemedText>
                     ) : null}
                   </View>
@@ -399,9 +401,14 @@ export default function DiagnosticLabTab({
                       ) : null}
                     </View>
                     {order.pathologistImpression ? (
-                      <ThemedText variant="small" color={theme.colors.text} style={{ marginTop: 2 }}>
-                        Impression: {order.pathologistImpression}
-                      </ThemedText>
+                      <View style={styles.impressionBlock}>
+                        <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                          Impression:
+                        </ThemedText>
+                        <MarkdownText size="small" compact>
+                          {order.pathologistImpression}
+                        </MarkdownText>
+                      </View>
                     ) : null}
                   </View>
                 ) : null}
@@ -756,6 +763,10 @@ const styles = StyleSheet.create({
   },
   fieldBlock: {
     gap: 6,
+  },
+  impressionBlock: {
+    marginTop: theme.spacing.xs,
+    gap: theme.spacing.xs,
   },
   classificationRow: {
     flexDirection: 'row',

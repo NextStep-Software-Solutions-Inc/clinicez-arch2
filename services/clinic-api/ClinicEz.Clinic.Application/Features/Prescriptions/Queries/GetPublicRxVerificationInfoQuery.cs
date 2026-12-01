@@ -6,6 +6,7 @@ using ClinicEz.Clinic.Application.Features.Prescriptions.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -97,19 +98,19 @@ public class GetPublicRxVerificationInfoQueryHandler : IRequestHandler<GetPublic
             patientAge,
             patient?.Sex.ToString() ?? "Unknown",
             patient?.Allergies != null && patient.Allergies.Count > 0 ? string.Join(", ", patient.Allergies.Select(a => a.Allergen)) : null,
-            encounter.Assessment,
+            MarkdownTextHelper.ToSingleLinePlainTextOrNull(encounter.Assessment),
             encounter.Prescriptions.Select(p => new PrescriptionSlipItemDto(
                 p.Id,
                 p.GenericName,
                 p.BrandName,
                 p.Dosage,
                 p.Form,
-                p.Sig,
+                MarkdownTextHelper.ToSingleLinePlainText(p.Sig),
                 p.Quantity,
                 p.DurationDays,
                 p.Refills,
                 p.IsDangerousDrug,
-                p.Remarks,
+                MarkdownTextHelper.ToPlainTextOrNull(p.Remarks),
                 p.IsClinicDispensed,
                 p.ClinicDispensedQuantity
             )).ToList(),
@@ -119,7 +120,7 @@ public class GetPublicRxVerificationInfoQueryHandler : IRequestHandler<GetPublic
             encounter.RxDispensedPharmacyName,
             encounter.RxDispensedReceiptNumber,
             encounter.RxDispensedAt,
-            encounter.RxNotes,
+            MarkdownTextHelper.ToPlainTextOrNull(encounter.RxNotes),
             expiresAt,
             isExpired
         );

@@ -275,9 +275,9 @@ export default function AdministrativeDocumentsTab({
                     <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
                       Diagnosis:
                     </ThemedText>
-                    <ThemedText variant="body" color={theme.colors.text} style={styles.detailValue}>
+                    <MarkdownText compact style={styles.detailValue}>
                       {cert.diagnosis}
-                    </ThemedText>
+                    </MarkdownText>
                   </View>
 
                   {cert.clinicalFindings ? (
@@ -375,9 +375,9 @@ export default function AdministrativeDocumentsTab({
                     <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
                       Provisional Dx:
                     </ThemedText>
-                    <ThemedText variant="body" color={theme.colors.text} style={styles.detailValue}>
+                    <MarkdownText compact style={styles.detailValue}>
                       {letter.provisionalDiagnosis}
-                    </ThemedText>
+                    </MarkdownText>
                   </View>
 
                   <View style={styles.detailRow}>

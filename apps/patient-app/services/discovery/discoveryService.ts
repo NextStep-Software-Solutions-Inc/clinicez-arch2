@@ -1,5 +1,6 @@
 import { and, count, desc, eq, inArray, not } from 'drizzle-orm';
 import NetInfo from '@react-native-community/netinfo';
+import { stripMarkdownSingleLine } from '@shared/safe';
 import { db } from '@db/index';
 import { bookingDrafts } from '@db/schema/bookingDrafts';
 import { clinicMemberships } from '@db/schema/clinicMemberships';
@@ -318,15 +319,18 @@ function createAppointmentLineup(snapshot: Awaited<ReturnType<typeof loadCatalog
         status: 'draft' as const,
     }));
 
-    const followUps = snapshot.nextConsultations.map((consultation: Record<string, any>) => ({
-        id: String(consultation.id),
-        clinicId: String(consultation.clinicId ?? ''),
-        title: String(consultation.primaryDiagnosis ?? consultation.clinicName ?? 'Upcoming follow-up'),
-        subtitle: String(consultation.doctorName ?? 'Care provider'),
-        dateLabel: String(consultation.followUpDate ?? consultation.visitDate ?? 'TBD'),
-        timeLabel: 'Scheduled',
-        status: 'follow-up' as const,
-    }));
+    const followUps = snapshot.nextConsultations.map((consultation: Record<string, any>) => {
+        const cleanDiagnosis = stripMarkdownSingleLine(consultation.primaryDiagnosis);
+        return {
+            id: String(consultation.id),
+            clinicId: String(consultation.clinicId ?? ''),
+            title: cleanDiagnosis || String(consultation.clinicName ?? 'Upcoming follow-up'),
+            subtitle: String(consultation.doctorName ?? 'Care provider'),
+            dateLabel: String(consultation.followUpDate ?? consultation.visitDate ?? 'TBD'),
+            timeLabel: 'Scheduled',
+            status: 'follow-up' as const,
+        };
+    });
 
     return [...draftLineup, ...followUps].slice(0, 4);
 }
@@ -334,7 +338,7 @@ function createAppointmentLineup(snapshot: Awaited<ReturnType<typeof loadCatalog
 function createRecentConsultationSummary(snapshot: Awaited<ReturnType<typeof loadCatalogSnapshot>>): string[] {
     return snapshot.nextConsultations.map((consultation: Record<string, any>) => {
         const clinicName = String(consultation.clinicName ?? 'Clinic visit');
-        const diagnosis = String(consultation.primaryDiagnosis ?? 'Review pending');
+        const diagnosis = stripMarkdownSingleLine(consultation.primaryDiagnosis) || 'Review pending';
         const followUpDate = String(consultation.followUpDate ?? '');
         return `${clinicName} · ${diagnosis}${followUpDate ? ` · Follow-up ${followUpDate}` : ''}`;
     });

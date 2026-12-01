@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { format } from 'date-fns';
 import { Image } from 'expo-image';
 import ThemedText from '@ui/ThemedText';
+import MarkdownText from '@ui/MarkdownText';
 import Card from '@ui/Card';
 import Badge from '@ui/Badge';
 import Button from '@ui/Button';
@@ -96,9 +97,9 @@ export default function LabResultDetailScreen({ route }: Props) {
           {result.isCritical ? <Badge label="Critical" tone="danger" icon="alert" /> : null}
         </View>
         {verification.detail ? (
-          <ThemedText variant="small" color="textSecondary">
+          <MarkdownText size="small" compact color="textSecondary">
             {verification.detail}
-          </ThemedText>
+          </MarkdownText>
         ) : null}
         {result.reviewedByName ? (
           <ThemedText variant="caption" color="textMuted">
@@ -109,7 +110,7 @@ export default function LabResultDetailScreen({ route }: Props) {
 
       {result.impression ? (
         <Card>
-          <ProfileReadOnlyField label="Impression" value={result.impression} />
+          <ProfileReadOnlyField label="Impression" value={result.impression} markdown />
         </Card>
       ) : null}
 

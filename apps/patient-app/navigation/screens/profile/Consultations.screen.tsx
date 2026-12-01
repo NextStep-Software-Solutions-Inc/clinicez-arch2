@@ -49,10 +49,10 @@ export default function ConsultationsScreen() {
             <ProfileReadOnlyField label="Provider" value={item.doctorName} />
             <ProfileReadOnlyField label="Specialty" value={item.doctorSpecialty} />
             <ProfileReadOnlyField label="Chief Complaint" value={item.chiefComplaint} />
-            <ProfileReadOnlyField label="Primary Diagnosis" value={item.primaryDiagnosis} />
+            <ProfileReadOnlyField label="Primary Diagnosis" value={item.primaryDiagnosis} markdown />
             <ProfileReadOnlyField label="ICD-10 Code" value={item.icd10Code} />
             <ProfileReadOnlyField label="Secondary Diagnoses" value={item.secondaryDiagnoses} />
-            <ProfileReadOnlyField label="Home Instructions" value={item.homeInstructions ?? item.followUpInstructions} />
+            <ProfileReadOnlyField label="Home Instructions" value={item.homeInstructions ?? item.followUpInstructions} markdown />
             <ProfileReadOnlyField label="Follow-up Date" value={item.followUpDate} />
             <ProfileReadOnlyField label="Referral Issued" value={item.referralIssued} />
           </View>

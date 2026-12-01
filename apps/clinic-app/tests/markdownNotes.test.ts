@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -8,7 +8,18 @@ import {
   parseInlineMarkdown,
   parseMarkdown,
   stripMarkdown,
+  stripMarkdownSingleLine,
 } from '../utils/markdown';
+
+mock.module('react-native', () => ({
+  Platform: { OS: 'web', select: (obj: any) => obj.web ?? obj.default },
+  AppState: { currentState: 'active', addEventListener: () => ({ remove: () => {} }) },
+  StyleSheet: { create: (s: any) => s, flatten: (s: any) => s },
+}));
+
+const { normalizeCensusDisplayField, resolveCensusIsolatedServiceRows } = await import(
+  '../services/clinicService'
+);
 
 const APP_ROOT = path.resolve(import.meta.dir, '..');
 
@@ -174,6 +185,81 @@ describe('Markdown Parser & Sanitizer (utils/markdown.ts)', () => {
       'Plan\n\n• Hydrate well\n• Return if fever persists'
     );
   });
+
+  test('stripMarkdownSingleLine collapses headings, emphasis, lists, rules, and breaks into clean single-line text', () => {
+    expect(stripMarkdownSingleLine(null)).toBe('');
+    expect(stripMarkdownSingleLine(undefined)).toBe('');
+    expect(stripMarkdownSingleLine('   \n  ')).toBe('');
+    expect(stripMarkdownSingleLine('---')).toBe('');
+
+    const formattedAssessment = [
+      '### Assessment',
+      '- **Acute viral URI** with *mild pharyngitis*',
+      '- Rule out ~~bacterial~~ `strep`',
+      '',
+      '---',
+      '',
+      'See [DOH Protocol](https://doh.gov.ph/uri)',
+    ].join('\n');
+
+    const single = stripMarkdownSingleLine(formattedAssessment);
+    expect(single).not.toContain('###');
+    expect(single).not.toContain('**');
+    expect(single).not.toContain('*');
+    expect(single).not.toContain('~~');
+    expect(single).not.toContain('`');
+    expect(single).not.toContain('\n');
+    expect(single).not.toContain('---');
+    expect(single).toContain('Assessment');
+    expect(single).toContain('Acute viral URI with mild pharyngitis');
+    expect(single).toContain('Rule out bacterial strep');
+    expect(single).toContain('See DOH Protocol');
+
+    // Preserves clinical shorthand, ICD-10 brackets, and plain diagnoses verbatim
+    expect(stripMarkdownSingleLine('[J06.9] Acute URTI (Primary)')).toBe('[J06.9] Acute URTI (Primary)');
+    expect(stripMarkdownSingleLine('WBC_count elevated, lesion 2*3 cm')).toBe('WBC_count elevated, lesion 2*3 cm');
+    expect(stripMarkdownSingleLine('Line 1<br/>Line 2')).toBe('Line 1 · Line 2');
+  });
+
+  test('normalizeCensusDisplayField & resolveCensusIsolatedServiceRows strip Markdown syntax while preserving ICD brackets and empty sentinels', () => {
+    expect(normalizeCensusDisplayField('[J06.9] Acute URTI')).toBe('[J06.9] Acute URTI');
+    expect(normalizeCensusDisplayField('N/A - Non-doctor visit')).toBe('');
+    expect(normalizeCensusDisplayField('—')).toBe('');
+    expect(normalizeCensusDisplayField('---')).toBe('');
+    expect(normalizeCensusDisplayField('**None**')).toBe('');
+    expect(normalizeCensusDisplayField('### Impression\n- **Acute bronchitis** (mild)')).toBe(
+      'Impression · • Acute bronchitis (mild)'
+    );
+
+    const rows = resolveCensusIsolatedServiceRows({
+      id: 'q-md-1',
+      queueNumber: 'Q-099',
+      visitType: 'AcuteIllnessConsultation',
+      acuity: 'Routine',
+      checkInTime: '2026-12-01T08:00:00Z',
+      triageTime: '2026-12-01T08:05:00Z',
+      patientCode: 'PAT-099',
+      patientName: 'Dela Cruz, Ana',
+      age: 30,
+      sex: 'Female',
+      chiefComplaint: '**Productive cough** x 3 days',
+      attendingNurse: 'Nurse Maria, RN',
+      nurseAssessment: '- Afebrile\n- **Mild wheezing**',
+      vitalsSnapshot: 'BP 118/76',
+      attendingDoctor: 'Dr. Santos',
+      doctorDiagnosis: '### Primary\n- **[J20.9] Acute Bronchitis**',
+      clinicalAssessment: 'Start **Amoxicillin** 500mg TID',
+      rosCategory: 'Respiratory',
+      consultationFee: 500,
+    });
+
+    const triageRow = rows.find((r) => r.serviceName === 'Vitals & Triage');
+    const doctorRow = rows.find((r) => r.serviceName === 'Doctor Consultation');
+    expect(triageRow?.chiefComplaint).toBe('Productive cough x 3 days');
+    expect(triageRow?.nurseAssessment).toBe('• Afebrile · • Mild wheezing');
+    expect(doctorRow?.doctorDiagnosis).toBe('Primary · • [J20.9] Acute Bronchitis');
+    expect(doctorRow?.clinicalAssessment).toBe('Start Amoxicillin 500mg TID');
+  });
 });
 
 describe('Markdown Toolbar Formatting Engine (applyMarkdownFormat)', () => {
@@ -277,5 +363,85 @@ describe('Clinic App Markdown Integration Contracts', () => {
     expect(src).toContain('applyMarkdownFormat');
     expect(src).toContain('<MarkdownText emptyText={emptyReadOnlyText}>{value}</MarkdownText>');
     expect(src).toContain('<MarkdownText emptyText={emptyPreviewText}>{value}</MarkdownText>');
+  });
+
+  test('Consultations screen strips Markdown in single-line pre-fills/handoffs and renders MedCert/Referral previews via MarkdownText', () => {
+    const src = readAppFile('navigation/screens/Consultations.screen.tsx');
+    expect(src).toContain("import { stripMarkdownSingleLine } from '../../utils/markdown';");
+    expect(src).toContain('clinicalDiagnosis: stripMarkdownSingleLine(assessment) || undefined');
+    expect(src).toContain('stripMarkdownSingleLine(assessment) ||');
+    expect(src).toContain('clinicalDiagnosis: stripMarkdownSingleLine(assessment),');
+    expect(src).toContain("const cleanNurseNotes = stripMarkdownSingleLine(proc.clinicalNotes) || 'Tolerated well';");
+    expect(src).toContain("(Assessment: ${stripMarkdownSingleLine(assessment) || 'Evaluation'})");
+    expect(src).toContain('Diagnosis: {stripMarkdownSingleLine(issuedMedCert.diagnosis)}');
+    expect(src).toContain('{issuedMedCert.remarks}');
+    expect(src).toContain('{issuedReferral.reasonForReferral}');
+    expect(src).toContain('primaryDiagnosisText() && refDiagnosis === primaryDiagnosisText()');
+  });
+
+  test('Remaining clinical display surfaces, tables, and search filters harden Markdown rendering and stripping', () => {
+    const otcModal = readAppFile('components/dashboard/OtcDispensingReviewModal.tsx');
+    expect(otcModal).toContain("import MarkdownText from '../ui/MarkdownText';");
+    expect(otcModal).toContain('{group.preAssessmentNotes}');
+    expect(otcModal).toContain('{homeInstructionsText}');
+
+    const otcCard = readAppFile('components/chart/PatientOtcDispensingCard.tsx');
+    expect(otcCard).toContain("import MarkdownText from '../ui/MarkdownText';");
+    expect(otcCard).toContain('{homeInstructionsText}');
+
+    const dentalTab = readAppFile('components/chart/DentalChartTab.tsx');
+    expect(dentalTab).toContain("import MarkdownText from '../ui/MarkdownText';");
+    expect(dentalTab).toContain('emptyText="No remarks recorded."');
+    expect(dentalTab).toContain('{proc.clinicalNotes}');
+
+    const rxSlip = readAppFile('components/PrescriptionSlipModal.tsx');
+    expect(rxSlip).toContain("import MarkdownText from './ui/MarkdownText';");
+    expect(rxSlip).toContain('stripMarkdownSingleLine(slip.clinicalDiagnosis)');
+    expect(rxSlip).toContain('{item.remarks}');
+
+    const adminDocs = readAppFile('components/chart/AdministrativeDocumentsTab.tsx');
+    expect(adminDocs).toContain('{cert.diagnosis}');
+    expect(adminDocs).toContain('{letter.provisionalDiagnosis}');
+    expect(adminDocs).toContain('<MarkdownText compact style={styles.detailValue}>');
+
+    const labTab = readAppFile('components/chart/DiagnosticLabTab.tsx');
+    expect(labTab).toContain("import MarkdownText from '../ui/MarkdownText';");
+    expect(labTab).toContain('Diagnosis: {stripMarkdownSingleLine(order.clinicalDiagnosis)}');
+    expect(labTab).toContain('{order.pathologistImpression}');
+
+    const patientsScreen = readAppFile('navigation/screens/Patients.screen.tsx');
+    expect(patientsScreen).toContain('Diagnosis: {stripMarkdownSingleLine(selectedSlip.clinicalDiagnosis)}');
+
+    const medHistModal = readAppFile('components/patient/StructuredMedicalHistoryModal.tsx');
+    expect(medHistModal).toContain("import MarkdownText from '../ui/MarkdownText';");
+    expect(medHistModal).toContain('{item.clinicalNotes}');
+
+    const timelineTab = readAppFile('components/chart/EncountersTimelineTab.tsx');
+    expect(timelineTab).toContain('stripMarkdown(value).toLowerCase().includes(q)');
+    expect(timelineTab).toContain('{stripMarkdownSingleLine(tooth.notes)}');
+
+    const execSummary = readAppFile('components/chart/ExecutiveSummaryTab.tsx');
+    expect(execSummary).toContain('{stripMarkdownSingleLine(remarks)}');
+
+    const dashboardScreen = readAppFile('navigation/screens/Dashboard.screen.tsx');
+    expect(dashboardScreen).toContain('stripMarkdownSingleLine(sub.doctorDiagnosis)');
+    expect(dashboardScreen).toContain('stripMarkdownSingleLine(sub.clinicalAssessment)');
+    expect(dashboardScreen).toContain('stripMarkdownSingleLine(item.doctorDiagnosis)');
+    expect(dashboardScreen).toContain('stripMarkdownSingleLine(item.clinicalAssessment)');
+
+    const healthScreening = readAppFile('components/screening/HealthScreeningModal.tsx');
+    expect(healthScreening).toContain('stripMarkdownSingleLine(clinicalImpression)');
+  });
+
+  test('Editor parity gaps in Dashboard triage, VitalsFormFields, and IssueMedicalCertificateModal use MarkdownEditor', () => {
+    expect(readAppFile('navigation/screens/Dashboard.screen.tsx')).toContain(
+      'testID="dashboard-triage-preassessment-notes-editor"'
+    );
+    expect(readAppFile('components/consultation/VitalsFormFields.tsx')).toContain(
+      'testID="vitals-home-care-instructions-editor"'
+    );
+    expect(readAppFile('components/patient/IssueMedicalCertificateModal.tsx')).toContain(
+      'testID="issue-medcert-remarks-editor"'
+    );
   });
 });

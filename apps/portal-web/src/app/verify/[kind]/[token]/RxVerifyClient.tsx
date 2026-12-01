@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import { joinApiUrl, type EhrOptionDescriptor } from '@shared/safe';
+import { joinApiUrl, stripMarkdownSingleLine, type EhrOptionDescriptor } from '@shared/safe';
 import { getPortalApiUrl } from '@/utils/domain';
 import { useEhrOptions } from '@/hooks/useEhrOptions';
 import { SelectField } from '@/components/ui/select';
@@ -606,7 +606,9 @@ export default function RxVerifyClient({
                   </div>
                   <div className="sm:col-span-2">
                     <p className="text-xs text-muted-foreground font-medium">Diagnosis</p>
-                    <p className="text-sm font-semibold text-foreground">{data.clinicalDiagnosis || 'Outpatient Consultation'}</p>
+                    <p className="text-sm font-semibold text-foreground">
+                      {stripMarkdownSingleLine(data.clinicalDiagnosis) || 'Outpatient Consultation'}
+                    </p>
                   </div>
                 </div>
 
@@ -671,7 +673,9 @@ export default function RxVerifyClient({
                           <span><strong>Dosage & Form:</strong> {item.dosage} • {item.form}</span>
                           <span><strong>Refills Allowed:</strong> {item.refills}</span>
                           {item.durationDays && <span><strong>Duration:</strong> {item.durationDays} days</span>}
-                          {item.remarks && <span className="italic">Note: {item.remarks}</span>}
+                          {item.remarks && stripMarkdownSingleLine(item.remarks) && (
+                            <span className="italic">Note: {stripMarkdownSingleLine(item.remarks)}</span>
+                          )}
                         </div>
                       </div>
                     ))}

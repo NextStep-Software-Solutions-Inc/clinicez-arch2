@@ -2,6 +2,7 @@ using System.Globalization;
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.Patient.Domain.Interfaces;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interoperability;
 
 namespace ClinicEz.Patient.Application.Features.Sharing;
@@ -340,7 +341,8 @@ public sealed class PatientShareSnapshotBuilder
         var analytes = report.Observations
             .Select(o => $"{o.TestName} {o.Result} {o.Unit}".Trim() + (string.IsNullOrEmpty(o.Flag) || o.Flag == "Normal" ? string.Empty : $" ({o.Flag})"));
 
-        var detail = Join("; ", $"{report.LaboratoryName}, {report.Verification.ToString().ToLowerInvariant()}", report.Impression, string.Join(", ", analytes));
+        var cleanImpression = MarkdownTextHelper.ToSingleLinePlainTextOrNull(report.Impression);
+        var detail = Join("; ", $"{report.LaboratoryName}, {report.Verification.ToString().ToLowerInvariant()}", cleanImpression, string.Join(", ", analytes));
         var children = report.Observations.Count == 0
             ? null
             : report.Observations.Select(o => Item(
@@ -363,7 +365,7 @@ public sealed class PatientShareSnapshotBuilder
             detail,
             report.ResultedAt,
             status: report.Verification.ToString(),
-            notes: report.Impression,
+            notes: cleanImpression,
             attributes: Attrs(
                 ("reportId", report.ReportId.ToString()),
                 ("laboratoryName", report.LaboratoryName),
@@ -387,7 +389,7 @@ public sealed class PatientShareSnapshotBuilder
                 l.MedicationName,
                 Detail(l.Dosage, l.Frequency, l.Duration),
                 l.IssuedAt,
-                notes: l.Instructions,
+                notes: MarkdownTextHelper.ToSingleLinePlainTextOrNull(l.Instructions),
                 attributes: Attrs(
                     ("genericName", l.GenericName),
                     ("brandName", l.BrandName),
@@ -406,14 +408,14 @@ public sealed class PatientShareSnapshotBuilder
             Join(", ", rx.OrderingFacilityName, rx.PrescriberName, rx.Stage.ToString()),
             rx.IssuedAt,
             status: rx.Stage.ToString(),
-            notes: rx.Instructions,
+            notes: MarkdownTextHelper.ToSingleLinePlainTextOrNull(rx.Instructions),
             attributes: Attrs(
                 ("prescriptionId", rx.PrescriptionId.ToString()),
                 ("prescriptionNumber", rx.PrescriptionNumber),
                 ("orderingFacilityName", rx.OrderingFacilityName),
                 ("prescriberName", rx.PrescriberName),
                 ("prescriberPrcLicense", rx.PrescriberPrcLicense),
-                ("diagnosis", rx.Diagnosis),
+                ("diagnosis", MarkdownTextHelper.ToSingleLinePlainTextOrNull(rx.Diagnosis)),
                 ("pharmacyName", rx.PharmacyName),
                 ("externalPharmacyName", rx.ExternalPharmacyName),
                 ("dispensedAt", rx.DispensedAt?.ToString("O", CultureInfo.InvariantCulture))),
