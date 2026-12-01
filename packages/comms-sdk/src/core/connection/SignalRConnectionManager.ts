@@ -292,6 +292,11 @@ export class SignalRConnectionManager implements ICommsClient {
     });
 
     this.connection.on('OnConversationUpdated', (conversation: ConversationDto) => {
+      if (conversation && typeof conversation === 'object') {
+        const { unreadCount: _sharedUnreadPlaceholder, ...broadcastConv } = conversation;
+        this.events.emit('conversationUpdated', broadcastConv as ConversationDto);
+        return;
+      }
       this.events.emit('conversationUpdated', conversation);
     });
 

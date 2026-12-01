@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   isConversationClosed,
+  mergeConversationUpdate,
+  normalizeCreatedConversation,
   TERMINAL_CONVERSATION_STATUSES
 } from '../../core/conversationFilters';
 import { ConversationDto, ConversationScope, ParticipantDto } from '../../core/types';
@@ -390,7 +392,7 @@ export function useConversations(
     const unsubCreated = client.events.on('conversationCreated', (conv) => {
       setConversations((prev) => {
         if (prev.some((c) => c.id === conv.id)) return prev;
-        return [conv, ...prev];
+        return [normalizeCreatedConversation(conv, staffId), ...prev];
       });
     });
 
@@ -398,7 +400,7 @@ export function useConversations(
       const targetId = conv.id || (conv as { conversationId?: string }).conversationId;
       if (!targetId) return;
       setConversations((prev) =>
-        prev.map((c) => (c.id === targetId ? { ...c, ...conv, id: c.id } : c))
+        prev.map((c) => (c.id === targetId ? mergeConversationUpdate(c, conv, staffId) : c))
       );
     });
 

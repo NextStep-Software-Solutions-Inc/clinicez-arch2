@@ -273,6 +273,27 @@ export function useConversation(
       if (Array.isArray(conv.participants)) {
         setParticipants(conv.participants);
       }
+
+      if (
+        options?.markAsReadOnMount !== false &&
+        typeof conv.lastSeq === 'number' &&
+        conv.lastSeq > 0
+      ) {
+        const isOwn = Boolean(
+          conv.lastMessageSenderId && staffId && conv.lastMessageSenderId === staffId
+        );
+        const maxStoreSeq = store
+          .getMessages(conversationId)
+          .reduce((max, m) => Math.max(max, m.seq), 0);
+        if (!isOwn && conv.lastSeq > maxStoreSeq) {
+          refreshRef
+            .current()
+            .catch(() => {})
+            .finally(() => {
+              markAsReadRef.current().catch(() => {});
+            });
+        }
+      }
     });
 
     const unsubThreadState = client.events.on('threadStateChanged', (payload) => {
@@ -302,7 +323,7 @@ export function useConversation(
       unsubConvUpdated();
       unsubThreadState();
     };
-  }, [client, conversationId]);
+  }, [client, conversationId, options?.markAsReadOnMount, staffId, store]);
 
   const loadEarlierMessages = useCallback(async (): Promise<void> => {
     if (!conversationId || isLoadingEarlier) return;
