@@ -274,6 +274,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.Property(e => e.ClinicName).HasMaxLength(256).IsRequired();
             entity.Property(e => e.ClinicAddress).HasMaxLength(512);
             entity.Property(e => e.ClinicContact).HasMaxLength(128);
+            entity.Property(e => e.ClinicLogoUrl).HasColumnType("text");
             entity.Property(e => e.DoctorName).HasMaxLength(256);
             entity.Property(e => e.DoctorPrcLicense).HasMaxLength(64);
             entity.Property(e => e.DoctorPtr).HasMaxLength(64);

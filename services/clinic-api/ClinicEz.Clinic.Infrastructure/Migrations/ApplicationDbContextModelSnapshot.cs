@@ -754,6 +754,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("PortalAttestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("PrenatalScreeningServicesCode")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -880,6 +883,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
 
                     b.HasIndex("QueueItemId")
                         .IsUnique();
+
+                    b.HasIndex("ClinicId", "Id")
+                        .HasDatabaseName("IX_Consultations_ClinicId_Id_Unattested")
+                        .HasFilter("\"IsDeleted\" = false AND \"IsSigned\" = true AND \"PortalAttestedAt\" IS NULL");
 
                     b.HasIndex("ClinicId", "PatientId");
 
@@ -2916,6 +2923,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
+                    b.Property<DateTime?>("PortalAttestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid?>("QueueItemId")
                         .HasColumnType("uuid");
 
@@ -2942,6 +2952,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PatientId");
+
+                    b.HasIndex("ClinicId", "Id")
+                        .HasDatabaseName("IX_Invoices_ClinicId_Id_Unattested")
+                        .HasFilter("\"IsDeleted\" = false AND \"PortalAttestedAt\" IS NULL");
 
                     b.HasIndex("ClinicId", "PatientId");
 
@@ -3283,6 +3297,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(23)
                         .HasColumnType("character varying(23)");
 
+                    b.Property<DateTime?>("PortalAttestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid?>("QueueItemId")
                         .HasColumnType("uuid");
 
@@ -3368,6 +3385,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PatientId");
+
+                    b.HasIndex("ClinicId", "Id")
+                        .HasDatabaseName("IX_LabOrders_ClinicId_Id_Unattested")
+                        .HasFilter("\"IsDeleted\" = false AND \"IsSigned\" = true AND \"PortalAttestedAt\" IS NULL");
 
                     b.HasIndex("ClinicId", "PatientId");
 
@@ -3709,6 +3730,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
+                    b.Property<DateTime?>("PortalAttestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("PrcLicenseNumber")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -3758,6 +3782,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PatientId");
+
+                    b.HasIndex("ClinicId", "Id")
+                        .HasDatabaseName("IX_MedicalCertificates_ClinicId_Id_Unattested")
+                        .HasFilter("\"IsDeleted\" = false AND \"IsSigned\" = true AND \"PortalAttestedAt\" IS NULL");
 
                     b.HasIndex("ClinicId", "PatientId");
 
@@ -8418,6 +8446,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(23)
                         .HasColumnType("character varying(23)");
 
+                    b.Property<DateTime?>("PortalAttestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("PrimaryCareServiceCodes")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -8523,6 +8554,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PatientId");
+
+                    b.HasIndex("ClinicId", "Id")
+                        .HasDatabaseName("IX_ReferralLetters_ClinicId_Id_Unattested")
+                        .HasFilter("\"IsDeleted\" = false AND \"IsSigned\" = true AND \"PortalAttestedAt\" IS NULL");
 
                     b.HasIndex("ClinicId", "PatientId");
 

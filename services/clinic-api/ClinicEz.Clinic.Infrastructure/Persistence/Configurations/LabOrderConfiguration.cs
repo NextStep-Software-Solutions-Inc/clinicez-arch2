@@ -57,5 +57,8 @@ public sealed class LabOrderConfiguration : IEntityTypeConfiguration<LabOrder>
                 .HasFilter("\"IsDeleted\" = false");
             entity.HasIndex(e => new { e.TenantId, e.ClinicId, e.OrderDate });
             entity.HasIndex(e => new { e.ClinicId, e.PatientId });
+            entity.HasIndex(e => new { e.ClinicId, e.Id })
+                .HasDatabaseName("IX_LabOrders_ClinicId_Id_Unattested")
+                .HasFilter("\"IsDeleted\" = false AND \"IsSigned\" = true AND \"PortalAttestedAt\" IS NULL");
     }
 }

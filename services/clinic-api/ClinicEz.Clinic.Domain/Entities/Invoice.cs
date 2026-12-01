@@ -46,6 +46,7 @@ public sealed class Invoice : ClinicScopedEntity
     /// counter owns the collection and a local cashier payment would charge the patient twice.
     /// </summary>
     public DateTime? BillingRequestedAt { get; set; }
+    public DateTime? PortalAttestedAt { get; set; }
 
     public IList<InvoiceLineItem> LineItems { get; set; } = new List<InvoiceLineItem>();
     public ICollection<PaymentRecord> Payments { get; set; } = new List<PaymentRecord>();

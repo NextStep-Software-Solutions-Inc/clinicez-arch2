@@ -239,7 +239,7 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
             settings.PrimaryColorHex = request.PrimaryColorHex.Trim();
 
         if (request.PrimaryLogoUrl != null)
-            settings.PrimaryLogoUrl = request.PrimaryLogoUrl.Trim();
+            settings.PrimaryLogoUrl = string.IsNullOrWhiteSpace(request.PrimaryLogoUrl) ? null : request.PrimaryLogoUrl.Trim();
 
         if (!string.IsNullOrWhiteSpace(request.PaperSize))
             settings.PaperSize = request.PaperSize.Trim();

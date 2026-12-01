@@ -75,10 +75,10 @@ public sealed class DocumentsController : ControllerBase
             ? SignatureMode.WetSignature
             : (wet == false ? SignatureMode.ESignatureSpecimen : (doctor?.DefaultSignatureMode ?? SignatureMode.ESignatureSpecimen));
 
-        var hadSecurityDigest = !string.IsNullOrWhiteSpace(cert.SecurityDigest);
+        var needsAttestationOrDigestSave = string.IsNullOrWhiteSpace(cert.SecurityDigest) || !cert.PortalAttestedAt.HasValue;
         var pdfBytes = _pdfService.GenerateMedicalCertificatePdf(cert, settings, patient, doctor, signatureMode);
 
-        if (!hadSecurityDigest && _unitOfWork != null)
+        if (needsAttestationOrDigestSave && _unitOfWork != null)
         {
             _medCertRepo.Update(cert);
             await _unitOfWork.SaveChangesAsync(ct);
@@ -111,10 +111,10 @@ public sealed class DocumentsController : ControllerBase
             ? SignatureMode.WetSignature
             : (wet == false ? SignatureMode.ESignatureSpecimen : (doctor?.DefaultSignatureMode ?? SignatureMode.ESignatureSpecimen));
 
-        var hadSecurityDigest = !string.IsNullOrWhiteSpace(referral.SecurityDigest);
+        var needsAttestationOrDigestSave = string.IsNullOrWhiteSpace(referral.SecurityDigest) || !referral.PortalAttestedAt.HasValue;
         var pdfBytes = _pdfService.GenerateReferralLetterPdf(referral, settings, patient, doctor, signatureMode);
 
-        if (!hadSecurityDigest && _unitOfWork != null)
+        if (needsAttestationOrDigestSave && _unitOfWork != null)
         {
             _referralRepo.Update(referral);
             await _unitOfWork.SaveChangesAsync(ct);

@@ -173,4 +173,60 @@ public class DocumentAttestationPublishedHandlerTests : IDisposable
         var stored = await _context.DocumentAttestations.AsNoTracking().FirstOrDefaultAsync(d => d.SourceDocumentId == docId);
         Assert.Null(stored);
     }
+
+    [Fact]
+    public async Task HandleAsync_PersistsUpdatesAndClearsClinicLogoUrl_IncludingDataUri()
+    {
+        var docId = Guid.NewGuid();
+        var from = Party.ForFacility(_tenant.Id.ToString(), _facility.Id.ToString(), FacilityType.Clinic);
+        var dataUriLogo = "data:image/png;base64," + new string('A', 3000);
+
+        await HandleAsync(new DocumentAttestationPublishedPayload
+        {
+            SourceDocumentId = docId,
+            TenantId = _tenant.Id.ToString(),
+            FacilityId = _facility.Id,
+            DocumentKind = "medical-certificate",
+            DocumentNumber = "V1-MC-000900",
+            SecurityDigest = "SEC-SHA256-AABBCCDDEEFF0011",
+            ClinicName = "St. Luke Main Clinic",
+            ClinicLogoUrl = dataUriLogo,
+            Status = "VALID"
+        }, from);
+
+        var inserted = await _context.DocumentAttestations.AsNoTracking().SingleAsync(d => d.SourceDocumentId == docId);
+        Assert.Equal(dataUriLogo, inserted.ClinicLogoUrl);
+
+        await HandleAsync(new DocumentAttestationPublishedPayload
+        {
+            SourceDocumentId = docId,
+            TenantId = _tenant.Id.ToString(),
+            FacilityId = _facility.Id,
+            DocumentKind = "medical-certificate",
+            DocumentNumber = "V1-MC-000900",
+            SecurityDigest = "SEC-SHA256-AABBCCDDEEFF0011",
+            ClinicName = "St. Luke Main Clinic",
+            ClinicLogoUrl = "https://cdn.stluke.ph/new-logo.png",
+            Status = "VALID"
+        }, from);
+
+        var updated = await _context.DocumentAttestations.AsNoTracking().SingleAsync(d => d.SourceDocumentId == docId);
+        Assert.Equal("https://cdn.stluke.ph/new-logo.png", updated.ClinicLogoUrl);
+
+        await HandleAsync(new DocumentAttestationPublishedPayload
+        {
+            SourceDocumentId = docId,
+            TenantId = _tenant.Id.ToString(),
+            FacilityId = _facility.Id,
+            DocumentKind = "medical-certificate",
+            DocumentNumber = "V1-MC-000900",
+            SecurityDigest = "SEC-SHA256-AABBCCDDEEFF0011",
+            ClinicName = "St. Luke Main Clinic",
+            ClinicLogoUrl = null,
+            Status = "VALID"
+        }, from);
+
+        var cleared = await _context.DocumentAttestations.AsNoTracking().SingleAsync(d => d.SourceDocumentId == docId);
+        Assert.Null(cleared.ClinicLogoUrl);
+    }
 }

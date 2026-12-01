@@ -5357,7 +5357,8 @@ public sealed class Track1ClinicSyncEngine
                     mCmd.Parameters.AddWithValue("fit", row.Fitness);
                     mCmd.Parameters.AddWithValue("purp", row.Purpose);
                     mCmd.Parameters.AddWithValue("rem", (object?)row.Remarks ?? DBNull.Value);
-                    mCmd.Parameters.AddWithValue("dig", DeterministicUuid.ComputeCanonicalHash(new Dictionary<string, string?> { ["mc"] = row.McId.ToString(CultureInfo.InvariantCulture) }));
+                    // Leave SecurityDigest NULL on v1 migration so clinic-api computes the canonical SEC-SHA256-* HMAC digest and stages portal attestation
+                    mCmd.Parameters.Add(new NpgsqlParameter("dig", NpgsqlDbType.Text) { Value = DBNull.Value });
                     mCmd.Parameters.AddWithValue("cat", row.CreatedAt);
                     mCmd.Parameters.AddWithValue("uat", row.UpdatedAt);
                     mCmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);

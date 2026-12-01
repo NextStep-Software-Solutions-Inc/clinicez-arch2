@@ -110,5 +110,8 @@ public sealed class ConsultationEncounterConfiguration : IEntityTypeConfiguratio
             entity.HasIndex(e => new { e.TenantId, e.BranchId });
             entity.HasIndex(e => new { e.TenantId, e.ClinicId, e.EncounterDate });
             entity.HasIndex(e => new { e.ClinicId, e.PatientId, e.EncounterDate });
+            entity.HasIndex(e => new { e.ClinicId, e.Id })
+                .HasDatabaseName("IX_Consultations_ClinicId_Id_Unattested")
+                .HasFilter("\"IsDeleted\" = false AND \"IsSigned\" = true AND \"PortalAttestedAt\" IS NULL");
     }
 }

@@ -1,14 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Infrastructure.Persistence;
+using ClinicEz.Clinic.Infrastructure.Services;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Documents.Security;
 using ClinicEz.Shared.Interop;
@@ -23,6 +22,9 @@ namespace ClinicEz.Clinic.Infrastructure.Persistence.Interceptors;
 public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
 {
     private readonly IDocumentSecurityService _securityService;
+    private readonly HashSet<Guid> _pendingLogoChangedClinics = new();
+    private readonly HashSet<Guid> _justAttestedDocumentIds = new();
+    private bool _isResettingLogoAttestations;
 
     public ClinicPortalProjectionInterceptor(IDocumentSecurityService? securityService = null)
     {
@@ -31,6 +33,7 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
 
     public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
     {
+        if (_isResettingLogoAttestations) return result;
         StageProjectionsAsync(eventData.Context, CancellationToken.None).GetAwaiter().GetResult();
         return result;
     }
@@ -40,8 +43,43 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
         InterceptionResult<int> result,
         CancellationToken cancellationToken = default)
     {
+        if (_isResettingLogoAttestations) return result;
         await StageProjectionsAsync(eventData.Context, cancellationToken);
         return result;
+    }
+
+    public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
+    {
+        if (!_isResettingLogoAttestations && _pendingLogoChangedClinics.Count > 0)
+        {
+            ResetAttestationsForLogoChangesAsync(eventData.Context, CancellationToken.None).GetAwaiter().GetResult();
+        }
+        return result;
+    }
+
+    public override async ValueTask<int> SavedChangesAsync(
+        SaveChangesCompletedEventData eventData,
+        int result,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_isResettingLogoAttestations && _pendingLogoChangedClinics.Count > 0)
+        {
+            await ResetAttestationsForLogoChangesAsync(eventData.Context, cancellationToken);
+        }
+        return result;
+    }
+
+    public override void SaveChangesFailed(DbContextErrorEventData eventData)
+    {
+        _pendingLogoChangedClinics.Clear();
+        _justAttestedDocumentIds.Clear();
+    }
+
+    public override Task SaveChangesFailedAsync(DbContextErrorEventData eventData, CancellationToken cancellationToken = default)
+    {
+        _pendingLogoChangedClinics.Clear();
+        _justAttestedDocumentIds.Clear();
+        return Task.CompletedTask;
     }
 
     private async Task StageProjectionsAsync(DbContext? context, CancellationToken cancellationToken)
@@ -96,12 +134,29 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
             .ToHashSet();
 
         // 1. Process ClinicSettings -> FacilityJoinSettingsUpdated
+        _pendingLogoChangedClinics.Clear();
+        _justAttestedDocumentIds.Clear();
         foreach (var entry in settingEntries)
         {
             var settings = entry.Entity;
             clinicSettingsCache[settings.ClinicId] = settings;
 
             if (entry.State == EntityState.Deleted) continue;
+
+            if (entry.State == EntityState.Modified)
+            {
+                var origLogo = DocumentAttestationPayloadBuilder.NormalizeLogoUrl(
+                    entry.OriginalValues.GetValue<string?>(nameof(FacilitySettings.PrimaryLogoUrl)));
+                var nextLogo = DocumentAttestationPayloadBuilder.NormalizeLogoUrl(settings.PrimaryLogoUrl);
+                if (!string.Equals(origLogo, nextLogo, StringComparison.Ordinal))
+                {
+                    _pendingLogoChangedClinics.Add(settings.ClinicId);
+                }
+            }
+            else if (entry.State == EntityState.Added && !string.IsNullOrWhiteSpace(settings.PrimaryLogoUrl))
+            {
+                _pendingLogoChangedClinics.Add(settings.ClinicId);
+            }
 
             // Prefix auto-generated join code with 4-char clinic discriminator if un-prefixed
             var discriminator = settings.ClinicId.ToString("N")[..4].ToUpperInvariant();
@@ -235,6 +290,8 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
             }
         }
 
+        var attestedNowUtc = DateTime.UtcNow;
+
         // 3. Process Medical Certificates -> DocumentAttestationPublished
         foreach (var entry in medCertEntries)
         {
@@ -244,42 +301,7 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
             if (alreadyStaged.Contains((InteropTypes.DocumentAttestationPublished, cert.Id))) continue;
 
             var settings = await GetClinicSettingsAsync(db, cert.ClinicId, clinicSettingsCache, cancellationToken);
-            var issuedAt = cert.SignedAt ?? cert.CreatedAt;
-
-            cert.SecurityDigest ??= _securityService.ComputeDocumentDigest(
-                cert.TenantId,
-                "MED-CERT",
-                cert.CertificateNumber,
-                cert.PatientId,
-                cert.PrcLicenseNumber,
-                issuedAt);
-
-            var payload = new DocumentAttestationPublishedPayload
-            {
-                SourceDocumentId = cert.Id,
-                TenantId = cert.TenantId,
-                FacilityId = cert.ClinicId,
-                DocumentKind = "medical-certificate",
-                DocumentNumber = cert.CertificateNumber,
-                SecurityDigest = cert.SecurityDigest,
-                VerificationTokenHash = null,
-                ClinicName = settings?.ClinicName ?? "Clinic EZ Medical Facility",
-                ClinicAddress = settings?.LetterheadAddress,
-                ClinicContact = settings?.LetterheadContact,
-                DoctorName = cert.DoctorName,
-                DoctorPrcLicense = cert.PrcLicenseNumber,
-                DoctorPtr = cert.PtrNumber,
-                DoctorS2License = null,
-                IssuedAtUtc = issuedAt,
-                ExpiresAtUtc = cert.RestEndDate?.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
-                Status = cert.IsDeleted ? "REVOKED" : "VALID",
-                IsAlreadyDispensed = false,
-                DispenseStatus = null,
-                DispensedPharmacyName = null,
-                DispensedAtUtc = null,
-                HasDangerousDrug = false,
-                ItemCount = 1
-            };
+            var payload = DocumentAttestationPayloadBuilder.BuildMedicalCertificate(cert, settings, _securityService);
 
             publisher.Enqueue(
                 InteropTypes.DocumentAttestationPublished,
@@ -288,6 +310,8 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
                 cert.Id,
                 payload);
 
+            cert.PortalAttestedAt = attestedNowUtc;
+            _justAttestedDocumentIds.Add(cert.Id);
             alreadyStaged.Add((InteropTypes.DocumentAttestationPublished, cert.Id));
         }
 
@@ -300,42 +324,7 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
             if (alreadyStaged.Contains((InteropTypes.DocumentAttestationPublished, referral.Id))) continue;
 
             var settings = await GetClinicSettingsAsync(db, referral.ClinicId, clinicSettingsCache, cancellationToken);
-            var issuedAt = referral.SignedAt ?? referral.CreatedAt;
-
-            referral.SecurityDigest ??= _securityService.ComputeDocumentDigest(
-                referral.TenantId,
-                "REFERRAL",
-                referral.ReferralNumber,
-                referral.PatientId,
-                referral.ReferringDoctorPrcNumber ?? "PHYSICIAN",
-                issuedAt);
-
-            var payload = new DocumentAttestationPublishedPayload
-            {
-                SourceDocumentId = referral.Id,
-                TenantId = referral.TenantId,
-                FacilityId = referral.ClinicId,
-                DocumentKind = "referral",
-                DocumentNumber = referral.ReferralNumber,
-                SecurityDigest = referral.SecurityDigest,
-                VerificationTokenHash = null,
-                ClinicName = settings?.ClinicName ?? "Clinic EZ Medical Facility",
-                ClinicAddress = settings?.LetterheadAddress,
-                ClinicContact = settings?.LetterheadContact,
-                DoctorName = referral.ReferringDoctorName,
-                DoctorPrcLicense = referral.ReferringDoctorPrcNumber,
-                DoctorPtr = null,
-                DoctorS2License = null,
-                IssuedAtUtc = issuedAt,
-                ExpiresAtUtc = null,
-                Status = referral.IsDeleted ? "REVOKED" : "VALID",
-                IsAlreadyDispensed = false,
-                DispenseStatus = null,
-                DispensedPharmacyName = null,
-                DispensedAtUtc = null,
-                HasDangerousDrug = false,
-                ItemCount = 1
-            };
+            var payload = DocumentAttestationPayloadBuilder.BuildReferralLetter(referral, settings, _securityService);
 
             publisher.Enqueue(
                 InteropTypes.DocumentAttestationPublished,
@@ -344,6 +333,8 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
                 referral.Id,
                 payload);
 
+            referral.PortalAttestedAt = attestedNowUtc;
+            _justAttestedDocumentIds.Add(referral.Id);
             alreadyStaged.Add((InteropTypes.DocumentAttestationPublished, referral.Id));
         }
 
@@ -357,52 +348,7 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
             if (alreadyStaged.Contains((InteropTypes.DocumentAttestationPublished, encounter.Id))) continue;
 
             var settings = await GetClinicSettingsAsync(db, encounter.ClinicId, clinicSettingsCache, cancellationToken);
-            var issuedAt = encounter.SignedAt ?? encounter.EncounterDate;
-            var rxNumber = encounter.PrescriptionNumber ?? $"RX-{encounter.EncounterDate:yyyyMMdd}-{encounter.Id.ToString("N")[..6].ToUpper()}";
-
-            var digest = _securityService.ComputeDocumentDigest(
-                encounter.TenantId,
-                "PRESCRIPTION",
-                rxNumber,
-                encounter.PatientId,
-                encounter.DoctorPrcLicense ?? "PHYSICIAN",
-                issuedAt);
-
-            // Mint RxPublicVerificationToken as {clinicId:N}.{secret} if null
-            if (string.IsNullOrWhiteSpace(encounter.RxPublicVerificationToken))
-            {
-                encounter.RxPublicVerificationToken = $"{encounter.ClinicId:N}.{Guid.NewGuid():N}";
-            }
-
-            var tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(encounter.RxPublicVerificationToken))).ToLowerInvariant();
-            var isAlreadyDispensed = encounter.RxDispenseStatus is PrescriptionDispenseStatus.DispensedAtPartnerPharmacy or PrescriptionDispenseStatus.DispensedExternally;
-
-            var payload = new DocumentAttestationPublishedPayload
-            {
-                SourceDocumentId = encounter.Id,
-                TenantId = encounter.TenantId,
-                FacilityId = encounter.ClinicId,
-                DocumentKind = "rx",
-                DocumentNumber = rxNumber,
-                SecurityDigest = digest,
-                VerificationTokenHash = tokenHash,
-                ClinicName = settings?.ClinicName ?? "Clinic EZ Medical Facility",
-                ClinicAddress = settings?.LetterheadAddress,
-                ClinicContact = settings?.LetterheadContact,
-                DoctorName = encounter.DoctorName,
-                DoctorPrcLicense = encounter.DoctorPrcLicense,
-                DoctorPtr = encounter.DoctorPtr,
-                DoctorS2License = encounter.DoctorS2License,
-                IssuedAtUtc = issuedAt,
-                ExpiresAtUtc = issuedAt.AddDays(30),
-                Status = encounter.IsDeleted ? "REVOKED" : (isAlreadyDispensed ? "DISPENSED" : "VALID"),
-                IsAlreadyDispensed = isAlreadyDispensed,
-                DispenseStatus = encounter.RxDispenseStatus.ToString(),
-                DispensedPharmacyName = encounter.RxDispensedPharmacyName ?? encounter.RxPharmacyName,
-                DispensedAtUtc = encounter.RxDispensedAt,
-                HasDangerousDrug = encounter.Prescriptions.Any(p => p.IsDangerousDrug),
-                ItemCount = encounter.Prescriptions.Count
-            };
+            var payload = DocumentAttestationPayloadBuilder.BuildPrescription(encounter, settings, _securityService);
 
             publisher.Enqueue(
                 InteropTypes.DocumentAttestationPublished,
@@ -411,6 +357,8 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
                 encounter.Id,
                 payload);
 
+            encounter.PortalAttestedAt = attestedNowUtc;
+            _justAttestedDocumentIds.Add(encounter.Id);
             alreadyStaged.Add((InteropTypes.DocumentAttestationPublished, encounter.Id));
         }
 
@@ -422,42 +370,7 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
             if (alreadyStaged.Contains((InteropTypes.DocumentAttestationPublished, order.Id))) continue;
 
             var settings = await GetClinicSettingsAsync(db, order.ClinicId, clinicSettingsCache, cancellationToken);
-            var issuedAt = order.OrderDate;
-
-            var digest = _securityService.ComputeDocumentDigest(
-                order.TenantId ?? "default",
-                "LAB-SLIP",
-                order.OrderNumber,
-                order.PatientId,
-                "UNASSIGNED",
-                issuedAt);
-
-            var payload = new DocumentAttestationPublishedPayload
-            {
-                SourceDocumentId = order.Id,
-                TenantId = order.TenantId ?? "default",
-                FacilityId = order.ClinicId,
-                DocumentKind = "lab-order",
-                DocumentNumber = order.OrderNumber,
-                SecurityDigest = digest,
-                VerificationTokenHash = null,
-                ClinicName = settings?.ClinicName ?? "Clinic EZ Medical Facility",
-                ClinicAddress = settings?.LetterheadAddress,
-                ClinicContact = settings?.LetterheadContact,
-                DoctorName = order.OrderedByDoctorName,
-                DoctorPrcLicense = null,
-                DoctorPtr = null,
-                DoctorS2License = null,
-                IssuedAtUtc = issuedAt,
-                ExpiresAtUtc = null,
-                Status = order.IsDeleted ? "REVOKED" : "VALID",
-                IsAlreadyDispensed = false,
-                DispenseStatus = null,
-                DispensedPharmacyName = null,
-                DispensedAtUtc = null,
-                HasDangerousDrug = false,
-                ItemCount = order.Items.Count
-            };
+            var payload = DocumentAttestationPayloadBuilder.BuildLabOrder(order, settings, _securityService);
 
             publisher.Enqueue(
                 InteropTypes.DocumentAttestationPublished,
@@ -466,6 +379,8 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
                 order.Id,
                 payload);
 
+            order.PortalAttestedAt = attestedNowUtc;
+            _justAttestedDocumentIds.Add(order.Id);
             alreadyStaged.Add((InteropTypes.DocumentAttestationPublished, order.Id));
         }
 
@@ -487,42 +402,7 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
             if (alreadyStaged.Contains((InteropTypes.DocumentAttestationPublished, invoice.Id))) continue;
 
             var settings = await GetClinicSettingsAsync(db, invoice.ClinicId, clinicSettingsCache, cancellationToken);
-            var issuedAt = invoice.CreatedAt != default ? invoice.CreatedAt : invoice.InvoiceDate;
-
-            var digest = _securityService.ComputeDocumentDigest(
-                invoice.TenantId ?? "default",
-                "OFFICIAL-RECEIPT",
-                invoice.InvoiceNumber,
-                invoice.PatientId,
-                "CASHIER",
-                issuedAt);
-
-            var payload = new DocumentAttestationPublishedPayload
-            {
-                SourceDocumentId = invoice.Id,
-                TenantId = invoice.TenantId ?? "default",
-                FacilityId = invoice.ClinicId,
-                DocumentKind = "receipt",
-                DocumentNumber = invoice.InvoiceNumber,
-                SecurityDigest = digest,
-                VerificationTokenHash = null,
-                ClinicName = settings?.ClinicName ?? "Clinic EZ Medical Facility",
-                ClinicAddress = settings?.LetterheadAddress,
-                ClinicContact = settings?.LetterheadContact,
-                DoctorName = invoice.BilledByStaffName ?? "Cashier Staff",
-                DoctorPrcLicense = null,
-                DoctorPtr = null,
-                DoctorS2License = null,
-                IssuedAtUtc = issuedAt,
-                ExpiresAtUtc = null,
-                Status = (invoice.IsDeleted || invoice.Status == InvoiceStatus.Voided || invoice.Status == InvoiceStatus.Refunded) ? "REVOKED" : "VALID",
-                IsAlreadyDispensed = false,
-                DispenseStatus = null,
-                DispensedPharmacyName = null,
-                DispensedAtUtc = null,
-                HasDangerousDrug = false,
-                ItemCount = invoice.LineItems.Count
-            };
+            var payload = DocumentAttestationPayloadBuilder.BuildInvoice(invoice, settings, _securityService);
 
             publisher.Enqueue(
                 InteropTypes.DocumentAttestationPublished,
@@ -531,7 +411,78 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
                 invoice.Id,
                 payload);
 
+            invoice.PortalAttestedAt = attestedNowUtc;
+            _justAttestedDocumentIds.Add(invoice.Id);
             alreadyStaged.Add((InteropTypes.DocumentAttestationPublished, invoice.Id));
+        }
+    }
+
+    private async Task ResetAttestationsForLogoChangesAsync(DbContext? context, CancellationToken ct)
+    {
+        var clinicIds = _pendingLogoChangedClinics.ToArray();
+        var excludedDocIds = _justAttestedDocumentIds.ToArray();
+        _pendingLogoChangedClinics.Clear();
+        _justAttestedDocumentIds.Clear();
+        if (clinicIds.Length == 0 || context is not ApplicationDbContext db) return;
+
+        if (db.Database.IsRelational())
+        {
+            await db.MedicalCertificates.IgnoreQueryFilters()
+                .Where(m => clinicIds.Contains(m.ClinicId) && !m.IsDeleted && m.IsSigned && m.PortalAttestedAt != null && !excludedDocIds.Contains(m.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(m => m.PortalAttestedAt, (DateTime?)null), ct);
+            await db.ReferralLetters.IgnoreQueryFilters()
+                .Where(r => clinicIds.Contains(r.ClinicId) && !r.IsDeleted && r.IsSigned && r.PortalAttestedAt != null && !excludedDocIds.Contains(r.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.PortalAttestedAt, (DateTime?)null), ct);
+            await db.Consultations.IgnoreQueryFilters()
+                .Where(e => clinicIds.Contains(e.ClinicId) && !e.IsDeleted && e.IsSigned && e.PortalAttestedAt != null && !excludedDocIds.Contains(e.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(e => e.PortalAttestedAt, (DateTime?)null), ct);
+            await db.LabOrders.IgnoreQueryFilters()
+                .Where(o => clinicIds.Contains(o.ClinicId) && !o.IsDeleted && o.IsSigned && o.PortalAttestedAt != null && !excludedDocIds.Contains(o.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(o => o.PortalAttestedAt, (DateTime?)null), ct);
+            await db.Invoices.IgnoreQueryFilters()
+                .Where(i => clinicIds.Contains(i.ClinicId) && !i.IsDeleted && i.Status == InvoiceStatus.Paid && i.PortalAttestedAt != null && !excludedDocIds.Contains(i.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(i => i.PortalAttestedAt, (DateTime?)null), ct);
+            return;
+        }
+
+        // Non-relational (InMemory test provider) fallback
+        _isResettingLogoAttestations = true;
+        try
+        {
+            var dirty = false;
+            var medCerts = await db.MedicalCertificates.IgnoreQueryFilters()
+                .Where(m => clinicIds.Contains(m.ClinicId) && !m.IsDeleted && m.IsSigned && m.PortalAttestedAt != null && !excludedDocIds.Contains(m.Id))
+                .ToListAsync(ct);
+            foreach (var m in medCerts) { m.PortalAttestedAt = null; dirty = true; }
+
+            var referrals = await db.ReferralLetters.IgnoreQueryFilters()
+                .Where(r => clinicIds.Contains(r.ClinicId) && !r.IsDeleted && r.IsSigned && r.PortalAttestedAt != null && !excludedDocIds.Contains(r.Id))
+                .ToListAsync(ct);
+            foreach (var r in referrals) { r.PortalAttestedAt = null; dirty = true; }
+
+            var encounters = await db.Consultations.IgnoreQueryFilters()
+                .Where(e => clinicIds.Contains(e.ClinicId) && !e.IsDeleted && e.IsSigned && e.PortalAttestedAt != null && !excludedDocIds.Contains(e.Id))
+                .ToListAsync(ct);
+            foreach (var e in encounters) { e.PortalAttestedAt = null; dirty = true; }
+
+            var orders = await db.LabOrders.IgnoreQueryFilters()
+                .Where(o => clinicIds.Contains(o.ClinicId) && !o.IsDeleted && o.IsSigned && o.PortalAttestedAt != null && !excludedDocIds.Contains(o.Id))
+                .ToListAsync(ct);
+            foreach (var o in orders) { o.PortalAttestedAt = null; dirty = true; }
+
+            var invoices = await db.Invoices.IgnoreQueryFilters()
+                .Where(i => clinicIds.Contains(i.ClinicId) && !i.IsDeleted && i.Status == InvoiceStatus.Paid && i.PortalAttestedAt != null && !excludedDocIds.Contains(i.Id))
+                .ToListAsync(ct);
+            foreach (var i in invoices) { i.PortalAttestedAt = null; dirty = true; }
+
+            if (dirty)
+            {
+                await db.SaveChangesAsync(ct);
+            }
+        }
+        finally
+        {
+            _isResettingLogoAttestations = false;
         }
     }
 

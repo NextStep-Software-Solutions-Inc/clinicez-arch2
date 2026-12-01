@@ -60,6 +60,7 @@ public sealed partial class MedicalCertificate : ClinicScopedEntity
     public bool IsSigned { get; set; }
     public DateTime? SignedAt { get; set; }
     public string? SecurityDigest { get; set; }
+    public DateTime? PortalAttestedAt { get; set; }
 
     /// <summary>
     /// Formats the raw stored FitnessStatus string into a canonical human-readable, space-separated uppercase string

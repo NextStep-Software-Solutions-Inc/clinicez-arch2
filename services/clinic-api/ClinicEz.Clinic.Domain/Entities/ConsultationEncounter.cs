@@ -130,6 +130,7 @@ public sealed class ConsultationEncounter : ClinicScopedEntity
     // E-Prescription Interoperability & External Verification
     public string? PrescriptionNumber { get; set; }
     public string? RxPublicVerificationToken { get; set; }
+    public DateTime? PortalAttestedAt { get; set; }
 
     /// <summary>Hub claim capability printed as the prescription QR so any ClinicEZ pharmacy can dispense it.</summary>
     public string? RxClaimToken { get; set; }

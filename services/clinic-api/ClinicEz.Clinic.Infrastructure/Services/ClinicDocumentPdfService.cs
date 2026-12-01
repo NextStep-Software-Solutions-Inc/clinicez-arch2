@@ -16,6 +16,7 @@ using ClinicEz.Shared.Documents.Configuration;
 using ClinicEz.Shared.Documents.Security;
 using ClinicEz.Shared.Workspace;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -28,14 +29,27 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
     private readonly IQrCodeService _qrCodeService;
     private readonly string _verificationBaseUrl;
     private readonly IWorkspaceProfileProvider? _workspaceProfiles;
+    private readonly Func<Uri, byte[]?>? _remoteLogoFetcher;
 
+    [ActivatorUtilitiesConstructor]
     public ClinicDocumentPdfService(
         IDocumentSecurityService? securityService = null,
         IQrCodeService? qrCodeService = null,
         IConfiguration? configuration = null,
         IWorkspaceProfileProvider? workspaceProfiles = null)
+        : this(securityService, qrCodeService, configuration, workspaceProfiles, null)
+    {
+    }
+
+    public ClinicDocumentPdfService(
+        IDocumentSecurityService? securityService,
+        IQrCodeService? qrCodeService,
+        IConfiguration? configuration,
+        IWorkspaceProfileProvider? workspaceProfiles,
+        Func<Uri, byte[]?>? remoteLogoFetcher)
     {
         _workspaceProfiles = workspaceProfiles;
+        _remoteLogoFetcher = remoteLogoFetcher;
         QuestPdfInitializer.EnsureInitialized();
         _securityService = securityService ?? new DocumentSecurityService();
         _qrCodeService = qrCodeService ?? new QrCodeService();
@@ -2878,6 +2892,9 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
     private TenantPrintoutConfig MapToTenantConfig(FacilitySettings settings)
     {
         var workspaceProfile = _workspaceProfiles?.TryGetCached(settings.TenantId.ToString());
+        var logoSource = !string.IsNullOrWhiteSpace(settings.PrimaryLogoUrl)
+            ? settings.PrimaryLogoUrl
+            : workspaceProfile?.LogoUrl;
         return new TenantPrintoutConfig
         {
             FacilityName = settings.LetterheadHeader ?? settings.ClinicName,
@@ -2888,7 +2905,7 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
             DohLicenseToOperate = settings.LetterheadDohLto,
             PhilHealthAccreditationNumber = settings.AccreditationNumber,
             PrimaryColorHex = ResolveAccent(settings),
-            PrimaryLogoBytes = ImageDecoderHelper.TryDecode(settings.PrimaryLogoUrl),
+            PrimaryLogoBytes = ImageDecoderHelper.TryDecodeOrFetch(logoSource, _remoteLogoFetcher),
             PaperSize = settings.PaperSize?.ToLowerInvariant() switch
             {
                 "a4" => DocumentPaperSize.A4,
