@@ -3,6 +3,7 @@ import { View, StyleSheet, Pressable, Platform } from 'react-native';
 import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Icon, Skeleton, Button } from '../ui';
 import { CollapsibleSection, RotatingChevron, ensureChartMotionStyles } from './chartMotion';
+import { collectOngoingMedications, formatOngoingMedicationLabel } from './ongoingMedications';
 import type { IconName } from '../ui/Icon';
 import type { BadgeVariant } from '../ui/Badge';
 import { formatLongAge } from '../../utils/age';
@@ -744,31 +745,13 @@ export default function PatientSummarySpine({
     return [];
   }, [problemsProp, chart?.problems, patient?.chronicConditions]);
 
-  // Active medications (reconciled across recent 5 consultations to match Executive Summary, deduplicated)
+  // Active medications (reconciled across recent consultations, home/patient-reported meds, and shared external Rx)
   const activeMeds = useMemo(() => {
-    const formatMedLabel = (rx: any) =>
-      [rx.genericName, rx.dosage, rx.sig ? `(${rx.sig})` : '']
-        .map((part) => (part || '').trim())
-        .filter(Boolean)
-        .join(' ');
-
     if (rxProp !== undefined && rxProp !== null) {
-      return rxProp.map(formatMedLabel).filter(Boolean);
+      return rxProp.map(formatOngoingMedicationLabel).filter(Boolean);
     }
-    const list: string[] = [];
-    const seen = new Set<string>();
-    const recentConsultations = (chart?.consultations || []).slice(0, 5);
-    recentConsultations.forEach((c) => {
-      (c.prescriptions || []).forEach((rx) => {
-        const dedupeKey = `${(rx.genericName || '').trim().toLowerCase()}|${(rx.dosage || '').trim().toLowerCase()}`;
-        if (!dedupeKey || dedupeKey === '|' || seen.has(dedupeKey)) return;
-        seen.add(dedupeKey);
-        const label = formatMedLabel(rx);
-        if (label) list.push(label);
-      });
-    });
-    return list;
-  }, [rxProp, chart?.consultations]);
+    return collectOngoingMedications(chart).map(formatOngoingMedicationLabel).filter(Boolean);
+  }, [rxProp, chart]);
 
   if (loading && !patient && !chart) {
     return (

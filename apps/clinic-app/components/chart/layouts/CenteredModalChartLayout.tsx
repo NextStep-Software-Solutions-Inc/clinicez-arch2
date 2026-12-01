@@ -108,8 +108,8 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
                 ) : (
                   <Badge label="Unverified" variant="warning" size="sm" icon="alert" />
                 )}
-                {formatBloodTypeLabel(patient.bloodType) ? (
-                  <Badge label={formatBloodTypeLabel(patient.bloodType)!} variant="neutral" size="sm" icon="droplet" />
+                {formatBloodTypeLabel(patient.bloodType || patientChart?.demographics?.bloodType) ? (
+                  <Badge label={formatBloodTypeLabel(patient.bloodType || patientChart?.demographics?.bloodType)!} variant="neutral" size="sm" icon="droplet" />
                 ) : null}
               </View>
             ) : null}

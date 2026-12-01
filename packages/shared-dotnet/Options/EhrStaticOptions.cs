@@ -1036,6 +1036,13 @@ public static class EhrStaticOptions
             new EhrOptionDescriptor { Code = "INSOMNIA_DISTURBED", Label = "Disturbed / Difficulty Sleeping" }
         });
 
+        // Address Type (Patient Portal primary / secondary addresses)
+        Add("address_type", new[]
+        {
+            new EhrOptionDescriptor { Code = "primary", Label = "Primary" },
+            new EhrOptionDescriptor { Code = "secondary", Label = "Secondary" }
+        });
+
         Registry = dict;
 
         var lookup = new Dictionary<(string Set, string Code), EhrOptionDescriptor>();

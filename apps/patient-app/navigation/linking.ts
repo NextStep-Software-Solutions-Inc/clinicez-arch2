@@ -1,5 +1,6 @@
 import { getPathFromState as defaultGetPathFromState } from '@react-navigation/core';
 import type { LinkingOptions } from '@react-navigation/native';
+import { parseShareScopesParam, stringifyShareScopesParam } from '../services/sharing/scopes';
 import type { RootParamList } from './Navigation';
 
 export function normalizeStateParams(node: any): any {
@@ -143,7 +144,15 @@ export const linking: LinkingOptions<RootParamList> = {
 
           // Sharing
           ShareRecordsScreen: 'share',
-          ShareCodeScreen: 'share/code',
+          ShareCodeScreen: {
+            path: 'share/code',
+            parse: {
+              scopes: parseShareScopesParam,
+            },
+            stringify: {
+              scopes: stringifyShareScopesParam,
+            },
+          },
           AccessGrantsScreen: 'share/grants',
           AccessLogScreen: 'share/log',
           MyDevicesScreen: 'settings/devices',

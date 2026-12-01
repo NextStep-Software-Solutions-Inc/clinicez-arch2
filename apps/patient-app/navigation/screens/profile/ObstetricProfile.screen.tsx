@@ -46,6 +46,13 @@ type ObsForm = {
   living: string;
 };
 
+function parseOptionalInt(val: string): number | null {
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  const parsed = parseInt(trimmed, 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 // ── Pregnancy Form ──────────────────────────────────────────────────────────
 
 type PregForm = {
@@ -130,6 +137,14 @@ export default function ObstetricProfileScreen() {
   const isObsDirtyRef = useRef(isObsDirty);
   isObsDirtyRef.current = isObsDirty;
   const isObsSavingRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const subscription = watchObs((_value, { type }) => {
@@ -147,7 +162,7 @@ export default function ObstetricProfileScreen() {
       const row = await db.query.patientObstetricProfile.findFirst({
         where: eq(patientObstetricProfile.patientId, patientId),
       });
-      if (row && !isObsDirtyRef.current && !isObsSavingRef.current) {
+      if (row && isMountedRef.current && !isObsDirtyRef.current && !isObsSavingRef.current) {
         setHasObsRecord(true);
         resetObsForm({
           menarche: row.ageAtMenarche?.toString() ?? '',
@@ -175,7 +190,7 @@ export default function ObstetricProfileScreen() {
     load();
   }, [load]);
 
-  useProfileSync(load);
+  useProfileSync(load, { isDirtyRef: isObsDirtyRef });
 
   const onSaveObs = handleObsSubmit(async (data) => {
     isObsSavingRef.current = true;
@@ -183,16 +198,16 @@ export default function ObstetricProfileScreen() {
     try {
       const payload = {
         patientId,
-        ageAtMenarche: data.menarche ? parseInt(data.menarche, 10) : null,
-        lmp: data.lastMenstrualPeriod || null,
-        cycleLength: data.cycleLength ? parseInt(data.cycleLength, 10) : null,
-        cycleDuration: data.cycleDuration ? parseInt(data.cycleDuration, 10) : null,
-        dysmenorrheaSeverity: (data.dysmenorrhea as 'None' | 'Mild' | 'Moderate' | 'Severe') || null,
-        ageAtMenopause: data.menopauseAge ? parseInt(data.menopauseAge, 10) : null,
-        gravida: data.gravida ? parseInt(data.gravida, 10) : null,
-        para: data.para ? parseInt(data.para, 10) : null,
-        abortion: data.abortion ? parseInt(data.abortion, 10) : null,
-        livingChildren: data.living ? parseInt(data.living, 10) : null,
+        ageAtMenarche: parseOptionalInt(data.menarche),
+        lmp: data.lastMenstrualPeriod.trim() || null,
+        cycleLength: parseOptionalInt(data.cycleLength),
+        cycleDuration: parseOptionalInt(data.cycleDuration),
+        dysmenorrheaSeverity: (data.dysmenorrhea.trim() as 'None' | 'Mild' | 'Moderate' | 'Severe') || null,
+        ageAtMenopause: parseOptionalInt(data.menopauseAge),
+        gravida: parseOptionalInt(data.gravida),
+        para: parseOptionalInt(data.para),
+        abortion: parseOptionalInt(data.abortion),
+        livingChildren: parseOptionalInt(data.living),
         updatedAt: new Date(),
       };
       const existingRows = await db
@@ -222,7 +237,7 @@ export default function ObstetricProfileScreen() {
 
       if (syncResult.isOffline) {
         dialog.alert('Saved Offline', 'Obstetric profile saved locally and will sync when you are back online.');
-      } else if (!syncResult.success && syncResult.failed > 0) {
+      } else if (!syncResult.success) {
         dialog.alert(
           'Sync Warning',
           `Saved locally, but server sync failed: ${syncResult.reason || 'Server conflict or validation error'}. Changes will retry automatically.`
@@ -263,7 +278,7 @@ export default function ObstetricProfileScreen() {
 
       if (syncResult.isOffline) {
         dialog.alert('Saved Offline', 'Pregnancy record saved locally and will sync when you are back online.');
-      } else if (!syncResult.success && syncResult.failed > 0) {
+      } else if (!syncResult.success) {
         dialog.alert(
           'Sync Warning',
           `Saved locally, but server sync failed: ${syncResult.reason || 'Server conflict or validation error'}. Changes will retry automatically.`
@@ -326,7 +341,7 @@ export default function ObstetricProfileScreen() {
 
       if (syncResult.isOffline) {
         dialog.alert('Saved Offline', 'Contraceptive method saved locally and will sync when you are back online.');
-      } else if (!syncResult.success && syncResult.failed > 0) {
+      } else if (!syncResult.success) {
         dialog.alert(
           'Sync Warning',
           `Saved locally, but server sync failed: ${syncResult.reason || 'Server conflict or validation error'}. Changes will retry automatically.`

@@ -71,17 +71,17 @@ internal sealed class PatientSocialHistorySyncProcessor
         CigsPerDay = p.CigsPerDay, PackYears = p.PackYears,
         QuitDate = DateOnly.TryParse(p.QuitDate, out var qd) ? qd : null,
         OtherTobaccoProducts = p.OtherTobaccoProducts,
-        AlcoholUse = Enum.TryParse<AlcoholUse>(p.AlcoholUseLevel ?? p.AlcoholUse, true, out var au) ? au : null,
+        AlcoholUse = ParseAlcoholUse(p.AlcoholUseLevel ?? p.AlcoholUse),
         AlcoholType = p.AlcoholType,
         AlcoholFrequencyDaysPerWeek = p.AlcoholFrequencyDaysPerWeek,
         AlcoholQuantityPerOccasion = p.AlcoholQuantityPerOccasion,
         UsesSubstances = p.SubstanceUse ?? p.UsesSubstances ?? false,
         SubstanceName = p.SubstanceName, SubstanceRoute = p.SubstanceRoute, SubstanceFrequency = p.SubstanceFrequency,
-        ActivityLevel = Enum.TryParse<ActivityLevel>(p.ActivityLevel, true, out var al) ? al : null,
+        ActivityLevel = ParseActivityLevel(p.ActivityLevel),
         ExerciseType = p.ExerciseType, ExerciseFrequencyDaysPerWeek = p.ExerciseFrequencyDaysPerWeek,
         DietPattern = p.DietPattern, FoodRestrictions = p.FoodRestrictions,
         SleepAvgHours = p.SleepAvgHours,
-        SleepQuality = Enum.TryParse<SleepQuality>(p.SleepQuality, true, out var sq) ? sq : null,
+        SleepQuality = ParseSleepQuality(p.SleepQuality),
         IsSexuallyActive = p.IsSexuallyActive, WaterIntake = p.WaterIntake,
         OccupationalHazards = BuildExtendedNotes(p),
     };
@@ -92,36 +92,83 @@ internal sealed class PatientSocialHistorySyncProcessor
         e.CigsPerDay = p.CigsPerDay; e.PackYears = p.PackYears;
         e.QuitDate = DateOnly.TryParse(p.QuitDate, out var qd) ? qd : e.QuitDate;
         e.OtherTobaccoProducts = p.OtherTobaccoProducts;
-        e.AlcoholUse = Enum.TryParse<AlcoholUse>(p.AlcoholUseLevel ?? p.AlcoholUse, true, out var au) ? au : e.AlcoholUse;
+        e.AlcoholUse = ParseAlcoholUse(p.AlcoholUseLevel ?? p.AlcoholUse) ?? e.AlcoholUse;
         e.AlcoholType = p.AlcoholType;
         e.AlcoholFrequencyDaysPerWeek = p.AlcoholFrequencyDaysPerWeek;
         e.AlcoholQuantityPerOccasion = p.AlcoholQuantityPerOccasion;
         e.UsesSubstances = p.SubstanceUse ?? p.UsesSubstances ?? e.UsesSubstances;
         e.SubstanceName = p.SubstanceName; e.SubstanceRoute = p.SubstanceRoute; e.SubstanceFrequency = p.SubstanceFrequency;
-        e.ActivityLevel = Enum.TryParse<ActivityLevel>(p.ActivityLevel, true, out var al) ? al : e.ActivityLevel;
+        e.ActivityLevel = ParseActivityLevel(p.ActivityLevel) ?? e.ActivityLevel;
         e.ExerciseType = p.ExerciseType; e.ExerciseFrequencyDaysPerWeek = p.ExerciseFrequencyDaysPerWeek;
         e.DietPattern = p.DietPattern; e.FoodRestrictions = p.FoodRestrictions;
         e.SleepAvgHours = p.SleepAvgHours;
-        e.SleepQuality = Enum.TryParse<SleepQuality>(p.SleepQuality, true, out var sq) ? sq : e.SleepQuality;
+        e.SleepQuality = ParseSleepQuality(p.SleepQuality) ?? e.SleepQuality;
         e.IsSexuallyActive = p.IsSexuallyActive; e.WaterIntake = p.WaterIntake;
         e.OccupationalHazards = BuildExtendedNotes(p);
     }
 
-    // Mobile enum: Never/Former/Current → backend SmokingStatus enum
-    private static SmokingStatus? ParseSmokingStatus(string? value) => value?.ToLowerInvariant() switch
+    // Mobile enum & EHR option labels → backend SmokingStatus enum
+    private static SmokingStatus? ParseSmokingStatus(string? value)
     {
-        "never" => Domain.Enums.SmokingStatus.NeverSmoked,
-        "former" => Domain.Enums.SmokingStatus.FormerSmoker,
-        "current" => Domain.Enums.SmokingStatus.CurrentSmoker,
-        _ => Enum.TryParse<SmokingStatus>(value, true, out var s) ? s : null,
-    };
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        if (Enum.TryParse<SmokingStatus>(trimmed, true, out var s)) return s;
+        var lower = trimmed.ToLowerInvariant();
+        if (lower.Contains("never")) return Domain.Enums.SmokingStatus.NeverSmoked;
+        if (lower.Contains("former") || lower.Contains("quit")) return Domain.Enums.SmokingStatus.FormerSmoker;
+        if (lower.Contains("current")) return Domain.Enums.SmokingStatus.CurrentSmoker;
+        return null;
+    }
+
+    private static AlcoholUse? ParseAlcoholUse(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        if (Enum.TryParse<AlcoholUse>(trimmed, true, out var au)) return au;
+        return trimmed.ToLowerInvariant() switch
+        {
+            "none" or "never" => Domain.Enums.AlcoholUse.Never,
+            "occasional" or "social" or "light" => Domain.Enums.AlcoholUse.Occasional,
+            "moderate" => Domain.Enums.AlcoholUse.Moderate,
+            "heavy" => Domain.Enums.AlcoholUse.Heavy,
+            _ => null,
+        };
+    }
+
+    private static ActivityLevel? ParseActivityLevel(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        if (Enum.TryParse<ActivityLevel>(trimmed, true, out var al)) return al;
+        var lower = trimmed.ToLowerInvariant();
+        if (lower.Contains("sedentary")) return Domain.Enums.ActivityLevel.Sedentary;
+        if (lower.Contains("light")) return Domain.Enums.ActivityLevel.LightlyActive;
+        if (lower.Contains("moderate")) return Domain.Enums.ActivityLevel.ModeratelyActive;
+        if (lower.Contains("vigorous") || lower.Contains("very") || lower.Contains("highly")) return Domain.Enums.ActivityLevel.VeryActive;
+        return null;
+    }
+
+    private static SleepQuality? ParseSleepQuality(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        if (Enum.TryParse<SleepQuality>(trimmed, true, out var sq)) return sq;
+        var lower = trimmed.ToLowerInvariant();
+        if (lower.Contains("good") || lower.Contains("restful") || lower.Contains("adequate")) return Domain.Enums.SleepQuality.Good;
+        if (lower.Contains("fair") || lower.Contains("irregular") || lower.Contains("short")) return Domain.Enums.SleepQuality.Fair;
+        if (lower.Contains("poor") || lower.Contains("disturbed") || lower.Contains("insomnia") || lower.Contains("difficulty")) return Domain.Enums.SleepQuality.Poor;
+        return null;
+    }
 
     private static string? BuildExtendedNotes(SocialHistoryPayload p)
     {
         var parts = new List<string>();
-        if (p.OccupationalHazards is not null) parts.Add(p.OccupationalHazards);
-        if (p.CaffeineUse is not null) parts.Add($"Caffeine: {p.CaffeineUse}");
-        if (p.DailyScreenTime is not null) parts.Add($"Screen time: {p.DailyScreenTime}");
+        if (!string.IsNullOrWhiteSpace(p.OccupationalHazards)) parts.Add(p.OccupationalHazards.Trim());
+        if (!string.IsNullOrWhiteSpace(p.CaffeineUse)) parts.Add($"Caffeine: {p.CaffeineUse.Trim()}");
+        if (!string.IsNullOrWhiteSpace(p.DailyScreenTime)) parts.Add($"Screen time: {p.DailyScreenTime.Trim()}");
+        var rawAlcohol = p.AlcoholUseLevel ?? p.AlcoholUse;
+        if (!string.IsNullOrWhiteSpace(rawAlcohol) && ParseAlcoholUse(rawAlcohol) is null)
+            parts.Add($"Alcohol level: {rawAlcohol.Trim()}");
         return parts.Count > 0 ? string.Join("; ", parts) : null;
     }
 

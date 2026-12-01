@@ -63,8 +63,8 @@ internal sealed class PatientObstetricProfileSyncProcessor
         LivingChildren = p.LivingChildren,
         LastMenstrualPeriod = DateOnly.TryParse(p.Lmp, out var lmp) ? lmp : null,
         MenstrualCycleLengthDays = p.CycleLength,
-        HasDysmenorrhea = !string.Equals(p.DysmenorrheaSeverity, "None", StringComparison.OrdinalIgnoreCase)
-                          && p.DysmenorrheaSeverity is not null,
+        HasDysmenorrhea = !string.IsNullOrWhiteSpace(p.DysmenorrheaSeverity)
+                          && !string.Equals(p.DysmenorrheaSeverity.Trim(), "None", StringComparison.OrdinalIgnoreCase),
         IsPregnant = false,
         Notes = BuildObstetricNotes(p),
     };
@@ -77,18 +77,22 @@ internal sealed class PatientObstetricProfileSyncProcessor
         e.LivingChildren = p.LivingChildren;
         e.LastMenstrualPeriod = DateOnly.TryParse(p.Lmp, out var lmp) ? lmp : e.LastMenstrualPeriod;
         e.MenstrualCycleLengthDays = p.CycleLength;
-        e.HasDysmenorrhea = !string.Equals(p.DysmenorrheaSeverity, "None", StringComparison.OrdinalIgnoreCase)
-                            && p.DysmenorrheaSeverity is not null;
+        e.HasDysmenorrhea = !string.IsNullOrWhiteSpace(p.DysmenorrheaSeverity)
+                            && !string.Equals(p.DysmenorrheaSeverity.Trim(), "None", StringComparison.OrdinalIgnoreCase);
         e.Notes = BuildObstetricNotes(p);
     }
 
     private static string? BuildObstetricNotes(ObstetricProfilePayload p)
     {
         var parts = new List<string>();
-        if (p.MenopausalStatus is not null) parts.Add($"Menopausal: {p.MenopausalStatus}");
-        if (p.DeliveryType is not null) parts.Add($"Delivery type: {p.DeliveryType}");
+        if (p.AgeAtMenarche.HasValue) parts.Add($"Age at menarche: {p.AgeAtMenarche.Value}");
+        if (p.CycleDuration.HasValue) parts.Add($"Cycle duration: {p.CycleDuration.Value}");
+        if (p.AgeAtMenopause.HasValue) parts.Add($"Age at menopause: {p.AgeAtMenopause.Value}");
+        if (!string.IsNullOrWhiteSpace(p.DysmenorrheaSeverity)) parts.Add($"Dysmenorrhea: {p.DysmenorrheaSeverity.Trim()}");
+        if (!string.IsNullOrWhiteSpace(p.MenopausalStatus)) parts.Add($"Menopausal: {p.MenopausalStatus.Trim()}");
+        if (!string.IsNullOrWhiteSpace(p.DeliveryType)) parts.Add($"Delivery type: {p.DeliveryType.Trim()}");
         if (p.PregnancyInducedHypertension == true) parts.Add("PIH: Yes");
-        if (p.CurrentContraceptiveMethod is not null) parts.Add($"Contraceptive: {p.CurrentContraceptiveMethod}");
+        if (!string.IsNullOrWhiteSpace(p.CurrentContraceptiveMethod)) parts.Add($"Contraceptive: {p.CurrentContraceptiveMethod.Trim()}");
         return parts.Count > 0 ? string.Join("; ", parts) : null;
     }
 

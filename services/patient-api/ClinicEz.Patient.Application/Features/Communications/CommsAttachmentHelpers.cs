@@ -75,12 +75,103 @@ public static class CommsAttachmentHelpers
         return $"comms/chunks/{patientId}/{hashPrefix}/{chunkIndex:D4}.part";
     }
 
+    public const int MaxAttachmentFileNameLength = 120;
+
+    private static readonly Regex ValidExtensionRegex =
+        new(@"^\.[A-Za-z0-9]{1,10}$", RegexOptions.Compiled);
+
+    private static readonly Regex IllegalDisplayCharsRegex =
+        new(@"[\\/:*?""<>|\x00-\x1F\x7F]+", RegexOptions.Compiled);
+
+    private static readonly Regex DangerousExtensionSegmentRegex =
+        new(@"\.(?:exe|bat|cmd|vbs|ps1|sh|msi|scr|jar|js|com|pif|wsf|hta)(?=$|\.)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     public static string SanitizeFileName(string? fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName)) return "attachment.bin";
         var name = System.IO.Path.GetFileName(fileName.Trim());
         name = Regex.Replace(name, @"[^\w\.\-_]", "_");
         return name.Length > 120 ? name[^120..] : name;
+    }
+
+    /// <summary>
+    /// Resolves a user-supplied attachment filename while strictly preserving the
+    /// server-validated extension from <paramref name="originalSafeFileName"/>,
+    /// stripping unsafe characters and dangerous extension segments, and capping
+    /// length to <paramref name="maxLength"/> (matching comms-api's 120-char SafeFileName limit).
+    /// </summary>
+    public static string ResolveRenamedFileName(
+        string? requestedFileName,
+        string? originalSafeFileName,
+        int maxLength = MaxAttachmentFileNameLength)
+    {
+        var fallbackOriginal = string.IsNullOrWhiteSpace(originalSafeFileName)
+            ? "attachment.bin"
+            : originalSafeFileName.Trim();
+
+        var (originalBase, extension) = SplitFileName(fallbackOriginal);
+        var safeMaxLength = Math.Max(extension.Length + 1, maxLength);
+        var maxBaseLength = Math.Max(1, safeMaxLength - extension.Length);
+
+        var candidate = (requestedFileName ?? string.Empty).Trim();
+        if (!string.IsNullOrEmpty(extension) &&
+            candidate.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+        {
+            candidate = candidate[..^extension.Length];
+        }
+
+        var cleanedBase = SanitizeDisplayBaseName(candidate);
+        if (!string.IsNullOrEmpty(extension) &&
+            cleanedBase.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+        {
+            cleanedBase = SanitizeDisplayBaseName(cleanedBase[..^extension.Length]);
+        }
+
+        if (string.IsNullOrEmpty(cleanedBase))
+        {
+            cleanedBase = SanitizeDisplayBaseName(originalBase);
+            if (string.IsNullOrEmpty(cleanedBase))
+            {
+                cleanedBase = "attachment";
+            }
+        }
+
+        if (cleanedBase.Length > maxBaseLength)
+        {
+            cleanedBase = cleanedBase[..maxBaseLength].TrimEnd(' ', '.');
+            if (string.IsNullOrEmpty(cleanedBase))
+            {
+                cleanedBase = "attachment";
+            }
+        }
+
+        return $"{cleanedBase}{extension}";
+    }
+
+    private static (string BaseName, string Extension) SplitFileName(string fileName)
+    {
+        var trimmed = fileName.Trim();
+        var lastDot = trimmed.LastIndexOf('.');
+        if (lastDot > 0 && lastDot < trimmed.Length - 1)
+        {
+            var ext = trimmed[lastDot..];
+            if (ValidExtensionRegex.IsMatch(ext))
+            {
+                return (trimmed[..lastDot], ext);
+            }
+        }
+
+        return (trimmed, string.Empty);
+    }
+
+    private static string SanitizeDisplayBaseName(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var s = Regex.Replace(raw, @"\.{2,}", " ");
+        s = IllegalDisplayCharsRegex.Replace(s, " ");
+        s = DangerousExtensionSegmentRegex.Replace(s, string.Empty);
+        s = Regex.Replace(s, @"\s+", " ");
+        return s.Trim(' ', '.');
     }
 
     public static void EnqueueAttachmentChunks(

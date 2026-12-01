@@ -288,12 +288,14 @@ internal static class CommunicationCommandRules
 
             if (staged != null)
             {
+                var resolvedFileName = CommsAttachmentHelpers.ResolveRenamedFileName(att.FileName, staged.FileName);
                 var cryptoOwnerPatientId = staged.PatientId ?? callerPatientId;
+                staged.FileName = resolvedFileName;
                 staged.MessageId = message.Id;
                 staged.PatientId ??= cryptoOwnerPatientId;
                 message.Attachments.Add(staged);
 
-                outboundRefs.Add(att with { AttachmentId = staged.Id });
+                outboundRefs.Add(att with { AttachmentId = staged.Id, FileName = resolvedFileName });
 
                 await EnqueueDecryptedChunksIfPresentAsync(
                     publisher,
@@ -312,13 +314,14 @@ internal static class CommunicationCommandRules
             }
             else
             {
+                var resolvedFileName = CommsAttachmentHelpers.ResolveRenamedFileName(att.FileName, att.FileName);
                 var created = new PatientMessageAttachment
                 {
                     Id = att.AttachmentId ?? Guid.NewGuid(),
                     MessageId = message.Id,
                     PatientId = targetPatientId,
                     StorageKey = att.FileKey,
-                    FileName = att.FileName,
+                    FileName = resolvedFileName,
                     ContentType = att.ContentType,
                     FileSizeBytes = att.SizeBytes,
                     HashSha256 = att.HashSha256,
@@ -326,7 +329,7 @@ internal static class CommunicationCommandRules
                     ScanStatus = "Clean"
                 };
                 message.Attachments.Add(created);
-                outboundRefs.Add(att with { AttachmentId = created.Id });
+                outboundRefs.Add(att with { AttachmentId = created.Id, FileName = resolvedFileName });
             }
         }
 

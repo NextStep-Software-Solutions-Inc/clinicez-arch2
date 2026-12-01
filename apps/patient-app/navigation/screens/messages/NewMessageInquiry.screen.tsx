@@ -3,10 +3,16 @@ import {
   Linking,
   Pressable,
   StyleSheet,
+  TextInput,
   View,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
+import {
+  buildRenamedAttachmentFileName,
+  MAX_ATTACHMENT_FILENAME_LENGTH,
+  splitAttachmentFileName,
+} from '@clinicez/comms-sdk/core';
 import Screen from '../../../components/layout/Screen';
 import Card from '../../../components/ui/Card';
 import Button from '../../../components/ui/Button';
@@ -41,7 +47,7 @@ export const INQUIRY_CATEGORIES: { id: MessageCategory; label: string; icon: Ico
 ];
 
 export default function NewMessageInquiryScreen() {
-  const { colors, spacing, radii } = useAppTheme();
+  const { colors, spacing, radii, typography } = useAppTheme();
   const navigation = useNavigation<any>();
   const { getToken, internalPatientId } = useAuth();
   const mountedRef = useRef(true);
@@ -58,6 +64,8 @@ export default function NewMessageInquiryScreen() {
   const [subject, setSubject] = useState('');
   const [messageText, setMessageText] = useState('');
   const [attachments, setAttachments] = useState<CommsAttachmentReference[]>([]);
+  const [editingAttachmentKey, setEditingAttachmentKey] = useState<string | null>(null);
+  const [editingAttachmentDraft, setEditingAttachmentDraft] = useState('');
 
   // Loading & Submission State
   const [isLoadingGrants, setIsLoadingGrants] = useState(true);
@@ -195,6 +203,48 @@ export default function NewMessageInquiryScreen() {
 
   const handleRemoveAttachment = (fileKey: string) => {
     setAttachments((prev) => prev.filter((a) => a.fileKey !== fileKey));
+    if (editingAttachmentKey === fileKey) {
+      setEditingAttachmentKey(null);
+      setEditingAttachmentDraft('');
+    }
+  };
+
+  const handleStartRenameAttachment = (att: CommsAttachmentReference) => {
+    const { baseName } = splitAttachmentFileName(att.fileName);
+    setEditingAttachmentKey(att.fileKey);
+    setEditingAttachmentDraft(baseName);
+  };
+
+  const handleConfirmRenameAttachment = (fileKey: string) => {
+    setAttachments((prev) =>
+      prev.map((a) =>
+        a.fileKey === fileKey
+          ? { ...a, fileName: buildRenamedAttachmentFileName(editingAttachmentDraft, a.fileName) }
+          : a,
+      ),
+    );
+    setEditingAttachmentKey(null);
+    setEditingAttachmentDraft('');
+  };
+
+  const handleCancelRenameAttachment = () => {
+    setEditingAttachmentKey(null);
+    setEditingAttachmentDraft('');
+  };
+
+  const handleRenameKeyPress = (e: any, fileKey: string) => {
+    const key = e.nativeEvent?.key;
+    if (key === 'Enter') {
+      if (typeof e.preventDefault === 'function') {
+        e.preventDefault();
+      }
+      handleConfirmRenameAttachment(fileKey);
+    } else if (key === 'Escape') {
+      if (typeof e.preventDefault === 'function') {
+        e.preventDefault();
+      }
+      handleCancelRenameAttachment();
+    }
   };
 
   // Submit Inquiry
@@ -241,9 +291,19 @@ export default function NewMessageInquiryScreen() {
 
     const { tenantId, facilityId, facilityType, facilityName } = activeGrant;
 
-    setIsSubmitting(true);
-    try {
-      const response = await communicationsService.submitInquiry(getToken, {
+    const resolvedAttachments = attachments.map((a) =>
+      editingAttachmentKey && a.fileKey === editingAttachmentKey
+        ? { ...a, fileName: buildRenamedAttachmentFileName(editingAttachmentDraft, a.fileName) }
+        : a,
+    );
+    if (editingAttachmentKey) {
+      setAttachments(resolvedAttachments);
+      setEditingAttachmentKey(null);
+      setEditingAttachmentDraft('');
+    }
+
+    const submitWithAttachments = async (attachments: CommsAttachmentReference[]) =>
+      communicationsService.submitInquiry(getToken, {
         patientId: selectedDependentId ?? activeGrant.patientId ?? internalPatientId ?? undefined,
         tenantId,
         facilityId,
@@ -255,6 +315,10 @@ export default function NewMessageInquiryScreen() {
         attachments: attachments.length > 0 ? attachments : undefined,
         subject: trimmedSubject || undefined,
       });
+
+    setIsSubmitting(true);
+    try {
+      const response = await submitWithAttachments(resolvedAttachments);
 
       if (response.isEmergencyRedirect) {
         dialog.alert(
@@ -546,31 +610,112 @@ export default function NewMessageInquiryScreen() {
                 <ThemedText variant="captionBold" color="textMuted">
                   ATTACHED FILES ({attachments.length})
                 </ThemedText>
-                {attachments.map((att) => (
-                  <View
-                    key={att.fileKey}
-                    style={[
-                      styles.attachmentRow,
-                      {
-                        backgroundColor: colors.surfaceSubtle,
-                        borderColor: colors.border,
-                        borderRadius: radii.sm,
-                        padding: spacing.sm,
-                      },
-                    ]}
-                  >
-                    <AppIcon name="document" size={16} color="primary" />
-                    <ThemedText variant="smallBold" numberOfLines={1} style={styles.flex}>
-                      {att.fileName}
-                    </ThemedText>
-                    <IconButton
-                      icon="trash"
-                      accessibilityLabel="Remove file"
-                      hitSize={32}
-                      onPress={() => handleRemoveAttachment(att.fileKey)}
-                    />
-                  </View>
-                ))}
+                {attachments.map((att) => {
+                  const isEditing = editingAttachmentKey === att.fileKey;
+                  const { extension } = splitAttachmentFileName(att.fileName);
+                  const maxBaseLength = Math.max(
+                    1,
+                    MAX_ATTACHMENT_FILENAME_LENGTH - extension.length,
+                  );
+
+                  return (
+                    <View
+                      key={att.fileKey}
+                      style={[
+                        styles.attachmentRow,
+                        {
+                          backgroundColor: isEditing ? colors.surface : colors.surfaceSubtle,
+                          borderColor: isEditing ? colors.primary : colors.border,
+                          borderRadius: radii.sm,
+                          padding: spacing.sm,
+                        },
+                      ]}
+                    >
+                      <AppIcon name="document" size={16} color="primary" />
+                      {isEditing ? (
+                        <>
+                          <TextInput
+                            testID="input-rename-inquiry-attachment"
+                            value={editingAttachmentDraft}
+                            onChangeText={setEditingAttachmentDraft}
+                            placeholder="File name"
+                            placeholderTextColor={colors.textMuted}
+                            maxLength={maxBaseLength}
+                            autoFocus
+                            onKeyPress={(e) => handleRenameKeyPress(e, att.fileKey)}
+                            onSubmitEditing={() => handleConfirmRenameAttachment(att.fileKey)}
+                            returnKeyType="done"
+                            accessibilityLabel={`Edit filename for ${att.fileName}`}
+                            style={[
+                              styles.attachmentRenameInput,
+                              typography.small,
+                              {
+                                color: colors.text,
+                                backgroundColor: colors.surfaceSubtle,
+                                borderColor: colors.border,
+                                borderRadius: radii.sm,
+                                paddingHorizontal: spacing.sm,
+                                paddingVertical: spacing.xs,
+                              },
+                            ]}
+                          />
+                          {extension ? (
+                            <ThemedText
+                              variant="captionBold"
+                              color="textMuted"
+                              testID="inquiry-rename-attachment-ext"
+                            >
+                              {extension}
+                            </ThemedText>
+                          ) : null}
+                          <IconButton
+                            testID="btn-save-inquiry-attachment-rename"
+                            icon="check"
+                            color="primary"
+                            accessibilityLabel={`Save filename for ${att.fileName}`}
+                            hitSize={32}
+                            onPress={() => handleConfirmRenameAttachment(att.fileKey)}
+                          />
+                          <IconButton
+                            testID="btn-cancel-inquiry-attachment-rename"
+                            icon="close"
+                            color="textMuted"
+                            accessibilityLabel={`Cancel renaming ${att.fileName}`}
+                            hitSize={32}
+                            onPress={handleCancelRenameAttachment}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <Pressable
+                            style={styles.flex}
+                            onPress={() => handleStartRenameAttachment(att)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Rename ${att.fileName}`}
+                          >
+                            <ThemedText variant="smallBold" numberOfLines={1}>
+                              {att.fileName}
+                            </ThemedText>
+                          </Pressable>
+                          <IconButton
+                            testID={`btn-rename-inquiry-attachment-${att.fileKey}`}
+                            icon="edit"
+                            color="primary"
+                            accessibilityLabel={`Rename ${att.fileName}`}
+                            hitSize={32}
+                            onPress={() => handleStartRenameAttachment(att)}
+                          />
+                          <IconButton
+                            icon="trash"
+                            accessibilityLabel="Remove file"
+                            hitSize={32}
+                            onPress={() => handleRemoveAttachment(att.fileKey)}
+                          />
+                        </>
+                      )}
+                    </View>
+                  );
+                })}
               </View>
             )}
 
@@ -649,5 +794,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
     gap: 8,
+  },
+  attachmentRenameInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 34,
+    borderWidth: 1,
   },
 });

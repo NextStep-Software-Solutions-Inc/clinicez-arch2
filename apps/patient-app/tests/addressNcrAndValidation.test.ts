@@ -17,6 +17,8 @@ import {
   matchPsgcLocationByName,
   resolveRegionPsgc,
   resolveLocationPsgc,
+  normalizeAddressType,
+  formatAddressTypeLabel,
   type AddressValidationInput,
 } from '../utils/addressValidation';
 import type { PsgcLocationDto } from '@shared/safe';
@@ -607,6 +609,48 @@ describe('Issue #238: NCR PSGC cascading selection & incomplete address validati
       const resolved = resolveLocationPsgc(null, 'City of Makati', NCR_CITIES);
       expect(resolved?.code).toBe('1376020000');
       expect(resolved?.matched?.zipCode).toBe('1200');
+    });
+  });
+
+  describe('Issue #303 — Address Type options, formatting, and hydration', () => {
+    const addressTypeOptions = [
+      { label: 'Primary', value: 'primary' },
+      { label: 'Secondary', value: 'secondary' },
+    ];
+
+    test('normalizeAddressType resolves codes, capitalized labels, and server isPrimary flags cleanly', () => {
+      expect(normalizeAddressType('primary')).toBe('primary');
+      expect(normalizeAddressType('secondary')).toBe('secondary');
+      expect(normalizeAddressType('Primary')).toBe('primary');
+      expect(normalizeAddressType('Secondary')).toBe('secondary');
+      // Server AddressItem returns AddressType enum ("Home") + boolean isPrimary
+      expect(normalizeAddressType('Home', false)).toBe('secondary');
+      expect(normalizeAddressType('Home', true)).toBe('primary');
+      expect(normalizeAddressType(null, false)).toBe('secondary');
+      expect(normalizeAddressType(undefined, undefined)).toBe('primary');
+    });
+
+    test('formatAddressTypeLabel renders capitalized Primary/Secondary from EHR options and while loading', () => {
+      expect(formatAddressTypeLabel('primary', addressTypeOptions)).toBe('Primary');
+      expect(formatAddressTypeLabel('secondary', addressTypeOptions)).toBe('Secondary');
+      expect(formatAddressTypeLabel('PRIMARY', addressTypeOptions)).toBe('Primary');
+      expect(formatAddressTypeLabel('Secondary', addressTypeOptions)).toBe('Secondary');
+      // Before options finish loading (empty array), raw lowercase still displays capitalized
+      expect(formatAddressTypeLabel('primary', [])).toBe('Primary');
+      expect(formatAddressTypeLabel('secondary', [])).toBe('Secondary');
+      expect(formatAddressTypeLabel('', addressTypeOptions)).toBe('');
+    });
+
+    test('Addresses.screen wires useEhrOptions(address_type, { valueField: code }), modal loading, and hydrate.ts uses normalizeAddressType', () => {
+      const screenSrc = readAppFile('navigation/screens/profile/Addresses.screen.tsx');
+      expect(screenSrc).toContain("useEhrOptions('address_type', {");
+      expect(screenSrc).toContain("valueField: 'code'");
+      expect(screenSrc).toContain('loading={loadingTypeOptions}');
+      expect(screenSrc).toContain('formatAddressTypeLabel(field.value, typeOptions)');
+      expect(screenSrc).toContain('normalizeAddressType(field.value)');
+
+      const hydrateSrc = readAppFile('db/hydrate.ts');
+      expect(hydrateSrc).toContain('normalizeAddressType(addr.type, addr.isPrimary)');
     });
   });
 });

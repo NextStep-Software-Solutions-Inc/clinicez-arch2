@@ -252,7 +252,7 @@ export default function NcdQuestionnaireScreen() {
           'Your 24-item NCD Risk Questionnaire has been saved locally and will sync when you are back online.',
           [{ text: 'OK', onPress: () => navigation.goBack() }]
         );
-      } else if (!syncResult.success && syncResult.failed > 0) {
+      } else if (!syncResult.success) {
         dialog.alert(
           'Sync Warning',
           `Saved locally, but server sync failed: ${syncResult.reason || 'Server conflict or validation error'}. Changes will retry automatically.`,

@@ -25,6 +25,7 @@ const SELF_HEADER_PUSHED_SCREENS = new Set([
   'DirectorySearchScreen',
   'AppointmentDetailScreen',
   'BookingDraftScreen',
+  'ConversationThreadScreen',
   'TeleconsultWaitingRoomScreen',
 ]);
 

@@ -31,7 +31,11 @@ public sealed record PatientDemographicsDto(
     string? ClinicEzId = null,
     string VerificationStatus = "Verified",
     string? GenderIdentity = null,
-    string? AvatarUrl = null
+    string? AvatarUrl = null,
+    string? Nationality = null,
+    string? Religion = null,
+    string? Occupation = null,
+    string? AlternateContactNumber = null
 )
 {
     /// <summary>Parity alias for full date of birth property naming.</summary>

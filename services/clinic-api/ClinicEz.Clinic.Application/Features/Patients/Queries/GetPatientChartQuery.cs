@@ -25,6 +25,7 @@ using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Exceptions;
+using ClinicEz.Shared.Interoperability;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 
@@ -60,6 +61,8 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
     private readonly IRepository<QueueItem>? _queueRepo;
     private readonly IRepository<HealthScreening>? _healthScreeningRepo;
     private readonly IRepository<PatientFamilyHistory>? _familyHistoryRepo;
+    private readonly IRepository<PatientHomeMedication>? _homeMedicationRepo;
+    private readonly IRepository<ShareImport>? _shareImportRepo;
 
     public GetPatientChartQueryHandler(
         IRepository<ConsultationEncounter> consultationRepo,
@@ -88,7 +91,9 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
         IRepository<ClinicDispensingLog>? dispensingLogRepo = null,
         IRepository<QueueItem>? queueRepo = null,
         IRepository<HealthScreening>? healthScreeningRepo = null,
-        IRepository<PatientFamilyHistory>? familyHistoryRepo = null)
+        IRepository<PatientFamilyHistory>? familyHistoryRepo = null,
+        IRepository<PatientHomeMedication>? homeMedicationRepo = null,
+        IRepository<ShareImport>? shareImportRepo = null)
     {
         _consultationRepo = consultationRepo;
         _triageRepo = triageRepo;
@@ -116,6 +121,8 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
         _queueRepo = queueRepo;
         _healthScreeningRepo = healthScreeningRepo;
         _familyHistoryRepo = familyHistoryRepo;
+        _homeMedicationRepo = homeMedicationRepo;
+        _shareImportRepo = shareImportRepo;
     }
 
     public async Task<PatientChartDto> Handle(GetPatientChartQuery request, CancellationToken cancellationToken)
@@ -155,6 +162,7 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
         // Lab Orders (exclude unsigned consultation-staged lab orders until physician sign-off)
         var labOrders = await _labOrderRepo.Query(l => l.PatientId == request.PatientId && l.IsSigned)
             .Include(l => l.Items)
+            .Include(l => l.Observations)
             .OrderByDescending(l => l.OrderDate)
             .ToListAsync(cancellationToken);
 
@@ -445,7 +453,11 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
                 ClinicEzId: patient.ClinicEzId,
                 VerificationStatus: patient.VerificationStatus.ToString(),
                 GenderIdentity: patient.GenderIdentity,
-                AvatarUrl: PatientAvatarUrlResolver.Resolve(patient)
+                AvatarUrl: PatientAvatarUrlResolver.Resolve(patient),
+                Nationality: patient.Nationality,
+                Religion: patient.Religion,
+                Occupation: patient.Occupation,
+                AlternateContactNumber: patient.AlternateContactNumber
             );
         }
         else
@@ -1054,6 +1066,49 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
                 f.UpdatedAt ?? f.CreatedAt)).ToList();
         }
 
+        List<PatientHomeMedicationDto>? homeMedicationDtos = null;
+        if (_homeMedicationRepo != null)
+        {
+            var homeMeds = await _homeMedicationRepo.Query(m => m.PatientId == request.PatientId)
+                .AsNoTracking()
+                .OrderByDescending(m => m.IsActive)
+                .ThenByDescending(m => m.StartDate ?? DateOnly.MinValue)
+                .ThenByDescending(m => m.CreatedAt)
+                .ToListAsync(cancellationToken);
+
+            homeMedicationDtos = homeMeds.Select(m => new PatientHomeMedicationDto(
+                m.Id,
+                m.GenericDrugName,
+                m.BrandName,
+                m.DoseStrength,
+                m.Form,
+                m.Route,
+                m.Frequency,
+                m.Duration,
+                m.PrescribingPhysicianName,
+                m.StartDate,
+                m.StoppedDate,
+                m.IsActive,
+                m.Indication,
+                m.Source,
+                m.UpdatedAt ?? m.CreatedAt)).ToList();
+        }
+
+        List<SharedPrescriptionDto>? sharedPrescriptionDtos = null;
+        if (_shareImportRepo != null)
+        {
+            var shareImports = await _shareImportRepo.Query(s =>
+                    s.PatientId == request.PatientId
+                    && s.Status == ShareImportStatus.Imported
+                    && s.ItemsJson != null)
+                .AsNoTracking()
+                .OrderByDescending(s => s.CompletedAt ?? s.RequestedAt)
+                .Take(20)
+                .ToListAsync(cancellationToken);
+
+            sharedPrescriptionDtos = ExtractSharedPrescriptions(shareImports);
+        }
+
         var personalMedNotes = patient != null ? GetCustomFieldString(patient, "personal_medical_history_notes") : null;
         var familyMedNotes = patient != null ? GetCustomFieldString(patient, "family_medical_history_notes") : null;
 
@@ -1092,9 +1147,81 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
             LatestPhysicalExam: latestPhysicalExamDto,
             Addresses: patient != null ? Commands.RegisterClinicPatientCommandHandler.MapAddresses(patient.Addresses) : null,
             Guardians: patient != null ? Commands.RegisterClinicPatientCommandHandler.MapGuardians(patient.Guardians) : null,
-            HealthScreenings: healthScreeningDtos
+            HealthScreenings: healthScreeningDtos,
+            HomeMedications: homeMedicationDtos,
+            SharedPrescriptions: sharedPrescriptionDtos
         );
     }
+
+    private static List<SharedPrescriptionDto> ExtractSharedPrescriptions(List<ShareImport> imports)
+    {
+        var results = new List<SharedPrescriptionDto>();
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var import in imports)
+        {
+            if (string.IsNullOrWhiteSpace(import.ItemsJson)) continue;
+            List<ShareItemDto>? items;
+            try
+            {
+                items = JsonSerializer.Deserialize<List<ShareItemDto>>(import.ItemsJson);
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
+            if (items == null) continue;
+            foreach (var item in items.Where(i => string.Equals(i.Kind, "prescription", StringComparison.OrdinalIgnoreCase)))
+            {
+                var rxNumber = GetShareAttr(item, "prescriptionNumber") ?? item.Name;
+                var key = GetShareAttr(item, "prescriptionId") ?? $"{rxNumber}|{item.RecordedAtUtc:O}";
+                if (!seenKeys.Add(key)) continue;
+
+                var lines = new List<SharedPrescriptionLineDto>();
+                if (item.Children is { Count: > 0 })
+                {
+                    foreach (var child in item.Children.Where(c => !string.IsNullOrWhiteSpace(c.Name)))
+                    {
+                        var qty = int.TryParse(GetShareAttr(child, "quantity"), out var parsedQty) ? parsedQty : (int?)null;
+                        var isDispensed = bool.TryParse(GetShareAttr(child, "isDispensed"), out var parsedDisp) && parsedDisp;
+                        lines.Add(new SharedPrescriptionLineDto(
+                            child.Name.Trim(),
+                            GetShareAttr(child, "genericName"),
+                            GetShareAttr(child, "brandName"),
+                            GetShareAttr(child, "dosage"),
+                            GetShareAttr(child, "frequency"),
+                            GetShareAttr(child, "duration"),
+                            qty,
+                            child.Notes,
+                            isDispensed));
+                    }
+                }
+                else if (!string.IsNullOrWhiteSpace(item.Name))
+                {
+                    lines.Add(new SharedPrescriptionLineDto(
+                        item.Name.Trim(), null, null, item.Detail, null, null, null, item.Notes, false));
+                }
+
+                results.Add(new SharedPrescriptionDto(
+                    rxNumber,
+                    GetShareAttr(item, "orderingFacilityName"),
+                    GetShareAttr(item, "prescriberName"),
+                    GetShareAttr(item, "diagnosis"),
+                    item.Status,
+                    item.Notes,
+                    item.RecordedAtUtc,
+                    lines));
+            }
+        }
+
+        return results;
+    }
+
+    private static string? GetShareAttr(ShareItemDto item, string key) =>
+        item.Attributes != null && item.Attributes.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val)
+            ? val.Trim()
+            : null;
 
     private static string? GetCustomFieldString(Patient patient, string key)
     {

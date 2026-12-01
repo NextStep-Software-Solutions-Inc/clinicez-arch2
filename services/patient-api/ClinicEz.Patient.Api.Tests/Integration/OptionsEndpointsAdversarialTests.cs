@@ -141,6 +141,7 @@ public sealed class OptionsEndpointsAdversarialTests : IAsyncLifetime
     [InlineData("valid_id_type")]
     [InlineData("medicine_route")]
     [InlineData("medicine_frequency")]
+    [InlineData("address_type")]
     public async Task GetOptionSet_ForStandardSets_Returns200WithDescriptorsAndETag(string optionSet)
     {
         var response = await _host.Client.GetAsync($"/api/v1/options/{optionSet}");

@@ -24,6 +24,8 @@ import {
   validateAddressForm,
   hasAddressValidationErrors,
   isNcrRegion,
+  normalizeAddressType,
+  formatAddressTypeLabel,
   type AddressValidationErrors,
 } from '@utils/addressValidation';
 import { flushAndSyncProfile, deleteProfileListItem } from 'services/api/syncService';
@@ -86,7 +88,9 @@ export default function AddressesScreen() {
   const [validationErrors, setValidationErrors] = useState<AddressValidationErrors>({});
   const sheetRef = useRef<BottomSheetModalType>(null);
 
-  const { selectOptions: typeOptions } = useEhrOptions('address_type');
+  const { selectOptions: typeOptions, loading: loadingTypeOptions } = useEhrOptions('address_type', {
+    valueField: 'code',
+  });
 
   const { control, handleSubmit, reset, watch, setValue, formState: { isDirty } } = useForm<AddressForm>({ defaultValues: EMPTY_FORM });
 
@@ -116,7 +120,7 @@ export default function AddressesScreen() {
   const openEdit = (row: any) => {
     const form: AddressForm = {
       id: row.id,
-      type: row.type ?? 'primary',
+      type: normalizeAddressType(row.type),
       houseNo: row.houseStreet ?? '',
       streetBarangay: row.barangay ?? '',
       cityMunicipality: row.cityMunicipality ?? '',
@@ -165,7 +169,7 @@ export default function AddressesScreen() {
   };
 
   const onSave = handleSubmit(async (data) => {
-    const normalizedType = (['primary', 'secondary'].includes(data.type) ? data.type : 'primary') as 'primary' | 'secondary';
+    const normalizedType = normalizeAddressType(data.type);
     const effectiveSameAsPermanent = normalizedType === 'secondary' && Boolean(data.isSameAsPermanent);
 
     const errors = validateAddressForm({
@@ -258,7 +262,7 @@ export default function AddressesScreen() {
                 : [a.houseStreet, a.barangay].filter(Boolean).join(', ') || 'Address'
             }
             subtitle={[a.cityMunicipality, a.province || a.region].filter(Boolean).join(', ')}
-            badge={a.type === 'primary' ? 'Primary' : 'Secondary'}
+            badge={formatAddressTypeLabel(a.type, typeOptions)}
             onEdit={() => openEdit(a)}
             onDelete={() => onDelete(a.id, a.serverId)}
           />
@@ -279,7 +283,7 @@ export default function AddressesScreen() {
           <Controller control={control} name="type" render={({ field }) => (
             <ProfileFormField
               label="Address Type"
-              value={typeOptions.find(o => o.value === field.value || o.label === field.value)?.label || field.value}
+              value={formatAddressTypeLabel(field.value, typeOptions)}
               onPressIn={() => setTypeModal(true)}
               placeholder="Select type"
               picker
@@ -337,7 +341,7 @@ export default function AddressesScreen() {
                 );
               }
             }}
-            showSameAsPermanentToggle={watch('type') === 'secondary'}
+            showSameAsPermanentToggle={normalizeAddressType(watch('type')) === 'secondary'}
             required
             errors={validationErrors}
           />
@@ -353,8 +357,10 @@ export default function AddressesScreen() {
           visible={typeModal}
           title="Address Type"
           options={typeOptions}
-          selected={field.value}
-          onSelect={(nextType) => {
+          selected={normalizeAddressType(field.value)}
+          loading={loadingTypeOptions}
+          onSelect={(selectedValue) => {
+            const nextType = normalizeAddressType(selectedValue);
             field.onChange(nextType);
             if (nextType !== 'secondary') {
               setValue('isSameAsPermanent', false, { shouldDirty: true });
