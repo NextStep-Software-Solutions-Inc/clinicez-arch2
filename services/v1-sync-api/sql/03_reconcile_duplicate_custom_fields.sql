@@ -79,10 +79,21 @@ DECLARE
     v_mapping_obj   JSONB;
     v_defaults_arr  JSONB;
     v_existing_cond JSONB;
+    v_has_deleted_audit BOOLEAN := false;
     v_step_count    INT := 0;
     v_patients_fixed INT := 0;
     v_defs_deduped   INT := 0;
 BEGIN
+    SELECT (
+        EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'CustomFieldDefinitions' AND column_name = 'DeletedAt'
+        )
+        AND EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'CustomFieldDefinitions' AND column_name = 'DeletedBy'
+        )
+    ) INTO v_has_deleted_audit;
     -- -------------------------------------------------------------------------
     -- 1. Reconcile Patients.CustomFields JSONB (alias folding + college norm)
     -- -------------------------------------------------------------------------
@@ -189,19 +200,35 @@ BEGIN
               AND COALESCE(v_alias_pairs->>lower(trim("FieldKey")), lower(trim("FieldKey"))) = r_group.canonical_key;
 
             -- Soft-delete superseded duplicates first so unique index never collides
-            UPDATE public."CustomFieldDefinitions"
-            SET "IsActive" = false,
-                "IsDeleted" = true,
-                "DeletedAt" = now(),
-                "DeletedBy" = v_actor,
-                "UpdatedAt" = now(),
-                "UpdatedBy" = v_actor
-            WHERE "TenantId" = r_clinic."TenantId"
-              AND "ClinicId" = r_clinic."ClinicId"
-              AND "IsDeleted" = false
-              AND "EntityType" IN ('Patient', 'ClinicPatient')
-              AND COALESCE(v_alias_pairs->>lower(trim("FieldKey")), lower(trim("FieldKey"))) = r_group.canonical_key
-              AND "Id" <> v_keeper_id;
+            IF v_has_deleted_audit THEN
+                EXECUTE '
+                    UPDATE public."CustomFieldDefinitions"
+                    SET "IsActive" = false,
+                        "IsDeleted" = true,
+                        "DeletedAt" = now(),
+                        "DeletedBy" = $1,
+                        "UpdatedAt" = now(),
+                        "UpdatedBy" = $1
+                    WHERE "TenantId" = $2
+                      AND "ClinicId" = $3
+                      AND "IsDeleted" = false
+                      AND "EntityType" IN (''Patient'', ''ClinicPatient'')
+                      AND COALESCE($4->>lower(trim("FieldKey")), lower(trim("FieldKey"))) = $5
+                      AND "Id" <> $6'
+                USING v_actor, r_clinic."TenantId", r_clinic."ClinicId", v_alias_pairs, r_group.canonical_key, v_keeper_id;
+            ELSE
+                UPDATE public."CustomFieldDefinitions"
+                SET "IsActive" = false,
+                    "IsDeleted" = true,
+                    "UpdatedAt" = now(),
+                    "UpdatedBy" = v_actor
+                WHERE "TenantId" = r_clinic."TenantId"
+                  AND "ClinicId" = r_clinic."ClinicId"
+                  AND "IsDeleted" = false
+                  AND "EntityType" IN ('Patient', 'ClinicPatient')
+                  AND COALESCE(v_alias_pairs->>lower(trim("FieldKey")), lower(trim("FieldKey"))) = r_group.canonical_key
+                  AND "Id" <> v_keeper_id;
+            END IF;
 
             GET DIAGNOSTICS v_step_count = ROW_COUNT;
             v_defs_deduped := v_defs_deduped + v_step_count;
@@ -280,14 +307,25 @@ BEGIN
                   AND "IsDeleted" = false
                   AND "CustomFields" ? r_def."FieldKey";
 
-                UPDATE public."CustomFieldDefinitions"
-                SET "IsActive" = false,
-                    "IsDeleted" = true,
-                    "DeletedAt" = now(),
-                    "DeletedBy" = v_actor,
-                    "UpdatedAt" = now(),
-                    "UpdatedBy" = v_actor
-                WHERE "Id" = r_def."Id";
+                IF v_has_deleted_audit THEN
+                    EXECUTE '
+                        UPDATE public."CustomFieldDefinitions"
+                        SET "IsActive" = false,
+                            "IsDeleted" = true,
+                            "DeletedAt" = now(),
+                            "DeletedBy" = $1,
+                            "UpdatedAt" = now(),
+                            "UpdatedBy" = $1
+                        WHERE "Id" = $2'
+                    USING v_actor, r_def."Id";
+                ELSE
+                    UPDATE public."CustomFieldDefinitions"
+                    SET "IsActive" = false,
+                        "IsDeleted" = true,
+                        "UpdatedAt" = now(),
+                        "UpdatedBy" = v_actor
+                    WHERE "Id" = r_def."Id";
+                END IF;
                 v_defs_deduped := v_defs_deduped + 1;
             END LOOP;
         END LOOP;

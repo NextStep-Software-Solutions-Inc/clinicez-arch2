@@ -1369,6 +1369,8 @@ public sealed class Track1ClinicSyncEngine
         var discoveredKeyAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var provisioned = new List<string>();
         var counter = summary.For("CustomFieldDefinition");
+        var hasDeletedAuditCols = await ColumnExistsAsync(v2, "CustomFieldDefinitions", "DeletedAt", ct) &&
+                                  await ColumnExistsAsync(v2, "CustomFieldDefinitions", "DeletedBy", ct);
 
         foreach (var d in defs)
         {
@@ -1430,16 +1432,26 @@ public sealed class Track1ClinicSyncEngine
                 if (duplicates.Count > 0)
                 {
                     var dupIds = duplicates.Select(x => x.Id).ToArray();
-                    await using var dedupCmd = new NpgsqlCommand("""
-                        UPDATE public."CustomFieldDefinitions"
-                        SET "IsActive" = false,
-                            "IsDeleted" = true,
-                            "DeletedAt" = now(),
-                            "DeletedBy" = @actor,
-                            "UpdatedAt" = now(),
-                            "UpdatedBy" = @actor
-                        WHERE "Id" = ANY(@dupIds)
-                        """, v2);
+                    var dedupSql = hasDeletedAuditCols
+                        ? """
+                          UPDATE public."CustomFieldDefinitions"
+                          SET "IsActive" = false,
+                              "IsDeleted" = true,
+                              "DeletedAt" = now(),
+                              "DeletedBy" = @actor,
+                              "UpdatedAt" = now(),
+                              "UpdatedBy" = @actor
+                          WHERE "Id" = ANY(@dupIds)
+                          """
+                        : """
+                          UPDATE public."CustomFieldDefinitions"
+                          SET "IsActive" = false,
+                              "IsDeleted" = true,
+                              "UpdatedAt" = now(),
+                              "UpdatedBy" = @actor
+                          WHERE "Id" = ANY(@dupIds)
+                          """;
+                    await using var dedupCmd = new NpgsqlCommand(dedupSql, v2);
                     dedupCmd.Parameters.AddWithValue("dupIds", dupIds);
                     dedupCmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
                     await dedupCmd.ExecuteNonQueryAsync(ct);
