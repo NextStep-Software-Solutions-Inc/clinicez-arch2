@@ -79,7 +79,7 @@ public static class V1SyncMappingGuideCatalog
                     "Sex maps MALE/M -> Male, FEMALE/F -> Female, INTERSEX -> Intersex, else Unknown.",
                     "BloodType normalizes A_POSITIVE/A+ -> APositive, O_POSITIVE/O+ -> OPositive, UNKNOWN/RH_POSITIVE -> Unknown.",
                     "CivilStatus maps to PascalCase (Single, Married, Widowed, Separated, Divorced, Annulled, Cohabiting, CommonLaw, Other).",
-                    "Institutional fields, secondary address, PhilHealth dependents snapshot, and v1 metadata are stored in sorted CustomFields JSONB."
+                    "Institutional fields, secondary address, primary & first non-primary emergency contact (with relationships normalized to v2 Select options), PhilHealth dependents snapshot, and v1 metadata are stored in sorted CustomFields JSONB."
                 ],
                 Columns:
                 [
@@ -91,9 +91,10 @@ public static class V1SyncMappingGuideCatalog
                     Col("User.bloodType", "BloodType", "e.g. O_POSITIVE / O+ -> OPositive; invalid -> NULL"),
                     Col("User.phone, email, occupation, nationality, religion", "ContactNumber, Email, Occupation, Nationality, Religion", "Trimmed & length-checked to v2 column limits"),
                     Col("User.picture", "AvatarUrl, AvatarEncryptionAlgorithm", "Live HTTPS avatars normalized (drops retired Blob #2 & default Gravatar); Track 3 encrypts legacy blobs into Clinic Cloud Vault"),
-                    Col("UserEmergencyContact (primary)", "EmergencyContactName, EmergencyContactNumber, EmergencyContactRelationship", "Primary contact mirrored onto patient summary columns"),
+                    Col("UserEmergencyContact (primary)", "EmergencyContactName, EmergencyContactNumber, EmergencyContactRelationship", "Primary contact mirrored onto patient summary columns; relationship normalized to v2 Select options"),
+                    Col("UserEmergencyContact (first non-primary)", "CustomFields.secondary_emergency_contact_*", "First active non-primary contact mapped to secondary_emergency_contact_name/relationship/phone/address with normalized relationship"),
                     Col("PhilHealthRecord.pin", "PhilHealthNumber", "Primary PIN mirrored onto patient record"),
-                    Col("UserStudentRecord + UserEmploymentRecord + UserAddress + PhilHealthDependent", "CustomFields", "Sorted JSONB containing institutional, intake, secondary address, and dependents snapshot"),
+                    Col("UserStudentRecord + UserEmploymentRecord + UserAddress + UserEmergencyContact + PhilHealthDependent", "CustomFields", "Sorted JSONB containing institutional, intake, secondary address, primary & secondary emergency contacts, and dependents snapshot"),
                     Col("ClinicPatient.verificationStatus", "VerificationStatus", "VERIFIED -> Verified, PENDING -> PendingVerification, REJECTED -> Rejected")
                 ],
                 ConflictPolicy: "v2-Wins field hash check; protected against v1 soft-delete."
