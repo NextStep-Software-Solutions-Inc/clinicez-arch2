@@ -68,8 +68,9 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         var primaryColor = config.GetSafePrimaryColorHex();
 
         var issuedDateTime = cert.SignedAt ?? cert.CreatedAt;
+        var canonicalTenantId = DocumentAttestationPayloadBuilder.ResolveCanonicalTenantId(cert.TenantId, settings);
         var digest = cert.SecurityDigest ?? _securityService.ComputeDocumentDigest(
-            cert.TenantId,
+            canonicalTenantId,
             "MED-CERT",
             cert.CertificateNumber,
             cert.PatientId,
@@ -714,9 +715,10 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
 
         var issuedDateTime = referral.SignedAt ?? referral.CreatedAt;
         var prcLicense = doctor?.PrcLicenseNumber ?? referral.ReferringDoctorPrcNumber ?? "PRC-DOCTOR";
+        var canonicalTenantId = DocumentAttestationPayloadBuilder.ResolveCanonicalTenantId(referral.TenantId, settings);
 
         var digest = referral.SecurityDigest ?? _securityService.ComputeDocumentDigest(
-            referral.TenantId,
+            canonicalTenantId,
             "REFERRAL",
             referral.ReferralNumber,
             referral.PatientId,
@@ -1129,8 +1131,9 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
             complianceNotice = "Official Clinic EZ Statement of Account & Billing Invoice • Valid for healthcare accounting under RA 8792 & RA 10173";
         }
 
+        var canonicalTenantId = DocumentAttestationPayloadBuilder.ResolveCanonicalTenantId(invoice.TenantId, settings);
         var digest = _securityService.ComputeDocumentDigest(
-            invoice.TenantId ?? settings.TenantId,
+            canonicalTenantId,
             digestDocType,
             digestDocNumber,
             invoice.PatientId,

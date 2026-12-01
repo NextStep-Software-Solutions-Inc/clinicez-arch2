@@ -6,6 +6,7 @@ import { joinApiUrl, stripMarkdownSingleLine, type EhrOptionDescriptor } from '@
 import { getPortalApiUrl } from '@/utils/domain';
 import { useEhrOptions } from '@/hooks/useEhrOptions';
 import { SelectField } from '@/components/ui/select';
+import { ClinicEzMark } from '@/components/ClinicEzLogo';
 import {
   CheckCircle,
   AlertTriangle,
@@ -327,17 +328,19 @@ export default function RxVerifyClient({
     <div className="min-h-screen bg-background text-foreground py-8 px-4 sm:px-6 lg:px-8">
       <div className="max-w-4xl mx-auto space-y-6">
         {/* Top Header */}
-        <header className="bg-card rounded-xl shadow-sm border border-border p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center text-primary-foreground font-black text-2xl shadow-sm">
-              ℞
-            </div>
+        <header className="bg-card rounded-2xl shadow-sm border border-border p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <ClinicEzMark
+              variant="squircle"
+              data-testid="clinicez-brand-mark"
+              className="w-11 h-11 shrink-0 shadow-sm"
+            />
             <div>
               <h1 className="text-xl font-extrabold text-foreground tracking-tight">
-                Prescription Verification
+                Clinic EZ Prescription Verification
               </h1>
               <p className="text-xs text-muted-foreground font-medium">
-                Official electronic prescription verification • ClinicEZ
+                Official electronic prescription verification portal
               </p>
             </div>
           </div>
@@ -930,7 +933,7 @@ export default function RxVerifyClient({
 
         {/* Footer */}
         <footer className="text-center text-xs text-muted-foreground py-4 border-t border-border">
-          Official prescription verification powered by ClinicEZ. Compliant with Department of Health (DOH) and FDA guidelines.
+          Official prescription verification powered by Clinic EZ. Compliant with Department of Health (DOH) and FDA guidelines.
         </footer>
       </div>
     </div>

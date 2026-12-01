@@ -37,6 +37,7 @@ public sealed class Track2PatientSyncEngine
         public Stopwatch Stopwatch { get; init; } = null!;
         public SyncRunSummary Summary { get; init; } = null!;
         public bool TrackLiveProgress { get; init; }
+        public bool ForceRemigrate { get; init; }
         public int StageIndex { get; set; }
         public int TotalStages { get; set; }
         public string StageName { get; set; } = string.Empty;
@@ -44,6 +45,7 @@ public sealed class Track2PatientSyncEngine
     }
 
     private int EffectiveBatchSize => ActiveRunProgress.Value?.BatchSize ?? DefaultBatchSize;
+    private bool IsForceRemigrate => ActiveRunProgress.Value?.ForceRemigrate == true;
 
     private async Task BeginStageAsync(
         int stageIndex,
@@ -162,7 +164,8 @@ public sealed class Track2PatientSyncEngine
         string triggeredBy,
         CancellationToken ct,
         Guid? existingRunId = null,
-        int? batchSizeOverride = null)
+        int? batchSizeOverride = null,
+        bool forceRemigrate = false)
     {
         var isDryRun = string.Equals(mode, SyncRunMode.DryRun, StringComparison.OrdinalIgnoreCase);
         var isIncremental = string.Equals(mode, SyncRunMode.Incremental, StringComparison.OrdinalIgnoreCase);
@@ -188,7 +191,11 @@ public sealed class Track2PatientSyncEngine
             PercentComplete = 0,
             LastProgressAtUtc = DateTimeOffset.UtcNow
         };
-        summary.AppendVerboseLog($"Initialized Track 2 {mode} (scope: {binding.PatientCohortMode}, batch size: {effectiveBatchSize}, dryRun: {isDryRun})");
+        summary.AppendVerboseLog($"Initialized Track 2 {mode} (scope: {binding.PatientCohortMode}, batch size: {effectiveBatchSize}, dryRun: {isDryRun}, forceRemigrate: {forceRemigrate})");
+        if (forceRemigrate)
+        {
+            summary.Notes.Add("Force Re-Migrate enabled: previously v1-migrated records will be re-applied without overwriting non-migrated v2 records.");
+        }
 
         var runId = existingRunId ?? await _ledger.StartRunAsync(binding.Id, mode, sampleLimit, triggeredBy, ct, summary);
         var sw = Stopwatch.StartNew();
@@ -200,7 +207,8 @@ public sealed class Track2PatientSyncEngine
             BatchSize = effectiveBatchSize,
             Stopwatch = sw,
             Summary = summary,
-            TrackLiveProgress = !isIncremental
+            TrackLiveProgress = !isIncremental,
+            ForceRemigrate = forceRemigrate
         };
 
         try
@@ -1537,7 +1545,7 @@ public sealed class Track2PatientSyncEngine
 
                 if (existsInV2 && storedHashes.TryGetValue(v1Key, out var prevHash))
                 {
-                    if (!forceV1OnConflict && string.Equals(prevHash.V1PayloadHash, v1Hash, StringComparison.Ordinal))
+                    if (!forceV1OnConflict && !IsForceRemigrate && string.Equals(prevHash.V1PayloadHash, v1Hash, StringComparison.Ordinal))
                     {
                         counter.Unchanged++;
                         if (!isDryRun && (!existingIdMap.TryGetValue(v1Key, out var mappedId) || mappedId != targetId))
@@ -1557,7 +1565,7 @@ public sealed class Track2PatientSyncEngine
                         if (string.Equals(legacyLiveHash, prevHash.V2ExpectedHash, StringComparison.Ordinal))
                         {
                             matchesExpected = true;
-                            if (!forceV1OnConflict && changed.Count == 0)
+                            if (!forceV1OnConflict && !IsForceRemigrate && changed.Count == 0)
                             {
                                 counter.Unchanged++;
                                 if (!isDryRun) ledgerUpdates.Add((v1Key, targetId, v1Hash, v1Hash));
@@ -4602,7 +4610,7 @@ public sealed class Track2PatientSyncEngine
 
                 if (existsInV2 && storedHashes.TryGetValue(c.V1Id, out var prevHash))
                 {
-                    if (!forceV1OnConflict && string.Equals(prevHash.V1PayloadHash, v1Hash, StringComparison.Ordinal))
+                    if (!forceV1OnConflict && !IsForceRemigrate && string.Equals(prevHash.V1PayloadHash, v1Hash, StringComparison.Ordinal))
                     {
                         counter.Unchanged++;
                         if (!isDryRun && (!existingIdMap.TryGetValue(c.V1Id, out var mappedId) || mappedId != targetId))

@@ -67,7 +67,7 @@ public sealed class DocumentAttestationBackfillAndLogoTests
     }
 
     [Fact]
-    public async Task Backfill_Attests_Migrated_V1_MedCerts_OlderThan365Days_And_Beyond500Rows_With_ClinicLogoUrl_Idempotently()
+    public async Task Backfill_Attests_Migrated_V1_MedCerts_OlderThan365Days_And_Beyond500Rows_With_CanonicalTenantGuid_Idempotently()
     {
         var dbName = $"Backfill_V1_MedCerts_{Guid.NewGuid():N}";
         var clinicId = Guid.NewGuid();
@@ -184,7 +184,7 @@ public sealed class DocumentAttestationBackfillAndLogoTests
 
         await hostedService.BackfillAsync(CancellationToken.None);
 
-        // Assert 1: All 520 certificates are attested with 1 outbox message each and ClinicLogoUrl populated
+        // Assert 1: All 520 certificates are attested with 1 outbox message each and canonical GUID TenantId
         using (var scope = provider.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -195,15 +195,16 @@ public sealed class DocumentAttestationBackfillAndLogoTests
             attestationMessages.Should().HaveCount(520, "all 520 historical v1 certificates (>365 days and >500 cap) must be attested exactly once");
 
             var legacyOutbox = attestationMessages.Single(m => m.CorrelationId == legacyCertId);
-            var legacyPayload = InteropEnvelope.FromJson(legacyOutbox.EnvelopeJson).GetPayload<DocumentAttestationPublishedPayload>();
+            var legacyEnvelope = InteropEnvelope.FromJson(legacyOutbox.EnvelopeJson);
+            var legacyPayload = legacyEnvelope.GetPayload<DocumentAttestationPublishedPayload>();
+            legacyEnvelope.From.TenantId.Should().Be(tenantId);
+            legacyPayload.TenantId.Should().Be(tenantId);
             legacyPayload.SecurityDigest.Should().Be(legacyHexDigest, "existing non-empty digest on already-migrated rows must be preserved for printed QR codes");
-            legacyPayload.ClinicLogoUrl.Should().Be(ValidOnePixelPngDataUri);
             legacyPayload.DocumentNumber.Should().Be("V1-MC-000001");
 
             var nullDigestOutbox = attestationMessages.Single(m => m.CorrelationId == nullDigestOldCertId);
             var nullDigestPayload = InteropEnvelope.FromJson(nullDigestOutbox.EnvelopeJson).GetPayload<DocumentAttestationPublishedPayload>();
             nullDigestPayload.SecurityDigest.Should().StartWith(DocumentSecurityService.SecurityDigestPrefix);
-            nullDigestPayload.ClinicLogoUrl.Should().Be(ValidOnePixelPngDataUri);
 
             var unattestedRemaining = await db.MedicalCertificates.IgnoreQueryFilters()
                 .CountAsync(m => m.PortalAttestedAt == null);
@@ -224,80 +225,137 @@ public sealed class DocumentAttestationBackfillAndLogoTests
     }
 
     [Fact]
-    public async Task Updating_PrimaryLogoUrl_Resets_PortalAttestedAt_So_Next_Sweep_Republishes_Updated_Logo()
+    public async Task Backfill_And_Interceptor_Resolve_Canonical_TenantGuid_When_Migrated_V1_Documents_Store_TenantSlug()
     {
-        var dbName = $"LogoUpdate_Reattest_{Guid.NewGuid():N}";
+        var dbName = $"SlugToGuid_Attest_{Guid.NewGuid():N}";
         var clinicId = Guid.NewGuid();
-        var tenantId = Guid.NewGuid().ToString();
+        var canonicalTenantGuid = Guid.NewGuid().ToString("D");
+        const string legacyTenantSlug = "ustp-cdo";
         var securityService = new DocumentSecurityService();
 
-        await using var provider = BuildServiceProvider(dbName, clinicId, tenantId, securityService);
+        await using var provider = BuildServiceProvider(dbName, clinicId, canonicalTenantGuid, securityService);
 
-        Guid certId;
-        using (var scope = provider.CreateScope())
+        var v1CertId = Guid.NewGuid();
+        var v1LabOrderId = Guid.NewGuid();
+        const string existingHexDigest = "0e2af9d2a26b44556677889900aabbccddeeff00112233445566778899aabbcc";
+
+        // Seed clinic with canonical GUID TenantId and migrated v1 rows stamped with tenant slug "ustp-cdo"
+        var rawConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new[] { new KeyValuePair<string, string?>("DbSchema", "public") })
+            .Build();
+        var rawClinicCtx = Substitute.For<IClinicContext>();
+        rawClinicCtx.ClinicId.Returns(clinicId);
+        rawClinicCtx.TenantId.Returns(canonicalTenantGuid);
+        var rawOptions = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(dbName)
+            .Options;
+
+        await using (var rawDb = new ApplicationDbContext(rawOptions, rawConfig, rawClinicCtx))
         {
-            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var settings = new FacilitySettings
+            rawDb.Settings.Add(new FacilitySettings
             {
                 Id = Guid.NewGuid(),
-                TenantId = tenantId,
+                TenantId = canonicalTenantGuid,
+                TenantSlug = legacyTenantSlug,
                 ClinicId = clinicId,
-                ClinicName = "Dynamic Logo Clinic",
-                PrimaryLogoUrl = "https://cdn.clinic.ph/logo-v1.png"
-            };
-            var cert = new MedicalCertificate
+                ClinicName = "USTP CDO Medical Clinic"
+            });
+
+            rawDb.MedicalCertificates.Add(new MedicalCertificate
             {
-                Id = Guid.NewGuid(),
-                TenantId = tenantId,
+                Id = v1CertId,
+                TenantId = legacyTenantSlug,
                 ClinicId = clinicId,
-                CertificateNumber = "MC-LOGO-0001",
+                CertificateNumber = "EZC470QH5-V1-5",
                 PatientId = Guid.NewGuid(),
-                PatientName = "Jane Doe",
+                PatientName = "Juan Dela Cruz",
                 DoctorId = Guid.NewGuid(),
                 DoctorName = "Dr. Maria Reyes",
-                PrcLicenseNumber = "PRC-44444",
-                Diagnosis = "Cleared",
+                PrcLicenseNumber = "PRC-55555",
+                Diagnosis = "Fit for school",
                 IsSigned = true,
-                SignedAt = DateTime.UtcNow
-            };
-            certId = cert.Id;
-            db.Settings.Add(settings);
-            db.MedicalCertificates.Add(cert);
-            await db.SaveChangesAsync();
+                SignedAt = DateTime.UtcNow.AddDays(-400),
+                CreatedAt = DateTime.UtcNow.AddDays(-400),
+                SecurityDigest = existingHexDigest,
+                PortalAttestedAt = null
+            });
 
-            cert.PortalAttestedAt.Should().NotBeNull();
+            rawDb.LabOrders.Add(new LabOrder
+            {
+                Id = v1LabOrderId,
+                TenantId = legacyTenantSlug,
+                ClinicId = clinicId,
+                OrderNumber = "V1-LAB-1005",
+                PatientId = Guid.NewGuid(),
+                PatientName = "Juan Dela Cruz",
+                OrderedByDoctorName = "Dr. Maria Reyes",
+                OrderDate = DateTime.UtcNow.AddDays(-400),
+                IsSigned = true,
+                PortalAttestedAt = null
+            });
+
+            await rawDb.SaveChangesAsync();
         }
 
-        // Update PrimaryLogoUrl through tracked FacilitySettings save
-        using (var scope = provider.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var settings = await db.Settings.IgnoreQueryFilters().SingleAsync(s => s.ClinicId == clinicId);
-            settings.PrimaryLogoUrl = "https://cdn.clinic.ph/logo-v2.png";
-            await db.SaveChangesAsync();
-
-            var cert = await db.MedicalCertificates.IgnoreQueryFilters().SingleAsync(c => c.Id == certId);
-            cert.PortalAttestedAt.Should().BeNull("changing PrimaryLogoUrl must clear PortalAttestedAt so existing attestations are refreshed");
-        }
-
-        // Sweep republishes with new logo
+        // Act 1: Backfill drains migrated slug-stamped records using canonical GUID TenantId
         var hostedService = new ClinicPortalStartupBackfillHostedService(
             provider,
             NullLogger<ClinicPortalStartupBackfillHostedService>.Instance);
-        var refreshed = await hostedService.BackfillPendingDocumentAttestationsAsync(CancellationToken.None);
-        refreshed.Should().Be(1);
+
+        var attestedCount = await hostedService.BackfillPendingDocumentAttestationsAsync(CancellationToken.None);
+        attestedCount.Should().Be(2);
 
         using (var scope = provider.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var messages = await db.InteropOutbox
-                .Where(m => m.Type == InteropTypes.DocumentAttestationPublished && m.CorrelationId == certId)
-                .OrderBy(m => m.CreatedAtUtc)
-                .ToListAsync();
+            var certOutbox = await db.InteropOutbox.SingleAsync(m =>
+                m.Type == InteropTypes.DocumentAttestationPublished && m.CorrelationId == v1CertId);
+            var certEnvelope = InteropEnvelope.FromJson(certOutbox.EnvelopeJson);
+            var certPayload = certEnvelope.GetPayload<DocumentAttestationPublishedPayload>();
 
-            messages.Should().HaveCount(2);
-            var latestPayload = InteropEnvelope.FromJson(messages.Last().EnvelopeJson).GetPayload<DocumentAttestationPublishedPayload>();
-            latestPayload.ClinicLogoUrl.Should().Be("https://cdn.clinic.ph/logo-v2.png");
+            certEnvelope.From.TenantId.Should().Be(canonicalTenantGuid, "interop-hub OwnershipValidator requires canonical Tenant GUID");
+            certPayload.TenantId.Should().Be(canonicalTenantGuid, "portal-api DocumentAttestationPublishedHandler requires canonical Tenant GUID");
+            certPayload.DocumentNumber.Should().Be("EZC470QH5-V1-5");
+            certPayload.SecurityDigest.Should().Be(existingHexDigest);
+            DocumentSecurityService.VerifyShortSignature(certPayload.SecurityDigest, "0e2af9d2a26b").Should().BeTrue();
+
+            var labOutbox = await db.InteropOutbox.SingleAsync(m =>
+                m.Type == InteropTypes.DocumentAttestationPublished && m.CorrelationId == v1LabOrderId);
+            var labEnvelope = InteropEnvelope.FromJson(labOutbox.EnvelopeJson);
+            var labPayload = labEnvelope.GetPayload<DocumentAttestationPublishedPayload>();
+            labEnvelope.From.TenantId.Should().Be(canonicalTenantGuid);
+            labPayload.TenantId.Should().Be(canonicalTenantGuid);
+        }
+
+        // Act 2: Real-time SaveChanges interceptor also resolves canonical GUID when saving a slug-stamped certificate
+        var liveCertId = Guid.NewGuid();
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.MedicalCertificates.Add(new MedicalCertificate
+            {
+                Id = liveCertId,
+                TenantId = legacyTenantSlug,
+                ClinicId = clinicId,
+                CertificateNumber = "EZC470QH5-V1-6",
+                PatientId = Guid.NewGuid(),
+                PatientName = "Maria Santos",
+                DoctorId = Guid.NewGuid(),
+                DoctorName = "Dr. Maria Reyes",
+                PrcLicenseNumber = "PRC-55555",
+                Diagnosis = "Cleared",
+                IsSigned = true,
+                SignedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+
+            var liveOutbox = await db.InteropOutbox.SingleAsync(m =>
+                m.Type == InteropTypes.DocumentAttestationPublished && m.CorrelationId == liveCertId);
+            var liveEnvelope = InteropEnvelope.FromJson(liveOutbox.EnvelopeJson);
+            var livePayload = liveEnvelope.GetPayload<DocumentAttestationPublishedPayload>();
+
+            liveEnvelope.From.TenantId.Should().Be(canonicalTenantGuid);
+            livePayload.TenantId.Should().Be(canonicalTenantGuid);
         }
     }
 

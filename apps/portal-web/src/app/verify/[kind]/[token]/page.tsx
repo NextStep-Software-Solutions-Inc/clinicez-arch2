@@ -22,6 +22,32 @@ const VALID_KINDS = new Set([
   'receipt', 'billing-receipt', 'invoice',
 ]);
 
+function formatKindLabel(kind: string): string {
+  switch (kind) {
+    case 'med-cert':
+    case 'medical-certificate':
+    case 'medcert':
+      return 'Medical Certificate';
+    case 'rx':
+    case 'prescription':
+      return 'Electronic Prescription';
+    case 'referral':
+    case 'ref':
+      return 'Clinical Referral Letter';
+    case 'lab-order':
+    case 'lab':
+    case 'lab-report':
+    case 'laboratory':
+      return 'Laboratory Report';
+    case 'receipt':
+    case 'billing-receipt':
+    case 'invoice':
+      return 'Official Billing Receipt';
+    default:
+      return 'Clinical Document';
+  }
+}
+
 export async function generateMetadata({ params }: DynamicVerifyPageProps) {
   const { kind: rawKind, token: rawToken } = await params;
   const kind = (rawKind || '').trim().toLowerCase();
@@ -29,21 +55,21 @@ export async function generateMetadata({ params }: DynamicVerifyPageProps) {
 
   if (!VALID_KINDS.has(kind)) {
     return {
-      title: 'Invalid Document Kind - Clinic EZ Public Registry',
-      description: 'The requested document category is unrecognized.',
+      title: 'Invalid Document Type - Clinic EZ',
+      description: 'The requested document type is unrecognized.',
     };
   }
 
   if (kind === 'rx' || kind === 'prescription') {
     return {
-      title: `Verify Prescription (${token}) - Clinic EZ Interop Portal`,
-      description: `Official Philippine electronic prescription verification for external pharmacists. Token: ${token}`,
+      title: `Verify Prescription (${token}) - Clinic EZ`,
+      description: `Official electronic prescription verification on Clinic EZ for reference ${token}.`,
     };
   }
 
   return {
-    title: `Verify ${kind.toUpperCase()} (${token}) - Clinic EZ Public Registry`,
-    description: `Official Philippine healthcare document cryptographic verification portal for ${kind}.`,
+    title: `Verify ${formatKindLabel(kind)} (${token}) - Clinic EZ`,
+    description: `Verify the authenticity of this Clinic EZ ${formatKindLabel(kind).toLowerCase()}.`,
   };
 }
 
@@ -174,18 +200,18 @@ export default async function DynamicVerifyPage({ params, searchParams }: Dynami
         isVerified: false,
         requiresSignatureSeal: true,
         statusCode: 409,
-        documentType: `${kind.toUpperCase()} Document`,
+        documentType: formatKindLabel(kind),
         documentNumber: token,
-        facilityName: 'Multiple Facilities Registered',
+        facilityName: 'Multiple Clinics Registered',
         facilityAddress: '—',
         patientMaskedName: '—',
         doctorName: '—',
         doctorPrcLicense: '—',
         issueDate: '—',
-        status: 'Action Required: Security Seal Verification',
+        status: 'Verification Code Required',
         securityDigest: token,
         verificationMessage:
-          'This document reference is shared across multiple clinic branches. Please enter the cryptographic security seal printed on your official document to complete verification.',
+          'This document number is shared across more than one clinic. Please enter the verification code printed on your official document to complete verification.',
         notes: null,
       };
     } else {
@@ -197,19 +223,19 @@ export default async function DynamicVerifyPage({ params, searchParams }: Dynami
     const errorMsg =
       err?.message && !err.message.startsWith('API returned')
         ? err.message
-        : 'Unable to verify this document reference against the Clinic EZ registry. Please confirm the verification token on the printed document or contact the issuing healthcare facility directly.';
+        : 'We could not verify this document in the Clinic EZ registry. Please double-check the reference number on the printed document or contact the issuing clinic.';
 
     verificationData = {
       isVerified: false,
-      documentType: `${kind.toUpperCase()} Document`,
+      documentType: formatKindLabel(kind),
       documentNumber: token,
-      facilityName: 'Not Found in Registry',
+      facilityName: 'Not Found',
       facilityAddress: '—',
       patientMaskedName: '—',
       doctorName: '—',
       doctorPrcLicense: '—',
       issueDate: '—',
-      status: 'Unverified / Record Not Found',
+      status: 'Not Found',
       securityDigest: token,
       verificationMessage: errorMsg,
       notes: null,

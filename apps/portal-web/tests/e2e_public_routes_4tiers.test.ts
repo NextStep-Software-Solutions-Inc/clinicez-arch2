@@ -259,14 +259,15 @@ describe("Tier 1: Canonical Public Route Existence & Happy Path", () => {
     test("T1.4.1: Bare /verify renders manual lookup form with document-type selector", async () => {
       const jsx = await VerifyIndexPage({ searchParams: Promise.resolve({}) });
       const html = renderToString(jsx);
-      expect(html).toContain("Philippine National Health Document Registry");
+      expect(html).toContain("Document Verification Portal");
+      expect(html).toContain("Clinic EZ");
       expect(html).toContain('id="doc-type-select"');
       expect(html).toContain('role="combobox"');
-      expect(html).toContain("Auto-detect (Universal Registry)");
+      expect(html).toContain("Auto-detect document type");
       expect(DOCUMENT_CATEGORY_OPTIONS.map((opt) => opt.label)).toEqual(
         expect.arrayContaining([
-          "Auto-detect (Universal Registry)",
-          "Electronic Prescription (RA 6675)",
+          "Auto-detect document type",
+          "Electronic Prescription",
           "Medical Certificate",
         ])
       );
@@ -348,7 +349,7 @@ describe("Tier 1: Canonical Public Route Existence & Happy Path", () => {
       try {
         const jsx = await VerifyIndexPage({ searchParams: Promise.resolve({ ref: "SHARED-001" }) });
         const html = renderToString(jsx);
-        expect(html).toContain("SECURITY SEAL CONFIRMATION REQUIRED");
+        expect(html).toContain("Verification Code Required");
         expect(html).toContain("SHARED-001");
       } finally {
         globalThis.fetch = originalFetch;
@@ -357,7 +358,7 @@ describe("Tier 1: Canonical Public Route Existence & Happy Path", () => {
 
     test("T1.4.6: generateMetadata for /verify?ref=... includes document reference in title", async () => {
       const meta = await generateVerifyMetadata({ searchParams: Promise.resolve({ ref: "REF-999" }) });
-      expect(meta.title).toBe("Verify Medical Document (REF-999) - Clinic EZ Public Registry");
+      expect(meta.title).toBe("Verify Document (REF-999) - Clinic EZ");
     });
   });
 
@@ -441,12 +442,12 @@ describe("Tier 1: Canonical Public Route Existence & Happy Path", () => {
       }
     });
 
-    test("T1.5.4: generateMetadata for kind=rx includes external pharmacist subtitle", async () => {
+    test("T1.5.4: generateMetadata for kind=rx includes clean Clinic EZ prescription title", async () => {
       const meta = await generateDynamicVerifyMetadata({
         params: Promise.resolve({ kind: "rx", token: "RX-100" }),
       });
-      expect(meta.title).toBe("Verify Prescription (RX-100) - Clinic EZ Interop Portal");
-      expect(meta.description).toContain("external pharmacists");
+      expect(meta.title).toBe("Verify Prescription (RX-100) - Clinic EZ");
+      expect(meta.description).toContain("electronic prescription verification");
     });
 
     test("T1.5.5: Dispensed status displays clear 'Already Dispensed' warning banner", () => {
@@ -641,11 +642,11 @@ describe("Tier 1: Canonical Public Route Existence & Happy Path", () => {
       }
     });
 
-    test("T1.6.6: Dynamic verify metadata renders uppercase document kind in title", async () => {
+    test("T1.6.6: Dynamic verify metadata renders human-readable document kind in title", async () => {
       const meta = await generateDynamicVerifyMetadata({
         params: Promise.resolve({ kind: "referral", token: "REF-100" }),
       });
-      expect(meta.title).toBe("Verify REFERRAL (REF-100) - Clinic EZ Public Registry");
+      expect(meta.title).toBe("Verify Clinical Referral Letter (REF-100) - Clinic EZ");
     });
   });
 
@@ -969,14 +970,14 @@ describe("Tier 2: Boundary Value Analysis & Corner Cases", () => {
 
   // Feature 4 Boundaries: /verify & ?sig=... (8 tests)
   describe("Feature 4 Boundaries: Document Verify & Signature Seals", () => {
-    test("T2.4.1: Unregistered reference query renders 'Unverified / Record Not Found'", async () => {
+    test("T2.4.1: Unregistered reference query renders 'Document Not Found'", async () => {
       const originalFetch = globalThis.fetch;
       globalThis.fetch = mock(async () => new Response("Not found", { status: 404 })) as any;
 
       try {
         const jsx = await VerifyIndexPage({ searchParams: Promise.resolve({ ref: "GHOST-REF" }) });
         const html = renderToString(jsx);
-        expect(html).toContain("Unverified Reference");
+        expect(html).toContain("Document Not Found");
         expect(html).toContain("GHOST-REF");
       } finally {
         globalThis.fetch = originalFetch;
@@ -1207,7 +1208,7 @@ describe("Tier 2: Boundary Value Analysis & Corner Cases", () => {
         });
         const html = renderToString(jsx);
         expect(html).toContain("GHOST-TOKEN");
-        expect(html).toContain("Unverified Reference");
+        expect(html).toContain("Document Not Found");
       } finally {
         globalThis.fetch = originalFetch;
       }
@@ -1443,13 +1444,13 @@ describe("Tier 3: Cross-Feature Combinations & Pairwise Interactions", () => {
 
     test("T3.3.3: Reference Number input has accessible label and placeholder", () => {
       const html = renderToString(React.createElement(VerifyLookupClient));
-      expect(html).toContain("Reference Number or Security Digest");
-      expect(html).toContain("e.g. MC-20261004-0001, RX-20261004-0001, or SEC-SHA256-...");
+      expect(html).toContain("Document Reference Number");
+      expect(html).toContain("e.g. MC-20261004-0001");
     });
 
-    test("T3.3.4: Security seal input specifies 12-character format helper", () => {
+    test("T3.3.4: Verification code input specifies optional 12-character example", () => {
       const html = renderToString(React.createElement(VerifyLookupClient));
-      expect(html).toContain("Security Seal Signature (Optional, for disambiguating multi-branch documents)");
+      expect(html).toContain("Verification Code");
       expect(html).toContain("4FA8B19C30E2");
     });
 
@@ -1473,8 +1474,8 @@ describe("Tier 3: Cross-Feature Combinations & Pairwise Interactions", () => {
       };
 
       const html = renderToString(React.createElement(VerifyClient, { token: "SHARED-001", data: data as any }));
-      expect(html).toContain("SECURITY SEAL CONFIRMATION REQUIRED");
-      expect(html).toContain("Verify Seal");
+      expect(html).toContain("Verification Code Required");
+      expect(html).toContain("Confirm Code");
     });
 
     test("T3.4.2: VerifyClient preserves token and initialSig in form state", () => {
@@ -1900,7 +1901,8 @@ describe("Tier 4: Real-World Scenarios & Live Server Smoke Matrix", () => {
     test("T4.3.1: Step 1 - User opens universal document registry lookup form at /verify", async () => {
       const jsx = await VerifyIndexPage({ searchParams: Promise.resolve({}) });
       const html = renderToString(jsx);
-      expect(html).toContain("Philippine National Health Document Registry");
+      expect(html).toContain("Document Verification Portal");
+      expect(html).toContain("Clinic EZ");
     });
 
     test("T4.3.2: Step 2 - Form routes Medical Certificate to /verify/med-cert/{ref}", () => {
@@ -1967,7 +1969,7 @@ describe("Tier 4: Real-World Scenarios & Live Server Smoke Matrix", () => {
       };
 
       const html = renderToString(React.createElement(VerifyClient, { token: "MC-SHARED", data: data as any }));
-      expect(html).toContain("please enter the printed Security Seal or Signature");
+      expect(html).toContain("enter the verification code printed on the physical document");
     });
 
     test("T4.3.7: Step 7 - Print/Save button allows saving official verification audit sheet", () => {

@@ -1828,6 +1828,153 @@ public sealed class Track1ClinicSyncIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task ForceRemigrate_ReappliesOnlyPreviouslyMigratedRecords_UpgradesSlugTenantId_ResetsPortalAttestedAt_AndProtectsNativeV2Records()
+    {
+        await using var fx = await CreateInitializedTrack1FixtureAsync();
+        var canonicalTenantGuid = Guid.NewGuid().ToString("D");
+
+        // Extend test clinic schema with Settings (canonical GUID TenantId), PortalAttestedAt columns, and interop_outbox
+        const string emptyJson = "{}";
+        await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, $"""
+            CREATE TABLE IF NOT EXISTS public."Settings" (
+                "Id" UUID PRIMARY KEY,
+                "ClinicId" UUID NOT NULL,
+                "ClinicName" TEXT NOT NULL,
+                "TenantId" TEXT NOT NULL,
+                "TenantSlug" TEXT,
+                "IsDeleted" BOOLEAN NOT NULL DEFAULT FALSE
+            );
+            INSERT INTO public."Settings" ("Id","ClinicId","ClinicName","TenantId","TenantSlug","IsDeleted")
+            VALUES ('{Guid.NewGuid()}','{V2ClinicId}','USTP CDO Clinic','{canonicalTenantGuid}','{V2TenantId}',false);
+
+            ALTER TABLE public."MedicalCertificates" ADD COLUMN IF NOT EXISTS "PortalAttestedAt" TIMESTAMPTZ;
+            ALTER TABLE public."Consultations" ADD COLUMN IF NOT EXISTS "PortalAttestedAt" TIMESTAMPTZ;
+            ALTER TABLE public."LabOrders" ADD COLUMN IF NOT EXISTS "PortalAttestedAt" TIMESTAMPTZ;
+
+            CREATE TABLE IF NOT EXISTS public.interop_outbox (
+                "MessageId" UUID PRIMARY KEY,
+                "Type" VARCHAR(128) NOT NULL,
+                "CorrelationId" UUID,
+                "DispatchedAtUtc" TIMESTAMPTZ,
+                "EnvelopeJson" TEXT NOT NULL DEFAULT '{emptyJson}'
+            );
+            """);
+
+        // Seed 1 v1 patient with a consultation, lab order, and medical certificate
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, """
+            INSERT INTO public."User" (id, "firstName", "lastName", email, "isActive")
+            VALUES (9010, 'Elena', 'Santos', 'elena.santos@ustp.edu.ph', true);
+            INSERT INTO public."ClinicPatient" (id, "clinicId", "patientId", "isActive")
+            VALUES (9010, 3, 9010, true);
+            INSERT INTO public."ConsultationTicket" (id, "clinicId", "clinicPatientId", "isActive", "status", "createdAt", "updatedAt")
+            VALUES (9010, 3, 9010, true, 'COMPLETED', now() - interval '400 days', now() - interval '400 days');
+            INSERT INTO public."ClinicLaboratoryRequest" (id, "clinicId", "clinicPatientId", "consultationTicketId", "serialNumber", impression, "isActive", "createdAt", "updatedAt")
+            VALUES (9010, 3, 9010, 9010, 'LAB9010', 'CBC', true, now() - interval '400 days', now() - interval '400 days');
+            INSERT INTO public."ClinicMedicalCertificate" (id, "clinicId", "clinicPatientId", "consultationTicketId", "serialNumber", impression, remarks, "isActive", "createdAt", "updatedAt")
+            VALUES (5, 3, 9010, 9010, 'EZC470QH5', 'Fit for enrollment', 'Cleared', true, now() - interval '400 days', now() - interval '400 days');
+            """);
+
+        // Binding stores legacy slug ("ustp-cdo-tenant") in V2TenantId
+        var binding = await CreateClinicBindingAsync(fx, "USTP Slug Binding");
+
+        // Initial backfill succeeds and maps rows into sync_row_hashes
+        var run1 = await fx.Coordinator.ExecuteAsync(
+            binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false,
+            triggeredBy: "test-initial", ct: CancellationToken.None);
+        Assert.Equal(SyncRunStatus.Completed, run1.Status);
+
+        var migratedMcId = DeterministicUuid.SharedMedicalCertificateId(V2ClinicId, 5);
+        var migratedConsultId = DeterministicUuid.SharedConsultationId(V2ClinicId, 9010);
+        var migratedLabId = DeterministicUuid.SharedLabOrderId(V2ClinicId, "lab", 9010);
+        var migratedPatientId = DeterministicUuid.ClinicPatientId(V2ClinicId, 9010);
+
+        // Simulate legacy pre-fix state on migrated rows: slug TenantId, pre-populated hex digest, stale PortalAttestedAt, and stuck unsent outbox row
+        const string legacyHexDigest = "0e2af9d2a26b44556677889900aabbccddeeff00112233445566778899aabbcc";
+        var nativePatientId = Guid.NewGuid();
+        var nativeMcId = Guid.NewGuid();
+        var staleMigratedOutboxId = Guid.NewGuid();
+        var nativeOutboxId = Guid.NewGuid();
+
+        await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, $"""
+            UPDATE public."MedicalCertificates"
+            SET "TenantId" = '{V2TenantId}',
+                "SecurityDigest" = '{legacyHexDigest}',
+                "PortalAttestedAt" = now() - interval '1 hour'
+            WHERE "Id" = '{migratedMcId}';
+
+            UPDATE public."Consultations"
+            SET "TenantId" = '{V2TenantId}',
+                "PortalAttestedAt" = now() - interval '1 hour'
+            WHERE "Id" = '{migratedConsultId}';
+
+            UPDATE public."LabOrders"
+            SET "TenantId" = '{V2TenantId}',
+                "PortalAttestedAt" = now() - interval '1 hour'
+            WHERE "Id" = '{migratedLabId}';
+
+            INSERT INTO public.interop_outbox ("MessageId","Type","CorrelationId","DispatchedAtUtc")
+            VALUES
+                ('{staleMigratedOutboxId}','document.attestation.published','{migratedMcId}',NULL),
+                ('{nativeOutboxId}','document.attestation.published','{nativeMcId}',NULL);
+
+            -- Seed an unrelated native v2 patient and native v2 medical certificate (NOT part of v1 migration)
+            INSERT INTO public."Patients" ("Id","PatientCode","FirstName","LastName","Sex","ContactNumber","CustomFields","VerificationStatus","ShareGrantScopes","IsDeceased","HasActiveSafetyAlert","IsDeleted","TenantId","ClinicId")
+            VALUES ('{nativePatientId}','V2-NATIVE-01','Native','Patient','Female','09170009999','{emptyJson}'::jsonb,'Verified','',false,false,false,'{canonicalTenantGuid}','{V2ClinicId}');
+
+            INSERT INTO public."MedicalCertificates" (
+                "Id","CertificateNumber","PatientId","PatientName","DoctorName","PrcLicenseNumber","IssueDate",
+                "Diagnosis","FitnessStatus","Purpose","IsSigned","SignedAt","SecurityDigest","PortalAttestedAt",
+                "IsDeleted","TenantId","ClinicId"
+            ) VALUES (
+                '{nativeMcId}','MC-V2-NATIVE-01','{nativePatientId}','Native, Patient','Dr. Native','PRC-99999',CURRENT_DATE,
+                'Native v2 diagnosis','Fit','Employment',true,now(),'SEC-SHA256-NATIVE123456',now(),
+                false,'{canonicalTenantGuid}','{V2ClinicId}'
+            );
+            """);
+
+        // Normal idempotent rerun (ForceRemigrate = false) skips unchanged migrated rows
+        var run2 = await fx.Coordinator.ExecuteAsync(
+            binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false,
+            triggeredBy: "test-idempotent", ct: CancellationToken.None,
+            request: new RunSyncRequest(ForceRemigrate: false));
+        Assert.Equal(SyncRunStatus.Completed, run2.Status);
+        Assert.Equal(0, run2.Summary.GetProperty("entities").GetProperty("MedicalCertificate").GetProperty("updated").GetInt32());
+
+        // Force Re-Migrate rerun (ForceRemigrate = true) re-applies ONLY previously migrated rows
+        var run3 = await fx.Coordinator.ExecuteAsync(
+            binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false,
+            triggeredBy: "test-force-remigrate", ct: CancellationToken.None,
+            request: new RunSyncRequest(ForceRemigrate: true));
+        Assert.Equal(SyncRunStatus.Completed, run3.Status);
+        Assert.Equal(1, run3.Summary.GetProperty("entities").GetProperty("MedicalCertificate").GetProperty("updated").GetInt32());
+        Assert.Equal(1, run3.Summary.GetProperty("entities").GetProperty("Consultation").GetProperty("updated").GetInt32());
+        Assert.Equal(1, run3.Summary.GetProperty("entities").GetProperty("LabOrder").GetProperty("updated").GetInt32());
+
+        await using var v2 = new NpgsqlConnection(fx.ClinicConnectionString);
+        await v2.OpenAsync();
+
+        // 1. Migrated MedicalCertificate upgraded to canonical GUID TenantId, preserved legacy SecurityDigest, cleared PortalAttestedAt
+        Assert.Equal(canonicalTenantGuid, await ScalarStringAsync(v2, $"""SELECT "TenantId" FROM public."MedicalCertificates" WHERE "Id" = '{migratedMcId}'"""));
+        Assert.Equal(legacyHexDigest, await ScalarStringAsync(v2, $"""SELECT "SecurityDigest" FROM public."MedicalCertificates" WHERE "Id" = '{migratedMcId}'"""));
+        Assert.Null(await ScalarStringAsync(v2, $"""SELECT "PortalAttestedAt"::text FROM public."MedicalCertificates" WHERE "Id" = '{migratedMcId}'"""));
+
+        // 2. Migrated Consultation, LabOrder, and Patient upgraded to canonical GUID TenantId and cleared PortalAttestedAt
+        Assert.Equal(canonicalTenantGuid, await ScalarStringAsync(v2, $"""SELECT "TenantId" FROM public."Consultations" WHERE "Id" = '{migratedConsultId}'"""));
+        Assert.Null(await ScalarStringAsync(v2, $"""SELECT "PortalAttestedAt"::text FROM public."Consultations" WHERE "Id" = '{migratedConsultId}'"""));
+        Assert.Equal(canonicalTenantGuid, await ScalarStringAsync(v2, $"""SELECT "TenantId" FROM public."LabOrders" WHERE "Id" = '{migratedLabId}'"""));
+        Assert.Null(await ScalarStringAsync(v2, $"""SELECT "PortalAttestedAt"::text FROM public."LabOrders" WHERE "Id" = '{migratedLabId}'"""));
+        Assert.Equal(canonicalTenantGuid, await ScalarStringAsync(v2, $"""SELECT "TenantId" FROM public."Patients" WHERE "Id" = '{migratedPatientId}'"""));
+
+        // 3. Stale unsent outbox row for migrated certificate was cleared, while native v2 outbox row remained untouched
+        Assert.Equal(0L, await ScalarInt64Async(v2, $"""SELECT COUNT(*) FROM public.interop_outbox WHERE "MessageId" = '{staleMigratedOutboxId}'"""));
+        Assert.Equal(1L, await ScalarInt64Async(v2, $"""SELECT COUNT(*) FROM public.interop_outbox WHERE "MessageId" = '{nativeOutboxId}'"""));
+
+        // 4. Native v2 MedicalCertificate was NOT touched or cleared
+        Assert.Equal("Native v2 diagnosis", await ScalarStringAsync(v2, $"""SELECT "Diagnosis" FROM public."MedicalCertificates" WHERE "Id" = '{nativeMcId}'"""));
+        Assert.NotNull(await ScalarStringAsync(v2, $"""SELECT "PortalAttestedAt"::text FROM public."MedicalCertificates" WHERE "Id" = '{nativeMcId}'"""));
+    }
+
     private static async Task<Pg17TestFixture> CreateInitializedTrack1FixtureAsync()
     {
         var fx = new Pg17TestFixture();

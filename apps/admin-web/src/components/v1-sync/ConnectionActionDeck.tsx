@@ -36,6 +36,8 @@ export interface ConnectionActionDeckProps {
   onChangeStorageTargetPlane?: (value: StorageTargetPlaneFilter) => void;
   storageSourceFilter?: StorageProviderFilter;
   onChangeStorageSourceFilter?: (value: StorageProviderFilter) => void;
+  forceRemigrate?: boolean;
+  onToggleForceRemigrate?: (next: boolean) => void;
   onToggleCohortMode: () => void;
   onToggleAutoSync: () => void;
   onRunDryRun: (limit: number | null) => void;
@@ -60,6 +62,8 @@ export function ConnectionActionDeck({
   onChangeStorageTargetPlane,
   storageSourceFilter = 'ALL',
   onChangeStorageSourceFilter,
+  forceRemigrate = false,
+  onToggleForceRemigrate,
   onToggleCohortMode,
   onToggleAutoSync,
   onRunDryRun,
@@ -189,6 +193,54 @@ export function ConnectionActionDeck({
               />
             </div>
           </div>
+        </div>
+      )}
+
+      {binding.track !== 'TRACK3_STORAGE' && !binding.isFrozen && onToggleForceRemigrate && (
+        <div
+          className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 transition-colors ${
+            forceRemigrate
+              ? 'bg-primary-subtle border-primary/30'
+              : 'bg-surface-muted/40 border-border'
+          }`}
+        >
+          <div className="space-y-0.5 min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <Text className="text-[11px] font-bold uppercase tracking-wide text-text-secondary">
+                Force Re-Migrate
+              </Text>
+              {forceRemigrate && (
+                <Chip tone="primary" size="xs">
+                  Active
+                </Chip>
+              )}
+            </div>
+            <Text as="div" truncate={false} className="text-[11px] text-text-muted">
+              {forceRemigrate
+                ? 'Next run will re-apply previously migrated v1 records and queue clinical documents for fresh verification. Native v2 records stay untouched.'
+                : 'Overwrite previously migrated v1 records on re-run to apply migration fixes and refresh document verification without touching native v2 records.'}
+            </Text>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={forceRemigrate}
+            aria-label="Force Re-Migrate previously migrated records"
+            data-testid="force-remigrate-toggle"
+            disabled={actionsLocked || binding.isFrozen}
+            onClick={() => onToggleForceRemigrate(!forceRemigrate)}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              forceRemigrate
+                ? 'bg-primary border-primary'
+                : 'bg-surface-muted border-border'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform ${
+                forceRemigrate ? 'translate-x-5' : 'translate-x-1'
+              }`}
+            />
+          </button>
         </div>
       )}
 

@@ -56,7 +56,6 @@ public sealed record DocumentAttestationPublishedPayload
     public string ClinicName { get; init; } = string.Empty;
     public string? ClinicAddress { get; init; }
     public string? ClinicContact { get; init; }
-    public string? ClinicLogoUrl { get; init; }
     public string? DoctorName { get; init; }
     public string? DoctorPrcLicense { get; init; }
     public string? DoctorPtr { get; init; }

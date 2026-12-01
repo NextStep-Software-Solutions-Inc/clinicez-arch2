@@ -18,14 +18,46 @@ public static class DocumentAttestationPayloadBuilder
 {
     private const string DefaultClinicName = "Clinic EZ Medical Facility";
 
-    public static string? NormalizeLogoUrl(string? logoUrl) =>
-        string.IsNullOrWhiteSpace(logoUrl) ? null : logoUrl.Trim();
+    /// <summary>
+    /// Resolves the canonical Tenant GUID for interop envelopes and document digests.
+    /// Migrated v1 rows may carry a tenant slug (e.g. "ustp-cdo") in <paramref name="entityTenantId"/>,
+    /// whereas <c>interop-hub</c> and <c>portal-api</c> strictly require the facility's canonical Tenant GUID
+    /// stored in <see cref="FacilitySettings.TenantId"/>.
+    /// </summary>
+    public static string ResolveCanonicalTenantId(
+        string? entityTenantId,
+        FacilitySettings? settings,
+        string? fallbackTenantId = null)
+    {
+        if (!string.IsNullOrWhiteSpace(settings?.TenantId) && Guid.TryParse(settings.TenantId.Trim(), out _))
+            return settings.TenantId.Trim();
+
+        if (!string.IsNullOrWhiteSpace(entityTenantId) && Guid.TryParse(entityTenantId.Trim(), out _))
+            return entityTenantId.Trim();
+
+        if (!string.IsNullOrWhiteSpace(fallbackTenantId) && Guid.TryParse(fallbackTenantId.Trim(), out _))
+            return fallbackTenantId.Trim();
+
+        if (!string.IsNullOrWhiteSpace(entityTenantId) &&
+            !string.Equals(entityTenantId.Trim(), "default", StringComparison.OrdinalIgnoreCase))
+            return entityTenantId.Trim();
+
+        if (!string.IsNullOrWhiteSpace(settings?.TenantId) &&
+            !string.Equals(settings.TenantId.Trim(), "default", StringComparison.OrdinalIgnoreCase))
+            return settings.TenantId.Trim();
+
+        if (!string.IsNullOrWhiteSpace(fallbackTenantId))
+            return fallbackTenantId.Trim();
+
+        return "default";
+    }
 
     public static DocumentAttestationPublishedPayload BuildMedicalCertificate(
         MedicalCertificate cert,
         FacilitySettings? settings,
         IDocumentSecurityService securityService)
     {
+        var tenantId = ResolveCanonicalTenantId(cert.TenantId, settings);
         var issuedAt = cert.SignedAt ?? cert.CreatedAt;
 
         // Preserve any existing non-empty digest so QR codes on already-printed PDFs keep verifying.
@@ -33,7 +65,7 @@ public static class DocumentAttestationPayloadBuilder
         if (string.IsNullOrWhiteSpace(cert.SecurityDigest))
         {
             cert.SecurityDigest = securityService.ComputeDocumentDigest(
-                cert.TenantId,
+                tenantId,
                 "MED-CERT",
                 cert.CertificateNumber,
                 cert.PatientId,
@@ -44,7 +76,7 @@ public static class DocumentAttestationPayloadBuilder
         return new DocumentAttestationPublishedPayload
         {
             SourceDocumentId = cert.Id,
-            TenantId = cert.TenantId,
+            TenantId = tenantId,
             FacilityId = cert.ClinicId,
             DocumentKind = "medical-certificate",
             DocumentNumber = cert.CertificateNumber,
@@ -53,7 +85,6 @@ public static class DocumentAttestationPayloadBuilder
             ClinicName = settings?.ClinicName ?? DefaultClinicName,
             ClinicAddress = settings?.LetterheadAddress,
             ClinicContact = settings?.LetterheadContact,
-            ClinicLogoUrl = NormalizeLogoUrl(settings?.PrimaryLogoUrl),
             DoctorName = cert.DoctorName,
             DoctorPrcLicense = cert.PrcLicenseNumber,
             DoctorPtr = cert.PtrNumber,
@@ -75,12 +106,13 @@ public static class DocumentAttestationPayloadBuilder
         FacilitySettings? settings,
         IDocumentSecurityService securityService)
     {
+        var tenantId = ResolveCanonicalTenantId(referral.TenantId, settings);
         var issuedAt = referral.SignedAt ?? referral.CreatedAt;
 
         if (string.IsNullOrWhiteSpace(referral.SecurityDigest))
         {
             referral.SecurityDigest = securityService.ComputeDocumentDigest(
-                referral.TenantId,
+                tenantId,
                 "REFERRAL",
                 referral.ReferralNumber,
                 referral.PatientId,
@@ -91,7 +123,7 @@ public static class DocumentAttestationPayloadBuilder
         return new DocumentAttestationPublishedPayload
         {
             SourceDocumentId = referral.Id,
-            TenantId = referral.TenantId,
+            TenantId = tenantId,
             FacilityId = referral.ClinicId,
             DocumentKind = "referral",
             DocumentNumber = referral.ReferralNumber,
@@ -100,7 +132,6 @@ public static class DocumentAttestationPayloadBuilder
             ClinicName = settings?.ClinicName ?? DefaultClinicName,
             ClinicAddress = settings?.LetterheadAddress,
             ClinicContact = settings?.LetterheadContact,
-            ClinicLogoUrl = NormalizeLogoUrl(settings?.PrimaryLogoUrl),
             DoctorName = referral.ReferringDoctorName,
             DoctorPrcLicense = referral.ReferringDoctorPrcNumber,
             DoctorPtr = null,
@@ -122,12 +153,13 @@ public static class DocumentAttestationPayloadBuilder
         FacilitySettings? settings,
         IDocumentSecurityService securityService)
     {
+        var tenantId = ResolveCanonicalTenantId(encounter.TenantId, settings);
         var issuedAt = encounter.SignedAt ?? encounter.EncounterDate;
         var rxNumber = encounter.PrescriptionNumber
             ?? $"RX-{encounter.EncounterDate:yyyyMMdd}-{encounter.Id.ToString("N")[..6].ToUpper()}";
 
         var digest = securityService.ComputeDocumentDigest(
-            encounter.TenantId,
+            tenantId,
             "PRESCRIPTION",
             rxNumber,
             encounter.PatientId,
@@ -148,7 +180,7 @@ public static class DocumentAttestationPayloadBuilder
         return new DocumentAttestationPublishedPayload
         {
             SourceDocumentId = encounter.Id,
-            TenantId = encounter.TenantId,
+            TenantId = tenantId,
             FacilityId = encounter.ClinicId,
             DocumentKind = "rx",
             DocumentNumber = rxNumber,
@@ -157,7 +189,6 @@ public static class DocumentAttestationPayloadBuilder
             ClinicName = settings?.ClinicName ?? DefaultClinicName,
             ClinicAddress = settings?.LetterheadAddress,
             ClinicContact = settings?.LetterheadContact,
-            ClinicLogoUrl = NormalizeLogoUrl(settings?.PrimaryLogoUrl),
             DoctorName = encounter.DoctorName,
             DoctorPrcLicense = encounter.DoctorPrcLicense,
             DoctorPtr = encounter.DoctorPtr,
@@ -180,7 +211,7 @@ public static class DocumentAttestationPayloadBuilder
         IDocumentSecurityService securityService,
         string? fallbackTenantId = null)
     {
-        var tenantId = order.TenantId ?? fallbackTenantId ?? "default";
+        var tenantId = ResolveCanonicalTenantId(order.TenantId, settings, fallbackTenantId);
         var issuedAt = order.OrderDate;
         var digest = securityService.ComputeDocumentDigest(
             tenantId,
@@ -202,7 +233,6 @@ public static class DocumentAttestationPayloadBuilder
             ClinicName = settings?.ClinicName ?? DefaultClinicName,
             ClinicAddress = settings?.LetterheadAddress,
             ClinicContact = settings?.LetterheadContact,
-            ClinicLogoUrl = NormalizeLogoUrl(settings?.PrimaryLogoUrl),
             DoctorName = order.OrderedByDoctorName,
             DoctorPrcLicense = null,
             DoctorPtr = null,
@@ -225,7 +255,7 @@ public static class DocumentAttestationPayloadBuilder
         IDocumentSecurityService securityService,
         string? fallbackTenantId = null)
     {
-        var tenantId = invoice.TenantId ?? fallbackTenantId ?? "default";
+        var tenantId = ResolveCanonicalTenantId(invoice.TenantId, settings, fallbackTenantId);
         var issuedAt = invoice.CreatedAt != default ? invoice.CreatedAt : invoice.InvoiceDate;
         var digest = securityService.ComputeDocumentDigest(
             tenantId,
@@ -251,7 +281,6 @@ public static class DocumentAttestationPayloadBuilder
             ClinicName = settings?.ClinicName ?? DefaultClinicName,
             ClinicAddress = settings?.LetterheadAddress,
             ClinicContact = settings?.LetterheadContact,
-            ClinicLogoUrl = NormalizeLogoUrl(settings?.PrimaryLogoUrl),
             DoctorName = invoice.BilledByStaffName ?? "Cashier Staff",
             DoctorPrcLicense = null,
             DoctorPtr = null,

@@ -84,7 +84,6 @@ public class PortalProjectionAdversarialTests
         payload.VerificationTokenHash.Should().BeNull();
         payload.ClinicAddress.Should().BeNull();
         payload.ClinicContact.Should().BeNull();
-        payload.ClinicLogoUrl.Should().BeNull();
         payload.DoctorName.Should().BeNull();
         payload.DoctorPrcLicense.Should().BeNull();
         payload.DoctorPtr.Should().BeNull();

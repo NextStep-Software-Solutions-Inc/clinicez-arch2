@@ -30,8 +30,7 @@ public sealed record DocumentVerificationResult(
     string Status, // "VALID", "REVOKED", "DISPENSED", "EXPIRED"
     string SecurityDigest,
     string VerificationMessage,
-    string? Notes = null,
-    string? FacilityLogoUrl = null
+    string? Notes = null
 );
 
 public sealed class PublicDocumentVerifyEndpoints : IEndpoint
@@ -118,7 +117,7 @@ public sealed class PublicDocumentVerifyEndpoints : IEndpoint
             var match = digestMatches.FirstOrDefault(d => KindsMatch(cleanKind, d.DocumentKind));
             if (match != null)
             {
-                return await ReturnVerifiedAsync(match, context, ct);
+                return ReturnVerified(match);
             }
 
             return Results.BadRequest(ApiResponse<DocumentVerificationResult>.Fail(
@@ -142,7 +141,7 @@ public sealed class PublicDocumentVerifyEndpoints : IEndpoint
                     "DOCUMENT_KIND_MISMATCH"));
             }
 
-            return await ReturnVerifiedAsync(rxMatch, context, ct);
+            return ReturnVerified(rxMatch);
         }
 
         // 3. Check by DocumentNumber (e.g. "MC-20261025-0001", "RX-20261025-0042")
@@ -167,25 +166,25 @@ public sealed class PublicDocumentVerifyEndpoints : IEndpoint
                 if (string.IsNullOrWhiteSpace(sig))
                 {
                     return Results.Conflict(ApiResponse<DocumentVerificationResult>.Fail(
-                        "Ambiguous document number across multiple clinics. Please provide the security seal signature (?sig=) printed on the document.",
+                        "This document number matches records from more than one clinic. Please enter the verification code printed on the document.",
                         "DOCUMENT_NUMBER_AMBIGUOUS"));
                 }
 
                 var verifiedMatches = candidates.Where(c => DocumentSecurityService.VerifyShortSignature(c.SecurityDigest, sig)).ToList();
                 if (verifiedMatches.Count == 1)
                 {
-                    return await ReturnVerifiedAsync(verifiedMatches[0], context, ct);
+                    return ReturnVerified(verifiedMatches[0]);
                 }
 
                 if (verifiedMatches.Count > 1)
                 {
                     return Results.Conflict(ApiResponse<DocumentVerificationResult>.Fail(
-                        "Cryptographic collision detected for seal across multiple organizations.",
+                        "Multiple clinics matched this document number and verification code. Please contact the issuing clinic.",
                         "COLLISION_DETECTED"));
                 }
 
                 return Results.NotFound(ApiResponse<DocumentVerificationResult>.Fail(
-                    "Document number verified but signature seal did not match.",
+                    "Document number was found, but the verification code did not match.",
                     "SEAL_MISMATCH"));
             }
 
@@ -195,12 +194,12 @@ public sealed class PublicDocumentVerifyEndpoints : IEndpoint
                 if (!DocumentSecurityService.VerifyShortSignature(singleMatch.SecurityDigest, sig))
                 {
                     return Results.BadRequest(ApiResponse<DocumentVerificationResult>.Fail(
-                        "Security signature seal does not match the official record.",
+                        "The verification code does not match this official record.",
                         "INVALID_SIGNATURE_SEAL"));
                 }
             }
 
-            return await ReturnVerifiedAsync(singleMatch, context, ct);
+            return ReturnVerified(singleMatch);
         }
 
         return Results.NotFound(ApiResponse<DocumentVerificationResult>.Fail(
@@ -208,30 +207,11 @@ public sealed class PublicDocumentVerifyEndpoints : IEndpoint
             "NOT_FOUND"));
     }
 
-    private static async Task<IResult> ReturnVerifiedAsync(
-        DocumentAttestation attestation,
-        IApplicationDbContext context,
-        CancellationToken ct)
+    private static IResult ReturnVerified(DocumentAttestation attestation)
     {
         var isExpired = attestation.ExpiresAtUtc.HasValue && attestation.ExpiresAtUtc.Value < DateTime.UtcNow;
         var status = attestation.Status ?? "VALID";
         if (isExpired && status == "VALID") status = "EXPIRED";
-
-        var resolvedLogoUrl = !string.IsNullOrWhiteSpace(attestation.ClinicLogoUrl)
-            ? attestation.ClinicLogoUrl.Trim()
-            : await context.WorkspaceSettings.AsNoTracking()
-                .Where(w => w.TenantId == attestation.TenantId)
-                .Select(w => w.LogoUrl)
-                .FirstOrDefaultAsync(ct);
-
-        if (string.IsNullOrWhiteSpace(resolvedLogoUrl))
-        {
-            resolvedLogoUrl = null;
-        }
-        else
-        {
-            resolvedLogoUrl = resolvedLogoUrl.Trim();
-        }
 
         var result = new DocumentVerificationResult(
             IsVerified: true,
@@ -245,9 +225,8 @@ public sealed class PublicDocumentVerifyEndpoints : IEndpoint
             IssueDate: attestation.IssuedAtUtc.ToString("yyyy-MM-dd HH:mm UTC"),
             Status: status,
             SecurityDigest: attestation.SecurityDigest,
-            VerificationMessage: "Official cryptographic attestation verified against the Clinic EZ control plane registry.",
-            Notes: null,
-            FacilityLogoUrl: resolvedLogoUrl
+            VerificationMessage: "This document is authentic and matches the official Clinic EZ registry.",
+            Notes: null
         );
 
         return Results.Ok(ApiResponse<DocumentVerificationResult>.Success(result));
