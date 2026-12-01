@@ -1,20 +1,32 @@
-import React, { useEffect, useState } from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
-import ThemedText from '../ui/ThemedText';
-import Badge from '../ui/Badge';
-import Button from '../ui/Button';
-import Icon from '../ui/Icon';
-import Modal from '../ui/Modal';
-import { SkeletonList } from '../ui/Skeleton';
-import ErrorState from '../ui/ErrorState';
-import { Card, CardContent, CardHeader } from '../ui/Card';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Platform, View, StyleSheet, Pressable } from 'react-native';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  ErrorState,
+  Icon,
+  Modal,
+  SkeletonList,
+  ThemedText,
+} from '../ui';
 import { theme } from '../../constants/theme';
+import { webTransition } from '../../constants/motion';
 import { notify } from '../../utils/feedback';
 import { clinicService, ClinicRole } from '../../services/clinicService';
 import { useAuth } from '../../context/AuthContext';
 import { useStaff } from '../../context/StaffContext';
 import { useBreakpoint } from '../../utils/useBreakpoint';
-import RoleFormModal from './RoleFormModal';
+import RoleFormModal, {
+  PERMISSION_LABELS,
+  formatPermissionLabel,
+  formatRoleDescription,
+  groupPermissionsByDomain,
+} from './RoleFormModal';
+
+export { PERMISSION_LABELS, formatPermissionLabel, formatRoleDescription, groupPermissionsByDomain };
 
 interface AccessControlTabProps {
   roles: ClinicRole[];
@@ -22,14 +34,18 @@ interface AccessControlTabProps {
   loading: boolean;
 }
 
-export default function AccessControlTab({ roles, onRefreshRoles, loading }: AccessControlTabProps) {
+export default function AccessControlTab({
+  roles,
+  onRefreshRoles,
+  loading,
+}: AccessControlTabProps) {
   const { isCompact } = useBreakpoint();
   const { user } = useAuth();
   const { current: currentStaff } = useStaff();
   const [availablePermissions, setAvailablePermissions] = useState<string[]>([]);
+  const [loadingPermissions, setLoadingPermissions] = useState(true);
   const [selectedRole, setSelectedRole] = useState<ClinicRole | null>(null);
 
-  // Modal states
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingRole, setEditingRole] = useState<ClinicRole | null>(null);
   const [templateRole, setTemplateRole] = useState<ClinicRole | null>(null);
@@ -37,11 +53,18 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
+    let active = true;
+    setLoadingPermissions(true);
     clinicService.getPermissions().then(([perms, err]) => {
+      if (!active) return;
       if (!err && perms) {
         setAvailablePermissions(perms);
       }
+      setLoadingPermissions(false);
     });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const activeRole = selectedRole || roles[0] || null;
@@ -52,37 +75,36 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
         (user?.roleName && user.roleName === activeRole.name))
   );
 
-  // Group permissions by prefix (e.g. appointments:, queue:, consultations:, billing:)
-  const groupPermissions = (perms: string[]) => {
-    const groups: Record<string, string[]> = {};
-    for (const p of perms) {
-      const prefix = p.includes(':') ? p.split(':')[0] : p.includes('.') ? p.split('.')[0] : 'General';
-      const label = prefix.charAt(0).toUpperCase() + prefix.slice(1);
-      if (!groups[label]) groups[label] = [];
-      groups[label].push(p);
-    }
-    return groups;
-  };
+  const rolePermDomains = useMemo(
+    () => (activeRole ? groupPermissionsByDomain(activeRole.permissions) : []),
+    [activeRole]
+  );
 
-  const rolePermGroups = activeRole ? groupPermissions(activeRole.permissions) : {};
-
-  const handleCreateRole = async (payload: { name: string; description?: string; permissions: string[] }) => {
+  const handleCreateRole = async (payload: {
+    name: string;
+    description?: string;
+    permissions: string[];
+  }) => {
     const [created, err] = await clinicService.createRole(payload);
     if (err || !created) {
       throw new Error(err?.message || 'Could not create role.');
     }
-    notify.success(`Custom role "${created.name}" created successfully.`);
+    notify.success(`Custom role "${created.name}" created.`);
     await onRefreshRoles();
     setSelectedRole(created);
   };
 
-  const handleUpdateRole = async (payload: { name: string; description?: string; permissions: string[] }) => {
+  const handleUpdateRole = async (payload: {
+    name: string;
+    description?: string;
+    permissions: string[];
+  }) => {
     if (!editingRole) return;
     const [updated, err] = await clinicService.updateRole(editingRole.id, payload);
     if (err || !updated) {
       throw new Error(err?.message || 'Could not update role.');
     }
-    notify.success(`Role "${updated.name}" updated successfully.`);
+    notify.success(`Role "${updated.name}" updated.`);
     await onRefreshRoles();
     setSelectedRole(updated);
   };
@@ -90,11 +112,11 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
   const handleDeleteRole = async () => {
     if (!deleteModalRole) return;
     setDeleting(true);
-    const [ok, err] = await clinicService.deleteRole(deleteModalRole.id);
+    const [, err] = await clinicService.deleteRole(deleteModalRole.id);
     setDeleting(false);
 
     if (err) {
-      notify.error(err.message || 'Failed to delete role.');
+      notify.error(err.message || 'Could not delete role.');
       return;
     }
 
@@ -106,12 +128,16 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
     await onRefreshRoles();
   };
 
+  const isInitialLoading = loading || (roles.length === 0 && loadingPermissions);
+  const totalPermissionsCount = availablePermissions.length || activeRole?.permissions.length || 0;
+
   return (
     <View style={styles.container}>
-      <Card>
+      <Card testID="access-control-tab">
         <CardHeader
-          title="Role-Based Access Control (RBAC)"
-          subtitle="Manage roles and what each staff member can access"
+          icon="shield"
+          title="Clinic Roles"
+          subtitle="Manage clinic roles and choose what each team member can view or update"
           rightAction={
             <View style={[styles.headerActions, isCompact && styles.headerActionsMobile]}>
               <Button
@@ -119,6 +145,7 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
                 icon="plus"
                 size="sm"
                 style={isCompact ? styles.flexBtn : undefined}
+                disabled={isInitialLoading}
                 onPress={() => {
                   setTemplateRole(null);
                   setShowCreateModal(true);
@@ -136,17 +163,21 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
           }
         />
         <CardContent>
-          {loading ? (
+          {isInitialLoading ? (
             <SkeletonList rows={4} />
           ) : roles.length === 0 ? (
-            <ErrorState title="No roles found" message="Default clinic roles are not seeded yet." onRetry={onRefreshRoles} />
+            <ErrorState
+              title="No roles found"
+              message="Default clinic roles are not available yet. Try refreshing."
+              onRetry={onRefreshRoles}
+            />
           ) : (
             <View style={styles.layout}>
-              {/* Left Column: Roles list */}
+              {/* Left Column: Roles List */}
               <View style={styles.rolesColumn}>
                 <View style={styles.colHeaderRow}>
-                  <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.colHeader}>
-                    Configured Roles ({roles.length})
+                  <ThemedText variant="captionBold" color={theme.colors.textMuted}>
+                    Roles ({roles.length})
                   </ThemedText>
                   <ThemedText variant="caption" color={theme.colors.textSecondary}>
                     {roles.filter((r) => !r.isSystem).length} custom
@@ -159,6 +190,8 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
                     return (
                       <Pressable
                         key={r.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: isSelected }}
                         onPress={() => setSelectedRole(r)}
                         style={({ hovered }: any) => [
                           styles.roleCard,
@@ -167,17 +200,17 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
                         ]}
                       >
                         <View style={styles.roleCardTop}>
-                          <ThemedText variant={isSelected ? 'bodyBold' : 'body'}>
+                          <ThemedText variant={isSelected ? 'bodyBold' : 'body'} truncate>
                             {r.name}
                           </ThemedText>
                           <Badge
-                            label={r.isSystem ? 'System' : 'Custom'}
+                            label={r.isSystem ? 'Default' : 'Custom'}
                             variant={r.isSystem ? 'primary' : 'success'}
-                            size="sm"
+                            size="xs"
                           />
                         </View>
                         <ThemedText variant="caption" color={theme.colors.textMuted} numberOfLines={2}>
-                          {r.description || 'Standard facility role'}
+                          {formatRoleDescription(r.description, 'Standard clinic role')}
                         </ThemedText>
                         <View style={styles.roleCardMeta}>
                           <ThemedText variant="caption" color={theme.colors.textSecondary}>
@@ -204,23 +237,22 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
                         <View style={styles.titleWithBadge}>
                           <ThemedText variant="title">{activeRole.name}</ThemedText>
                           <Badge
-                            label={activeRole.isSystem ? 'Protected System Role' : 'Custom Role'}
+                            label={activeRole.isSystem ? 'Protected Default Role' : 'Custom Role'}
                             variant={activeRole.isSystem ? 'primary' : 'success'}
                             size="sm"
                           />
                         </View>
                         <ThemedText variant="body" color={theme.colors.textSecondary}>
-                          {activeRole.description || 'Custom facility role'}
+                          {formatRoleDescription(activeRole.description, 'Custom clinic role')}
                         </ThemedText>
                       </View>
 
-                      {/* Role Actions */}
                       <View style={styles.roleActionBar}>
                         {activeRole.isSystem ? (
                           <Button
                             title="Clone as Custom Role"
                             icon="plus"
-                            variant="outline"
+                            variant="secondary"
                             size="sm"
                             onPress={() => {
                               setTemplateRole(activeRole);
@@ -232,7 +264,7 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
                             <Button
                               title="Edit Role"
                               icon="edit"
-                              variant="outline"
+                              variant="secondary"
                               size="sm"
                               disabled={isOwnCustomRole}
                               onPress={() => {
@@ -259,46 +291,38 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
                     {activeRole.isSystem ? (
                       <View style={styles.systemNotice}>
                         <Icon name="shield" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                        <ThemedText variant="caption" color={theme.colors.textSecondary} style={{ flex: 1 }}>
-                          System roles are core to clinic standard operating procedures. Use "Clone as Custom Role" to create a modified version.
+                        <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.flex1}>
+                          Default clinic roles cannot be edited directly. Use "Clone as Custom Role" to create a tailored version.
                         </ThemedText>
                       </View>
                     ) : isOwnCustomRole ? (
                       <View style={styles.systemNotice}>
                         <Icon name="shield" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                        <ThemedText variant="caption" color={theme.colors.textSecondary} style={{ flex: 1 }}>
-                          You are currently assigned to this custom role. You cannot modify or downgrade your own assigned clinic role.
+                        <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.flex1}>
+                          You are currently assigned to this custom role and cannot modify or remove your own access.
                         </ThemedText>
                       </View>
                     ) : null}
 
-                    {/* Permissions Summary Badge */}
-                    <View style={styles.permCountBanner}>
-                      <ThemedText variant="smallBold" color={theme.colors.text}>
-                        Active Permissions:
-                      </ThemedText>
-                      <Badge
-                        label={`${activeRole.permissions.length} of ${availablePermissions.length || 37} granted`}
-                        variant="primary"
-                        size="md"
-                      />
-                    </View>
+                    <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
+                      Granted Permissions ({activeRole.permissions.length} of {totalPermissionsCount})
+                    </ThemedText>
 
-                    {/* Permission Category Groups */}
                     <View style={styles.groupsContainer}>
-                      {Object.entries(rolePermGroups).map(([groupName, perms]) => (
-                        <View key={groupName} style={styles.permGroup}>
-                          <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
-                            {groupName} ({perms.length})
+                      {rolePermDomains.map((domain) => (
+                        <View key={domain.id} style={styles.permGroup}>
+                          <ThemedText variant="smallBold" color={theme.colors.text}>
+                            {domain.name} ({domain.permissions.length})
                           </ThemedText>
                           <View style={styles.permChipRow}>
-                            {perms.map((p) => (
-                              <View key={p} style={styles.permChip}>
-                                <Icon name="check" size={12} color={theme.colors.success} />
-                                <ThemedText variant="caption" color={theme.colors.text}>
-                                  {p}
-                                </ThemedText>
-                              </View>
+                            {domain.permissions.map((perm) => (
+                              <Badge
+                                key={perm}
+                                label={formatPermissionLabel(perm)}
+                                variant="neutral"
+                                size="sm"
+                                icon="check"
+                              />
                             ))}
                           </View>
                         </View>
@@ -312,7 +336,6 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
         </CardContent>
       </Card>
 
-      {/* Create Custom Role Modal */}
       {showCreateModal ? (
         <RoleFormModal
           visible
@@ -325,6 +348,7 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
                 }
               : null
           }
+          existingRoles={roles}
           availablePermissions={availablePermissions}
           onClose={() => {
             setShowCreateModal(false);
@@ -334,19 +358,18 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
         />
       ) : null}
 
-      {/* Edit Custom Role Modal */}
       {editingRole ? (
         <RoleFormModal
           visible
           mode="edit"
           initialRole={editingRole}
+          existingRoles={roles}
           availablePermissions={availablePermissions}
           onClose={() => setEditingRole(null)}
           onSave={handleUpdateRole}
         />
       ) : null}
 
-      {/* Delete Confirmation Modal */}
       {deleteModalRole ? (
         <Modal
           visible
@@ -356,7 +379,12 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
           maxWidth={480}
           footer={
             <View style={styles.modalFooter}>
-              <Button title="Cancel" variant="ghost" onPress={() => setDeleteModalRole(null)} disabled={deleting} />
+              <Button
+                title="Cancel"
+                variant="ghost"
+                onPress={() => setDeleteModalRole(null)}
+                disabled={deleting}
+              />
               <Button
                 title="Delete Role"
                 icon="trash"
@@ -372,18 +400,18 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
             {deleteModalRole.staffCount > 0 ? (
               <View style={styles.warningBox}>
                 <Icon name="alertCircle" size={theme.sizes.iconMd} color={theme.colors.emergency} />
-                <View style={{ flex: 1, gap: 4 }}>
+                <View style={styles.warningTextCol}>
                   <ThemedText variant="smallBold" color={theme.colors.emergency}>
                     Cannot delete this role
                   </ThemedText>
                   <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                    {deleteModalRole.staffCount} staff member(s) are currently assigned to this role. Please reassign them to another role before deleting.
+                    {deleteModalRole.staffCount} staff member(s) are currently assigned to this role. Reassign them to another role before deleting.
                   </ThemedText>
                 </View>
               </View>
             ) : (
               <ThemedText variant="body" color={theme.colors.textSecondary}>
-                This action is permanent and will remove the custom role and its permission configuration from the clinic workstation.
+                This permanently removes the custom role and its permission setup from the clinic.
               </ThemedText>
             )}
           </View>
@@ -396,6 +424,9 @@ export default function AccessControlTab({ roles, onRefreshRoles, loading }: Acc
 const styles = StyleSheet.create({
   container: {
     gap: theme.spacing.lg,
+  },
+  flex1: {
+    flex: 1,
   },
   headerActions: {
     flexDirection: 'row',
@@ -436,10 +467,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: theme.spacing.xs,
   },
-  colHeader: {
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
   roleList: {
     gap: theme.spacing.sm,
   },
@@ -450,6 +477,8 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface,
     gap: theme.spacing.xs,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
+    ...(webTransition(['background-color', 'border-color']) as any),
   },
   roleCardActive: {
     borderColor: theme.colors.primary,
@@ -457,6 +486,7 @@ const styles = StyleSheet.create({
   },
   roleCardHover: {
     backgroundColor: theme.colors.surfaceSubtle,
+    borderColor: theme.colors.borderDark,
   },
   roleCardTop: {
     flexDirection: 'row',
@@ -481,7 +511,7 @@ const styles = StyleSheet.create({
   },
   activeRoleTitleText: {
     flex: 1,
-    gap: 4,
+    gap: theme.spacing.xs,
     minWidth: 240,
   },
   titleWithBadge: {
@@ -503,17 +533,10 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primaryLight,
     borderRadius: theme.radii.md,
     borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primary,
-  },
-  permCountBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: 4,
+    borderColor: theme.colors.primaryBorder,
   },
   groupsContainer: {
     gap: theme.spacing.md,
-    marginTop: theme.spacing.xs,
   },
   permGroup: {
     gap: theme.spacing.xs,
@@ -522,17 +545,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
-  },
-  permChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
   },
   deleteModalContent: {
     paddingVertical: theme.spacing.sm,
@@ -546,6 +558,10 @@ const styles = StyleSheet.create({
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.emergency,
     borderRadius: theme.radii.md,
+  },
+  warningTextCol: {
+    flex: 1,
+    gap: theme.spacing.xs,
   },
   modalFooter: {
     flexDirection: 'row',

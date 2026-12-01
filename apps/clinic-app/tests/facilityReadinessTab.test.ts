@@ -625,8 +625,10 @@ describe('FacilityReadinessTab — Milestone 2 Directory Readiness & Governance'
 
       expect(markupViolet).toContain('Facility Ready for Operations');
       expect(markupViolet).toContain('Ready to Open');
+      expect(markupViolet).toContain('data-testid="readiness-checklist-card"');
+      expect(markupViolet).toContain('data-testid="readiness-directory-publishing"');
 
-      const heroSliceViolet = markupViolet.split('Facility Pre-Flight Checklist')[0].replace(/&quot;/g, '"');
+      const heroSliceViolet = markupViolet.split('data-testid="readiness-checklist-card"')[0].replace(/&quot;/g, '"');
       // Hero card reflects Violet brand tokens + brandSubtle translucent rgba shadow (never hardcoded successBg)
       expect(heroSliceViolet).toContain(
         `"backgroundColor":"${violetResolved.primarySubtle}","borderColor":"${violetResolved.primaryBorder}"`
@@ -660,7 +662,7 @@ describe('FacilityReadinessTab — Milestone 2 Directory Readiness & Governance'
         })
       );
 
-      const heroSliceRose = markupRose.split('Facility Pre-Flight Checklist')[0].replace(/&quot;/g, '"');
+      const heroSliceRose = markupRose.split('data-testid="readiness-checklist-card"')[0].replace(/&quot;/g, '"');
       expect(heroSliceRose).toContain(roseResolved.primarySubtle);
       expect(heroSliceRose).toContain(`"shadowColor":"${roseResolved.primaryShadowSubtle}"`);
       expect(heroSliceRose).toContain(roseResolved.primary);
@@ -707,7 +709,7 @@ describe('FacilityReadinessTab — Milestone 2 Directory Readiness & Governance'
       expect(markupIncomplete).toContain('Facility Setup Required');
       expect(markupIncomplete).toContain('6/7 Required');
 
-      const heroSliceIncomplete = markupIncomplete.split('Facility Pre-Flight Checklist')[0].replace(/&quot;/g, '"');
+      const heroSliceIncomplete = markupIncomplete.split('data-testid="readiness-checklist-card"')[0].replace(/&quot;/g, '"');
       // Neutral tint + amber warning border + sm shadow on hero card (no clash with Rose primarySubtle/emergencyBg)
       expect(heroSliceIncomplete).toContain(
         `"backgroundColor":"${theme.colors.surfaceSubtle}","borderColor":"${theme.colors.warningBorder}"`
@@ -796,5 +798,49 @@ describe('FacilityReadinessTab — Milestone 2 Directory Readiness & Governance'
       const btnStyle = extractFlatStyle(markup, 'btn-save-doh-lto');
       expect(btnStyle.minHeight).toBe(theme.sizes.controlMd);
     }
+  });
+
+  test('12. Uses plain clinical copy and surfaces expired DOH LTO warning banner + inline LTO format validation', async () => {
+    const { validateDohLtoNumber, isLtoExpiryPast } = await import(
+      '../components/settings/FacilityReadinessTab'
+    );
+
+    expect(validateDohLtoNumber('')).toBeNull();
+    expect(validateDohLtoNumber('DOH-LTO-04A-2026-0089')).toBeNull();
+    expect(validateDohLtoNumber('AB')).toContain('at least 4 characters');
+    expect(validateDohLtoNumber('DOH-ONLY-LETTERS')).toContain('at least one digit');
+    expect(validateDohLtoNumber('DOH$INVALID!')).toContain('only include letters');
+
+    expect(isLtoExpiryPast('2020-01-15')).toBe(true);
+    expect(isLtoExpiryPast('2099-12-31')).toBe(false);
+
+    const markup = renderToStaticMarkup(
+      React.createElement(FacilityReadinessTab, {
+        license: mockActiveLicense as any,
+        clinicName: 'St. Jude Health Hub',
+        letterheadAddress: '123 Rizal Ave, Manila',
+        letterheadContact: '0917-000-0000',
+        accreditationNumber: 'PHIC-1234',
+        letterheadDohLto: 'DOH-LTO-04A-2026-0089',
+        dohLtoExpiryDate: '2020-01-15',
+        operatingHours: 'Mon-Sat 8:00 AM - 5:00 PM',
+        staff: mockStaff as any,
+        services: mockServices as any,
+        roles: mockRoles as any,
+        isWorkspaceEligible: true,
+        onNavigateTab: () => {},
+        onOpenAddStaff: () => {},
+        onOpenAddService: () => {},
+        onOpenLicenseModal: () => {},
+      }),
+    );
+
+    expect(markup).toContain('Clinic license is active');
+    expect(markup).toContain('Facility Opening Checklist');
+    expect(markup).toContain('Verification &amp; Directory Status');
+    expect(markup).not.toContain('Cryptographic license is active');
+    expect(markup).not.toContain('Pre-Flight Checklist');
+    expect(markup).toContain('data-testid="readiness-lto-expired-warning"');
+    expect(markup).toContain('DOH LTO expiry date has passed.');
   });
 });

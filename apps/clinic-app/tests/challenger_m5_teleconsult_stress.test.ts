@@ -343,9 +343,9 @@ describe('Milestone 5 Challenger Adversarial Stress Suite', () => {
       expect(policyChipMatch![0]).toContain('styles.touchTargetControl');
     });
 
-    test('4.3: Audit TeleconsultSettingsCard styles for touch target compliance', async () => {
+    test('4.3: Audit TeleconsultSettingsCard styles for touch target and segmented policy compliance', async () => {
       const code = await Bun.file(path.join(appDir, 'components/settings/cards/TeleconsultSettingsCard.tsx')).text();
-      expect(code.includes('optionPill: {')).toBe(true);
+      expect(code.includes('variant="segmented"')).toBe(true);
       expect(code.includes('minHeight: theme.sizes.touchTarget')).toBe(true);
       expect(code.includes('minWidth: theme.sizes.touchTarget')).toBe(true);
       expect(code.includes('saveButton:')).toBe(true);

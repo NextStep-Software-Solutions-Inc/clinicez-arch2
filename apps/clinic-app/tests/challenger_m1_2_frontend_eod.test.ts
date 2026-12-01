@@ -649,8 +649,9 @@ describe('Adversarial Empirical Stress Test Suite: Milestone 1 Frontend Workstat
       expect(html).toContain('Automated End-of-Day Reconciliation');
       expect(html).toContain('Daily EOD Cutoff Time (24h HH:MM)');
       expect(html).not.toContain('Save EOD Schedule');
-      expect(html).toContain('Force EOD / Close Clinic Day');
-      expect(html).toContain('Auto-EOD Active');
+      expect(html).toContain('Close Clinic Day Now');
+      expect(html).not.toContain('Force EOD / Close Clinic Day');
+      expect(html).not.toContain('Auto-EOD Active');
     });
 
     test('3.2 Renders skeleton loading state cleanly without errors when showSkeletons is true', () => {

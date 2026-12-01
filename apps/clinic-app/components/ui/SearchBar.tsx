@@ -31,11 +31,17 @@ export interface SearchBarProps
   containerStyle?: StyleProp<ViewStyle>;
   inputStyle?: StyleProp<TextStyle>;
   inputRef?: React.Ref<any>;
+  /** Optional testID passed directly to the inner TextInput element. */
+  inputTestID?: string;
+  /** Optional testID passed to the clear (×) button. */
+  clearButtonTestID?: string;
+  /** Accessibility label override for the clear (×) button. */
+  clearAccessibilityLabel?: string;
 }
 
 /**
  * Standardized cross-platform single-line search bar primitive.
- * Provides consistent hairline border, search icon, focus ring, and one-click clear control.
+ * Provides consistent hairline border, search icon, focus ring, Escape-to-clear, and one-click clear control.
  */
 export default function SearchBar({
   value,
@@ -49,8 +55,12 @@ export default function SearchBar({
   containerStyle,
   inputStyle,
   inputRef,
+  inputTestID,
+  clearButtonTestID,
+  clearAccessibilityLabel = 'Clear search',
   onFocus,
   onBlur,
+  onKeyPress,
   accessibilityLabel,
   testID,
   ...rest
@@ -104,6 +114,7 @@ export default function SearchBar({
 
       <TextInput
         ref={inputRef}
+        testID={inputTestID}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -125,19 +136,37 @@ export default function SearchBar({
           setIsFocused(false);
           onBlur?.(e);
         }}
+        onKeyPress={(e) => {
+          if (e?.nativeEvent?.key === 'Escape' && hasValue && !disabled) {
+            (e as any).preventDefault?.();
+            handleClear();
+          }
+          onKeyPress?.(e);
+        }}
+        {...(Platform.OS === 'web'
+          ? ({
+              onKeyDown: (e: any) => {
+                if (e?.key === 'Escape' && hasValue && !disabled) {
+                  e.preventDefault?.();
+                  handleClear();
+                }
+              },
+            } as any)
+          : {})}
         {...rest}
       />
 
       {hasValue && !disabled ? (
         <Pressable
+          testID={clearButtonTestID}
           onPress={handleClear}
           accessibilityRole="button"
-          accessibilityLabel="Clear search"
+          accessibilityLabel={clearAccessibilityLabel}
           hitSlop={theme.spacing.sm}
           {...buildWebTooltipProps({
             slot: 'search-clear',
-            tooltipText: 'Clear search',
-            nativeTitle: 'Clear search',
+            tooltipText: clearAccessibilityLabel,
+            nativeTitle: clearAccessibilityLabel,
             triggerMode: 'always',
           })}
           style={({ hovered }: any) => [

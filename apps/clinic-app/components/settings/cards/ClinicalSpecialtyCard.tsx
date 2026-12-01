@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
+import { View, StyleSheet, Pressable, useWindowDimensions } from 'react-native';
 import ThemedText from '../../ui/ThemedText';
 import Button from '../../ui/Button';
 import Badge from '../../ui/Badge';
@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader } from '../../ui/Card';
 import { SkeletonList } from '../../ui/Skeleton';
 import { ToggleSwitch } from '../FacilityReadinessTab';
 import { theme } from '../../../constants/theme';
+import { webTransition } from '../../../constants/motion';
 import {
   clinicService,
   isVerificationConflictError,
@@ -102,6 +103,8 @@ export default function ClinicalSpecialtyCard({
   platformVerificationStatus,
   onRefreshVerificationState,
 }: ClinicalSpecialtyCardProps) {
+  const { width } = useWindowDimensions();
+  const isCompactStack = width < 768;
   const effectiveStatus = platformVerificationStatus ?? settings?.platformVerificationStatus;
   const isPendingFacility = effectiveStatus === 'PendingReview';
   const { refresh: refreshClinic } = useClinic();
@@ -212,6 +215,7 @@ export default function ClinicalSpecialtyCard({
   return (
     <Card style={styles.card} testID="clinical-specialty-card">
       <CardHeader
+        icon="stethoscope"
         title="Clinic Specialty"
         subtitle="Choose whether your clinic sees medical patients, dental patients, or both"
       />
@@ -220,18 +224,20 @@ export default function ClinicalSpecialtyCard({
           <SkeletonList rows={3} />
         ) : (
           <View style={styles.container}>
-            {/* Compact 3-Up Visual Radio Tile Grid */}
-            <View style={styles.tilesRow}>
+            {/* 3-Up Visual Radio Tile Grid */}
+            <View style={[styles.tilesRow, isCompactStack && styles.tilesRowStacked]}>
               {CLINIC_SPECIALTY_OPTIONS.map((opt) => {
                 const isSelected = effectiveSpecialty === opt.id;
                 return (
                   <Pressable
                     key={opt.id}
                     onPress={() => handleSelectSpecialty(opt.id)}
-                    style={({ pressed }) => [
+                    style={(state: any) => [
                       styles.tile,
+                      isCompactStack && styles.tileStacked,
                       isSelected && styles.tileSelected,
-                      pressed && styles.tilePressed,
+                      state.hovered && !isSelected && styles.tileHover,
+                      state.pressed && styles.tilePressed,
                     ]}
                     accessibilityRole="radio"
                     accessibilityState={{ selected: isSelected }}
@@ -241,8 +247,8 @@ export default function ClinicalSpecialtyCard({
                       <View style={[styles.tileIconWrap, isSelected && styles.tileIconWrapSelected]}>
                         <Icon
                           name={opt.icon}
-                          size={theme.sizes.iconMd}
-                          color={isSelected ? theme.colors.onPrimary : theme.colors.primaryDark}
+                          size={theme.sizes.iconSm}
+                          color={isSelected ? theme.colors.primary : theme.colors.textMuted}
                         />
                       </View>
                       <View style={[styles.radioOuter, isSelected && styles.radioOuterSelected]}>
@@ -257,11 +263,12 @@ export default function ClinicalSpecialtyCard({
                       >
                         {opt.label}
                       </ThemedText>
-                      <Badge
-                        label={opt.badge}
-                        variant={isSelected ? 'info' : 'neutral'}
-                        size="sm"
-                      />
+                      <ThemedText
+                        variant="captionBold"
+                        color={isSelected ? theme.colors.primary : theme.colors.textMuted}
+                      >
+                        {opt.badge}
+                      </ThemedText>
                     </View>
 
                     <ThemedText
@@ -281,8 +288,12 @@ export default function ClinicalSpecialtyCard({
               <View style={styles.dentalModuleHeader}>
                 <View style={styles.dentalModuleTitleGroup}>
                   <View style={styles.dentalModuleIconBadgeRow}>
-                    <Icon name="tooth" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
-                    <ThemedText variant="bodyBold" color={theme.colors.text}>
+                    <Icon
+                      name="tooth"
+                      size={theme.sizes.iconSm}
+                      color={effectiveDentalEnabled ? theme.colors.primary : theme.colors.textMuted}
+                    />
+                    <ThemedText variant="smallBold" color={theme.colors.text}>
                       Dental Tooth Chart
                     </ThemedText>
                     {effectiveSpecialty === 'Dental' ? (
@@ -290,13 +301,6 @@ export default function ClinicalSpecialtyCard({
                     ) : null}
                     {effectiveSpecialty === 'Medical' ? (
                       <Badge label="Inactive in Medical Mode" variant="neutral" size="sm" />
-                    ) : null}
-                    {effectiveSpecialty === 'Multi-Specialty' ? (
-                      <Badge
-                        label={effectiveDentalEnabled ? 'Active' : 'Disabled'}
-                        variant={effectiveDentalEnabled ? 'success' : 'neutral'}
-                        size="sm"
-                      />
                     ) : null}
                   </View>
                   <ThemedText variant="caption" color={theme.colors.textSecondary}>
@@ -354,23 +358,37 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.md,
   },
+  tilesRowStacked: {
+    flexDirection: 'column',
+  },
   tile: {
     flex: 1,
     flexBasis: 220,
     minWidth: 0,
-    backgroundColor: theme.colors.surfaceSubtle,
+    backgroundColor: theme.colors.surface,
     borderRadius: theme.radii.lg,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     padding: theme.spacing.md,
     gap: theme.spacing.sm,
+    ...(webTransition(['background-color', 'border-color', 'box-shadow']) as any),
+  },
+  tileStacked: {
+    flex: undefined,
+    flexBasis: undefined,
+    width: '100%',
+  },
+  tileHover: {
+    backgroundColor: theme.colors.surfaceMuted,
+    borderColor: theme.colors.borderDark,
   },
   tileSelected: {
-    backgroundColor: theme.colors.primaryLight,
+    backgroundColor: theme.colors.primarySubtle,
     borderColor: theme.colors.primaryBorder,
+    ...theme.shadows.brandSubtle,
   },
   tilePressed: {
-    opacity: 0.85,
+    opacity: 0.9,
   },
   tileTopRow: {
     flexDirection: 'row',
@@ -378,22 +396,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   tileIconWrap: {
-    width: 38,
-    height: 38,
+    width: theme.sizes.controlSm,
+    height: theme.sizes.controlSm,
     borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
+    ...(webTransition(['background-color']) as any),
   },
   tileIconWrapSelected: {
-    backgroundColor: theme.colors.primaryDark,
-    borderColor: theme.colors.primaryDark,
+    backgroundColor: theme.colors.primaryLight,
   },
   tileTitleBlock: {
     alignItems: 'flex-start',
-    gap: theme.spacing.xs,
+    gap: 2,
   },
   tileDescription: {
     lineHeight: 18,
@@ -408,13 +424,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   radioOuterSelected: {
-    borderColor: theme.colors.primaryDark,
+    borderColor: theme.colors.primary,
   },
   radioInner: {
     width: 10,
     height: 10,
     borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.primaryDark,
+    backgroundColor: theme.colors.primary,
   },
   dentalModuleBox: {
     backgroundColor: theme.colors.surfaceSubtle,
@@ -427,10 +443,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: theme.spacing.md,
   },
   dentalModuleTitleGroup: {
     flex: 1,
+    minWidth: 200,
     gap: theme.spacing.xs,
   },
   dentalModuleIconBadgeRow: {

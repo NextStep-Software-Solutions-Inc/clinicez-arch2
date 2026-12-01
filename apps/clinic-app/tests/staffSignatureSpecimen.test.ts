@@ -318,4 +318,26 @@ describe('Staff Signature Specimen & Physician Stamp Imprint Management', () => 
     expect(staffPayload.signatureSpecimen).toBe(sampleDoctorProfile.signatureSpecimen);
     expect(staffPayload.defaultSignatureMode).toBe('ESignatureSpecimen');
   });
+
+  test('13. SignatureSpecimenModal warns when E-Signature mode has no uploaded or drawn signature and uses plain clinical copy', async () => {
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { default: SignatureSpecimenModal } = await import('../components/settings/SignatureSpecimenModal');
+
+    const markupMissing = renderToStaticMarkup(
+      React.createElement(SignatureSpecimenModal, {
+        visible: true,
+        onClose: () => {},
+        initialSignature: null,
+        initialMode: 'ESignatureSpecimen',
+        doctorName: sampleDoctorProfile.name,
+        onSave: () => {},
+      }),
+    );
+
+    expect(markupMissing).toContain('data-testid="signature-missing-specimen-warning"');
+    expect(markupMissing).toContain('Upload Signature Image');
+    expect(markupMissing).toContain('Draw Signature');
+    expect(markupMissing).not.toContain('data URI');
+    expect(markupMissing).not.toContain('PNG base64');
+  });
 });

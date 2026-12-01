@@ -1,73 +1,37 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
-import ThemedText from '../ui/ThemedText';
+import { View, StyleSheet, useWindowDimensions } from 'react-native';
 import { Card, CardHeader, CardContent } from '../ui/Card';
 import Button from '../ui/Button';
-import Input from '../ui/Input';
-import Badge from '../ui/Badge';
-import Modal from '../ui/Modal';
-import Icon, { type IconName } from '../ui/Icon';
+import EmptyState from '../ui/EmptyState';
+import { SkeletonList } from '../ui/Skeleton';
 import { notify } from '../../utils/feedback';
 import {
   clinicService,
   type ClinicRoom,
   type ClinicRoomType,
   type StaffMember,
-  getOtherRoomCoverageText,
 } from '../../services/clinicService';
 import { useClinic } from '../../context/ClinicContext';
 import { useStaff } from '../../context/StaffContext';
 import { theme } from '../../constants/theme';
-import { Chip, FieldGroup, FormError } from './common';
-import SortableRoomsGrid from './SortableRoomsGrid';
-
-const ROOM_TYPES: {
-  type: ClinicRoomType;
-  label: string;
-  badgeVariant: 'primary' | 'info' | 'warning';
-  icon: IconName;
-  helper: string;
-}[] = [
-  {
-    type: 'Consultation',
-    label: 'Consultation Room',
-    badgeVariant: 'primary',
-    icon: 'consultations',
-    helper: 'Doctor examination & consultation room (e.g., Room 1, Room 2, Dental Suite).',
-  },
-  {
-    type: 'Triage',
-    label: 'Triage Station',
-    badgeVariant: 'info',
-    icon: 'heartPulse',
-    helper: 'Nurse intake & vital signs assessment station before doctor consultation.',
-  },
-  {
-    type: 'Treatment',
-    label: 'Treatment / Procedure Room',
-    badgeVariant: 'warning',
-    icon: 'syringe',
-    helper: 'Destination for nurse-executed procedures (nebulization, ECG, wound care, injections).',
-  },
-];
-
-function getRoomTypeMeta(roomType: ClinicRoomType) {
-  return ROOM_TYPES.find((r) => r.type === roomType) ?? ROOM_TYPES[0];
-}
-
-function formatStaffDisplayName(member: StaffMember): string {
-  const full = `${member.firstName} ${member.lastName}`.trim();
-  return member.title ? `${member.title} ${full}` : full;
-}
+import RoomCardItem, { formatStaffDisplayName } from './rooms/RoomCardItem';
+import {
+  RoomFormModal,
+  RoomAssignStaffModal,
+  RoomDeleteModal,
+  validateRoomName,
+} from './rooms/RoomModals';
 
 export function ClinicRoomsSettingsCard() {
+  const { width } = useWindowDimensions();
   const { rooms: contextRooms = [], refreshRooms } = useClinic();
   const { staff: contextStaff = [], reload: reloadStaff } = useStaff();
+
   const [allRooms, setAllRooms] = useState<ClinicRoom[]>(() =>
-    Array.isArray(contextRooms) ? contextRooms : [],
+    Array.isArray(contextRooms) ? contextRooms : []
   );
   const [staffList, setStaffList] = useState<StaffMember[]>(() =>
-    Array.isArray(contextStaff) ? contextStaff : [],
+    Array.isArray(contextStaff) ? contextStaff : []
   );
   const [loading, setLoading] = useState(false);
   const [isReordering, setIsReordering] = useState(false);
@@ -76,6 +40,7 @@ export function ClinicRoomsSettingsCard() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRoom, setEditingRoom] = useState<ClinicRoom | null>(null);
   const [name, setName] = useState('');
+  const [nameTouched, setNameTouched] = useState(false);
   const [code, setCode] = useState('');
   const [roomType, setRoomType] = useState<ClinicRoomType>('Consultation');
   const [description, setDescription] = useState('');
@@ -118,20 +83,26 @@ export function ClinicRoomsSettingsCard() {
   }, [contextRooms, contextStaff]);
 
   useEffect(() => {
-    loadAllRooms();
+    void loadAllRooms();
   }, [loadAllRooms]);
 
   const eligibleClinicalStaff = useMemo(
     () =>
       (Array.isArray(staffList) ? staffList : []).filter(
-        (s) => s.isActive && (s.role === 'Doctor' || s.role === 'Nurse'),
+        (s) => s.isActive && (s.role === 'Doctor' || s.role === 'Nurse')
       ),
-    [staffList],
+    [staffList]
   );
 
-  const sortedRooms = [...allRooms].sort(
-    (a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0),
+  const sortedRooms = useMemo(
+    () => [...allRooms].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)),
+    [allRooms]
   );
+
+  const columnCount =
+    width >= theme.breakpoints.wide ? 3 : width >= theme.breakpoints.tablet ? 2 : 1;
+  const slotWidth =
+    columnCount === 3 ? '33.3333%' : columnCount === 2 ? '50%' : '100%';
 
   const getInitialAssignedIdsForRoom = useCallback(
     (room: ClinicRoom): string[] => {
@@ -142,7 +113,7 @@ export function ClinicRoomsSettingsCard() {
         .filter((s) => s.assignedRoomIds?.includes(room.id) || s.assignedRoomId === room.id)
         .map((s) => s.id);
     },
-    [eligibleClinicalStaff],
+    [eligibleClinicalStaff]
   );
 
   const getRoomStaffSummary = useCallback(
@@ -153,40 +124,30 @@ export function ClinicRoomsSettingsCard() {
       const matched = eligibleClinicalStaff
         .filter((s) => s.assignedRoomIds?.includes(room.id) || s.assignedRoomId === room.id)
         .map(formatStaffDisplayName);
-      if (matched.length > 0) {
-        return matched.join(', ');
-      }
-      if ((room.assignedStaffCount ?? 0) > 0) {
-        return `${room.assignedStaffCount} staff assigned`;
-      }
+      if (matched.length > 0) return matched.join(', ');
+      if ((room.assignedStaffCount ?? 0) > 0) return `${room.assignedStaffCount} staff assigned`;
       return 'No fixed staff';
     },
-    [eligibleClinicalStaff],
+    [eligibleClinicalStaff]
   );
 
   const toggleStaffId = (
     staffId: string,
-    setter: React.Dispatch<React.SetStateAction<string[]>>,
+    setter: React.Dispatch<React.SetStateAction<string[]>>
   ) => {
     setter((prev) =>
-      prev.includes(staffId) ? prev.filter((id) => id !== staffId) : [...prev, staffId],
+      prev.includes(staffId) ? prev.filter((id) => id !== staffId) : [...prev, staffId]
     );
   };
 
   const handleReorderRooms = async (newOrderedIds: string[]) => {
     if (isReordering) return;
     const previousRooms = [...allRooms];
-
     const byId = new Map(allRooms.map((r) => [r.id, r]));
     const optimisticRooms: ClinicRoom[] = [];
     newOrderedIds.forEach((id, idx) => {
       const found = byId.get(id);
-      if (found) {
-        optimisticRooms.push({
-          ...found,
-          displayOrder: idx + 1,
-        });
-      }
+      if (found) optimisticRooms.push({ ...found, displayOrder: idx + 1 });
     });
     setAllRooms(optimisticRooms);
     setIsReordering(true);
@@ -229,6 +190,7 @@ export function ClinicRoomsSettingsCard() {
   const openAddModal = () => {
     setEditingRoom(null);
     setName('');
+    setNameTouched(false);
     setCode('');
     setRoomType('Consultation');
     setDescription('');
@@ -241,6 +203,7 @@ export function ClinicRoomsSettingsCard() {
   const openEditModal = (room: ClinicRoom) => {
     setEditingRoom(room);
     setName(room.name);
+    setNameTouched(false);
     setCode(room.code ?? '');
     setRoomType(room.type);
     setDescription(room.description ?? '');
@@ -256,12 +219,14 @@ export function ClinicRoomsSettingsCard() {
   };
 
   const handleSaveRoom = async () => {
-    const trimmedName = name.trim();
-    if (!trimmedName) {
-      setFormError('Room or station name is required.');
+    setNameTouched(true);
+    const nameError = validateRoomName(name, allRooms, editingRoom?.id);
+    if (nameError) {
+      setFormError(nameError);
       return;
     }
 
+    const trimmedName = name.trim();
     setSaving(true);
     setFormError(null);
     try {
@@ -285,7 +250,6 @@ export function ClinicRoomsSettingsCard() {
           sortedRooms.length > 0
             ? Math.max(...sortedRooms.map((r) => r.displayOrder ?? 0)) + 1
             : 1;
-
         const [, err] = await clinicService.createRoom({
           name: trimmedName,
           code: code.trim() || undefined,
@@ -356,82 +320,13 @@ export function ClinicRoomsSettingsCard() {
     }
   };
 
-  const selectedTypeMeta = getRoomTypeMeta(roomType);
-
-  const renderStaffAssignmentSelector = (
-    activeIds: string[],
-    setter: React.Dispatch<React.SetStateAction<string[]>>,
-    targetRoomId?: string,
-  ) => {
-    if (eligibleClinicalStaff.length === 0) {
-      return (
-        <ThemedText variant="small" color={theme.colors.textMuted}>
-          No active Doctors or Nurses found in Staff Directory yet.
-        </ThemedText>
-      );
-    }
-
-    return (
-      <View style={styles.staffPickerList}>
-        {eligibleClinicalStaff.map((member) => {
-          const isSelected = activeIds.includes(member.id);
-          const coverageText = getOtherRoomCoverageText(
-            member,
-            targetRoomId,
-            sortedRooms,
-            isSelected,
-          );
-
-          return (
-            <Pressable
-              key={member.id}
-              onPress={() => toggleStaffId(member.id, setter)}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: isSelected }}
-              style={({ pressed }) => [
-                styles.staffOptionRow,
-                isSelected && styles.staffOptionRowActive,
-                pressed && styles.pressed,
-              ]}
-            >
-              <View
-                style={[
-                  styles.staffCheckbox,
-                  isSelected && styles.staffCheckboxChecked,
-                ]}
-              >
-                {isSelected ? (
-                  <Icon name="check" size={12} color={theme.colors.textInverted} />
-                ) : null}
-              </View>
-              <View style={styles.staffOptionInfo}>
-                <ThemedText variant="smallBold">
-                  {formatStaffDisplayName(member)}
-                </ThemedText>
-                <View style={styles.staffOptionMeta}>
-                  <Badge
-                    label={member.role === 'Doctor' ? 'Doctor' : 'Nurse'}
-                    variant={member.role === 'Doctor' ? 'primary' : 'info'}
-                    size="sm"
-                  />
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    {coverageText}
-                  </ThemedText>
-                </View>
-              </View>
-            </Pressable>
-          );
-        })}
-      </View>
-    );
-  };
-
   return (
     <>
-      <Card>
+      <Card testID="clinic-rooms-settings-card">
         <CardHeader
+          icon="grid"
           title="Clinic Rooms & Stations"
-          subtitle="Configure consultation rooms, triage stations, and treatment/procedure rooms. Drag the # handle on any card to reorder how stations appear across Consultations, Check-In, and TV Display."
+          subtitle="Configure consultation rooms, triage stations, and procedure rooms. Use the order arrows to arrange how stations appear across Consultations, Check-In, and TV Display."
           rightAction={
             <Button
               title="Add Room / Station"
@@ -442,441 +337,103 @@ export function ClinicRoomsSettingsCard() {
           }
         />
         <CardContent>
-          <View style={styles.container}>
-            {sortedRooms.length === 0 && !loading ? (
-              <View style={styles.emptyBox}>
-                <Icon name="clinic" size={theme.sizes.iconLg} color={theme.colors.textMuted} />
-                <ThemedText variant="bodyBold" color={theme.colors.textSecondary}>
-                  No rooms or stations configured
-                </ThemedText>
-                <ThemedText variant="small" color={theme.colors.textMuted}>
-                  Add Consultation Rooms, a Triage Station, or a Treatment Room to organize patient flow.
-                </ThemedText>
-              </View>
-            ) : (
-              <SortableRoomsGrid
-                rooms={sortedRooms}
-                isReordering={isReordering}
-                onReorderEnd={handleReorderRooms}
-                onMoveEarlier={handleMoveEarlier}
-                onMoveLater={handleMoveLater}
-                renderRoomCardContent={(room, _index, dragControls) => {
-                  const meta = getRoomTypeMeta(room.type);
-                  const staffSummary = getRoomStaffSummary(room);
-                  const hasAssignedStaff = staffSummary !== 'No fixed staff';
-                  return (
-                    <View
-                      style={[
-                        styles.roomCard,
-                        !room.isActive && styles.roomCardInactive,
-                      ]}
-                    >
-                      <View style={styles.roomTopBlock}>
-                        <View style={styles.roomHeader}>
-                          <View style={styles.roomIconBadge}>
-                            <Icon
-                              name={meta.icon}
-                              size={theme.sizes.iconMd}
-                              color={theme.colors.primaryDark}
-                            />
-                          </View>
-                          <View style={styles.roomTitleCol}>
-                            <ThemedText variant="bodyBold" numberOfLines={1}>
-                              {room.name}
-                            </ThemedText>
-                            <View style={styles.roomSubTitleRow}>
-                              {room.code ? (
-                                <Badge label={room.code} variant="outline" size="sm" />
-                              ) : null}
-                              <ThemedText
-                                variant="caption"
-                                color={
-                                  hasAssignedStaff
-                                    ? theme.colors.primaryDark
-                                    : theme.colors.textSecondary
-                                }
-                                numberOfLines={1}
-                                style={styles.staffSummaryText}
-                              >
-                                {staffSummary}
-                              </ThemedText>
-                            </View>
-                          </View>
-                          {dragControls}
-                        </View>
-
-                        <View style={styles.roomMetaRow}>
-                          <Badge
-                            label={meta.label}
-                            variant={meta.badgeVariant}
-                            size="sm"
-                          />
-                          {!room.isActive ? (
-                            <Badge label="Inactive" variant="neutral" size="sm" />
-                          ) : null}
-                        </View>
-
-                        <View style={styles.roomDescriptionBox}>
-                          <ThemedText
-                            variant="small"
-                            color={
-                              room.description
-                                ? theme.colors.textSecondary
-                                : theme.colors.textMuted
-                            }
-                            numberOfLines={2}
-                          >
-                            {room.description || 'No description'}
-                          </ThemedText>
-                        </View>
-                      </View>
-
-                      <View style={styles.roomActions}>
-                        <Button
-                          title="Staff"
-                          icon="staff"
-                          size="sm"
-                          variant="outline"
-                          onPress={() => openAssignStaffModal(room)}
-                        />
-                        <Button
-                          title="Edit"
-                          icon="edit"
-                          size="sm"
-                          variant="outline"
-                          onPress={() => openEditModal(room)}
-                        />
-                        <Button
-                          variant="dangerOutline"
-                          size="sm"
-                          icon="trash"
-                          iconOnly
-                          onPress={() => setDeletingRoom(room)}
-                          accessibilityLabel={`Delete ${room.name}`}
-                        />
-                      </View>
-                    </View>
-                  );
-                }}
-              />
-            )}
-          </View>
+          {loading && sortedRooms.length === 0 ? (
+            <SkeletonList rows={3} />
+          ) : sortedRooms.length === 0 ? (
+            <EmptyState
+              icon="clinic"
+              title="No rooms or stations configured"
+              description="Add consultation rooms, a triage station, or a treatment room to organize patient flow."
+              actionTitle="Add Room / Station"
+              onAction={openAddModal}
+            />
+          ) : (
+            <View style={styles.responsiveGrid} testID="clinic-rooms-grid">
+              {sortedRooms.map((room, index) => (
+                <View
+                  key={room.id}
+                  style={[styles.gridSlot, { width: slotWidth }]}
+                >
+                  <RoomCardItem
+                    room={room}
+                    index={index}
+                    totalCount={sortedRooms.length}
+                    staffSummary={getRoomStaffSummary(room)}
+                    isReordering={isReordering}
+                    onMoveEarlier={handleMoveEarlier}
+                    onMoveLater={handleMoveLater}
+                    onAssignStaff={openAssignStaffModal}
+                    onEdit={openEditModal}
+                    onDelete={setDeletingRoom}
+                  />
+                </View>
+              ))}
+            </View>
+          )}
         </CardContent>
       </Card>
 
-      {/* Add / Edit Room Modal */}
-      <Modal
+      <RoomFormModal
         visible={modalOpen}
-        onClose={() => !saving && setModalOpen(false)}
-        title={editingRoom ? `Edit ${editingRoom.name}` : 'Add Clinic Room / Station'}
-        subtitle="Rooms appear as filter tabs in Consultations and can be assigned to Doctors and Nurses"
-        maxWidth={540}
-        footer={
-          <>
-            <Button
-              title="Cancel"
-              variant="ghost"
-              onPress={() => setModalOpen(false)}
-              disabled={saving}
-            />
-            <Button
-              title={editingRoom ? 'Save Changes' : 'Create Room'}
-              icon={editingRoom ? 'save' : 'plus'}
-              onPress={handleSaveRoom}
-              loading={saving}
-            />
-          </>
-        }
-      >
-        <View style={styles.modalBody}>
-          {formError ? <FormError message={formError} /> : null}
+        editingRoom={editingRoom}
+        name={name}
+        onChangeName={(val) => {
+          setName(val);
+          if (formError) setFormError(null);
+        }}
+        nameTouched={nameTouched}
+        onBlurName={() => setNameTouched(true)}
+        code={code}
+        onChangeCode={setCode}
+        roomType={roomType}
+        onChangeRoomType={setRoomType}
+        description={description}
+        onChangeDescription={setDescription}
+        isActive={isActive}
+        onChangeIsActive={setIsActive}
+        selectedStaffIds={selectedStaffIds}
+        onToggleStaffId={(id) => toggleStaffId(id, setSelectedStaffIds)}
+        eligibleStaff={eligibleClinicalStaff}
+        allRooms={sortedRooms}
+        saving={saving}
+        formError={formError}
+        onClose={() => setModalOpen(false)}
+        onSave={handleSaveRoom}
+      />
 
-          <View style={styles.formRow}>
-            <View style={styles.flexWide}>
-              <Input
-                label="Room / Station Name *"
-                value={name}
-                onChangeText={setName}
-                placeholder="e.g. Room 3, Dental Suite, Pedia Room"
-              />
-            </View>
-            <View style={styles.flexNarrow}>
-              <Input
-                label="Short Code"
-                value={code}
-                onChangeText={setCode}
-                placeholder="e.g. RM-3"
-              />
-            </View>
-          </View>
+      <RoomAssignStaffModal
+        room={assigningRoom}
+        selectedStaffIds={assignStaffIds}
+        onToggleStaffId={(id) => toggleStaffId(id, setAssignStaffIds)}
+        eligibleStaff={eligibleClinicalStaff}
+        allRooms={sortedRooms}
+        saving={savingAssign}
+        onClose={() => setAssigningRoom(null)}
+        onSave={handleSaveAssignStaff}
+      />
 
-          <FieldGroup label="Station Purpose / Type">
-            <View style={styles.chipRow}>
-              {ROOM_TYPES.map((rt) => (
-                <Chip
-                  key={rt.type}
-                  label={rt.label}
-                  active={roomType === rt.type}
-                  onPress={() => setRoomType(rt.type)}
-                />
-              ))}
-            </View>
-            <ThemedText variant="caption" color={theme.colors.textSecondary}>
-              {selectedTypeMeta.helper}
-            </ThemedText>
-          </FieldGroup>
-
-          <Input
-            label="Description (Optional)"
-            value={description}
-            onChangeText={setDescription}
-            placeholder="e.g. Ground floor consultation room with ultrasound"
-          />
-
-          <FieldGroup label="Assigned Staff (Doctors & Nurses — Optional)">
-            <ThemedText variant="caption" color={theme.colors.textSecondary}>
-              Select which Doctors or Nurses are stationed in this room. You can also manage assignments from the Staff Directory.
-            </ThemedText>
-            {renderStaffAssignmentSelector(
-              selectedStaffIds,
-              setSelectedStaffIds,
-              editingRoom?.id,
-            )}
-          </FieldGroup>
-
-          {editingRoom ? (
-            <FieldGroup label="Status">
-              <View style={styles.chipRow}>
-                <Chip
-                  label="Active"
-                  active={isActive}
-                  onPress={() => setIsActive(true)}
-                />
-                <Chip
-                  label="Inactive"
-                  active={!isActive}
-                  onPress={() => setIsActive(false)}
-                />
-              </View>
-            </FieldGroup>
-          ) : null}
-        </View>
-      </Modal>
-
-      {/* Quick Assign Staff Modal */}
-      <Modal
-        visible={!!assigningRoom}
-        onClose={() => !savingAssign && setAssigningRoom(null)}
-        title={assigningRoom ? `Assign Staff — ${assigningRoom.name}` : 'Assign Staff'}
-        subtitle="Select the Doctors or Nurses stationed in this room. Changes sync automatically with the Staff Directory."
-        maxWidth={500}
-        footer={
-          <>
-            <Button
-              title="Cancel"
-              variant="ghost"
-              onPress={() => setAssigningRoom(null)}
-              disabled={savingAssign}
-            />
-            <Button
-              title="Save Staff Assignment"
-              icon="save"
-              onPress={handleSaveAssignStaff}
-              loading={savingAssign}
-            />
-          </>
-        }
-      >
-        <View style={styles.modalBody}>
-          {renderStaffAssignmentSelector(
-            assignStaffIds,
-            setAssignStaffIds,
-            assigningRoom?.id,
-          )}
-        </View>
-      </Modal>
-
-      {/* Delete Room Confirmation Modal */}
-      <Modal
-        visible={!!deletingRoom}
-        onClose={() => !deleting && setDeletingRoom(null)}
-        title="Remove Room / Station?"
-        subtitle={
-          deletingRoom
-            ? `Are you sure you want to remove "${deletingRoom.name}"? Any staff assigned to this room will be set to Unassigned / Floating.`
-            : ''
-        }
-        maxWidth={440}
-        footer={
-          <>
-            <Button
-              title="Cancel"
-              variant="ghost"
-              onPress={() => setDeletingRoom(null)}
-              disabled={deleting}
-            />
-            <Button
-              title="Remove Room"
-              variant="danger"
-              icon="trash"
-              onPress={handleConfirmDelete}
-              loading={deleting}
-            />
-          </>
-        }
-      >
-        <View style={styles.modalBody}>
-          <ThemedText variant="small" color={theme.colors.textSecondary}>
-            Historical consultations and queue records will remain intact.
-          </ThemedText>
-        </View>
-      </Modal>
+      <RoomDeleteModal
+        room={deletingRoom}
+        deleting={deleting}
+        onClose={() => setDeletingRoom(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </>
   );
 }
 
+export default ClinicRoomsSettingsCard;
+
 const styles = StyleSheet.create({
-  container: {
-    gap: theme.spacing.md,
-  },
-  emptyBox: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: theme.spacing.xl,
-    gap: theme.spacing.xs,
-    backgroundColor: theme.colors.surfaceHighlight,
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-  },
-  roomCard: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: theme.colors.surfaceHighlight,
-    borderRadius: theme.radii.lg,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-    padding: theme.spacing.md,
-    justifyContent: 'space-between',
-  },
-  roomCardInactive: {
-    opacity: 0.65,
-  },
-  roomTopBlock: {
-    gap: theme.spacing.xs,
-  },
-  roomHeader: {
+  responsiveGrid: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
+    flexWrap: 'wrap',
+    alignItems: 'stretch',
+    marginHorizontal: -theme.spacing.sm,
+    marginVertical: -theme.spacing.sm,
   },
-  roomIconBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.primaryLight,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  roomTitleCol: {
-    flex: 1,
+  gridSlot: {
+    padding: theme.spacing.sm,
     minWidth: 0,
-    gap: 2,
-  },
-  roomSubTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-  },
-  staffSummaryText: {
-    flex: 1,
-    minWidth: 0,
-  },
-  roomMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-  },
-  roomDescriptionBox: {
-    height: 36,
-    justifyContent: 'center',
-  },
-  roomActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: theme.spacing.xs,
-    paddingTop: theme.spacing.xs,
-    borderTopWidth: theme.sizes.borderWidth,
-    borderTopColor: theme.colors.borderLight,
-  },
-  pressed: {
-    opacity: 0.75,
-  },
-  modalBody: {
-    gap: theme.spacing.md,
-  },
-  formRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.spacing.md,
-  },
-  flexWide: {
-    flex: 2,
-    minWidth: 200,
-  },
-  flexNarrow: {
-    flex: 1,
-    minWidth: 120,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.spacing.xs,
-  },
-  staffPickerList: {
-    gap: theme.spacing.xs,
-  },
-  staffOptionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-    backgroundColor: theme.colors.surface,
-  },
-  staffOptionRowActive: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primaryLight,
-  },
-  staffCheckbox: {
-    width: 20,
-    height: 20,
-    borderRadius: theme.radii.xs,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
-    backgroundColor: theme.colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  staffCheckboxChecked: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primary,
-  },
-  staffOptionInfo: {
-    flex: 1,
-    gap: 2,
-  },
-  staffOptionMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: theme.spacing.xs,
   },
 });

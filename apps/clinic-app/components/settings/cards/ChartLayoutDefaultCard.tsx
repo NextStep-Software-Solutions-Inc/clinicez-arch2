@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
+import { View, StyleSheet, Pressable, useWindowDimensions } from 'react-native';
 import ThemedText from '../../ui/ThemedText';
 import Button from '../../ui/Button';
-import Badge from '../../ui/Badge';
 import Icon, { type IconName } from '../../ui/Icon';
 import { Card, CardContent, CardHeader } from '../../ui/Card';
 import { SkeletonList } from '../../ui/Skeleton';
 import { type ChartLayoutMode } from '../../chart/types';
 import { theme } from '../../../constants/theme';
+import { webTransition } from '../../../constants/motion';
 import { clinicService, type ClinicSettingsRecord } from '../../../services/clinicService';
 import { useClinic } from '../../../context/ClinicContext';
 import { notify } from '../../../utils/feedback';
@@ -62,11 +62,6 @@ export interface ChartLayoutDefaultCardProps {
   onSettingsUpdated?: (updated: ClinicSettingsRecord) => void;
 }
 
-/**
- * Clinic-default medical chart workstation layout selector.
- * Uses a compact 3-up visual radio tile grid and an independent Save handler
- * completely decoupled from clinic-name or fee validation.
- */
 export default function ChartLayoutDefaultCard({
   preferredChartLayout,
   setPreferredChartLayout,
@@ -75,6 +70,8 @@ export default function ChartLayoutDefaultCard({
   showSkeletons,
   onSettingsUpdated,
 }: ChartLayoutDefaultCardProps) {
+  const { width } = useWindowDimensions();
+  const isCompactStack = width < 768;
   const { refresh: refreshClinic } = useClinic();
   const savedLayout: ChartLayoutMode =
     (settings?.preferredChartLayout as ChartLayoutMode) || 'modal';
@@ -123,6 +120,7 @@ export default function ChartLayoutDefaultCard({
   return (
     <Card style={styles.card} testID="chart-layout-default-card">
       <CardHeader
+        icon="layoutModal"
         title="Default Patient Chart View"
         subtitle="Choose how patient medical charts open by default across your clinic"
       />
@@ -131,17 +129,19 @@ export default function ChartLayoutDefaultCard({
           <SkeletonList rows={3} />
         ) : (
           <View style={styles.container}>
-            <View style={styles.tilesRow}>
+            <View style={[styles.tilesRow, isCompactStack && styles.tilesRowStacked]}>
               {PLAIN_CHART_VIEW_OPTIONS.map((opt) => {
                 const isSelected = effectiveLayout === opt.id;
                 return (
                   <Pressable
                     key={opt.id}
                     onPress={() => handleSelectLayout(opt.id)}
-                    style={({ pressed }) => [
+                    style={(state: any) => [
                       styles.tile,
+                      isCompactStack && styles.tileStacked,
                       isSelected && styles.tileSelected,
-                      pressed && styles.tilePressed,
+                      state.hovered && !isSelected && styles.tileHover,
+                      state.pressed && styles.tilePressed,
                     ]}
                     accessibilityRole="radio"
                     accessibilityState={{ selected: isSelected }}
@@ -151,8 +151,8 @@ export default function ChartLayoutDefaultCard({
                       <View style={[styles.tileIconWrap, isSelected && styles.tileIconWrapSelected]}>
                         <Icon
                           name={opt.icon}
-                          size={theme.sizes.iconMd}
-                          color={isSelected ? theme.colors.onPrimary : theme.colors.primaryDark}
+                          size={theme.sizes.iconSm}
+                          color={isSelected ? theme.colors.primary : theme.colors.textMuted}
                         />
                       </View>
                       <View style={[styles.radioOuter, isSelected && styles.radioOuterSelected]}>
@@ -167,11 +167,12 @@ export default function ChartLayoutDefaultCard({
                       >
                         {opt.label}
                       </ThemedText>
-                      <Badge
-                        label={opt.badge}
-                        variant={isSelected ? 'info' : 'neutral'}
-                        size="sm"
-                      />
+                      <ThemedText
+                        variant="captionBold"
+                        color={isSelected ? theme.colors.primary : theme.colors.textMuted}
+                      >
+                        {opt.badge}
+                      </ThemedText>
                     </View>
 
                     <ThemedText
@@ -223,23 +224,37 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.md,
   },
+  tilesRowStacked: {
+    flexDirection: 'column',
+  },
   tile: {
     flex: 1,
     flexBasis: 220,
     minWidth: 0,
-    backgroundColor: theme.colors.surfaceSubtle,
+    backgroundColor: theme.colors.surface,
     borderRadius: theme.radii.lg,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     padding: theme.spacing.md,
     gap: theme.spacing.sm,
+    ...(webTransition(['background-color', 'border-color', 'box-shadow']) as any),
+  },
+  tileStacked: {
+    flex: undefined,
+    flexBasis: undefined,
+    width: '100%',
+  },
+  tileHover: {
+    backgroundColor: theme.colors.surfaceMuted,
+    borderColor: theme.colors.borderDark,
   },
   tileSelected: {
-    backgroundColor: theme.colors.primaryLight,
+    backgroundColor: theme.colors.primarySubtle,
     borderColor: theme.colors.primaryBorder,
+    ...theme.shadows.brandSubtle,
   },
   tilePressed: {
-    opacity: 0.85,
+    opacity: 0.9,
   },
   tileTopRow: {
     flexDirection: 'row',
@@ -247,22 +262,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   tileIconWrap: {
-    width: 38,
-    height: 38,
+    width: theme.sizes.controlSm,
+    height: theme.sizes.controlSm,
     borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
+    ...(webTransition(['background-color']) as any),
   },
   tileIconWrapSelected: {
-    backgroundColor: theme.colors.primaryDark,
-    borderColor: theme.colors.primaryDark,
+    backgroundColor: theme.colors.primaryLight,
   },
   tileTitleBlock: {
     alignItems: 'flex-start',
-    gap: theme.spacing.xs,
+    gap: 2,
   },
   tileDescription: {
     lineHeight: 18,
@@ -277,13 +290,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   radioOuterSelected: {
-    borderColor: theme.colors.primaryDark,
+    borderColor: theme.colors.primary,
   },
   radioInner: {
     width: 10,
     height: 10,
     borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.primaryDark,
+    backgroundColor: theme.colors.primary,
   },
   actionsEnd: {
     flexDirection: 'row',

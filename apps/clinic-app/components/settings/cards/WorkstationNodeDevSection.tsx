@@ -1,14 +1,30 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
-import ThemedText from '../../ui/ThemedText';
-import Badge from '../../ui/Badge';
-import Icon from '../../ui/Icon';
-import { Card } from '../../ui/Card';
+import { Platform, View, StyleSheet, Pressable } from 'react-native';
+import {
+  Badge,
+  Card,
+  CollapsibleSection,
+  Icon,
+  RotatingChevron,
+  ThemedText,
+} from '../../ui';
 import EdgeServerSwitcherSection from '../EdgeServerSwitcherSection';
 import DevDataSeederCard from '../DevDataSeederCard';
 import { theme } from '../../../constants/theme';
+import { webTransition } from '../../../constants/motion';
 
-const DEV_NODE_KEYWORDS = ['edge', 'server', 'seed', 'seeder', 'dev', 'developer', 'node', 'test', 'url', 'api'];
+const DEV_NODE_KEYWORDS = [
+  'edge',
+  'server',
+  'seed',
+  'seeder',
+  'dev',
+  'developer',
+  'node',
+  'test',
+  'url',
+  'api',
+];
 
 export interface WorkstationNodeDevSectionProps {
   filterQuery?: string;
@@ -48,35 +64,33 @@ export default function WorkstationNodeDevSection({
         >
           <View style={styles.headerLeft}>
             <View style={styles.iconWrap}>
-              <Icon name="radio" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
+              <Icon name="radio" size={theme.sizes.iconSm} color={theme.colors.primary} />
             </View>
             <View style={styles.titleWrap}>
               <View style={styles.titleRow}>
-                <ThemedText variant="bodyBold" color={theme.colors.text}>
+                <ThemedText variant="h3" color={theme.colors.text}>
                   Server Connection &amp; Sample Data
                 </ThemedText>
                 <Badge label="Advanced" variant="neutral" size="sm" />
               </View>
-              <ThemedText variant="caption" color={theme.colors.textSecondary}>
+              <ThemedText variant="caption" color={theme.colors.textMuted}>
                 Check server connection or load sample patients for testing.
               </ThemedText>
             </View>
           </View>
 
-          <Icon
-            name={expanded ? 'chevronUp' : 'chevronDown'}
+          <RotatingChevron
+            rotated={expanded}
             size={theme.sizes.iconMd}
             color={theme.colors.textMuted}
           />
         </Pressable>
       </Card>
 
-      {expanded ? (
-        <View style={styles.expandedStack}>
-          <EdgeServerSwitcherSection />
-          <DevDataSeederCard onNavigatePatients={onNavigatePatients} />
-        </View>
-      ) : null}
+      <CollapsibleSection expanded={expanded} innerStyle={styles.expandedStack}>
+        <EdgeServerSwitcherSection />
+        <DevDataSeederCard onNavigatePatients={onNavigatePatients} />
+      </CollapsibleSection>
     </View>
   );
 }
@@ -90,6 +104,9 @@ const styles = StyleSheet.create({
   card: {
     width: '100%',
     alignSelf: 'stretch',
+    padding: 0,
+    gap: 0,
+    overflow: 'hidden',
   },
   toggleHeader: {
     flexDirection: 'row',
@@ -97,6 +114,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: theme.spacing.md,
     padding: theme.spacing.lg,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
+    ...(webTransition(['background-color']) as any),
   },
   toggleHeaderHover: {
     backgroundColor: theme.colors.surfaceSubtle,
@@ -106,23 +125,24 @@ const styles = StyleSheet.create({
   },
   headerLeft: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.md,
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm + 2,
     flex: 1,
+    minWidth: 0,
   },
   iconWrap: {
-    width: 40,
-    height: 40,
+    width: theme.sizes.controlSm,
+    height: theme.sizes.controlSm,
     borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.primarySubtle,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+    marginTop: 1,
   },
   titleWrap: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   titleRow: {

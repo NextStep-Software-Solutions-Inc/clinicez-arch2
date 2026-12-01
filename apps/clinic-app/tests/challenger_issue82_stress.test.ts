@@ -524,11 +524,11 @@ describe('Challenger Issue #82 Stress Test Suite: Adversarial Verification', () 
     });
 
     test('8.4: formatLiveRulePreview produces human-readable Yes/No for boolean parents', () => {
-      expect(formatLiveRulePreview('is_insured', 'equals', 'true', true)).toBe("Visible when [is_insured] equals 'Yes'");
-      expect(formatLiveRulePreview('is_insured', 'equals', 'false', true)).toBe("Visible when [is_insured] equals 'No'");
-      expect(formatLiveRulePreview('is_insured', 'not_empty', '', true)).toBe('If is_insured is not empty');
-      expect(formatLiveRulePreview('is_insured', 'equals', '', true)).toBe("Visible when [is_insured] equals '...'");
-      expect(formatLiveRulePreview('affiliation', 'equals', 'Student', false)).toBe("Visible when [affiliation] equals 'Student'");
+      expect(formatLiveRulePreview('is_insured', 'equals', 'true', true)).toBe("Show when is_insured is 'Yes'");
+      expect(formatLiveRulePreview('is_insured', 'equals', 'false', true)).toBe("Show when is_insured is 'No'");
+      expect(formatLiveRulePreview('is_insured', 'not_empty', '', true)).toBe('If is_insured is filled in');
+      expect(formatLiveRulePreview('is_insured', 'equals', '', true)).toBe("Show when is_insured is '...'");
+      expect(formatLiveRulePreview('affiliation', 'equals', 'Student', false)).toBe("Show when affiliation is 'Student'");
     });
 
     test('8.5: formatRuleBadgeLabel handles boolean rules with Yes/No, legacy rules, and non-boolean rules', () => {
@@ -536,10 +536,10 @@ describe('Challenger Issue #82 Stress Test Suite: Adversarial Verification', () 
         createDef('is_insured', 'Boolean'),
         createDef('dept', 'Text'),
       ];
-      expect(formatRuleBadgeLabel({ source: 'custom_field', field: 'is_insured', operator: 'equals', value: 'true' }, fields)).toBe("If is_insured == 'Yes'");
-      expect(formatRuleBadgeLabel({ source: 'custom_field', field: 'is_insured', operator: 'not_equals', value: 'false' }, fields)).toBe("If is_insured != 'No'");
-      expect(formatRuleBadgeLabel({ source: 'custom_field', field: 'is_insured', operator: 'not_empty' }, fields)).toBe("If is_insured is not empty");
-      expect(formatRuleBadgeLabel({ source: 'custom_field', field: 'dept', operator: 'equals', value: 'Cardiology' }, fields)).toBe("If dept == 'Cardiology'");
+      expect(formatRuleBadgeLabel({ source: 'custom_field', field: 'is_insured', operator: 'equals', value: 'true' }, fields)).toBe("If is_insured is 'Yes'");
+      expect(formatRuleBadgeLabel({ source: 'custom_field', field: 'is_insured', operator: 'not_equals', value: 'false' }, fields)).toBe("If is_insured is not 'No'");
+      expect(formatRuleBadgeLabel({ source: 'custom_field', field: 'is_insured', operator: 'not_empty' }, fields)).toBe('If is_insured is filled in');
+      expect(formatRuleBadgeLabel({ source: 'custom_field', field: 'dept', operator: 'equals', value: 'Cardiology' }, fields)).toBe("If dept is 'Cardiology'");
     });
   });
 

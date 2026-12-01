@@ -211,27 +211,33 @@ describe('Milestone 4: Cross-Domain Status & Action Matrix Alignment (Clinic App
     it('verifies StaffManagementTab genuinely imports getAvailableStaffActions and gates Edit and menu items', async () => {
       const fs = await import('fs');
       const path = await import('path');
-      const staffTabPath = path.resolve(__dirname, '../components/settings/StaffManagementTab.tsx');
-      const source = fs.readFileSync(staffTabPath, 'utf8');
+      const rosterListSource = fs.readFileSync(
+        path.resolve(__dirname, '../components/settings/staff/StaffRosterList.tsx'),
+        'utf8',
+      );
+      const helpersSource = fs.readFileSync(
+        path.resolve(__dirname, '../components/settings/staff/staffManagementHelpers.ts'),
+        'utf8',
+      );
 
       // 1. Verify genuine import
-      expect(source).toMatch(/import\s*\{[^}]*getAvailableStaffActions[^}]*\}\s*from\s*['"]\.\.\/\.\.\/utils\/staffStatus['"]/);
+      expect(rosterListSource).toMatch(/import\s*\{[^}]*getAvailableStaffActions[^}]*\}\s*from\s*['"]\.\.\/\.\.\/\.\.\/utils\/staffStatus['"]/);
 
       // 2. Verify invocation per row
-      expect(source).toContain('getAvailableStaffActions(');
+      expect(rosterListSource).toContain('getAvailableStaffActions(');
 
       // 3. Verify Edit button is gated strictly by actions.includes('edit')
-      expect(source).toContain("actions.includes('edit')");
+      expect(rosterListSource).toContain("actions.includes('edit')");
 
       // 4. Verify menu items gate via actions.includes
-      expect(source).toContain("actions.includes('copy-invite')");
-      expect(source).toContain("actions.includes('resend-invite')");
-      expect(source).toContain("actions.includes('reinvite-staff')");
-      expect(source).toContain("actions.includes('revoke-invite')");
-      expect(source).toContain("actions.includes('remove-staff')");
-      expect(source).toContain("actions.includes('reset-pwd')");
-      expect(source).toContain("actions.includes('suspend-staff')");
-      expect(source).toContain("actions.includes('reactivate-staff')");
+      expect(helpersSource).toContain("actions.includes('copy-invite')");
+      expect(helpersSource).toContain("actions.includes('resend-invite')");
+      expect(helpersSource).toContain("actions.includes('reinvite-staff')");
+      expect(helpersSource).toContain("actions.includes('revoke-invite')");
+      expect(helpersSource).toContain("actions.includes('remove-staff')");
+      expect(helpersSource).toContain("actions.includes('reset-pwd')");
+      expect(helpersSource).toContain("actions.includes('suspend-staff')");
+      expect(helpersSource).toContain("actions.includes('reactivate-staff')");
     });
   });
 });

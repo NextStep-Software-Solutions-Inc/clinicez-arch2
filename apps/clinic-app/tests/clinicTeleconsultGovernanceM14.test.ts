@@ -31,12 +31,20 @@ import { sizes } from '@clinicez/design-tokens';
 
 describe('Milestone M14: Clinic Hierarchical Governance & Teleconsultation Gating', () => {
   const settingsCardPath = path.resolve(__dirname, '../components/settings/cards/TeleconsultSettingsCard.tsx');
+  const recordingSectionPath = path.resolve(
+    __dirname,
+    '../components/settings/cards/teleconsult/TeleconsultRecordingSection.tsx'
+  );
+  const switchPath = path.resolve(__dirname, '../components/ui/Switch.tsx');
   const appointmentsScreenPath = path.resolve(__dirname, '../navigation/screens/Appointments.screen.tsx');
   const scheduleVisitModalPath = path.resolve(__dirname, '../components/patient/ScheduleVisitModal.tsx');
   const appointmentInspectionPath = path.resolve(__dirname, '../components/calendar/AppointmentInspectionModal.tsx');
   const clinicServicePath = path.resolve(__dirname, '../services/clinicService.ts');
 
   const settingsCardSource = fs.readFileSync(settingsCardPath, 'utf8');
+  const recordingSectionSource = fs.readFileSync(recordingSectionPath, 'utf8');
+  const switchSource = fs.readFileSync(switchPath, 'utf8');
+  const combinedTeleconsultSettingsSource = `${settingsCardSource}\n${recordingSectionSource}`;
   const appointmentsScreenSource = fs.readFileSync(appointmentsScreenPath, 'utf8');
   const scheduleVisitModalSource = fs.readFileSync(scheduleVisitModalPath, 'utf8');
   const appointmentInspectionSource = fs.readFileSync(appointmentInspectionPath, 'utf8');
@@ -59,22 +67,22 @@ describe('Milestone M14: Clinic Hierarchical Governance & Teleconsultation Gatin
       expect(settingsCardSource).toContain('!isWorkspaceTeleconsultEntitled');
     });
 
-    it('2.3: Disables master toggle when not entitled', () => {
+    it('2.3: Disables master toggle when not entitled via canonical Switch', () => {
       expect(settingsCardSource).toContain('disabled={!isWorkspaceTeleconsultEntitled}');
-      expect(settingsCardSource).toContain('disabled: !isWorkspaceTeleconsultEntitled');
+      expect(switchSource).toContain('accessibilityState={{ checked: value, disabled }}');
     });
 
     it('2.4: Preserves all 5 existing setting blocks and testIDs', () => {
-      expect(settingsCardSource).toContain('setting-default-policy');
-      expect(settingsCardSource).toContain('setting-default-fee');
-      expect(settingsCardSource).toContain('setting-recording-policy');
-      expect(settingsCardSource).toContain('setting-retention-days');
-      expect(settingsCardSource).toContain('setting-consent-required');
+      expect(combinedTeleconsultSettingsSource).toContain('setting-default-policy');
+      expect(combinedTeleconsultSettingsSource).toContain('setting-default-fee');
+      expect(combinedTeleconsultSettingsSource).toContain('setting-recording-policy');
+      expect(combinedTeleconsultSettingsSource).toContain('setting-retention-days');
+      expect(combinedTeleconsultSettingsSource).toContain('setting-consent-required');
     });
 
     it('2.5: Zero hardcoded hex colors and 44px touch targets', () => {
       const hexColorRegex = /#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/g;
-      expect(settingsCardSource.match(hexColorRegex)).toBeNull();
+      expect(combinedTeleconsultSettingsSource.match(hexColorRegex)).toBeNull();
       expect(sizes.touchTarget).toBe(44);
     });
   });

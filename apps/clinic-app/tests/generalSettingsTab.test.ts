@@ -249,10 +249,11 @@ describe('GeneralSettingsTab — Modular Decomposition & Card Restyling', () => 
     expect(markup).toContain('The FDI odontogram, tooth surface tracking, and dental procedure catalog are permanently active');
   });
 
-  test('6. In Multi-Specialty mode: Dental Chart Module toggle is enabled and reflects active status', () => {
+  test('6. In Multi-Specialty mode: Dental Chart Module toggle is enabled without redundant Active/Disabled badges', () => {
     const markupActive = renderToStaticMarkup(
       React.createElement(GeneralSettingsTab, {
         ...baseProps,
+        activeSection: 'clinical',
         clinicName: 'Metro Polymedic Center',
         specialtyMode: 'Multi-Specialty',
         enableDentalModule: true,
@@ -263,12 +264,14 @@ describe('GeneralSettingsTab — Modular Decomposition & Card Restyling', () => 
       })
     );
 
-    expect(markupActive).toContain('Active');
+    expect(markupActive).toContain('aria-label="Toggle Dental Tooth Chart"');
     expect(markupActive).toContain('Enables adult (11–48) and child (51–85) FDI odontograms');
+    expect(markupActive).not.toContain('>Active<');
 
     const markupDisabled = renderToStaticMarkup(
       React.createElement(GeneralSettingsTab, {
         ...baseProps,
+        activeSection: 'clinical',
         clinicName: 'Metro Polymedic Center',
         specialtyMode: 'Multi-Specialty',
         enableDentalModule: false,
@@ -279,7 +282,8 @@ describe('GeneralSettingsTab — Modular Decomposition & Card Restyling', () => 
       })
     );
 
-    expect(markupDisabled).toContain('Disabled');
+    expect(markupDisabled).toContain('aria-label="Toggle Dental Tooth Chart"');
+    expect(markupDisabled).not.toContain('>Disabled<');
   });
 
   test('7. Fixes all UTF-8 mojibake in specialty descriptions, schedule helper, and Peso fee label', () => {
@@ -303,15 +307,21 @@ describe('GeneralSettingsTab — Modular Decomposition & Card Restyling', () => 
     expect(generalMarkup).not.toContain('â');
   });
 
-  test('8. activeSection isolates each decomposed section cleanly and expands fluidly across 100% width', () => {
+  test('8. activeSection isolates each decomposed section cleanly, deduplicates contact/accreditation, and exposes canonical search anchor testIDs', () => {
     const generalOnly = renderToStaticMarkup(
       React.createElement(GeneralSettingsTab, { ...baseProps, activeSection: 'general' })
     );
     expect(generalOnly).toContain('data-testid="general-settings-constrained-root"');
     expect(generalOnly).not.toContain('960');
     expect(generalOnly).toContain('data-testid="facility-identity-card"');
+    expect(generalOnly).toContain('Clinic Identity &amp; Contact');
+    expect(generalOnly).toContain('Contact details');
+    expect(generalOnly).toContain('Address');
+    expect(generalOnly).not.toContain('Accreditation number');
     expect(generalOnly).toContain('data-testid="schedule-consultation-card"');
-    expect(generalOnly).toContain('data-testid="official-letterhead-card"');
+    expect(generalOnly).not.toContain('data-testid="official-letterhead-card"');
+    expect(generalOnly).toContain('data-testid="regional-datetime-card"');
+    expect(generalOnly).not.toContain('Workspace Default');
     expect(generalOnly).not.toContain('data-testid="clinical-specialty-card"');
     expect(generalOnly).not.toContain('data-testid="clinic-logo-specimen-card"');
 
@@ -319,6 +329,8 @@ describe('GeneralSettingsTab — Modular Decomposition & Card Restyling', () => 
       React.createElement(GeneralSettingsTab, { ...baseProps, activeSection: 'branding' })
     );
     expect(brandingOnly).toContain('data-testid="clinic-logo-specimen-card"');
+    expect(brandingOnly).toContain('data-testid="color-branding-section"');
+    expect(brandingOnly).not.toContain('Using default color');
     expect(brandingOnly).not.toContain('data-testid="facility-identity-card"');
 
     const clinicalOnly = renderToStaticMarkup(
@@ -326,6 +338,10 @@ describe('GeneralSettingsTab — Modular Decomposition & Card Restyling', () => 
     );
     expect(clinicalOnly).toContain('data-testid="clinical-specialty-card"');
     expect(clinicalOnly).toContain('data-testid="chart-layout-default-card"');
+    expect(clinicalOnly).toContain('data-testid="health-screening-service-card"');
+    expect(clinicalOnly).toContain('data-testid="patient-search-config-section"');
+    expect(clinicalOnly).toContain('Patient Search Result Fields');
+    expect(clinicalOnly).not.toContain('>HEALTH-SCREEN<');
     expect(clinicalOnly).not.toContain('data-testid="teleconsult-settings-card"');
     expect(clinicalOnly).not.toContain('data-testid="facility-identity-card"');
   });
@@ -361,7 +377,7 @@ describe('GeneralSettingsTab — Modular Decomposition & Card Restyling', () => 
     );
     expect(billingVisibleMarkup).toContain('data-testid="billing-live-shortcut-card"');
     expect(billingVisibleMarkup).toContain('Today&#x27;s Billing &amp; Daily Summary');
-    expect(billingVisibleMarkup).toContain('Front-Desk Billing');
+    expect(billingVisibleMarkup).not.toContain('Front-Desk Billing');
     expect(billingVisibleMarkup).toContain('Open Billing');
 
     // Hidden when routed to external Centralized Cashier Counter
@@ -532,8 +548,8 @@ describe('GeneralSettingsTab — Modular Decomposition & Card Restyling', () => 
     expect(dirtyScheduleMarkup).toContain('Save hours &amp; fee');
     expect(dirtyScheduleMarkup).not.toContain('Save header &amp; contact info');
 
-    // Modifying Printed Header only reveals "Save header & contact info"
-    const dirtyLetterheadMarkup = renderToStaticMarkup(
+    // Modifying Address or Contact details reveals "Save changes" in the consolidated Clinic Identity & Contact card
+    const dirtyAddressMarkup = renderToStaticMarkup(
       React.createElement(GeneralSettingsTab, {
         ...baseProps,
         activeSection: 'general',
@@ -541,8 +557,66 @@ describe('GeneralSettingsTab — Modular Decomposition & Card Restyling', () => 
         letterheadAddress: '456 Rizal Ave, Manila',
       })
     );
-    expect(dirtyLetterheadMarkup).not.toContain('Save changes');
-    expect(dirtyLetterheadMarkup).not.toContain('Save hours &amp; fee');
-    expect(dirtyLetterheadMarkup).toContain('Save header &amp; contact info');
+    expect(dirtyAddressMarkup).toContain('Save changes');
+    expect(dirtyAddressMarkup).not.toContain('Save hours &amp; fee');
+
+    const dirtyContactMarkup = renderToStaticMarkup(
+      React.createElement(GeneralSettingsTab, {
+        ...baseProps,
+        activeSection: 'general',
+        settings: savedSettings,
+        letterheadContact: '09654297640 | wave.ambray@nextstep-software.com',
+      })
+    );
+    expect(dirtyContactMarkup).toContain('Save changes');
+    expect(dirtyContactMarkup).not.toContain('Save hours &amp; fee');
+  });
+
+  test('13. Stream 1 validation rules, Regional plain copy, and PatientSearchConfigSection copy', async () => {
+    const { validateClinicName } = await import('../components/settings/cards/FacilityIdentityCard');
+    const { validateSlotDuration, validateConsultationFee } = await import(
+      '../components/settings/cards/ScheduleConsultationCard'
+    );
+    const { formatSearchFieldType } = await import(
+      '../components/settings/PatientSearchConfigSection'
+    );
+
+    expect(validateClinicName('   ')).toBeTruthy();
+    expect(validateClinicName('St. Jude Clinic')).toBeUndefined();
+
+    expect(validateSlotDuration('30')).toBeUndefined();
+    expect(validateSlotDuration('5')).toBeUndefined();
+    expect(validateSlotDuration('240')).toBeUndefined();
+    expect(validateSlotDuration('30abc')).toBeTruthy();
+    expect(validateSlotDuration('-10')).toBeTruthy();
+    expect(validateSlotDuration('4')).toBeTruthy();
+    expect(validateSlotDuration('241')).toBeTruthy();
+
+    expect(validateConsultationFee('0')).toBeUndefined();
+    expect(validateConsultationFee('500')).toBeUndefined();
+    expect(validateConsultationFee('500.50')).toBeUndefined();
+    expect(validateConsultationFee('500000')).toBeUndefined();
+    expect(validateConsultationFee('abc')).toBeTruthy();
+    expect(validateConsultationFee('500abc')).toBeTruthy();
+    expect(validateConsultationFee('-50')).toBeTruthy();
+    expect(validateConsultationFee('500001')).toBeTruthy();
+
+    expect(formatSearchFieldType('Boolean')).toBe('Yes / No');
+
+    const generalMarkup = renderToStaticMarkup(
+      React.createElement(GeneralSettingsTab, { ...baseProps, activeSection: 'general' })
+    );
+    expect(generalMarkup).toContain('Clinic Time Zone');
+    expect(generalMarkup).not.toContain('Clinic Time Zone (IANA)');
+    expect(generalMarkup).toContain('daily queue reset and end-of-day closing times');
+    expect(generalMarkup).not.toContain('daily queue partitioning');
+    expect(generalMarkup).not.toContain('(yyyy-MM-dd)');
+
+    const clinicalMarkup = renderToStaticMarkup(
+      React.createElement(GeneralSettingsTab, { ...baseProps, activeSection: 'clinical' })
+    );
+    expect(clinicalMarkup).toContain('Custom Registration Fields');
+    expect(clinicalMarkup).toContain('Registration Questions tab');
+    expect(clinicalMarkup).not.toContain('Custom Fields tab');
   });
 });

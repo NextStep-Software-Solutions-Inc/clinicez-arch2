@@ -1738,7 +1738,7 @@ describe('E2E Test Suite: CustomFieldsTab Settings & Template Management', () =>
       harness.draftFieldKey = 'student_id';
       const second = await harness.saveField();
       expect(second).toBeNull();
-      expect(harness.modalError).toBe('A custom field with this machine key already exists.');
+      expect(harness.modalError).toBe('A registration question with this Field ID already exists.');
       expect(harness.fields).toHaveLength(1);
     });
 
@@ -1773,7 +1773,7 @@ describe('E2E Test Suite: CustomFieldsTab Settings & Template Management', () =>
       harness.draftFieldKey = 'student_id';
       const updated = await harness.saveField();
       expect(updated).toBeNull();
-      expect(harness.modalError).toBe('A custom field with this machine key already exists.');
+      expect(harness.modalError).toBe('A registration question with this Field ID already exists.');
       expect(harness.fields.find((f) => f.id === 'f-2')?.fieldKey).toBe('employee_id');
     });
 
@@ -1815,7 +1815,7 @@ describe('E2E Test Suite: CustomFieldsTab Settings & Template Management', () =>
       for (const badKey of invalidKeys) {
         const err = validateMachineKey(badKey, []);
         expect(err).toBe(
-          'Machine key must contain only lowercase alphanumeric characters and underscores (e.g. student_id).'
+          'Field ID must contain only lowercase letters, numbers, and underscores (e.g. student_id).'
         );
 
         const harness = new CustomFieldsTabHarness();
@@ -1825,7 +1825,7 @@ describe('E2E Test Suite: CustomFieldsTab Settings & Template Management', () =>
         const saved = await harness.saveField();
         expect(saved).toBeNull();
         expect(harness.modalError).toBe(
-          'Machine key must contain only lowercase alphanumeric characters and underscores (e.g. student_id).'
+          'Field ID must contain only lowercase letters, numbers, and underscores (e.g. student_id).'
         );
       }
     });
@@ -1845,14 +1845,14 @@ describe('E2E Test Suite: CustomFieldsTab Settings & Template Management', () =>
       const blurredInvalid = normalizeMachineKeyOnBlur('full name 89 123!@#!');
       expect(blurredInvalid).toBe('full_name_89_123!@#!');
       expect(validateMachineKey(blurredInvalid, [])).toBe(
-        'Machine key must contain only lowercase alphanumeric characters and underscores (e.g. student_id).'
+        'Field ID must contain only lowercase letters, numbers, and underscores (e.g. student_id).'
       );
     });
 
     test('TC-IF-006-4: Rejects empty or overlong (>100 chars) machine keys', () => {
-      expect(validateMachineKey('', [])).toBe('Machine key is required.');
+      expect(validateMachineKey('', [])).toBe('Field ID is required.');
       expect(validateMachineKey('a'.repeat(101), [])).toBe(
-        'Machine key cannot exceed 100 characters.'
+        'Field ID cannot exceed 100 characters.'
       );
       expect(validateMachineKey('a'.repeat(100), [])).toBeNull();
     });
@@ -1877,7 +1877,7 @@ describe('E2E Test Suite: CustomFieldsTab Settings & Template Management', () =>
       harness.draftFieldKey = '';
       const updated = await harness.saveField();
       expect(updated).toBeNull();
-      expect(harness.modalError).toBe('Machine key is required.');
+      expect(harness.modalError).toBe('Field ID is required.');
       expect(harness.fields[0].fieldKey).toBe('student_id');
     });
   });
@@ -2237,28 +2237,28 @@ describe('E2E Test Suite: CustomFieldsTab Settings & Template Management', () =>
           { source: 'custom_field', field: 'is_pregnant', operator: 'equals', value: 'true' },
           fields
         )
-      ).toBe("If is_pregnant == 'Yes'");
+      ).toBe("If is_pregnant is 'Yes'");
 
       expect(
         formatRuleBadgeLabel(
           { source: 'custom_field', field: 'is_pregnant', operator: 'equals', value: 'false' },
           fields
         )
-      ).toBe("If is_pregnant == 'No'");
+      ).toBe("If is_pregnant is 'No'");
 
       expect(
         formatRuleBadgeLabel(
           { source: 'custom_field', field: 'is_pregnant', operator: 'not_equals', value: 'true' },
           fields
         )
-      ).toBe("If is_pregnant != 'Yes'");
+      ).toBe("If is_pregnant is not 'Yes'");
 
       expect(
         formatRuleBadgeLabel(
           { source: 'custom_field', field: 'is_pregnant', operator: 'not_equals', value: 'false' },
           fields
         )
-      ).toBe("If is_pregnant != 'No'");
+      ).toBe("If is_pregnant is not 'No'");
     });
 
     test('F6-2: formatRuleBadgeLabel handles legacy boolean representations and primitives seamlessly', () => {
@@ -2269,28 +2269,28 @@ describe('E2E Test Suite: CustomFieldsTab Settings & Template Management', () =>
           { source: 'custom_field', field: 'is_pregnant', operator: 'equals', value: 'Yes' },
           fields
         )
-      ).toBe("If is_pregnant == 'Yes'");
+      ).toBe("If is_pregnant is 'Yes'");
 
       expect(
         formatRuleBadgeLabel(
           { source: 'custom_field', field: 'is_pregnant', operator: 'equals', value: 'No' },
           fields
         )
-      ).toBe("If is_pregnant == 'No'");
+      ).toBe("If is_pregnant is 'No'");
 
       expect(
         formatRuleBadgeLabel(
           { source: 'custom_field', field: 'is_pregnant', operator: 'equals', value: true },
           fields
         )
-      ).toBe("If is_pregnant == 'Yes'");
+      ).toBe("If is_pregnant is 'Yes'");
 
       expect(
         formatRuleBadgeLabel(
           { source: 'custom_field', field: 'is_pregnant', operator: 'equals', value: false },
           fields
         )
-      ).toBe("If is_pregnant == 'No'");
+      ).toBe("If is_pregnant is 'No'");
     });
 
     test('F6-3: formatRuleBadgeLabel handles "not_empty" for Boolean parent', () => {
@@ -2301,10 +2301,10 @@ describe('E2E Test Suite: CustomFieldsTab Settings & Template Management', () =>
           { source: 'custom_field', field: 'is_pregnant', operator: 'not_empty' },
           fields
         )
-      ).toBe('If is_pregnant is not empty');
+      ).toBe('If is_pregnant is filled in');
     });
 
-    test('F6-4: formatRuleBadgeLabel preserves all non-boolean badges exactly unchanged', () => {
+    test('F6-4: formatRuleBadgeLabel formats non-boolean badges with human-readable operators', () => {
       const fields = [booleanField, textField];
 
       expect(
@@ -2312,45 +2312,45 @@ describe('E2E Test Suite: CustomFieldsTab Settings & Template Management', () =>
           { source: 'custom_field', field: 'affiliation', operator: 'equals', value: 'Student' },
           fields
         )
-      ).toBe("If affiliation == 'Student'");
+      ).toBe("If affiliation is 'Student'");
 
       expect(
         formatRuleBadgeLabel(
           { source: 'custom_field', field: 'affiliation', operator: 'not_equals', value: 'Faculty' },
           fields
         )
-      ).toBe("If affiliation != 'Faculty'");
+      ).toBe("If affiliation is not 'Faculty'");
 
       expect(
         formatRuleBadgeLabel(
           { source: 'custom_field', field: 'affiliation', operator: 'in', value: ['Student', 'Faculty'] },
           fields
         )
-      ).toBe("If affiliation in 'Student, Faculty'");
+      ).toBe("If affiliation is one of 'Student, Faculty'");
 
       expect(
         formatRuleBadgeLabel(
           { source: 'custom_field', field: 'affiliation', operator: 'not_empty' },
           fields
         )
-      ).toBe('If affiliation is not empty');
+      ).toBe('If affiliation is filled in');
     });
 
     test('F6-5: formatLiveRulePreview produces human-readable live preview text in AddEditFieldModal', () => {
       expect(formatLiveRulePreview('is_pregnant', 'equals', 'true', true)).toBe(
-        "Visible when [is_pregnant] equals 'Yes'"
+        "Show when is_pregnant is 'Yes'"
       );
       expect(formatLiveRulePreview('is_pregnant', 'equals', 'false', true)).toBe(
-        "Visible when [is_pregnant] equals 'No'"
+        "Show when is_pregnant is 'No'"
       );
       expect(formatLiveRulePreview('is_pregnant', 'not_equals', 'true', true)).toBe(
-        "Visible when [is_pregnant] not_equals 'Yes'"
+        "Show when is_pregnant is not 'Yes'"
       );
       expect(formatLiveRulePreview('is_pregnant', 'not_empty', '', true)).toBe(
-        'If is_pregnant is not empty'
+        'If is_pregnant is filled in'
       );
       expect(formatLiveRulePreview('affiliation', 'equals', 'Student', false)).toBe(
-        "Visible when [affiliation] equals 'Student'"
+        "Show when affiliation is 'Student'"
       );
       expect(formatLiveRulePreview('', 'equals', '', false)).toBe('');
     });

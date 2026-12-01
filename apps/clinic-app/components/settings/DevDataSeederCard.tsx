@@ -1,10 +1,17 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View, Pressable } from 'react-native';
-import ThemedText from '../ui/ThemedText';
-import Button from '../ui/Button';
-import Badge from '../ui/Badge';
-import Icon from '../ui/Icon';
-import { Card, CardContent, CardHeader } from '../ui/Card';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  Chip,
+  Icon,
+  Input,
+  Switch,
+  ThemedText,
+} from '../ui';
 import { theme } from '../../constants/theme';
 import { notify, Alert } from '../../utils/feedback';
 import { useClinic } from '../../context/ClinicContext';
@@ -14,7 +21,42 @@ import {
   SeedStatusResult,
 } from '../../services/clinicService';
 
-const PRESET_COUNTS = [500, 1000, 2500, 5000];
+export const SAMPLE_COUNT_MIN = 1;
+export const SAMPLE_COUNT_MAX = 5000;
+const PRESET_COUNTS = [500, 1000, 2500, 5000] as const;
+
+export function validateSamplePatientCount(raw: string): {
+  count: number | null;
+  error: string | null;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return {
+      count: null,
+      error: `Enter a whole number between ${SAMPLE_COUNT_MIN} and ${SAMPLE_COUNT_MAX.toLocaleString()}.`,
+    };
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      count: null,
+      error: 'Enter digits only.',
+    };
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < SAMPLE_COUNT_MIN) {
+    return {
+      count: null,
+      error: `Enter at least ${SAMPLE_COUNT_MIN} sample patient.`,
+    };
+  }
+  if (parsed > SAMPLE_COUNT_MAX) {
+    return {
+      count: null,
+      error: `Enter ${SAMPLE_COUNT_MAX.toLocaleString()} or fewer sample patients per batch.`,
+    };
+  }
+  return { count: parsed, error: null };
+}
 
 export interface DevDataSeederCardProps {
   onNavigatePatients?: () => void;
@@ -27,13 +69,17 @@ export default function DevDataSeederCard({ onNavigatePatients }: DevDataSeederC
   const activeTenantId = settings?.tenantId;
   const activeClinicName = facilityName || settings?.clinicName || 'Active Clinic';
 
-  const [selectedCount, setSelectedCount] = useState<number>(1000);
+  const [countInput, setCountInput] = useState<string>('1000');
+  const [countTouched, setCountTouched] = useState<boolean>(false);
   const [clearExisting, setClearExisting] = useState<boolean>(false);
   const [loadingStatus, setLoadingStatus] = useState<boolean>(false);
   const [status, setStatus] = useState<SeedStatusResult | null>(null);
   const [seeding, setSeeding] = useState<boolean>(false);
   const [clearing, setClearing] = useState<boolean>(false);
   const [lastResult, setLastResult] = useState<PatientSeedResult | null>(null);
+
+  const countValidation = useMemo(() => validateSamplePatientCount(countInput), [countInput]);
+  const validCount = countValidation.count;
 
   const fetchStatus = useCallback(async () => {
     if (!activeClinicId) return;
@@ -46,12 +92,19 @@ export default function DevDataSeederCard({ onNavigatePatients }: DevDataSeederC
   }, [activeClinicId]);
 
   useEffect(() => {
-    fetchStatus();
+    void fetchStatus();
   }, [fetchStatus]);
 
-  const handleSeed = async () => {
+  const handleSelectPreset = (cnt: number) => {
+    setCountInput(String(cnt));
+    setCountTouched(true);
+  };
+
+  const handleGenerate = async () => {
+    setCountTouched(true);
+    if (!validCount) return;
     if (!activeClinicId) {
-      notify.error('No active clinic detected to seed data into.');
+      notify.error('No active clinic detected for sample data.');
       return;
     }
 
@@ -59,7 +112,7 @@ export default function DevDataSeederCard({ onNavigatePatients }: DevDataSeederC
     setLastResult(null);
 
     const [result, err] = await clinicService.seedClinicData({
-      count: selectedCount,
+      count: validCount,
       clearExisting,
       clinicId: activeClinicId,
       tenantId: activeTenantId,
@@ -68,16 +121,16 @@ export default function DevDataSeederCard({ onNavigatePatients }: DevDataSeederC
     setSeeding(false);
 
     if (err) {
-      notify.error(err.message || 'Failed to seed clinic records.');
+      notify.error(err.message || 'Could not generate sample patient records.');
       return;
     }
 
     if (result) {
       setLastResult(result);
       notify.success(
-        `Seeded ${result.patientsCreated.toLocaleString()} patients exclusive to ${activeClinicName}!`
+        `Added ${result.patientsCreated.toLocaleString()} sample patients for ${activeClinicName}.`
       );
-      fetchStatus();
+      void fetchStatus();
     }
   };
 
@@ -88,49 +141,37 @@ export default function DevDataSeederCard({ onNavigatePatients }: DevDataSeederC
     const hasAnyPatients = (status?.totalPatients ?? 0) > 0;
 
     if (!hasSeeded && !hasAnyPatients) {
-      notify.info('No patient records found to clear.');
+      notify.info('No sample records found to remove.');
       return;
     }
 
-    const title = hasSeeded ? 'Purge Clinic Test Data' : 'Reset Clinic Patient Records';
+    const title = hasSeeded ? 'Remove Sample Data' : 'Clear Clinic Patient Records';
     const message = hasSeeded
-      ? `Are you sure you want to delete all test patient records generated for "${activeClinicName}"? Non-test patients and clinic settings will be preserved.`
-      : `No tagged test records were detected, but "${activeClinicName}" has ${status?.totalPatients} patient records. Do you want to purge all patient records for this clinic to reset for load testing?`;
+      ? `Delete all sample test patients generated for "${activeClinicName}"? Real patients and clinic settings will stay intact.`
+      : `No tagged sample records were found, but "${activeClinicName}" has ${status?.totalPatients} patient records. Remove all patient records for this clinic?`;
 
-    Alert.alert(
-      title,
-      message,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: hasSeeded ? 'Purge Test Data' : 'Purge All Records',
-          style: 'destructive',
-          onPress: async () => {
-            setClearing(true);
-            const [res, err] = await clinicService.clearClinicSeedData({
-              clinicId: activeClinicId,
-              purgeAll: !hasSeeded,
-            });
-            setClearing(false);
-            if (err) {
-              notify.error(err.message || 'Failed to purge clinic test records.');
-              return;
-            }
-            notify.success(
-              `Purged ${res?.clearedCount ?? 0} patient records for this clinic.`
-            );
-            setLastResult(null);
-            fetchStatus();
-          },
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: hasSeeded ? 'Remove Sample Data' : 'Remove All Records',
+        style: 'destructive',
+        onPress: async () => {
+          setClearing(true);
+          const [res, err] = await clinicService.clearClinicSeedData({
+            clinicId: activeClinicId,
+            purgeAll: !hasSeeded,
+          });
+          setClearing(false);
+          if (err) {
+            notify.error(err.message || 'Could not remove sample records.');
+            return;
+          }
+          notify.success(`Removed ${res?.clearedCount ?? 0} sample records for this clinic.`);
+          setLastResult(null);
+          void fetchStatus();
         },
-      ]
-    );
-  };
-
-  const handleNavigateToPatients = () => {
-    if (onNavigatePatients) {
-      onNavigatePatients();
-    }
+      },
+    ]);
   };
 
   const totalHistories = status
@@ -147,11 +188,9 @@ export default function DevDataSeederCard({ onNavigatePatients }: DevDataSeederC
   return (
     <Card>
       <CardHeader
-        title="Development Data Seeder & Scalability Engine"
-        subtitle="Generate realistic patient records, consultation encounters (SOAP), prescriptions, and certificates exclusive to this clinic."
-        rightAction={
-          <Badge label="Clinic-Exclusive Test Scope" variant="primary" />
-        }
+        title="Sample Data Generator (Testing Only)"
+        subtitle="Create sample patients, visits, prescriptions, and medical certificates isolated to this clinic."
+        rightAction={<Badge label="Testing Only" variant="warning" size="sm" />}
       />
       <CardContent>
         <View style={styles.container}>
@@ -159,17 +198,17 @@ export default function DevDataSeederCard({ onNavigatePatients }: DevDataSeederC
           <View style={styles.scopeBanner}>
             <View style={styles.scopeInfo}>
               <View style={styles.scopeHeaderRow}>
-                <Icon name="check" size={18} color={theme.colors.primary} />
+                <Icon name="check" size={theme.sizes.iconSm} color={theme.colors.primary} />
                 <ThemedText variant="bodyBold" color={theme.colors.primary}>
                   {activeClinicName}
                 </ThemedText>
-                <Badge label="Active Workspace Target" variant="neutral" />
+                <Badge label="This Clinic Only" variant="neutral" size="xs" />
               </View>
               <ThemedText variant="caption" color={theme.colors.textMuted}>
-                Clinic ID: {activeClinicId ?? 'Resolving...'} • Tenant: {activeTenantId ?? 'default'}
+                Clinic ID: {activeClinicId ?? 'Loading...'} · Workspace: {activeTenantId ?? 'default'}
               </ThemedText>
               <ThemedText variant="small" color={theme.colors.textSecondary}>
-                All seeded patient demographics, encounters, prescriptions, and official certificates will be tagged with this clinic ID. Other clinics and tenants in the system will not see or share this test dataset.
+                Sample records are tagged to this clinic only. Other clinics will not see or share this test data.
               </ThemedText>
             </View>
           </View>
@@ -178,14 +217,15 @@ export default function DevDataSeederCard({ onNavigatePatients }: DevDataSeederC
           <View style={styles.metricsSection}>
             <View style={styles.metricsHeader}>
               <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                Current Records for this Clinic
+                Current Records in This Clinic
               </ThemedText>
               <Button
-                title={loadingStatus ? 'Refreshing...' : 'Refresh Counts'}
+                title={loadingStatus ? 'Refreshing...' : 'Refresh'}
                 variant="ghost"
+                size="sm"
                 icon="refresh"
                 disabled={loadingStatus || seeding || clearing}
-                onPress={fetchStatus}
+                onPress={() => void fetchStatus()}
               />
             </View>
 
@@ -198,31 +238,33 @@ export default function DevDataSeederCard({ onNavigatePatients }: DevDataSeederC
                   {status?.totalPatients != null ? status.totalPatients.toLocaleString() : '—'}
                 </ThemedText>
                 <ThemedText variant="caption" color={theme.colors.primary}>
-                  {status?.seededPatients != null ? `${status.seededPatients.toLocaleString()} seeded` : ''}
+                  {status?.seededPatients != null ? `${status.seededPatients.toLocaleString()} sample` : ''}
                 </ThemedText>
               </View>
 
               <View style={styles.statBox}>
                 <ThemedText variant="caption" color={theme.colors.textMuted}>
-                  Consultations (SOAP)
+                  Consultations
                 </ThemedText>
                 <ThemedText variant="h3" color={theme.colors.text}>
                   {status?.totalEncounters != null ? status.totalEncounters.toLocaleString() : '—'}
                 </ThemedText>
                 <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                  Full notes & diagnoses
+                  Notes &amp; diagnoses
                 </ThemedText>
               </View>
 
               <View style={styles.statBox}>
                 <ThemedText variant="caption" color={theme.colors.textMuted}>
-                  Prescriptions (Rx)
+                  Prescriptions
                 </ThemedText>
                 <ThemedText variant="h3" color={theme.colors.text}>
-                  {status?.totalPrescriptions != null ? status.totalPrescriptions.toLocaleString() : '—'}
+                  {status?.totalPrescriptions != null
+                    ? status.totalPrescriptions.toLocaleString()
+                    : '—'}
                 </ThemedText>
                 <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                  Linked medications
+                  Linked medicines
                 </ThemedText>
               </View>
 
@@ -234,7 +276,7 @@ export default function DevDataSeederCard({ onNavigatePatients }: DevDataSeederC
                   {status?.totalMedCerts != null ? status.totalMedCerts.toLocaleString() : '—'}
                 </ThemedText>
                 <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                  Official signed certs
+                  Signed certificates
                 </ThemedText>
               </View>
 
@@ -243,193 +285,173 @@ export default function DevDataSeederCard({ onNavigatePatients }: DevDataSeederC
                   Medical Histories
                 </ThemedText>
                 <ThemedText variant="h3" color={theme.colors.text}>
-                  {status != null && totalHistories != null ? totalHistories.toLocaleString() : '—'}
+                  {status != null ? totalHistories.toLocaleString() : '—'}
                 </ThemedText>
                 <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                  Allergies, vaccines & past
+                  Allergies &amp; vaccines
                 </ThemedText>
               </View>
             </View>
           </View>
 
-          {/* Record Count Selector */}
+          {/* Sample Count Presets & Numeric Input */}
           <View style={styles.configSection}>
             <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-              Number of Patient Records to Seed:
+              Quick Presets
             </ThemedText>
             <View style={styles.presetRow}>
               {PRESET_COUNTS.map((cnt) => (
-                <Pressable
+                <Chip
                   key={cnt}
-                  style={[
-                    styles.countPill,
-                    selectedCount === cnt && styles.countPillActive,
-                  ]}
-                  onPress={() => setSelectedCount(cnt)}
+                  label={`${cnt.toLocaleString()} Patients`}
+                  active={validCount === cnt}
                   disabled={seeding || clearing}
-                >
-                  <ThemedText
-                    variant="bodyBold"
-                    color={
-                      selectedCount === cnt
-                        ? theme.colors.textInverted
-                        : theme.colors.text
-                    }
-                  >
-                    {cnt.toLocaleString()} Records
-                  </ThemedText>
-                  <ThemedText
-                    variant="caption"
-                    color={
-                      selectedCount === cnt
-                        ? theme.colors.textInverted
-                        : theme.colors.textMuted
-                    }
-                  >
-                    {cnt === 500
-                      ? 'Quick smoke test'
-                      : cnt === 1000
-                      ? 'Browser scalability goal'
-                      : cnt === 2500
-                      ? 'Heavy UI stress test'
-                      : 'High-volume load test'}
-                  </ThemedText>
-                </Pressable>
+                  size="sm"
+                  onPress={() => handleSelectPreset(cnt)}
+                />
               ))}
             </View>
+
+            <Input
+              label="Number of sample patients"
+              required
+              value={countInput}
+              onChangeText={(val) => {
+                setCountInput(val);
+                if (!countTouched) setCountTouched(true);
+              }}
+              onBlur={() => setCountTouched(true)}
+              error={countTouched ? countValidation.error || undefined : undefined}
+              keyboardType="number-pad"
+              placeholder="Enter 1 to 5000"
+              helperText={`Choose between ${SAMPLE_COUNT_MIN} and ${SAMPLE_COUNT_MAX.toLocaleString()} sample patients.`}
+            />
           </View>
 
-          {/* Options: Clear existing toggle */}
-          <Pressable
-            style={styles.optionRow}
-            onPress={() => setClearExisting(!clearExisting)}
-            disabled={seeding || clearing}
-          >
-            <View
-              style={[
-                styles.checkbox,
-                clearExisting && styles.checkboxChecked,
-              ]}
-            >
-              {clearExisting ? (
-                <Icon name="check" size={14} color={theme.colors.textInverted} />
-              ) : null}
-            </View>
+          {/* Replace existing toggle */}
+          <View style={styles.optionRow}>
             <View style={styles.optionTextWrap}>
               <ThemedText variant="bodyBold" color={theme.colors.text}>
-                Purge previous test records before seeding
+                Remove previous sample records first
               </ThemedText>
               <ThemedText variant="caption" color={theme.colors.textMuted}>
-                Removes previously generated test patients for this clinic to keep the database clean and prevent duplicate test codes.
+                Clears earlier test patients for this clinic before creating a new batch.
               </ThemedText>
             </View>
-          </Pressable>
+            <Switch
+              value={clearExisting}
+              onValueChange={setClearExisting}
+              disabled={seeding || clearing}
+              accessibilityLabel="Remove previous sample records first"
+            />
+          </View>
 
-          {/* Action Trigger Buttons */}
+          {/* Action Buttons */}
           <View style={styles.actionsRow}>
             <Button
               title={
                 seeding
-                  ? `Seeding ${selectedCount.toLocaleString()} Patients for ${activeClinicName}...`
-                  : `Seed ${selectedCount.toLocaleString()} Records for this Clinic`
+                  ? `Adding ${(validCount ?? 0).toLocaleString()} Sample Patients...`
+                  : `Generate ${(validCount ?? 0).toLocaleString()} Sample Patients`
               }
               variant="primary"
+              size="sm"
               icon="plus"
               loading={seeding}
-              disabled={seeding || clearing || !activeClinicId}
-              onPress={handleSeed}
+              disabled={seeding || clearing || !activeClinicId || !validCount}
+              onPress={() => void handleGenerate()}
             />
 
             <Button
-              title={clearing ? 'Purging Test Data...' : 'Purge Clinic Test Data'}
-              variant="outline"
+              title={clearing ? 'Removing...' : 'Remove Sample Data'}
+              variant="dangerGhost"
+              size="sm"
               icon="trash"
               loading={clearing}
-              disabled={seeding || clearing || !activeClinicId || (!status?.seededPatients && !status?.totalPatients)}
+              disabled={
+                seeding ||
+                clearing ||
+                !activeClinicId ||
+                (!status?.seededPatients && !status?.totalPatients)
+              }
               onPress={handleClear}
             />
 
             <Button
-              title="Open Patient Registry"
+              title="Open Patient Directory"
               variant="secondary"
+              size="sm"
               icon="patients"
               disabled={seeding || clearing}
-              onPress={handleNavigateToPatients}
+              onPress={() => onNavigatePatients?.()}
             />
           </View>
 
-          {/* Seeding in progress indicator */}
-          {seeding && (
+          {seeding ? (
             <View style={styles.progressBox}>
               <ActivityIndicator size="small" color={theme.colors.primary} />
               <View style={styles.progressTextWrap}>
                 <ThemedText variant="bodyBold" color={theme.colors.primary}>
-                  Generating high-volume dataset for {activeClinicName}...
+                  Creating sample records for {activeClinicName}...
                 </ThemedText>
                 <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                  Synthesizing realistic Filipino demographics, multi-condition medical histories, SOAP notes, prescriptions, and official medical certificates in memory-optimized database batches.
+                  Adding sample patients, visits, prescriptions, and medical histories in batches.
                 </ThemedText>
               </View>
             </View>
-          )}
+          ) : null}
 
-          {/* Last Generation Result Summary */}
-          {lastResult && !seeding && (
+          {lastResult && !seeding ? (
             <View style={styles.resultCard}>
               <View style={styles.resultHeader}>
-                <Icon name="check" size={20} color={theme.colors.success} />
+                <Icon name="check" size={theme.sizes.iconMd} color={theme.colors.success} />
                 <ThemedText variant="bodyBold" color={theme.colors.successText}>
-                  Seeding Completed in {lastResult.elapsed}
+                  Sample Data Added in {lastResult.elapsed}
                 </ThemedText>
               </View>
 
               <View style={styles.resultDetailsGrid}>
                 <ThemedText variant="small" color={theme.colors.textSecondary}>
-                  • Patients Created: <ThemedText variant="smallBold">{lastResult.patientsCreated.toLocaleString()}</ThemedText>
+                  • Patients: <ThemedText variant="smallBold">{lastResult.patientsCreated.toLocaleString()}</ThemedText>
                 </ThemedText>
                 <ThemedText variant="small" color={theme.colors.textSecondary}>
-                  • Consultations (SOAP): <ThemedText variant="smallBold">{lastResult.encountersCreated.toLocaleString()}</ThemedText>
+                  • Consultations: <ThemedText variant="smallBold">{lastResult.encountersCreated.toLocaleString()}</ThemedText>
                 </ThemedText>
                 <ThemedText variant="small" color={theme.colors.textSecondary}>
-                  • Prescriptions (Rx): <ThemedText variant="smallBold">{lastResult.prescriptionsCreated.toLocaleString()}</ThemedText>
+                  • Prescriptions: <ThemedText variant="smallBold">{lastResult.prescriptionsCreated.toLocaleString()}</ThemedText>
                 </ThemedText>
                 <ThemedText variant="small" color={theme.colors.textSecondary}>
-                  • Medical Certificates: <ThemedText variant="smallBold">{lastResult.medicalCertificatesCreated.toLocaleString()}</ThemedText>
+                  • Certificates: <ThemedText variant="smallBold">{lastResult.medicalCertificatesCreated.toLocaleString()}</ThemedText>
                 </ThemedText>
                 <ThemedText variant="small" color={theme.colors.textSecondary}>
-                  • Past Medical Histories: <ThemedText variant="smallBold">{lastResult.pastMedicalHistoriesCreated.toLocaleString()}</ThemedText>
+                  • Medical Histories: <ThemedText variant="smallBold">{lastResult.pastMedicalHistoriesCreated.toLocaleString()}</ThemedText>
                 </ThemedText>
                 <ThemedText variant="small" color={theme.colors.textSecondary}>
-                  • Allergies Documented: <ThemedText variant="smallBold">{lastResult.allergiesCreated.toLocaleString()}</ThemedText>
-                </ThemedText>
-                <ThemedText variant="small" color={theme.colors.textSecondary}>
-                  • Problem Lists: <ThemedText variant="smallBold">{lastResult.problemsCreated.toLocaleString()}</ThemedText>
-                </ThemedText>
-                <ThemedText variant="small" color={theme.colors.textSecondary}>
-                  • Immunizations: <ThemedText variant="smallBold">{lastResult.immunizationsCreated.toLocaleString()}</ThemedText>
+                  • Allergies: <ThemedText variant="smallBold">{lastResult.allergiesCreated.toLocaleString()}</ThemedText>
                 </ThemedText>
               </View>
 
               <View style={styles.resultFooter}>
                 <ThemedText variant="caption" color={theme.colors.textMuted}>
-                  Attending Clinician: {lastResult.doctorName} • Clinic ID: {lastResult.clinicId}
+                  Attending Clinician: {lastResult.doctorName}
                 </ThemedText>
-                {lastResult.samplePatientCodes?.length > 0 && (
+                {lastResult.samplePatientCodes?.length > 0 ? (
                   <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Sample Codes: {lastResult.samplePatientCodes.slice(0, 5).join(', ')}...
+                    Sample Codes: {lastResult.samplePatientCodes.slice(0, 5).join(', ')}
                   </ThemedText>
-                )}
+                ) : null}
                 <View style={styles.resultActions}>
                   <Button
-                    title="View Patients in Registry"
-                    variant="primary"
+                    title="View Patients in Directory"
+                    variant="secondary"
+                    size="sm"
                     icon="patients"
-                    onPress={handleNavigateToPatients}
+                    onPress={() => onNavigatePatients?.()}
                   />
                 </View>
               </View>
             </View>
-          )}
+          ) : null}
         </View>
       </CardContent>
     </Card>
@@ -441,8 +463,8 @@ const styles = StyleSheet.create({
     gap: theme.spacing.lg,
   },
   scopeBanner: {
-    backgroundColor: theme.colors.surfaceHighlight,
-    borderWidth: 1,
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.primaryBorder,
     borderRadius: theme.radii.md,
     padding: theme.spacing.md,
@@ -475,9 +497,9 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceSubtle,
     borderRadius: theme.radii.md,
     padding: theme.spacing.md,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
-    gap: 4,
+    gap: theme.spacing.xs,
   },
   configSection: {
     gap: theme.spacing.sm,
@@ -485,51 +507,23 @@ const styles = StyleSheet.create({
   presetRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: theme.spacing.md,
-  },
-  countPill: {
-    flex: 1,
-    minWidth: 150,
-    padding: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    gap: 2,
-  },
-  countPillActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primaryDark,
+    gap: theme.spacing.xs,
   },
   optionRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: theme.spacing.md,
     paddingVertical: theme.spacing.xs,
   },
-  checkbox: {
-    width: 20,
-    height: 20,
-    borderRadius: theme.radii.xs,
-    borderWidth: 1.5,
-    borderColor: theme.colors.borderDark,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.colors.surface,
-    marginTop: 2,
-  },
-  checkboxChecked: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
   optionTextWrap: {
     flex: 1,
-    gap: 2,
+    gap: theme.spacing.xs,
   },
   actionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm,
     flexWrap: 'wrap',
   },
   progressBox: {
@@ -539,16 +533,16 @@ const styles = StyleSheet.create({
     padding: theme.spacing.md,
     borderRadius: theme.radii.md,
     backgroundColor: theme.colors.primaryLight,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.primaryBorder,
   },
   progressTextWrap: {
     flex: 1,
-    gap: 2,
+    gap: theme.spacing.xs,
   },
   resultCard: {
     backgroundColor: theme.colors.successBg,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.successBorder,
     borderRadius: theme.radii.md,
     padding: theme.spacing.md,
@@ -567,7 +561,7 @@ const styles = StyleSheet.create({
   resultFooter: {
     marginTop: theme.spacing.xs,
     paddingTop: theme.spacing.sm,
-    borderTopWidth: 1,
+    borderTopWidth: theme.sizes.borderWidth,
     borderTopColor: theme.colors.successBorder,
     gap: theme.spacing.xs,
   },

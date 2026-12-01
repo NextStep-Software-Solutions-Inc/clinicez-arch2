@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, useWindowDimensions } from 'react-native';
 import Input from '../../ui/Input';
 import Button from '../../ui/Button';
 import { theme } from '../../../constants/theme';
@@ -35,9 +35,11 @@ export default function OfficialLetterheadCard({
   showSkeletons,
   platformVerificationStatus,
 }: OfficialLetterheadCardProps) {
+  const { width } = useWindowDimensions();
+  const isCompactRow = width < 900;
+
   const effectiveStatus = platformVerificationStatus ?? settings?.platformVerificationStatus;
   const isPendingFacility = effectiveStatus === 'PendingReview';
-  const hasDetails = Boolean(letterheadAddress.trim() && letterheadContact.trim());
   const isDirty = settings
     ? (letterheadHeader ?? '') !== (settings.letterheadHeader ?? '') ||
       (letterheadAddress ?? '') !== (settings.letterheadAddress ?? '') ||
@@ -49,10 +51,8 @@ export default function OfficialLetterheadCard({
     <SettingsSplitCard
       testID="official-letterhead-card"
       icon="file"
-      title="Printed Header & Contact Info"
-      subtitle="Clinic header, address, and contact details printed on prescriptions, medical certificates, and receipts."
-      badgeLabel={hasDetails ? 'Complete' : 'Optional'}
-      badgeVariant={hasDetails ? 'success' : 'neutral'}
+      title="Official Letterhead"
+      subtitle="Header, contact details, and address printed on prescriptions, medical certificates, and receipts."
       showSkeletons={showSkeletons}
       skeletonRows={2}
       footer={
@@ -70,16 +70,16 @@ export default function OfficialLetterheadCard({
         ) : undefined
       }
     >
-      <View style={styles.gridRow}>
+      <View style={[styles.gridRow, isCompactRow && styles.gridRowStacked]}>
         <Input
-          containerStyle={styles.gridCell}
+          containerStyle={isCompactRow ? styles.gridCellStacked : styles.gridCell}
           label="Printed header"
           value={letterheadHeader}
           onChangeText={setLetterheadHeader}
           placeholder="Printed clinic header"
         />
         <Input
-          containerStyle={styles.gridCell}
+          containerStyle={isCompactRow ? styles.gridCellStacked : styles.gridCell}
           label="Contact details"
           value={letterheadContact}
           onChangeText={setLetterheadContact}
@@ -102,12 +102,17 @@ const styles = StyleSheet.create({
     width: '100%',
     minWidth: 0,
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: theme.spacing.md,
+  },
+  gridRowStacked: {
+    flexDirection: 'column',
   },
   gridCell: {
     flex: 1,
-    flexBasis: 220,
+    minWidth: 0,
+  },
+  gridCellStacked: {
+    width: '100%',
     minWidth: 0,
   },
   footerActions: {

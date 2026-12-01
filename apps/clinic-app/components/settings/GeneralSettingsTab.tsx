@@ -3,7 +3,6 @@ import { View, StyleSheet } from 'react-native';
 import { Card, CardContent, CardHeader } from '../ui/Card';
 import { SkeletonList } from '../ui/Skeleton';
 import ThemedText from '../ui/ThemedText';
-import Badge from '../ui/Badge';
 import Select, { type SelectOption } from '../ui/Select';
 import EmptyState from '../ui/EmptyState';
 import ErrorState from '../ui/ErrorState';
@@ -26,7 +25,6 @@ import RegionalDateTimeSettingsCard from './RegionalDateTimeSettingsCard';
 import CashierStationSettingsCard, { CASHIER_MODE_OPTIONS, type CashierModeOption } from './CashierStationSettingsCard';
 import FacilityIdentityCard from './cards/FacilityIdentityCard';
 import ScheduleConsultationCard from './cards/ScheduleConsultationCard';
-import OfficialLetterheadCard from './cards/OfficialLetterheadCard';
 import ClinicLogoSpecimenCard from './cards/ClinicLogoSpecimenCard';
 import ClinicalSpecialtyCard, {
   CLINIC_SPECIALTY_OPTIONS,
@@ -185,11 +183,6 @@ export default function GeneralSettingsTab(props: GeneralSettingsTabProps) {
     return match?.id ?? '';
   }, [settings?.defaultHealthScreeningServiceItemId, settings?.defaultHealthScreeningServiceCode, activeServices]);
 
-  const resolvedScreeningCode = useMemo(() => {
-    const match = activeServices.find((s) => s.id === selectedScreeningItemId);
-    return match?.code || settings?.defaultHealthScreeningServiceCode || 'HEALTH-SCREEN';
-  }, [activeServices, selectedScreeningItemId, settings?.defaultHealthScreeningServiceCode]);
-
   const handleSelectHealthScreeningService = useCallback(
     async (serviceItemId: string) => {
       if (savingScreeningService) return;
@@ -249,13 +242,16 @@ export default function GeneralSettingsTab(props: GeneralSettingsTabProps) {
     <View style={styles.constrainedContainer} testID="general-settings-constrained-root">
       {show('general') ? (
         <View style={styles.sectionStack} testID="settings-section-general">
-          <FacilityIdentityCard {...props} errorMessage={profileError} onRetry={onRefreshEod} />
-          {!profileError ? (
-            <>
-              <ScheduleConsultationCard {...props} />
-              <OfficialLetterheadCard {...props} />
-            </>
-          ) : null}
+          <FacilityIdentityCard
+            {...props}
+            letterheadAddress={props.letterheadAddress}
+            setLetterheadAddress={props.setLetterheadAddress}
+            letterheadContact={props.letterheadContact}
+            setLetterheadContact={props.setLetterheadContact}
+            errorMessage={profileError}
+            onRetry={onRefreshEod}
+          />
+          {!profileError ? <ScheduleConsultationCard {...props} /> : null}
           <RegionalDateTimeSettingsCard showSkeletons={showSkeletons} onSaved={() => settings && onSettingsUpdated?.(settings)} />
         </View>
       ) : null}
@@ -263,11 +259,10 @@ export default function GeneralSettingsTab(props: GeneralSettingsTabProps) {
       {show('branding') ? (
         <View style={styles.sectionStack} testID="settings-section-branding">
           <ClinicLogoSpecimenCard clinicName={props.clinicName} showSkeletons={showSkeletons} />
-          <Card style={styles.fullWidthCard} testID="clinic-color-branding-card">
-            <CardContent>
-              {showSkeletons ? <SkeletonList rows={3} /> : <ColorBrandingSection onSaved={() => settings && onSettingsUpdated?.(settings)} />}
-            </CardContent>
-          </Card>
+          <ColorBrandingSection
+            showSkeletons={showSkeletons}
+            onSaved={() => settings && onSettingsUpdated?.(settings)}
+          />
         </View>
       ) : null}
 
@@ -275,18 +270,11 @@ export default function GeneralSettingsTab(props: GeneralSettingsTabProps) {
         <View style={styles.sectionStack} testID="settings-section-clinical">
           <ClinicalSpecialtyCard {...props} />
           <ChartLayoutDefaultCard {...props} preferredChartLayout={props.preferredChartLayout} />
-          <Card style={styles.fullWidthCard} testID="health-screening-settings-card">
+          <Card style={styles.fullWidthCard} testID="health-screening-service-card">
             <CardHeader
               icon="heartPulse"
               title="Health Screening & Preventive Assessment"
               subtitle="Default service fee billed for regular health screenings"
-              rightAction={
-                <Badge
-                  label={resolvedScreeningCode}
-                  variant={selectedScreeningItemId ? 'primary' : 'neutral'}
-                  size="sm"
-                />
-              }
             />
             <CardContent>
               {showSkeletons || (props.services === undefined && loadingFallbackServices) ? (
@@ -336,9 +324,6 @@ export default function GeneralSettingsTab(props: GeneralSettingsTabProps) {
                     icon="heartPulse"
                     helperText="Defaults to catalog code HEALTH-SCREEN when unset. PhilHealth Annual Checkup screenings remain covered at ₱0.00."
                   />
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Active code: {resolvedScreeningCode}
-                  </ThemedText>
                 </View>
               )}
             </CardContent>

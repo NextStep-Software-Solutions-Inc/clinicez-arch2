@@ -1,3 +1,5 @@
+import { SETTINGS_SEARCH_ENTRIES } from './settingsSearchIndex';
+
 export const SETTINGS_TAB_KEYS = [
   'readiness',
   'general',
@@ -95,7 +97,7 @@ export const SETTINGS_SECTION_CATALOG: SettingsGroupDefinition[] = [
         groupLabel: 'Overview',
         label: 'Setup Checklist',
         description: 'Clinic setup steps, patient app listing, and online booking controls.',
-        icon: 'checkCircle',
+        icon: 'clipboardCheck',
         adminOnly: true,
         keywords: [
           'readiness',
@@ -121,7 +123,7 @@ export const SETTINGS_SECTION_CATALOG: SettingsGroupDefinition[] = [
         groupKey: 'identity',
         groupLabel: 'Identity & Branding',
         label: 'Clinic Info & Hours',
-        description: 'Clinic name, accreditation number, hours, consultation fee, printed header, and date/time.',
+        description: 'Clinic name, address, contact details, hours, default consultation fee, and date/time.',
         icon: 'clinic',
         keywords: [
           'general',
@@ -173,7 +175,7 @@ export const SETTINGS_SECTION_CATALOG: SettingsGroupDefinition[] = [
         groupLabel: 'Identity & Branding',
         label: 'Print Templates',
         description: 'Prescriptions, medical certificates, referrals, and clinic forms.',
-        icon: 'file',
+        icon: 'printer',
         keywords: [
           'documents',
           'print',
@@ -228,7 +230,7 @@ export const SETTINGS_SECTION_CATALOG: SettingsGroupDefinition[] = [
         groupLabel: 'Clinical & Front Desk',
         label: 'Teleconsultation',
         description:
-          'Virtual video consultations, default payment policy, consultation fee, media vault recording, retention, and dual-party consent.',
+          'Online video consultations, payment policy, consultation fee, call recordings, and patient consent.',
         icon: 'video',
         keywords: [
           'teleconsultation',
@@ -262,7 +264,7 @@ export const SETTINGS_SECTION_CATALOG: SettingsGroupDefinition[] = [
         groupLabel: 'Clinical & Front Desk',
         label: 'Registration Questions',
         description: 'Extra questions asked when registering patients.',
-        icon: 'clipboard',
+        icon: 'sliders',
         keywords: [
           'fields',
           'custom fields',
@@ -280,7 +282,7 @@ export const SETTINGS_SECTION_CATALOG: SettingsGroupDefinition[] = [
         groupLabel: 'Clinical & Front Desk',
         label: 'Rooms, Queue & TV',
         description: 'Consultation rooms, queue calling, waiting room TV, and patient QR check-in.',
-        icon: 'monitor',
+        icon: 'tv',
         keywords: [
           'rooms',
           'stations',
@@ -353,7 +355,7 @@ export const SETTINGS_SECTION_CATALOG: SettingsGroupDefinition[] = [
         groupLabel: 'Billing & Claims',
         label: 'Billing & Daily Closing',
         description: 'Front-desk or cashier billing and automatic end-of-day closing.',
-        icon: 'cash',
+        icon: 'receipt',
         keywords: [
           'billing',
           'policy',
@@ -376,7 +378,7 @@ export const SETTINGS_SECTION_CATALOG: SettingsGroupDefinition[] = [
         groupLabel: 'Billing & Claims',
         label: 'PhilHealth & YAKAP',
         description: 'PhilHealth YAKAP accreditation, primary care benefits, and annual checkups.',
-        icon: 'yakap',
+        icon: 'heartHandshake',
         keywords: [
           'philhealth',
           'yakap',
@@ -453,7 +455,7 @@ export const SETTINGS_SECTION_CATALOG: SettingsGroupDefinition[] = [
         groupLabel: 'Team & Account',
         label: 'Plan & License',
         description: 'Subscription plan, staff seats, and server connection.',
-        icon: 'key',
+        icon: 'fileBadge',
         adminOnly: true,
         keywords: [
           'license',
@@ -509,12 +511,14 @@ export function matchesSettingsFilter(tab: SettingsTabItem, query?: string | nul
   if (!normalized) return true;
 
   const catalogDef = SETTINGS_SECTIONS_FLAT.find((s) => s.key === tab.key);
+  const nestedEntries = SETTINGS_SEARCH_ENTRIES.filter((entry) => entry.tab === tab.key);
   const haystacks: string[] = [
     tab.key,
     tab.label,
     tab.groupLabel ?? catalogDef?.groupLabel ?? '',
     tab.description ?? catalogDef?.description ?? '',
     ...(tab.keywords ?? catalogDef?.keywords ?? []),
+    ...nestedEntries.flatMap((entry) => [entry.title, entry.subtitle, ...entry.keywords]),
   ];
 
   const tokens = normalized.split(/\s+/).filter(Boolean);

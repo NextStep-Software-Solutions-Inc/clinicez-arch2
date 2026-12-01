@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import Input from '../../ui/Input';
 import Button from '../../ui/Button';
@@ -11,8 +11,12 @@ import SettingsSplitCard from './SettingsSplitCard';
 export interface FacilityIdentityCardProps {
   clinicName: string;
   setClinicName: (v: string) => void;
-  accreditationNumber: string;
-  setAccreditationNumber: (v: string) => void;
+  accreditationNumber?: string;
+  setAccreditationNumber?: (v: string) => void;
+  letterheadAddress?: string;
+  setLetterheadAddress?: (v: string) => void;
+  letterheadContact?: string;
+  setLetterheadContact?: (v: string) => void;
   settings?: ClinicSettingsRecord | null;
   savingSettings: boolean;
   onSavePreferences: () => Promise<void>;
@@ -22,11 +26,20 @@ export interface FacilityIdentityCardProps {
   platformVerificationStatus?: PlatformVerificationStatus;
 }
 
+export function validateClinicName(value: string): string | undefined {
+  if (!value.trim()) {
+    return 'Clinic name is required.';
+  }
+  return undefined;
+}
+
 export default function FacilityIdentityCard({
   clinicName,
   setClinicName,
-  accreditationNumber,
-  setAccreditationNumber,
+  letterheadAddress,
+  setLetterheadAddress,
+  letterheadContact,
+  setLetterheadContact,
   settings,
   savingSettings,
   onSavePreferences,
@@ -35,24 +48,51 @@ export default function FacilityIdentityCard({
   onRetry,
   platformVerificationStatus,
 }: FacilityIdentityCardProps) {
+  const [touchedClinicName, setTouchedClinicName] = useState(false);
+
   const effectiveStatus = platformVerificationStatus ?? settings?.platformVerificationStatus;
   const isPendingFacility = effectiveStatus === 'PendingReview';
   const isConfigured = Boolean(clinicName.trim());
+
+  const isClinicNameDirty = settings
+    ? (clinicName ?? '') !== (settings.clinicName ?? '')
+    : Boolean(clinicName.trim());
+  const isAddressDirty =
+    letterheadAddress !== undefined
+      ? settings
+        ? letterheadAddress !== (settings.letterheadAddress ?? '')
+        : Boolean(letterheadAddress.trim())
+      : false;
+  const isContactDirty =
+    letterheadContact !== undefined
+      ? settings
+        ? letterheadContact !== (settings.letterheadContact ?? '')
+        : Boolean(letterheadContact.trim())
+      : false;
   const isDirty = settings
-    ? (clinicName ?? '') !== (settings.clinicName ?? '') ||
-      (accreditationNumber ?? '') !== (settings.accreditationNumber ?? '')
-    : !showSkeletons && Boolean(clinicName.trim() || accreditationNumber.trim());
+    ? isClinicNameDirty || isAddressDirty || isContactDirty
+    : !showSkeletons && (isClinicNameDirty || isAddressDirty || isContactDirty);
+
+  const clinicNameErrorRaw = validateClinicName(clinicName);
+  const clinicNameError = touchedClinicName || isDirty ? clinicNameErrorRaw : undefined;
+  const hasValidationErrors = Boolean(clinicNameErrorRaw);
+
+  const handleSave = async () => {
+    setTouchedClinicName(true);
+    if (hasValidationErrors) return;
+    await onSavePreferences();
+  };
 
   return (
     <SettingsSplitCard
       testID="facility-identity-card"
       icon="clinic"
-      title="Clinic Details"
-      subtitle="Registered clinic name and DOH or PhilHealth accreditation number shown on clinic headers and patient records."
-      badgeLabel={isConfigured ? 'Configured' : 'Required'}
-      badgeVariant={isConfigured ? 'success' : 'warning'}
+      title="Clinic Identity & Contact"
+      subtitle="Registered clinic name, address, and contact details shown across headers and patient records."
+      badgeLabel={isConfigured ? undefined : 'Required'}
+      badgeVariant={isConfigured ? undefined : 'warning'}
       showSkeletons={showSkeletons}
-      skeletonRows={2}
+      skeletonRows={3}
       errorMessage={errorMessage}
       onRetryError={onRetry}
       footer={
@@ -63,28 +103,38 @@ export default function FacilityIdentityCard({
               title={isPendingFacility ? PENDING_VERIFICATION_BUTTON_LABEL : 'Save changes'}
               icon="save"
               size="sm"
-              onPress={onSavePreferences}
+              onPress={handleSave}
               loading={savingSettings}
+              disabled={savingSettings || hasValidationErrors}
             />
           </View>
         ) : undefined
       }
     >
-      <View style={styles.gridRow}>
+      <View style={styles.fieldStack}>
         <Input
-          containerStyle={styles.gridCell}
+          containerStyle={styles.fullWidthInput}
           label="Clinic name"
           required
           value={clinicName}
           onChangeText={setClinicName}
+          onBlur={() => setTouchedClinicName(true)}
+          error={clinicNameError}
           placeholder="Enter clinic name"
         />
         <Input
-          containerStyle={styles.gridCell}
-          label="Accreditation number"
-          value={accreditationNumber}
-          onChangeText={setAccreditationNumber}
-          placeholder="Enter accreditation number"
+          containerStyle={styles.fullWidthInput}
+          label="Contact details"
+          value={letterheadContact ?? ''}
+          onChangeText={(v) => setLetterheadContact?.(v)}
+          placeholder="Phone number, email, or website"
+        />
+        <Input
+          containerStyle={styles.fullWidthInput}
+          label="Address"
+          value={letterheadAddress ?? ''}
+          onChangeText={(v) => setLetterheadAddress?.(v)}
+          placeholder="Clinic street address and city"
         />
       </View>
     </SettingsSplitCard>
@@ -92,16 +142,13 @@ export default function FacilityIdentityCard({
 }
 
 const styles = StyleSheet.create({
-  gridRow: {
+  fieldStack: {
     width: '100%',
     minWidth: 0,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: theme.spacing.md,
   },
-  gridCell: {
-    flex: 1,
-    flexBasis: 220,
+  fullWidthInput: {
+    width: '100%',
     minWidth: 0,
   },
   footerActions: {

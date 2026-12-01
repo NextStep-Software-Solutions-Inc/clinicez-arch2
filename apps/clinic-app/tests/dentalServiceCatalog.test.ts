@@ -279,27 +279,68 @@ describe('Dental Service Catalog Frontend Integration Tests (R3, R4, R5)', () =>
       expect(items?.[0].category).toBe('Dental');
     });
 
-    test('1.5 ServicesCatalogTab source code includes Dental in Add/Edit modals, PhilHealth code support, and no redundant header button', async () => {
+    test('1.5 ServicesCatalogTab source code includes Dental in Add/Edit modals, PhilHealth code support, wrapping filter chips, and no redundant header button', async () => {
       const fs = await import('fs');
       const tabSource = fs.readFileSync(
         fileURLToPath(new URL('../components/settings/ServicesCatalogTab.tsx', import.meta.url)),
         'utf8'
       );
-      expect(tabSource).toContain("Dental: 'Dental Services'");
-      expect(tabSource).toContain("'Dental', 'Medicine', 'NursingService'");
+      const rowSource = fs.readFileSync(
+        fileURLToPath(new URL('../components/settings/services/ServiceCatalogRow.tsx', import.meta.url)),
+        'utf8'
+      );
+      const modalSource = fs.readFileSync(
+        fileURLToPath(new URL('../components/settings/services/ServiceItemFormModal.tsx', import.meta.url)),
+        'utf8'
+      );
+      const combinedSource = `${tabSource}\n${rowSource}\n${modalSource}`;
+      expect(combinedSource).toContain("Dental: 'Dental Services'");
+      expect(combinedSource).toContain("'Dental'");
+      expect(combinedSource).toContain("'Medicine'");
+      expect(combinedSource).toContain("'NursingService'");
       expect(tabSource).not.toContain('title="Add Dental Services"');
-      expect(tabSource).toContain('itemPhilHealthCode');
-      expect(tabSource).toContain('editPhilHealthCode');
-      expect(tabSource).toContain('PhilHealth: ${item.philHealthCode.trim()}');
+      expect(tabSource).toContain('addDraft.philHealthCode');
+      expect(tabSource).toContain('editDraft.philHealthCode');
+      expect(modalSource).toContain('PhilHealth statutory code (optional)');
+      expect(rowSource).toContain('PhilHealth: ${item.philHealthCode.trim()}');
+      expect(tabSource).toContain("flexWrap: 'wrap'");
+      expect(tabSource).not.toContain('<ScrollView');
     });
 
-    test('1.6 ServicesCatalogTab source code binds Seed Dental Services to empty state for dental category', async () => {
+    test('1.6 ServicesCatalogTab source code binds Add Standard Dental Services to empty state for dental category', async () => {
       const tabSource = await Bun.file(
         fileURLToPath(new URL('../components/settings/ServicesCatalogTab.tsx', import.meta.url))
       ).text();
 
-      expect(tabSource).toContain("selectedCategory === 'Dental' ? 'Seed Dental Services'");
+      expect(tabSource).toContain("'Add Standard Dental Services'");
       expect(tabSource).toContain('handleSeedDentalServices');
+    });
+
+    test('1.6b ServiceItemFormModal validators reject negative/invalid prices, blank names, and duplicate codes', async () => {
+      const {
+        validateServicePrice,
+        validateServiceCode,
+        validateServiceName,
+      } = await import('../components/settings/services/ServiceItemFormModal');
+
+      expect(validateServicePrice('500').valid).toBe(true);
+      expect(validateServicePrice('0').valid).toBe(true);
+      expect(validateServicePrice('1250.50').valid).toBe(true);
+      expect(validateServicePrice('1000000').valid).toBe(true);
+
+      expect(validateServicePrice('-50').valid).toBe(false);
+      expect(validateServicePrice('').valid).toBe(false);
+      expect(validateServicePrice('abc').valid).toBe(false);
+      expect(validateServicePrice('1000001').valid).toBe(false);
+      expect(validateServicePrice('12.345').valid).toBe(false);
+
+      expect(validateServiceName('')).toBeDefined();
+      expect(validateServiceName('   ')).toBeDefined();
+      expect(validateServiceName('Dental Cleaning')).toBeUndefined();
+
+      expect(validateServiceCode('', SAMPLE_SERVICES)).toBeDefined();
+      expect(validateServiceCode('dent-cons', SAMPLE_SERVICES)).toBeDefined();
+      expect(validateServiceCode('DENT-NEW-99', SAMPLE_SERVICES)).toBeUndefined();
     });
 
     test('1.7 ServicesCatalogTab displays PhilHealth code as a chip on the list of added services when provided under any category', () => {

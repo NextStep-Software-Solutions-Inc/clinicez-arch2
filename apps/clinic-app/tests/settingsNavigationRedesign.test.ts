@@ -403,20 +403,26 @@ describe('Settings Dual-Mode Navigation Redesign & Issue #163 Regression Suite',
     expect(resolveEffectiveSettingsNavMode('vertical', 768)).toBe('horizontal');
   });
 
-  test('7. SettingsTabBar (Mode B): single-row nowrap, native bounce-free horizontal ScrollView (zero chevron buttons & zero scrollTo snap-back), compact 36px -> 220px animated filter, and icon-only mode switcher', () => {
+  test('7. SettingsTabBar (Mode B): flush-left canonical <Tabs variant="underline" />, native bounce-free horizontal ScrollView, right-anchored 36px -> 240px animated search + icon-only switcher, and setting-level quick-jump matches', () => {
     expect(COLLAPSED_FILTER_WIDTH).toBe(36);
-    expect(EXPANDED_FILTER_WIDTH).toBe(220);
+    expect(EXPANDED_FILTER_WIDTH).toBe(240);
     expect(FILTER_ANIMATION_DURATION_MS).toBe(220);
 
     const tabBarSource = readFileSync(
       resolve(import.meta.dir, '../components/settings/SettingsTabBar.tsx'),
       'utf8'
     );
+    const canonicalTabsSource = readFileSync(
+      resolve(import.meta.dir, '../components/ui/Tabs.tsx'),
+      'utf8'
+    );
     expect(tabBarSource).not.toContain('chevronLeft');
     expect(tabBarSource).not.toContain('chevronRight');
     expect(tabBarSource).not.toContain('scrollTo');
     expect(tabBarSource).not.toContain('scrollActiveTabIntoView');
-    expect(tabBarSource).toContain('scrollIntoView');
+    expect(tabBarSource).toContain('variant="underline"');
+    expect(tabBarSource).toContain('autoRevealActive');
+    expect(canonicalTabsSource).toContain('scrollIntoView');
     expect(tabBarSource).toContain('maskImage');
 
     expect(resolveTabStripEdgeFadeMask(false, false)).toBeUndefined();
@@ -451,15 +457,15 @@ describe('Settings Dual-Mode Navigation Redesign & Issue #163 Regression Suite',
     expect(collapsedMarkup).toContain('data-over-scroll-mode="never"');
     expect(collapsedMarkup).toContain('overscrollBehaviorX&quot;:&quot;none&quot;');
 
-    // Mode switcher is anchored on the LEFT right beside the compact Search filter (before scrollable tabs)
-    const switcherIdx = collapsedMarkup.indexOf('data-testid="settings-nav-mode-switcher"');
-    const filterIdx = collapsedMarkup.indexOf('data-testid="settings-filter-animated-shell"');
+    // Canonical underline tabs sit flush-left; expandable search & layout switcher anchor cleanly on the right
     const scrollIdx = collapsedMarkup.indexOf('data-testid="settings-tabs-scroll-view"');
-    expect(switcherIdx).toBeGreaterThan(-1);
-    expect(filterIdx).toBeGreaterThan(switcherIdx);
-    expect(scrollIdx).toBeGreaterThan(filterIdx);
+    const filterIdx = collapsedMarkup.indexOf('data-testid="settings-filter-animated-shell"');
+    const switcherIdx = collapsedMarkup.indexOf('data-testid="settings-nav-mode-switcher"');
+    expect(scrollIdx).toBeGreaterThan(-1);
+    expect(filterIdx).toBeGreaterThan(scrollIdx);
+    expect(switcherIdx).toBeGreaterThan(filterIdx);
 
-    // Icon-only layout switcher has accessible labels + tooltips and ZERO visible text labels
+    // Icon-only layout switcher powered by canonical <Tabs variant="segmented" size="sm" />
     expect(collapsedMarkup).toContain('data-testid="nav-mode-horizontal"');
     expect(collapsedMarkup).toContain('data-testid="nav-mode-vertical"');
     expect(collapsedMarkup).toContain('aria-label="Top tab bar"');
@@ -480,15 +486,16 @@ describe('Settings Dual-Mode Navigation Redesign & Issue #163 Regression Suite',
       })
     );
 
-    expect(expandedMarkup).toContain('&quot;width&quot;:220');
+    expect(expandedMarkup).toContain('&quot;width&quot;:240');
     expect(expandedMarkup).toContain('data-testid="settings-filter-input"');
     expect(expandedMarkup).toContain('data-testid="settings-filter-clear"');
+    expect(expandedMarkup).toContain('data-testid="settings-tabbar-search-matches"');
     expect(expandedMarkup).toContain('Rooms, Queue &amp; TV');
     expect(expandedMarkup).not.toContain('Clinic Info &amp; Hours');
   });
 
-  test('8. SettingsVerticalRail (Mode A): 244px rail with 5 group headers, badges, full-width filter, and icon-only switcher', () => {
-    expect(SETTINGS_VERTICAL_RAIL_WIDTH).toBe(244);
+  test('8. SettingsVerticalRail (Mode A): 256px tonal rail with 5 group headers, sliding active pill, badges, full-width search, and right-aligned icon-only switcher', () => {
+    expect(SETTINGS_VERTICAL_RAIL_WIDTH).toBe(256);
 
     const railMarkup = renderToStaticMarkup(
       React.createElement(SettingsVerticalRail, {
@@ -503,7 +510,7 @@ describe('Settings Dual-Mode Navigation Redesign & Issue #163 Regression Suite',
     );
 
     expect(railMarkup).toContain('data-testid="settings-vertical-rail"');
-    expect(railMarkup).toContain('&quot;width&quot;:244');
+    expect(railMarkup).toContain('&quot;width&quot;:256');
     expect(railMarkup).toContain('OVERVIEW');
     expect(railMarkup).toContain('IDENTITY &amp; BRANDING');
     expect(railMarkup).toContain('CLINICAL &amp; FRONT DESK');
@@ -512,16 +519,31 @@ describe('Settings Dual-Mode Navigation Redesign & Issue #163 Regression Suite',
     expect(railMarkup).toContain('data-testid="rail-filter-input"');
     expect(railMarkup).toContain('data-testid="nav-mode-horizontal"');
     expect(railMarkup).toContain('data-testid="nav-mode-vertical"');
-    // Top-left anchor matches Horizontal mode (mode switcher left, SECTIONS pushed right via space-between)
+    // Minimalist utility header: SECTIONS label left, canonical layout switcher right, full-width search below
     expect(railMarkup).toContain('justifyContent&quot;:&quot;space-between&quot;');
-    expect(railMarkup.indexOf('data-testid="settings-nav-mode-switcher"')).toBeLessThan(
-      railMarkup.indexOf('SECTIONS')
+    expect(railMarkup.indexOf('SECTIONS')).toBeLessThan(
+      railMarkup.indexOf('data-testid="settings-nav-mode-switcher"')
     );
     expect(railMarkup.indexOf('data-testid="settings-nav-mode-switcher"')).toBeLessThan(
       railMarkup.indexOf('data-testid="rail-filter-input"')
     );
     expect(railMarkup).toContain('4/10');
     expect(railMarkup).toContain('12');
+
+    // Setting-level search renders inline quick-jump matches directly beneath matched tabs
+    const searchRailMarkup = renderToStaticMarkup(
+      React.createElement(SettingsVerticalRail, {
+        tabs: allTabs,
+        activeTab: 'queue-tv',
+        onSelectTab: () => {},
+        filterQuery: 'passcode',
+        onChangeFilterQuery: () => {},
+        navMode: 'vertical',
+        onChangeNavMode: () => {},
+      })
+    );
+    expect(searchRailMarkup).toContain('data-testid="rail-matches-queue-tv"');
+    expect(searchRailMarkup).toContain('Waiting Area TV Passcode');
 
     const emptyRailMarkup = renderToStaticMarkup(
       React.createElement(SettingsVerticalRail, {
@@ -692,9 +714,15 @@ describe('Settings Dual-Mode Navigation Redesign & Issue #163 Regression Suite',
     expect(settingsScreenSource).toContain('}, [incomingTab, incomingOpenAddStaff]);');
     expect(settingsScreenSource).not.toContain('[incomingTab, incomingOpenAddStaff, activeTab');
 
-    // 4. SettingsTabBar & SettingsVerticalRail active items apply subtle brand elevation (...theme.shadows.brandSubtle)
-    expect(tabBarSource).toContain('...theme.shadows.brandSubtle');
+    // 4. Canonical Tabs & SettingsVerticalRail active pills apply subtle brand elevation (...theme.shadows.brandSubtle)
+    const canonicalTabsSource = readFileSync(
+      resolve(import.meta.dir, '../components/ui/Tabs.tsx'),
+      'utf8'
+    );
+    expect(tabBarSource).toContain('constantLabelWeight');
+    expect(canonicalTabsSource).toContain('...theme.shadows.brandSubtle');
     expect(railSource).toContain('...theme.shadows.brandSubtle');
+    expect(settingsScreenSource).toContain('ensureSettingsNavMotionStyles');
 
     // 5. SettingsScreen wires usePersistedScrollPosition across browser refreshes with resetScrollPosition on tab change
     expect(settingsScreenSource).toContain('usePersistedScrollPosition');

@@ -94,9 +94,18 @@ mock.module('../constants/fonts', () => ({
   fontAssets: {},
 }));
 
-const { default: LogoCropModal } = await import('../components/settings/LogoCropModal');
+const { default: LogoCropModal, computeCenteredCrop } = await import('../components/settings/LogoCropModal');
 
 describe('LogoCropModal Component', () => {
+  test('computeCenteredCrop centers wide and tall logos cleanly inside the crop viewport', () => {
+    const wide = computeCenteredCrop({ width: 400, height: 200 }, 1, { x: 0, y: 0 }, 260);
+    expect(wide.displayedWidth).toBe(260);
+    expect(wide.displayedHeight).toBe(130);
+    expect(wide.imgLeft).toBe(0);
+    expect(wide.imgTop).toBe(65);
+    expect(wide.fillScaleRatio).toBe(2);
+  });
+
   test('returns null when visible is false', () => {
     const markup = renderToStaticMarkup(
       React.createElement(LogoCropModal, {
@@ -138,8 +147,8 @@ describe('LogoCropModal Component', () => {
     expect(markup).toContain('100%');
 
     // Preset action buttons
-    expect(markup).toContain('Fit (Contain)');
-    expect(markup).toContain('Fill (Cover)');
+    expect(markup).toContain('Fit Whole Logo');
+    expect(markup).toContain('Fill Frame');
     expect(markup).toContain('Reset');
 
     // Live preview cards

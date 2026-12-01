@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import ThemedText from './ThemedText';
 import Icon, { type IconName } from './Icon';
-import { theme } from '../../constants/theme';
+import { theme, subscribeActiveTheme } from '../../constants/theme';
 import {
   motionDurations,
   motionEasings,
@@ -46,6 +46,8 @@ export interface TabOption<T extends string = string> {
   tooltip?: string | false;
   /** Optional testID for automated testing. */
   testID?: string;
+  /** Optional subtle vertical hairline divider rendered immediately before this tab (useful for grouped navigation strips). */
+  dividerBefore?: boolean;
 }
 
 export interface TabsProps<T extends string = string> {
@@ -62,6 +64,18 @@ export interface TabsProps<T extends string = string> {
   size?: TabsSize;
   /** Stretches tabs across available width (mainly for compact 2–4 option switchers). */
   fullWidth?: boolean;
+  /** Suppresses the default bottom hairline border on the `underline` variant when hosted inside an outer bordered bar. */
+  hideBottomBorder?: boolean;
+  /** Keeps label fontWeight constant across active/inactive tabs to eliminate width jitter on long strips. */
+  constantLabelWeight?: boolean;
+  /** Automatically reveals the active tab inside horizontally scrollable strips on Web via scrollIntoView. */
+  autoRevealActive?: boolean;
+  /** Optional ScrollView scroll handler (e.g. for edge-fade masks). */
+  onScroll?: (event: any) => void;
+  /** Optional ScrollView content size change handler. */
+  onContentSizeChange?: (width: number, height: number) => void;
+  scrollEventThrottle?: number;
+  scrollViewTestID?: string;
   style?: StyleProp<ViewStyle>;
   disabled?: boolean;
   accessibilityLabel?: string;
@@ -71,9 +85,9 @@ export interface TabsProps<T extends string = string> {
 type HoverState = PressableStateCallbackType & { hovered?: boolean };
 
 /**
- * Standardized cross-platform tab bar primitive (`segmented` and `underline` variants).
- * Always keeps labels on a single non-wrapping line, scrolls horizontally on narrow screens,
- * and automatically wires truncated/icon-only hover tooltips on Web.
+ * Standardized cross-platform tab bar primitive (`segmented`, `underline`, and `pills` variants).
+ * Always keeps labels on a single non-wrapping line, scrolls horizontally without bounce on narrow screens,
+ * animates active indicators smoothly, and automatically wires truncated/icon-only hover tooltips on Web.
  */
 export default function Tabs<T extends string = string>({
   options,
@@ -82,11 +96,21 @@ export default function Tabs<T extends string = string>({
   variant = 'segmented',
   size = 'md',
   fullWidth = false,
+  hideBottomBorder = false,
+  constantLabelWeight = false,
+  autoRevealActive = false,
+  onScroll,
+  onContentSizeChange,
+  scrollEventThrottle = 16,
+  scrollViewTestID,
   style,
   disabled = false,
   accessibilityLabel,
   testID,
 }: TabsProps<T>) {
+  const [, setThemeVersion] = useState(0);
+  useEffect(() => subscribeActiveTheme(() => setThemeVersion((v) => v + 1)), []);
+
   const isUnderline = variant === 'underline';
   const isPills = variant === 'pills';
   const isCompact = size === 'sm';
@@ -94,6 +118,7 @@ export default function Tabs<T extends string = string>({
   const supportsSlidingIndicator = isUnderline || variant === 'segmented';
 
   const [tabLayouts, setTabLayouts] = useState<Record<string, { x: number; width: number }>>({});
+  const tabRefs = useRef<Record<string, any>>({});
   const activeKey = String(value);
   const activeLayout = supportsSlidingIndicator ? tabLayouts[activeKey] : undefined;
   const hasMeasuredIndicator = Boolean(activeLayout && activeLayout.width > 0);
@@ -127,6 +152,31 @@ export default function Tabs<T extends string = string>({
     ]).start();
   }, [activeLayout, indicatorX, indicatorWidth]);
 
+  useEffect(() => {
+    if (!autoRevealActive || Platform.OS !== 'web') return;
+    const node = tabRefs.current[activeKey];
+    if (!node || typeof node.scrollIntoView !== 'function') return;
+
+    const reveal = () => {
+      try {
+        node.scrollIntoView({
+          behavior: 'auto',
+          inline: 'nearest',
+          block: 'nearest',
+        });
+      } catch {
+        // Ignore in test environments where scrollIntoView options are unsupported
+      }
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      const rafId = requestAnimationFrame(reveal);
+      return () => cancelAnimationFrame(rafId);
+    }
+    reveal();
+    return undefined;
+  }, [autoRevealActive, activeKey, options.length]);
+
   const handleTabLayout = (optKey: string, event: LayoutChangeEvent) => {
     if (!supportsSlidingIndicator) return;
     const { x, width } = event.nativeEvent.layout;
@@ -146,12 +196,18 @@ export default function Tabs<T extends string = string>({
 
   return (
     <ScrollView
-      testID={testID}
+      testID={scrollViewTestID ?? testID}
       horizontal
       showsHorizontalScrollIndicator={false}
+      bounces={false}
+      alwaysBounceHorizontal={false}
+      overScrollMode="never"
+      onScroll={onScroll}
+      onContentSizeChange={onContentSizeChange}
+      scrollEventThrottle={scrollEventThrottle}
       style={[
         styles.scroll,
-        isUnderline && styles.scrollUnderline,
+        isUnderline && !hideBottomBorder && styles.scrollUnderline,
         fullWidth && styles.scrollFullWidth,
         style,
       ]}
@@ -161,6 +217,7 @@ export default function Tabs<T extends string = string>({
       ]}
     >
       <View
+        testID={scrollViewTestID ? testID : undefined}
         style={[
           styles.groupBase,
           isUnderline
@@ -226,123 +283,138 @@ export default function Tabs<T extends string = string>({
             triggerMode: tooltipMeta.triggerMode,
           });
 
+          const labelVariant = constantLabelWeight
+            ? isCompact
+              ? 'captionBold'
+              : isLarge
+                ? 'bodyBold'
+                : 'smallBold'
+            : isCompact
+              ? active
+                ? 'captionBold'
+                : 'caption'
+              : isLarge
+                ? active
+                  ? 'bodyBold'
+                  : 'body'
+                : active
+                  ? 'smallBold'
+                  : 'small';
+
           return (
-            <Pressable
-              key={optKey}
-              testID={option.testID}
-              onLayout={(e) => handleTabLayout(optKey, e)}
-              onPress={() => !isTabDisabled && onChange(option.value)}
-              disabled={isTabDisabled}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active, disabled: isTabDisabled }}
-              accessibilityLabel={a11yLabel}
-              {...webTooltipProps}
-              style={({ pressed, hovered }: HoverState) => [
-                styles.tabLayer,
-                isUnderline ? styles.underlineTab : isPills ? styles.pillTab : styles.segment,
-                isCompact &&
-                  (isUnderline
-                    ? styles.underlineTabSm
-                    : isPills
-                      ? styles.pillTabSm
-                      : styles.segmentSm),
-                isLarge &&
-                  (isUnderline
-                    ? styles.underlineTabLg
-                    : isPills
-                      ? styles.pillTabLg
-                      : styles.segmentLg),
-                fullWidth && styles.tabFullWidth,
-                isIconOnly && styles.segmentIconOnly,
-                active &&
-                  (isUnderline
-                    ? !hasMeasuredIndicator && styles.underlineTabActive
-                    : isPills
-                      ? styles.pillTabActive
-                      : !hasMeasuredIndicator && styles.segmentActive),
-                hovered &&
-                  !active &&
-                  !isTabDisabled &&
-                  (isUnderline
-                    ? styles.underlineTabHover
-                    : isPills
-                      ? styles.pillTabHover
-                      : styles.segmentHover),
-                pressed &&
-                  !active &&
-                  !isTabDisabled &&
-                  (isUnderline
-                    ? styles.underlineTabPressed
-                    : isPills
-                      ? styles.pillTabPressed
-                      : styles.segmentPressed),
-                isTabDisabled && styles.segmentDisabled,
-              ]}
-            >
-              {option.icon ? (
-                <Icon
-                  name={option.icon}
-                  size={isCompact ? 14 : isLarge ? theme.sizes.iconMd - 2 : theme.sizes.iconSm}
-                  color={active ? theme.colors.primary : theme.colors.textMuted}
-                />
-              ) : null}
-              {!isIconOnly ? (
-                <ThemedText
-                  variant={
-                    isCompact
-                      ? active
-                        ? 'captionBold'
-                        : 'caption'
-                      : isLarge
-                        ? active
-                          ? 'bodyBold'
-                          : 'body'
-                        : active
-                          ? 'smallBold'
-                          : 'small'
+            <React.Fragment key={optKey}>
+              {option.dividerBefore ? <View style={styles.groupDivider} /> : null}
+              <Pressable
+                ref={(node) => {
+                  if (node) {
+                    tabRefs.current[optKey] = node;
+                  } else {
+                    delete tabRefs.current[optKey];
                   }
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
-                  tooltip={false}
-                  style={[
-                    styles.labelText,
-                    SINGLE_LINE_TEXT_STYLE,
-                    !active && styles.labelTextInactive,
-                  ]}
-                  color={active ? theme.colors.primary : theme.colors.textMuted}
-                >
-                  {option.label}
-                </ThemedText>
-              ) : null}
-              {option.count !== undefined && option.count !== null ? (
-                <View
-                  style={[
-                    styles.countBadge,
-                    active ? styles.countBadgeActive : styles.countBadgeInactive,
-                    isEmergency &&
-                      (active ? styles.countBadgeEmergencyActive : styles.countBadgeEmergency),
-                    isWarning &&
-                      (active ? styles.countBadgeWarningActive : styles.countBadgeWarning),
-                  ]}
-                >
+                }}
+                testID={option.testID}
+                onLayout={(e) => handleTabLayout(optKey, e)}
+                onPress={() => !isTabDisabled && onChange(option.value)}
+                disabled={isTabDisabled}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active, disabled: isTabDisabled }}
+                accessibilityLabel={a11yLabel}
+                {...webTooltipProps}
+                style={({ pressed, hovered }: HoverState) => [
+                  styles.tabLayer,
+                  isUnderline ? styles.underlineTab : isPills ? styles.pillTab : styles.segment,
+                  isCompact &&
+                    (isUnderline
+                      ? styles.underlineTabSm
+                      : isPills
+                        ? styles.pillTabSm
+                        : styles.segmentSm),
+                  isLarge &&
+                    (isUnderline
+                      ? styles.underlineTabLg
+                      : isPills
+                        ? styles.pillTabLg
+                        : styles.segmentLg),
+                  fullWidth && styles.tabFullWidth,
+                  isIconOnly && styles.segmentIconOnly,
+                  active &&
+                    (isUnderline
+                      ? !hasMeasuredIndicator && styles.underlineTabActive
+                      : isPills
+                        ? styles.pillTabActive
+                        : !hasMeasuredIndicator && styles.segmentActive),
+                  hovered &&
+                    !active &&
+                    !isTabDisabled &&
+                    (isUnderline
+                      ? styles.underlineTabHover
+                      : isPills
+                        ? styles.pillTabHover
+                        : styles.segmentHover),
+                  pressed &&
+                    !active &&
+                    !isTabDisabled &&
+                    (isUnderline
+                      ? styles.underlineTabPressed
+                      : isPills
+                        ? styles.pillTabPressed
+                        : styles.segmentPressed),
+                  isTabDisabled && styles.segmentDisabled,
+                ]}
+              >
+                {option.icon ? (
+                  <Icon
+                    name={option.icon}
+                    size={isCompact ? 14 : isLarge ? theme.sizes.iconMd - 2 : theme.sizes.iconSm}
+                    color={active ? theme.colors.primary : theme.colors.textMuted}
+                  />
+                ) : null}
+                {!isIconOnly ? (
                   <ThemedText
-                    variant="badge"
+                    variant={labelVariant}
                     numberOfLines={1}
+                    ellipsizeMode="tail"
                     tooltip={false}
                     style={[
-                      styles.countText,
-                      active ? styles.countTextActive : styles.countTextInactive,
+                      styles.labelText,
+                      SINGLE_LINE_TEXT_STYLE,
+                      !active && !constantLabelWeight && styles.labelTextInactive,
+                    ]}
+                    color={active ? theme.colors.primary : theme.colors.textMuted}
+                  >
+                    {option.label}
+                  </ThemedText>
+                ) : null}
+                {option.count !== undefined && option.count !== null ? (
+                  <View
+                    style={[
+                      styles.countBadge,
+                      active ? styles.countBadgeActive : styles.countBadgeInactive,
                       isEmergency &&
-                        (active ? styles.countTextEmergencyActive : styles.countTextEmergency),
+                        (active ? styles.countBadgeEmergencyActive : styles.countBadgeEmergency),
                       isWarning &&
-                        (active ? styles.countTextWarningActive : styles.countTextWarning),
+                        (active ? styles.countBadgeWarningActive : styles.countBadgeWarning),
                     ]}
                   >
-                    {option.count}
-                  </ThemedText>
-                </View>
-              ) : null}
-            </Pressable>
+                    <ThemedText
+                      variant="badge"
+                      numberOfLines={1}
+                      tooltip={false}
+                      style={[
+                        styles.countText,
+                        active ? styles.countTextActive : styles.countTextInactive,
+                        isEmergency &&
+                          (active ? styles.countTextEmergencyActive : styles.countTextEmergency),
+                        isWarning &&
+                          (active ? styles.countTextWarningActive : styles.countTextWarning),
+                      ]}
+                    >
+                      {option.count}
+                    </ThemedText>
+                  </View>
+                ) : null}
+              </Pressable>
+            </React.Fragment>
           );
         })}
       </View>
@@ -356,6 +428,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     minWidth: 0,
     maxWidth: '100%',
+    ...(Platform.OS === 'web' ? ({ overscrollBehaviorX: 'none' } as any) : null),
   },
   scrollUnderline: {
     width: '100%',
@@ -378,6 +451,13 @@ const styles = StyleSheet.create({
     flexWrap: 'nowrap',
     flexShrink: 0,
     alignItems: 'center',
+  },
+  groupDivider: {
+    width: 1,
+    height: 16,
+    backgroundColor: theme.colors.borderLight,
+    marginHorizontal: theme.spacing.xs,
+    flexShrink: 0,
   },
   tabLayer: {
     zIndex: 1,

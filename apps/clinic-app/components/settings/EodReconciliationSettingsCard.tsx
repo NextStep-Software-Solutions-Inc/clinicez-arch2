@@ -2,15 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import { View, StyleSheet } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Button from '../ui/Button';
-import Badge from '../ui/Badge';
 import Icon from '../ui/Icon';
+import Switch from '../ui/Switch';
 import { Card, CardContent, CardHeader } from '../ui/Card';
 import TimeInput, { validateTimeString } from '../ui/TimeInput';
 import { SkeletonList } from '../ui/Skeleton';
 import { theme } from '../../constants/theme';
 import { notify } from '../../utils/feedback';
 import { clinicService, ClinicSettingsRecord } from '../../services/clinicService';
-import { ToggleSwitch } from './AddEditFieldModal';
 import ForceEodConfirmationModal from '../queue/ForceEodConfirmationModal';
 
 export interface EodReconciliationSettingsCardProps {
@@ -41,12 +40,11 @@ export default function EodReconciliationSettingsCard({
   const [showForceModal, setShowForceModal] = useState(false);
 
   useEffect(() => {
-    if (settings) {
-      setAutoEodEnabled(settings.autoEodEnabled ?? true);
-      const initialTime = settings.eodReconciliationTime || '21:00';
-      setEodTime(initialTime);
-      eodTimeRef.current = initialTime;
-    }
+    if (!settings) return;
+    setAutoEodEnabled(settings.autoEodEnabled ?? true);
+    const initialTime = settings.eodReconciliationTime || '21:00';
+    setEodTime(initialTime);
+    eodTimeRef.current = initialTime;
   }, [settings]);
 
   const handleTimeChange = (newTime: string) => {
@@ -57,11 +55,7 @@ export default function EodReconciliationSettingsCard({
       return;
     }
     const validation = validateTimeString(newTime);
-    if (!validation.isValid) {
-      setTimeError(validation.errorMessage);
-    } else {
-      setTimeError(undefined);
-    }
+    setTimeError(validation.isValid ? undefined : validation.errorMessage);
   };
 
   const handleSaveEodSchedule = async () => {
@@ -109,40 +103,35 @@ export default function EodReconciliationSettingsCard({
     Boolean(settings) && (autoEodEnabled !== origAutoEod || eodTime !== origEodTime);
 
   return (
-    <Card>
+    <Card testID="eod-reconciliation-settings-card">
       <CardHeader
+        icon="clock"
         title="End-of-Day (EOD) Reconciliation & Day Closure"
         subtitle="Automate daily queue closing or close today's queue now"
-        rightAction={
-          <Badge
-            label={autoEodEnabled ? 'Auto-EOD Active' : 'Auto-EOD Disabled'}
-            variant={autoEodEnabled ? 'success' : 'neutral'}
-          />
-        }
       />
       <CardContent>
         {showSkeletons ? (
           <SkeletonList rows={3} />
         ) : (
           <View style={styles.container}>
-            {/* Toggle Row */}
+            {/* Automatic Closing Schedule */}
             <View style={styles.toggleRow}>
               <View style={styles.toggleInfo}>
-                <ThemedText variant="bodyBold" color={theme.colors.text}>
+                <ThemedText variant="smallBold" color={theme.colors.text}>
                   Automated End-of-Day Reconciliation
                 </ThemedText>
-                <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.toggleSubtitle}>
-                  When enabled, the automated background worker checks local clinic time and transitions remaining waiting tickets to No-Show with a completion timestamp.
+                <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.toggleSubtitle}>
+                  When enabled, automatically closes remaining waiting tickets as No-Show at closing time using local clinic time.
                 </ThemedText>
               </View>
-              <ToggleSwitch
+              <Switch
                 value={autoEodEnabled}
                 onValueChange={setAutoEodEnabled}
+                disabled={saving}
                 accessibilityLabel="Toggle Automated EOD Reconciliation"
               />
             </View>
 
-            {/* Time Input & Schedule Setting */}
             <View style={styles.scheduleRow}>
               <View style={styles.timeInputCol}>
                 <TimeInput
@@ -150,7 +139,7 @@ export default function EodReconciliationSettingsCard({
                   value={eodTime}
                   onChangeText={handleTimeChange}
                   error={timeError}
-                  helperText="Local clinic time when daily queue reconciliation automatically executes."
+                  helperText="Local clinic time when daily queue closing runs automatically."
                   disabled={!autoEodEnabled || saving}
                   required
                 />
@@ -170,25 +159,25 @@ export default function EodReconciliationSettingsCard({
               ) : null}
             </View>
 
-            {/* Invariant & Manual Trigger Section */}
+            {/* Immediate Manual Day Closure */}
             <View style={styles.manualClosureCard}>
               <View style={styles.manualClosureHeader}>
                 <View style={styles.manualIconWrap}>
-                  <Icon name="clock" size={theme.sizes.iconMd} color={theme.colors.emergencyText} />
+                  <Icon name="clock" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
                 </View>
                 <View style={styles.manualInfo}>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    Manual Force EOD / Close Clinic Day
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    Close Clinic Day Now
                   </ThemedText>
-                  <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.manualSubtitle}>
-                    Close outpatient operations immediately. Transitions today&apos;s active Waiting, Triaged, and On Hold tickets to No-Show and writes an audit record. Consultations in progress and completed visits are strictly preserved.
+                  <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.manualSubtitle}>
+                    Closes today&apos;s remaining Waiting, Triaged, and On Hold tickets as No-Show immediately. Consultations in progress and completed visits are never changed.
                   </ThemedText>
                 </View>
               </View>
 
               <View style={styles.manualActionRow}>
                 <Button
-                  title="Force EOD / Close Clinic Day"
+                  title="Close Clinic Day Now"
                   variant="danger"
                   icon="alert"
                   onPress={() => setShowForceModal(true)}
@@ -260,12 +249,13 @@ const styles = StyleSheet.create({
     gap: theme.spacing.md,
   },
   manualIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: theme.radii.full,
+    width: theme.sizes.controlSm,
+    height: theme.sizes.controlSm,
+    borderRadius: theme.radii.md,
     backgroundColor: theme.colors.emergencyBg,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   manualInfo: {
     flex: 1,

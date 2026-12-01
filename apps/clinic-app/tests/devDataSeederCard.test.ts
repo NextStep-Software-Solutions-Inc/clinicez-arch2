@@ -109,42 +109,48 @@ mock.module('../constants/fonts', () => ({
   license: null,
 };
 
-const { default: DevDataSeederCard } = await import('../components/settings/DevDataSeederCard');
+const { default: DevDataSeederCard, validateSamplePatientCount } = await import('../components/settings/DevDataSeederCard');
 const { clinicService } = await import('../services/clinicService');
 const { clinicApiClient } = await import('../services/apiClient');
 
-describe('DevDataSeederCard — Clinic-Exclusive Data Seeder Component', () => {
+describe('DevDataSeederCard — Clinic-Exclusive Sample Data Generator', () => {
   afterAll(() => {
     delete (globalThis as any).__mockClinicContext;
   });
-  test('1. Renders clinic-exclusive scope banner with active clinic name, ID, and tenant', () => {
+  test('1. Renders clinic-exclusive scope banner with active clinic name, ID, and workspace', () => {
     const markup = renderToStaticMarkup(React.createElement(DevDataSeederCard));
 
-    expect(markup).toContain('Development Data Seeder &amp; Scalability Engine');
-    expect(markup).toContain('Clinic-Exclusive Test Scope');
+    expect(markup).toContain('Sample Data Generator (Testing Only)');
+    expect(markup).toContain('Testing Only');
     expect(markup).toContain('Metro Health Wellness Center');
     expect(markup).toContain('44444444-4444-4444-4444-444444444444');
     expect(markup).toContain('metro-health-tenant');
-    expect(markup).toContain('Other clinics and tenants in the system will not see or share this test dataset.');
+    expect(markup).toContain('Sample records are tagged to this clinic only. Other clinics will not see or share this test data.');
   });
 
-  test('2. Renders all 4 preset record count options including 1,000 scalability goal', () => {
+  test('2. Renders all 4 preset record count options and validates numeric patient counts', () => {
     const markup = renderToStaticMarkup(React.createElement(DevDataSeederCard));
 
-    expect(markup).toContain('500 Records');
-    expect(markup).toContain('1,000 Records');
-    expect(markup).toContain('2,500 Records');
-    expect(markup).toContain('5,000 Records');
-    expect(markup).toContain('Browser scalability goal');
+    expect(markup).toContain('500 Patients');
+    expect(markup).toContain('1,000 Patients');
+    expect(markup).toContain('2,500 Patients');
+    expect(markup).toContain('5,000 Patients');
+    expect(markup).toContain('Number of sample patients');
+
+    expect(validateSamplePatientCount('').error).toBeTruthy();
+    expect(validateSamplePatientCount('abc').error).toBeTruthy();
+    expect(validateSamplePatientCount('0').error).toBeTruthy();
+    expect(validateSamplePatientCount('5001').error).toBeTruthy();
+    expect(validateSamplePatientCount('1000')).toEqual({ count: 1000, error: null });
   });
 
-  test('3. Renders purge previous test records toggle and actions', () => {
+  test('3. Renders remove previous sample records toggle and actions', () => {
     const markup = renderToStaticMarkup(React.createElement(DevDataSeederCard));
 
-    expect(markup).toContain('Purge previous test records before seeding');
-    expect(markup).toContain('Seed 1,000 Records for this Clinic');
-    expect(markup).toContain('Purge Clinic Test Data');
-    expect(markup).toContain('Open Patient Registry');
+    expect(markup).toContain('Remove previous sample records first');
+    expect(markup).toContain('Generate 1,000 Sample Patients');
+    expect(markup).toContain('Remove Sample Data');
+    expect(markup).toContain('Open Patient Directory');
   });
 
   test('4. Exposes clinicService methods for clinic-exclusive seeding and clearing', () => {

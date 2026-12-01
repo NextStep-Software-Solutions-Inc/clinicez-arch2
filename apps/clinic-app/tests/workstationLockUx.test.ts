@@ -355,8 +355,10 @@ describe('Workstation Lock, Idle Warning & PIN UX', () => {
       }),
     );
 
+    expect(markup).toContain('data-testid="workstation-session-policy-card"');
     expect(markup).toContain('Workstation Inactivity Lock &amp; Quick-Unlock');
-    expect(markup).toContain('Locks at 15m');
+    expect(markup).not.toContain('Locks at 15m');
+    expect(markup).not.toContain('Enabled');
     expect(markup).toContain('15 minutes');
     expect(markup).toContain('8 hours');
     expect(markup).toContain('Allow 6-digit staff Quick-Unlock PIN');

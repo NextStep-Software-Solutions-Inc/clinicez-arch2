@@ -1636,7 +1636,7 @@ describe('Issues 217 & 218 — clinic-app Pending Verification Sync & DOH LTO Ex
       const emptyStateNode = findNode(
         harness.result.current,
         (el) =>
-          el?.props?.actionTitle === 'Seed Dental Services' &&
+          el?.props?.actionTitle === 'Add Standard Dental Services' &&
           typeof el?.props?.onAction === 'function',
       );
       expect(emptyStateNode).not.toBeNull();
@@ -2549,8 +2549,9 @@ describe('Issues 217 & 218 — clinic-app Pending Verification Sync & DOH LTO Ex
       expect(currentProofKey).toBe('tenants/t-1/clinics/c-1/verification/lto/new-lto.pdf');
       harness.unmount();
 
-      // 5) DocumentTemplatesSettingsTab also surfaces notice & Save & Resubmit for Verification when Verified LTO # changes
-      let refreshVerificationCalls = 0;
+      // 5) DocumentTemplatesSettingsTab surfaces synced read-only DOH LTO summary with quick-jump to Setup Checklist
+      //    (strict single source of truth: DOH LTO editing & reverification submission live exclusively on Setup Checklist)
+      let jumpedTab: string | null = null;
       const docsSettings: any = {
         id: 'set-242',
         tenantId: 't-1',
@@ -2560,35 +2561,26 @@ describe('Issues 217 & 218 — clinic-app Pending Verification Sync & DOH LTO Ex
         dohLicenseToOperate: 'DOH-LTO-04A-2026-0089',
         platformVerificationStatus: 'Verified',
       };
-      clinicService.updateSettings = (async (payload: any) => [
-        {
-          ...docsSettings,
-          ...payload,
-          platformVerificationStatus: 'PendingReview',
-        },
-        null,
-      ]) as any;
 
       const docsHarness = createLocalHookHarness(
         (props: any) => DocumentTemplatesSettingsTab(props),
         {
           settings: docsSettings,
           platformVerificationStatus: 'Verified',
-          onRefreshVerificationState: async () => {
-            refreshVerificationCalls += 1;
+          onNavigateTab: (tab: string) => {
+            jumpedTab = tab;
           },
         } as any,
       );
 
-      findNodeByTestId(docsHarness.result.current, 'input-doh-lto').props.onChangeText('DOH-LTO-04A-2026-8888');
-      const docsNotice = findNodeByTestId(docsHarness.result.current, 'docs-lto-reverification-notice');
-      expect(docsNotice).not.toBeNull();
-      expect(JSON.stringify(docsNotice)).toContain(REGULATED_LTO_REVERIFICATION_NOTICE);
-      const docsSaveBtn = findNodeByTestId(docsHarness.result.current, 'btn-save-settings');
-      expect(docsSaveBtn.props.title).toBe(RESUBMIT_VERIFICATION_BUTTON_LABEL);
-
-      await docsSaveBtn.props.onPress();
-      expect(refreshVerificationCalls).toBe(1);
+      const syncedDetails = findNodeByTestId(docsHarness.result.current, 'stationery-synced-details');
+      expect(syncedDetails).not.toBeNull();
+      expect(JSON.stringify(syncedDetails)).toContain('DOH-LTO-04A-2026-0089');
+      expect(findNodeByTestId(docsHarness.result.current, 'input-doh-lto')).toBeNull();
+      const jumpBtn = findNodeByTestId(docsHarness.result.current, 'btn-jump-setup-checklist');
+      expect(jumpBtn).not.toBeNull();
+      jumpBtn.props.onPress();
+      expect(jumpedTab).toBe('readiness');
       docsHarness.unmount();
     } finally {
       mockPickedDocumentResult = { canceled: true, assets: null };

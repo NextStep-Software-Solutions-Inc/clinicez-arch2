@@ -4,7 +4,17 @@ export { default as Icon, IconSlot, ICONS, resolveIconName, type IconName, type 
 export { default as Badge, type BadgeProps, type BadgeVariant } from './Badge';
 export { default as Chip, type ChipProps, type ChipTone, type ChipSize } from './Chip';
 export { default as Button, type ButtonProps, type ButtonVariant, type ButtonSize } from './Button';
+export { default as Switch, type SwitchProps } from './Switch';
 export { default as Tabs, type TabsProps, type TabOption, type TabsVariant, type TabsSize } from './Tabs';
+export {
+  AnimatedChartPanel,
+  CollapsibleSection,
+  RotatingChevron,
+  ensureChartMotionStyles,
+  type AnimatedChartPanelProps,
+  type CollapsibleSectionProps,
+  type RotatingChevronProps,
+} from '../chart/chartMotion';
 export { default as SearchBar, type SearchBarProps, type SearchBarSize } from './SearchBar';
 export { default as GlobalUiTooltip } from './GlobalUiTooltip';
 export { extractNodeText, resolveUiTooltip, buildWebTooltipProps, SINGLE_LINE_TEXT_STYLE } from './textUtils';

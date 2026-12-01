@@ -4,11 +4,12 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 const createMockComponent = (name: string) => {
-  const Comp = ({ children, accessibilityLabel, accessibilityRole, placeholder, value, onPress, title, source }: any) =>
+  const Comp = ({ children, accessibilityLabel, accessibilityRole, placeholder, value, onPress, title, source, testID }: any) =>
     React.createElement(
       'div',
       {
         'data-component': name,
+        ...(testID ? { 'data-testid': testID } : {}),
         ...(accessibilityLabel ? { 'aria-label': accessibilityLabel } : {}),
         ...(accessibilityRole ? { role: accessibilityRole } : {}),
         ...(placeholder ? { 'data-placeholder': placeholder } : {}),
@@ -305,8 +306,10 @@ describe('ColorBrandingSection Component', () => {
     };
 
     const markup = renderToStaticMarkup(React.createElement(ColorBrandingSection));
+    expect(markup).toContain('data-testid="color-branding-section"');
     expect(markup).toContain('Clinic Brand Color');
-    expect(markup).toContain('Using default color');
+    expect(markup).not.toContain('Using default color');
+    expect(markup).toContain('Matching Main Health Network&#x27;s default brand color (#4F46E5).');
     expect(markup).toContain('Color Presets');
     expect(markup).toContain('Custom Color Code');
     expect(markup).toContain('Live Preview');
@@ -422,6 +425,19 @@ describe('ColorBrandingSection Component', () => {
     expect(markup).toContain(
       'Note: You also have a personal accent color active in My Profile -&gt; Display &amp; Sound, which overrides this clinic color on your screen.'
     );
+  });
+
+  test('validateBrandHexInput validates incomplete and invalid hex codes on blur', async () => {
+    const { validateBrandHexInput } = await import('../components/settings/ColorBrandingSection');
+    expect(validateBrandHexInput('#0D69', false).error).toBeNull();
+    expect(validateBrandHexInput('#0D69', true).error).toBeTruthy();
+    expect(validateBrandHexInput('#ZZZZZZ', true).error).toBeTruthy();
+    expect(validateBrandHexInput('', true).error).toBeTruthy();
+    expect(validateBrandHexInput('0d6963', true)).toEqual({
+      cleaned: '#0D6963',
+      error: null,
+      validHex: '#0D6963',
+    });
   });
 });
 

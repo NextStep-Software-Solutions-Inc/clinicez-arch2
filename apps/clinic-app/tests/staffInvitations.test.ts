@@ -458,13 +458,59 @@ describe('Staff Invitations & Facility Auth Suite', () => {
     it('verifies StaffManagementTab integrates validateStaffEmailNotInClinic for create, edit, and inline blur', async () => {
       const fs = await import('node:fs');
       const path = await import('node:path');
-      const staffTabPath = path.resolve(__dirname, '../components/settings/StaffManagementTab.tsx');
-      const source = fs.readFileSync(staffTabPath, 'utf8');
+      const stateSource = fs.readFileSync(
+        path.resolve(__dirname, '../components/settings/staff/useStaffManagementState.ts'),
+        'utf8',
+      );
+      const modalSource = fs.readFileSync(
+        path.resolve(__dirname, '../components/settings/staff/StaffFormModal.tsx'),
+        'utf8',
+      );
 
-      expect(source).toContain('validateStaffEmailNotInClinic(deliveryPayload.email, staff)');
-      expect(source).toContain('validateStaffEmailNotInClinic(email, staff, editingStaff.id)');
-      expect(source).toContain('onBlur={() => setEmailFieldError(validateStaffEmailNotInClinic(');
-      expect(source).toContain('error={emailFieldError || undefined}');
+      expect(stateSource).toContain('validateStaffEmailNotInClinic(deliveryPayload.email, staff)');
+      expect(stateSource).toContain('validateStaffEmailNotInClinic(email, staff, editingStaff.id)');
+      expect(modalSource).toContain('validateStaffEmailNotInClinic(email, staff, editingStaff.id)');
+      expect(modalSource).toContain('error={emailFieldError || undefined}');
+    });
+
+    it('enforces strict email format, required name, PRC format, and reset-password policy validation', async () => {
+      const {
+        validateStaffNameField,
+        validateStaffEmailField,
+        validateStaffPrcField,
+        validateResetPasswordPolicy,
+      } = await import('../components/settings/StaffManagementTab');
+
+      expect(validateStaffNameField('', 'First name')).toBe('First name is required.');
+      expect(validateStaffNameField('Ana', 'First name')).toBeNull();
+
+      expect(
+        validateStaffEmailField('not-an-email', {
+          required: true,
+          staffList: existingRoster,
+          inviteDeliveryMode: 'email',
+          useAddMessage: true,
+        }),
+      ).toContain('valid email address');
+      expect(
+        validateStaffEmailField('valid.doc@clinicez.ph', {
+          required: true,
+          staffList: existingRoster,
+          inviteDeliveryMode: 'email',
+          useAddMessage: true,
+        }),
+      ).toBeNull();
+
+      expect(validateStaffPrcField('', { role: 'Doctor', isDirectoryOptIn: false })).toContain('required');
+      expect(validateStaffPrcField('12ab', { role: 'Doctor', isDirectoryOptIn: true })).toContain('valid PRC');
+      expect(validateStaffPrcField('0108924', { role: 'Doctor', isDirectoryOptIn: true })).toBeNull();
+
+      expect(validateResetPasswordPolicy('short', 'short').isValid).toBe(false);
+      expect(validateResetPasswordPolicy('alllower1', 'alllower1').passwordError).toContain('uppercase');
+      expect(validateResetPasswordPolicy('ALLUPPER1', 'ALLUPPER1').passwordError).toContain('lowercase');
+      expect(validateResetPasswordPolicy('NoDigitsHere', 'NoDigitsHere').passwordError).toContain('number');
+      expect(validateResetPasswordPolicy('Clinic#123', 'Clinic#999').confirmError).toBe('Passwords do not match.');
+      expect(validateResetPasswordPolicy('Clinic#123', 'Clinic#123').isValid).toBe(true);
     });
   });
 });

@@ -389,6 +389,8 @@ describe('Staff Management UX & Helper Enhancements', () => {
       })
     );
 
+    expect(markup).toContain('data-testid="staff-management-tab"');
+    expect(markup).toContain('Team Roster');
     expect(markup).toContain('data-testid="staff-filter-toolbar"');
     expect(markup).toContain('data-testid="staff-search-input"');
     expect(markup).toContain('data-testid="staff-status-filter-scroll"');

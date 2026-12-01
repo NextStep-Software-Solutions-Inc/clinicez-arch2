@@ -317,8 +317,8 @@ describe('Challenger M14: Clinic Workstation Adversarial Stress Harness', () => 
     });
 
     it('2.2: Adversarial defense: Direct click on toggle while not entitled does NOT mutate state', () => {
-      // Look at the toggle onPress handler
-      const toggleMatch = settingsCardSource.match(/testID="toggle-clinic-teleconsult-enabled"[\s\S]*?onPress=\{([\s\S]*?)\}/);
+      // Look at the canonical @ui/Switch onValueChange handler
+      const toggleMatch = settingsCardSource.match(/testID="toggle-clinic-teleconsult-enabled"[\s\S]*?onValueChange=\{([\s\S]*?)\}\s*\/>/);
       expect(toggleMatch).not.toBeNull();
       const toggleBody = toggleMatch![1];
       expect(toggleBody).toContain('if (isWorkspaceTeleconsultEntitled)');
@@ -351,11 +351,15 @@ describe('Challenger M14: Clinic Workstation Adversarial Stress Harness', () => 
       expect(enableTeleconsultation).toBe(false);
     });
 
-    it('2.3: Accessibility state reflects disabled and checked attributes', () => {
-      expect(settingsCardSource).toContain('accessibilityRole="switch"');
-      expect(settingsCardSource).toContain('checked: enableTeleconsultation');
-      expect(settingsCardSource).toContain('disabled: !isWorkspaceTeleconsultEntitled');
+    it('2.3: Accessibility state reflects disabled and checked attributes via canonical Switch', () => {
+      const switchSource = fs.readFileSync(
+        path.resolve(__dirname, '../components/ui/Switch.tsx'),
+        'utf8'
+      );
+      expect(settingsCardSource).toContain('value={enableTeleconsultation}');
       expect(settingsCardSource).toContain('disabled={!isWorkspaceTeleconsultEntitled}');
+      expect(switchSource).toContain('accessibilityRole="switch"');
+      expect(switchSource).toContain('accessibilityState={{ checked: value, disabled }}');
     });
   });
 

@@ -1,11 +1,14 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
-import ThemedText from '../ui/ThemedText';
-import Button from '../ui/Button';
-import Badge, { BadgeVariant } from '../ui/Badge';
-import EmptyState from '../ui/EmptyState';
-import { Card, CardContent, CardHeader } from '../ui/Card';
-import Icon from '../ui/Icon';
+import {
+  Badge,
+  type BadgeVariant,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  EmptyState,
+} from '../ui';
 import { theme } from '../../constants/theme';
 import { FacilityLicenseStatus } from '../../services/clinicService';
 import { InfoRow } from './common';
@@ -32,24 +35,35 @@ export default function LicenseSystemTab({
   activeStaffCount,
   maxStaffSeats,
   onOpenActivationModal,
-  onRefreshLicense,
 }: LicenseSystemTabProps) {
   const licenseStatus = license
     ? LICENSE_STATUS[license.status] ?? { label: license.status, variant: 'neutral' as BadgeVariant }
     : null;
+  const planTierLabel = license
+    ? `${
+        license.planTier
+          ? `${license.planTier.charAt(0).toUpperCase()}${license.planTier.slice(1).toLowerCase()}`
+          : 'Clinic'
+      } Plan`
+    : '';
+  const consolidatedStatusLabel = licenseStatus
+    ? `${planTierLabel} · ${licenseStatus.label}`
+    : planTierLabel;
+  const consolidatedStatusVariant: BadgeVariant = licenseStatus?.variant ?? 'primary';
 
   return (
     <View style={styles.container}>
-      {/* License Overview */}
-      <Card>
+      {/* Active Subscription */}
+      <Card testID="license-system-tab">
         <CardHeader
-          title="Facility Cryptographic License"
-          subtitle="Plan limits, active features, and license status"
+          icon="fileBadge"
+          title="Active Subscription"
+          subtitle="Active subscription tier, staff seat limits, and license status"
           rightAction={
             <Button
-              title="Update license key"
+              title="Update License Key"
               icon="key"
-              variant="outline"
+              variant="secondary"
               size="sm"
               onPress={onOpenActivationModal}
             />
@@ -60,28 +74,25 @@ export default function LicenseSystemTab({
             <View style={styles.licenseDetails}>
               <View style={styles.badgeRow}>
                 <Badge
-                  label={`${license.planTier ? `${license.planTier.charAt(0).toUpperCase()}${license.planTier.slice(1).toLowerCase()}` : 'Clinic'} Plan`}
-                  variant="primary"
+                  label={consolidatedStatusLabel}
+                  variant={consolidatedStatusVariant}
                   size="md"
                 />
-                {licenseStatus ? (
-                  <Badge label={licenseStatus.label} variant={licenseStatus.variant} size="md" />
-                ) : null}
                 {license.limits?.isOfflineCapable ? (
-                  <Badge label="Air-Gapped / Offline Ready" variant="success" size="md" />
+                  <Badge label="Offline Ready" variant="neutral" size="md" />
                 ) : null}
               </View>
 
               <View style={styles.rows}>
                 <InfoRow
-                  label="Licensed Facility"
+                  label="Licensed Clinic"
                   value={license.clinicName || clinicName || 'Not configured'}
                 />
                 <InfoRow
                   label="Staff Seat Allocation"
                   value={
                     maxStaffSeats != null
-                      ? `${activeStaffCount} of ${maxStaffSeats} seats occupied`
+                      ? `${activeStaffCount} of ${maxStaffSeats} seats used`
                       : `${activeStaffCount} active staff`
                   }
                   valueColor={
@@ -90,7 +101,7 @@ export default function LicenseSystemTab({
                       : theme.colors.primary
                   }
                 />
-                {license.limits?.maxDailyEncounters != null && (
+                {license.limits?.maxDailyEncounters != null ? (
                   <InfoRow
                     label="Daily Patient Consultations"
                     value={
@@ -99,13 +110,13 @@ export default function LicenseSystemTab({
                         : `${license.limits.maxDailyEncounters} visits/day`
                     }
                   />
-                )}
+                ) : null}
                 <InfoRow
-                  label="Offline Operational Grace"
+                  label="Offline Access Window"
                   value={
                     license.limits?.isOfflineCapable
-                      ? '72 Hours Offline Sync Window'
-                      : 'Requires continuous connectivity'
+                      ? 'Up to 72 hours without internet'
+                      : 'Requires active internet connection'
                   }
                   valueColor={license.limits?.isOfflineCapable ? theme.colors.successText : undefined}
                 />
@@ -126,8 +137,8 @@ export default function LicenseSystemTab({
           ) : (
             <EmptyState
               icon="key"
-              title="No Facility License Found"
-              description="Activate this installation with your issued clinic license key to unlock medical features."
+              title="No Clinic License Active"
+              description="Enter your clinic license key to activate clinical features and seat limits."
               actionTitle="Enter License Key"
               onAction={onOpenActivationModal}
             />
@@ -135,18 +146,31 @@ export default function LicenseSystemTab({
         </CardContent>
       </Card>
 
-      {/* System Integrity & Diagnostics */}
+      {/* System Reliability & Security */}
       <Card>
         <CardHeader
-          title="System Architecture & Synchronization"
-          subtitle="Local server and sync status"
+          icon="shieldCheck"
+          title="System Reliability & Security"
+          subtitle="Built-in safeguards protecting clinic operations and patient records"
         />
         <CardContent>
           <View style={styles.rows}>
-            <InfoRow label="Deployment Architecture" value="Local-First Hybrid Edge (Air-Gapped Capable)" />
-            <InfoRow label="Database Engine" value="PostgreSQL 16 + Local Embedded Cache" />
-            <InfoRow label="Security Enclave" value="PBKDF2 SHA-256 + Ed25519 Cryptographic Signatures" />
-            <InfoRow label="DOH / PhilHealth Standards" value="Yakap Teleconsult & ePrescription Compliant" />
+            <InfoRow
+              label="Offline Support"
+              value="Continues working during brief outages and syncs automatically"
+            />
+            <InfoRow
+              label="Encrypted Backup"
+              value="Protected clinic database with local workstation caching"
+            />
+            <InfoRow
+              label="Verified Sign-In"
+              value="Signed clinic licenses and encrypted staff sign-in protection"
+            />
+            <InfoRow
+              label="Clinical Standards"
+              value="PhilHealth YAKAP and electronic prescription ready"
+            />
           </View>
         </CardContent>
       </Card>
