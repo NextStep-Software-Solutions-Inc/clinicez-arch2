@@ -292,7 +292,7 @@ public sealed class CommsRequestSubmitHandler : IInteropHandler<CommsRequestSubm
 
         await _db.SaveChangesAsync(ct);
 
-        var dto = MapConversationDto(conversation);
+        var dto = CommsAttachmentTransferHelper.MapConversationDto(conversation, initialMessage.SenderId);
         await _notifier.NotifyConversationCreatedAsync(dto, ct);
 
         _logger.LogInformation(
@@ -350,51 +350,4 @@ public sealed class CommsRequestSubmitHandler : IInteropHandler<CommsRequestSubm
 
         return (true, nextDay.AddHours(10).AddHours(-8));
     }
-
-    private static ConversationDto MapConversationDto(Conversation c) => new(
-        c.Id,
-        c.TenantId,
-        c.FacilityId,
-        c.BranchId,
-        c.Scope,
-        c.Kind,
-        c.Title,
-        c.ContextType,
-        c.ContextId,
-        c.Category,
-        c.Status,
-        c.TriageDisposition,
-        c.DeclineReasonCode,
-        c.AssignedStaffId,
-        c.AssignedStaffName,
-        c.Priority,
-        c.IsEmergencyConfirmed,
-        c.IsLocalOnly,
-        c.ReopenCount,
-        c.HomeCellId,
-        c.LastMessageAtUtc,
-        c.LastMessageSnippet,
-        c.MessageCount,
-        c.LastSeq,
-        c.CreatedAtUtc,
-        c.CreatedBy,
-        c.ClosedAtUtc,
-        c.ClosedBy,
-        c.Participants.Select(p => new ParticipantDto(
-            p.Id, p.ConversationId, p.TenantId, p.ParticipantType, p.ParticipantId,
-            p.DisplayName, p.Role, p.JoinedAtUtc, p.LeftAtUtc, p.LastReadMessageId,
-            p.LastReadAtUtc, p.IsMuted)).ToList(),
-        c.PatientId,
-        c.SubmittingAccountId,
-        c.Relationship,
-        c.GrantId,
-        c.GrantWindowEndUtc,
-        c.IsOffHoursSubmission,
-        c.TriageDueAtUtc,
-        c.TriagedAtUtc,
-        c.TriagedByStaffId,
-        c.TriagedByStaffName,
-        c.IdleDeadlineUtc,
-        c.SlaBreached,
-        c.SupervisorAlertedAtUtc);
 }

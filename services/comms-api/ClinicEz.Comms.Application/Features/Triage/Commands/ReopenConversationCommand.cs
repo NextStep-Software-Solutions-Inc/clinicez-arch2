@@ -230,7 +230,8 @@ public sealed class ReopenConversationCommandHandler : IRequestHandler<ReopenCon
             conversation.TriagedByStaffName,
             conversation.IdleDeadlineUtc,
             conversation.SlaBreached,
-            conversation.SupervisorAlertedAtUtc);
+            conversation.SupervisorAlertedAtUtc,
+            LastMessageSenderId: reopenMsg.SenderId);
 
         await _notifier.NotifyConversationUpdatedAsync(dto, ct);
 

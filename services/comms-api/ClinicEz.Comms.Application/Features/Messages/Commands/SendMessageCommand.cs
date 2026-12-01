@@ -251,6 +251,9 @@ public sealed class SendMessageCommandHandler : IRequestHandler<SendMessageComma
 
         // Realtime notification broadcast
         await _notifier.NotifyMessageReceivedAsync(conversation.Id, dto, ct);
+        await _notifier.NotifyConversationUpdatedAsync(
+            CommsAttachmentTransferHelper.MapConversationDto(conversation, message.SenderId),
+            ct);
 
         return dto;
     }

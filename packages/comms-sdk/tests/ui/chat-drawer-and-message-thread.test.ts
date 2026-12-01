@@ -882,4 +882,136 @@ describe('Native UI ChatDrawer & MessageThread (#212, #213, #158)', () => {
     expect(emptyText).not.toContain('Start Conversation');
     emptyWebUnread.unmount();
   });
+
+  it('ChatDrawer immediately shows Unread (1), unread dot, bold row text, and unread badge on incoming SignalR conversationUpdated without manual refresh (#338)', async () => {
+    const { CommsContext } = await import('../../src/react/CommsContext');
+    const { useConversations } = await import('../../src/react/hooks/useConversations');
+    const { OptimisticStore } = await import('../../src/react/internal/OptimisticStore');
+    const { SubscriptionTracker } = await import('../../src/react/internal/SubscriptionTracker');
+    const { MockCommsClient } = await import('../mocks/MockCommsClient');
+
+    const client = new MockCommsClient();
+    const contextMap = new Map();
+    contextMap.set(CommsContext, {
+      client,
+      connectionState: {
+        status: 'connected',
+        reconnectAttempt: 0,
+        lastConnectedAt: new Date(),
+        lastDisconnectedAt: null,
+        error: null,
+      },
+      activeTicket: { ticket: 'ticket-338', expiresAtUtc: new Date().toISOString() },
+      tenantId: 'tenant-100',
+      facilityId: 'facility-50',
+      staffId: 'staff-nurse-1',
+      staffDisplayName: 'Nurse Joy',
+      baseUrl: '',
+      connect: async () => {},
+      disconnect: async () => {},
+      reconnect: async () => {},
+      refreshTicket: async () => ({ ticket: 'ticket-338', expiresAtUtc: new Date().toISOString() }),
+      store: new OptimisticStore(),
+      subscriptionTracker: new SubscriptionTracker(),
+    });
+
+    const convHarness = createHookHarness(() => useConversations(), {
+      contextValues: contextMap,
+    });
+
+    // Existing read conversation on Conversations list
+    client.events.emit('conversationCreated', {
+      id: 'conv-ui-338',
+      tenantId: 'tenant-100',
+      facilityId: 'facility-50',
+      scope: 'PatientFacility',
+      kind: 'PatientTriage',
+      title: 'Justine Mae',
+      status: 'WithTriage',
+      isEmergencyConfirmed: false,
+      isLocalOnly: false,
+      reopenCount: 0,
+      messageCount: 1,
+      unreadCount: 0,
+      lastSeq: 1,
+      lastMessageSnippet: 'Earlier message',
+      lastMessageAtUtc: '2026-12-01T09:00:00Z',
+      createdAtUtc: '2026-12-01T09:00:00Z',
+      createdBy: 'staff-nurse-1',
+      participants: [],
+    });
+
+    const renderDrawer = () => {
+      const items: ChatDrawerItem[] = convHarness.result.current.conversations.map((c) => ({
+        id: c.id,
+        scope: c.scope,
+        title: c.title || 'Patient',
+        lastMessageSnippet: c.lastMessageSnippet ?? undefined,
+        lastMessageAtUtc: c.lastMessageAtUtc ?? undefined,
+        unreadCount: c.unreadCount ?? 0,
+      }));
+      const unreadFilterCount = items.filter((i) => !i.isArchived && i.unreadCount > 0).length;
+      const drawerHarness = createHookHarness(() =>
+        ChatDrawer({
+          items,
+          selectedScope: 'All',
+          onSelectScope: () => {},
+          unreadFilterCount,
+          onSelectConversation: () => {},
+          searchQuery: '',
+          onSearchChange: () => {},
+        })
+      );
+      const rendered = drawerHarness.result.current;
+      drawerHarness.unmount();
+      return rendered;
+    };
+
+    // Before incoming SignalR message -> Unread chip has no count, no dot, no badge
+    const beforeEl = renderDrawer();
+    const beforeChip = findElement(beforeEl, (el) => el.props?.testID === 'scope-chip-Unread');
+    expect(getTextContent(beforeChip).trim()).toBe('Unread');
+    expect(findElement(beforeEl, (el) => el.props?.testID === 'unread-dot-conv-ui-338')).toBeNull();
+    expect(findElement(beforeEl, (el) => el.props?.testID === 'unread-badge-conv-ui-338')).toBeNull();
+
+    // Patient sends "Hello, again!" -> backend broadcasts OnConversationUpdated with unreadCount: 0
+    client.events.emit('conversationUpdated', {
+      id: 'conv-ui-338',
+      tenantId: 'tenant-100',
+      facilityId: 'facility-50',
+      scope: 'PatientFacility',
+      kind: 'PatientTriage',
+      title: 'Justine Mae',
+      status: 'WithTriage',
+      isEmergencyConfirmed: false,
+      isLocalOnly: false,
+      reopenCount: 0,
+      messageCount: 2,
+      unreadCount: 0,
+      lastSeq: 2,
+      lastMessageSnippet: 'Hello, again!',
+      lastMessageAtUtc: '2026-12-01T09:15:00Z',
+      lastMessageSenderId: 'patient-99',
+      createdAtUtc: '2026-12-01T09:00:00Z',
+      createdBy: 'staff-nurse-1',
+      participants: [],
+    });
+
+    // Without calling refresh(), ChatDrawer immediately renders Unread (1), unread dot, bold row text, and badge 1
+    const afterEl = renderDrawer();
+    const afterChip = findElement(afterEl, (el) => el.props?.testID === 'scope-chip-Unread');
+    expect(getTextContent(afterChip).trim()).toBe('Unread (1)');
+    expect(findElement(afterEl, (el) => el.props?.testID === 'unread-dot-conv-ui-338')).not.toBeNull();
+    const badge = findElement(afterEl, (el) => el.props?.testID === 'unread-badge-conv-ui-338');
+    expect(badge).not.toBeNull();
+    expect(getTextContent(badge).trim()).toBe('1');
+    const row = findElement(afterEl, (el) => el.props?.testID === 'conversation-row-conv-ui-338');
+    expect(getTextContent(row)).toContain('Hello, again!');
+    const titleEl = findElement(row, (el) => getTextContent(el).trim() === 'Justine Mae' && Array.isArray(el.props?.style));
+    expect(titleEl).not.toBeNull();
+    const flattenedTitleStyle = Object.assign({}, ...titleEl.props.style.filter(Boolean));
+    expect(flattenedTitleStyle.fontWeight).toBe('700');
+
+    convHarness.unmount();
+  });
 });

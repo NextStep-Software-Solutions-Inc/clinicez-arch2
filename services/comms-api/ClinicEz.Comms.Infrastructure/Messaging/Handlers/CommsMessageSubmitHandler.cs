@@ -203,6 +203,8 @@ public sealed class CommsMessageSubmitHandler : IInteropHandler<CommsMessageSubm
             entity.RetentionDeadlineUtc);
 
         await _notifier.NotifyMessageReceivedAsync(conversation.Id, dto, ct);
-        await _notifier.NotifyConversationUpdatedAsync(CommsAttachmentTransferHelper.MapConversationDto(conversation), ct);
+        await _notifier.NotifyConversationUpdatedAsync(
+            CommsAttachmentTransferHelper.MapConversationDto(conversation, entity.SenderId),
+            ct);
     }
 }

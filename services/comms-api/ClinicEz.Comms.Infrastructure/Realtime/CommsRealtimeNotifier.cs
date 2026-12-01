@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Comms.Application.Common.Interfaces;
@@ -55,13 +57,48 @@ public class CommsRealtimeNotifier : ICommsRealtimeNotifier
 
     public async Task NotifyConversationCreatedAsync(ConversationDto conversation, CancellationToken ct = default)
     {
-        await _hubContext.Clients.Group($"facility:{conversation.TenantId}:{conversation.FacilityId}").OnConversationCreated(conversation);
+        if (conversation.Scope == ConversationScope.Direct)
+        {
+            foreach (var group in ResolveDirectParticipantGroups(conversation))
+            {
+                await _hubContext.Clients.Group(group).OnConversationCreated(conversation);
+            }
+        }
+        else
+        {
+            await _hubContext.Clients.Group($"facility:{conversation.TenantId}:{conversation.FacilityId}").OnConversationCreated(conversation);
+        }
+
         await _hubContext.Clients.Group($"conv:{conversation.Id}").OnConversationCreated(conversation);
     }
 
     public async Task NotifyConversationUpdatedAsync(ConversationDto conversation, CancellationToken ct = default)
     {
-        await _hubContext.Clients.Group($"facility:{conversation.TenantId}:{conversation.FacilityId}").OnConversationUpdated(conversation);
+        if (conversation.Scope == ConversationScope.Direct)
+        {
+            foreach (var group in ResolveDirectParticipantGroups(conversation))
+            {
+                await _hubContext.Clients.Group(group).OnConversationUpdated(conversation);
+            }
+        }
+        else
+        {
+            await _hubContext.Clients.Group($"facility:{conversation.TenantId}:{conversation.FacilityId}").OnConversationUpdated(conversation);
+        }
+
         await _hubContext.Clients.Group($"conv:{conversation.Id}").OnConversationUpdated(conversation);
+    }
+
+    private static IEnumerable<string> ResolveDirectParticipantGroups(ConversationDto conversation)
+    {
+        if (conversation.Participants == null || conversation.Participants.Count == 0)
+        {
+            return Array.Empty<string>();
+        }
+
+        return conversation.Participants
+            .Where(p => p.LeftAtUtc == null && !string.IsNullOrWhiteSpace(p.ParticipantId))
+            .Select(p => $"user:{conversation.TenantId}:{p.ParticipantId}")
+            .Distinct(StringComparer.OrdinalIgnoreCase);
     }
 }

@@ -223,7 +223,10 @@ public static class CommsAttachmentTransferHelper
         return $"{cleanedBase}{extension}";
     }
 
-    public static ConversationDto MapConversationDto(Conversation c) => new(
+    public static ConversationDto MapConversationDto(
+        Conversation c,
+        string? lastMessageSenderId = null,
+        int unreadCount = 0) => new(
         c.Id,
         c.TenantId,
         c.FacilityId,
@@ -268,5 +271,7 @@ public static class CommsAttachmentTransferHelper
         c.TriagedByStaffName,
         c.IdleDeadlineUtc,
         c.SlaBreached,
-        c.SupervisorAlertedAtUtc);
+        c.SupervisorAlertedAtUtc,
+        unreadCount,
+        lastMessageSenderId);
 }

@@ -144,7 +144,101 @@ public class Issue278MessagingFixesTests : IDisposable
             It.IsAny<TimeSpan?>()), Times.Once);
 
         notifier.Verify(n => n.NotifyMessageReceivedAsync(convId, It.Is<MessageDto>(m => m.MessageId == persisted.Id && m.Seq == 2), It.IsAny<CancellationToken>()), Times.Once);
-        notifier.Verify(n => n.NotifyConversationUpdatedAsync(It.Is<ConversationDto>(c => c.Id == convId && c.LastSeq == 2), It.IsAny<CancellationToken>()), Times.Once);
+        notifier.Verify(n => n.NotifyConversationUpdatedAsync(
+            It.Is<ConversationDto>(c => c.Id == convId && c.LastSeq == 2 && c.LastMessageSenderId == patientId.ToString()),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CommsRealtimeNotifier_RoutesDirectConversationsOnlyToActiveParticipantUserGroups()
+    {
+        var hubContext = new Mock<IHubContext<CommsHub, ICommsClient>>();
+        var clients = new Mock<IHubClients<ICommsClient>>();
+        var facilityGroupClient = new Mock<ICommsClient>();
+        var userAClient = new Mock<ICommsClient>();
+        var userBClient = new Mock<ICommsClient>();
+        var leftUserClient = new Mock<ICommsClient>();
+        var convGroupClient = new Mock<ICommsClient>();
+
+        var convId = Guid.NewGuid();
+        hubContext.Setup(h => h.Clients).Returns(clients.Object);
+        clients.Setup(c => c.Group($"facility:{TenantId}:{FacilityId}")).Returns(facilityGroupClient.Object);
+        clients.Setup(c => c.Group($"user:{TenantId}:staff-a")).Returns(userAClient.Object);
+        clients.Setup(c => c.Group($"user:{TenantId}:staff-b")).Returns(userBClient.Object);
+        clients.Setup(c => c.Group($"user:{TenantId}:staff-left")).Returns(leftUserClient.Object);
+        clients.Setup(c => c.Group($"conv:{convId}")).Returns(convGroupClient.Object);
+
+        var notifier = new CommsRealtimeNotifier(hubContext.Object);
+        var dto = CommsAttachmentTransferHelper.MapConversationDto(new Conversation
+        {
+            Id = convId,
+            TenantId = TenantId,
+            FacilityId = FacilityId,
+            Scope = ConversationScope.Direct,
+            Kind = ConversationKind.Direct,
+            Status = RequestStatus.Routed,
+            MessageCount = 2,
+            LastSeq = 2,
+            CreatedAtUtc = DateTime.UtcNow,
+            CreatedBy = "staff-a",
+            LastMessageAtUtc = DateTime.UtcNow,
+            LastMessageSnippet = "Private follow-up",
+            Participants = new List<Participant>
+            {
+                new() { Id = Guid.NewGuid(), ConversationId = convId, TenantId = TenantId, ParticipantType = "Staff", ParticipantId = "staff-a", DisplayName = "Dr. A", Role = "Owner", JoinedAtUtc = DateTime.UtcNow },
+                new() { Id = Guid.NewGuid(), ConversationId = convId, TenantId = TenantId, ParticipantType = "Staff", ParticipantId = "staff-b", DisplayName = "Nurse B", Role = "Member", JoinedAtUtc = DateTime.UtcNow },
+                new() { Id = Guid.NewGuid(), ConversationId = convId, TenantId = TenantId, ParticipantType = "Staff", ParticipantId = "staff-left", DisplayName = "Former Staff", Role = "Member", JoinedAtUtc = DateTime.UtcNow.AddDays(-2), LeftAtUtc = DateTime.UtcNow.AddDays(-1) },
+            }
+        }, lastMessageSenderId: "staff-a");
+
+        await notifier.NotifyConversationUpdatedAsync(dto);
+
+        userAClient.Verify(c => c.OnConversationUpdated(dto), Times.Once);
+        userBClient.Verify(c => c.OnConversationUpdated(dto), Times.Once);
+        convGroupClient.Verify(c => c.OnConversationUpdated(dto), Times.Once);
+        leftUserClient.Verify(c => c.OnConversationUpdated(It.IsAny<ConversationDto>()), Times.Never);
+        facilityGroupClient.Verify(c => c.OnConversationUpdated(It.IsAny<ConversationDto>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SendMessageCommand_EmitsConversationUpdatedWithLastMessageSenderId()
+    {
+        var db = TestDbContextFactory.CreateInMemory();
+        var notifier = new Mock<ICommsRealtimeNotifier>();
+        var convId = Guid.NewGuid();
+        db.Conversations.Add(new Conversation
+        {
+            Id = convId,
+            TenantId = TenantId,
+            FacilityId = FacilityId,
+            Scope = ConversationScope.Facility,
+            Kind = ConversationKind.General,
+            Title = "Nurses Station",
+            Status = RequestStatus.Routed,
+            LastSeq = 1,
+            MessageCount = 1,
+        });
+        await db.SaveChangesAsync();
+
+        var handler = new SendMessageCommandHandler(db, notifier.Object);
+        await handler.Handle(new SendMessageCommand(
+            convId,
+            TenantId,
+            FacilityId,
+            "Staff",
+            "staff-doc-2",
+            "Dr. Santos",
+            "Patient ready for consult",
+            MessageVisibility.Public,
+            false), CancellationToken.None);
+
+        notifier.Verify(n => n.NotifyConversationUpdatedAsync(
+            It.Is<ConversationDto>(c =>
+                c.Id == convId &&
+                c.LastSeq == 2 &&
+                c.LastMessageSnippet == "Patient ready for consult" &&
+                c.LastMessageSenderId == "staff-doc-2"),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

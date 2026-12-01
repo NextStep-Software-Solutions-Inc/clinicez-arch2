@@ -170,11 +170,12 @@ public sealed class RecordTriageDispositionCommandHandler : IRequestHandler<Reco
         }
 
         // 3. Append Internal Staff Note if provided (STRICTLY MessageVisibility.Internal)
+        Message? internalMsg = null;
         if (!string.IsNullOrWhiteSpace(request.InternalNote))
         {
             conversation.LastSeq++;
             conversation.MessageCount++;
-            var internalMsg = new Message
+            internalMsg = new Message
             {
                 Id = Guid.NewGuid(),
                 ConversationId = conversation.Id,
@@ -362,7 +363,8 @@ public sealed class RecordTriageDispositionCommandHandler : IRequestHandler<Reco
             conversation.TriagedByStaffName,
             conversation.IdleDeadlineUtc,
             conversation.SlaBreached,
-            conversation.SupervisorAlertedAtUtc);
+            conversation.SupervisorAlertedAtUtc,
+            LastMessageSenderId: (publicMsg ?? internalMsg)?.SenderId);
 
         await _notifier.NotifyConversationUpdatedAsync(dto, ct);
 

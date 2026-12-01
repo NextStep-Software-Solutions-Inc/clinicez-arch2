@@ -281,7 +281,8 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
             conversation.TriagedByStaffName,
             conversation.IdleDeadlineUtc,
             conversation.SlaBreached,
-            conversation.SupervisorAlertedAtUtc);
+            conversation.SupervisorAlertedAtUtc,
+            LastMessageSenderId: message.SenderId);
 
         await _notifier.NotifyConversationCreatedAsync(dto, ct);
 

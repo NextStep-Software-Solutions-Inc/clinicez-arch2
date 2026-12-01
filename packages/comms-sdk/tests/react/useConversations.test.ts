@@ -824,4 +824,172 @@ describe('useConversations Hook Backend Wireup', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('increments unreadCount on SignalR conversationUpdated for non-active conversations and never clobbers unread state (#338)', async () => {
+    const client = new MockCommsClient();
+    const store = new OptimisticStore();
+    const mockContext = createMockContext(client, store, '');
+    const contextMap = new Map();
+    contextMap.set(CommsContext, mockContext);
+
+    const harness = createHookHarness(() => useConversations(), {
+      contextValues: contextMap
+    });
+
+    const baseConv = {
+      id: 'conv-patient-338',
+      tenantId: 'tenant-100',
+      facilityId: 'facility-50',
+      scope: 'PatientFacility' as const,
+      kind: 'PatientTriage' as const,
+      title: 'Justine Mae',
+      status: 'WithTriage' as const,
+      isEmergencyConfirmed: false,
+      isLocalOnly: false,
+      reopenCount: 0,
+      messageCount: 1,
+      unreadCount: 0,
+      lastSeq: 1,
+      lastMessageSnippet: 'Initial message',
+      lastMessageAtUtc: '2026-12-01T09:00:00Z',
+      createdAtUtc: '2026-12-01T09:00:00Z',
+      createdBy: 'staff-nurse-1',
+      participants: []
+    };
+
+    // Seed read conversation (createdBy current staff, so starts at unreadCount = 0)
+    client.events.emit('conversationCreated', baseConv);
+    expect(harness.result.current.conversations[0].unreadCount).toBe(0);
+    expect(harness.result.current.unreadCount).toBe(0);
+
+    // 1. Incoming patient message arrives via facility-wide OnConversationUpdated with default unreadCount: 0
+    client.events.emit('conversationUpdated', {
+      ...baseConv,
+      lastSeq: 2,
+      messageCount: 2,
+      lastMessageSnippet: 'Hello, again!',
+      lastMessageAtUtc: '2026-12-01T09:15:00Z',
+      lastMessageSenderId: 'patient-99',
+      unreadCount: 0
+    });
+    expect(harness.result.current.conversations[0].lastMessageSnippet).toBe('Hello, again!');
+    expect(harness.result.current.conversations[0].lastSeq).toBe(2);
+    expect(harness.result.current.conversations[0].unreadCount).toBe(1);
+    expect(harness.result.current.unreadCount).toBe(1);
+
+    // 2. Second incoming patient message (with unreadCount omitted as stripped by SignalRConnectionManager) -> unreadCount increments to 2
+    const { unreadCount: _omitted, ...secondBroadcast } = {
+      ...baseConv,
+      lastSeq: 3,
+      messageCount: 3,
+      lastMessageSnippet: 'Are you available?',
+      lastMessageAtUtc: '2026-12-01T09:16:00Z',
+      lastMessageSenderId: 'patient-99',
+      unreadCount: 0
+    };
+    client.events.emit('conversationUpdated', secondBroadcast);
+    expect(harness.result.current.conversations[0].unreadCount).toBe(2);
+    expect(harness.result.current.unreadCount).toBe(2);
+
+    // 3. Metadata-only OnConversationUpdated broadcast (same lastSeq, unreadCount: 0) must NOT reset unreadCount to 0
+    client.events.emit('conversationUpdated', {
+      ...baseConv,
+      lastSeq: 3,
+      messageCount: 3,
+      lastMessageSnippet: 'Are you available?',
+      assignedStaffId: 'staff-doc-2',
+      unreadCount: 0
+    });
+    expect(harness.result.current.conversations[0].unreadCount).toBe(2);
+    expect(harness.result.current.unreadCount).toBe(2);
+
+    // 4. Own staff message via conversationUpdated updates snippet/seq without incrementing unreadCount
+    client.events.emit('conversationUpdated', {
+      ...baseConv,
+      lastSeq: 4,
+      messageCount: 4,
+      lastMessageSnippet: 'I will check right away.',
+      lastMessageAtUtc: '2026-12-01T09:17:00Z',
+      lastMessageSenderId: 'staff-nurse-1',
+      unreadCount: 0
+    });
+    expect(harness.result.current.conversations[0].lastMessageSnippet).toBe('I will check right away.');
+    expect(harness.result.current.conversations[0].lastSeq).toBe(4);
+    expect(harness.result.current.conversations[0].unreadCount).toBe(2);
+
+    // 5. messageReceived followed by OnConversationUpdated for the same seq must NOT double-increment or wipe unreadCount
+    client.events.emit('messageReceived', {
+      messageId: 'msg-seq-5',
+      conversationId: 'conv-patient-338',
+      seq: 5,
+      clientMessageId: 'cid-5',
+      senderType: 'Patient',
+      senderId: 'patient-99',
+      senderDisplayName: 'Justine Mae',
+      contentText: 'Thank you!',
+      visibility: 'Public',
+      requiresAcknowledgement: false,
+      isAcknowledged: false,
+      acknowledgedAtUtc: null,
+      acknowledgedByAccountId: null,
+      acknowledgedByName: null,
+      attachments: [],
+      deliveryState: 'Received',
+      sentAtUtc: '2026-12-01T09:18:00Z'
+    });
+    expect(harness.result.current.conversations[0].unreadCount).toBe(3);
+
+    client.events.emit('conversationUpdated', {
+      ...baseConv,
+      lastSeq: 5,
+      messageCount: 5,
+      lastMessageSnippet: 'Thank you!',
+      lastMessageAtUtc: '2026-12-01T09:18:00Z',
+      lastMessageSenderId: 'patient-99',
+      unreadCount: 0
+    });
+    expect(harness.result.current.conversations[0].unreadCount).toBe(3);
+
+    // 6. Explicit local read-reset patch ({ id, unreadCount: 0 }) resets unreadCount to 0 cleanly
+    client.events.emit('conversationUpdated', {
+      id: 'conv-patient-338',
+      unreadCount: 0
+    } as any);
+    expect(harness.result.current.conversations[0].unreadCount).toBe(0);
+    expect(harness.result.current.unreadCount).toBe(0);
+
+    // 7. Brand-new incoming patient inquiry via conversationCreated starts with unreadCount = 1
+    client.events.emit('conversationCreated', {
+      ...baseConv,
+      id: 'conv-new-patient-inquiry',
+      lastSeq: 1,
+      messageCount: 1,
+      createdBy: 'patient-100',
+      lastMessageSenderId: 'patient-100',
+      lastMessageSnippet: 'New lab inquiry',
+      unreadCount: 0
+    });
+    const createdInquiry = harness.result.current.conversations.find(
+      (c) => c.id === 'conv-new-patient-inquiry'
+    );
+    expect(createdInquiry?.unreadCount).toBe(1);
+    expect(harness.result.current.unreadCount).toBe(1);
+
+    // 8. Closed conversation update must NOT increment unreadCount
+    client.events.emit('conversationUpdated', {
+      ...baseConv,
+      status: 'Closed',
+      closedAtUtc: '2026-12-01T09:20:00Z',
+      lastSeq: 6,
+      messageCount: 6,
+      lastMessageSenderId: 'patient-99',
+      unreadCount: 0
+    });
+    const closedConv = harness.result.current.conversations.find(
+      (c) => c.id === 'conv-patient-338'
+    );
+    expect(closedConv?.unreadCount).toBe(0);
+
+    harness.unmount();
+  });
 });

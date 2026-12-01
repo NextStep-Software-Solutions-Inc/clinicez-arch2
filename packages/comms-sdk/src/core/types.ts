@@ -125,6 +125,7 @@ export interface ConversationDto {
   homeCellId?: string;
   lastMessageAtUtc?: string | null;
   lastMessageSnippet?: string | null;
+  lastMessageSenderId?: string | null;
   messageCount: number;
   unreadCount?: number;
   isMuted?: boolean;
