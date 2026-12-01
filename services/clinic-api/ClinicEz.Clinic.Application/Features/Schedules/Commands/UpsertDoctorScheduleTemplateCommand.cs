@@ -182,29 +182,47 @@ public sealed class UpsertDoctorScheduleTemplateCommandHandler
             template.UpdatedBy = "ClinicStaff";
 
             // Mark old breaks deleted
-            foreach (var existingBreak in template.BreakTimes)
+            var deletedAt = DateTime.UtcNow;
+            foreach (var existingBreak in template.BreakTimes.Where(b => !b.IsDeleted))
             {
                 existingBreak.IsDeleted = true;
-                existingBreak.DeletedAt = DateTime.UtcNow;
+                existingBreak.DeletedAt = deletedAt;
+                existingBreak.DeletedBy = "ClinicStaff";
             }
         }
 
-        // Add requested breaks
+        // Add requested breaks explicitly via _breakRepo so EF Core tracks them as Added
+        // rather than Modified when Id is pre-populated on a tracked template graph.
         if (request.Breaks != null && request.Breaks.Count > 0)
         {
+            var createdAt = DateTime.UtcNow;
+            var breakTenantId = string.IsNullOrWhiteSpace(template.TenantId)
+                ? _clinicContext.TenantId
+                : template.TenantId;
+            var breakClinicId = template.ClinicId != Guid.Empty
+                ? template.ClinicId
+                : _clinicContext.ClinicId;
+
             foreach (var b in request.Breaks)
             {
                 var breakEntity = new DoctorBreakTime
                 {
                     Id = Guid.NewGuid(),
+                    TenantId = breakTenantId,
+                    ClinicId = breakClinicId,
                     TemplateId = template.Id,
                     Description = string.IsNullOrWhiteSpace(b.Description) ? "Break" : b.Description.Trim(),
                     StartTime = b.StartTime,
                     EndTime = b.EndTime,
-                    CreatedAt = DateTime.UtcNow,
+                    CreatedAt = createdAt,
                     CreatedBy = "ClinicStaff"
                 };
-                template.BreakTimes.Add(breakEntity);
+
+                await _breakRepo.AddAsync(breakEntity, ct);
+                if (!template.BreakTimes.Contains(breakEntity))
+                {
+                    template.BreakTimes.Add(breakEntity);
+                }
             }
         }
 
