@@ -34,6 +34,8 @@ public sealed class Track1ClinicSyncEngine
         public Stopwatch Stopwatch { get; init; } = null!;
         public SyncRunSummary Summary { get; init; } = null!;
         public bool TrackLiveProgress { get; init; }
+        public bool ForceRemigrate { get; init; }
+        public string[] AcceptableTenantIds { get; set; } = Array.Empty<string>();
         public int StageIndex { get; set; }
         public int TotalStages { get; set; }
         public string StageName { get; set; } = string.Empty;
@@ -41,6 +43,95 @@ public sealed class Track1ClinicSyncEngine
     }
 
     private int EffectiveBatchSize => ActiveRunProgress.Value?.BatchSize ?? DefaultBatchSize;
+    private bool IsForceRemigrate => ActiveRunProgress.Value?.ForceRemigrate == true;
+
+    private string[] GetAcceptableTenantIds(SyncBinding binding)
+    {
+        var active = ActiveRunProgress.Value?.AcceptableTenantIds;
+        if (active is { Length: > 0 }) return active;
+        return string.IsNullOrWhiteSpace(binding.V2TenantId)
+            ? Array.Empty<string>()
+            : new[] { binding.V2TenantId! };
+    }
+
+    private static string[] BuildAcceptableTenantIds(params string?[] candidates) =>
+        candidates
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s!.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+    /// <summary>
+    /// Resolves the canonical Tenant GUID for <see cref="SyncBinding.V2ClinicId"/> from <c>public."Settings"</c>.
+    /// Existing Track 1 bindings created in admin-web may store the tenant slug (e.g. "ustp-cdo") in
+    /// <see cref="SyncBinding.V2TenantId"/>, whereas <c>clinic-api</c>, <c>interop-hub</c>, and <c>portal-api</c>
+    /// require the canonical Tenant GUID for document attestations and facility identity validation.
+    /// Falls back cleanly to <paramref name="binding"/> when <c>public."Settings"</c> is absent in test schemas.
+    /// </summary>
+    private static async Task<(SyncBinding EffectiveBinding, string[] AcceptableTenantIds)> ResolveEffectiveBindingAsync(
+        NpgsqlConnection v2,
+        SyncBinding binding,
+        CancellationToken ct)
+    {
+        var rawTenantId = binding.V2TenantId?.Trim();
+        if (!binding.V2ClinicId.HasValue || string.IsNullOrWhiteSpace(rawTenantId))
+        {
+            return (binding, BuildAcceptableTenantIds(rawTenantId));
+        }
+
+        if (Guid.TryParse(rawTenantId, out var parsed))
+        {
+            var normalized = parsed.ToString("D");
+            return (binding with { V2TenantId = normalized }, BuildAcceptableTenantIds(normalized, rawTenantId));
+        }
+
+        try
+        {
+            await using var cmd = new NpgsqlCommand("""
+                SELECT "TenantId"
+                FROM public."Settings"
+                WHERE "ClinicId" = @cid AND "IsDeleted" = false
+                LIMIT 1
+                """, v2);
+            cmd.Parameters.AddWithValue("cid", binding.V2ClinicId.Value);
+            var resolved = await cmd.ExecuteScalarAsync(ct) as string;
+            if (!string.IsNullOrWhiteSpace(resolved) && Guid.TryParse(resolved.Trim(), out var canonicalGuid))
+            {
+                var canonical = canonicalGuid.ToString("D");
+                return (binding with { V2TenantId = canonical }, BuildAcceptableTenantIds(canonical, rawTenantId));
+            }
+        }
+        catch (PostgresException ex) when (ex.SqlState is "42P01" or "42703")
+        {
+            // Isolated test schemas without public."Settings" fall back cleanly to binding.V2TenantId
+        }
+
+        return (binding, BuildAcceptableTenantIds(rawTenantId));
+    }
+
+    private static async Task ClearStalePendingAttestationOutboxAsync(
+        NpgsqlConnection v2,
+        IReadOnlyCollection<Guid> documentIds,
+        CancellationToken ct)
+    {
+        if (documentIds.Count == 0) return;
+
+        try
+        {
+            await using var cmd = new NpgsqlCommand("""
+                DELETE FROM public.interop_outbox
+                WHERE "Type" = 'document.attestation.published'
+                  AND "DispatchedAtUtc" IS NULL
+                  AND "CorrelationId" = ANY(@ids)
+                """, v2);
+            cmd.Parameters.AddWithValue("ids", documentIds.Distinct().ToArray());
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        catch (PostgresException ex) when (ex.SqlState is "42P01" or "42703")
+        {
+            // Isolated test schemas without interop_outbox skip outbox cleanup cleanly
+        }
+    }
 
     private async Task BeginStageAsync(
         int stageIndex,
@@ -159,7 +250,8 @@ public sealed class Track1ClinicSyncEngine
         string triggeredBy,
         CancellationToken ct,
         Guid? existingRunId = null,
-        int? batchSizeOverride = null)
+        int? batchSizeOverride = null,
+        bool forceRemigrate = false)
     {
         if (!binding.V1ClinicId.HasValue || string.IsNullOrWhiteSpace(binding.V2TenantId) || !binding.V2ClinicId.HasValue)
         {
@@ -183,19 +275,26 @@ public sealed class Track1ClinicSyncEngine
             PercentComplete = 0,
             LastProgressAtUtc = DateTimeOffset.UtcNow
         };
-        summary.AppendVerboseLog($"Initialized Track 1 {mode} (batch size: {effectiveBatchSize}, dryRun: {isDryRun})");
+        summary.AppendVerboseLog($"Initialized Track 1 {mode} (batch size: {effectiveBatchSize}, dryRun: {isDryRun}, forceRemigrate: {forceRemigrate})");
+        if (forceRemigrate)
+        {
+            summary.Notes.Add("Force Re-Migrate enabled: previously v1-migrated records will be re-applied and clinical documents queued for fresh attestation without touching non-migrated v2 records.");
+        }
 
         var runId = existingRunId ?? await _ledger.StartRunAsync(binding.Id, mode, sampleLimit, triggeredBy, ct, summary);
         var sw = Stopwatch.StartNew();
         var prevProgress = ActiveRunProgress.Value;
-        ActiveRunProgress.Value = new RunProgressState
+        var runState = new RunProgressState
         {
             RunId = runId,
             BatchSize = effectiveBatchSize,
             Stopwatch = sw,
             Summary = summary,
-            TrackLiveProgress = !isIncremental
+            TrackLiveProgress = !isIncremental,
+            ForceRemigrate = forceRemigrate,
+            AcceptableTenantIds = BuildAcceptableTenantIds(binding.V2TenantId)
         };
+        ActiveRunProgress.Value = runState;
 
         try
         {
@@ -205,6 +304,10 @@ public sealed class Track1ClinicSyncEngine
             }
             await using var v1 = await _connections.OpenV1SourceAsync(ct);
             await using var v2 = await _connections.OpenClinicDbAsync(ct);
+
+            var (effectiveBinding, acceptableTenantIds) = await ResolveEffectiveBindingAsync(v2, binding, ct);
+            binding = effectiveBinding;
+            runState.AcceptableTenantIds = acceptableTenantIds;
 
             var startSeq = await _ledger.GetCursorAsync(binding.Id, ct);
             var (changelogExists, rawMaxSeq, safeMaxSeq) = await ReadV1ChangelogBoundsAsync(v1, ct);
@@ -523,6 +626,9 @@ public sealed class Track1ClinicSyncEngine
             await using var v1 = await _connections.OpenV1SourceAsync(ct);
             await using var v2 = await _connections.OpenClinicDbAsync(ct);
 
+            var (effectiveBinding, _) = await ResolveEffectiveBindingAsync(v2, binding, ct);
+            binding = effectiveBinding;
+
             var v1UserId = await ResolveForceSyncOwnerUserIdAsync(v1, binding, canonicalEntityType, v1Id, ct);
             if (!v1UserId.HasValue ||
                 !await IsUserInBindingScopeAsync(v1, v1UserId.Value, binding.V1ClinicId, binding.V1OrgId, ct) ||
@@ -689,15 +795,18 @@ public sealed class Track1ClinicSyncEngine
         await using var v1 = await _connections.OpenV1SourceAsync(ct);
         await using var v2 = await _connections.OpenClinicDbAsync(ct);
 
+        var (effectiveBinding, acceptableTenantIds) = await ResolveEffectiveBindingAsync(v2, binding, ct);
+        binding = effectiveBinding;
+
         var maxSeq = await ReadV1MaxChangelogSeqAsync(v1, ct);
         var lastSeq = await _ledger.GetCursorAsync(binding.Id, ct);
         var openConflicts = await _ledger.CountOpenConflictsAsync(binding.Id, ct);
         var mapped = await _ledger.GetMappedCountsByEntityAsync(binding.Id, ct);
 
-        var clinicId = binding.V1ClinicId.Value;
+        var clinicId = binding.V1ClinicId!.Value;
         var orgId = binding.V1OrgId;
-        var v2ClinicId = binding.V2ClinicId.Value;
-        var v2TenantId = binding.V2TenantId!;
+        var v2ClinicId = binding.V2ClinicId!.Value;
+        var v2TenantIds = acceptableTenantIds;
         var hasClinicOrgTable = await TableExistsAsync(v1, "ClinicOrganization", ct);
         var hasFileTypesAndSettings = await TableExistsAsync(v1, "FileClinicShare", ct) &&
                                       await TableExistsAsync(v1, "FileSetting", ct) &&
@@ -724,7 +833,7 @@ public sealed class Track1ClinicSyncEngine
 
         var scopeParams = new[] { ("cid", (object)clinicId), ("oid", (object?)orgId ?? DBNull.Value) };
         var cidParams = new[] { ("cid", (object)clinicId) };
-        var v2Params = new[] { ("tid", (object)v2TenantId), ("cid", (object)v2ClinicId) };
+        var v2Params = new[] { ("tids", (object)v2TenantIds), ("cid", (object)v2ClinicId) };
 
         long v1Patients = await ScalarInt64Async(v1, $"""
             SELECT COUNT(DISTINCT u.id)
@@ -1003,30 +1112,30 @@ public sealed class Track1ClinicSyncEngine
             WHERE m."clinicId" = @cid AND {scopeUserFilter}
             """, scopeParams, ct);
 
-        long v2Patients = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."Patients" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2Addresses = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientAddresses" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2Guardians = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientGuardians" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2Allergies = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientAllergies" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2MedHist = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientMedicalHistories" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2FamHist = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientFamilyHistories" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2SocialHist = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientSocialHistories" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2ReproHist = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientReproductiveHistories" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2SurgHist = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientSurgicalHistories" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2Immunizations = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientImmunizations" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2PhilHealth = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientPhilHealthMemberships" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2Alerts = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientAlerts" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2Appts = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."Appointments" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2Queue = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."QueueItems" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2Consults = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."Consultations" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2Vitals = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientVitals" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2MedCerts = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."MedicalCertificates" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2Rx = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."Prescriptions" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2DispLogs = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."ClinicDispensingLogs" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2Orders = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."LabOrders" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2OrderItems = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."LabOrderItems" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2Attachments = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."RecordAttachments" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2PhysicalExams = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientPhysicalExams" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
-        long v2HomeMeds = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientHomeMedications" WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Patients = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."Patients" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Addresses = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientAddresses" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Guardians = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientGuardians" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Allergies = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientAllergies" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2MedHist = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientMedicalHistories" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2FamHist = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientFamilyHistories" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2SocialHist = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientSocialHistories" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2ReproHist = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientReproductiveHistories" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2SurgHist = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientSurgicalHistories" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Immunizations = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientImmunizations" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2PhilHealth = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientPhilHealthMemberships" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Alerts = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientAlerts" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Appts = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."Appointments" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Queue = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."QueueItems" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Consults = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."Consultations" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Vitals = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientVitals" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2MedCerts = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."MedicalCertificates" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Rx = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."Prescriptions" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2DispLogs = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."ClinicDispensingLogs" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Orders = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."LabOrders" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2OrderItems = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."LabOrderItems" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Attachments = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."RecordAttachments" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2PhysicalExams = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientPhysicalExams" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2HomeMeds = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientHomeMedications" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
 
         long MapCnt(string key) => mapped.TryGetValue(key, out var c) ? c : 0;
 
@@ -1217,18 +1326,19 @@ public sealed class Track1ClinicSyncEngine
             "secondary_city_province"
         };
 
+        var acceptableTenantIds = GetAcceptableTenantIds(binding);
         if (!isDryRun)
         {
             await using var retireCmd = new NpgsqlCommand("""
                 UPDATE public."CustomFieldDefinitions"
                 SET "IsActive" = false, "UpdatedAt" = now(), "UpdatedBy" = @actor
-                WHERE "TenantId" = @tid AND "ClinicId" = @cid
+                WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid
                   AND "EntityType" IN ('Patient', 'ClinicPatient')
                   AND "IsDeleted" = false
                   AND "FieldKey" = ANY(@retired) AND "IsActive" = true
                 """, v2);
             retireCmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
-            retireCmd.Parameters.AddWithValue("tid", binding.V2TenantId!);
+            retireCmd.Parameters.AddWithValue("tids", acceptableTenantIds);
             retireCmd.Parameters.AddWithValue("cid", binding.V2ClinicId!.Value);
             retireCmd.Parameters.AddWithValue("retired", retiredKeys);
             await retireCmd.ExecuteNonQueryAsync(ct);
@@ -1241,12 +1351,12 @@ public sealed class Track1ClinicSyncEngine
             SELECT "Id", "EntityType", "FieldKey", "Label", "DataType", "IsRequired",
                    "OptionsJson", "ConditionalOptionsJson", "BoundaryMode", "IsActive", "DisplayOrder"
             FROM public."CustomFieldDefinitions"
-            WHERE "TenantId" = @tid AND "ClinicId" = @cid
+            WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid
               AND "EntityType" IN ('Patient', 'ClinicPatient')
               AND "IsDeleted" = false
             """, v2))
         {
-            cmd.Parameters.AddWithValue("tid", binding.V2TenantId!);
+            cmd.Parameters.AddWithValue("tids", acceptableTenantIds);
             cmd.Parameters.AddWithValue("cid", binding.V2ClinicId!.Value);
             await using var r = await cmd.ExecuteReaderAsync(ct);
             while (await r.ReadAsync(ct))
@@ -1590,7 +1700,7 @@ public sealed class Track1ClinicSyncEngine
         await using (var cmd = new NpgsqlCommand("""
             SELECT "Id", "CustomFields"::text
             FROM public."Patients"
-            WHERE "TenantId" = @tid
+            WHERE "TenantId" = ANY(@tids)
               AND "ClinicId" = @cid
               AND "IsDeleted" = false
               AND (
@@ -1599,7 +1709,7 @@ public sealed class Track1ClinicSyncEngine
               )
             """, v2))
         {
-            cmd.Parameters.AddWithValue("tid", binding.V2TenantId!);
+            cmd.Parameters.AddWithValue("tids", GetAcceptableTenantIds(binding));
             cmd.Parameters.AddWithValue("cid", binding.V2ClinicId!.Value);
             cmd.Parameters.AddWithValue("aliasKeys", aliasKeysArr);
             cmd.Parameters.AddWithValue("collegeAliases", collegeAliasesArr);
@@ -1919,7 +2029,7 @@ public sealed class Track1ClinicSyncEngine
             }
             if (mappings.Count == 0) continue;
 
-            var existingActiveV2 = await FilterExistingV2IdsForEntityAsync(v2, entityType, binding.V2TenantId!, binding.V2ClinicId!.Value, mappings.Values.ToArray(), ct);
+            var existingActiveV2 = await FilterExistingV2IdsForEntityAsync(v2, entityType, GetAcceptableTenantIds(binding), binding.V2ClinicId!.Value, mappings.Values.ToArray(), ct);
             foreach (var (v1Id, v2Id) in mappings)
             {
                 if (!existingActiveV2.Contains(v2Id)) continue;
@@ -2008,7 +2118,7 @@ public sealed class Track1ClinicSyncEngine
         if (missingOrInactive.Count == 0) return;
 
         var existingV2 = await FilterExistingV2IdsForEntityAsync(
-            v2, "Patient", binding.V2TenantId!, binding.V2ClinicId!.Value,
+            v2, "Patient", GetAcceptableTenantIds(binding), binding.V2ClinicId!.Value,
             missingOrInactive.Select(x => x.V2Id).ToArray(), ct);
         if (existingV2.Count == 0) return;
 
@@ -2068,7 +2178,7 @@ public sealed class Track1ClinicSyncEngine
               SELECT i."Id"
               FROM public."LabOrderItems" i
               JOIN public."LabOrders" o ON o."Id" = i."LabOrderId"
-              WHERE o."TenantId" = @tid AND o."ClinicId" = @cid
+              WHERE o."TenantId" = ANY(@tids) AND o."ClinicId" = @cid
                 AND o."PatientId" = ANY(@pids) AND i."IsDeleted" = false
               """
             : string.Equals(entityType, "Prescription", StringComparison.Ordinal)
@@ -2076,19 +2186,19 @@ public sealed class Track1ClinicSyncEngine
               SELECT p."Id"
               FROM public."Prescriptions" p
               JOIN public."Consultations" c ON c."Id" = p."ConsultationEncounterId"
-              WHERE c."TenantId" = @tid AND c."ClinicId" = @cid
+              WHERE c."TenantId" = ANY(@tids) AND c."ClinicId" = @cid
                 AND c."PatientId" = ANY(@pids) AND p."IsDeleted" = false
               """
             : $"""
               SELECT "Id"
               FROM public."{tableName}"
-              WHERE "TenantId" = @tid AND "ClinicId" = @cid
+              WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid
                 AND "PatientId" = ANY(@pids) AND "IsDeleted" = false
               """;
 
         await using (var cmd = new NpgsqlCommand(sql, v2))
         {
-            cmd.Parameters.AddWithValue("tid", binding.V2TenantId!);
+            cmd.Parameters.AddWithValue("tids", GetAcceptableTenantIds(binding));
             cmd.Parameters.AddWithValue("cid", binding.V2ClinicId!.Value);
             cmd.Parameters.AddWithValue("pids", v2PatientIds);
             await using var r = await cmd.ExecuteReaderAsync(ct);
@@ -2153,11 +2263,11 @@ public sealed class Track1ClinicSyncEngine
             await using (var codeCmd = new NpgsqlCommand("""
                 SELECT "PatientCode", "Id"
                 FROM public."Patients"
-                WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false
+                WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false
                   AND "PatientCode" = ANY(@codes)
                 """, v2))
             {
-                codeCmd.Parameters.AddWithValue("tid", v2TenantId);
+                codeCmd.Parameters.AddWithValue("tids", GetAcceptableTenantIds(binding));
                 codeCmd.Parameters.AddWithValue("cid", v2ClinicId);
                 codeCmd.Parameters.AddWithValue("codes", candidateCodes);
                 await using var cr = await codeCmd.ExecuteReaderAsync(ct);
@@ -2454,7 +2564,7 @@ public sealed class Track1ClinicSyncEngine
                     var existsInV2 = existingV2.TryGetValue(v2PatientId, out var currentV2State);
                     if (existsInV2 && storedHashes.TryGetValue(v1IdStr, out var prevHash))
                     {
-                        if (!forceV1OnConflict && string.Equals(prevHash.V1PayloadHash, v1Hash, StringComparison.Ordinal))
+                        if (!forceV1OnConflict && !IsForceRemigrate && string.Equals(prevHash.V1PayloadHash, v1Hash, StringComparison.Ordinal))
                         {
                             counter.Unchanged++;
                             continue;
@@ -2472,7 +2582,7 @@ public sealed class Track1ClinicSyncEngine
                             if (string.Equals(legacyLiveV2Hash, prevHash.V2ExpectedHash, StringComparison.Ordinal))
                             {
                                 matchesExpected = true;
-                                if (!forceV1OnConflict && changedFields.Count == 0)
+                                if (!forceV1OnConflict && !IsForceRemigrate && changedFields.Count == 0)
                                 {
                                     counter.Unchanged++;
                                     if (!isDryRun) ledgerUpdates.Add((v1IdStr, v2PatientId, v1Hash, v1Hash));
@@ -2592,6 +2702,7 @@ public sealed class Track1ClinicSyncEngine
                                     "AvatarWrappedKeyJson" = CASE WHEN @preserveAvatar THEN public."Patients"."AvatarWrappedKeyJson" ELSE NULL END,
                                     "VerificationStatus" = EXCLUDED."VerificationStatus",
                                     "CustomFields" = EXCLUDED."CustomFields",
+                                    "TenantId" = EXCLUDED."TenantId",
                                     "UpdatedAt" = now(),
                                     "UpdatedBy" = @actor
                                 """;
@@ -2641,6 +2752,7 @@ public sealed class Track1ClinicSyncEngine
                                     "AvatarUrl" = EXCLUDED."AvatarUrl",
                                     "VerificationStatus" = EXCLUDED."VerificationStatus",
                                     "CustomFields" = EXCLUDED."CustomFields",
+                                    "TenantId" = EXCLUDED."TenantId",
                                     "UpdatedAt" = now(),
                                     "UpdatedBy" = @actor
                                 """;
@@ -2689,6 +2801,7 @@ public sealed class Track1ClinicSyncEngine
                                     "Religion" = EXCLUDED."Religion",
                                     "VerificationStatus" = EXCLUDED."VerificationStatus",
                                     "CustomFields" = EXCLUDED."CustomFields",
+                                    "TenantId" = EXCLUDED."TenantId",
                                     "UpdatedAt" = now(),
                                     "UpdatedBy" = @actor
                                 """;
@@ -3880,6 +3993,8 @@ public sealed class Track1ClinicSyncEngine
         var v1ClinicId = binding.V1ClinicId!.Value;
         var v2ClinicId = binding.V2ClinicId!.Value;
         var v2TenantId = binding.V2TenantId!;
+        var hasConsultPortalAttestedAt = await ColumnExistsAsync(v2, "Consultations", "PortalAttestedAt", ct);
+        var consultPortalAttestResetSql = hasConsultPortalAttestedAt ? "\"PortalAttestedAt\"=NULL," : string.Empty;
         var apptToQueue = new Dictionary<int, Guid>();
         var consultToQueue = new Dictionary<int, Guid>();
 
@@ -4456,7 +4571,7 @@ public sealed class Track1ClinicSyncEngine
 
                 consultCandidates.Add(new ChildSyncCandidate(v1IdStr, v2ConsultId, null, canonical, targetId =>
                 {
-                    var cCmd = new NpgsqlBatchCommand("""
+                    var cCmd = new NpgsqlBatchCommand($"""
                         INSERT INTO public."Consultations" (
                             "Id","QueueItemId","AppointmentId","PatientId","PatientName",
                             "DoctorId","DoctorName","DoctorPrcLicense","DoctorPtr",
@@ -4490,6 +4605,7 @@ public sealed class Track1ClinicSyncEngine
                             "OtherMedicalAdviceSpec"=EXCLUDED."OtherMedicalAdviceSpec","PhilHealthManagementCodes"=EXCLUDED."PhilHealthManagementCodes",
                             "RosCategory"=EXCLUDED."RosCategory","IsWalkedIn"=EXCLUDED."IsWalkedIn",
                             "IsSigned"=EXCLUDED."IsSigned","SignedAt"=EXCLUDED."SignedAt",
+                            "TenantId"=EXCLUDED."TenantId",{consultPortalAttestResetSql}
                             "UpdatedAt"=now(),"UpdatedBy"=@actor
                         """);
                     cCmd.Parameters.AddWithValue("id", targetId);
@@ -4538,7 +4654,7 @@ public sealed class Track1ClinicSyncEngine
                     await _ledger.UpsertIdMapAndHashBatchAsync(binding.Id, "QueueItem", dedicatedQueueLedger, ct);
                 }
 
-                await ExecuteChildSyncBatchAsync(
+                var consultOutcome = await ExecuteChildSyncBatchAsync(
                     v2, binding, runId, "Consultation", v2Pids, consultCandidates,
                     targetIds => LoadStringMapRowsAsync(v2, """
                         SELECT "Id","Subjective","Objective","Assessment","Plan","RosCategory","IsWalkedIn","IsSigned",
@@ -4563,6 +4679,10 @@ public sealed class Track1ClinicSyncEngine
                             ["philHealthManagementCodes"] = GetStr(r, 13)
                         }, ct),
                     isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct, consultActiveForShield);
+                if (!isDryRun && consultOutcome.WrittenTargetIds.Count > 0)
+                {
+                    await ClearStalePendingAttestationOutboxAsync(v2, consultOutcome.WrittenTargetIds, ct);
+                }
             }
 
             if (!RunSection("PatientVitals")) continue;
@@ -4922,7 +5042,7 @@ public sealed class Track1ClinicSyncEngine
 
                     if (mergeStoredHashes.TryGetValue(m.V1Key, out var prevHash))
                     {
-                        if (!forceV1OnConflict && string.Equals(prevHash.V1PayloadHash, v1Hash, StringComparison.Ordinal))
+                        if (!forceV1OnConflict && !IsForceRemigrate && string.Equals(prevHash.V1PayloadHash, v1Hash, StringComparison.Ordinal))
                         {
                             vitalsCounter.Unchanged++;
                             continue;
@@ -4941,7 +5061,7 @@ public sealed class Track1ClinicSyncEngine
                             continue;
                         }
 
-                        if (changedFields.Count == 0)
+                        if (!IsForceRemigrate && changedFields.Count == 0)
                         {
                             vitalsCounter.Unchanged++;
                             if (!isDryRun) preAssessMergeLedger.Add((m.V1Key, m.OwnerId, v1Hash, v1Hash));
@@ -5354,6 +5474,8 @@ public sealed class Track1ClinicSyncEngine
         var v1ClinicId = binding.V1ClinicId!.Value;
         var v2ClinicId = binding.V2ClinicId!.Value;
         var v2TenantId = binding.V2TenantId!;
+        var hasLabOrderPortalAttestedAt = await ColumnExistsAsync(v2, "LabOrders", "PortalAttestedAt", ct);
+        var labOrderPortalAttestResetSql = hasLabOrderPortalAttestedAt ? "\"PortalAttestedAt\"=NULL," : string.Empty;
         bool RunSection(string et) => targetEntityTypeFilter is null || string.Equals(targetEntityTypeFilter, et, StringComparison.OrdinalIgnoreCase);
 
         await foreach (var chunk in EnumerateBatchesAsync(cohortUserIds, ct))
@@ -5410,10 +5532,10 @@ public sealed class Track1ClinicSyncEngine
                     await using var onCmd = new NpgsqlCommand("""
                         SELECT "OrderNumber", "Id"
                         FROM public."LabOrders"
-                        WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false
+                        WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false
                           AND "OrderNumber" = ANY(@onums)
                         """, v2);
-                    onCmd.Parameters.AddWithValue("tid", v2TenantId);
+                    onCmd.Parameters.AddWithValue("tids", GetAcceptableTenantIds(binding));
                     onCmd.Parameters.AddWithValue("cid", v2ClinicId);
                     onCmd.Parameters.AddWithValue("onums", rawOrderRows.Select(x => x.OrderNum).Distinct().ToArray());
                     await using var onr = await onCmd.ExecuteReaderAsync(ct);
@@ -5449,7 +5571,7 @@ public sealed class Track1ClinicSyncEngine
 
                     orderCandidates.Add(new ChildSyncCandidate(v1Key, v2OrderId, null, canonical, targetId =>
                     {
-                        var oCmd = new NpgsqlBatchCommand("""
+                        var oCmd = new NpgsqlBatchCommand($"""
                             INSERT INTO public."LabOrders" (
                                 "Id","OrderNumber","PatientId","PatientName","ConsultationId","QueueItemId",
                                 "OrderedByDoctorName","RequestingPhysicianName","RequestingPhysicianPrcNo",
@@ -5462,7 +5584,8 @@ public sealed class Track1ClinicSyncEngine
                                 @cat,@actor,@uat,@actor,false,@tid,@cid
                             ) ON CONFLICT ("Id") DO UPDATE SET
                                 "ClinicalDiagnosis"=EXCLUDED."ClinicalDiagnosis","Notes"=EXCLUDED."Notes",
-                                "Stage"='Issued',"UpdatedAt"=now(),"UpdatedBy"=@actor
+                                "Stage"='Issued',"IsSigned"=true,"TenantId"=EXCLUDED."TenantId",{labOrderPortalAttestResetSql}
+                                "UpdatedAt"=now(),"UpdatedBy"=@actor
                             """);
                         oCmd.Parameters.AddWithValue("id", targetId);
                         oCmd.Parameters.AddWithValue("onum", orderNum);
@@ -5484,7 +5607,7 @@ public sealed class Track1ClinicSyncEngine
                     }));
                 }
 
-                await ExecuteChildSyncBatchAsync(
+                var labOrderOutcome = await ExecuteChildSyncBatchAsync(
                     v2, binding, runId, "LabOrder", v2Pids, orderCandidates,
                     targetIds => LoadStringMapRowsAsync(v2, """
                         SELECT "Id","OrderNumber","ClinicalDiagnosis","Notes","Stage"
@@ -5498,6 +5621,10 @@ public sealed class Track1ClinicSyncEngine
                             ["stage"] = GetStr(r, 4)
                         }, ct),
                     isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct, orderActiveForShield);
+                if (!isDryRun && labOrderOutcome.WrittenTargetIds.Count > 0)
+                {
+                    await ClearStalePendingAttestationOutboxAsync(v2, labOrderOutcome.WrittenTargetIds, ct);
+                }
             }
 
             if (RunSection("LabOrderItem"))
@@ -5622,6 +5749,8 @@ public sealed class Track1ClinicSyncEngine
         var v1ClinicId = binding.V1ClinicId!.Value;
         var v2ClinicId = binding.V2ClinicId!.Value;
         var v2TenantId = binding.V2TenantId!;
+        var hasMcPortalAttestedAt = await ColumnExistsAsync(v2, "MedicalCertificates", "PortalAttestedAt", ct);
+        var mcPortalAttestResetSql = hasMcPortalAttestedAt ? "\"PortalAttestedAt\"=NULL," : string.Empty;
 
         await foreach (var chunk in EnumerateBatchesAsync(cohortUserIds, ct))
         {
@@ -5689,10 +5818,10 @@ public sealed class Track1ClinicSyncEngine
                 await using var cnCmd = new NpgsqlCommand("""
                     SELECT "CertificateNumber", "Id"
                     FROM public."MedicalCertificates"
-                    WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false
+                    WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false
                       AND "CertificateNumber" = ANY(@cnums)
                     """, v2);
-                cnCmd.Parameters.AddWithValue("tid", v2TenantId);
+                cnCmd.Parameters.AddWithValue("tids", GetAcceptableTenantIds(binding));
                 cnCmd.Parameters.AddWithValue("cid", v2ClinicId);
                 cnCmd.Parameters.AddWithValue("cnums", rawMcRows.Select(x => x.CertNum).Distinct().ToArray());
                 await using var cnr = await cnCmd.ExecuteReaderAsync(ct);
@@ -5732,7 +5861,7 @@ public sealed class Track1ClinicSyncEngine
 
                 mcCandidates.Add(new ChildSyncCandidate(v1IdStr, v2McId, null, canonical, targetId =>
                 {
-                    var mCmd = new NpgsqlBatchCommand("""
+                    var mCmd = new NpgsqlBatchCommand($"""
                         INSERT INTO public."MedicalCertificates" (
                             "Id","CertificateNumber","PatientId","PatientName","ConsultationId","QueueItemId",
                             "DoctorId","DoctorName","PrcLicenseNumber","PtrNumber","IssueDate",
@@ -5748,7 +5877,10 @@ public sealed class Track1ClinicSyncEngine
                         ) ON CONFLICT ("Id") DO UPDATE SET
                             "Diagnosis"=EXCLUDED."Diagnosis","ClinicalFindings"=EXCLUDED."ClinicalFindings",
                             "FitnessStatus"=EXCLUDED."FitnessStatus","Purpose"=EXCLUDED."Purpose",
-                            "Remarks"=EXCLUDED."Remarks","UpdatedAt"=now(),"UpdatedBy"=@actor
+                            "Remarks"=EXCLUDED."Remarks","IsSigned"=true,
+                            "SignedAt"=COALESCE(public."MedicalCertificates"."SignedAt", EXCLUDED."SignedAt"),
+                            "TenantId"=EXCLUDED."TenantId",{mcPortalAttestResetSql}
+                            "UpdatedAt"=now(),"UpdatedBy"=@actor
                         """);
                     mCmd.Parameters.AddWithValue("id", targetId);
                     mCmd.Parameters.AddWithValue("cnum", certNum);
@@ -5777,7 +5909,7 @@ public sealed class Track1ClinicSyncEngine
                 }));
             }
 
-            await ExecuteChildSyncBatchAsync(
+            var mcOutcome = await ExecuteChildSyncBatchAsync(
                 v2, binding, runId, "MedicalCertificate", v2Pids, mcCandidates,
                 targetIds => LoadStringMapRowsAsync(v2, """
                     SELECT "Id","CertificateNumber","Diagnosis","ClinicalFindings","FitnessStatus","Purpose","Remarks"
@@ -5793,6 +5925,10 @@ public sealed class Track1ClinicSyncEngine
                         ["remarks"] = GetStr(r, 6)
                     }, ct),
                 isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct, mcActiveForShield);
+            if (!isDryRun && mcOutcome.WrittenTargetIds.Count > 0)
+            {
+                await ClearStalePendingAttestationOutboxAsync(v2, mcOutcome.WrittenTargetIds, ct);
+            }
         }
     }
 
@@ -6578,7 +6714,7 @@ public sealed class Track1ClinicSyncEngine
         Guid? AdoptedV2Id,
         Dictionary<string, string?> CanonicalFields,
         Func<Guid, NpgsqlBatchCommand> BuildUpsertCommand);
-    private sealed record ChildSyncOutcome(HashSet<string> WrittenV1Ids);
+    private sealed record ChildSyncOutcome(HashSet<string> WrittenV1Ids, List<Guid> WrittenTargetIds);
 
     private async Task<ChildSyncOutcome> ExecuteChildSyncBatchAsync(
         NpgsqlConnection v2,
@@ -6597,6 +6733,7 @@ public sealed class Track1ClinicSyncEngine
         bool skipChildDeletionShield = false)
     {
         var writtenV1Ids = new HashSet<string>(StringComparer.Ordinal);
+        var writtenTargetIds = new List<Guid>();
         var counter = summary.For(entityType);
         var diffBatch = new List<(string EntityType, string V1Id, Guid? V2Id, string Action, IReadOnlyList<string> ChangedFields)>();
 
@@ -6623,7 +6760,7 @@ public sealed class Track1ClinicSyncEngine
 
                 if (existsInV2 && storedHashes.TryGetValue(c.V1Id, out var prevHash))
                 {
-                    if (!forceV1OnConflict && string.Equals(prevHash.V1PayloadHash, v1Hash, StringComparison.Ordinal))
+                    if (!forceV1OnConflict && !IsForceRemigrate && string.Equals(prevHash.V1PayloadHash, v1Hash, StringComparison.Ordinal))
                     {
                         counter.Unchanged++;
                         continue;
@@ -6683,6 +6820,7 @@ public sealed class Track1ClinicSyncEngine
                 }
 
                 writtenV1Ids.Add(c.V1Id);
+                writtenTargetIds.Add(targetId);
                 if (!isDryRun)
                 {
                     writeBatch.BatchCommands.Add(c.BuildUpsertCommand(targetId));
@@ -6713,7 +6851,7 @@ public sealed class Track1ClinicSyncEngine
             await _ledger.RecordDiffsBatchAsync(runId, binding.Id, diffBatch, ct);
         }
 
-        return new ChildSyncOutcome(writtenV1Ids);
+        return new ChildSyncOutcome(writtenV1Ids, writtenTargetIds);
     }
 
     private static async Task<Dictionary<Guid, Dictionary<string, string?>>> LoadStringMapRowsAsync(
@@ -6768,7 +6906,7 @@ public sealed class Track1ClinicSyncEngine
     private static async Task<HashSet<Guid>> FilterExistingV2IdsForEntityAsync(
         NpgsqlConnection v2,
         string entityType,
-        string tenantId,
+        string[] acceptableTenantIds,
         Guid clinicId,
         Guid[] candidateIds,
         CancellationToken ct)
@@ -6781,9 +6919,9 @@ public sealed class Track1ClinicSyncEngine
         await using var cmd = new NpgsqlCommand($"""
             SELECT "Id"
             FROM public."{tableName}"
-            WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "IsDeleted" = false AND "Id" = ANY(@ids)
+            WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false AND "Id" = ANY(@ids)
             """, v2);
-        cmd.Parameters.AddWithValue("tid", tenantId);
+        cmd.Parameters.AddWithValue("tids", acceptableTenantIds);
         cmd.Parameters.AddWithValue("cid", clinicId);
         cmd.Parameters.AddWithValue("ids", candidateIds);
         await using var r = await cmd.ExecuteReaderAsync(ct);

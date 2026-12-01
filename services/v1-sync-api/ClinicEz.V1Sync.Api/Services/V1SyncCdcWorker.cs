@@ -89,12 +89,13 @@ public sealed class SyncCoordinator
             : CancellationTokenSource.CreateLinkedTokenSource(ct);
         _activeRunCts[bindingId] = runCts;
 
+        var forceRemigrate = request?.ForceRemigrate ?? false;
         try
         {
             return binding.Track switch
             {
-                SyncTrack.Track1Clinic => await _track1.RunAsync(binding, mode, sampleLimit, forceV1OnConflict, triggeredBy, runCts.Token, batchSizeOverride: batchSize),
-                SyncTrack.Track2Patient => await _track2.RunAsync(binding, mode, sampleLimit, forceV1OnConflict, triggeredBy, runCts.Token, batchSizeOverride: batchSize),
+                SyncTrack.Track1Clinic => await _track1.RunAsync(binding, mode, sampleLimit, forceV1OnConflict, triggeredBy, runCts.Token, batchSizeOverride: batchSize, forceRemigrate: forceRemigrate),
+                SyncTrack.Track2Patient => await _track2.RunAsync(binding, mode, sampleLimit, forceV1OnConflict, triggeredBy, runCts.Token, batchSizeOverride: batchSize, forceRemigrate: forceRemigrate),
                 SyncTrack.Track3Storage => await RequireTrack3().RunAsync(binding, mode, sampleLimit, triggeredBy, runCts.Token, batchSizeOverride: batchSize, request: request),
                 _ => throw new InvalidOperationException($"Unsupported track '{binding.Track}'.")
             };
@@ -198,17 +199,18 @@ public sealed class SyncCoordinator
             : new CancellationTokenSource();
         _activeRunCts[bindingId] = runCts;
 
+        var forceRemigrate = request?.ForceRemigrate ?? false;
         _ = Task.Run(async () =>
         {
             try
             {
                 if (binding.Track == SyncTrack.Track1Clinic)
                 {
-                    await _track1.RunAsync(binding, mode, sampleLimit, forceV1OnConflict, triggeredBy, runCts.Token, existingRunId: runId, batchSizeOverride: effectiveBatch);
+                    await _track1.RunAsync(binding, mode, sampleLimit, forceV1OnConflict, triggeredBy, runCts.Token, existingRunId: runId, batchSizeOverride: effectiveBatch, forceRemigrate: forceRemigrate);
                 }
                 else if (binding.Track == SyncTrack.Track2Patient)
                 {
-                    await _track2.RunAsync(binding, mode, sampleLimit, forceV1OnConflict, triggeredBy, runCts.Token, existingRunId: runId, batchSizeOverride: effectiveBatch);
+                    await _track2.RunAsync(binding, mode, sampleLimit, forceV1OnConflict, triggeredBy, runCts.Token, existingRunId: runId, batchSizeOverride: effectiveBatch, forceRemigrate: forceRemigrate);
                 }
                 else if (binding.Track == SyncTrack.Track3Storage)
                 {

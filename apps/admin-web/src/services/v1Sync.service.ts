@@ -40,6 +40,7 @@ export interface RunSyncOptions {
   targetPlaneFilter?: StorageTargetPlaneFilter;
   maxConcurrency?: number;
   retryFailedOnly?: boolean;
+  forceRemigrate?: boolean;
 }
 
 export const STRICT_UUID_REGEX =
@@ -659,6 +660,7 @@ export const v1SyncService = {
         ...(opts?.targetPlaneFilter ? { targetPlaneFilter: opts.targetPlaneFilter } : {}),
         ...(opts?.maxConcurrency !== undefined ? { maxConcurrency: opts.maxConcurrency } : {}),
         ...(opts?.retryFailedOnly !== undefined ? { retryFailedOnly: opts.retryFailedOnly } : {}),
+        ...(opts?.forceRemigrate ? { forceRemigrate: true } : {}),
       },
       opts?.asyncMode ? { params: { asyncMode: true } } : undefined
     );
@@ -679,6 +681,7 @@ export const v1SyncService = {
         ...(opts?.targetPlaneFilter ? { targetPlaneFilter: opts.targetPlaneFilter } : {}),
         ...(opts?.maxConcurrency !== undefined ? { maxConcurrency: opts.maxConcurrency } : {}),
         ...(opts?.retryFailedOnly !== undefined ? { retryFailedOnly: opts.retryFailedOnly } : {}),
+        ...(opts?.forceRemigrate ? { forceRemigrate: true } : {}),
       },
       opts?.asyncMode ? { params: { asyncMode: true } } : undefined
     );
@@ -692,6 +695,7 @@ export const v1SyncService = {
       ...(opts?.targetPlaneFilter ? { targetPlaneFilter: opts.targetPlaneFilter } : {}),
       ...(opts?.maxConcurrency !== undefined ? { maxConcurrency: opts.maxConcurrency } : {}),
       ...(opts?.retryFailedOnly !== undefined ? { retryFailedOnly: opts.retryFailedOnly } : {}),
+      ...(opts?.forceRemigrate ? { forceRemigrate: true } : {}),
     };
     const { data } = await v1SyncClient.post<SyncRunRecordDto>(
       `/bindings/${id}/pull-now`,
@@ -711,6 +715,7 @@ export const v1SyncService = {
       ...(opts?.targetPlaneFilter ? { targetPlaneFilter: opts.targetPlaneFilter } : {}),
       ...(opts?.maxConcurrency !== undefined ? { maxConcurrency: opts.maxConcurrency } : {}),
       ...(opts?.retryFailedOnly !== undefined ? { retryFailedOnly: opts.retryFailedOnly } : {}),
+      ...(opts?.forceRemigrate ? { forceRemigrate: true } : {}),
     };
     const { data } = await v1SyncClient.post<{ run: SyncRunRecordDto; parity?: ParityReportDto }>(
       `/bindings/${id}/final-sweep`,

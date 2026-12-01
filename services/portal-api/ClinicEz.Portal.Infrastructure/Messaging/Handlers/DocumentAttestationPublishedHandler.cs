@@ -47,10 +47,6 @@ public sealed class DocumentAttestationPublishedHandler(
                 d.DocumentKind == normalizedKind &&
                 d.SourceDocumentId == payload.SourceDocumentId, ct);
 
-        var normalizedLogoUrl = string.IsNullOrWhiteSpace(payload.ClinicLogoUrl)
-            ? null
-            : payload.ClinicLogoUrl.Trim();
-
         if (existing is null)
         {
             var attestation = new DocumentAttestation
@@ -66,7 +62,6 @@ public sealed class DocumentAttestationPublishedHandler(
                 ClinicName = payload.ClinicName,
                 ClinicAddress = payload.ClinicAddress,
                 ClinicContact = payload.ClinicContact,
-                ClinicLogoUrl = normalizedLogoUrl,
                 DoctorName = payload.DoctorName,
                 DoctorPrcLicense = payload.DoctorPrcLicense,
                 DoctorPtr = payload.DoctorPtr,
@@ -93,7 +88,6 @@ public sealed class DocumentAttestationPublishedHandler(
             existing.ClinicName = payload.ClinicName;
             existing.ClinicAddress = payload.ClinicAddress ?? existing.ClinicAddress;
             existing.ClinicContact = payload.ClinicContact ?? existing.ClinicContact;
-            existing.ClinicLogoUrl = normalizedLogoUrl;
             existing.DoctorName = payload.DoctorName ?? existing.DoctorName;
             existing.DoctorPrcLicense = payload.DoctorPrcLicense ?? existing.DoctorPrcLicense;
             existing.DoctorPtr = payload.DoctorPtr ?? existing.DoctorPtr;
