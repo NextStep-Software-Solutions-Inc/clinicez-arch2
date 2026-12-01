@@ -26,6 +26,7 @@ import {
   normalizeMachineKeyOnBlur,
   slugifyMachineKey,
   validateCustomFieldForm,
+  validateFieldLabel,
   validateMachineKey,
   type CustomFieldDraft,
 } from './custom-fields/fieldModalValidation';
@@ -42,6 +43,7 @@ export {
   MACHINE_KEY_REGEX,
   slugifyMachineKey,
   normalizeMachineKeyOnBlur,
+  validateFieldLabel,
   validateMachineKey,
   OPERATORS,
   BOOLEAN_OPERATORS,

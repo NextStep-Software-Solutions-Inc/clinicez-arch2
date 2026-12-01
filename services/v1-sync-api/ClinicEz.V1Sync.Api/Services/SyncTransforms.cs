@@ -714,6 +714,319 @@ public static class SyncTransforms
     }
 
     /// <summary>
+    /// Explicit v1 -> v2 canonical custom field key aliases used during schema reconciliation
+    /// and patient JSONB payload normalization so duplicate registration questions (e.g.
+    /// <c>degree_program</c> alongside <c>program</c>) collapse onto the canonical v2 template key.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> CanonicalCustomFieldKeyAliases =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["degree_program"] = "program",
+            ["academic_program"] = "program",
+            ["degree_academic_program"] = "program",
+            ["college_faculty"] = "college",
+            ["college_name"] = "college",
+            ["student_number"] = "student_id",
+            ["student_id_lrn"] = "student_id",
+            ["employee_number"] = "employee_id",
+            ["department_office"] = "department",
+            ["campus"] = "campus_location",
+            ["primary_zip_code"] = "secondary_postal_code"
+        };
+
+    /// <summary>
+    /// Canonical USTP / university college acronym and punctuation normalization map.
+    /// Unknown colleges are preserved as trimmed strings without modification.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> CanonicalCollegeAliases =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["CEA"] = "College of Engineering and Architecture",
+            ["C.E.A."] = "College of Engineering and Architecture",
+            ["COLLEGE OF ENGINEERING & ARCHITECTURE"] = "College of Engineering and Architecture",
+            ["COLLEGE OF ENGINEERING AND ARCHITECTURE"] = "College of Engineering and Architecture",
+            ["CITC"] = "College of Information Technology and Computing",
+            ["C.I.T.C."] = "College of Information Technology and Computing",
+            ["COLLEGE OF INFORMATION TECHNOLOGY & COMPUTING"] = "College of Information Technology and Computing",
+            ["COLLEGE OF INFORMATION TECHNOLOGY AND COMPUTING"] = "College of Information Technology and Computing",
+            ["CSM"] = "College of Science and Mathematics",
+            ["C.S.M."] = "College of Science and Mathematics",
+            ["COLLEGE OF SCIENCE & MATHEMATICS"] = "College of Science and Mathematics",
+            ["COLLEGE OF SCIENCE AND MATHEMATICS"] = "College of Science and Mathematics",
+            ["COT"] = "College of Technology",
+            ["CT"] = "College of Technology",
+            ["C.O.T."] = "College of Technology",
+            ["COLLEGE OF TECHNOLOGY"] = "College of Technology",
+            ["CSTE"] = "College of Science and Technology Education",
+            ["C.S.T.E."] = "College of Science and Technology Education",
+            ["COLLEGE OF SCIENCE & TECHNOLOGY EDUCATION"] = "College of Science and Technology Education",
+            ["COLLEGE OF SCIENCE AND TECHNOLOGY EDUCATION"] = "College of Science and Technology Education",
+            ["COM"] = "College of Medicine",
+            ["C.O.M."] = "College of Medicine",
+            ["COLLEGE OF MEDICINE"] = "College of Medicine"
+        };
+
+    public static readonly string[] NonCanonicalCollegeTokens = CanonicalCollegeAliases
+        .Where(kv => !string.Equals(kv.Key, kv.Value, StringComparison.OrdinalIgnoreCase))
+        .Select(kv => kv.Key.ToUpperInvariant())
+        .Distinct(StringComparer.Ordinal)
+        .OrderBy(k => k, StringComparer.Ordinal)
+        .ToArray();
+
+    private static readonly IReadOnlyDictionary<string, string[]> DefaultUstpCollegeProgramMappings =
+        new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["College of Engineering and Architecture"] =
+            [
+                "BS Civil Engineering",
+                "BS Mechanical Engineering",
+                "BS Electrical Engineering",
+                "BS Architecture"
+            ],
+            ["College of Information Technology and Computing"] =
+            [
+                "BS Information Technology",
+                "BS Computer Science",
+                "BS Data Science"
+            ],
+            ["College of Science and Mathematics"] =
+            [
+                "BS Applied Mathematics",
+                "BS Chemistry",
+                "BS Environmental Science"
+            ],
+            ["College of Technology"] =
+            [
+                "Bachelor of Engineering Technology",
+                "Automotive Engineering Technology"
+            ],
+            ["College of Science and Technology Education"] =
+            [
+                "BSEd Major in Sciences",
+                "BSEd Major in Mathematics"
+            ]
+        };
+
+    public static string ResolveCanonicalCustomFieldKey(string? rawKey)
+    {
+        var trimmed = Clean(rawKey);
+        if (trimmed is null) return string.Empty;
+        var normalized = Regex.Replace(trimmed.ToLowerInvariant(), @"\s+", "_");
+        return CanonicalCustomFieldKeyAliases.TryGetValue(normalized, out var canonical)
+            ? canonical
+            : normalized;
+    }
+
+    public static string NormalizeCustomFieldLabel(string? label)
+    {
+        var trimmed = Clean(label);
+        if (trimmed is null) return string.Empty;
+        return Regex.Replace(trimmed, @"\s+", " ").ToLowerInvariant();
+    }
+
+    public static string? NormalizeCollegeName(string? v1CollegeName)
+    {
+        var raw = Clean(v1CollegeName);
+        if (raw is null) return null;
+
+        var collapsed = Regex.Replace(raw, @"\s+", " ");
+        return CanonicalCollegeAliases.TryGetValue(collapsed, out var canonical)
+            ? canonical
+            : collapsed;
+    }
+
+    public static string BuildProgramConditionalOptionsJson(
+        string? existingConditionalOptionsJson,
+        IReadOnlyDictionary<string, SortedSet<string>>? discoveredCollegePrograms)
+    {
+        var mapping = new SortedDictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var defaultOptions = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddProgram(string? rawCollege, string? rawProgram)
+        {
+            var college = NormalizeCollegeName(rawCollege);
+            var program = Clean(rawProgram);
+            if (college is null || program is null) return;
+            if (!mapping.TryGetValue(college, out var set))
+            {
+                set = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+                mapping[college] = set;
+            }
+            set.Add(program);
+        }
+
+        foreach (var kv in DefaultUstpCollegeProgramMappings)
+        {
+            foreach (var program in kv.Value)
+            {
+                AddProgram(kv.Key, program);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(existingConditionalOptionsJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(existingConditionalOptionsJson);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    if (doc.RootElement.TryGetProperty("mapping", out var mapEl) && mapEl.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var prop in mapEl.EnumerateObject())
+                        {
+                            if (prop.Value.ValueKind != JsonValueKind.Array) continue;
+                            foreach (var item in prop.Value.EnumerateArray())
+                            {
+                                if (item.ValueKind == JsonValueKind.String)
+                                {
+                                    AddProgram(prop.Name, item.GetString());
+                                }
+                            }
+                        }
+                    }
+
+                    if (doc.RootElement.TryGetProperty("defaultOptions", out var defEl) && defEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var item in defEl.EnumerateArray())
+                        {
+                            if (item.ValueKind == JsonValueKind.String)
+                            {
+                                var opt = Clean(item.GetString());
+                                if (opt is not null) defaultOptions.Add(opt);
+                            }
+                        }
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Malformed legacy ConditionalOptionsJson is replaced cleanly with normalized defaults + discovered pairs.
+            }
+        }
+
+        if (discoveredCollegePrograms is not null)
+        {
+            foreach (var kv in discoveredCollegePrograms)
+            {
+                foreach (var program in kv.Value)
+                {
+                    AddProgram(kv.Key, program);
+                }
+            }
+        }
+
+        var orderedMapping = new SortedDictionary<string, string[]>(StringComparer.Ordinal);
+        foreach (var kv in mapping)
+        {
+            orderedMapping[kv.Key] = kv.Value.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        return JsonSerializer.Serialize(new
+        {
+            parentField = "college",
+            mapping = orderedMapping,
+            defaultOptions = defaultOptions.OrderBy(o => o, StringComparer.OrdinalIgnoreCase).ToArray()
+        });
+    }
+
+    public static Dictionary<string, object?> ReconcilePatientCustomFieldsDictionary(
+        IReadOnlyDictionary<string, object?> source,
+        out bool changed,
+        IReadOnlyDictionary<string, string>? extraAliases = null)
+    {
+        changed = false;
+        var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+
+        string ResolveAlias(string key)
+        {
+            if (extraAliases is not null && extraAliases.TryGetValue(key, out var dynamicTarget))
+                return dynamicTarget;
+            if (CanonicalCustomFieldKeyAliases.TryGetValue(key, out var staticTarget))
+                return staticTarget;
+            return key;
+        }
+
+        static bool IsBlank(object? value)
+        {
+            if (value is null) return true;
+            if (value is string s) return string.IsNullOrWhiteSpace(s);
+            if (value is JsonElement el)
+            {
+                return el.ValueKind switch
+                {
+                    JsonValueKind.Null or JsonValueKind.Undefined => true,
+                    JsonValueKind.String => string.IsNullOrWhiteSpace(el.GetString()),
+                    _ => false
+                };
+            }
+            return false;
+        }
+
+        static string? ExtractString(object? value) => value switch
+        {
+            string s => s,
+            JsonElement el when el.ValueKind == JsonValueKind.String => el.GetString(),
+            _ => null
+        };
+
+        var deferredAliases = new List<(string CanonicalKey, object? Value)>();
+
+        foreach (var kv in source)
+        {
+            var canonicalKey = ResolveAlias(kv.Key);
+            if (!string.Equals(canonicalKey, kv.Key, StringComparison.Ordinal))
+            {
+                changed = true;
+                deferredAliases.Add((canonicalKey, kv.Value));
+                continue;
+            }
+
+            if (string.Equals(kv.Key, "college", StringComparison.Ordinal))
+            {
+                var rawCollege = ExtractString(kv.Value);
+                if (rawCollege is not null)
+                {
+                    var normalizedCollege = NormalizeCollegeName(rawCollege);
+                    if (!string.Equals(normalizedCollege, rawCollege, StringComparison.Ordinal))
+                    {
+                        changed = true;
+                    }
+                    result[kv.Key] = normalizedCollege;
+                    continue;
+                }
+            }
+
+            result[kv.Key] = kv.Value;
+        }
+
+        foreach (var (canonicalKey, aliasVal) in deferredAliases)
+        {
+            if (IsBlank(aliasVal)) continue;
+
+            var existingKey = result.Keys.FirstOrDefault(k => string.Equals(k, canonicalKey, StringComparison.OrdinalIgnoreCase));
+            var hasCanonicalValue = existingKey is not null && !IsBlank(result[existingKey]);
+            if (hasCanonicalValue) continue;
+
+            if (existingKey is not null && !string.Equals(existingKey, canonicalKey, StringComparison.Ordinal))
+            {
+                result.Remove(existingKey);
+            }
+
+            if (string.Equals(canonicalKey, "college", StringComparison.Ordinal))
+            {
+                var rawCollege = ExtractString(aliasVal);
+                result[canonicalKey] = rawCollege is not null ? NormalizeCollegeName(rawCollege) : aliasVal;
+            }
+            else
+            {
+                result[canonicalKey] = aliasVal;
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// Normalizes v1 `UserEmergencyContact.relationship` strings (case/plural/synonym variants such as
     /// `relative`, `others`, `mother`, `father`) to the canonical v2 `Select` option set defined in
     /// `ClinicCustomFieldTemplatesCatalog` (`Parent`, `Spouse`, `Child`, `Sibling`, `Guardian`,
@@ -797,7 +1110,7 @@ public static class SyncTransforms
         // Standard university_ustp template fields
         Put("affiliation", affiliation);
         Put("student_id", studentId);
-        Put("college", collegeName);
+        Put("college", NormalizeCollegeName(collegeName));
         Put("program", programName);
         Put("year_level", NormalizeYearLevel(yearLevel));
         Put("employee_id", employeeId);

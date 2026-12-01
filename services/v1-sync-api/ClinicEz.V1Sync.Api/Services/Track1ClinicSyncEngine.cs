@@ -224,8 +224,10 @@ public sealed class Track1ClinicSyncEngine
             summary.EndChangelogSeq = maxSeq;
 
             // 1. Auto-provision lossless CustomFieldDefinitions (university_ustp + patient_intake_contacts + 9 dynamic v1 fields)
-            var provisionedFields = await ProvisionCustomFieldDefinitionsAsync(v1, v2, binding, isDryRun, summary, ct);
+            //    and reconcile any duplicate/alias definitions & legacy patient CustomFields payloads.
+            var (provisionedFields, discoveredCustomFieldAliases) = await ProvisionCustomFieldDefinitionsAsync(v1, v2, binding, isDryRun, summary, ct);
             summary.CustomFieldsProvisioned.AddRange(provisionedFields);
+            await ReconcileExistingPatientCustomFieldsAsync(v2, binding, discoveredCustomFieldAliases, isDryRun, summary, ct);
 
             var systems = await LoadV1LookupIntStringAsync(v1, """SELECT id, name FROM public."System" """, ct);
             var fileTypes = await LoadV1LookupIntStringAsync(v1, """SELECT id, name FROM public."FileType" """, ct);
@@ -1078,7 +1080,20 @@ public sealed class Track1ClinicSyncEngine
     // -------------------------------------------------------------------------
     // Step 1: Dynamic CustomFieldDefinitions Provisioning (Lossless Expansion)
     // -------------------------------------------------------------------------
-    private async Task<List<string>> ProvisionCustomFieldDefinitionsAsync(
+    private sealed record ExistingCustomFieldRow(
+        Guid Id,
+        string EntityType,
+        string FieldKey,
+        string Label,
+        string DataType,
+        bool IsRequired,
+        string? OptionsJson,
+        string? ConditionalOptionsJson,
+        string? BoundaryMode,
+        bool IsActive,
+        int DisplayOrder);
+
+    private async Task<(List<string> Provisioned, Dictionary<string, string> DiscoveredKeyAliases)> ProvisionCustomFieldDefinitionsAsync(
         NpgsqlConnection v1,
         NpgsqlConnection v2,
         SyncBinding binding,
@@ -1101,55 +1116,96 @@ public sealed class Track1ClinicSyncEngine
             "1st Year", "2nd Year", "3rd Year", "4th Year", "5th Year", "Graduate Studies"
         };
         var studentLevels = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        var discoveredCollegePrograms = new Dictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase);
+
+        void RecordCollegeProgram(string? rawCollege, string? rawProgram)
+        {
+            var canonicalCollege = SyncTransforms.NormalizeCollegeName(rawCollege);
+            var cleanProgram = SyncTransforms.Clean(rawProgram);
+            if (canonicalCollege is not null) colleges.Add(canonicalCollege);
+            if (cleanProgram is not null) programs.Add(cleanProgram);
+            if (canonicalCollege is null || cleanProgram is null) return;
+            if (!discoveredCollegePrograms.TryGetValue(canonicalCollege, out var set))
+            {
+                set = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+                discoveredCollegePrograms[canonicalCollege] = set;
+            }
+            set.Add(cleanProgram);
+        }
 
         if (orgId.HasValue)
         {
-            await LoadNamesIntoSetAsync(v1, """SELECT name FROM public."OrganizationCollege" WHERE "organizationId" = @oid AND "deletedAt" IS NULL""", orgId.Value, colleges, ct);
+            var rawColleges = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            await LoadNamesIntoSetAsync(v1, """SELECT name FROM public."OrganizationCollege" WHERE "organizationId" = @oid AND "deletedAt" IS NULL""", orgId.Value, rawColleges, ct);
+            foreach (var rawCollege in rawColleges)
+            {
+                var normalized = SyncTransforms.NormalizeCollegeName(rawCollege);
+                if (normalized is not null) colleges.Add(normalized);
+            }
+
             await LoadNamesIntoSetAsync(v1, """SELECT name FROM public."OrganizationProgram" WHERE "organizationId" = @oid AND "deletedAt" IS NULL""", orgId.Value, programs, ct);
-            await LoadNamesIntoSetAsync(v1, """SELECT name FROM public."OrganizationYearLevel" WHERE "organizationId" = @oid AND "deletedAt" IS NULL""", orgId.Value, yearLevels, ct);
+
+            var rawYearLevels = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            await LoadNamesIntoSetAsync(v1, """SELECT name FROM public."OrganizationYearLevel" WHERE "organizationId" = @oid AND "deletedAt" IS NULL""", orgId.Value, rawYearLevels, ct);
+            foreach (var rawYl in rawYearLevels)
+            {
+                var normalizedYl = SyncTransforms.NormalizeYearLevel(rawYl);
+                if (!string.IsNullOrWhiteSpace(normalizedYl)) yearLevels.Add(normalizedYl);
+            }
+
+            if (await ColumnExistsAsync(v1, "OrganizationProgram", "collegeId", ct))
+            {
+                await using var progCollegeCmd = new NpgsqlCommand("""
+                    SELECT oc.name, op.name
+                    FROM public."OrganizationProgram" op
+                    JOIN public."OrganizationCollege" oc ON oc.id = op."collegeId"
+                    WHERE op."organizationId" = @oid
+                      AND op."deletedAt" IS NULL
+                      AND oc."deletedAt" IS NULL
+                    """, v1);
+                progCollegeCmd.Parameters.AddWithValue("oid", orgId.Value);
+                await using var pr = await progCollegeCmd.ExecuteReaderAsync(ct);
+                while (await pr.ReadAsync(ct))
+                {
+                    RecordCollegeProgram(GetStr(pr, 0), GetStr(pr, 1));
+                }
+            }
         }
+
         await LoadNamesIntoSetAsync(v1, """SELECT name FROM public."StudentLevel" WHERE "deletedAt" IS NULL""", null, studentLevels, ct);
 
-        const string relationshipOptionsJson = "[\"Parent\",\"Spouse\",\"Child\",\"Sibling\",\"Guardian\",\"Relative\",\"Friend\",\"Workplace Colleague\",\"Other\"]";
-
-        var defs = new List<(string Key, string Label, string DataType, string Category, bool Required, int Order, string? OptionsJson, string? Placeholder, string? VisibilityJson)>
+        // Discover real (college -> program) relationships directly from student records so every
+        // migrated student's college resolves valid program choices in ConditionalOptionsJson.
         {
-            // 8 university_ustp template fields
-            ("affiliation", "Affiliation", "Select", "Institutional", false, 1, JsonSerializer.Serialize(new[] { "Student", "Employee/Faculty", "Dependent", "Guest" }), "Select institutional affiliation", null),
-            ("student_id", "Student ID", "Text", "Student", false, 2, null, "e.g. 2024301234", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Student\"}"),
-            ("college", "College / Faculty", "Select", "Student", false, 3, JsonSerializer.Serialize(colleges.ToArray()), "Select college", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Student\"}"),
-            ("program", "Degree / Academic Program", "Select", "Student", false, 4, JsonSerializer.Serialize(programs.ToArray()), "Select academic program", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Student\"}"),
-            ("year_level", "Year Level", "Select", "Student", false, 5, JsonSerializer.Serialize(yearLevels.ToArray()), "Select year level", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Student\"}"),
-            ("employee_id", "Employee ID", "Text", "Employee", false, 6, null, "e.g. EMP-2024-889", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Employee/Faculty\"}"),
-            ("department", "Department", "Text", "Employee", false, 7, null, "e.g. Office of Student Affairs", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Employee/Faculty\"}"),
-            ("campus_location", "Campus Location", "Select", "Institutional", false, 8, JsonSerializer.Serialize(new[] { "Cagayan de Oro (Main)", "Claveria", "Jasaan", "Panaon", "Oroquieta", "Villanueva", "Balubal" }), "Select campus", null),
-
-            // 9 Auto-created lossless dynamic v1 fields
-            ("lrn", "Learner Reference Number (LRN)", "Text", "Student", false, 9, null, "12-digit DepEd LRN", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Student\"}"),
-            ("student_level", "Academic Level", "Select", "Student", false, 10, JsonSerializer.Serialize(studentLevels.Count > 0 ? studentLevels.ToArray() : new[] { "Senior High School", "Undergraduate", "Graduate" }), "Select academic level", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Student\"}"),
-            ("office", "Assigned Office / Unit", "Text", "Employee", false, 11, null, "Assigned campus office", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Employee/Faculty\"}"),
-            ("position", "Job Position", "Text", "Employee", false, 12, null, "Job position", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Employee/Faculty\"}"),
-            ("designation", "Official Designation", "Text", "Employee", false, 13, null, "Official designation", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Employee/Faculty\"}"),
-            ("place_of_birth", "Place of Birth", "Text", "Demographics", false, 14, null, "City / Province of birth", null),
-            ("legacy_case_number", "Legacy Case Number", "Text", "Institutional", false, 15, null, "ClinicEZ v1 case number", null),
-            ("tin", "Tax Identification Number (TIN)", "Text", "Statutory IDs", false, 16, null, "BIR TIN", null),
-            ("philsys_id", "PhilSys National ID (PSN)", "Text", "Statutory IDs", false, 17, null, "Philippine Identification Number", null),
-
-            // 13 patient_intake_contacts fields (5 secondary_address_* + 8 emergency contacts)
-            ("secondary_address_line", "Secondary Street Address", "Text", "Address", false, 18, null, "Dormitory, Boarding House, Work, or Provincial Street Address", null),
-            ("secondary_barangay", "Secondary Barangay", "Text", "Address", false, 19, null, "e.g. Barangay San Antonio, Poblacion", null),
-            ("secondary_city", "Secondary City / Municipality", "Text", "Address", false, 20, null, "e.g. Cagayan de Oro City, Manila, Cebu City", null),
-            ("secondary_province", "Secondary Province / Region", "Text", "Address", false, 21, null, "e.g. Misamis Oriental, Metro Manila, Cebu", null),
-            ("secondary_postal_code", "Secondary Postal / ZIP Code", "Text", "Address", false, 22, null, "e.g. 9000, 1100", null),
-            ("emergency_contact_name", "Primary Emergency Contact Name", "Text", "Emergency Contacts", false, 23, null, "Full name of primary emergency contact", null),
-            ("emergency_contact_relationship", "Relationship to Patient", "Select", "Emergency Contacts", false, 24, relationshipOptionsJson, "Select relationship", null),
-            ("emergency_contact_phone", "Emergency Contact Phone Number", "Text", "Emergency Contacts", false, 25, null, "e.g. 0917-123-4567 or (02) 8123-4567", null),
-            ("emergency_contact_address", "Emergency Contact Address", "Text", "Emergency Contacts", false, 26, null, "Complete residential or workplace address", null),
-            ("secondary_emergency_contact_name", "Secondary Emergency Contact Name", "Text", "Emergency Contacts", false, 27, null, "Full name of secondary / backup contact", null),
-            ("secondary_emergency_contact_relationship", "Secondary Contact Relationship", "Select", "Emergency Contacts", false, 28, relationshipOptionsJson, "Select relationship", null),
-            ("secondary_emergency_contact_phone", "Secondary Contact Phone Number", "Text", "Emergency Contacts", false, 29, null, "e.g. 0918-987-6543", null),
-            ("secondary_emergency_contact_address", "Secondary Contact Address", "Text", "Emergency Contacts", false, 30, null, "Complete residential or workplace address", null)
-        };
+            const string studentPairsSql = """
+                SELECT DISTINCT oc.name, op.name
+                FROM public."UserStudentRecord" sr
+                JOIN public."OrganizationCollege" oc ON oc.id = sr."collegeId"
+                JOIN public."OrganizationProgram" op ON op.id = sr."programId"
+                WHERE sr."deletedAt" IS NULL
+                  AND oc."deletedAt" IS NULL
+                  AND op."deletedAt" IS NULL
+                  AND (
+                      (@oid IS NOT NULL AND sr."organizationId" = @oid)
+                      OR (
+                          @oid IS NULL
+                          AND @cid IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1 FROM public."ClinicPatient" cp
+                              WHERE cp."patientId" = sr."userId" AND cp."clinicId" = @cid AND cp."deletedAt" IS NULL
+                          )
+                      )
+                  )
+                """;
+            await using var pairsCmd = new NpgsqlCommand(studentPairsSql, v1);
+            pairsCmd.Parameters.Add(new NpgsqlParameter("oid", NpgsqlDbType.Integer) { Value = (object?)orgId ?? DBNull.Value });
+            pairsCmd.Parameters.Add(new NpgsqlParameter("cid", NpgsqlDbType.Integer) { Value = (object?)binding.V1ClinicId ?? DBNull.Value });
+            await using var pairReader = await pairsCmd.ExecuteReaderAsync(ct);
+            while (await pairReader.ReadAsync(ct))
+            {
+                RecordCollegeProgram(GetStr(pairReader, 0), GetStr(pairReader, 1));
+            }
+        }
 
         var retiredKeys = new[]
         {
@@ -1166,7 +1222,9 @@ public sealed class Track1ClinicSyncEngine
             await using var retireCmd = new NpgsqlCommand("""
                 UPDATE public."CustomFieldDefinitions"
                 SET "IsActive" = false, "UpdatedAt" = now(), "UpdatedBy" = @actor
-                WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "EntityType" = 'Patient' AND "IsDeleted" = false
+                WHERE "TenantId" = @tid AND "ClinicId" = @cid
+                  AND "EntityType" IN ('Patient', 'ClinicPatient')
+                  AND "IsDeleted" = false
                   AND "FieldKey" = ANY(@retired) AND "IsActive" = true
                 """, v2);
             retireCmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
@@ -1176,11 +1234,16 @@ public sealed class Track1ClinicSyncEngine
             await retireCmd.ExecuteNonQueryAsync(ct);
         }
 
-        var existingRows = new Dictionary<string, (Guid Id, string DataType, string? OptionsJson, string? BoundaryMode, bool IsActive)>(StringComparer.OrdinalIgnoreCase);
+        // Load all non-deleted Patient/ClinicPatient definitions so we can reconcile exact keys,
+        // known v1 aliases (e.g. degree_program -> program), and case-insensitive label duplicates.
+        var existingRows = new List<ExistingCustomFieldRow>();
         await using (var cmd = new NpgsqlCommand("""
-            SELECT "Id", "FieldKey", "DataType", "OptionsJson", "BoundaryMode", "IsActive"
+            SELECT "Id", "EntityType", "FieldKey", "Label", "DataType", "IsRequired",
+                   "OptionsJson", "ConditionalOptionsJson", "BoundaryMode", "IsActive", "DisplayOrder"
             FROM public."CustomFieldDefinitions"
-            WHERE "TenantId" = @tid AND "ClinicId" = @cid AND "EntityType" = 'Patient' AND "IsDeleted" = false
+            WHERE "TenantId" = @tid AND "ClinicId" = @cid
+              AND "EntityType" IN ('Patient', 'ClinicPatient')
+              AND "IsDeleted" = false
             """, v2))
         {
             cmd.Parameters.AddWithValue("tid", binding.V2TenantId!);
@@ -1188,25 +1251,170 @@ public sealed class Track1ClinicSyncEngine
             await using var r = await cmd.ExecuteReaderAsync(ct);
             while (await r.ReadAsync(ct))
             {
-                existingRows[r.GetString(1)] = (
-                    r.GetGuid(0),
-                    r.GetString(2),
-                    r.IsDBNull(3) ? null : r.GetString(3),
-                    r.IsDBNull(4) ? null : r.GetString(4),
-                    r.GetBoolean(5));
+                existingRows.Add(new ExistingCustomFieldRow(
+                    Id: r.GetGuid(0),
+                    EntityType: r.GetString(1),
+                    FieldKey: r.GetString(2),
+                    Label: r.GetString(3),
+                    DataType: r.GetString(4),
+                    IsRequired: r.GetBoolean(5),
+                    OptionsJson: r.IsDBNull(6) ? null : r.GetString(6),
+                    ConditionalOptionsJson: r.IsDBNull(7) ? null : r.GetString(7),
+                    BoundaryMode: r.IsDBNull(8) ? null : r.GetString(8),
+                    IsActive: r.GetBoolean(9),
+                    DisplayOrder: r.GetInt32(10)));
             }
         }
 
+        // Preserve any custom clinic-configured colleges/programs from existing v2 definitions
+        // (normalized to canonical college names) and merge existing program conditional mappings.
+        static void MergeJsonStringArray(string? optionsJson, Action<string> onItem)
+        {
+            if (string.IsNullOrWhiteSpace(optionsJson)) return;
+            try
+            {
+                using var doc = JsonDocument.Parse(optionsJson);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array) return;
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    if (el.ValueKind == JsonValueKind.String)
+                    {
+                        var val = SyncTransforms.Clean(el.GetString());
+                        if (val is not null) onItem(val);
+                    }
+                }
+            }
+            catch (JsonException) { }
+        }
+
+        string? existingProgramCondJson = null;
+        foreach (var row in existingRows)
+        {
+            var resolvedKey = SyncTransforms.ResolveCanonicalCustomFieldKey(row.FieldKey);
+            var normLabel = SyncTransforms.NormalizeCustomFieldLabel(row.Label);
+
+            if (string.Equals(resolvedKey, "college", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(normLabel, "college / faculty", StringComparison.Ordinal))
+            {
+                MergeJsonStringArray(row.OptionsJson, opt =>
+                {
+                    var normCollege = SyncTransforms.NormalizeCollegeName(opt);
+                    if (normCollege is not null) colleges.Add(normCollege);
+                });
+            }
+            else if (string.Equals(resolvedKey, "program", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(normLabel, "degree / academic program", StringComparison.Ordinal))
+            {
+                MergeJsonStringArray(row.OptionsJson, opt => programs.Add(opt));
+                if (!string.IsNullOrWhiteSpace(row.ConditionalOptionsJson))
+                {
+                    // Merge all existing conditional mappings deterministically
+                    existingProgramCondJson = existingProgramCondJson is null
+                        ? row.ConditionalOptionsJson
+                        : SyncTransforms.BuildProgramConditionalOptionsJson(
+                            existingProgramCondJson,
+                            ExtractConditionalMappingSets(row.ConditionalOptionsJson));
+                }
+            }
+        }
+
+        var programConditionalOptionsJson = SyncTransforms.BuildProgramConditionalOptionsJson(
+            existingProgramCondJson,
+            discoveredCollegePrograms);
+
+        const string relationshipOptionsJson = "[\"Parent\",\"Spouse\",\"Child\",\"Sibling\",\"Guardian\",\"Relative\",\"Friend\",\"Workplace Colleague\",\"Other\"]";
+
+        var defs = new List<(string Key, string Label, string DataType, string Category, bool Required, int Order, string? OptionsJson, string? Placeholder, string? VisibilityJson, string? ConditionalOptionsJson)>
+        {
+            // 8 university_ustp template fields
+            ("affiliation", "Affiliation", "Select", "Institutional", false, 1, JsonSerializer.Serialize(new[] { "Student", "Employee/Faculty", "Dependent", "Guest" }), "Select institutional affiliation", null, null),
+            ("student_id", "Student ID", "Text", "Student", false, 2, null, "e.g. 2024301234", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Student\"}", null),
+            ("college", "College / Faculty", "Select", "Student", false, 3, JsonSerializer.Serialize(colleges.ToArray()), "Select college", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Student\"}", null),
+            ("program", "Degree / Academic Program", "Select", "Student", false, 4, JsonSerializer.Serialize(programs.ToArray()), "Select academic program", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Student\"}", programConditionalOptionsJson),
+            ("year_level", "Year Level", "Select", "Student", false, 5, JsonSerializer.Serialize(yearLevels.ToArray()), "Select year level", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Student\"}", null),
+            ("employee_id", "Employee ID", "Text", "Employee", false, 6, null, "e.g. EMP-2024-889", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Employee/Faculty\"}", null),
+            ("department", "Department", "Text", "Employee", false, 7, null, "e.g. Office of Student Affairs", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Employee/Faculty\"}", null),
+            ("campus_location", "Campus Location", "Select", "Institutional", false, 8, JsonSerializer.Serialize(new[] { "Cagayan de Oro (Main)", "Claveria", "Jasaan", "Panaon", "Oroquieta", "Villanueva", "Balubal" }), "Select campus", null, null),
+
+            // 9 Auto-created lossless dynamic v1 fields
+            ("lrn", "Learner Reference Number (LRN)", "Text", "Student", false, 9, null, "12-digit DepEd LRN", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Student\"}", null),
+            ("student_level", "Academic Level", "Select", "Student", false, 10, JsonSerializer.Serialize(studentLevels.Count > 0 ? studentLevels.ToArray() : new[] { "Senior High School", "Undergraduate", "Graduate" }), "Select academic level", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Student\"}", null),
+            ("office", "Assigned Office / Unit", "Text", "Employee", false, 11, null, "Assigned campus office", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Employee/Faculty\"}", null),
+            ("position", "Job Position", "Text", "Employee", false, 12, null, "Job position", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Employee/Faculty\"}", null),
+            ("designation", "Official Designation", "Text", "Employee", false, 13, null, "Official designation", "{\"source\":\"custom_field\",\"field\":\"affiliation\",\"operator\":\"equals\",\"value\":\"Employee/Faculty\"}", null),
+            ("place_of_birth", "Place of Birth", "Text", "Demographics", false, 14, null, "City / Province of birth", null, null),
+            ("legacy_case_number", "Legacy Case Number", "Text", "Institutional", false, 15, null, "ClinicEZ v1 case number", null, null),
+            ("tin", "Tax Identification Number (TIN)", "Text", "Statutory IDs", false, 16, null, "BIR TIN", null, null),
+            ("philsys_id", "PhilSys National ID (PSN)", "Text", "Statutory IDs", false, 17, null, "Philippine Identification Number", null, null),
+
+            // 13 patient_intake_contacts fields (5 secondary_address_* + 8 emergency contacts)
+            ("secondary_address_line", "Secondary Street Address", "Text", "Address", false, 18, null, "Dormitory, Boarding House, Work, or Provincial Street Address", null, null),
+            ("secondary_barangay", "Secondary Barangay", "Text", "Address", false, 19, null, "e.g. Barangay San Antonio, Poblacion", null, null),
+            ("secondary_city", "Secondary City / Municipality", "Text", "Address", false, 20, null, "e.g. Cagayan de Oro City, Manila, Cebu City", null, null),
+            ("secondary_province", "Secondary Province / Region", "Text", "Address", false, 21, null, "e.g. Misamis Oriental, Metro Manila, Cebu", null, null),
+            ("secondary_postal_code", "Secondary Postal / ZIP Code", "Text", "Address", false, 22, null, "e.g. 9000, 1100", null, null),
+            ("emergency_contact_name", "Primary Emergency Contact Name", "Text", "Emergency Contacts", false, 23, null, "Full name of primary emergency contact", null, null),
+            ("emergency_contact_relationship", "Relationship to Patient", "Select", "Emergency Contacts", false, 24, relationshipOptionsJson, "Select relationship", null, null),
+            ("emergency_contact_phone", "Emergency Contact Phone Number", "Text", "Emergency Contacts", false, 25, null, "e.g. 0917-123-4567 or (02) 8123-4567", null, null),
+            ("emergency_contact_address", "Emergency Contact Address", "Text", "Emergency Contacts", false, 26, null, "Complete residential or workplace address", null, null),
+            ("secondary_emergency_contact_name", "Secondary Emergency Contact Name", "Text", "Emergency Contacts", false, 27, null, "Full name of secondary / backup contact", null, null),
+            ("secondary_emergency_contact_relationship", "Secondary Contact Relationship", "Select", "Emergency Contacts", false, 28, relationshipOptionsJson, "Select relationship", null, null),
+            ("secondary_emergency_contact_phone", "Secondary Contact Phone Number", "Text", "Emergency Contacts", false, 29, null, "e.g. 0918-987-6543", null, null),
+            ("secondary_emergency_contact_address", "Secondary Contact Address", "Text", "Emergency Contacts", false, 30, null, "Complete residential or workplace address", null, null)
+        };
+
+        var canonicalDefKeys = new HashSet<string>(defs.Select(x => x.Key), StringComparer.OrdinalIgnoreCase);
+        var retiredKeySet = new HashSet<string>(retiredKeys, StringComparer.OrdinalIgnoreCase);
+        var claimedIds = new HashSet<Guid>();
+        var discoveredKeyAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var provisioned = new List<string>();
         var counter = summary.For("CustomFieldDefinition");
+
         foreach (var d in defs)
         {
-            if (existingRows.TryGetValue(d.Key, out var existing))
+            var normalizedDefLabel = SyncTransforms.NormalizeCustomFieldLabel(d.Label);
+            var matches = existingRows
+                .Where(row => !claimedIds.Contains(row.Id) && !retiredKeySet.Contains(row.FieldKey))
+                .Where(row =>
+                    string.Equals(row.FieldKey, d.Key, StringComparison.OrdinalIgnoreCase) ||
+                    (!canonicalDefKeys.Contains(row.FieldKey) &&
+                     (string.Equals(SyncTransforms.ResolveCanonicalCustomFieldKey(row.FieldKey), d.Key, StringComparison.OrdinalIgnoreCase) ||
+                      (!string.IsNullOrEmpty(normalizedDefLabel) &&
+                       string.Equals(SyncTransforms.NormalizeCustomFieldLabel(row.Label), normalizedDefLabel, StringComparison.Ordinal)))))
+                .OrderBy(row => string.Equals(row.FieldKey, d.Key, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(row => string.Equals(row.EntityType, "Patient", StringComparison.Ordinal) ? 0 : 1)
+                .ThenBy(row => row.IsActive ? 0 : 1)
+                .ThenBy(row => !string.IsNullOrWhiteSpace(row.ConditionalOptionsJson) ? 0 : 1)
+                .ThenBy(row => row.IsRequired ? 0 : 1)
+                .ThenBy(row => row.DisplayOrder)
+                .ThenBy(row => row.Id)
+                .ToList();
+
+            if (matches.Count > 0)
             {
-                var needsHeal = !string.Equals(existing.DataType, d.DataType, StringComparison.Ordinal) ||
-                                existing.BoundaryMode is not null ||
-                                !existing.IsActive ||
-                                (d.OptionsJson is not null && !string.Equals(existing.OptionsJson, d.OptionsJson, StringComparison.Ordinal));
+                foreach (var m in matches)
+                {
+                    claimedIds.Add(m.Id);
+                    if (!string.Equals(m.FieldKey, d.Key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        discoveredKeyAliases[m.FieldKey] = d.Key;
+                    }
+                }
+
+                var keeper = matches[0];
+                var duplicates = matches.Skip(1).ToList();
+                var mergedIsRequired = keeper.IsRequired || d.Required || duplicates.Any(dup => dup.IsRequired);
+
+                var needsHeal = !string.Equals(keeper.FieldKey, d.Key, StringComparison.Ordinal) ||
+                                !string.Equals(keeper.EntityType, "Patient", StringComparison.Ordinal) ||
+                                !string.Equals(keeper.DataType, d.DataType, StringComparison.Ordinal) ||
+                                keeper.BoundaryMode is not null ||
+                                !keeper.IsActive ||
+                                mergedIsRequired != keeper.IsRequired ||
+                                duplicates.Count > 0 ||
+                                (d.OptionsJson is not null && !string.Equals(keeper.OptionsJson, d.OptionsJson, StringComparison.Ordinal)) ||
+                                (d.ConditionalOptionsJson is not null && !string.Equals(keeper.ConditionalOptionsJson, d.ConditionalOptionsJson, StringComparison.Ordinal));
+
                 if (!needsHeal)
                 {
                     counter.Unchanged++;
@@ -1217,15 +1425,39 @@ public sealed class Track1ClinicSyncEngine
                 provisioned.Add(d.Key);
                 if (isDryRun) continue;
 
+                // Soft-delete duplicate alias/label rows BEFORE updating keeper's EntityType/FieldKey
+                // so IX_CustomFieldDefinitions_TenantId_ClinicId_EntityType_FieldKey never collides.
+                if (duplicates.Count > 0)
+                {
+                    var dupIds = duplicates.Select(x => x.Id).ToArray();
+                    await using var dedupCmd = new NpgsqlCommand("""
+                        UPDATE public."CustomFieldDefinitions"
+                        SET "IsActive" = false,
+                            "IsDeleted" = true,
+                            "DeletedAt" = now(),
+                            "DeletedBy" = @actor,
+                            "UpdatedAt" = now(),
+                            "UpdatedBy" = @actor
+                        WHERE "Id" = ANY(@dupIds)
+                        """, v2);
+                    dedupCmd.Parameters.AddWithValue("dupIds", dupIds);
+                    dedupCmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
+                    await dedupCmd.ExecuteNonQueryAsync(ct);
+                }
+
                 const string healSql = """
                     UPDATE public."CustomFieldDefinitions"
-                    SET "Label" = @label,
+                    SET "EntityType" = 'Patient',
+                        "FieldKey" = @key,
+                        "Label" = @label,
                         "DataType" = @dataType,
                         "Category" = @category,
+                        "IsRequired" = @req,
                         "DisplayOrder" = @ord,
                         "OptionsJson" = @opts,
                         "Placeholder" = @ph,
                         "VisibilityRuleJson" = @vis,
+                        "ConditionalOptionsJson" = COALESCE(@condOpts, "ConditionalOptionsJson"),
                         "BoundaryMode" = NULL,
                         "IsActive" = true,
                         "UpdatedAt" = now(),
@@ -1233,14 +1465,17 @@ public sealed class Track1ClinicSyncEngine
                     WHERE "Id" = @id
                     """;
                 await using var healCmd = new NpgsqlCommand(healSql, v2);
-                healCmd.Parameters.AddWithValue("id", existing.Id);
+                healCmd.Parameters.AddWithValue("id", keeper.Id);
+                healCmd.Parameters.AddWithValue("key", d.Key);
                 healCmd.Parameters.AddWithValue("label", d.Label);
                 healCmd.Parameters.AddWithValue("dataType", d.DataType);
                 healCmd.Parameters.AddWithValue("category", d.Category);
+                healCmd.Parameters.AddWithValue("req", mergedIsRequired);
                 healCmd.Parameters.AddWithValue("ord", d.Order);
                 healCmd.Parameters.AddWithValue("opts", (object?)d.OptionsJson ?? DBNull.Value);
                 healCmd.Parameters.AddWithValue("ph", (object?)d.Placeholder ?? DBNull.Value);
                 healCmd.Parameters.AddWithValue("vis", (object?)d.VisibilityJson ?? DBNull.Value);
+                healCmd.Parameters.AddWithValue("condOpts", (object?)d.ConditionalOptionsJson ?? DBNull.Value);
                 healCmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
                 await healCmd.ExecuteNonQueryAsync(ct);
                 continue;
@@ -1261,7 +1496,7 @@ public sealed class Track1ClinicSyncEngine
                 ) VALUES (
                     @id, 'Patient', @key, @label, @dataType, @category,
                     @req, @ord, @opts, @ph, true,
-                    @vis, NULL, NULL,
+                    @vis, @condOpts, NULL,
                     now(), @actor, now(), @actor, false,
                     @tid, @cid
                 ) ON CONFLICT ("Id") DO NOTHING
@@ -1277,13 +1512,170 @@ public sealed class Track1ClinicSyncEngine
             cmd.Parameters.AddWithValue("opts", (object?)d.OptionsJson ?? DBNull.Value);
             cmd.Parameters.AddWithValue("ph", (object?)d.Placeholder ?? DBNull.Value);
             cmd.Parameters.AddWithValue("vis", (object?)d.VisibilityJson ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("condOpts", (object?)d.ConditionalOptionsJson ?? DBNull.Value);
             cmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
             cmd.Parameters.AddWithValue("tid", binding.V2TenantId!);
             cmd.Parameters.AddWithValue("cid", binding.V2ClinicId!.Value);
             await cmd.ExecuteNonQueryAsync(ct);
         }
 
-        return provisioned;
+        return (provisioned, discoveredKeyAliases);
+    }
+
+    private static Dictionary<string, SortedSet<string>> ExtractConditionalMappingSets(string conditionalOptionsJson)
+    {
+        var result = new Dictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var doc = JsonDocument.Parse(conditionalOptionsJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return result;
+            if (!doc.RootElement.TryGetProperty("mapping", out var mapEl) || mapEl.ValueKind != JsonValueKind.Object) return result;
+            foreach (var prop in mapEl.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.Array) continue;
+                var college = SyncTransforms.NormalizeCollegeName(prop.Name);
+                if (college is null) continue;
+                if (!result.TryGetValue(college, out var set))
+                {
+                    set = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+                    result[college] = set;
+                }
+                foreach (var item in prop.Value.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String)
+                    {
+                        var prog = SyncTransforms.Clean(item.GetString());
+                        if (prog is not null) set.Add(prog);
+                    }
+                }
+            }
+        }
+        catch (JsonException) { }
+        return result;
+    }
+
+    /// <summary>
+    /// Idempotently reconciles already-migrated <c>Patients.CustomFields</c> JSONB rows in v2:
+    /// folds alias keys (e.g. <c>degree_program</c> -> <c>program</c>) without overwriting non-empty
+    /// canonical values, normalizes v1 college acronyms (<c>CEA</c> -> full v2 college name), and
+    /// refreshes <c>sync_row_hashes.v2_expected_hash</c> for unmodified v1-synced patients so
+    /// subsequent syncs never report false <c>V2Modified</c> conflicts.
+    /// </summary>
+    private async Task ReconcileExistingPatientCustomFieldsAsync(
+        NpgsqlConnection v2,
+        SyncBinding binding,
+        IReadOnlyDictionary<string, string> discoveredKeyAliases,
+        bool isDryRun,
+        SyncRunSummary summary,
+        CancellationToken ct)
+    {
+        var aliasKeys = new HashSet<string>(SyncTransforms.CanonicalCustomFieldKeyAliases.Keys, StringComparer.OrdinalIgnoreCase);
+        foreach (var k in discoveredKeyAliases.Keys) aliasKeys.Add(k);
+        var aliasKeysArr = aliasKeys.ToArray();
+        var collegeAliasesArr = SyncTransforms.NonCanonicalCollegeTokens;
+
+        var candidateRows = new List<(Guid Id, string CustomFieldsJson)>();
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT "Id", "CustomFields"::text
+            FROM public."Patients"
+            WHERE "TenantId" = @tid
+              AND "ClinicId" = @cid
+              AND "IsDeleted" = false
+              AND (
+                  "CustomFields" ?| @aliasKeys
+                  OR regexp_replace(upper(trim(COALESCE("CustomFields"->>'college', ''))), '\s+', ' ', 'g') = ANY(@collegeAliases)
+              )
+            """, v2))
+        {
+            cmd.Parameters.AddWithValue("tid", binding.V2TenantId!);
+            cmd.Parameters.AddWithValue("cid", binding.V2ClinicId!.Value);
+            cmd.Parameters.AddWithValue("aliasKeys", aliasKeysArr);
+            cmd.Parameters.AddWithValue("collegeAliases", collegeAliasesArr);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                candidateRows.Add((r.GetGuid(0), r.IsDBNull(1) ? "{}" : r.GetString(1)));
+            }
+        }
+
+        if (candidateRows.Count == 0) return;
+
+        if (isDryRun)
+        {
+            summary.Notes.Add($"Dry-run detected {candidateRows.Count} patient custom-field payload(s) requiring canonical key or college normalization.");
+            return;
+        }
+
+        var storedHashes = await _ledger.LoadRowHashesAsync(binding.Id, "Patient", ct);
+        var storedHashesByV2Id = new Dictionary<Guid, (string V1Id, StoredRowHash Hash)>();
+        foreach (var kv in storedHashes)
+        {
+            storedHashesByV2Id[kv.Value.V2Id] = (kv.Key, kv.Value);
+        }
+
+        var hasAvatarCol = await ColumnExistsAsync(v2, "Patients", "AvatarUrl", ct);
+        var hasAvatarCryptoCol = hasAvatarCol && await ColumnExistsAsync(v2, "Patients", "AvatarEncryptionAlgorithm", ct);
+        var updatedCount = 0;
+
+        for (var offset = 0; offset < candidateRows.Count; offset += 250)
+        {
+            var slice = candidateRows.GetRange(offset, Math.Min(250, candidateRows.Count - offset));
+            var sliceIds = slice.Select(x => x.Id).ToArray();
+            var existingStates = await LoadExistingClinicPatientStatesAsync(v2, sliceIds, hasAvatarCol, hasAvatarCryptoCol, ct);
+
+            await using var writeBatch = new NpgsqlBatch(v2);
+            var expectedHashUpdates = new List<(string V1Id, string V2ExpectedHash)>();
+
+            foreach (var (patientId, rawCf) in slice)
+            {
+                var cfDict = JsonSerializer.Deserialize<Dictionary<string, object?>>(rawCf) ?? new Dictionary<string, object?>();
+                var reconciled = SyncTransforms.ReconcilePatientCustomFieldsDictionary(cfDict, out var changed, discoveredKeyAliases);
+                if (!changed) continue;
+
+                var reconciledJson = SyncTransforms.SerializeSortedJson(reconciled);
+                var updateCmd = new NpgsqlBatchCommand("""
+                    UPDATE public."Patients"
+                    SET "CustomFields" = @cf::jsonb,
+                        "UpdatedAt" = now(),
+                        "UpdatedBy" = @actor
+                    WHERE "Id" = @id
+                    """);
+                updateCmd.Parameters.AddWithValue("id", patientId);
+                updateCmd.Parameters.AddWithValue("cf", reconciledJson);
+                updateCmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
+                writeBatch.BatchCommands.Add(updateCmd);
+                updatedCount++;
+
+                if (storedHashesByV2Id.TryGetValue(patientId, out var stored) &&
+                    existingStates.TryGetValue(patientId, out var state))
+                {
+                    var preHash = DeterministicUuid.ComputeCanonicalHash(state.Fields);
+                    if (string.Equals(preHash, stored.Hash.V2ExpectedHash, StringComparison.Ordinal))
+                    {
+                        var updatedFields = new Dictionary<string, string?>(state.Fields, StringComparer.Ordinal)
+                        {
+                            ["customFields"] = reconciledJson
+                        };
+                        var postHash = DeterministicUuid.ComputeCanonicalHash(updatedFields);
+                        expectedHashUpdates.Add((stored.V1Id, postHash));
+                    }
+                }
+            }
+
+            if (writeBatch.BatchCommands.Count > 0)
+            {
+                await writeBatch.ExecuteNonQueryAsync(ct);
+            }
+            if (expectedHashUpdates.Count > 0)
+            {
+                await _ledger.UpdateV2ExpectedHashBatchAsync(binding.Id, "Patient", expectedHashUpdates, ct);
+            }
+        }
+
+        if (updatedCount > 0)
+        {
+            summary.Notes.Add($"Canonicalized custom-field keys and college values on {updatedCount} existing patient record(s).");
+        }
     }
 
     // -------------------------------------------------------------------------

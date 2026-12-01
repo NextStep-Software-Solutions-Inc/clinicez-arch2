@@ -2,6 +2,7 @@ export {
   default as DynamicCustomFieldsRenderer,
   isFieldVisible,
   getAvailableOptions,
+  getEmptySelectOptionsMessage,
   validateCustomFields,
   sanitizeCustomFieldsPayload,
   resolveEffectiveBoundaryMode,

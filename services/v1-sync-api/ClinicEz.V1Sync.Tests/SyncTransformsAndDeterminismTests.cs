@@ -281,6 +281,8 @@ public sealed class SyncTransformsAndDeterminismTests
             v1Nickname: "Juju");
 
         cf["student_id"].Should().Be("2024301234");
+        cf["college"].Should().Be("College of Information Technology and Computing");
+        cf["program"].Should().Be("BS Information Technology");
         cf["lrn"].Should().Be("123456789012");
         cf["student_level"].Should().Be("Undergraduate");
         cf["year_level"].Should().Be("3rd Year");
@@ -397,6 +399,112 @@ public sealed class SyncTransformsAndDeterminismTests
         cf["secondary_emergency_contact_phone"].Should().Be("09676172799");
         cf["secondary_emergency_contact_relationship"].Should().Be("Other");
         cf["secondary_emergency_contact_address"].Should().Be("Cugman, Cagayan de Oro, Misamis Oriental, 9000");
+    }
+
+    [Theory]
+    [InlineData("CEA", "College of Engineering and Architecture")]
+    [InlineData("  cea  ", "College of Engineering and Architecture")]
+    [InlineData("C.E.A.", "College of Engineering and Architecture")]
+    [InlineData("College of Engineering & Architecture", "College of Engineering and Architecture")]
+    [InlineData("CITC", "College of Information Technology and Computing")]
+    [InlineData("CSM", "College of Science and Mathematics")]
+    [InlineData("COT", "College of Technology")]
+    [InlineData("CT", "College of Technology")]
+    [InlineData("CSTE", "College of Science and Technology Education")]
+    [InlineData("COM", "College of Medicine")]
+    [InlineData("College of Computing", "College of Computing")]
+    [InlineData(null, null)]
+    [InlineData("   ", null)]
+    public void NormalizeCollegeName_MapsV1AcronymsAndPreservesUnknownColleges(string? raw, string? expected)
+    {
+        SyncTransforms.NormalizeCollegeName(raw).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("degree_program", "program")]
+    [InlineData("DEGREE_PROGRAM", "program")]
+    [InlineData("academic_program", "program")]
+    [InlineData("degree_academic_program", "program")]
+    [InlineData("college_faculty", "college")]
+    [InlineData("program", "program")]
+    [InlineData("custom_unrelated", "custom_unrelated")]
+    public void ResolveCanonicalCustomFieldKey_MapsKnownV1Aliases(string raw, string expected)
+    {
+        SyncTransforms.ResolveCanonicalCustomFieldKey(raw).Should().Be(expected);
+    }
+
+    [Fact]
+    public void ReconcilePatientCustomFieldsDictionary_FoldsAliasesAndNormalizesCollegeWithoutOverwritingCanonical()
+    {
+        // Case 1: legacy patient with CEA + degree_program only
+        var legacy = new Dictionary<string, object?>
+        {
+            ["affiliation"] = "Student",
+            ["college"] = "CEA",
+            ["degree_program"] = "BS Civil Engineering",
+            ["student_id"] = "2024-005020"
+        };
+
+        var reconciled = SyncTransforms.ReconcilePatientCustomFieldsDictionary(legacy, out var changed);
+        changed.Should().BeTrue();
+        reconciled["college"].Should().Be("College of Engineering and Architecture");
+        reconciled["program"].Should().Be("BS Civil Engineering");
+        reconciled.Should().NotContainKey("degree_program");
+        reconciled["student_id"].Should().Be("2024-005020");
+
+        // Re-running on reconciled payload is a no-op (idempotent)
+        var secondPass = SyncTransforms.ReconcilePatientCustomFieldsDictionary(reconciled, out var changedSecond);
+        changedSecond.Should().BeFalse();
+        secondPass.Should().BeEquivalentTo(reconciled);
+
+        // Case 2: existing canonical program is NEVER overwritten by stale degree_program
+        var bothPresent = new Dictionary<string, object?>
+        {
+            ["college"] = "CITC",
+            ["program"] = "BS Computer Science",
+            ["degree_program"] = "Old Program"
+        };
+        var merged = SyncTransforms.ReconcilePatientCustomFieldsDictionary(bothPresent, out var mergedChanged);
+        mergedChanged.Should().BeTrue();
+        merged["college"].Should().Be("College of Information Technology and Computing");
+        merged["program"].Should().Be("BS Computer Science");
+        merged.Should().NotContainKey("degree_program");
+    }
+
+    [Fact]
+    public void BuildProgramConditionalOptionsJson_NormalizesExistingKeysAndMergesDiscoveredPairsDeterministically()
+    {
+        const string legacyCondJson = """
+            {"parentField":"college","mapping":{"CEA":["BS Geodetic Engineering"],"College of Engineering and Architecture":["BS Civil Engineering"]},"defaultOptions":[]}
+            """;
+
+        var discovered = new Dictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["COM"] = new SortedSet<string>(StringComparer.OrdinalIgnoreCase) { "Doctor of Medicine" },
+            ["CEA"] = new SortedSet<string>(StringComparer.OrdinalIgnoreCase) { "BS Electronics Engineering" }
+        };
+
+        var json = SyncTransforms.BuildProgramConditionalOptionsJson(legacyCondJson, discovered);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        root.GetProperty("parentField").GetString().Should().Be("college");
+
+        var mapping = root.GetProperty("mapping");
+        mapping.TryGetProperty("CEA", out _).Should().BeFalse();
+        mapping.TryGetProperty("COM", out _).Should().BeFalse();
+
+        var ceaPrograms = mapping.GetProperty("College of Engineering and Architecture")
+            .EnumerateArray().Select(e => e.GetString()).ToArray();
+        ceaPrograms.Should().Contain("BS Civil Engineering");
+        ceaPrograms.Should().Contain("BS Geodetic Engineering");
+        ceaPrograms.Should().Contain("BS Electronics Engineering");
+
+        var comPrograms = mapping.GetProperty("College of Medicine")
+            .EnumerateArray().Select(e => e.GetString()).ToArray();
+        comPrograms.Should().Equal("Doctor of Medicine");
+
+        // Idempotent deterministic output
+        SyncTransforms.BuildProgramConditionalOptionsJson(json, discovered).Should().Be(json);
     }
 
     [Fact]

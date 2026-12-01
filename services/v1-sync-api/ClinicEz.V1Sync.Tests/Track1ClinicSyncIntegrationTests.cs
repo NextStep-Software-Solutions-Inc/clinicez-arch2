@@ -1543,6 +1543,291 @@ public sealed class Track1ClinicSyncIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task Backfill_ReconcilesDuplicateDegreeProgramAndNormalizesCollegeAcronymsAndConditionalOptions()
+    {
+        await using var fx = await CreateInitializedTrack1FixtureAsync();
+        var binding = await CreateClinicBindingAsync(fx, "Issue317 USTP Custom Fields Dedup");
+
+        const string existingUstpCondJson =
+            """{"parentField":"college","mapping":{"College of Engineering and Architecture":["BS Civil Engineering","BS Mechanical Engineering"],"College of Information Technology and Computing":["BS Information Technology","BS Computer Science"]},"defaultOptions":[]}""";
+
+        // Pre-seed v2 clinic with USTP template fields (college with duplicate acronyms + full names,
+        // required program with ConditionalOptionsJson) PLUS a duplicate optional `degree_program` field
+        // under EntityType='ClinicPatient' (reproducing UHC USTP-CDO Issue #317).
+        await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, $"""
+            INSERT INTO public."CustomFieldDefinitions" ("Id","EntityType","FieldKey","Label","DataType","Category","IsRequired","DisplayOrder","OptionsJson","ConditionalOptionsJson","IsActive","IsDeleted","TenantId","ClinicId")
+            VALUES
+                ('{Guid.NewGuid()}','Patient','college','College / Faculty','Select','Student',true,3,'["CEA","CITC","COM","COT","CSM","CSTE","College of Engineering and Architecture","College of Information Technology and Computing"]',NULL,true,false,'{V2TenantId}','{V2ClinicId}'),
+                ('{Guid.NewGuid()}','Patient','program','Degree / Academic Program','Select','Student',true,4,'[]','{existingUstpCondJson}',true,false,'{V2TenantId}','{V2ClinicId}'),
+                ('{Guid.NewGuid()}','ClinicPatient','degree_program','Degree / Academic Program','Select','Student',false,5,'["BS Civil Engineering","BS Geodetic Engineering","Doctor of Medicine"]',NULL,true,false,'{V2TenantId}','{V2ClinicId}');
+            """);
+
+        // Pre-seed already-migrated patient V1-005020 with v1 acronym college = 'CEA' and legacy key `degree_program`
+        var patient5020Id = DeterministicUuid.ClinicPatientId(V2ClinicId, 5020);
+        const string legacyPatientCf = """{"affiliation":"Student","campus_location":"Cagayan de Oro (Main)","college":"CEA","degree_program":"BS Geodetic Engineering","student_id":"2022-005020","v1_account_type":"STUDENT","v1_onboarding_status":"COMPLETED","year_level":"4th Year"}""";
+        await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, $"""
+            INSERT INTO public."Patients" ("Id","PatientCode","FirstName","LastName","MiddleName","DateOfBirth","Sex","CivilStatus","ContactNumber","CustomFields","VerificationStatus","ShareGrantScopes","IsDeceased","HasActiveSafetyAlert","IsDeleted","TenantId","ClinicId")
+            VALUES ('{patient5020Id}','V1-005020','John Mark','Balingit','R.','2002-05-10','Male','Single','09175020000','{legacyPatientCf}'::jsonb,'Verified','',false,false,false,'{V2TenantId}','{V2ClinicId}');
+            """);
+
+        // Seed stored row hash matching the pre-fix v2 row so we verify reconciliation avoids false V2Modified conflicts
+        var preFixCanonical = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["firstName"] = "John Mark",
+            ["lastName"] = "Balingit",
+            ["middleName"] = "R.",
+            ["suffix"] = null,
+            ["dateOfBirth"] = "2002-05-10",
+            ["sex"] = "Male",
+            ["civilStatus"] = "Single",
+            ["bloodType"] = null,
+            ["contactNumber"] = "09175020000",
+            ["landlineNumber"] = null,
+            ["email"] = null,
+            ["occupation"] = null,
+            ["nationality"] = null,
+            ["religion"] = null,
+            ["preferredName"] = null,
+            ["philHealthNumber"] = null,
+            ["emergencyContactName"] = null,
+            ["emergencyContactNumber"] = null,
+            ["emergencyContactRelationship"] = null,
+            ["verificationStatus"] = "Verified",
+            ["customFields"] = SyncTransforms.SerializeSortedJson(JsonSerializer.Deserialize<Dictionary<string, object?>>(legacyPatientCf)!)
+        };
+        var preFixHash = DeterministicUuid.ComputeCanonicalHash(preFixCanonical);
+        await fx.Ledger.UpsertIdMapAndHashBatchAsync(binding.Id, "Patient", [("5020", patient5020Id, preFixHash, preFixHash)]);
+
+        // Seed v1 USTP colleges (acronyms), programs, and students (including 5020 under CEA and 5021 under COM)
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, """
+            INSERT INTO public."OrganizationCollege" (id, "organizationId", name) VALUES
+                (1, 201, 'CEA'),
+                (2, 201, 'CITC'),
+                (3, 201, 'COM'),
+                (4, 201, 'COT'),
+                (5, 201, 'CSM'),
+                (6, 201, 'CSTE');
+            INSERT INTO public."OrganizationProgram" (id, "organizationId", name) VALUES
+                (1, 201, 'BS Geodetic Engineering'),
+                (2, 201, 'Doctor of Medicine');
+            INSERT INTO public."OrganizationYearLevel" (id, "organizationId", name) VALUES (1, 201, '4th Year');
+
+            INSERT INTO public."User" (id, "firstName", "lastName", "middleName", dob, gender, "civilStatus", mobile, "accountType", "onboardingStatus", "verificationStatus", "isActive")
+            VALUES
+                (5020, 'John Mark', 'Balingit', 'R.', '2002-05-10', 'MALE', 'SINGLE', '09175020000', 'STUDENT', 'COMPLETED', 'VERIFIED', true),
+                (5021, 'Maria', 'Santos', NULL, '2001-08-15', 'FEMALE', 'SINGLE', '09175021000', 'STUDENT', 'COMPLETED', 'VERIFIED', true);
+
+            INSERT INTO public."ClinicPatient" (id, "clinicId", "patientId") VALUES (5020, 101, 5020), (5021, 101, 5021);
+            INSERT INTO public."OrganizationMember" (id, "organizationId", "userId") VALUES (5020, 201, 5020), (5021, 201, 5021);
+            INSERT INTO public."UserStudentRecord" (id, "userId", "organizationId", "studentId", "collegeId", "programId", "yearLevel")
+            VALUES
+                (1, 5020, 201, '2022-005020', 1, 1, 1),
+                (2, 5021, 201, '2022-005021', 3, 2, 1);
+            """);
+
+        // Run Backfill #1
+        var run1 = await fx.Coordinator.ExecuteAsync(binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false, triggeredBy: "test", ct: CancellationToken.None);
+        Assert.Equal(SyncRunStatus.Completed, run1.Status);
+        Assert.True(string.IsNullOrEmpty(run1.ErrorMessage));
+
+        await using var v2 = new NpgsqlConnection(fx.ClinicConnectionString);
+        await v2.OpenAsync();
+
+        // 1. Only ONE active "Degree / Academic Program" field exists under canonical key `program`, still Required
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT "FieldKey", "EntityType", "IsRequired", "ConditionalOptionsJson"
+            FROM public."CustomFieldDefinitions"
+            WHERE "TenantId" = @tid AND "ClinicId" = @cid
+              AND "IsDeleted" = false AND "IsActive" = true
+              AND lower(trim("Label")) = 'degree / academic program'
+            """, v2))
+        {
+            cmd.Parameters.AddWithValue("tid", V2TenantId);
+            cmd.Parameters.AddWithValue("cid", V2ClinicId);
+            var rows = new List<(string Key, string EntityType, bool IsReq, string? CondJson)>();
+            await using var r = await cmd.ExecuteReaderAsync();
+            while (await r.ReadAsync())
+            {
+                rows.Add((r.GetString(0), r.GetString(1), r.GetBoolean(2), r.IsDBNull(3) ? null : r.GetString(3)));
+            }
+            Assert.Single(rows);
+            Assert.Equal("program", rows[0].Key);
+            Assert.Equal("Patient", rows[0].EntityType);
+            Assert.True(rows[0].IsReq);
+            Assert.NotNull(rows[0].CondJson);
+
+            using var condDoc = JsonDocument.Parse(rows[0].CondJson!);
+            var mapping = condDoc.RootElement.GetProperty("mapping");
+            Assert.False(mapping.TryGetProperty("CEA", out _));
+            Assert.False(mapping.TryGetProperty("COM", out _));
+
+            var engPrograms = mapping.GetProperty("College of Engineering and Architecture")
+                .EnumerateArray().Select(x => x.GetString()).ToList();
+            Assert.Contains("BS Civil Engineering", engPrograms);
+            Assert.Contains("BS Geodetic Engineering", engPrograms);
+
+            var medPrograms = mapping.GetProperty("College of Medicine")
+                .EnumerateArray().Select(x => x.GetString()).ToList();
+            Assert.Contains("Doctor of Medicine", medPrograms);
+        }
+
+        // Verify duplicate `degree_program` is soft-deleted & inactive
+        Assert.Equal(0L, await ScalarInt64Async(v2, $"""
+            SELECT COUNT(*) FROM public."CustomFieldDefinitions"
+            WHERE "TenantId" = '{V2TenantId}' AND "ClinicId" = '{V2ClinicId}'
+              AND "FieldKey" = 'degree_program' AND ("IsActive" = true OR "IsDeleted" = false)
+            """));
+
+        // 2. `college` choices contain zero duplicate acronym/full-name pairs and preserve IsRequired = true
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT "IsRequired", "OptionsJson"
+            FROM public."CustomFieldDefinitions"
+            WHERE "TenantId" = @tid AND "ClinicId" = @cid
+              AND "IsDeleted" = false AND "IsActive" = true
+              AND "FieldKey" = 'college'
+            """, v2))
+        {
+            cmd.Parameters.AddWithValue("tid", V2TenantId);
+            cmd.Parameters.AddWithValue("cid", V2ClinicId);
+            await using var r = await cmd.ExecuteReaderAsync();
+            Assert.True(await r.ReadAsync());
+            Assert.True(r.GetBoolean(0));
+            var opts = JsonSerializer.Deserialize<string[]>(r.GetString(1))!;
+            Assert.Contains("College of Engineering and Architecture", opts);
+            Assert.Contains("College of Information Technology and Computing", opts);
+            Assert.Contains("College of Medicine", opts);
+            Assert.DoesNotContain("CEA", opts);
+            Assert.DoesNotContain("CITC", opts);
+            Assert.DoesNotContain("COM", opts);
+            Assert.DoesNotContain("COT", opts);
+            Assert.DoesNotContain("CSM", opts);
+            Assert.DoesNotContain("CSTE", opts);
+        }
+
+        // 3. Migrated patient V1-005020 has normalized canonical keys (`college`, `program`) and no `degree_program`
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT "CustomFields"::text FROM public."Patients" WHERE "Id" = @pid
+            """, v2))
+        {
+            cmd.Parameters.AddWithValue("pid", patient5020Id);
+            var rawCf = (string?)await cmd.ExecuteScalarAsync();
+            Assert.NotNull(rawCf);
+            using var doc = JsonDocument.Parse(rawCf!);
+            Assert.Equal("College of Engineering and Architecture", doc.RootElement.GetProperty("college").GetString());
+            Assert.Equal("BS Geodetic Engineering", doc.RootElement.GetProperty("program").GetString());
+            Assert.False(doc.RootElement.TryGetProperty("degree_program", out _));
+        }
+
+        // 4. Zero V2Modified conflicts were generated for V1-005020
+        var openConflicts = await fx.Ledger.ListConflictsAsync(binding.Id, SyncConflictStatus.Open);
+        Assert.Empty(openConflicts.Items);
+
+        // 5. Second Backfill is completely idempotent (0 created/updated CustomFieldDefinitions, 0 conflicts)
+        var run2 = await fx.Coordinator.ExecuteAsync(binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false, triggeredBy: "test", ct: CancellationToken.None);
+        Assert.Equal(SyncRunStatus.Completed, run2.Status);
+        var cfStats2 = run2.Summary.GetProperty("entities").GetProperty("CustomFieldDefinition");
+        Assert.Equal(0, cfStats2.GetProperty("created").GetInt32());
+        Assert.Equal(0, cfStats2.GetProperty("updated").GetInt32());
+        Assert.Empty((await fx.Ledger.ListConflictsAsync(binding.Id, SyncConflictStatus.Open)).Items);
+    }
+
+    [Fact]
+    public async Task RemediationSqlScript_ReconcilesDuplicateCustomFieldsAndCollegeAcronymsIdempotently()
+    {
+        await using var fx = await CreateInitializedTrack1FixtureAsync();
+
+        const string ustpCondJson =
+            """{"parentField":"college","mapping":{"College of Engineering and Architecture":["BS Civil Engineering"],"College of Information Technology and Computing":["BS Information Technology"]},"defaultOptions":[]}""";
+
+        var patientAId = Guid.NewGuid();
+        var patientBId = Guid.NewGuid();
+
+        const string cfAJson = """{"affiliation":"Student","college":"CEA","degree_program":"BS Geodetic Engineering"}""";
+        const string cfBJson = """{"affiliation":"Student","college":"CITC","program":"BS Computer Science","degree_program":"Stale Duplicate"}""";
+
+        await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, $"""
+            INSERT INTO public."CustomFieldDefinitions" ("Id","EntityType","FieldKey","Label","DataType","Category","IsRequired","DisplayOrder","OptionsJson","ConditionalOptionsJson","IsActive","IsDeleted","TenantId","ClinicId")
+            VALUES
+                ('{Guid.NewGuid()}','Patient','college','College / Faculty','Select','Student',true,3,'["CEA","CITC","COM","College of Engineering and Architecture","College of Information Technology and Computing"]',NULL,true,false,'{V2TenantId}','{V2ClinicId}'),
+                ('{Guid.NewGuid()}','Patient','program','Degree / Academic Program','Select','Student',true,4,'[]','{ustpCondJson}',true,false,'{V2TenantId}','{V2ClinicId}'),
+                ('{Guid.NewGuid()}','ClinicPatient','degree_program','Degree / Academic Program','Select','Student',false,5,'["BS Geodetic Engineering"]',NULL,true,false,'{V2TenantId}','{V2ClinicId}');
+
+            INSERT INTO public."Patients" ("Id","PatientCode","FirstName","LastName","Sex","ContactNumber","CustomFields","VerificationStatus","ShareGrantScopes","IsDeceased","HasActiveSafetyAlert","IsDeleted","TenantId","ClinicId")
+            VALUES
+                ('{patientAId}','V1-005020','John Mark','Balingit','Male','09170005020','{cfAJson}'::jsonb,'Verified','',false,false,false,'{V2TenantId}','{V2ClinicId}'),
+                ('{patientBId}','V1-005021','Ana','Reyes','Female','09170005021','{cfBJson}'::jsonb,'Verified','',false,false,false,'{V2TenantId}','{V2ClinicId}');
+            """);
+
+        var remediationSql = await File.ReadAllTextAsync(Path.Combine(Pg17TestFixture.SqlDirectory, "03_reconcile_duplicate_custom_fields.sql"));
+
+        // Execute twice to prove idempotency without data loss
+        await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, remediationSql);
+        await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, remediationSql);
+
+        await using var v2 = new NpgsqlConnection(fx.ClinicConnectionString);
+        await v2.OpenAsync();
+
+        // Single active `program` definition with merged ConditionalOptionsJson
+        Assert.Equal(1L, await ScalarInt64Async(v2, $"""
+            SELECT COUNT(*) FROM public."CustomFieldDefinitions"
+            WHERE "TenantId" = '{V2TenantId}' AND "ClinicId" = '{V2ClinicId}'
+              AND "IsDeleted" = false AND "IsActive" = true
+              AND lower(trim("Label")) = 'degree / academic program'
+            """));
+
+        var progCondJson = await ScalarStringAsync(v2, $"""
+            SELECT "ConditionalOptionsJson" FROM public."CustomFieldDefinitions"
+            WHERE "TenantId" = '{V2TenantId}' AND "ClinicId" = '{V2ClinicId}'
+              AND "IsDeleted" = false AND "IsActive" = true AND "FieldKey" = 'program'
+            """);
+        using (var condDoc = JsonDocument.Parse(progCondJson!))
+        {
+            var eng = condDoc.RootElement.GetProperty("mapping")
+                .GetProperty("College of Engineering and Architecture")
+                .EnumerateArray().Select(e => e.GetString()).ToList();
+            Assert.Contains("BS Civil Engineering", eng);
+            Assert.Contains("BS Geodetic Engineering", eng);
+
+            var citc = condDoc.RootElement.GetProperty("mapping")
+                .GetProperty("College of Information Technology and Computing")
+                .EnumerateArray().Select(e => e.GetString()).ToList();
+            Assert.Contains("BS Information Technology", citc);
+            Assert.Contains("BS Computer Science", citc);
+        }
+
+        var collegeOptsJson = await ScalarStringAsync(v2, $"""
+            SELECT "OptionsJson" FROM public."CustomFieldDefinitions"
+            WHERE "TenantId" = '{V2TenantId}' AND "ClinicId" = '{V2ClinicId}'
+              AND "IsDeleted" = false AND "IsActive" = true AND "FieldKey" = 'college'
+            """);
+        var collegeOpts = JsonSerializer.Deserialize<string[]>(collegeOptsJson!)!;
+        Assert.Contains("College of Engineering and Architecture", collegeOpts);
+        Assert.Contains("College of Information Technology and Computing", collegeOpts);
+        Assert.Contains("College of Medicine", collegeOpts);
+        Assert.DoesNotContain("CEA", collegeOpts);
+        Assert.DoesNotContain("CITC", collegeOpts);
+        Assert.DoesNotContain("COM", collegeOpts);
+
+        // Patient A: degree_program folded into program + CEA normalized
+        var cfA = await ScalarStringAsync(v2, $"""SELECT "CustomFields"::text FROM public."Patients" WHERE "Id" = '{patientAId}'""");
+        using (var docA = JsonDocument.Parse(cfA!))
+        {
+            Assert.Equal("College of Engineering and Architecture", docA.RootElement.GetProperty("college").GetString());
+            Assert.Equal("BS Geodetic Engineering", docA.RootElement.GetProperty("program").GetString());
+            Assert.False(docA.RootElement.TryGetProperty("degree_program", out _));
+        }
+
+        // Patient B: existing canonical program preserved (NOT overwritten by stale alias) + CITC normalized
+        var cfB = await ScalarStringAsync(v2, $"""SELECT "CustomFields"::text FROM public."Patients" WHERE "Id" = '{patientBId}'""");
+        using (var docB = JsonDocument.Parse(cfB!))
+        {
+            Assert.Equal("College of Information Technology and Computing", docB.RootElement.GetProperty("college").GetString());
+            Assert.Equal("BS Computer Science", docB.RootElement.GetProperty("program").GetString());
+            Assert.False(docB.RootElement.TryGetProperty("degree_program", out _));
+        }
+    }
+
     private static async Task<Pg17TestFixture> CreateInitializedTrack1FixtureAsync()
     {
         var fx = new Pg17TestFixture();
