@@ -77,6 +77,55 @@ function useSafeDrawerInsets(): DrawerInsets {
   }
 }
 
+export type WebBodyPortalFn = (
+  children: React.ReactNode,
+  container: Element
+) => React.ReactPortal;
+
+/**
+ * Resolves `react-dom`'s `createPortal` on browser Web so the desktop slide-over
+ * drawer mounts directly on `document.body`, escaping `ResponsiveLayout`'s
+ * `mainColumn` (`zIndex: 0` stacking context below `WorkstationSidebar`) and
+ * `content` (`overflow: 'hidden'`, which clips `position: fixed` descendants
+ * in Safari/WebKit beneath the 64px header bar).
+ *
+ * Returns `null` on native platforms, SSR without `document.body`, or headless
+ * Bun test runs (where `renderToStaticMarkup` cannot render portals).
+ */
+export function resolveAuditDrawerWebPortal(options?: {
+  platformOs?: string;
+  doc?: { body?: unknown } | null;
+  isBunRuntime?: boolean;
+  loadCreatePortal?: () => WebBodyPortalFn | null;
+}): WebBodyPortalFn | null {
+  const platformOs = options?.platformOs ?? Platform.OS;
+  const doc =
+    options && 'doc' in options
+      ? options.doc
+      : typeof document !== 'undefined'
+        ? document
+        : null;
+  const isBunRuntime =
+    options?.isBunRuntime ??
+    typeof (globalThis as Record<string, unknown>).Bun !== 'undefined';
+
+  if (platformOs !== 'web' || !doc || !doc.body || isBunRuntime) {
+    return null;
+  }
+
+  if (options?.loadCreatePortal) {
+    return options.loadCreatePortal();
+  }
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const createPortal = (require('react-dom') as typeof import('react-dom')).createPortal;
+    return typeof createPortal === 'function' ? createPortal : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function copyAuditText(label: string, value: string): Promise<boolean> {
   const cleanValue = (value || '').trim();
   if (!cleanValue) return false;
@@ -968,7 +1017,7 @@ export function AuditInspectionDrawer({
         ? ({ dataSet: { chartDrawerEnter: 'true' } } as Record<string, unknown>)
         : {};
 
-    return (
+    const desktopOverlay = (
       <View
         style={[
           styles.desktopOverlay,
@@ -992,6 +1041,13 @@ export function AuditInspectionDrawer({
         </View>
       </View>
     );
+
+    const webPortal = resolveAuditDrawerWebPortal();
+    if (webPortal && typeof document !== 'undefined' && document.body) {
+      return webPortal(desktopOverlay, document.body);
+    }
+
+    return desktopOverlay;
   }
 
   return (

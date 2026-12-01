@@ -29,6 +29,8 @@
  */
 
 import { describe, expect, test, mock, beforeEach, afterEach } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -220,7 +222,7 @@ const {
   getActorInitials,
 } = await import('../utils/auditFormatters');
 
-const { AuditInspectionDrawer, copyAuditText } = await import(
+const { AuditInspectionDrawer, copyAuditText, resolveAuditDrawerWebPortal } = await import(
   '../components/audit/AuditInspectionDrawer'
 );
 const { AuditExportModal } = await import('../components/audit/AuditExportModal');
@@ -983,6 +985,74 @@ describe('AuditInspectionDrawer: Holistic Redesign & Forensic Controls', () => {
     } finally {
       (globalThis as any).window = originalWindow;
     }
+  });
+
+  test('portals desktop slide-over overlay to document.body on browser Web so it escapes ResponsiveLayout overflow/z-index clipping', () => {
+    const fakeBody = { nodeType: 1, tagName: 'BODY' } as unknown as Element;
+
+    // Resolves react-dom createPortal on browser Web when document.body exists
+    const resolvedPortal = resolveAuditDrawerWebPortal({
+      platformOs: 'web',
+      doc: { body: fakeBody },
+      isBunRuntime: false,
+    });
+    expect(typeof resolvedPortal).toBe('function');
+
+    // Returned createPortal mounts the overlay into document.body
+    const sampleOverlay = React.createElement('div', { 'data-chart-overlay-enter': 'true' });
+    const portalNode = resolvedPortal!(sampleOverlay, fakeBody) as unknown as {
+      $$typeof: symbol;
+      containerInfo: Element;
+      children: React.ReactElement;
+    };
+    expect(portalNode.$$typeof).toBe(Symbol.for('react.portal'));
+    expect(portalNode.containerInfo).toBe(fakeBody);
+    expect(portalNode.children).toBe(sampleOverlay);
+
+    // Safely skips portaling on native platforms, SSR without document.body, or Bun test runtime
+    expect(
+      resolveAuditDrawerWebPortal({
+        platformOs: 'ios',
+        doc: { body: fakeBody },
+        isBunRuntime: false,
+      })
+    ).toBeNull();
+    expect(
+      resolveAuditDrawerWebPortal({
+        platformOs: 'android',
+        doc: { body: fakeBody },
+        isBunRuntime: false,
+      })
+    ).toBeNull();
+    expect(
+      resolveAuditDrawerWebPortal({
+        platformOs: 'web',
+        doc: null,
+        isBunRuntime: false,
+      })
+    ).toBeNull();
+    expect(
+      resolveAuditDrawerWebPortal({
+        platformOs: 'web',
+        doc: { body: null },
+        isBunRuntime: false,
+      })
+    ).toBeNull();
+    expect(
+      resolveAuditDrawerWebPortal({
+        platformOs: 'web',
+        doc: { body: fakeBody },
+        isBunRuntime: true,
+      })
+    ).toBeNull();
+
+    // Source contract: desktop (!isCompact) branch portals desktopOverlay into document.body
+    const drawerSource = fs.readFileSync(
+      path.resolve(import.meta.dir, '../components/audit/AuditInspectionDrawer.tsx'),
+      'utf8'
+    );
+    expect(drawerSource).toContain('const webPortal = resolveAuditDrawerWebPortal();');
+    expect(drawerSource).toContain('return webPortal(desktopOverlay, document.body);');
   });
 });
 
