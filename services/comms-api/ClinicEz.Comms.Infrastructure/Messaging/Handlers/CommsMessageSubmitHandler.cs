@@ -83,11 +83,11 @@ public sealed class CommsMessageSubmitHandler : IInteropHandler<CommsMessageSubm
         }
 
         var isPatientSender = string.Equals(message.SenderType, "Patient", StringComparison.OrdinalIgnoreCase);
-        if (conversation.ClosedAtUtc.HasValue || conversation.Status == RequestStatus.Closed || conversation.Status == RequestStatus.Declined)
+        if (ConversationStatusRules.IsClosed(conversation))
         {
             _logger.LogWarning(
-                "[CommsMessageSubmitHandler] Conversation {ConversationId} is closed/declined. Dropping {ClientMessageId}.",
-                conversation.Id, message.ClientMessageId);
+                "[CommsMessageSubmitHandler] Conversation {ConversationId} is closed ({Status}). Dropping {ClientMessageId}.",
+                conversation.Id, conversation.Status, message.ClientMessageId);
             return;
         }
 

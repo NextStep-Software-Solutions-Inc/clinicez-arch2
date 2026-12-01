@@ -128,6 +128,52 @@ public sealed class SubmitPatientInquiryCommandHandler : IRequestHandler<SubmitP
         var resolvedFacilityName = !string.IsNullOrWhiteSpace(request.FacilityName) ? request.FacilityName : grant.FacilityName;
         var targetFacilityType = CommunicationCommandRules.ResolveFacilityType(resolvedFacilityType);
 
+        // 3b. Synchronous Pre-Validation against Patient Replica (mirrors comms-api triage intake caps)
+        var existingConversations = await _commsRepo.GetConversationsForPatientsAsync([targetPatientId], includeHidden: true, ct);
+        var tenantConversations = existingConversations
+            .Where(c => string.Equals(c.HomeTenantId, resolvedTenantId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var declineCutoff = now.AddHours(-24);
+        var recentStaffDeclineExists = tenantConversations.Any(c =>
+            string.Equals(c.HomeFacilityId, request.FacilityId, StringComparison.OrdinalIgnoreCase)
+            && c.Category == request.Category
+            && c.Status == RequestStatus.Declined
+            && !CommunicationCommandRules.IsSystemRejectionReasonCode(c.DeclineReasonCode)
+            && (c.ClosedAtUtc ?? c.UpdatedAtUtc ?? c.OpenedAtUtc) >= declineCutoff);
+
+        if (recentStaffDeclineExists)
+        {
+            throw new ValidationException("COOLDOWN_ACTIVE: Inquiries in this category were recently declined. A 24-hour cooldown is required before submitting a new inquiry.");
+        }
+
+        var openConversations = tenantConversations
+            .Where(c => !CommunicationCommandRules.IsConversationClosed(c))
+            .ToList();
+
+        if (openConversations.Any(c =>
+            string.Equals(c.HomeFacilityId, request.FacilityId, StringComparison.OrdinalIgnoreCase)
+            && c.Category == request.Category))
+        {
+            throw new ValidationException("CAP_EXCEEDED: Only 1 active open inquiry is allowed per category at this facility.");
+        }
+
+        if (openConversations.Count(c =>
+            string.Equals(c.HomeFacilityId, request.FacilityId, StringComparison.OrdinalIgnoreCase)) >= 2)
+        {
+            throw new ValidationException("CAP_EXCEEDED: Maximum 2 active open inquiries are allowed per facility.");
+        }
+
+        var oneHourCutoff = now.AddHours(-1);
+        var submissionsLastHour = tenantConversations.Count(c =>
+            c.OpenedAtUtc >= oneHourCutoff
+            && !(c.Status == RequestStatus.Declined && CommunicationCommandRules.IsSystemRejectionReasonCode(c.DeclineReasonCode)));
+
+        if (submissionsLastHour >= 5)
+        {
+            throw new ValidationException("RATE_LIMIT_EXCEEDED: Maximum 5 inquiry submissions per hour allowed.");
+        }
+
         // 4. Create Local PatientConversation Replica
         var conversationId = Guid.NewGuid();
         var clientMessageId = Guid.NewGuid();
@@ -225,6 +271,36 @@ public sealed class SubmitPatientInquiryCommandHandler : IRequestHandler<SubmitP
 internal static class CommunicationCommandRules
 {
     public const int MaxContentLength = 1000;
+
+    /// <summary>Returns true for terminal conversation statuses that close the thread.</summary>
+    public static bool IsTerminalStatus(RequestStatus status) =>
+        status is RequestStatus.Closed
+            or RequestStatus.Declined
+            or RequestStatus.Resolved
+            or RequestStatus.Answered
+            or RequestStatus.NeedsVisit;
+
+    /// <summary>Returns true when a patient conversation replica is closed or in a terminal triage status.</summary>
+    public static bool IsConversationClosed(PatientConversation conversation) =>
+        conversation.ClosedAtUtc.HasValue || IsTerminalStatus(conversation.Status);
+
+    /// <summary>
+    /// Returns true for async intake rejection codes emitted by <c>comms-api</c> when no facility
+    /// conversation was created (distinguished from staff triage declines).
+    /// </summary>
+    public static bool IsSystemRejectionReasonCode(string? declineReasonCode)
+    {
+        if (string.IsNullOrWhiteSpace(declineReasonCode))
+        {
+            return false;
+        }
+
+        var normalized = declineReasonCode.Trim();
+        return string.Equals(normalized, "DECLINE-02", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalized, "CAP_EXCEEDED", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalized, "COOLDOWN_ACTIVE", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalized, "RATE_LIMIT_EXCEEDED", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Validates patient communication text against persistence and domain constraints.</summary>
     public static void ValidateContentText(string? contentText)

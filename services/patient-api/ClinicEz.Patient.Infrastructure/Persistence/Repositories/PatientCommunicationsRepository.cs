@@ -56,6 +56,16 @@ public sealed class PatientCommunicationsRepository : BaseRepository<PatientConv
             .FirstOrDefaultAsync(m => m.Id == messageId, ct);
     }
 
+    public async Task<PatientMessage?> GetMessageByClientMessageIdAsync(
+        Guid conversationId,
+        Guid clientMessageId,
+        CancellationToken ct = default)
+    {
+        return await Context.PatientMessages
+            .Include(m => m.Attachments)
+            .FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.ClientMessageId == clientMessageId, ct);
+    }
+
     public async Task<PatientEligibilityGrant?> GetActiveGrantAsync(
         Guid patientId,
         string facilityId,

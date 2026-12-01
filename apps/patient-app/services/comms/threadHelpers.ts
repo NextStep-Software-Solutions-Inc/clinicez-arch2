@@ -1,5 +1,10 @@
 import type { ThreadAttachment, ThreadMessage } from '@clinicez/comms-sdk/native-ui';
-import type { PatientMessageDto } from './communicationsService';
+import type { RequestStatus } from '@clinicez/comms-sdk/core';
+import type {
+  PatientConversationDetailDto,
+  PatientMessageDto,
+} from './communicationsService';
+import type { BadgeTone } from '../../components/ui/Badge';
 
 const GENERIC_STAFF_NAMES = new Set([
   'staff',
@@ -9,6 +14,128 @@ const GENERIC_STAFF_NAMES = new Set([
   'facility',
   'clinician',
 ]);
+
+const DECLINE_REASON_LABELS: Record<string, string> = {
+  OUT_OF_SCOPE: 'Out of clinic scope',
+  INSUFFICIENT_INFORMATION: 'Insufficient information provided',
+  INELIGIBLE: 'Outside active care window',
+  'DECLINE-02': 'Not eligible for messaging at this facility',
+  EMERGENCY_REFERRED: 'Referred to emergency care',
+  SPAM: 'Flagged as spam',
+  DUPLICATE: 'Duplicate inquiry',
+  CAP_EXCEEDED: 'Active inquiry limit reached',
+  COOLDOWN_ACTIVE: '24-hour cooldown active after a recent declined inquiry',
+  RATE_LIMIT_EXCEEDED: 'Hourly inquiry submission limit reached',
+};
+
+export function formatDeclineReasonCode(code?: string | null): string | null {
+  const trimmed = code?.trim();
+  if (!trimmed) return null;
+  const upper = trimmed.toUpperCase();
+  const label = DECLINE_REASON_LABELS[upper];
+  return label ? `${label} (${upper})` : trimmed;
+}
+
+export function getPatientClosedBannerText(
+  conversation?: Pick<
+    PatientConversationDetailDto,
+    'status' | 'triageDisposition' | 'declineReasonCode' | 'closedAtUtc'
+  > | null,
+): string {
+  if (!conversation) {
+    return 'This conversation is closed. Message history is read-only.';
+  }
+
+  if (conversation.status === 'Declined' || conversation.triageDisposition === 'Declined') {
+    const formattedReason = formatDeclineReasonCode(conversation.declineReasonCode);
+    return formattedReason
+      ? `This inquiry was declined: ${formattedReason}. Message history is read-only.`
+      : 'This inquiry was declined. Message history is read-only.';
+  }
+
+  switch (conversation.status) {
+    case 'Answered':
+      return 'This inquiry has been answered and closed. Message history is read-only.';
+    case 'NeedsVisit':
+      return 'This inquiry requires an in-person visit and is closed. Message history is read-only.';
+    case 'Resolved':
+      return 'This inquiry has been resolved and closed. Message history is read-only.';
+    case 'Closed':
+    default:
+      return 'This conversation is closed and archived. Message history is read-only.';
+  }
+}
+
+export function getPatientStatusBadgeTone(status?: RequestStatus | string | null): BadgeTone {
+  switch (status) {
+    case 'Routed':
+      return 'success';
+    case 'WithTriage':
+    case 'NeedsVisit':
+      return 'warning';
+    case 'Declined':
+      return 'danger';
+    case 'Answered':
+    case 'Resolved':
+      return 'primary';
+    case 'Closed':
+      return 'neutral';
+    default:
+      return 'info';
+  }
+}
+
+export function isTerminalSendError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    return false;
+  }
+
+  const candidate = err as {
+    status?: number;
+    message?: string;
+    errors?: Array<{ code?: string; message?: string }>;
+  };
+
+  if (
+    typeof candidate.status === 'number' &&
+    (candidate.status === 400 ||
+      candidate.status === 403 ||
+      candidate.status === 404 ||
+      candidate.status === 409 ||
+      candidate.status === 422)
+  ) {
+    return true;
+  }
+
+  if (Array.isArray(candidate.errors)) {
+    for (const item of candidate.errors) {
+      const code = item?.code?.toUpperCase();
+      if (code === 'VALIDATION_ERROR' || code === 'FORBIDDEN' || code === 'NOT_FOUND') {
+        return true;
+      }
+      if (item?.message && /closed conversation|cannot send a message to a closed/i.test(item.message)) {
+        return true;
+      }
+    }
+  }
+
+  if (
+    typeof candidate.message === 'string' &&
+    /closed conversation|cannot send a message to a closed/i.test(candidate.message)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function extractSendErrorMessage(err: unknown, fallback: string): string {
+  if (!err || typeof err !== 'object') {
+    return fallback;
+  }
+  const candidate = err as { firstMessage?: string; message?: string };
+  return candidate.firstMessage?.trim() || candidate.message?.trim() || fallback;
+}
 
 export function resolvePatientThreadSenderName(
   msg: Pick<PatientMessageDto, 'senderType' | 'senderName'>,

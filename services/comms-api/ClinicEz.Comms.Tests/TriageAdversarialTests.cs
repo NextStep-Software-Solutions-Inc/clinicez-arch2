@@ -1209,4 +1209,69 @@ public class TriageAdversarialTests
         Assert.Equal("Dr. Santos", reopenMessage.SenderDisplayName);
         Assert.Contains("Inquiry reopened by clinic staff", reopenMessage.ContentText);
     }
+
+    [Fact]
+    public async Task Submit_PriorAnsweredAndNeedsVisitConversations_DoNotBlockNewPostVisitFollowUp()
+    {
+        var db = TestDbContextFactory.CreateInMemory();
+        var patientId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+
+        db.EligibilityGrants.Add(new EligibilityGrant
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            FacilityId = FacilityId,
+            FacilityType = "Clinic",
+            PatientId = patientId,
+            WindowStartUtc = now.AddDays(-1),
+            WindowEndUtc = now.AddDays(7),
+            IsActive = true,
+            Version = 1
+        });
+
+        db.Conversations.AddRange(
+            new Conversation
+            {
+                Id = Guid.NewGuid(),
+                TenantId = TenantId,
+                FacilityId = FacilityId,
+                PatientId = patientId,
+                Category = MessageCategory.PostVisitFollowUp,
+                Status = RequestStatus.Answered,
+                ClosedAtUtc = now.AddHours(-3),
+                CreatedAtUtc = now.AddHours(-4)
+            },
+            new Conversation
+            {
+                Id = Guid.NewGuid(),
+                TenantId = TenantId,
+                FacilityId = FacilityId,
+                PatientId = patientId,
+                Category = MessageCategory.PrescriptionRefill,
+                Status = RequestStatus.NeedsVisit,
+                ClosedAtUtc = now.AddHours(-2),
+                CreatedAtUtc = now.AddHours(-3)
+            });
+        await db.SaveChangesAsync();
+
+        var handler = new SubmitPatientRequestCommandHandler(db, _notifierMock.Object);
+
+        var result = await handler.Handle(
+            new SubmitPatientRequestCommand(
+                TenantId: TenantId,
+                FacilityId: FacilityId,
+                FacilityType: "Clinic",
+                PatientId: patientId,
+                SubmittingAccountId: null,
+                Relationship: null,
+                Category: MessageCategory.PostVisitFollowUp,
+                ContentText: "New post-visit follow-up after prior inquiries were answered",
+                IsEmergencyConfirmed: false),
+            CancellationToken.None);
+
+        Assert.False(result.IsEmergencyRedirect);
+        Assert.NotNull(result.Conversation);
+        Assert.Equal(RequestStatus.WithTriage, result.Conversation!.Status);
+    }
 }
