@@ -29,8 +29,11 @@ import {
 } from '@ui';
 import { ResponsiveLayout } from '@layout';
 import { theme } from '@constants/theme';
+import { PERMISSIONS } from '@constants/permissions';
+import { useAuth, usePermission } from '@context/AuthContext';
 import { useClinic } from '@context/ClinicContext';
 import { useStaff, formatStaffName } from '@context/StaffContext';
+import { OtcReviewBanner, OtcDispensingReviewModal } from '../../components/dashboard';
 import QueueRoutingSelector from '../../components/queue/QueueRoutingSelector';
 import { Alert, notify } from '@utils/feedback';
 import { openDocument, downloadDocument } from '../../services/documentOpener';
@@ -440,7 +443,17 @@ export default function DashboardScreen({
   const hookRoute = useOptionalDashboardRoute();
   const routeParams = routeProp?.params ?? hookRoute?.params;
   const { facilityName, letterhead, settings, rooms } = useClinic();
+  const { user } = useAuth();
   const { current: currentStaff, currentName, staff: staffList } = useStaff();
+  const canReadTriage = usePermission(PERMISSIONS.triageRead);
+  const canSignConsultations = usePermission(PERMISSIONS.consultationsSign);
+  const canReadReports = usePermission(PERMISSIONS.reportsRead);
+  const canReviewOtc =
+    canSignConsultations &&
+    (currentStaff?.role === 'Doctor' ||
+      currentStaff?.role === 'Admin' ||
+      user?.role === 'Doctor' ||
+      user?.role === 'Admin');
   const activeDoctors = useMemo(
     () => (staffList || []).filter((s) => s.role === 'Doctor' && s.isActive),
     [staffList]
@@ -545,10 +558,10 @@ export default function DashboardScreen({
   const [escalateReason, setEscalateReason] = useState<string>('');
   const [savingEscalation, setSavingEscalation] = useState<boolean>(false);
 
-  // Asynchronous physician review of nurse OTC/supply dispensing
-  const [unreviewedOtcLogs, setUnreviewedOtcLogs] = useState<ClinicDispensingLogRecord[]>([]);
+  // Physician review of nurse OTC/supply dispensing (pending + flagged follow-up)
+  const [pendingOtcLogs, setPendingOtcLogs] = useState<ClinicDispensingLogRecord[]>([]);
+  const [flaggedOtcLogs, setFlaggedOtcLogs] = useState<ClinicDispensingLogRecord[]>([]);
   const [showOtcReviewModal, setShowOtcReviewModal] = useState<boolean>(false);
-  const [reviewNotesById, setReviewNotesById] = useState<Record<string, string>>({});
 
   // Clinic reports and analytics state
   const [reportType, setReportType] = usePersistedTab<ReportType>({
@@ -727,10 +740,19 @@ export default function DashboardScreen({
   const [isReportsDateRangeModalOpen, setIsReportsDateRangeModalOpen] = useState(false);
   const [isEodDatePickerModalOpen, setIsEodDatePickerModalOpen] = useState(false);
 
-  const loadUnreviewedOtcLogs = useCallback(async () => {
-    const [logsData] = await clinicService.getDispensingLogs({ unreviewedOnly: true });
-    setUnreviewedOtcLogs(logsData ?? []);
-  }, []);
+  const loadOtcDispensingQueues = useCallback(async () => {
+    if (!canReadTriage) {
+      setPendingOtcLogs([]);
+      setFlaggedOtcLogs([]);
+      return;
+    }
+    const [[pendingData], [flaggedData]] = await Promise.all([
+      clinicService.getDispensingLogs({ reviewStatus: 'pending' }),
+      clinicService.getDispensingLogs({ reviewStatus: 'flagged' }),
+    ]);
+    setPendingOtcLogs(pendingData ?? []);
+    setFlaggedOtcLogs(flaggedData ?? []);
+  }, [canReadTriage]);
 
   const hydrateActiveHealthScreenings = useCallback(async (items: PatientQueueItem[] | null, force = false) => {
     const activeScreeningItems = (items ?? []).filter((item) => {
@@ -780,7 +802,8 @@ export default function DashboardScreen({
       [morbidityData, morbidityErr],
       [taxData, taxErr],
       [sharesData, sharesErr],
-      [otcLogsData],
+      [pendingOtcData],
+      [flaggedOtcData],
     ] = await Promise.all([
       clinicService.getQueueMetrics(todayStr),
       clinicService.getQueue({ date: todayStr, view: 'All' }),
@@ -790,7 +813,12 @@ export default function DashboardScreen({
       clinicService.getMorbidityReport(),
       clinicService.getTaxDiscountAuditReport(),
       clinicService.getDoctorSharesReport(),
-      clinicService.getDispensingLogs({ unreviewedOnly: true }),
+      canReadTriage
+        ? clinicService.getDispensingLogs({ reviewStatus: 'pending' })
+        : Promise.resolve([[] as ClinicDispensingLogRecord[], null] as const),
+      canReadTriage
+        ? clinicService.getDispensingLogs({ reviewStatus: 'flagged' })
+        : Promise.resolve([[] as ClinicDispensingLogRecord[], null] as const),
     ]);
 
     setMetrics(metricsData ?? null);
@@ -806,10 +834,11 @@ export default function DashboardScreen({
     setMorbidityReport(morbidityData ?? null);
     setTaxReport(taxData ?? null);
     setDoctorSharesReport(sharesData ?? null);
-    setUnreviewedOtcLogs(otcLogsData ?? []);
+    setPendingOtcLogs(pendingOtcData ?? []);
+    setFlaggedOtcLogs(flaggedOtcData ?? []);
     const reportErr = eodErr ?? censusErr ?? morbidityErr ?? taxErr ?? sharesErr;
     setReportsError(reportErr ? reportErr.message : null);
-  }, [hydrateActiveHealthScreenings]);
+  }, [hydrateActiveHealthScreenings, canReadTriage]);
 
   useEffect(() => {
     void hydrateActiveHealthScreenings(queue);
@@ -1449,7 +1478,7 @@ export default function DashboardScreen({
     );
     notify.success(escalatedVisit ? 'Vitals saved and visit escalated to Physician Consultation.' : 'Vitals saved.');
     if (triage.dispensedItems.length > 0) {
-      loadUnreviewedOtcLogs();
+      loadOtcDispensingQueues();
     }
     setTriageItem(null);
     setTriagePatient(null);
@@ -1476,28 +1505,6 @@ export default function DashboardScreen({
     setEscalateModalItem(null);
     setEscalateReason('');
     loadMetrics();
-  };
-
-  const handleReviewOtcDispenseLog = async (log: ClinicDispensingLogRecord, flagIntervention: boolean) => {
-    const actionKey = `otc:${log.id}:${flagIntervention ? 'flag' : 'review'}`;
-    await runAction(actionKey, async () => {
-      const notes = (reviewNotesById[log.id] || '').trim() || undefined;
-      const [, err] = await clinicService.reviewDispensingLog(log.id, {
-        reviewNotes: notes,
-        interventionFlagged: flagIntervention,
-      });
-      if (err) {
-        notify.error(err.message || 'Could not record physician review.');
-        return;
-      }
-      notify.success(
-        flagIntervention
-          ? `Follow-up intervention flagged for ${log.patientName}.`
-          : `Marked OTC dispensing for ${log.patientName} as reviewed.`
-      );
-      setUnreviewedOtcLogs((prev) => prev.filter((item) => item.id !== log.id));
-      loadReports('CENSUS', reportsStartDate, reportsEndDate);
-    });
   };
 
   const queueCounts = useMemo(() => {
@@ -1744,34 +1751,13 @@ export default function DashboardScreen({
           </Card>
         ) : null}
 
-        {unreviewedOtcLogs.length > 0 ? (
-          <Card>
-            <CardContent style={styles.otcReviewBanner}>
-              <View style={styles.otcReviewBannerInfo}>
-                <View style={styles.badgeWrapRow}>
-                  <Icon name="pill" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    Nurse OTC &amp; Supply Dispensing — Physician Review Queue
-                  </ThemedText>
-                  <Badge
-                    label={`${unreviewedOtcLogs.length} unreviewed`}
-                    variant="warning"
-                    size="sm"
-                  />
-                </View>
-                <ThemedText variant="small" color={theme.colors.textSecondary}>
-                  Nurses logged routine OTC medicines/supplies during vitals checks. Doctors can review asynchronously and intervene if follow-up is needed.
-                </ThemedText>
-              </View>
-              <Button
-                title="Review Dispensed OTC"
-                variant="outline"
-                size="sm"
-                icon="eye"
-                onPress={() => setShowOtcReviewModal(true)}
-              />
-            </CardContent>
-          </Card>
+        {canReadTriage && (pendingOtcLogs.length > 0 || flaggedOtcLogs.length > 0) ? (
+          <OtcReviewBanner
+            pendingCount={pendingOtcLogs.length}
+            flaggedCount={flaggedOtcLogs.length}
+            canReview={canReviewOtc}
+            onOpenReviewModal={() => setShowOtcReviewModal(true)}
+          />
         ) : null}
 
         <View style={styles.queueActionsRow}>
@@ -4310,6 +4296,16 @@ export default function DashboardScreen({
                             variant={ledgerMeta.reviewBadgeVariant}
                             size="xs"
                           />
+                          {entry.doctorReviewNotes ? (
+                            <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                              MD Note: {entry.doctorReviewNotes}
+                            </ThemedText>
+                          ) : null}
+                          {entry.interventionResolutionNotes ? (
+                            <ThemedText variant="caption" color={theme.colors.successText}>
+                              Resolved: {entry.interventionResolutionNotes}
+                            </ThemedText>
+                          ) : null}
                         </View>
                       </View>
                     );
@@ -5239,11 +5235,11 @@ export default function DashboardScreen({
           setQueue((prev) =>
             (prev ?? []).map((q) => (q.id === updatedVisit.id ? { ...q, ...updatedVisit } : q))
           );
-          loadUnreviewedOtcLogs();
+          loadOtcDispensingQueues();
         }}
         onSuccess={(updatedVitals, summaryData) => {
           handleEditVitalsSuccess(updatedVitals, summaryData);
-          loadUnreviewedOtcLogs();
+          loadOtcDispensingQueues();
         }}
       />
 
@@ -5310,145 +5306,29 @@ export default function DashboardScreen({
         </View>
       </Modal>
 
-      {/* Physician Asynchronous Review of Nurse OTC / Medical Supply Dispensing */}
-      <Modal
+      {/* Physician Review of Nurse OTC / Medical Supply Dispensing */}
+      <OtcDispensingReviewModal
         visible={showOtcReviewModal}
         onClose={() => setShowOtcReviewModal(false)}
-        title="Nurse OTC & Supply Dispensing — Physician Review"
-        subtitle="Asynchronous physician oversight for routine OTC medicines & supplies dispensed during nurse vitals checks"
-        maxWidth={720}
-        footer={
-          <View style={styles.modalFooter}>
-            <Button
-              title="Close"
-              variant="outline"
-              onPress={() => setShowOtcReviewModal(false)}
-            />
-          </View>
-        }
-      >
-        {unreviewedOtcLogs.length === 0 ? (
-          <EmptyState
-            icon="checkCircle"
-            title="All nurse-dispensed OTC items have been reviewed"
-            description="New routine OTC medicines or supplies logged during nurse vitals checks will appear here automatically."
-          />
-        ) : (
-          <View style={styles.listGap}>
-            {unreviewedOtcLogs.map((log) => {
-              const isDoctorUser = currentStaff?.role === 'Doctor';
-              const isFlagging = isActionBusy(`otc:${log.id}:flag`);
-              const isMarkingReviewed = isActionBusy(`otc:${log.id}:review`);
-              return (
-                <View key={log.id} style={styles.otcReviewCard}>
-                  <View style={styles.rowBetween}>
-                    <View style={styles.badgeWrapRow}>
-                      <Badge label={log.queueNumber || 'Visit'} variant="primary" size="xs" />
-                      <ThemedText variant="bodyBold" color={theme.colors.text}>
-                        {log.patientName}
-                      </ThemedText>
-                      <Badge
-                        label={`ROS: ${log.rosCategoryLabel || getRosShortLabel(log.rosCategory)}`}
-                        variant="neutral"
-                        size="xs"
-                      />
-                    </View>
-                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                      {formatClinicDate(log.dispensedAt)} • {formatClinicTime(log.dispensedAt)}
-                    </ThemedText>
-                  </View>
-
-                  <View style={styles.badgeWrapRow}>
-                    <Badge
-                      label={log.itemCategory === 'MedicalSupply' ? 'Medical Supply' : 'OTC Medicine'}
-                      variant={log.itemCategory === 'MedicalSupply' ? 'info' : 'routine'}
-                      size="xs"
-                    />
-                    <ThemedText variant="smallBold" color={theme.colors.primaryDark}>
-                      {log.itemName}
-                      {log.dosageOrSpec ? ` ${log.dosageOrSpec}` : ''} — {log.quantityDispensed} {log.formOrUnit || 'pcs'}
-                    </ThemedText>
-                  </View>
-
-                  <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                    Logged by {log.dispensedByStaffName} ({log.dispensedByRole})
-                    {log.chiefComplaint ? ` • CC: ${log.chiefComplaint}` : ''}
-                  </ThemedText>
-
-                  {log.vitalsSummary ? (
-                    <ThemedText variant="caption" color={theme.colors.primaryDark}>
-                      Vitals: {log.vitalsSummary}
-                    </ThemedText>
-                  ) : null}
-
-                  {log.directionsOrInstructions || log.homeInstructions ? (
-                    <ThemedText variant="caption" color={theme.colors.text}>
-                      Home Care / Directions: {[log.directionsOrInstructions, log.homeInstructions].filter(Boolean).join(' • ')}
-                    </ThemedText>
-                  ) : null}
-
-                  {isDoctorUser ? (
-                    <View style={styles.listGap}>
-                      <Input
-                        label="Physician Review Notes (optional)"
-                        placeholder="e.g. Appropriate symptomatic relief; advise follow-up if fever persists >48h..."
-                        value={reviewNotesById[log.id] || ''}
-                        onChangeText={(txt) =>
-                          setReviewNotesById((prev) => ({ ...prev, [log.id]: txt }))
-                        }
-                      />
-                      <View style={styles.otcReviewActions}>
-                        <Button
-                          title="Open Patient Chart"
-                          variant="ghost"
-                          size="xs"
-                          icon="file"
-                          onPress={() => {
-                            setShowOtcReviewModal(false);
-                            navigation.navigate('Patients', { patientId: log.patientId });
-                          }}
-                        />
-                        <Button
-                          title="Flag Intervention"
-                          variant="dangerOutline"
-                          size="xs"
-                          icon="alert"
-                          loading={isFlagging}
-                          disabled={isFlagging}
-                          onPress={() => handleReviewOtcDispenseLog(log, true)}
-                        />
-                        <Button
-                          title="Mark Reviewed"
-                          variant="success"
-                          size="xs"
-                          icon="check"
-                          loading={isMarkingReviewed}
-                          disabled={isMarkingReviewed}
-                          onPress={() => handleReviewOtcDispenseLog(log, false)}
-                        />
-                      </View>
-                    </View>
-                  ) : (
-                    <View style={styles.otcReviewActions}>
-                      <Badge label="Awaiting Physician Review" variant="warning" size="xs" />
-                      <Button
-                        title="Open Patient Chart"
-                        variant="ghost"
-                        size="xs"
-                        icon="file"
-                        onPress={() => {
-                          setShowOtcReviewModal(false);
-                          navigation.navigate('Patients', { patientId: log.patientId });
-                        }}
-                      />
-                    </View>
-                  )}
-                </View>
-              );
-            })}
-          </View>
-        )}
-      </Modal>
+        canReview={canReviewOtc}
+        initialPendingLogs={pendingOtcLogs}
+        initialFlaggedLogs={flaggedOtcLogs}
+        onListsUpdated={({ pendingLogs, flaggedLogs, source }) => {
+          setPendingOtcLogs(pendingLogs);
+          setFlaggedOtcLogs(flaggedLogs);
+          if (source === 'mutation' && canReadReports) {
+            void loadReports('CENSUS', reportsStartDate, reportsEndDate);
+          }
+        }}
+        onOpenPatientChart={(patientId) => {
+          setShowOtcReviewModal(false);
+          navigation.navigate('Patients', {
+            patientId,
+            openChartTab: 'summary',
+            tab: 'summary',
+          });
+        }}
+      />
 
 
 
@@ -6246,33 +6126,6 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
     gap: theme.spacing.xs,
     alignItems: 'center',
-  },
-  otcReviewBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: theme.spacing.md,
-  },
-  otcReviewBannerInfo: {
-    flex: 1,
-    minWidth: 260,
-    gap: theme.spacing.xs,
-  },
-  otcReviewCard: {
-    padding: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceMuted,
-    gap: theme.spacing.xs,
-  },
-  otcReviewActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
   },
   dispensingLedgerInner: {
     width: '100%',

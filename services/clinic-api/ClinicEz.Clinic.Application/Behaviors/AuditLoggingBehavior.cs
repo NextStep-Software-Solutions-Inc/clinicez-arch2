@@ -137,16 +137,19 @@ public sealed class AuditLoggingBehavior<TRequest, TResponse> : IPipelineBehavio
                 targetEntityId = descriptor.ResponseIdGetter?.Invoke(response);
             }
 
-            var patientId = descriptor.PatientIdGetter(request);
-            var patientName = descriptor.PatientNameGetter(request);
+            var patientId = descriptor.PatientIdGetter(request)
+                ?? (response != null ? descriptor.ResponsePatientIdGetter?.Invoke(response) : null);
+            var patientName = descriptor.PatientNameGetter(request)
+                ?? (response != null ? descriptor.ResponsePatientNameGetter?.Invoke(response) : null);
             var patientPin = descriptor.PatientPinGetter(request);
 
             // 5. Determine Action, Category, and Severity
             var action = descriptor.Action;
             var category = descriptor.Category;
-            var severity = outcome == ClinicAuditOutcomes.Failure && descriptor.Severity == ClinicAuditSeverities.Routine
+            var resolvedSeverity = descriptor.ResolveSeverity(request);
+            var severity = outcome == ClinicAuditOutcomes.Failure && resolvedSeverity == ClinicAuditSeverities.Routine
                 ? ClinicAuditSeverities.Urgent
-                : descriptor.Severity;
+                : resolvedSeverity;
 
             // 6. Format Forensic Description
             string description;

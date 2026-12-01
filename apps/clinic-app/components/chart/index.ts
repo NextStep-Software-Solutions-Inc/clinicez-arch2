@@ -37,6 +37,17 @@ export { default as ChartLayoutSwitcher } from './ChartLayoutSwitcher';
 export { default as ExecutiveSummaryTab } from './ExecutiveSummaryTab';
 export type { ExecutiveSummaryTabProps } from './ExecutiveSummaryTab';
 
+export {
+  default as PatientOtcDispensingCard,
+  extractPatientOtcDispensingEntries,
+  resolvePatientOtcStatus,
+} from './PatientOtcDispensingCard';
+export type {
+  PatientOtcDispensingCardProps,
+  PatientChartDispensedEntry,
+  PatientOtcDispenseStatus,
+} from './PatientOtcDispensingCard';
+
 export { default as EncountersTimelineTab } from './EncountersTimelineTab';
 export type { EncountersTimelineTabProps } from './EncountersTimelineTab';
 

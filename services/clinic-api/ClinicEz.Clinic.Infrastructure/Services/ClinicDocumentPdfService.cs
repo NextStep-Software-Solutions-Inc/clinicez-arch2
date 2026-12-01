@@ -2672,10 +2672,35 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                                 DCell(dTable.Cell()).Text($"{dEntry.ItemName}{(!string.IsNullOrWhiteSpace(dEntry.DosageOrSpec) ? " " + dEntry.DosageOrSpec : "")} ({dEntry.QuantityDispensed} {dEntry.FormOrUnit})").FontSize(6.5f).SemiBold().FontColor("#0D6963");
                                 DCell(dTable.Cell()).Text(dEntry.RosCategory).FontSize(6f).FontColor("#334155");
                                 DCell(dTable.Cell()).Text(dEntry.DirectionsOrInstructions ?? "—").FontSize(6f).FontColor("#475569");
-                                var revLabel = !dEntry.RequiresDoctorReview
-                                    ? dEntry.DispensedByStaffName
-                                    : $"{dEntry.DispensedByStaffName} • {(dEntry.IsReviewedByDoctor ? "Reviewed" : "Pending MD")}";
-                                DCell(dTable.Cell()).Text(revLabel).FontSize(6f).FontColor("#334155");
+                                var revStatus = !dEntry.RequiresDoctorReview
+                                    ? null
+                                    : (!dEntry.IsReviewedByDoctor
+                                        ? "Pending MD"
+                                        : (dEntry.InterventionFlagged
+                                            ? (dEntry.InterventionResolvedAt.HasValue
+                                                ? $"Resolved ({dEntry.ReviewedByDoctorName ?? "MD"})"
+                                                : $"Flagged ({dEntry.ReviewedByDoctorName ?? "MD"})")
+                                            : $"Reviewed ({dEntry.ReviewedByDoctorName ?? "MD"})"));
+
+                                DCell(dTable.Cell()).Column(rc =>
+                                {
+                                    var headerLine = revStatus != null
+                                        ? $"{dEntry.DispensedByStaffName} • {revStatus}"
+                                        : dEntry.DispensedByStaffName;
+                                    rc.Item().Text(headerLine).FontSize(6f).FontColor("#334155");
+
+                                    if (!string.IsNullOrWhiteSpace(dEntry.DoctorReviewNotes))
+                                    {
+                                        rc.Item().Text($"Note: {dEntry.DoctorReviewNotes.Trim()}")
+                                            .FontSize(5.5f).Italic().FontColor("#475569");
+                                    }
+
+                                    if (!string.IsNullOrWhiteSpace(dEntry.InterventionResolutionNotes))
+                                    {
+                                        rc.Item().Text($"Resolved: {dEntry.InterventionResolutionNotes.Trim()}")
+                                            .FontSize(5.5f).FontColor("#0F766E");
+                                    }
+                                });
                             }
                         });
                     }

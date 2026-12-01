@@ -5,6 +5,8 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Behaviors;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Consultations.Commands;
 using ClinicEz.Clinic.Application.Features.Dispensing.Commands;
@@ -22,6 +24,7 @@ using ClinicEz.Clinic.Application.Features.Prescriptions.Queries;
 using ClinicEz.Clinic.Application.Features.Queue.Commands;
 using ClinicEz.Clinic.Application.Features.Reports.Queries;
 using ClinicEz.Clinic.Application.Features.Triage.Commands;
+using ClinicEz.Clinic.Application.Features.Triage.Queries;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
@@ -31,8 +34,10 @@ using ClinicEz.Shared.Exceptions;
 using ClosedXML.Excel;
 using FluentAssertions;
 using MediatR;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Xunit;
 
@@ -604,6 +609,7 @@ public class ClinicDispensingAndVisitValidityTests
         unreviewed.Should().OnlyContain(d => d.RequiresDoctorReview && !d.ReviewedAt.HasValue && d.ChiefComplaint == "Tension headache after exam week");
 
         // Nurse cannot review their own OTC dispensing (physician-only RBAC)
+        _clinicContext.StaffId.Returns(nurse.Id);
         var reviewHandler = new ReviewClinicDispensingLogCommandHandler(
             dispensingRepo, uow, _clinicContext, staffRepo, queueRepo, vitalsRepo);
         await FluentActions.Invoking(() => reviewHandler.Handle(
@@ -612,6 +618,7 @@ public class ClinicDispensingAndVisitValidityTests
             .Should().ThrowAsync<ForbiddenException>();
 
         // Doctor asynchronously reviews & flags follow-up note
+        _clinicContext.StaffId.Returns(doctor.Id);
         var reviewed = await reviewHandler.Handle(new ReviewClinicDispensingLogCommand(
             Id: unreviewed[0].Id,
             DoctorId: doctor.Id,
@@ -622,6 +629,7 @@ public class ClinicDispensingAndVisitValidityTests
         reviewed.ReviewedAt.Should().NotBeNull();
         reviewed.ReviewedByDoctorName.Should().Be("Dr. Ana Cruz");
         reviewed.InterventionFlagged.Should().BeTrue();
+        reviewed.IsInterventionOpen.Should().BeTrue();
 
         // Emergency/STAT case: Nurse escalates a VitalsCheckOnly visit to a Doctor Consultation
         var statVisit = new QueueItem
@@ -3521,6 +3529,8 @@ public class ClinicDispensingAndVisitValidityTests
         db.ChangeTracker.Clear();
 
         // 2. Doctor completes async physician review of the OTC item
+        var originalStaffId = _clinicContext.StaffId;
+        _clinicContext.StaffId.Returns(doctor.Id);
         var reviewHandler = new ReviewClinicDispensingLogCommandHandler(
             dispensingRepo,
             uow,
@@ -3532,9 +3542,12 @@ public class ClinicDispensingAndVisitValidityTests
             new ReviewClinicDispensingLogCommand(reviewedLogId, doctor.Id, "Dr. Elena Cruz", "Appropriate OTC starter dose", InterventionFlagged: false),
             CancellationToken.None);
         reviewDto.ReviewedAt.Should().NotBeNull();
+        reviewDto.ReviewedByDoctorId.Should().Be(doctor.Id);
+        reviewDto.ReviewedByDoctorName.Should().Be("Elena Cruz");
         db.ChangeTracker.Clear();
 
         // 3. Nurse edits vitals via EditVitalsModal (re-submitting hydrated reviewed item WITH Id + 1 newly added supply item)
+        _clinicContext.StaffId.Returns(originalStaffId);
         var updateHandler = new UpdateTriageVitalsCommandHandler(
             queueRepo,
             vitalsRepo,
@@ -3637,6 +3650,978 @@ public class ClinicDispensingAndVisitValidityTests
         allLogs.Count(l => l.ItemName == "Paracetamol" && l.ReviewedAt != null).Should().Be(1);
         allLogs.Count(l => l.ItemName == "Adhesive Bandage" && l.ReviewedAt == null).Should().Be(1);
         updated2.DispensedItems.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task ReviewDispensingLog_EnforcesAuthenticatedStaffIdentity_IgnoresBodySpoofing_AndAllowsDoctorOrAdminOnly()
+    {
+        var (db, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var staffRepo = TestDbHelper.CreateRepository<StaffMember>(db, sieve);
+        var queueRepo = TestDbHelper.CreateRepository<QueueItem>(db, sieve);
+        var vitalsRepo = TestDbHelper.CreateRepository<PatientVitals>(db, sieve);
+        var dispensingRepo = TestDbHelper.CreateRepository<ClinicDispensingLog>(db, sieve);
+
+        var patient = Phase3TestKit.NewPatient(_clinicId, TenantId);
+        var doctor = Phase3TestKit.NewDoctor(_clinicId, TenantId);
+        var admin = new StaffMember
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            FirstName = "Marco",
+            LastName = "Reyes",
+            Email = "admin@clinic.test",
+            Role = StaffRole.Admin,
+            IsActive = true
+        };
+        var nurse = new StaffMember
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            FirstName = "Clara",
+            LastName = "Bautista",
+            Email = "nurse@clinic.test",
+            Role = StaffRole.Nurse,
+            IsActive = true
+        };
+
+        db.Patients.Add(patient);
+        await staffRepo.AddAsync(doctor);
+        await staffRepo.AddAsync(admin);
+        await staffRepo.AddAsync(nurse);
+
+        var queue = new QueueItem
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Santos, Maria",
+            QueueNumber = "V-101",
+            SequenceNumber = 1,
+            QueueDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            VisitType = VisitType.PreventiveHealthAssessment,
+            Priority = QueuePriority.Routine,
+            Status = QueueStatus.Triaged,
+            CheckInTime = DateTime.UtcNow
+        };
+        await queueRepo.AddAsync(queue);
+
+        var log1 = new ClinicDispensingLog
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Santos, Maria",
+            QueueItemId = queue.Id,
+            Source = ClinicDispenseSource.NurseVitalsCheck,
+            ItemName = "Paracetamol",
+            DosageOrSpec = "500mg",
+            FormOrUnit = "Tablet",
+            QuantityDispensed = 2,
+            DispensedByStaffId = nurse.Id,
+            DispensedByStaffName = "Clara Bautista",
+            DispensedByRole = "Nurse",
+            RequiresDoctorReview = true
+        };
+        var log2 = new ClinicDispensingLog
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Santos, Maria",
+            QueueItemId = queue.Id,
+            Source = ClinicDispenseSource.NurseVitalsCheck,
+            ItemName = "Oral Rehydration Salts",
+            DosageOrSpec = "20.5g",
+            FormOrUnit = "Sachet",
+            QuantityDispensed = 2,
+            DispensedByStaffId = nurse.Id,
+            DispensedByStaffName = "Clara Bautista",
+            DispensedByRole = "Nurse",
+            RequiresDoctorReview = true
+        };
+        await dispensingRepo.AddAsync(log1);
+        await dispensingRepo.AddAsync(log2);
+        await uow.SaveChangesAsync();
+
+        var handler = new ReviewClinicDispensingLogCommandHandler(dispensingRepo, uow, _clinicContext, staffRepo, queueRepo, vitalsRepo);
+
+        // 1. Missing authenticated StaffId fails closed even if request body passes a valid DoctorId
+        _clinicContext.StaffId.Returns((Guid?)null);
+        await FluentActions.Invoking(() => handler.Handle(
+                new ReviewClinicDispensingLogCommand(log1.Id, DoctorId: doctor.Id, DoctorName: "Dr. Ana Cruz"),
+                CancellationToken.None))
+            .Should().ThrowAsync<ForbiddenException>();
+
+        // 2. Unknown StaffId fails closed instead of falling back to "Attending Physician"
+        _clinicContext.StaffId.Returns(Guid.NewGuid());
+        await FluentActions.Invoking(() => handler.Handle(
+                new ReviewClinicDispensingLogCommand(log1.Id, DoctorId: doctor.Id, DoctorName: "Dr. Ana Cruz"),
+                CancellationToken.None))
+            .Should().ThrowAsync<ForbiddenException>();
+
+        // 3. Nurse authenticated cannot spoof DoctorId/DoctorName in request body
+        _clinicContext.StaffId.Returns(nurse.Id);
+        await FluentActions.Invoking(() => handler.Handle(
+                new ReviewClinicDispensingLogCommand(log1.Id, DoctorId: doctor.Id, DoctorName: "Dr. Spoofed Physician"),
+                CancellationToken.None))
+            .Should().ThrowAsync<ForbiddenException>();
+
+        // 4. Doctor authenticated succeeds and ignores spoofed DoctorId/DoctorName in request body
+        _clinicContext.StaffId.Returns(doctor.Id);
+        var doctorReviewed = await handler.Handle(
+            new ReviewClinicDispensingLogCommand(
+                log1.Id,
+                DoctorId: admin.Id,
+                DoctorName: "Dr. Spoofed Name",
+                ReviewNotes: "   Approved starter OTC dose   ",
+                InterventionFlagged: false),
+            CancellationToken.None);
+
+        doctorReviewed.ReviewedByDoctorId.Should().Be(doctor.Id);
+        doctorReviewed.ReviewedByDoctorName.Should().Be("Dr. Ana Cruz");
+        doctorReviewed.DoctorReviewNotes.Should().Be("Approved starter OTC dose");
+        doctorReviewed.ReviewedAt.Should().NotBeNull();
+
+        // 5. Clinic Admin authenticated also succeeds
+        _clinicContext.StaffId.Returns(admin.Id);
+        var adminReviewed = await handler.Handle(
+            new ReviewClinicDispensingLogCommand(
+                log2.Id,
+                DoctorId: doctor.Id,
+                DoctorName: "Spoofed Admin",
+                ReviewNotes: "Verified by clinic medical director",
+                InterventionFlagged: false),
+            CancellationToken.None);
+
+        adminReviewed.ReviewedByDoctorId.Should().Be(admin.Id);
+        adminReviewed.ReviewedByDoctorName.Should().Be("Marco Reyes");
+        adminReviewed.ReviewedAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task ReviewDispensingLog_ValidatesFlagNotes_PreventsOverwrite_AndRejectsNonReviewableDoctorLog()
+    {
+        var (db, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var staffRepo = TestDbHelper.CreateRepository<StaffMember>(db, sieve);
+        var queueRepo = TestDbHelper.CreateRepository<QueueItem>(db, sieve);
+        var dispensingRepo = TestDbHelper.CreateRepository<ClinicDispensingLog>(db, sieve);
+
+        var patient = Phase3TestKit.NewPatient(_clinicId, TenantId);
+        var doctor = Phase3TestKit.NewDoctor(_clinicId, TenantId);
+        db.Patients.Add(patient);
+        await staffRepo.AddAsync(doctor);
+
+        var queue = new QueueItem
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Santos, Maria",
+            QueueNumber = "V-102",
+            SequenceNumber = 1,
+            QueueDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            VisitType = VisitType.PreventiveHealthAssessment,
+            Priority = QueuePriority.Routine,
+            Status = QueueStatus.Triaged,
+            CheckInTime = DateTime.UtcNow
+        };
+        await queueRepo.AddAsync(queue);
+
+        var nurseLog = new ClinicDispensingLog
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Santos, Maria",
+            QueueItemId = queue.Id,
+            Source = ClinicDispenseSource.NurseVitalsCheck,
+            ItemName = "Ibuprofen",
+            DosageOrSpec = "400mg",
+            FormOrUnit = "Tablet",
+            QuantityDispensed = 2,
+            DispensedByStaffName = "Nurse Clara",
+            DispensedByRole = "Nurse",
+            RequiresDoctorReview = true
+        };
+        var doctorLog = new ClinicDispensingLog
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Santos, Maria",
+            QueueItemId = queue.Id,
+            Source = ClinicDispenseSource.DoctorConsultation,
+            ItemName = "Amoxicillin",
+            DosageOrSpec = "500mg",
+            FormOrUnit = "Capsule",
+            QuantityDispensed = 3,
+            DispensedByStaffId = doctor.Id,
+            DispensedByStaffName = "Dr. Ana Cruz",
+            DispensedByRole = "Doctor",
+            RequiresDoctorReview = false
+        };
+        await dispensingRepo.AddAsync(nurseLog);
+        await dispensingRepo.AddAsync(doctorLog);
+        await uow.SaveChangesAsync();
+
+        _clinicContext.StaffId.Returns(doctor.Id);
+        var handler = new ReviewClinicDispensingLogCommandHandler(dispensingRepo, uow, _clinicContext, staffRepo, queueRepo);
+
+        // 1. Flagging without clinical follow-up notes throws ValidationException
+        await FluentActions.Invoking(() => handler.Handle(
+                new ReviewClinicDispensingLogCommand(nurseLog.Id, ReviewNotes: "   ", InterventionFlagged: true),
+                CancellationToken.None))
+            .Should().ThrowAsync<ValidationException>()
+            .WithMessage("*Clinical follow-up notes are required*");
+
+        // 2. Reviewing a Doctor-dispensed log with RequiresDoctorReview = false throws ValidationException
+        await FluentActions.Invoking(() => handler.Handle(
+                new ReviewClinicDispensingLogCommand(doctorLog.Id, ReviewNotes: "Routine", InterventionFlagged: false),
+                CancellationToken.None))
+            .Should().ThrowAsync<ValidationException>()
+            .WithMessage("*does not require physician review*");
+
+        // 3. Valid review succeeds once; re-reviewing (overwriting) throws ValidationException
+        await handler.Handle(
+            new ReviewClinicDispensingLogCommand(nurseLog.Id, ReviewNotes: "Reviewed and cleared", InterventionFlagged: false),
+            CancellationToken.None);
+
+        await FluentActions.Invoking(() => handler.Handle(
+                new ReviewClinicDispensingLogCommand(nurseLog.Id, ReviewNotes: "Attempted overwrite", InterventionFlagged: true),
+                CancellationToken.None))
+            .Should().ThrowAsync<ValidationException>()
+            .WithMessage("*already been reviewed*");
+    }
+
+    [Fact]
+    public async Task BatchReviewDispensingLogs_AtomicallyApprovesOrFlagsMultiItemVisit_AndRejectsPartialInvalidBatch()
+    {
+        var (db, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var staffRepo = TestDbHelper.CreateRepository<StaffMember>(db, sieve);
+        var queueRepo = TestDbHelper.CreateRepository<QueueItem>(db, sieve);
+        var vitalsRepo = TestDbHelper.CreateRepository<PatientVitals>(db, sieve);
+        var dispensingRepo = TestDbHelper.CreateRepository<ClinicDispensingLog>(db, sieve);
+
+        var patient = Phase3TestKit.NewPatient(_clinicId, TenantId);
+        var doctor = Phase3TestKit.NewDoctor(_clinicId, TenantId);
+        db.Patients.Add(patient);
+        await staffRepo.AddAsync(doctor);
+
+        var queue = new QueueItem
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Villanueva, Carlo",
+            QueueNumber = "SQ-002",
+            SequenceNumber = 2,
+            QueueDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            VisitType = VisitType.PreventiveHealthAssessment,
+            Priority = QueuePriority.Routine,
+            Status = QueueStatus.Triaged,
+            ChiefComplaint = "Minor abrasion & mild fever",
+            CheckInTime = DateTime.UtcNow
+        };
+        await queueRepo.AddAsync(queue);
+
+        ClinicDispensingLog NewNurseLog(string itemName) => new()
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Villanueva, Carlo",
+            QueueItemId = queue.Id,
+            Source = ClinicDispenseSource.NurseVitalsCheck,
+            ItemName = itemName,
+            FormOrUnit = "Piece",
+            QuantityDispensed = 2,
+            DispensedByStaffName = "Nurse Clara",
+            DispensedByRole = "Nurse",
+            RequiresDoctorReview = true
+        };
+
+        var logA = NewNurseLog("Paracetamol 500mg");
+        var logB = NewNurseLog("Sterile Gauze Pad");
+        var logC = NewNurseLog("Povidone Iodine Swab");
+        var logD = NewNurseLog("Cooling Gel Patch");
+        await dispensingRepo.AddAsync(logA);
+        await dispensingRepo.AddAsync(logB);
+        await dispensingRepo.AddAsync(logC);
+        await dispensingRepo.AddAsync(logD);
+        await uow.SaveChangesAsync();
+
+        _clinicContext.StaffId.Returns(doctor.Id);
+        var batchHandler = new BatchReviewClinicDispensingLogsCommandHandler(
+            dispensingRepo, uow, _clinicContext, staffRepo, queueRepo, vitalsRepo);
+
+        // 1. Batch with a missing ID fails atomically — zero logs updated
+        await FluentActions.Invoking(() => batchHandler.Handle(
+                new BatchReviewClinicDispensingLogsCommand(new List<Guid> { logA.Id, Guid.NewGuid() }, "Approved", false),
+                CancellationToken.None))
+            .Should().ThrowAsync<NotFoundException>();
+        (await db.ClinicDispensingLogs.IgnoreQueryFilters().CountAsync(l => l.ReviewedAt != null)).Should().Be(0);
+
+        // 2. Batch flag without notes fails atomically — zero logs updated
+        await FluentActions.Invoking(() => batchHandler.Handle(
+                new BatchReviewClinicDispensingLogsCommand(new List<Guid> { logA.Id, logB.Id }, "", InterventionFlagged: true),
+                CancellationToken.None))
+            .Should().ThrowAsync<ValidationException>()
+            .WithMessage("*Clinical follow-up notes are required*");
+        (await db.ClinicDispensingLogs.IgnoreQueryFilters().CountAsync(l => l.ReviewedAt != null)).Should().Be(0);
+
+        // 3. Batch approve 2 items atomically
+        var approved = await batchHandler.Handle(
+            new BatchReviewClinicDispensingLogsCommand(
+                new List<Guid> { logA.Id, logB.Id },
+                "  Routine wound & fever starter care approved  ",
+                InterventionFlagged: false),
+            CancellationToken.None);
+
+        approved.Should().HaveCount(2);
+        approved.Should().OnlyContain(d =>
+            d.ReviewedByDoctorId == doctor.Id &&
+            d.ReviewedByDoctorName == "Dr. Ana Cruz" &&
+            d.ReviewedAt.HasValue &&
+            d.DoctorReviewNotes == "Routine wound & fever starter care approved" &&
+            !d.InterventionFlagged &&
+            !d.IsInterventionOpen);
+
+        // 4. Batch containing an already-reviewed log + an unreviewed log fails atomically without mutating logC
+        await FluentActions.Invoking(() => batchHandler.Handle(
+                new BatchReviewClinicDispensingLogsCommand(new List<Guid> { logA.Id, logC.Id }, "Retry", false),
+                CancellationToken.None))
+            .Should().ThrowAsync<ValidationException>()
+            .WithMessage("*already been reviewed*");
+        (await db.ClinicDispensingLogs.IgnoreQueryFilters().SingleAsync(l => l.Id == logC.Id)).ReviewedAt.Should().BeNull();
+
+        // 5. Batch flag remaining 2 items atomically
+        var flagged = await batchHandler.Handle(
+            new BatchReviewClinicDispensingLogsCommand(
+                new List<Guid> { logC.Id, logD.Id },
+                "Call patient tomorrow to confirm wound dryness and afebrile status",
+                InterventionFlagged: true),
+            CancellationToken.None);
+
+        flagged.Should().HaveCount(2);
+        flagged.Should().OnlyContain(d =>
+            d.InterventionFlagged &&
+            d.IsInterventionOpen &&
+            d.ReviewedByDoctorName == "Dr. Ana Cruz" &&
+            d.DoctorReviewNotes == "Call patient tomorrow to confirm wound dryness and afebrile status");
+    }
+
+    [Fact]
+    public async Task ResolveDispensingIntervention_TransitionsFlaggedItemToReviewed_WithAttributionAndNotes_AndSurfacesInChartAndVitals()
+    {
+        var (db, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var staffRepo = TestDbHelper.CreateRepository<StaffMember>(db, sieve);
+        var queueRepo = TestDbHelper.CreateRepository<QueueItem>(db, sieve);
+        var vitalsRepo = TestDbHelper.CreateRepository<PatientVitals>(db, sieve);
+        var dispensingRepo = TestDbHelper.CreateRepository<ClinicDispensingLog>(db, sieve);
+
+        var patient = Phase3TestKit.NewPatient(_clinicId, TenantId);
+        var doctor = Phase3TestKit.NewDoctor(_clinicId, TenantId);
+        var admin = new StaffMember
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            FirstName = "Elena",
+            LastName = "Mendoza",
+            Title = "Dr.",
+            Role = StaffRole.Admin,
+            IsActive = true
+        };
+        var nurse = new StaffMember
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            FirstName = "Joy",
+            LastName = "Ramos",
+            Role = StaffRole.Nurse,
+            IsActive = true
+        };
+
+        db.Patients.Add(patient);
+        await staffRepo.AddAsync(doctor);
+        await staffRepo.AddAsync(admin);
+        await staffRepo.AddAsync(nurse);
+
+        var queue = new QueueItem
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Santos, Maria",
+            QueueNumber = "V-205",
+            SequenceNumber = 5,
+            QueueDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            VisitType = VisitType.PreventiveHealthAssessment,
+            Priority = QueuePriority.Routine,
+            Status = QueueStatus.Triaged,
+            ChiefComplaint = "Persistent migraine",
+            CheckInTime = DateTime.UtcNow
+        };
+        var vitals = new PatientVitals
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            QueueItemId = queue.Id,
+            PatientId = patient.Id,
+            NurseId = nurse.Id,
+            RecordedByNurseName = "Nurse Joy Ramos",
+            RecordedAt = DateTime.UtcNow,
+            SystolicBp = 122,
+            DiastolicBp = 78,
+            PreAssessmentNotes = "Photophobia noted, resting quietly",
+            HomeInstructions = "Hydrate and avoid bright screens"
+        };
+        var log = new ClinicDispensingLog
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Santos, Maria",
+            QueueItemId = queue.Id,
+            PatientVitalsId = vitals.Id,
+            Source = ClinicDispenseSource.NurseVitalsCheck,
+            ItemName = "Ibuprofen",
+            DosageOrSpec = "400mg",
+            FormOrUnit = "Tablet",
+            QuantityDispensed = 2,
+            DispensedByStaffId = nurse.Id,
+            DispensedByStaffName = "Nurse Joy Ramos",
+            DispensedByRole = "Nurse",
+            RequiresDoctorReview = true
+        };
+        await queueRepo.AddAsync(queue);
+        await vitalsRepo.AddAsync(vitals);
+        await dispensingRepo.AddAsync(log);
+        await uow.SaveChangesAsync();
+
+        var reviewHandler = new ReviewClinicDispensingLogCommandHandler(dispensingRepo, uow, _clinicContext, staffRepo, queueRepo, vitalsRepo);
+        var resolveHandler = new ResolveDispensingInterventionCommandHandler(dispensingRepo, uow, _clinicContext, staffRepo, queueRepo, vitalsRepo);
+        var queryHandler = new GetClinicDispensingLogsQueryHandler(dispensingRepo, _clinicContext, queueRepo, vitalsRepo);
+
+        // Doctor flags the log
+        _clinicContext.StaffId.Returns(doctor.Id);
+        var flaggedDto = await reviewHandler.Handle(
+            new ReviewClinicDispensingLogCommand(log.Id, ReviewNotes: "Check NSAID allergy history and call patient", InterventionFlagged: true),
+            CancellationToken.None);
+        flaggedDto.IsInterventionOpen.Should().BeTrue();
+        flaggedDto.InterventionResolvedAt.Should().BeNull();
+
+        (await queryHandler.Handle(new GetClinicDispensingLogsQuery(ReviewStatus: "flagged"), CancellationToken.None)).Should().ContainSingle(d => d.Id == log.Id);
+        (await queryHandler.Handle(new GetClinicDispensingLogsQuery(ReviewStatus: "reviewed"), CancellationToken.None)).Should().BeEmpty();
+
+        // Nurse cannot resolve intervention
+        _clinicContext.StaffId.Returns(nurse.Id);
+        await FluentActions.Invoking(() => resolveHandler.Handle(
+                new ResolveDispensingInterventionCommand(log.Id, "Called patient"),
+                CancellationToken.None))
+            .Should().ThrowAsync<ForbiddenException>();
+
+        // Empty resolution notes rejected
+        _clinicContext.StaffId.Returns(admin.Id);
+        await FluentActions.Invoking(() => resolveHandler.Handle(
+                new ResolveDispensingInterventionCommand(log.Id, "   "),
+                CancellationToken.None))
+            .Should().ThrowAsync<ValidationException>();
+
+        // Clinic Admin resolves the flagged intervention
+        var resolvedDto = await resolveHandler.Handle(
+            new ResolveDispensingInterventionCommand(log.Id, "  Patient contacted; no NSAID allergy, headache resolved.  "),
+            CancellationToken.None);
+
+        resolvedDto.InterventionResolvedAt.Should().NotBeNull();
+        resolvedDto.InterventionResolvedByStaffId.Should().Be(admin.Id);
+        resolvedDto.InterventionResolvedByName.Should().Be("Dr. Elena Mendoza");
+        resolvedDto.InterventionResolutionNotes.Should().Be("Patient contacted; no NSAID allergy, headache resolved.");
+        resolvedDto.IsInterventionOpen.Should().BeFalse();
+        resolvedDto.PreAssessmentNotes.Should().Be("Photophobia noted, resting quietly");
+        resolvedDto.HomeInstructions.Should().Be("Hydrate and avoid bright screens");
+
+        // Transitions from flagged -> reviewed
+        (await queryHandler.Handle(new GetClinicDispensingLogsQuery(ReviewStatus: "flagged"), CancellationToken.None)).Should().BeEmpty();
+        var reviewedLogs = await queryHandler.Handle(new GetClinicDispensingLogsQuery(ReviewStatus: "reviewed"), CancellationToken.None);
+        reviewedLogs.Should().ContainSingle(d => d.Id == log.Id && !d.IsInterventionOpen && d.InterventionResolvedByName == "Dr. Elena Mendoza");
+
+        // Resolving again fails cleanly
+        await FluentActions.Invoking(() => resolveHandler.Handle(
+                new ResolveDispensingInterventionCommand(log.Id, "Duplicate resolve"),
+                CancellationToken.None))
+            .Should().ThrowAsync<ValidationException>()
+            .WithMessage("*already been resolved*");
+
+        // Verify GetTriageVitalsQuery and GetPatientChartQuery both surface resolution fields, PreAssessmentNotes, and HomeInstructions
+        var triageQueryHandler = new GetTriageVitalsQueryHandler(vitalsRepo, _clinicContext, queueRepo, dispensingRepo);
+        var triageResult = await triageQueryHandler.Handle(new GetTriageVitalsQuery(queue.Id), CancellationToken.None);
+        triageResult!.DispensedItems.Should().ContainSingle(d =>
+            d.Id == log.Id &&
+            d.InterventionResolvedByStaffId == admin.Id &&
+            d.InterventionResolvedByName == "Dr. Elena Mendoza" &&
+            d.InterventionResolutionNotes == "Patient contacted; no NSAID allergy, headache resolved." &&
+            !d.IsInterventionOpen &&
+            d.PreAssessmentNotes == "Photophobia noted, resting quietly" &&
+            d.HomeInstructions == "Hydrate and avoid bright screens");
+
+        var chartHandler = new GetPatientChartQueryHandler(
+            TestDbHelper.CreateRepository<ConsultationEncounter>(db, sieve),
+            vitalsRepo,
+            TestDbHelper.CreateRepository<Procedure>(db, sieve),
+            TestDbHelper.CreateRepository<LabOrder>(db, sieve),
+            TestDbHelper.CreateRepository<Invoice>(db, sieve),
+            _clinicContext,
+            patientRepo: TestDbHelper.CreateRepository<Patient>(db, sieve),
+            dispensingLogRepo: dispensingRepo,
+            queueRepo: queueRepo);
+        var chart = await chartHandler.Handle(new GetPatientChartQuery(patient.Id), CancellationToken.None);
+        chart.VitalsHistory.Should().ContainSingle();
+        chart.VitalsHistory[0].DispensedItems.Should().ContainSingle(d =>
+            d.Id == log.Id &&
+            d.InterventionResolvedAt.HasValue &&
+            d.InterventionResolvedByName == "Dr. Elena Mendoza" &&
+            d.InterventionResolutionNotes == "Patient contacted; no NSAID allergy, headache resolved." &&
+            !d.IsInterventionOpen &&
+            d.PreAssessmentNotes == "Photophobia noted, resting quietly" &&
+            d.HomeInstructions == "Hydrate and avoid bright screens");
+    }
+
+    [Fact]
+    public async Task GetClinicDispensingLogs_FiltersByReviewStatus_PendingFlaggedReviewedAndAll()
+    {
+        var (db, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var dispensingRepo = TestDbHelper.CreateRepository<ClinicDispensingLog>(db, sieve);
+
+        var patientId = Guid.NewGuid();
+        var queueId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+
+        var pendingLog = new ClinicDispensingLog
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            PatientName = "Dela Cruz, Juan",
+            QueueItemId = queueId,
+            ItemName = "Pending Item",
+            DispensedByStaffName = "Nurse A",
+            RequiresDoctorReview = true,
+            DispensedAt = now.AddMinutes(-5)
+        };
+        var openFlaggedLog = new ClinicDispensingLog
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            PatientName = "Dela Cruz, Juan",
+            QueueItemId = queueId,
+            ItemName = "Flagged Open Item",
+            DispensedByStaffName = "Nurse A",
+            RequiresDoctorReview = true,
+            ReviewedAt = now.AddMinutes(-4),
+            ReviewedByDoctorName = "Dr. Ana Cruz",
+            DoctorReviewNotes = "Need follow-up BP check",
+            InterventionFlagged = true,
+            DispensedAt = now.AddMinutes(-4)
+        };
+        var cleanReviewedLog = new ClinicDispensingLog
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            PatientName = "Dela Cruz, Juan",
+            QueueItemId = queueId,
+            ItemName = "Clean Reviewed Item",
+            DispensedByStaffName = "Nurse A",
+            RequiresDoctorReview = true,
+            ReviewedAt = now.AddMinutes(-3),
+            ReviewedByDoctorName = "Dr. Ana Cruz",
+            InterventionFlagged = false,
+            DispensedAt = now.AddMinutes(-3)
+        };
+        var resolvedFlaggedLog = new ClinicDispensingLog
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            PatientName = "Dela Cruz, Juan",
+            QueueItemId = queueId,
+            ItemName = "Resolved Flagged Item",
+            DispensedByStaffName = "Nurse A",
+            RequiresDoctorReview = true,
+            ReviewedAt = now.AddMinutes(-2),
+            ReviewedByDoctorName = "Dr. Ana Cruz",
+            DoctorReviewNotes = "Verify hydration",
+            InterventionFlagged = true,
+            InterventionResolvedAt = now.AddMinutes(-1),
+            InterventionResolvedByName = "Dr. Ana Cruz",
+            InterventionResolutionNotes = "Confirmed hydrated",
+            DispensedAt = now.AddMinutes(-2)
+        };
+        var doctorDispensedLog = new ClinicDispensingLog
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            PatientName = "Dela Cruz, Juan",
+            QueueItemId = queueId,
+            ItemName = "Doctor Starter Dose",
+            DispensedByStaffName = "Dr. Ana Cruz",
+            DispensedByRole = "Doctor",
+            RequiresDoctorReview = false,
+            DispensedAt = now.AddMinutes(-1)
+        };
+
+        await dispensingRepo.AddAsync(pendingLog);
+        await dispensingRepo.AddAsync(openFlaggedLog);
+        await dispensingRepo.AddAsync(cleanReviewedLog);
+        await dispensingRepo.AddAsync(resolvedFlaggedLog);
+        await dispensingRepo.AddAsync(doctorDispensedLog);
+        await uow.SaveChangesAsync();
+
+        var handler = new GetClinicDispensingLogsQueryHandler(dispensingRepo, _clinicContext);
+
+        var pending = await handler.Handle(new GetClinicDispensingLogsQuery(ReviewStatus: "Pending"), CancellationToken.None);
+        pending.Select(d => d.Id).Should().BeEquivalentTo(new[] { pendingLog.Id });
+
+        var flagged = await handler.Handle(new GetClinicDispensingLogsQuery(ReviewStatus: "FLAGGED"), CancellationToken.None);
+        flagged.Select(d => d.Id).Should().BeEquivalentTo(new[] { openFlaggedLog.Id });
+        flagged[0].IsInterventionOpen.Should().BeTrue();
+
+        var reviewed = await handler.Handle(new GetClinicDispensingLogsQuery(ReviewStatus: "reviewed"), CancellationToken.None);
+        reviewed.Select(d => d.Id).Should().BeEquivalentTo(new[] { cleanReviewedLog.Id, resolvedFlaggedLog.Id });
+        reviewed.Should().OnlyContain(d => !d.IsInterventionOpen);
+
+        var all = await handler.Handle(new GetClinicDispensingLogsQuery(ReviewStatus: "all"), CancellationToken.None);
+        all.Should().HaveCount(5);
+
+        // Legacy unreviewedOnly=true preserved when reviewStatus is omitted
+        var legacyUnreviewed = await handler.Handle(new GetClinicDispensingLogsQuery(UnreviewedOnly: true), CancellationToken.None);
+        legacyUnreviewed.Select(d => d.Id).Should().BeEquivalentTo(new[] { pendingLog.Id });
+    }
+
+    [Fact]
+    public async Task RecordTriageVitals_WhenRecordedByDoctor_SetsDoctorRoleAndRequiresDoctorReviewFalse()
+    {
+        var (db, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(db, sieve);
+        var staffRepo = TestDbHelper.CreateRepository<StaffMember>(db, sieve);
+        var queueRepo = TestDbHelper.CreateRepository<QueueItem>(db, sieve);
+        var vitalsRepo = TestDbHelper.CreateRepository<PatientVitals>(db, sieve);
+        var dispensingRepo = TestDbHelper.CreateRepository<ClinicDispensingLog>(db, sieve);
+
+        var patient = Phase3TestKit.NewPatient(_clinicId, TenantId);
+        var doctor = Phase3TestKit.NewDoctor(_clinicId, TenantId);
+        var nurse = new StaffMember
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            FirstName = "Clara",
+            LastName = "Bautista",
+            Role = StaffRole.Nurse,
+            IsActive = true
+        };
+        await patientRepo.AddAsync(patient);
+        await staffRepo.AddAsync(doctor);
+        await staffRepo.AddAsync(nurse);
+
+        var doctorVisit = new QueueItem
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Santos, Maria",
+            QueueNumber = "D-001",
+            SequenceNumber = 1,
+            QueueDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            VisitType = VisitType.PreventiveHealthAssessment,
+            Priority = QueuePriority.Routine,
+            Status = QueueStatus.Waiting,
+            CheckInTime = DateTime.UtcNow
+        };
+        var nurseVisit = new QueueItem
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Santos, Maria",
+            QueueNumber = "N-001",
+            SequenceNumber = 2,
+            QueueDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            VisitType = VisitType.PreventiveHealthAssessment,
+            Priority = QueuePriority.Routine,
+            Status = QueueStatus.Waiting,
+            CheckInTime = DateTime.UtcNow
+        };
+        await queueRepo.AddAsync(doctorVisit);
+        await queueRepo.AddAsync(nurseVisit);
+        await uow.SaveChangesAsync();
+
+        var triageHandler = new RecordTriageVitalsCommandHandler(
+            queueRepo, vitalsRepo, patientRepo, uow, _clinicContext, null, dispensingRepo, staffRepo);
+
+        // Doctor logs vitals + OTC item -> DispensedByRole = "Doctor", RequiresDoctorReview = false
+        _clinicContext.StaffId.Returns(doctor.Id);
+        var doctorResult = await triageHandler.Handle(new RecordTriageVitalsCommand(
+            QueueItemId: doctorVisit.Id,
+            NurseId: null,
+            RecordedByNurseName: null,
+            SystolicBp: 120,
+            DiastolicBp: 80,
+            HeartRateBpm: 72,
+            TemperatureCelsius: 36.6m,
+            RespiratoryRateBreathsPerMin: 16,
+            OxygenSaturationPercent: 99m,
+            HeightCm: 165m,
+            WeightKg: 60m,
+            PainScore: 1,
+            Notes: "Doctor recorded vitals directly",
+            DispensedItems: new List<TriageDispensedItemInput>
+            {
+                new("Cetirizine", "Medicine", "10mg", "Tablet", 1, "1 tab at bedtime")
+            }), CancellationToken.None);
+
+        doctorResult.DispensedItems.Should().ContainSingle();
+        doctorResult.DispensedItems![0].DispensedByRole.Should().Be("Doctor");
+        doctorResult.DispensedItems![0].DispensedByStaffName.Should().Be("Dr. Ana Cruz");
+        doctorResult.DispensedItems![0].RequiresDoctorReview.Should().BeFalse();
+
+        // Nurse logs vitals + OTC item -> DispensedByRole = "Nurse", RequiresDoctorReview = true
+        _clinicContext.StaffId.Returns(nurse.Id);
+        var nurseResult = await triageHandler.Handle(new RecordTriageVitalsCommand(
+            QueueItemId: nurseVisit.Id,
+            NurseId: nurse.Id,
+            RecordedByNurseName: "Clara Bautista",
+            SystolicBp: 118,
+            DiastolicBp: 76,
+            HeartRateBpm: 74,
+            TemperatureCelsius: 36.8m,
+            RespiratoryRateBreathsPerMin: 16,
+            OxygenSaturationPercent: 99m,
+            HeightCm: 165m,
+            WeightKg: 60m,
+            PainScore: 2,
+            Notes: "Nurse vitals check",
+            DispensedItems: new List<TriageDispensedItemInput>
+            {
+                new("Paracetamol", "Medicine", "500mg", "Tablet", 2, "1 tab q6h PRN")
+            }), CancellationToken.None);
+
+        nurseResult.DispensedItems.Should().ContainSingle();
+        nurseResult.DispensedItems![0].DispensedByRole.Should().Be("Nurse");
+        nurseResult.DispensedItems![0].RequiresDoctorReview.Should().BeTrue();
+
+        // Only the nurse-dispensed item appears in Pending Physician Review
+        var queryHandler = new GetClinicDispensingLogsQueryHandler(dispensingRepo, _clinicContext, queueRepo, vitalsRepo);
+        var pending = await queryHandler.Handle(new GetClinicDispensingLogsQuery(ReviewStatus: "pending"), CancellationToken.None);
+        pending.Should().ContainSingle(d => d.ItemName == "Paracetamol" && d.DispensedByRole == "Nurse");
+    }
+
+    [Fact]
+    public async Task AuditRequestMetadataRegistry_AndCensusExports_CoverDispensingReviewLifecycle()
+    {
+        // 1. AuditRequestMetadataRegistry classification & dynamic severity
+        var reviewDesc = AuditRequestMetadataRegistry.GetDescriptor<ReviewClinicDispensingLogCommand>();
+        reviewDesc.IsAuditable.Should().BeTrue();
+        reviewDesc.Category.Should().Be(ClinicAuditCategories.Clinical);
+        reviewDesc.Action.Should().Be("clinical.dispensing_log.review");
+        reviewDesc.TargetEntityType.Should().Be("ClinicDispensingLog");
+        reviewDesc.ResolveSeverity(new ReviewClinicDispensingLogCommand(Guid.NewGuid(), ReviewNotes: "OK", InterventionFlagged: false))
+            .Should().Be(ClinicAuditSeverities.Routine);
+        reviewDesc.ResolveSeverity(new ReviewClinicDispensingLogCommand(Guid.NewGuid(), ReviewNotes: "Flagged follow-up", InterventionFlagged: true))
+            .Should().Be(ClinicAuditSeverities.Urgent);
+
+        var batchDesc = AuditRequestMetadataRegistry.GetDescriptor<BatchReviewClinicDispensingLogsCommand>();
+        batchDesc.IsAuditable.Should().BeTrue();
+        batchDesc.Category.Should().Be(ClinicAuditCategories.Clinical);
+        batchDesc.Action.Should().Be("clinical.dispensing_log.review_batch");
+        batchDesc.TargetEntityType.Should().Be("ClinicDispensingLog");
+        var batchId1 = Guid.NewGuid();
+        var batchId2 = Guid.NewGuid();
+        var batchFlagCmd = new BatchReviewClinicDispensingLogsCommand(new List<Guid> { batchId1, batchId2 }, "Needs follow-up", InterventionFlagged: true);
+        batchDesc.ResolveSeverity(new BatchReviewClinicDispensingLogsCommand(new List<Guid> { batchId1 }, "OK", InterventionFlagged: false))
+            .Should().Be(ClinicAuditSeverities.Routine);
+        batchDesc.ResolveSeverity(batchFlagCmd).Should().Be(ClinicAuditSeverities.Urgent);
+        batchDesc.TargetEntityIdGetter(batchFlagCmd).Should().Be($"{batchId1} (+1 more)");
+
+        var resolveDesc = AuditRequestMetadataRegistry.GetDescriptor<ResolveDispensingInterventionCommand>();
+        resolveDesc.IsAuditable.Should().BeTrue();
+        resolveDesc.Category.Should().Be(ClinicAuditCategories.Clinical);
+        resolveDesc.Action.Should().Be("clinical.dispensing_log.resolve_intervention");
+        resolveDesc.TargetEntityType.Should().Be("ClinicDispensingLog");
+        resolveDesc.Severity.Should().Be(ClinicAuditSeverities.Routine);
+
+        // 2. AuditLoggingBehavior emits Clinical / Urgent + response PatientId & PatientName for flagged review
+        var auditQueue = Substitute.For<IAuditLogQueue>();
+        auditQueue.TryEnqueue(Arg.Any<AuditLogMessage>()).Returns(true);
+        var httpAccessor = Substitute.For<IHttpContextAccessor>();
+        httpAccessor.HttpContext.Returns(new DefaultHttpContext());
+        var logger = Substitute.For<ILogger<AuditLoggingBehavior<ReviewClinicDispensingLogCommand, ClinicDispensingLogDto>>>();
+        var behavior = new AuditLoggingBehavior<ReviewClinicDispensingLogCommand, ClinicDispensingLogDto>(
+            auditQueue, _clinicContext, httpAccessor, logger);
+
+        var auditedPatientId = Guid.NewGuid();
+        var auditedLogId = Guid.NewGuid();
+        var responseDto = new ClinicDispensingLogDto(
+            Id: auditedLogId,
+            TenantId: TenantId,
+            ClinicId: _clinicId,
+            PatientId: auditedPatientId,
+            PatientName: "Villanueva, Carlo",
+            QueueItemId: Guid.NewGuid(),
+            QueueNumber: "SQ-002",
+            VisitType: "PreventiveHealthAssessment",
+            Source: "NurseVitalsCheck",
+            ConsultationEncounterId: null,
+            PrescriptionItemId: null,
+            PatientVitalsId: null,
+            ItemName: "Paracetamol",
+            ItemCategory: "Medicine",
+            DosageOrSpec: "500mg",
+            FormOrUnit: "Tablet",
+            QuantityDispensed: 2,
+            DirectionsOrInstructions: null,
+            RosCategory: "Neurological",
+            RosCategoryLabel: "Neurological",
+            IsConsultationValidated: true,
+            DispensedByStaffId: null,
+            DispensedByStaffName: "Nurse Clara",
+            DispensedByRole: "Nurse",
+            DispensedAt: DateTime.UtcNow,
+            RequiresDoctorReview: true,
+            ReviewedAt: DateTime.UtcNow,
+            DoctorReviewNotes: "Follow up fever in 24h",
+            InterventionFlagged: true);
+
+        await behavior.Handle(
+            new ReviewClinicDispensingLogCommand(auditedLogId, ReviewNotes: "Follow up fever in 24h", InterventionFlagged: true),
+            _ => Task.FromResult(responseDto),
+            CancellationToken.None);
+
+        auditQueue.Received(1).TryEnqueue(Arg.Is<AuditLogMessage>(m =>
+            m.Category == ClinicAuditCategories.Clinical &&
+            m.Severity == ClinicAuditSeverities.Urgent &&
+            m.Action == "clinical.dispensing_log.review" &&
+            m.TargetEntityType == "ClinicDispensingLog" &&
+            m.TargetEntityId == auditedLogId.ToString() &&
+            m.PatientId == auditedPatientId &&
+            m.PatientName == "Villanueva, Carlo"));
+
+        // 3. Census Report DTO + Excel & PDF Dispensing Ledger Parity
+        var (db, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var queueRepo = TestDbHelper.CreateRepository<QueueItem>(db, sieve);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(db, sieve);
+        var vitalsRepo = TestDbHelper.CreateRepository<PatientVitals>(db, sieve);
+        var consultRepo = TestDbHelper.CreateRepository<ConsultationEncounter>(db, sieve);
+        var procRepo = TestDbHelper.CreateRepository<Procedure>(db, sieve);
+        var invoiceRepo = TestDbHelper.CreateRepository<Invoice>(db, sieve);
+        var settingsRepo = TestDbHelper.CreateRepository<FacilitySettings>(db, sieve);
+        var dispensingRepo = TestDbHelper.CreateRepository<ClinicDispensingLog>(db, sieve);
+
+        var visitDay = new DateTime(2026, 11, 28, 9, 0, 0, DateTimeKind.Utc);
+        var patient = Phase3TestKit.NewPatient(_clinicId, TenantId);
+        patient.FirstName = "Carlo";
+        patient.LastName = "Villanueva";
+        await patientRepo.AddAsync(patient);
+
+        var q = new QueueItem
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Villanueva, Carlo",
+            QueueNumber = "SQ-009",
+            SequenceNumber = 9,
+            QueueDate = DateOnly.FromDateTime(visitDay),
+            VisitType = VisitType.PreventiveHealthAssessment,
+            Priority = QueuePriority.Routine,
+            Status = QueueStatus.Completed,
+            CheckInTime = visitDay,
+            CompletedTime = visitDay.AddMinutes(15)
+        };
+        await queueRepo.AddAsync(q);
+
+        var reviewedAt = visitDay.AddHours(1);
+        var resolvedAt = visitDay.AddHours(2);
+        await dispensingRepo.AddAsync(new ClinicDispensingLog
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            ClinicId = _clinicId,
+            PatientId = patient.Id,
+            PatientName = "Villanueva, Carlo",
+            QueueItemId = q.Id,
+            Source = ClinicDispenseSource.NurseVitalsCheck,
+            ItemName = "Ibuprofen",
+            DosageOrSpec = "400mg",
+            FormOrUnit = "Tablet",
+            QuantityDispensed = 2,
+            DispensedByStaffName = "Nurse Clara",
+            DispensedByRole = "Nurse",
+            DispensedAt = visitDay.AddMinutes(5),
+            RequiresDoctorReview = true,
+            ReviewedAt = reviewedAt,
+            ReviewedByDoctorName = "Dr. Ana Cruz",
+            DoctorReviewNotes = "Verify gastric tolerance",
+            InterventionFlagged = true,
+            InterventionResolvedAt = resolvedAt,
+            InterventionResolvedByName = "Dr. Ana Cruz",
+            InterventionResolutionNotes = "Patient asymptomatic on follow-up call"
+        });
+        await uow.SaveChangesAsync();
+
+        var censusHandler = new GetClinicCensusReportQueryHandler(
+            queueRepo, patientRepo, vitalsRepo, consultRepo, procRepo, invoiceRepo, _clinicContext, settingsRepo, dispensingRepo);
+        var report = await censusHandler.Handle(new GetClinicCensusReportQuery(visitDay.Date, visitDay.Date), CancellationToken.None);
+
+        report.DispensingLedger.Should().ContainSingle();
+        var ledgerItem = report.DispensingLedger![0];
+        ledgerItem.PatientId.Should().Be(patient.Id);
+        ledgerItem.ReviewedAt.Should().Be(reviewedAt);
+        ledgerItem.DoctorReviewNotes.Should().Be("Verify gastric tolerance");
+        ledgerItem.InterventionResolvedAt.Should().Be(resolvedAt);
+        ledgerItem.InterventionResolutionNotes.Should().Be("Patient asymptomatic on follow-up call");
+
+        var settings = new FacilitySettings { TenantId = TenantId, ClinicId = _clinicId, ClinicName = "ClinicEZ Test Facility" };
+        var excelBytes = new ClinicCensusExcelService().GenerateClinicCensusExcel(report, settings);
+        using (var wb = new XLWorkbook(new MemoryStream(excelBytes)))
+        {
+            var ws = wb.Worksheet("Dispensing Ledger");
+            ws.Cell(5, 15).GetString().Should().Be("Review & Resolution Notes");
+            ws.Cell(6, 14).GetString().Should().Contain("Intervention Resolved");
+            ws.Cell(6, 15).GetString().Should().Contain("Verify gastric tolerance");
+            ws.Cell(6, 15).GetString().Should().Contain("Patient asymptomatic on follow-up call");
+        }
+
+        var pdfBytes = new ClinicDocumentPdfService()
+            .GenerateClinicCensusReportPdf(report, settings, "Dr. Ana Cruz");
+        var pdfText = DecodeQuestPdfText(pdfBytes);
+        pdfText.Should().Contain("Verifygastrictolerance");
+        pdfText.Should().Contain("Patientasymptomaticonfollow-upcall");
     }
 
     private static string DecodeQuestPdfText(byte[] pdfBytes)

@@ -244,6 +244,7 @@ export type PatientsScreenProps = StaticScreenProps<
       patientId?: string;
       openRegister?: boolean;
       tab?: ChartTab | string;
+      openChartTab?: ChartTab | string;
       toothNumber?: number | string;
       tooth?: number | string;
     }
@@ -262,7 +263,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     openRegister || rawOpenPatientId === 'quick-action-register'
       ? undefined
       : rawOpenPatientId;
-  const routeTab = routeParams?.tab as ChartTab | undefined;
+  const routeTab = (routeParams?.tab || routeParams?.openChartTab) as ChartTab | undefined;
   const rawRouteTooth = routeParams?.toothNumber ?? routeParams?.tooth;
   const routeToothNumber = useMemo(() => {
     if (rawRouteTooth === undefined || rawRouteTooth === null) return undefined;
@@ -1413,6 +1414,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         openPatientId: undefined,
         patientId: undefined,
         tab: undefined,
+        openChartTab: undefined,
         toothNumber: undefined,
         tooth: undefined,
       });

@@ -208,7 +208,12 @@ public sealed record CensusDispensingLedgerItemDto(
     bool RequiresDoctorReview,
     bool IsReviewedByDoctor,
     string? ReviewedByDoctorName,
-    bool InterventionFlagged
+    bool InterventionFlagged,
+    Guid? PatientId = null,
+    DateTime? ReviewedAt = null,
+    string? DoctorReviewNotes = null,
+    DateTime? InterventionResolvedAt = null,
+    string? InterventionResolutionNotes = null
 );
 
 public static class ClinicCensusBreakdownResolver

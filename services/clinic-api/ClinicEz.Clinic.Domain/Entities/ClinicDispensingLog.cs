@@ -65,4 +65,12 @@ public sealed class ClinicDispensingLog : ClinicScopedEntity
     public DateTime? ReviewedAt { get; set; }
     public string? DoctorReviewNotes { get; set; }
     public bool InterventionFlagged { get; set; }
+
+    /// <summary>
+    /// Resolution tracking for physician-flagged interventions requiring clinical follow-up.
+    /// </summary>
+    public DateTime? InterventionResolvedAt { get; set; }
+    public Guid? InterventionResolvedByStaffId { get; set; }
+    public string? InterventionResolvedByName { get; set; }
+    public string? InterventionResolutionNotes { get; set; }
 }

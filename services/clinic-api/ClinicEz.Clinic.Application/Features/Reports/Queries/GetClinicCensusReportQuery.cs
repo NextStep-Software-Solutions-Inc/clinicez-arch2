@@ -849,7 +849,12 @@ public sealed class GetClinicCensusReportQueryHandler : IRequestHandler<GetClini
                     RequiresDoctorReview: d.RequiresDoctorReview,
                     IsReviewedByDoctor: d.ReviewedAt.HasValue,
                     ReviewedByDoctorName: d.ReviewedByDoctorName,
-                    InterventionFlagged: d.InterventionFlagged
+                    InterventionFlagged: d.InterventionFlagged,
+                    PatientId: d.PatientId,
+                    ReviewedAt: d.ReviewedAt,
+                    DoctorReviewNotes: d.DoctorReviewNotes,
+                    InterventionResolvedAt: d.InterventionResolvedAt,
+                    InterventionResolutionNotes: d.InterventionResolutionNotes
                 ));
             }
 

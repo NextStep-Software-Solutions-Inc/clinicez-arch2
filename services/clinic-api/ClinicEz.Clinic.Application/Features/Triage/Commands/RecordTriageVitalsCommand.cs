@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Helpers;
+using ClinicEz.Clinic.Application.Features.Dispensing.Commands;
 using ClinicEz.Clinic.Application.Features.Dispensing.DTOs;
 using ClinicEz.Clinic.Application.Features.Triage.DTOs;
 using ClinicEz.Clinic.Domain.Common;
@@ -81,6 +82,7 @@ public sealed class RecordTriageVitalsCommandHandler : IRequestHandler<RecordTri
     private readonly IUnitOfWork _unitOfWork;
     private readonly IClinicContext _clinicContext;
     private readonly IRepository<ClinicDispensingLog>? _dispensingLogRepository;
+    private readonly IRepository<StaffMember>? _staffRepository;
 
     public RecordTriageVitalsCommandHandler(
         IRepository<QueueItem> queueRepository,
@@ -89,7 +91,8 @@ public sealed class RecordTriageVitalsCommandHandler : IRequestHandler<RecordTri
         IUnitOfWork unitOfWork,
         IClinicContext clinicContext,
         Application.Common.Interfaces.IWhoZScoreCalculator? zScoreCalculator = null,
-        IRepository<ClinicDispensingLog>? dispensingLogRepository = null)
+        IRepository<ClinicDispensingLog>? dispensingLogRepository = null,
+        IRepository<StaffMember>? staffRepository = null)
     {
         _queueRepository = queueRepository;
         _vitalsRepository = vitalsRepository;
@@ -98,6 +101,7 @@ public sealed class RecordTriageVitalsCommandHandler : IRequestHandler<RecordTri
         _clinicContext = clinicContext;
         _zScoreCalculator = zScoreCalculator;
         _dispensingLogRepository = dispensingLogRepository;
+        _staffRepository = staffRepository;
     }
 
     public Task<TriageVitalsDto> Handle(RecordTriageVitalsCommand request, CancellationToken cancellationToken)
@@ -301,7 +305,8 @@ public sealed class RecordTriageVitalsCommandHandler : IRequestHandler<RecordTri
             queueItem,
             vitals,
             request.DispensedItems,
-            cancellationToken);
+            cancellationToken,
+            _staffRepository ?? (_unitOfWork as IRepositoryProvider)?.GetRepository<StaffMember>());
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -347,7 +352,8 @@ public sealed class RecordTriageVitalsCommandHandler : IRequestHandler<RecordTri
         QueueItem queueItem,
         PatientVitals vitals,
         List<TriageDispensedItemInput>? dispensedItems,
-        CancellationToken ct)
+        CancellationToken ct,
+        IRepository<StaffMember>? staffRepository = null)
     {
         if (dispensingLogRepository == null)
         {
@@ -381,10 +387,55 @@ public sealed class RecordTriageVitalsCommandHandler : IRequestHandler<RecordTri
 
         var unmatchedPreserved = new List<ClinicDispensingLog>(preservedLogs);
         var now = DateTime.UtcNow;
-        var nurseName = !string.IsNullOrWhiteSpace(vitals.RecordedByNurseName)
+
+        StaffMember? actingStaff = null;
+        if (staffRepository != null && clinicContext.StaffId.HasValue && clinicContext.StaffId.Value != Guid.Empty)
+        {
+            actingStaff = await staffRepository
+                .Query(s => s.Id == clinicContext.StaffId.Value && s.ClinicId == clinicContext.ClinicId && !s.IsDeleted)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(ct);
+        }
+
+        if (actingStaff == null && staffRepository != null && vitals.NurseId.HasValue && vitals.NurseId.Value != Guid.Empty)
+        {
+            actingStaff = await staffRepository
+                .Query(s => s.Id == vitals.NurseId.Value && s.ClinicId == clinicContext.ClinicId && !s.IsDeleted)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(ct);
+        }
+
+        string dispensedByRole;
+        bool requiresDoctorReview;
+        if (actingStaff != null)
+        {
+            dispensedByRole = actingStaff.Role.ToString();
+            requiresDoctorReview = actingStaff.Role != StaffRole.Doctor;
+        }
+        else if (!string.IsNullOrWhiteSpace(clinicContext.StaffRole))
+        {
+            var trimmedRole = clinicContext.StaffRole.Trim();
+            var isDoctorRole = string.Equals(trimmedRole, nameof(StaffRole.Doctor), StringComparison.OrdinalIgnoreCase);
+            dispensedByRole = isDoctorRole ? nameof(StaffRole.Doctor) : trimmedRole;
+            requiresDoctorReview = !isDoctorRole;
+        }
+        else
+        {
+            dispensedByRole = "Nurse";
+            requiresDoctorReview = true;
+        }
+
+        var actingStaffName = actingStaff != null
+            ? ReviewClinicDispensingLogCommandHandler.FormatStaffFullName(actingStaff)
+            : null;
+        var staffName = !string.IsNullOrWhiteSpace(vitals.RecordedByNurseName)
             ? vitals.RecordedByNurseName!.Trim()
-            : "Clinic Nurse";
-        var staffId = vitals.NurseId ?? clinicContext.StaffId;
+            : (!string.IsNullOrWhiteSpace(actingStaffName)
+                ? actingStaffName
+                : (!string.IsNullOrWhiteSpace(clinicContext.StaffName)
+                    ? clinicContext.StaffName!.Trim()
+                    : (requiresDoctorReview ? "Clinic Nurse" : "Attending Physician")));
+        var staffId = actingStaff?.Id ?? vitals.NurseId ?? clinicContext.StaffId;
         var createdLogs = new List<ClinicDispensingLog>();
 
         foreach (var item in dispensedItems)
@@ -442,12 +493,12 @@ public sealed class RecordTriageVitalsCommandHandler : IRequestHandler<RecordTri
                 RosCategory = itemRos,
                 IsConsultationValidated = true,
                 DispensedByStaffId = staffId,
-                DispensedByStaffName = nurseName,
-                DispensedByRole = "Nurse",
+                DispensedByStaffName = staffName,
+                DispensedByRole = dispensedByRole,
                 DispensedAt = now,
-                RequiresDoctorReview = true,
+                RequiresDoctorReview = requiresDoctorReview,
                 CreatedAt = now,
-                CreatedBy = nurseName
+                CreatedBy = staffName
             };
 
             await dispensingLogRepository.AddAsync(log, ct);

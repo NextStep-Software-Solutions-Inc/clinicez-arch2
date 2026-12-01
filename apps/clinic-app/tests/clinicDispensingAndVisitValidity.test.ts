@@ -711,9 +711,13 @@ describe('Clinic Stock & OTC Dispensing, ROS Association & Visit Validity Suite'
       expect(timelineSource).toContain('Draft — Sign encounter to validate Rx');
     });
 
-    test('5.3 Dashboard & Queue screens wire nurse OTC async physician review queue, Vitals-to-Consultation escalation, and Census Dispensing Ledger', () => {
+    test('5.3 Dashboard & Queue screens wire nurse OTC physician review queue, Vitals-to-Consultation escalation, and Census Dispensing Ledger', () => {
       const dashboardSource = fs.readFileSync(
         path.join(APP_ROOT, 'navigation/screens/Dashboard.screen.tsx'),
+        'utf-8',
+      );
+      const modalSource = fs.readFileSync(
+        path.join(APP_ROOT, 'components/dashboard/OtcDispensingReviewModal.tsx'),
         'utf-8',
       );
       const queueSource = fs.readFileSync(
@@ -722,7 +726,11 @@ describe('Clinic Stock & OTC Dispensing, ROS Association & Visit Validity Suite'
       );
 
       expect(dashboardSource).toContain('clinicService.getDispensingLogs');
-      expect(dashboardSource).toContain('clinicService.reviewDispensingLog');
+      expect(dashboardSource).toContain('OtcReviewBanner');
+      expect(dashboardSource).toContain('OtcDispensingReviewModal');
+      expect(modalSource).toContain('clinicService.reviewDispensingLog');
+      expect(modalSource).toContain('clinicService.reviewDispensingLogsBatch');
+      expect(modalSource).toContain('clinicService.resolveDispensingIntervention');
       expect(dashboardSource).toContain('Clinic Medicine & Supply Dispensing Ledger');
       expect(dashboardSource).toContain('escalateToConsultation');
       expect(dashboardSource).toContain('isVisitTypeEligibleForOtcDispensing');
@@ -1375,6 +1383,499 @@ describe('Clinic Stock & OTC Dispensing, ROS Association & Visit Validity Suite'
       expect(dashboardSource).toContain("{ value: 'DISPENSING_LEDGER', label: 'Dispensing ledger' }");
       expect(dashboardSource).toContain('census-server-pagination');
       expect(dashboardSource).toContain('resolveCensusIsolatedServiceRows(item, dispensingLedger)');
+    });
+  });
+
+  describe('7. OTC Dispensing UI Redesign, Visit Grouping, RBAC, Validation & Patient Chart Visibility', () => {
+    const samplePendingVisitLogs: any[] = [
+      {
+        id: 'log-otc-1',
+        tenantId: 'tenant-1',
+        clinicId: 'clinic-1',
+        patientId: 'pat-carlo',
+        patientName: 'Villanueva, Carlo R.',
+        queueItemId: 'queue-sq-002',
+        queueNumber: 'SQ-002',
+        source: 'NurseVitalsCheck',
+        itemName: 'Paracetamol',
+        itemCategory: 'Medicine',
+        dosageOrSpec: '500mg',
+        formOrUnit: 'tablet',
+        quantityDispensed: 2,
+        directionsOrInstructions: '1 tab every 6 hours PRN fever',
+        rosCategory: 'Neurological',
+        rosCategoryLabel: 'Neurological',
+        isConsultationValidated: false,
+        dispensedByStaffName: 'Wave Ambray',
+        dispensedByRole: 'Nurse',
+        dispensedAt: '2026-11-27T13:52:00Z',
+        chiefComplaint: 'Low-grade fever and mild headache since morning',
+        vitalsSummary: 'BP 118/76 • HR 82 • Temp 37.9°C',
+        preAssessmentNotes: 'Alert, oriented, hydrated; no meningeal signs or rash.',
+        homeInstructions: 'Increase oral fluids and rest',
+        requiresDoctorReview: true,
+        reviewedAt: null,
+        interventionFlagged: false,
+      },
+      {
+        id: 'log-otc-2',
+        tenantId: 'tenant-1',
+        clinicId: 'clinic-1',
+        patientId: 'pat-carlo',
+        patientName: 'Villanueva, Carlo R.',
+        queueItemId: 'queue-sq-002',
+        queueNumber: 'SQ-002',
+        source: 'NurseVitalsCheck',
+        itemName: 'Sterile Gauze Pad',
+        itemCategory: 'MedicalSupply',
+        dosageOrSpec: '4x4 in',
+        formOrUnit: 'pcs',
+        quantityDispensed: 4,
+        directionsOrInstructions: 'Cover minor forearm abrasion',
+        rosCategory: 'Dermatologic',
+        rosCategoryLabel: 'Dermatologic',
+        isConsultationValidated: false,
+        dispensedByStaffName: 'Wave Ambray',
+        dispensedByRole: 'Nurse',
+        dispensedAt: '2026-11-27T13:54:00Z',
+        chiefComplaint: 'Low-grade fever and mild headache since morning',
+        vitalsSummary: 'BP 118/76 • HR 82 • Temp 37.9°C',
+        preAssessmentNotes: 'Alert, oriented, hydrated; no meningeal signs or rash.',
+        requiresDoctorReview: true,
+        reviewedAt: null,
+        interventionFlagged: false,
+      },
+      {
+        id: 'log-otc-3',
+        tenantId: 'tenant-1',
+        clinicId: 'clinic-1',
+        patientId: 'pat-elena',
+        patientName: 'Mendoza, Elena',
+        queueItemId: '',
+        queueNumber: 'SQ-009',
+        source: 'NurseVitalsCheck',
+        itemName: 'Oral Rehydration Salts',
+        itemCategory: 'Medicine',
+        dosageOrSpec: '20.5g',
+        formOrUnit: 'sachet',
+        quantityDispensed: 2,
+        directionsOrInstructions: 'Dissolve 1 sachet in 1L water',
+        rosCategory: 'Gastrointestinal',
+        rosCategoryLabel: 'Gastrointestinal',
+        isConsultationValidated: false,
+        dispensedByStaffName: 'Wave Ambray',
+        dispensedByRole: 'Nurse',
+        dispensedAt: '2026-11-27T14:10:00Z',
+        chiefComplaint: 'Mild loose stools x2 episodes',
+        requiresDoctorReview: true,
+        reviewedAt: null,
+        interventionFlagged: false,
+      },
+    ];
+
+    const sampleFlaggedLog: any = {
+      id: 'log-flagged-1',
+      tenantId: 'tenant-1',
+      clinicId: 'clinic-1',
+      patientId: 'pat-marco',
+      patientName: 'Reyes, Marco',
+      queueItemId: 'queue-sq-004',
+      queueNumber: 'SQ-004',
+      source: 'NurseVitalsCheck',
+      itemName: 'Ibuprofen',
+      itemCategory: 'Medicine',
+      dosageOrSpec: '400mg',
+      formOrUnit: 'tablet',
+      quantityDispensed: 2,
+      rosCategory: 'Gastrointestinal',
+      rosCategoryLabel: 'Gastrointestinal',
+      isConsultationValidated: false,
+      dispensedByStaffName: 'Wave Ambray',
+      dispensedByRole: 'Nurse',
+      dispensedAt: '2026-11-27T10:15:00Z',
+      chiefComplaint: 'Joint ache',
+      requiresDoctorReview: true,
+      reviewedByDoctorName: 'Dr. Elena Cruz',
+      reviewedAt: '2026-11-27T11:00:00Z',
+      doctorReviewNotes: 'Patient has history of gastritis; call to switch to paracetamol.',
+      interventionFlagged: true,
+      interventionResolvedAt: null,
+      isInterventionOpen: true,
+    };
+
+    const sampleResolvedLog: any = {
+      ...sampleFlaggedLog,
+      id: 'log-resolved-1',
+      patientName: 'Santos, Sofia',
+      interventionResolvedAt: '2026-11-27T12:30:00Z',
+      interventionResolvedByName: 'Dr. Elena Cruz',
+      interventionResolutionNotes: 'Contacted patient; advised to discontinue NSAID and return if pain persists.',
+      isInterventionOpen: false,
+    };
+
+    test('7.1 groupDispensingLogsByVisit groups multi-item visits into 1 visit card and falls back to patientId + date when queueItemId is empty', async () => {
+      const { groupDispensingLogsByVisit } = await import('../components/dashboard/OtcDispensingReviewModal');
+
+      const groups = groupDispensingLogsByVisit(samplePendingVisitLogs);
+      expect(groups).toHaveLength(2);
+
+      expect(groups[0].groupKey).toBe('queue-sq-002');
+      expect(groups[0].queueNumber).toBe('SQ-002');
+      expect(groups[0].patientName).toBe('Villanueva, Carlo R.');
+      expect(groups[0].logs).toHaveLength(2);
+      expect(groups[0].dispensedAt).toBe('2026-11-27T13:54:00Z');
+      expect(groups[0].preAssessmentNotes).toBe('Alert, oriented, hydrated; no meningeal signs or rash.');
+
+      expect(groups[1].groupKey).toBe('pat-elena::2026-11-27');
+      expect(groups[1].logs).toHaveLength(1);
+    });
+
+    test('7.2 OtcReviewBanner renders pending + flagged badges, plain copy without jargon, and role-aware CTA', async () => {
+      const { default: OtcReviewBanner } = await import('../components/dashboard/OtcReviewBanner');
+
+      // Hidden when both counts are zero
+      const emptyHtml = renderToStaticMarkup(
+        React.createElement(OtcReviewBanner, {
+          pendingCount: 0,
+          flaggedCount: 0,
+          canReview: true,
+          onOpenReviewModal: () => {},
+        }),
+      );
+      expect(emptyHtml).toBe('');
+
+      // Reviewer (Doctor / Admin) with pending + flagged counts
+      const reviewerHtml = renderToStaticMarkup(
+        React.createElement(OtcReviewBanner, {
+          pendingCount: 3,
+          flaggedCount: 1,
+          canReview: true,
+          onOpenReviewModal: () => {},
+        }),
+      );
+      expect(reviewerHtml).toContain('Nurse OTC &amp; Supply Dispensing');
+      expect(reviewerHtml).toContain('3 awaiting review');
+      expect(reviewerHtml).toContain('1 follow-up flagged');
+      expect(reviewerHtml).toContain('Routine OTC medicines and supplies logged during nurse vitals checks.');
+      expect(reviewerHtml).not.toContain('asynchronously');
+      expect(reviewerHtml).toContain('Review Dispensed OTC');
+
+      // Read-only Nurse (triage:read without consultations:sign)
+      const nurseHtml = renderToStaticMarkup(
+        React.createElement(OtcReviewBanner, {
+          pendingCount: 2,
+          flaggedCount: 0,
+          canReview: false,
+          onOpenReviewModal: () => {},
+        }),
+      );
+      expect(nurseHtml).toContain('2 awaiting review');
+      expect(nurseHtml).not.toContain('follow-up flagged');
+      expect(nurseHtml).toContain('View Pending OTC');
+      expect(nurseHtml).not.toContain('Review Dispensed OTC');
+    });
+
+    test('7.3 OtcDispensingReviewModal renders 3 Tabs, visit-grouped Pending cards with preAssessmentNotes, reviewer actions for Doctor & Admin, read-only mode for Nurse, Flagged Follow-Up & Reviewed tabs', async () => {
+      const {
+        default: OtcDispensingReviewModal,
+        validateClinicalNoteRequired,
+      } = await import('../components/dashboard/OtcDispensingReviewModal');
+
+      // Pending tab for reviewer (Doctor or Clinic Admin with consultations:sign)
+      const reviewerPendingHtml = renderToStaticMarkup(
+        React.createElement(OtcDispensingReviewModal, {
+          visible: true,
+          onClose: () => {},
+          canReview: true,
+          initialTab: 'pending',
+          initialPendingLogs: samplePendingVisitLogs,
+          initialFlaggedLogs: [sampleFlaggedLog],
+          initialReviewedLogs: [sampleResolvedLog],
+          skipAutoFetch: true,
+          onOpenPatientChart: () => {},
+        }),
+      );
+      // 3 canonical tabs
+      expect(reviewerPendingHtml).toContain('Pending Review');
+      expect(reviewerPendingHtml).toContain('Flagged Follow-Up');
+      expect(reviewerPendingHtml).toContain('Reviewed');
+      // Visit grouping: Carlo's 2 items share ONE card with Approve Visit (2)
+      expect(reviewerPendingHtml).toContain('otc-visit-card-queue-sq-002');
+      expect(reviewerPendingHtml).toContain('Villanueva, Carlo R.');
+      expect(reviewerPendingHtml).toContain('Paracetamol 500mg — 2 tablet');
+      expect(reviewerPendingHtml).toContain('Sterile Gauze Pad 4x4 in — 4 pcs');
+      expect(reviewerPendingHtml).toContain('Pre-Assessment Notes:');
+      expect(reviewerPendingHtml).toContain('Alert, oriented, hydrated; no meningeal signs or rash.');
+      expect(reviewerPendingHtml).toContain('Approve Visit (2)');
+      expect(reviewerPendingHtml).toContain('Mark Reviewed');
+      expect(reviewerPendingHtml).toContain('Flag Follow-Up');
+      expect(reviewerPendingHtml).toContain('Open Chart');
+      expect(reviewerPendingHtml).toContain('Add note or review individual items');
+      expect(reviewerPendingHtml).toContain('otc-modal-refresh-btn');
+
+      // Read-only Nurse view hides write controls
+      const nursePendingHtml = renderToStaticMarkup(
+        React.createElement(OtcDispensingReviewModal, {
+          visible: true,
+          onClose: () => {},
+          canReview: false,
+          initialTab: 'pending',
+          initialPendingLogs: samplePendingVisitLogs,
+          initialFlaggedLogs: [sampleFlaggedLog],
+          initialReviewedLogs: [],
+          skipAutoFetch: true,
+          onOpenPatientChart: () => {},
+        }),
+      );
+      expect(nursePendingHtml).toContain('Awaiting Physician Review');
+      expect(nursePendingHtml).toContain('Open Chart');
+      expect(nursePendingHtml).not.toContain('Approve Visit (2)');
+      expect(nursePendingHtml).not.toContain('Flag Follow-Up');
+
+      // Flagged Follow-Up tab shows warning callout and resolution CTA
+      const flaggedHtml = renderToStaticMarkup(
+        React.createElement(OtcDispensingReviewModal, {
+          visible: true,
+          onClose: () => {},
+          canReview: true,
+          initialTab: 'flagged',
+          initialPendingLogs: [],
+          initialFlaggedLogs: [sampleFlaggedLog],
+          initialReviewedLogs: [sampleResolvedLog],
+          skipAutoFetch: true,
+          onOpenPatientChart: () => {},
+        }),
+      );
+      expect(flaggedHtml).toContain('Reyes, Marco');
+      expect(flaggedHtml).toContain('Dr. Elena Cruz');
+      expect(flaggedHtml).toContain('Patient has history of gastritis; call to switch to paracetamol.');
+      expect(flaggedHtml).toContain('Mark Follow-Up Resolved');
+
+      // Reviewed tab shows reviewer attribution and resolved follow-up details
+      const reviewedHtml = renderToStaticMarkup(
+        React.createElement(OtcDispensingReviewModal, {
+          visible: true,
+          onClose: () => {},
+          canReview: true,
+          initialTab: 'reviewed',
+          initialPendingLogs: [],
+          initialFlaggedLogs: [],
+          initialReviewedLogs: [sampleResolvedLog],
+          skipAutoFetch: true,
+          onOpenPatientChart: () => {},
+        }),
+      );
+      expect(reviewedHtml).toContain('Santos, Sofia');
+      expect(reviewedHtml).toContain('Follow-Up Resolved');
+      expect(reviewedHtml).toContain('Reviewed by Dr. Elena Cruz');
+      expect(reviewedHtml).toContain('Contacted patient; advised to discontinue NSAID and return if pain persists.');
+
+      // Required clinical note client-side validation for flag & resolve
+      expect(validateClinicalNoteRequired('', 'flag')).toContain('clinical follow-up note');
+      expect(validateClinicalNoteRequired('   ', 'flag')).toContain('clinical follow-up note');
+      expect(validateClinicalNoteRequired('Check BP tomorrow', 'flag')).toBeNull();
+      expect(validateClinicalNoteRequired('', 'resolve')).toContain('resolution note');
+      expect(validateClinicalNoteRequired('   ', 'resolve')).toContain('resolution note');
+      expect(validateClinicalNoteRequired('Patient called and cleared', 'resolve')).toBeNull();
+    });
+
+    test('7.4 PatientOtcDispensingCard renders vitalsHistory dispensedItems across all statuses, shows physician controls when authorized, and hides when empty', async () => {
+      const {
+        default: PatientOtcDispensingCard,
+        extractPatientOtcDispensingEntries,
+      } = await import('../components/chart/PatientOtcDispensingCard');
+
+      // Renders nothing when patient has no nurse-dispensed OTC items
+      const emptyHtml = renderToStaticMarkup(
+        React.createElement(PatientOtcDispensingCard, {
+          vitalsHistory: [
+            {
+              id: 'v-empty',
+              tenantId: 't1',
+              clinicId: 'c1',
+              queueItemId: 'q1',
+              patientId: 'p1',
+              recordedAt: '2026-11-27T08:00:00Z',
+              dispensedItems: [],
+            },
+          ],
+          canReviewOverride: true,
+        }),
+      );
+      expect(emptyHtml).toBe('');
+
+      const vitalsWithItems: any[] = [
+        {
+          id: 'v-1',
+          tenantId: 't1',
+          clinicId: 'c1',
+          queueItemId: 'queue-sq-002',
+          patientId: 'pat-carlo',
+          recordedAt: '2026-11-27T13:52:00Z',
+          recordedByNurseName: 'Wave Ambray',
+          chiefComplaint: 'Low-grade fever',
+          dispensedItems: [samplePendingVisitLogs[0], sampleFlaggedLog, sampleResolvedLog],
+        },
+      ];
+
+      expect(extractPatientOtcDispensingEntries(vitalsWithItems)).toHaveLength(3);
+
+      // Physician / Admin view sees status badges and inline controls
+      const doctorHtml = renderToStaticMarkup(
+        React.createElement(PatientOtcDispensingCard, {
+          vitalsHistory: vitalsWithItems,
+          canReviewOverride: true,
+        }),
+      );
+      expect(doctorHtml).toContain('Nurse OTC &amp; Supply Dispensing');
+      expect(doctorHtml).toContain('Paracetamol 500mg — 2 tablet');
+      expect(doctorHtml).toContain('Pending MD Review');
+      expect(doctorHtml).toContain('Follow-Up Flagged');
+      expect(doctorHtml).toContain('Follow-Up Resolved');
+      expect(doctorHtml).toContain('Mark Reviewed');
+      expect(doctorHtml).toContain('Flag Follow-Up');
+      expect(doctorHtml).toContain('Resolve Follow-Up');
+
+      // Nurse read-only view hides write controls
+      const nurseHtml = renderToStaticMarkup(
+        React.createElement(PatientOtcDispensingCard, {
+          vitalsHistory: vitalsWithItems,
+          canReviewOverride: false,
+        }),
+      );
+      expect(nurseHtml).toContain('Pending MD Review');
+      expect(nurseHtml).not.toContain('Mark Reviewed');
+      expect(nurseHtml).not.toContain('Flag Follow-Up');
+      expect(nurseHtml).not.toContain('Resolve Follow-Up');
+
+      // Real AuthContext + StaffContext RBAC verification (no override): Admin + Doctor can review; Nurse cannot
+      const { PERMISSIONS } = await import('../constants/permissions');
+      const prevAuth = (globalThis as any).__mockAuthContext;
+      const prevStaff = (globalThis as any).__mockStaffContext;
+      try {
+        // Clinic Admin with consultations:sign
+        (globalThis as any).__mockAuthContext = {
+          user: { id: 'u-admin', name: 'Admin User', role: 'Admin' },
+          permissions: [PERMISSIONS.triageRead, PERMISSIONS.consultationsSign],
+        };
+        (globalThis as any).__mockStaffContext = {
+          current: { id: 's-admin', role: 'Admin' },
+        };
+        const adminHtml = renderToStaticMarkup(
+          React.createElement(PatientOtcDispensingCard, { vitalsHistory: vitalsWithItems }),
+        );
+        expect(adminHtml).toContain('Mark Reviewed');
+        expect(adminHtml).toContain('Resolve Follow-Up');
+
+        // Doctor with consultations:sign
+        (globalThis as any).__mockAuthContext = {
+          user: { id: 'u-doc', name: 'Dr. Cruz', role: 'Doctor' },
+          permissions: [PERMISSIONS.triageRead, PERMISSIONS.consultationsSign],
+        };
+        (globalThis as any).__mockStaffContext = {
+          current: { id: 's-doc', role: 'Doctor' },
+        };
+        const realDoctorHtml = renderToStaticMarkup(
+          React.createElement(PatientOtcDispensingCard, { vitalsHistory: vitalsWithItems }),
+        );
+        expect(realDoctorHtml).toContain('Mark Reviewed');
+
+        // Nurse without consultations:sign
+        (globalThis as any).__mockAuthContext = {
+          user: { id: 'u-nurse', name: 'Wave Ambray', role: 'Nurse' },
+          permissions: [PERMISSIONS.triageRead, PERMISSIONS.triageWrite],
+        };
+        (globalThis as any).__mockStaffContext = {
+          current: { id: 's-nurse', role: 'Nurse' },
+        };
+        const realNurseHtml = renderToStaticMarkup(
+          React.createElement(PatientOtcDispensingCard, { vitalsHistory: vitalsWithItems }),
+        );
+        expect(realNurseHtml).not.toContain('Mark Reviewed');
+        expect(realNurseHtml).not.toContain('Resolve Follow-Up');
+      } finally {
+        (globalThis as any).__mockAuthContext = prevAuth;
+        (globalThis as any).__mockStaffContext = prevStaff;
+      }
+    });
+
+    test('7.5 clinicService supports reviewStatus filter, reviewDispensingLogsBatch, and resolveDispensingIntervention contracts', async () => {
+      const origGet = clinicApiClient.get;
+      const origPost = clinicApiClient.post;
+      const mockGet = mock(() => Promise.resolve([[], null]));
+      const mockPost = mock((url: string) =>
+        url.includes('review-batch')
+          ? Promise.resolve([[{ id: 'log-1', reviewedAt: '2026-11-27T14:00:00Z' }], null])
+          : Promise.resolve([{ id: 'log-1', interventionResolvedAt: '2026-11-27T15:00:00Z' }, null]),
+      );
+      (clinicApiClient as any).get = mockGet;
+      (clinicApiClient as any).post = mockPost;
+
+      try {
+        await clinicService.getDispensingLogs({ reviewStatus: 'flagged' });
+        expect(mockGet).toHaveBeenCalledWith('/dispensing-logs?reviewStatus=flagged');
+
+        const [batchRes, batchErr] = await clinicService.reviewDispensingLogsBatch({
+          logIds: ['log-1', 'log-2'],
+          reviewNotes: 'Routine OTC relief verified',
+          interventionFlagged: false,
+        });
+        expect(batchErr).toBeNull();
+        expect(batchRes).toHaveLength(1);
+        expect(mockPost).toHaveBeenCalledWith('/dispensing-logs/review-batch', {
+          logIds: ['log-1', 'log-2'],
+          reviewNotes: 'Routine OTC relief verified',
+          interventionFlagged: false,
+        });
+
+        const [resolveRes, resolveErr] = await clinicService.resolveDispensingIntervention('log-flagged-1', {
+          resolutionNotes: 'Patient contacted and stable.',
+        });
+        expect(resolveErr).toBeNull();
+        expect(resolveRes?.interventionResolvedAt).toBe('2026-11-27T15:00:00Z');
+        expect(mockPost).toHaveBeenCalledWith('/dispensing-logs/log-flagged-1/resolve-intervention', {
+          resolutionNotes: 'Patient contacted and stable.',
+        });
+      } finally {
+        (clinicApiClient as any).get = origGet;
+        (clinicApiClient as any).post = origPost;
+      }
+    });
+
+    test('7.6 Dashboard RBAC gating prevents 403s for non-triage/non-reports roles, unlocks Admin reviewers, and resolves ledger badge states', () => {
+      const dashboardSource = fs.readFileSync(
+        path.join(APP_ROOT, 'navigation/screens/Dashboard.screen.tsx'),
+        'utf-8',
+      );
+      const summaryTabSource = fs.readFileSync(
+        path.join(APP_ROOT, 'components/chart/ExecutiveSummaryTab.tsx'),
+        'utf-8',
+      );
+
+      // Permission gating in Dashboard
+      expect(dashboardSource).toContain('usePermission(PERMISSIONS.triageRead)');
+      expect(dashboardSource).toContain('usePermission(PERMISSIONS.consultationsSign)');
+      expect(dashboardSource).toContain('usePermission(PERMISSIONS.reportsRead)');
+      expect(dashboardSource).toContain("currentStaff?.role === 'Admin'");
+      expect(dashboardSource).toContain("user?.role === 'Admin'");
+      expect(dashboardSource).toContain("reviewStatus: 'pending'");
+      expect(dashboardSource).toContain("reviewStatus: 'flagged'");
+      expect(dashboardSource).toContain("openChartTab: 'summary'");
+      expect(dashboardSource).toContain('entry.doctorReviewNotes');
+      expect(dashboardSource).toContain('entry.interventionResolutionNotes');
+      expect(summaryTabSource).toContain('PatientOtcDispensingCard');
+
+      // Resolved flagged intervention maps to Follow-Up Resolved (success) in ledger meta
+      const resolvedLedgerMeta = resolveCensusLedgerEntryMeta({
+        source: 'Nurse Vitals Check',
+        itemCategory: 'Medicine',
+        isReviewedByDoctor: true,
+        reviewedByDoctorName: 'Dr. Santos',
+        interventionFlagged: true,
+        interventionResolvedAt: '2026-11-27T15:00:00Z',
+      });
+      expect(resolvedLedgerMeta.reviewBadgeLabel).toBe('Follow-Up Resolved (Dr. Santos)');
+      expect(resolvedLedgerMeta.reviewBadgeVariant).toBe('success');
     });
   });
 });

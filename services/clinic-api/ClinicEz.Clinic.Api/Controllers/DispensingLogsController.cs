@@ -35,7 +35,8 @@ public sealed class DispensingLogsController : ControllerBase
         [FromQuery] Guid? queueItemId,
         [FromQuery] string? rosCategory,
         [FromQuery] string? search,
-        CancellationToken ct)
+        [FromQuery] string? reviewStatus = null,
+        CancellationToken ct = default)
     {
         var result = await _sender.Send(new GetClinicDispensingLogsQuery(
             startDate,
@@ -45,7 +46,8 @@ public sealed class DispensingLogsController : ControllerBase
             patientId,
             queueItemId,
             rosCategory,
-            search), ct);
+            search,
+            reviewStatus), ct);
 
         return Ok(ApiResponse<IReadOnlyList<ClinicDispensingLogDto>>.Success(result));
     }
@@ -66,6 +68,38 @@ public sealed class DispensingLogsController : ControllerBase
 
         return Ok(ApiResponse<ClinicDispensingLogDto>.Success(result, "Dispensing log reviewed by physician."));
     }
+
+    [HttpPost("review-batch")]
+    [HasPermission(ClinicPermissions.ConsultationsSign)]
+    public async Task<ActionResult<ApiResponse<List<ClinicDispensingLogDto>>>> BatchReviewDispensingLogs(
+        [FromBody] BatchReviewDispensingLogsRequest request,
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new BatchReviewClinicDispensingLogsCommand(
+            request.LogIds,
+            request.ReviewNotes,
+            request.InterventionFlagged), ct);
+
+        var message = result.Count == 1
+            ? "1 dispensing log reviewed by physician."
+            : $"{result.Count} dispensing logs reviewed by physician.";
+
+        return Ok(ApiResponse<List<ClinicDispensingLogDto>>.Success(result, message));
+    }
+
+    [HttpPost("{id:guid}/resolve-intervention")]
+    [HasPermission(ClinicPermissions.ConsultationsSign)]
+    public async Task<ActionResult<ApiResponse<ClinicDispensingLogDto>>> ResolveDispensingIntervention(
+        Guid id,
+        [FromBody] ResolveDispensingInterventionRequest request,
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new ResolveDispensingInterventionCommand(
+            id,
+            request.ResolutionNotes), ct);
+
+        return Ok(ApiResponse<ClinicDispensingLogDto>.Success(result, "Dispensing intervention marked as resolved."));
+    }
 }
 
 public sealed record ReviewDispensingLogRequest(
@@ -73,3 +107,11 @@ public sealed record ReviewDispensingLogRequest(
     string? DoctorName = null,
     string? ReviewNotes = null,
     bool InterventionFlagged = false);
+
+public sealed record BatchReviewDispensingLogsRequest(
+    List<Guid> LogIds,
+    string? ReviewNotes = null,
+    bool InterventionFlagged = false);
+
+public sealed record ResolveDispensingInterventionRequest(
+    string ResolutionNotes);

@@ -425,6 +425,20 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<bool>("InterventionFlagged")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("InterventionResolutionNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTime?>("InterventionResolvedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("InterventionResolvedByName")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<Guid?>("InterventionResolvedByStaffId")
+                        .HasColumnType("uuid");
+
                     b.Property<bool>("IsConsultationValidated")
                         .HasColumnType("boolean");
 
@@ -514,6 +528,8 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasIndex("ClinicId", "QueueItemId");
 
                     b.HasIndex("ClinicId", "RequiresDoctorReview", "ReviewedAt");
+
+                    b.HasIndex("ClinicId", "RequiresDoctorReview", "InterventionFlagged", "InterventionResolvedAt");
 
                     b.ToTable("ClinicDispensingLogs", "public");
                 });

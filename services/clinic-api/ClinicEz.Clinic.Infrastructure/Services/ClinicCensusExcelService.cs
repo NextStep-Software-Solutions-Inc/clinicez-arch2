@@ -621,7 +621,8 @@ public sealed class ClinicCensusExcelService : IClinicCensusExcelService
                 "ROS Category",
                 "Directions / Home Instructions",
                 "Dispensed By",
-                "Doctor Review"
+                "Doctor Review",
+                "Review & Resolution Notes"
             };
 
             ws3.Row(5).Height = 26;
@@ -656,13 +657,25 @@ public sealed class ClinicCensusExcelService : IClinicCensusExcelService
                 ws3.Cell(lRow, 13).SetValue($"{entry.DispensedByStaffName} ({entry.DispensedByRole})");
                 var reviewText = !entry.RequiresDoctorReview
                     ? "Doctor Dispensed"
-                    : (entry.IsReviewedByDoctor
-                        ? $"Reviewed by {entry.ReviewedByDoctorName ?? "MD"}{(entry.InterventionFlagged ? " [Intervention]" : "")}"
-                        : "Pending MD Review");
+                    : (!entry.IsReviewedByDoctor
+                        ? "Pending MD Review"
+                        : (entry.InterventionFlagged
+                            ? (entry.InterventionResolvedAt.HasValue
+                                ? $"Intervention Resolved (Reviewed by {entry.ReviewedByDoctorName ?? "MD"})"
+                                : $"Flagged by {entry.ReviewedByDoctorName ?? "MD"} [Open Intervention]")
+                            : $"Reviewed by {entry.ReviewedByDoctorName ?? "MD"}"));
                 ws3.Cell(lRow, 14).SetValue(reviewText);
+
+                var noteParts = new System.Collections.Generic.List<string>();
+                if (!string.IsNullOrWhiteSpace(entry.DoctorReviewNotes))
+                    noteParts.Add(entry.DoctorReviewNotes.Trim());
+                if (!string.IsNullOrWhiteSpace(entry.InterventionResolutionNotes))
+                    noteParts.Add($"Resolution: {entry.InterventionResolutionNotes.Trim()}");
+                ws3.Cell(lRow, 15).SetValue(noteParts.Count > 0 ? string.Join(" | ", noteParts) : "—");
 
                 var lr = ws3.Range(lRow, 1, lRow, ledgerHeaders.Length);
                 lr.Style.Fill.BackgroundColor = bg;
+                lr.Style.Alignment.WrapText = true;
                 lr.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
                 lr.Style.Border.InsideBorderColor = LightBorder;
                 lr.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;

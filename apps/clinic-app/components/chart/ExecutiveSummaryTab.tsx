@@ -4,6 +4,7 @@ import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Icon, EmptyState, Button, StatCard, type BadgeVariant } from '../ui';
 import { ensureChartMotionStyles } from './chartMotion';
 import { collectOngoingMedications } from './ongoingMedications';
+import PatientOtcDispensingCard from './PatientOtcDispensingCard';
 
 export function formatLabOrderStatusBadge(status?: string | null): {
   label: string;
@@ -284,6 +285,14 @@ export default function ExecutiveSummaryTab({
           style={styles.statCardItem}
         />
       </View>
+
+      {/* ========================================================================= */}
+      {/* NURSE OTC & SUPPLY DISPENSING (ONLY SHOWN WHEN PATIENT HAS OTC LOGS)      */}
+      {/* ========================================================================= */}
+      <PatientOtcDispensingCard
+        vitalsHistory={chart?.vitalsHistory}
+        onRefreshChart={onRefreshChart}
+      />
 
       {/* ========================================================================= */}
       {/* 4-QUADRANT GRID                                                           */}

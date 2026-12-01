@@ -459,11 +459,17 @@ export interface ClinicDispensingLogRecord {
   preAssessmentNotes?: string | null;
   homeInstructions?: string | null;
   requiresDoctorReview: boolean;
+  isDoctorReviewed?: boolean;
   reviewedByDoctorId?: string | null;
   reviewedByDoctorName?: string | null;
   reviewedAt?: string | null;
   doctorReviewNotes?: string | null;
   interventionFlagged: boolean;
+  interventionResolvedAt?: string | null;
+  interventionResolvedByStaffId?: string | null;
+  interventionResolvedByName?: string | null;
+  interventionResolutionNotes?: string | null;
+  isInterventionOpen?: boolean;
 }
 
 export interface TriageVitals {
@@ -2389,6 +2395,7 @@ export function resolveCensusIsolatedServiceRows(
 export interface CensusDispensingLedgerEntry {
   id: string;
   dispensedAt: string;
+  patientId?: string;
   queueItemId?: string | null;
   queueNumber?: string | null;
   patientName: string;
@@ -2408,7 +2415,10 @@ export interface CensusDispensingLedgerEntry {
   isReviewedByDoctor?: boolean;
   reviewedAt?: string | null;
   reviewedByDoctorName?: string | null;
+  doctorReviewNotes?: string | null;
   interventionFlagged?: boolean;
+  interventionResolvedAt?: string | null;
+  interventionResolutionNotes?: string | null;
 }
 
 export interface ResolvedCensusLedgerEntryMeta {
@@ -2430,6 +2440,7 @@ export function resolveCensusLedgerEntryMeta(
     | 'reviewedAt'
     | 'reviewedByDoctorName'
     | 'interventionFlagged'
+    | 'interventionResolvedAt'
   >,
 ): ResolvedCensusLedgerEntryMeta {
   const normalizedSource = (entry.source || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
@@ -2455,16 +2466,20 @@ export function resolveCensusLedgerEntryMeta(
 
   if (isReviewedByDoctor) {
     const doctorLabel = entry.reviewedByDoctorName || 'MD';
+    const isResolved = Boolean(entry.interventionFlagged && entry.interventionResolvedAt);
+    const isOpenFlag = Boolean(entry.interventionFlagged && !entry.interventionResolvedAt);
     return {
       isDoctorSource: false,
       sourceBadgeLabel: 'Nurse Vitals Check',
       isMedicalSupply,
       categoryBadgeLabel: isMedicalSupply ? 'Supply' : 'Medicine',
       isReviewedByDoctor: true,
-      reviewBadgeLabel: entry.interventionFlagged
+      reviewBadgeLabel: isOpenFlag
         ? `Intervention Flagged (${doctorLabel})`
-        : `Reviewed (${doctorLabel})`,
-      reviewBadgeVariant: entry.interventionFlagged ? 'emergency' : 'success',
+        : isResolved
+          ? `Follow-Up Resolved (${doctorLabel})`
+          : `Reviewed (${doctorLabel})`,
+      reviewBadgeVariant: isOpenFlag ? 'emergency' : 'success',
     };
   }
 
@@ -4126,6 +4141,7 @@ export const clinicService = {
     endDate?: string;
     source?: ClinicDispenseSource | string;
     unreviewedOnly?: boolean;
+    reviewStatus?: 'pending' | 'flagged' | 'reviewed' | 'all';
     patientId?: string;
     queueItemId?: string;
     rosCategory?: RosCategoryCode | string;
@@ -4136,6 +4152,7 @@ export const clinicService = {
     if (params?.endDate) qp.append('endDate', params.endDate);
     if (params?.source) qp.append('source', params.source);
     if (typeof params?.unreviewedOnly === 'boolean') qp.append('unreviewedOnly', String(params.unreviewedOnly));
+    if (params?.reviewStatus) qp.append('reviewStatus', params.reviewStatus);
     if (params?.patientId) qp.append('patientId', params.patientId);
     if (params?.queueItemId) qp.append('queueItemId', params.queueItemId);
     if (params?.rosCategory) qp.append('rosCategory', params.rosCategory);
@@ -4154,6 +4171,26 @@ export const clinicService = {
     }
   ) {
     return clinicApiClient.post<ClinicDispensingLogRecord>(`/dispensing-logs/${id}/review`, payload ?? {});
+  },
+
+  async reviewDispensingLogsBatch(payload: {
+    logIds: string[];
+    reviewNotes?: string;
+    interventionFlagged?: boolean;
+  }) {
+    return clinicApiClient.post<ClinicDispensingLogRecord[]>('/dispensing-logs/review-batch', payload);
+  },
+
+  async resolveDispensingIntervention(
+    id: string,
+    payload: {
+      resolutionNotes: string;
+    }
+  ) {
+    return clinicApiClient.post<ClinicDispensingLogRecord>(
+      `/dispensing-logs/${id}/resolve-intervention`,
+      payload
+    );
   },
 
   // Appointments
