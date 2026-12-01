@@ -248,8 +248,9 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
       // Newly introduced Instant Connect button is a no-op
       expect(src.includes("buttonLabel: 'Instant Connect'")).toBe(true);
       expect(src.includes('onPress: () => {}')).toBe(true);
-      // Prep Guide & Quick Connect are omitted (no-op) and Reschedule passes full params
-      expect(src.includes('onPrepGuidePress')).toBe(false);
+      // Prep Guide opens VisitPrepGuideModal; Quick Connect stays omitted; Reschedule passes full params
+      expect(src.includes('onPrepGuidePress={() => setPrepGuideAppointment(item)}')).toBe(true);
+      expect(src.includes('<VisitPrepGuideModal')).toBe(true);
       expect(src.includes('onQuickConnectPress')).toBe(false);
       expect(src.includes('clinicId: item.clinic.id')).toBe(true);
       expect(src.includes('currentScheduledAt: item.scheduledAt')).toBe(true);

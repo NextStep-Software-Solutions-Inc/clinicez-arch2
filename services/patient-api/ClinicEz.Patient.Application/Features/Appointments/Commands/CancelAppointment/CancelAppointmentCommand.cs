@@ -91,16 +91,30 @@ public sealed class CancelAppointmentCommandHandler
             _appointmentRepository.Update(appt);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-            var provider = clinic?.HealthcareProviders.FirstOrDefault(p => p.Id == appt.ProviderId);
+            ClinicEz.Patient.Domain.Entities.BookingDraft? linkedDraft = null;
+            if (clinicDto?.DraftId is { } cancelDraftId && cancelDraftId != Guid.Empty)
+            {
+                var candidateDraft = await _bookingDraftRepository.GetByIdAsync(cancelDraftId, cancellationToken);
+                if (candidateDraft is not null &&
+                    candidateDraft.PatientId == request.PatientId &&
+                    candidateDraft.ClinicId == appt.ClinicId)
+                {
+                    linkedDraft = candidateDraft;
+                }
+            }
+
+            var resolvedProvider = AppointmentProviderResolver.ResolveProviderSnapshot(
+                appt.ProviderId,
+                appt.Status,
+                clinic?.HealthcareProviders,
+                clinicDto,
+                linkedDraft);
+
             return new AppointmentDto(
                 appt.Id,
                 appt.ClinicId,
                 clinic?.Name ?? clinicDto?.ClinicName ?? "Clinic",
-                new AppointmentProviderSnapshot(
-                    appt.ProviderId,
-                    provider?.Name ?? clinicDto?.Provider?.Name ?? "To be assigned",
-                    provider?.Specialty ?? clinicDto?.Provider?.Specialty,
-                    provider?.AvatarUrl ?? clinicDto?.Provider?.AvatarUrl),
+                resolvedProvider,
                 appt.ServiceType ?? clinicDto?.ServiceType,
                 appt.ScheduledAt.ToString("O"),
                 appt.DurationMinutes,
@@ -125,6 +139,13 @@ public sealed class CancelAppointmentCommandHandler
             ? cancelNote
             : $"{draft.Notes}\n\n{cancelNote}";
 
+        var draftProviderSnapshot = AppointmentProviderResolver.ResolveProviderSnapshot(
+            draft.ProviderId ?? Guid.Empty,
+            AppointmentStatus.Pending,
+            draftClinic?.HealthcareProviders,
+            null,
+            draft);
+
         _bookingDraftRepository.Delete(draft);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -137,7 +158,7 @@ public sealed class CancelAppointmentCommandHandler
             draft.Id,
             draft.ClinicId,
             draftClinic?.Name ?? "Clinic",
-            new AppointmentProviderSnapshot(Guid.Empty, "To be assigned", null, null),
+            draftProviderSnapshot,
             draft.Reason ?? "Consultation",
             scheduledUtc.ToString("O"),
             30,

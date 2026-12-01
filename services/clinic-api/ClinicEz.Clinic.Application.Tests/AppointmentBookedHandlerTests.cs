@@ -374,4 +374,236 @@ public class AppointmentBookedHandlerTests
         lab.FileName.Should().Be("blood_test.pdf");
         lab.VerificationStatus.Should().Be("PendingVerification");
     }
+
+    [Fact]
+    public async Task Handle_BookingWithSelectedDoctor_PersistsDoctorOnAppointmentAndConfirmationSnapshot()
+    {
+        using var db = MessagingTestKit.CreateDbContext();
+        var clinicId = Guid.NewGuid();
+        var staffDoctorId = Guid.NewGuid();
+        var canonicalProviderId = Guid.NewGuid();
+        MessagingTestKit.SeedClinic(db, clinicId, TenantId, "Nextstep OPD");
+        db.StaffMembers.Add(new StaffMember
+        {
+            Id = staffDoctorId,
+            TenantId = TenantId,
+            ClinicId = clinicId,
+            FirstName = "Justine Mae",
+            LastName = "Tabasan",
+            Role = StaffRole.Doctor,
+            Specialty = "Internal Medicine",
+            CanonicalProviderId = canonicalProviderId,
+            AvatarUrl = "https://cdn.clinicez.net/avatars/tabasan.jpg"
+        });
+        await db.SaveChangesAsync();
+
+        var booked = new AppointmentBookedEvent
+        {
+            DraftId = Guid.NewGuid(),
+            PatientId = Guid.NewGuid(),
+            ClinicId = clinicId,
+            ProviderId = staffDoctorId,
+            ProviderName = "Dr. Justine Mae Tabasan",
+            CanonicalProviderId = canonicalProviderId,
+            TenantId = TenantId,
+            PreferredDate = new DateOnly(2026, 12, 2),
+            PreferredTime = "17:30",
+            Reason = "General Consultation"
+        };
+
+        await CreateHandler(db).HandleAsync(booked, Delivered(booked, MessagingTestKit.ClinicParty(TenantId, clinicId)), CancellationToken.None);
+
+        var appt = await db.Appointments.IgnoreQueryFilters().SingleAsync();
+        appt.DoctorId.Should().Be(staffDoctorId);
+        appt.DoctorName.Should().Be("Dr. Justine Mae Tabasan");
+
+        var outbox = await db.InteropOutbox.SingleAsync(o => o.Type == InteropTypes.ClinicAppointmentUpdated);
+        var update = InteropEnvelope.FromJson(outbox.EnvelopeJson).GetPayload<ClinicAppointmentUpdatedEvent>();
+        var snapshot = update.Appointments.Should().ContainSingle().Subject;
+        snapshot.Provider.Id.Should().Be(staffDoctorId.ToString());
+        snapshot.Provider.Name.Should().Be("Dr. Justine Mae Tabasan");
+        snapshot.Provider.Specialty.Should().Be("Internal Medicine");
+        snapshot.Provider.AvatarUrl.Should().Be("https://cdn.clinicez.net/avatars/tabasan.jpg");
+    }
+
+    [Fact]
+    public async Task Handle_BookingWithCanonicalProviderIdOnly_ResolvesStaffNameAndSpecialty()
+    {
+        using var db = MessagingTestKit.CreateDbContext();
+        var clinicId = Guid.NewGuid();
+        var staffDoctorId = Guid.NewGuid();
+        var canonicalProviderId = Guid.NewGuid();
+        MessagingTestKit.SeedClinic(db, clinicId, TenantId, "Nextstep OPD");
+        db.StaffMembers.Add(new StaffMember
+        {
+            Id = staffDoctorId,
+            TenantId = TenantId,
+            ClinicId = clinicId,
+            FirstName = "Justine Mae",
+            LastName = "Tabasan",
+            Role = StaffRole.Doctor,
+            Specialty = "Family Medicine",
+            CanonicalProviderId = canonicalProviderId
+        });
+        await db.SaveChangesAsync();
+
+        var booked = new AppointmentBookedEvent
+        {
+            DraftId = Guid.NewGuid(),
+            PatientId = Guid.NewGuid(),
+            ClinicId = clinicId,
+            CanonicalProviderId = canonicalProviderId,
+            TenantId = TenantId,
+            PreferredDate = new DateOnly(2026, 12, 2),
+            PreferredTime = "17:30"
+        };
+
+        await CreateHandler(db).HandleAsync(booked, Delivered(booked, MessagingTestKit.ClinicParty(TenantId, clinicId)), CancellationToken.None);
+
+        var appt = await db.Appointments.IgnoreQueryFilters().SingleAsync();
+        appt.DoctorId.Should().Be(staffDoctorId);
+        appt.DoctorName.Should().Be("Dr. Justine Mae Tabasan");
+
+        var outbox = await db.InteropOutbox.SingleAsync(o => o.Type == InteropTypes.ClinicAppointmentUpdated);
+        var update = InteropEnvelope.FromJson(outbox.EnvelopeJson).GetPayload<ClinicAppointmentUpdatedEvent>();
+        update.Appointments[0].Provider.Id.Should().Be(staffDoctorId.ToString());
+        update.Appointments[0].Provider.Name.Should().Be("Dr. Justine Mae Tabasan");
+        update.Appointments[0].Provider.Specialty.Should().Be("Family Medicine");
+    }
+
+    [Fact]
+    public async Task Handle_BookingWithProviderNameWithoutStaffRow_PreservesProviderNameInsteadOfFallback()
+    {
+        using var db = MessagingTestKit.CreateDbContext();
+        var clinicId = Guid.NewGuid();
+        var providerId = Guid.NewGuid();
+        MessagingTestKit.SeedClinic(db, clinicId, TenantId, "Nextstep OPD");
+
+        var booked = new AppointmentBookedEvent
+        {
+            DraftId = Guid.NewGuid(),
+            PatientId = Guid.NewGuid(),
+            ClinicId = clinicId,
+            ProviderId = providerId,
+            ProviderName = "Dr. Justine Mae Tabasan",
+            TenantId = TenantId,
+            PreferredDate = new DateOnly(2026, 12, 2),
+            PreferredTime = "17:30"
+        };
+
+        await CreateHandler(db).HandleAsync(booked, Delivered(booked, MessagingTestKit.ClinicParty(TenantId, clinicId)), CancellationToken.None);
+
+        var appt = await db.Appointments.IgnoreQueryFilters().SingleAsync();
+        appt.DoctorId.Should().Be(providerId);
+        appt.DoctorName.Should().Be("Dr. Justine Mae Tabasan");
+
+        var outbox = await db.InteropOutbox.SingleAsync(o => o.Type == InteropTypes.ClinicAppointmentUpdated);
+        var update = InteropEnvelope.FromJson(outbox.EnvelopeJson).GetPayload<ClinicAppointmentUpdatedEvent>();
+        update.Appointments[0].Provider.Id.Should().Be(providerId.ToString());
+        update.Appointments[0].Provider.Name.Should().Be("Dr. Justine Mae Tabasan");
+    }
+
+    [Fact]
+    public async Task Handle_RescheduleBooking_PreservesAssignedDoctorAndEmitsDoctorInConfirmationSnapshot()
+    {
+        using var db = MessagingTestKit.CreateDbContext();
+        var clinicId = Guid.NewGuid();
+        var staffDoctorId = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        var patientId = Guid.NewGuid();
+        MessagingTestKit.SeedClinic(db, clinicId, TenantId, "Nextstep OPD");
+        db.StaffMembers.Add(new StaffMember
+        {
+            Id = staffDoctorId,
+            TenantId = TenantId,
+            ClinicId = clinicId,
+            FirstName = "Justine Mae",
+            LastName = "Tabasan",
+            Role = StaffRole.Doctor,
+            Specialty = "Internal Medicine"
+        });
+        await db.SaveChangesAsync();
+
+        var initialBooked = new AppointmentBookedEvent
+        {
+            DraftId = draftId,
+            PatientId = patientId,
+            ClinicId = clinicId,
+            ProviderId = staffDoctorId,
+            ProviderName = "Dr. Justine Mae Tabasan",
+            TenantId = TenantId,
+            PreferredDate = new DateOnly(2026, 12, 2),
+            PreferredTime = "17:30"
+        };
+
+        var handler = CreateHandler(db);
+        await handler.HandleAsync(initialBooked, Delivered(initialBooked, MessagingTestKit.ClinicParty(TenantId, clinicId)), CancellationToken.None);
+        var appt = await db.Appointments.IgnoreQueryFilters().SingleAsync();
+
+        var rescheduled = new AppointmentBookedEvent
+        {
+            DraftId = draftId,
+            RescheduledAppointmentId = appt.Id,
+            PatientId = patientId,
+            ClinicId = clinicId,
+            TenantId = TenantId,
+            PreferredDate = new DateOnly(2026, 12, 3),
+            PreferredTime = "10:00",
+            Notes = "Rescheduled by patient"
+        };
+
+        await handler.HandleAsync(rescheduled, Delivered(rescheduled, MessagingTestKit.ClinicParty(TenantId, clinicId)), CancellationToken.None);
+
+        var outboxRows = await db.InteropOutbox
+            .Where(o => o.Type == InteropTypes.ClinicAppointmentUpdated)
+            .ToListAsync();
+        outboxRows.Should().HaveCount(2);
+
+        var rescheduleUpdate = outboxRows
+            .Select(r => InteropEnvelope.FromJson(r.EnvelopeJson).GetPayload<ClinicAppointmentUpdatedEvent>())
+            .Single(u => u.Appointments[0].Status == "Pending");
+        rescheduleUpdate.Appointments[0].Provider.Id.Should().Be(staffDoctorId.ToString());
+        rescheduleUpdate.Appointments[0].Provider.Name.Should().Be("Dr. Justine Mae Tabasan");
+        rescheduleUpdate.Appointments[0].Provider.Specialty.Should().Be("Internal Medicine");
+    }
+
+    [Fact]
+    public async Task Handle_BookingWithPrivateStorageAvatar_RedactsInternalAvatarKeyInConfirmationSnapshot()
+    {
+        using var db = MessagingTestKit.CreateDbContext();
+        var clinicId = Guid.NewGuid();
+        var staffDoctorId = Guid.NewGuid();
+        MessagingTestKit.SeedClinic(db, clinicId, TenantId, "Nextstep OPD");
+        db.StaffMembers.Add(new StaffMember
+        {
+            Id = staffDoctorId,
+            TenantId = TenantId,
+            ClinicId = clinicId,
+            FirstName = "Justine Mae",
+            LastName = "Tabasan",
+            Role = StaffRole.Doctor,
+            Specialty = "Internal Medicine",
+            AvatarUrl = "storage:clinics/123/staff/avatar.webp"
+        });
+        await db.SaveChangesAsync();
+
+        var booked = new AppointmentBookedEvent
+        {
+            DraftId = Guid.NewGuid(),
+            PatientId = Guid.NewGuid(),
+            ClinicId = clinicId,
+            ProviderId = staffDoctorId,
+            ProviderName = "Dr. Justine Mae Tabasan",
+            TenantId = TenantId,
+            PreferredDate = new DateOnly(2026, 12, 2),
+            PreferredTime = "17:30"
+        };
+
+        await CreateHandler(db).HandleAsync(booked, Delivered(booked, MessagingTestKit.ClinicParty(TenantId, clinicId)), CancellationToken.None);
+
+        var outbox = await db.InteropOutbox.SingleAsync(o => o.Type == InteropTypes.ClinicAppointmentUpdated);
+        var update = InteropEnvelope.FromJson(outbox.EnvelopeJson).GetPayload<ClinicAppointmentUpdatedEvent>();
+        update.Appointments[0].Provider.Name.Should().Be("Dr. Justine Mae Tabasan");
+        update.Appointments[0].Provider.AvatarUrl.Should().BeNull();
+    }
 }

@@ -19,6 +19,7 @@ import MarkdownText from '../../../components/ui/MarkdownText';
 import Screen from '../../../components/layout/Screen';
 import { SkeletonCard } from '../../../components/ui/Skeleton';
 import DigitalClinicPassCard from '../../../components/appointments/DigitalClinicPassCard';
+import { resolveDisplayProviderName } from '../../../components/appointments/prepGuideModel';
 import HomeOfflinePillBanner from '../../../components/home/HomeOfflinePillBanner';
 import AfterVisitSummaryCard from '../../../components/records/AfterVisitSummaryCard';
 import TeleconsultRecordingPlayerModal from '../../../components/teleconsult/TeleconsultRecordingPlayerModal';
@@ -306,6 +307,8 @@ export default function AppointmentDetailScreen({ route }: Props) {
     passCode,
   });
 
+  const displayProviderName = resolveDisplayProviderName(item.provider.name, item.status);
+
   const providerCredentialsLine = [
     item.provider.specialty || 'Healthcare Provider',
     ...(item.provider.credentials ?? []),
@@ -378,7 +381,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
             ]}
           >
             <Text numberOfLines={1} style={[typography.labelBold, { color: colors.navyText }]}>
-              {item.provider.name}
+              {displayProviderName}
             </Text>
             {timeLabel ? (
               <Text numberOfLines={1} style={[typography.bodySm, { color: colors.mutedText }]}>
@@ -575,7 +578,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
                   params: {
                     appointmentId: item.id,
                     callId: item.callId ?? undefined,
-                    clinicianName: item.provider.name,
+                    clinicianName: displayProviderName,
                     scheduledTime: `${dateLabel} ${timeLabel}`,
                     paymentPolicy:
                       (item.teleconsultPaymentPolicy as 'Prepaid' | 'Postpaid' | 'Exempt' | undefined) ?? 'Prepaid',
@@ -649,7 +652,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
           {/* Doctor Header (wires to ProviderProfileScreen when provider is assigned) */}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`View provider ${item.provider.name}`}
+            accessibilityLabel={`View provider ${displayProviderName}`}
             disabled={item.provider.id === 'local-pending'}
             onPress={handleViewProviderProfile}
             style={({ pressed }) => [
@@ -679,7 +682,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
                     { color: colors.primary, fontWeight: '700' },
                   ]}
                 >
-                  {extractInitials(item.provider.name)}
+                  {extractInitials(displayProviderName)}
                 </Text>
               </View>
             )}
@@ -691,7 +694,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
                   { color: colors.navyText, fontWeight: '700' },
                 ]}
               >
-                {item.provider.name}
+                {displayProviderName}
               </Text>
               <Text
                 style={[
@@ -1184,7 +1187,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
                 visitType: item.serviceType,
                 clinicName: item.clinic.name,
                 clinicId: item.clinic.id,
-                doctorName: item.provider.name,
+                doctorName: displayProviderName,
                 doctorSpecialty: item.provider.specialty,
                 chiefComplaint: item.chiefComplaint,
                 primaryDiagnosis: item.clinicalAssessment || 'General Consultation',
@@ -1255,7 +1258,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
         onClose={() => setShowPlayerModal(false)}
         patientId={patientId || 'patient-me'}
         appointmentId={item.id}
-        physicianName={item.provider.name}
+        physicianName={displayProviderName}
         consultationDate={dateLabel}
       />
     </SafeAreaView>
