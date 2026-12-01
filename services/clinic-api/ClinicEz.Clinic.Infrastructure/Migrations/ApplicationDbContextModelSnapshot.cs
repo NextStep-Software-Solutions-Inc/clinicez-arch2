@@ -9298,6 +9298,63 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.ToTable("StaffNotifications", "public");
                 });
 
+            modelBuilder.Entity("ClinicEz.Clinic.Domain.Entities.StaffNotificationReadReceipt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeletedBy")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("NotificationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ReadAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("StaffId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NotificationId");
+
+                    b.HasIndex("ClinicId", "StaffId");
+
+                    b.HasIndex("ClinicId", "NotificationId", "StaffId")
+                        .IsUnique();
+
+                    b.ToTable("StaffNotificationReadReceipts", "public");
+                });
+
             modelBuilder.Entity("ClinicEz.Clinic.Domain.Entities.TeleconsultRecordingSegment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -10694,6 +10751,17 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("ClinicRole");
+                });
+
+            modelBuilder.Entity("ClinicEz.Clinic.Domain.Entities.StaffNotificationReadReceipt", b =>
+                {
+                    b.HasOne("ClinicEz.Clinic.Domain.Entities.StaffNotification", "Notification")
+                        .WithMany()
+                        .HasForeignKey("NotificationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Notification");
                 });
 
             modelBuilder.Entity("ClinicEz.Clinic.Domain.Entities.TeleconsultRecordingSegment", b =>

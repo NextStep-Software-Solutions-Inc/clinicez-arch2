@@ -1,8 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { CommsProvider } from '@clinicez/comms-sdk/react';
+import { CommsProvider, useConversations, useTriageQueue } from '@clinicez/comms-sdk/react';
 import type { CommsTicketResponse } from '@clinicez/comms-sdk/react';
+import { isConversationClosed } from '@clinicez/comms-sdk/core';
 import { clinicApiClient } from '../services/apiClient';
-import { getSetting, isCommsEnabled as isCommsConfigEnabled } from '../services/runtimeConfig';
+import { isCommsEnabled as isCommsConfigEnabled } from '../services/runtimeConfig';
 import { registerActiveSessionBusyCheck } from '../services/sessionHooks';
 import { useAuth } from './AuthContext';
 import { useClinic } from './ClinicContext';
@@ -47,6 +48,12 @@ export interface ClinicCommsContextValue {
   maximizeCallStage: () => void;
   onOpenConsultationChart?: ((appointmentId?: string, patientId?: string) => void) | null;
   setOnOpenConsultationChart: (callback: ((appointmentId?: string, patientId?: string) => void) | null) => void;
+
+  // Shared Header Badge Metrics (Single App-Wide Subscription Bridge)
+  headerUnreadCount: number;
+  headerTriagePendingCount: number;
+  headerTriageUrgentCount: number;
+  hasSharedBadgeMetrics: boolean;
 }
 
 const ClinicCommsContext = createContext<ClinicCommsContextValue>({
@@ -67,6 +74,10 @@ const ClinicCommsContext = createContext<ClinicCommsContextValue>({
   maximizeCallStage: () => {},
   onOpenConsultationChart: null,
   setOnOpenConsultationChart: () => {},
+  headerUnreadCount: 0,
+  headerTriagePendingCount: 0,
+  headerTriageUrgentCount: 0,
+  hasSharedBadgeMetrics: false,
 });
 
 export const useClinicComms = () => useContext(ClinicCommsContext);
@@ -120,6 +131,50 @@ function writePersistedTeleconsultSession(
   }
 }
 
+interface SharedBadgeMetrics {
+  headerUnreadCount: number;
+  headerTriagePendingCount: number;
+  headerTriageUrgentCount: number;
+}
+
+const ZERO_BADGE_METRICS: SharedBadgeMetrics = {
+  headerUnreadCount: 0,
+  headerTriagePendingCount: 0,
+  headerTriageUrgentCount: 0,
+};
+
+function ClinicCommsBadgeBridge({
+  facilityId,
+  onMetricsChange,
+}: {
+  facilityId: string;
+  onMetricsChange: (metrics: SharedBadgeMetrics) => void;
+}) {
+  const { conversations, unreadCount = 0 } = useConversations();
+  const { pendingCount = 0, urgentCount = 0 } = useTriageQueue(facilityId);
+
+  const headerUnreadCount = useMemo(() => {
+    if (!Array.isArray(conversations) || conversations.length === 0) {
+      return unreadCount ?? 0;
+    }
+    return conversations.reduce((sum, c) => {
+      if (isConversationClosed(c)) return sum;
+      if (c.scope === 'StaffContext' && c.contextType === 'TeleconsultCall') return sum;
+      return sum + (c.unreadCount ?? 0);
+    }, 0);
+  }, [conversations, unreadCount]);
+
+  useEffect(() => {
+    onMetricsChange({
+      headerUnreadCount,
+      headerTriagePendingCount: pendingCount ?? 0,
+      headerTriageUrgentCount: urgentCount ?? 0,
+    });
+  }, [headerUnreadCount, pendingCount, urgentCount, onMetricsChange]);
+
+  return null;
+}
+
 export function ClinicCommsProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const { license } = useClinic();
@@ -135,8 +190,19 @@ export function ClinicCommsProvider({ children }: { children: React.ReactNode })
   const [onOpenConsultationChart, setOnOpenConsultationChart] = useState<
     ((appointmentId?: string, patientId?: string) => void) | null
   >(null);
+  const [badgeMetrics, setBadgeMetrics] = useState<SharedBadgeMetrics>(ZERO_BADGE_METRICS);
   const teleconsultSessionRef = useRef<TeleconsultSessionParams | null>(teleconsultSession);
   teleconsultSessionRef.current = teleconsultSession;
+
+  const handleBadgeMetricsChange = useCallback((next: SharedBadgeMetrics) => {
+    setBadgeMetrics((prev) =>
+      prev.headerUnreadCount === next.headerUnreadCount &&
+      prev.headerTriagePendingCount === next.headerTriagePendingCount &&
+      prev.headerTriageUrgentCount === next.headerTriageUrgentCount
+        ? prev
+        : next,
+    );
+  }, []);
 
   // Defer workstation auto-lock while an active teleconsultation room/call is open.
   useEffect(() => {
@@ -208,33 +274,44 @@ export function ClinicCommsProvider({ children }: { children: React.ReactNode })
       };
     }
 
-    console.warn('[ClinicCommsContext] Server ticket endpoint failed or unconfigured, utilizing fallback development ticket:', err?.message);
+    if (typeof __DEV__ !== 'undefined' && __DEV__) {
+      console.warn(
+        '[ClinicCommsContext] Server ticket endpoint failed or unconfigured, utilizing fallback development ticket:',
+        err?.message,
+      );
 
-    // Fallback development ticket for environments where facility messaging signing key is not configured in container env
-    const nowSec = Math.floor(Date.now() / 1000);
-    const expiresAt = new Date(Date.now() + 300 * 1000);
-    const payload = {
-      sub: user.id,
-      name: staffDisplayName,
-      tenant_id: tenantId || 'nextstep',
-      facility_id: facilityId || 'nextstep',
-      permissions: user.permissions?.length ? user.permissions : ['messaging:read', 'messaging:write', 'messaging:triage'],
-      iss: 'clinic-fallback',
-      iat: nowSec,
-      nbf: nowSec - 30,
-      exp: Math.floor(expiresAt.getTime() / 1000),
-      jti: `ticket-${Date.now()}`,
-    };
+      // Fallback development ticket for local dev environments where facility messaging signing key is unconfigured
+      const nowSec = Math.floor(Date.now() / 1000);
+      const expiresAt = new Date(Date.now() + 300 * 1000);
+      const payload = {
+        sub: user.id,
+        name: staffDisplayName,
+        tenant_id: tenantId || 'nextstep',
+        facility_id: facilityId || 'nextstep',
+        permissions: user.permissions?.length ? user.permissions : ['messaging:read', 'messaging:write', 'messaging:triage'],
+        iss: 'clinic-fallback',
+        iat: nowSec,
+        nbf: nowSec - 30,
+        exp: Math.floor(expiresAt.getTime() / 1000),
+        jti: `ticket-${Date.now()}`,
+      };
 
-    const b64Payload = typeof btoa === 'function'
-      ? btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-      : Buffer.from(JSON.stringify(payload)).toString('base64url');
+      const b64Payload = typeof btoa === 'function'
+        ? btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+        : Buffer.from(JSON.stringify(payload)).toString('base64url');
 
-    const devTicket = `${b64Payload}.dev-sig`;
-    return {
-      ticket: devTicket,
-      expiresAtUtc: expiresAt.toISOString(),
-    };
+      const devTicket = `${b64Payload}.dev-sig`;
+      return {
+        ticket: devTicket,
+        expiresAtUtc: expiresAt.toISOString(),
+      };
+    }
+
+    throw new Error(
+      err?.message
+        ? `Failed to acquire clinic communications ticket: ${err.message}`
+        : 'Failed to acquire clinic communications ticket from server.',
+    );
   }, [user?.id, user?.permissions, staffDisplayName, tenantId, facilityId]);
 
   let commsBaseUrl = '';
@@ -245,6 +322,13 @@ export function ClinicCommsProvider({ children }: { children: React.ReactNode })
   }
 
   const commsEnabled = isCommsConfigEnabled() && Boolean(commsBaseUrl);
+  const shouldConnectComms = isAuthenticated && commsEnabled;
+
+  useEffect(() => {
+    if (!shouldConnectComms) {
+      setBadgeMetrics(ZERO_BADGE_METRICS);
+    }
+  }, [shouldConnectComms]);
 
   const contextValue = useMemo<ClinicCommsContextValue>(
     () => ({
@@ -265,6 +349,10 @@ export function ClinicCommsProvider({ children }: { children: React.ReactNode })
       maximizeCallStage,
       onOpenConsultationChart,
       setOnOpenConsultationChart,
+      headerUnreadCount: badgeMetrics.headerUnreadCount,
+      headerTriagePendingCount: badgeMetrics.headerTriagePendingCount,
+      headerTriageUrgentCount: badgeMetrics.headerTriageUrgentCount,
+      hasSharedBadgeMetrics: true,
     }),
     [
       isChatDrawerOpen,
@@ -283,6 +371,9 @@ export function ClinicCommsProvider({ children }: { children: React.ReactNode })
       maximizeCallStage,
       onOpenConsultationChart,
       setOnOpenConsultationChart,
+      badgeMetrics.headerUnreadCount,
+      badgeMetrics.headerTriagePendingCount,
+      badgeMetrics.headerTriageUrgentCount,
     ],
   );
 
@@ -294,9 +385,15 @@ export function ClinicCommsProvider({ children }: { children: React.ReactNode })
       facilityId={facilityId}
       staffId={staffId}
       staffDisplayName={staffDisplayName}
-      options={{ autoConnect: isAuthenticated && commsEnabled }}
+      options={{ autoConnect: shouldConnectComms }}
     >
       <ClinicCommsContext.Provider value={contextValue}>
+        {shouldConnectComms ? (
+          <ClinicCommsBadgeBridge
+            facilityId={facilityId}
+            onMetricsChange={handleBadgeMetricsChange}
+          />
+        ) : null}
         {children}
       </ClinicCommsContext.Provider>
     </CommsProvider>

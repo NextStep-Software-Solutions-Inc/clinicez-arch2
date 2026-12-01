@@ -100,7 +100,9 @@ function computeTooltipPosition(target: HTMLElement): Omit<ActiveTooltip, 'text'
   }
 
   const centerX = rect.left + rect.width / 2;
-  const placeBelow = rect.top < 48;
+  const explicitPlacement = target.getAttribute('data-tooltip-placement');
+  const placeBelow =
+    explicitPlacement === 'bottom' || (explicitPlacement !== 'top' && rect.top < 48);
   const placement: 'top' | 'bottom' = placeBelow ? 'bottom' : 'top';
   const y = placeBelow ? rect.bottom + 8 : rect.top - 8;
 

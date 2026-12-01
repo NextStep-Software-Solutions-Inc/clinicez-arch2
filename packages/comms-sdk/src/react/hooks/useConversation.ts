@@ -34,17 +34,83 @@ export function useConversation(
   const [error, setError] = useState<Error | null>(null);
 
   const typingTimeoutRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const oldestCursorRef = useRef<number | null>(null);
+  const isLoadingEarlierRef = useRef<boolean>(false);
+  const initialPageLoadedForRef = useRef<string | null>(null);
+  const PAGE_SIZE = 30;
+
+  // Reset pagination cursors when switching conversations
+  useEffect(() => {
+    oldestCursorRef.current = null;
+    isLoadingEarlierRef.current = false;
+    initialPageLoadedForRef.current = null;
+    setHasEarlierMessages(false);
+    setIsLoadingEarlier(false);
+  }, [conversationId]);
+
+  const fetchCursorPage = useCallback(
+    async (
+      convId: string,
+      beforeSeq: number | null,
+      limit: number
+    ): Promise<{ items: MessageDto[]; hasMore: boolean; nextBeforeSeq: number | null } | null> => {
+      if (!baseUrl) return null;
+      const cleanBase = baseUrl.replace(/\/$/, '');
+      const headers = await resolveCommsAuthHeaders(activeTicket, refreshTicket);
+      const qs = new URLSearchParams({ limit: String(limit) });
+      if (beforeSeq !== null && beforeSeq > 0) {
+        qs.set('beforeSeq', String(beforeSeq));
+      }
+      const res = await fetch(`${cleanBase}/api/v1/comms/conversations/${convId}/messages?${qs.toString()}`, {
+        method: 'GET',
+        headers
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        items?: MessageDto[];
+        hasMore?: boolean;
+        nextBeforeSeq?: number | null;
+      };
+      if (!data || !Array.isArray(data.items)) return null;
+      return {
+        items: data.items,
+        hasMore: Boolean(data.hasMore),
+        nextBeforeSeq: typeof data.nextBeforeSeq === 'number' ? data.nextBeforeSeq : null
+      };
+    },
+    [activeTicket, baseUrl, refreshTicket]
+  );
 
   const refresh = useCallback(async (): Promise<void> => {
     if (!conversationId) return;
     try {
       const current = store.getMessages(conversationId);
       const maxSeq = current.reduce((max, m) => Math.max(max, m.seq), 0);
+
+      // On first load of a thread, fetch only the most recent cursor page (30 latest messages)
+      // so deep conversations stay instant and memory-bounded.
+      if (maxSeq === 0 && initialPageLoadedForRef.current !== conversationId && baseUrl) {
+        try {
+          const page = await fetchCursorPage(conversationId, null, PAGE_SIZE);
+          if (page) {
+            initialPageLoadedForRef.current = conversationId;
+            if (page.items.length > 0) {
+              store.mergeMessages(conversationId, page.items);
+            }
+            oldestCursorRef.current =
+              page.nextBeforeSeq ?? (page.items.length > 0 ? page.items[0].seq : null);
+            setHasEarlierMessages(page.hasMore);
+            setError(null);
+            return;
+          }
+        } catch {
+          // Fall back cleanly to SignalR catch-up when REST history endpoint is unavailable
+        }
+      }
+
       const missed = await client.getMessagesAfterSeq(conversationId, maxSeq);
       if (Array.isArray(missed) && missed.length > 0) {
-        for (const m of missed) {
-          store.appendMessage(m);
-        }
+        store.mergeMessages(conversationId, missed);
       }
       setError(null);
     } catch (err: any) {
@@ -52,7 +118,7 @@ export function useConversation(
     } finally {
       setIsLoading(false);
     }
-  }, [client, conversationId, store]);
+  }, [baseUrl, client, conversationId, fetchCursorPage, store]);
 
   const refreshRef = useRef(refresh);
   useEffect(() => {
@@ -326,21 +392,39 @@ export function useConversation(
   }, [client, conversationId, options?.markAsReadOnMount, staffId, store]);
 
   const loadEarlierMessages = useCallback(async (): Promise<void> => {
-    if (!conversationId || isLoadingEarlier) return;
+    if (!conversationId || isLoadingEarlierRef.current || !hasEarlierMessages) return;
+    isLoadingEarlierRef.current = true;
     setIsLoadingEarlier(true);
     try {
       const currentMessages = store.getMessages(conversationId);
-      const lowestSeq = currentMessages.length > 0 ? currentMessages[0].seq : 0;
-      if (lowestSeq > 0) {
-        // In full server integration, would call REST or hub method for earlier
+      const lowestServerSeq = currentMessages.reduce((min, m) => {
+        if (m.messageId.startsWith('opt-') || m.seq <= 0) return min;
+        return min === 0 ? m.seq : Math.min(min, m.seq);
+      }, 0);
+      const cursor = oldestCursorRef.current ?? (lowestServerSeq > 0 ? lowestServerSeq : null);
+
+      if (cursor !== null && cursor > 1 && baseUrl) {
+        const page = await fetchCursorPage(conversationId, cursor, PAGE_SIZE);
+        if (page) {
+          if (page.items.length > 0) {
+            store.mergeMessages(conversationId, page.items);
+          }
+          oldestCursorRef.current =
+            page.nextBeforeSeq ?? (page.items.length > 0 ? page.items[0].seq : cursor);
+          setHasEarlierMessages(page.hasMore && page.items.length > 0);
+        } else {
+          setHasEarlierMessages(false);
+        }
+      } else {
+        setHasEarlierMessages(false);
       }
-      setHasEarlierMessages(false);
     } catch (err: any) {
       setError(err instanceof Error ? err : new Error(String(err)));
     } finally {
+      isLoadingEarlierRef.current = false;
       setIsLoadingEarlier(false);
     }
-  }, [conversationId, isLoadingEarlier, store]);
+  }, [baseUrl, conversationId, fetchCursorPage, hasEarlierMessages, store]);
 
   const sendTypingIndicator = useCallback(
     (isTyping: boolean) => {

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
@@ -356,7 +357,7 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
 
         if (string.Equals(eventType, StaffEventOverdue, StringComparison.OrdinalIgnoreCase))
         {
-            return $"Appointment for {appointment.PatientName} scheduled at {timePart} is 15+ minutes overdue ({appointment.Status}). Accept late, reschedule, or mark as no-show.";
+            return $"Appointment for {appointment.PatientName} scheduled at {timePart} is 15+ minutes overdue ({FormatAppointmentStatus(appointment.Status)}). Accept late, reschedule, or mark as no-show.";
         }
 
         if (string.Equals(eventType, "booked", StringComparison.OrdinalIgnoreCase) ||
@@ -379,4 +380,16 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
 
         return $"Appointment for {appointment.PatientName} has been updated.";
     }
+
+    public static string FormatAppointmentStatus(AppointmentStatus status) => status switch
+    {
+        AppointmentStatus.Pending => "Pending",
+        AppointmentStatus.Confirmed => "Confirmed",
+        AppointmentStatus.CheckedIn => "Checked In",
+        AppointmentStatus.InConsultation => "In Consultation",
+        AppointmentStatus.Completed => "Completed",
+        AppointmentStatus.Cancelled => "Cancelled",
+        AppointmentStatus.NoShow => "No-Show",
+        _ => status.ToString()
+    };
 }

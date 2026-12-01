@@ -109,6 +109,7 @@ export function buildWebTooltipProps(options: {
   nativeTitle?: string;
   triggerMode: 'always' | 'auto';
   truncate?: boolean;
+  placement?: 'top' | 'bottom';
 }): Record<string, unknown> {
   if (Platform.OS !== 'web') {
     return {};
@@ -124,6 +125,9 @@ export function buildWebTooltipProps(options: {
   if (options.tooltipText) {
     dataSet.uiTooltip = options.tooltipText;
     dataSet.tooltipTrigger = options.triggerMode;
+    if (options.placement) {
+      dataSet.tooltipPlacement = options.placement;
+    }
   }
 
   return {

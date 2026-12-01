@@ -3,6 +3,7 @@ using ClinicEz.Comms.Infrastructure;
 using ClinicEz.Comms.Infrastructure.Hubs;
 using ClinicEz.Comms.Infrastructure.Middleware;
 using ClinicEz.Comms.Infrastructure.Persistence;
+using ClinicEz.Shared.Middlewares;
 using ClinicEz.Shared.Persistence;
 using Scalar.AspNetCore;
 
@@ -18,6 +19,8 @@ builder.Services.AddCommsApplication();
 builder.Services.AddCommsInfrastructure(builder.Configuration);
 
 builder.Services.AddControllers();
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddOpenApi();
 
@@ -52,6 +55,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseCors();
+app.UseExceptionHandler();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseMiddleware<TenantMigrationWritePauseMiddleware>();

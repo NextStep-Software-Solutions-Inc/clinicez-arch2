@@ -35,6 +35,8 @@ export interface ModalProps {
   closeAccessibilityLabel?: string;
   headerContent?: React.ReactNode;
   headerExtra?: React.ReactNode;
+  /** Optional inline actions rendered on the top-right beside the Close button. */
+  headerActions?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
   maxWidth?: number;
@@ -64,6 +66,7 @@ export default function Modal({
   closeAccessibilityLabel = 'Close',
   headerContent,
   headerExtra,
+  headerActions,
   children,
   footer,
   maxWidth = 540,
@@ -282,17 +285,23 @@ export default function Modal({
                     </View>
                   )}
 
-                  {onClose ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon="close"
-                      iconOnly
-                      testID={closeButtonTestID}
-                      {...(closeButtonTestID ? ({ 'data-testid': closeButtonTestID } as Record<string, unknown>) : {})}
-                      accessibilityLabel={closeAccessibilityLabel}
-                      onPress={onClose}
-                    />
+                  {headerActions || onClose ? (
+                    <View style={styles.headerRightCluster}>
+                      {headerActions}
+                      {headerActions && onClose ? <View style={styles.headerActionDivider} /> : null}
+                      {onClose ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon="close"
+                          iconOnly
+                          testID={closeButtonTestID}
+                          {...(closeButtonTestID ? ({ 'data-testid': closeButtonTestID } as Record<string, unknown>) : {})}
+                          accessibilityLabel={closeAccessibilityLabel}
+                          onPress={onClose}
+                        />
+                      ) : null}
+                    </View>
                   ) : null}
                 </View>
               ) : null}
@@ -403,6 +412,19 @@ const styles = StyleSheet.create({
   },
   headerText: {
     flex: 1,
+    minWidth: 0,
+  },
+  headerRightCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flexShrink: 0,
+  },
+  headerActionDivider: {
+    width: theme.sizes.borderWidth,
+    height: 18,
+    backgroundColor: theme.colors.border,
+    marginHorizontal: 2,
   },
   title: {
     color: theme.colors.text,

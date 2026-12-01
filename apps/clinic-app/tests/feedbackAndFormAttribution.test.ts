@@ -545,6 +545,30 @@ describe('Task 6: Unified Toast Redesign (Zero Accent Bar, Geist Scale, Structur
     expect(resolveToastContent({ message: 'Patient Maria C. Santos updated.' })).toEqual({
       title: 'Patient Maria C. Santos updated.',
     });
+
+    // Sanitizes ASP.NET Core DeveloperExceptionPage + Authorization: Bearer leaks cleanly
+    const leakedStackTrace = [
+      'ClinicEz.Shared.Exceptions.ForbiddenException: Cannot recover conversation from another facility.',
+      '   at Microsoft.AspNetCore.Diagnostics.DeveloperExceptionPageMiddlewareImpl.Invoke(HttpContext context)',
+      '',
+      'HEADERS',
+      '=======',
+      'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature',
+    ].join('\n');
+    const sanitizedResult = resolveToastContent({ message: leakedStackTrace });
+    expect(sanitizedResult.title).toBe('Cannot recover conversation from another facility.');
+    expect(JSON.stringify(sanitizedResult)).not.toContain('Authorization');
+    expect(JSON.stringify(sanitizedResult)).not.toContain('eyJhbGci');
+    expect(JSON.stringify(sanitizedResult)).not.toContain('DeveloperExceptionPage');
+
+    // Strips raw HTML error documents and clamps huge payloads
+    const htmlDump = '<!DOCTYPE html><html><body>502 Bad Gateway</body></html>';
+    expect(resolveToastContent({ message: htmlDump })).toEqual({
+      title: 'Request failed due to a server error.',
+      description: 'Please try again.',
+    });
+    const hugeMessage = 'Error detail '.repeat(40);
+    expect(resolveToastContent({ message: hugeMessage }).title.length).toBeLessThanOrEqual(160);
   });
 
   test('6.2 notify supports title, description, icon, secondaryAction, notify.dismiss, and notify.dismissAll while keeping message populated', () => {

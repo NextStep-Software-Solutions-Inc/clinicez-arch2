@@ -18,10 +18,15 @@ public sealed record UploadAttachmentCommand(
     string ContentType,
     long FileSizeBytes,
     string TenantId,
-    string FacilityId) : IRequest<CommsAttachmentDto>;
+    string FacilityId,
+    string? Category = null) : IRequest<CommsAttachmentDto>;
 
 public sealed class UploadAttachmentCommandHandler : IRequestHandler<UploadAttachmentCommand, CommsAttachmentDto>
 {
+    public const long MaxImageSizeBytes = 5 * 1024 * 1024;    // 5 MB max for clinical images
+    public const long MaxAudioSizeBytes = 5 * 1024 * 1024;    // 5 MB max for voice messages
+    public const long MaxDocumentSizeBytes = 10 * 1024 * 1024; // 10 MB max for PDF documents
+
     private readonly ICommsDbContext _db;
     private readonly IAttachmentPipeline _pipeline;
     private readonly ICommsStorageService _storage;
@@ -39,11 +44,45 @@ public sealed class UploadAttachmentCommandHandler : IRequestHandler<UploadAttac
         _crypto = crypto;
     }
 
+    public static long ResolveMaxSizeBytes(string? category, string? contentType)
+    {
+        var cat = category?.Trim().ToLowerInvariant();
+        if (cat == "image") return MaxImageSizeBytes;
+        if (cat == "audio") return MaxAudioSizeBytes;
+        if (cat == "document") return MaxDocumentSizeBytes;
+
+        var mime = contentType?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (mime.StartsWith("image/", StringComparison.Ordinal)) return MaxImageSizeBytes;
+        if (mime.StartsWith("audio/", StringComparison.Ordinal)) return MaxAudioSizeBytes;
+        return MaxDocumentSizeBytes;
+    }
+
     public async Task<CommsAttachmentDto> Handle(UploadAttachmentCommand request, CancellationToken ct)
     {
-        if (request.FileSizeBytes > 10 * 1024 * 1024)
+        var effectiveLength = request.ContentStream.CanSeek
+            ? Math.Max(request.FileSizeBytes, request.ContentStream.Length)
+            : request.FileSizeBytes;
+
+        if (effectiveLength <= 0)
+        {
+            throw new ValidationException("Attachment file cannot be empty.");
+        }
+
+        if (effectiveLength > MaxDocumentSizeBytes)
         {
             throw new ValidationException("Attachment exceeds maximum allowed size of 10MB.");
+        }
+
+        var declaredCap = ResolveMaxSizeBytes(request.Category, request.ContentType);
+        if (effectiveLength > declaredCap)
+        {
+            var capMb = declaredCap / (1024 * 1024);
+            var label = string.Equals(request.Category, "audio", StringComparison.OrdinalIgnoreCase)
+                ? "Voice recording"
+                : string.Equals(request.Category, "image", StringComparison.OrdinalIgnoreCase)
+                    ? "Image attachment"
+                    : "Attachment";
+            throw new ValidationException($"{label} exceeds maximum allowed size of {capMb} MB.");
         }
 
         var processResult = await _pipeline.ProcessAsync(
@@ -51,6 +90,63 @@ public sealed class UploadAttachmentCommandHandler : IRequestHandler<UploadAttac
             request.FileName,
             request.ContentType,
             ct);
+
+        if (processResult.IsClean)
+        {
+            var verifiedCap = ResolveMaxSizeBytes(request.Category, processResult.ContentType);
+            var actualSize = Math.Max(effectiveLength, processResult.SanitizedBytes.LongLength);
+            if (actualSize > verifiedCap)
+            {
+                var capMb = verifiedCap / (1024 * 1024);
+                var label = processResult.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)
+                    ? "Voice recording"
+                    : processResult.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                        ? "Image attachment"
+                        : "Attachment";
+                throw new ValidationException($"{label} exceeds maximum allowed size of {capMb} MB.");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Category))
+        {
+            var normalizedCategory = request.Category.Trim().ToLowerInvariant();
+            if (normalizedCategory is not ("image" or "document" or "audio"))
+            {
+                throw new ValidationException("Invalid attachment category. Supported categories: image, document, audio.");
+            }
+
+            if (!processResult.IsClean)
+            {
+                throw new ValidationException(processResult.QuarantineReason ?? "Unsupported or unsafe attachment file.");
+            }
+
+            var ctLower = processResult.ContentType.ToLowerInvariant();
+            var matchesCategory = normalizedCategory switch
+            {
+                "image" => ctLower is "image/png" or "image/jpeg" or "image/webp",
+                "document" => ctLower is "application/pdf"
+                    or "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    or "application/msword"
+                    or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    or "application/vnd.ms-excel"
+                    or "text/csv"
+                    or "text/plain",
+                "audio" => ctLower is "audio/webm" or "audio/ogg" or "audio/wav" or "audio/mp4" or "audio/mpeg",
+                _ => false
+            };
+
+            if (!matchesCategory)
+            {
+                var expectedDesc = normalizedCategory switch
+                {
+                    "image" => "a supported image (PNG, JPG, WebP)",
+                    "document" => "a supported document (PDF, DOCX, DOC, XLSX, XLS, CSV, TXT)",
+                    "audio" => "a supported voice recording (WebM, OGG, WAV, M4A, MP3)",
+                    _ => "a supported file"
+                };
+                throw new ValidationException($"Uploaded file does not match the selected attachment type. Please choose {expectedDesc}.");
+            }
+        }
 
         var attachmentId = Guid.NewGuid();
         var attachment = new MessageAttachment

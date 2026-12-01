@@ -59,6 +59,8 @@ export interface ButtonProps extends Omit<PressableProps, 'style'> {
   iconOnly?: boolean;
   /** Hover tooltip override on Web. Pass `false` to suppress automatic truncation tooltip. */
   tooltip?: string | false;
+  /** Optional Web tooltip placement override (defaults to automatic top/bottom flip). */
+  tooltipPlacement?: 'top' | 'bottom';
   accessibilityLabel?: string;
 }
 
@@ -79,6 +81,7 @@ export default function Button({
   multiline = false,
   iconOnly = false,
   tooltip,
+  tooltipPlacement,
   accessibilityLabel,
   onPress,
   ...rest
@@ -109,6 +112,7 @@ export default function Button({
     tooltipText: tooltipMeta.tooltipText,
     nativeTitle: tooltipMeta.nativeTitle,
     triggerMode: tooltipMeta.triggerMode,
+    placement: tooltipPlacement,
   });
 
   const effectiveNumberOfLines = multiline ? numberOfLines : (numberOfLines ?? 1);

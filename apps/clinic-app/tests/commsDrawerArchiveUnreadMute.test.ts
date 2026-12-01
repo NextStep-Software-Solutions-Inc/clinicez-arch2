@@ -795,12 +795,8 @@ describe('Comms Drawer Archive, Unread Reset, Mute Suppression & Department Guar
     );
     const facNodes = collectElementsByType(facHarness.result.current);
     const chartBtn = facNodes.find((n) => n.props?.accessibilityLabel === 'View patient chart');
-    expect(chartBtn).toBeDefined();
-    await act(async () => {
-      chartBtn.props.onPress();
-    });
+    expect(chartBtn).toBeUndefined();
     expect(openedCharts).toEqual([]);
-    expect(notifyHistory.some((n) => n.msg.includes('not linked to an individual patient record'))).toBe(true);
     facHarness.unmount();
 
     // StaffContext Care Team channel SHOULD invoke onOpenPatientChart('pat-42')
@@ -841,13 +837,11 @@ describe('Comms Drawer Archive, Unread Reset, Mute Suppression & Department Guar
     const harness = createClinicHookHarness(() => ClinicChatDrawerHost());
     renderToStaticMarkup(harness.result.current);
     const nodes = collectElementsByType(harness.result.current);
-    const convTab = nodes.find(
-      (n) => n.props?.accessibilityRole === 'tab' && n.props?.accessibilityState?.selected === true
-    );
-    expect(convTab).toBeDefined();
+    const sectionTabs = nodes.find((n) => n.props?.testID === 'comms-drawer-section-tabs');
+    expect(sectionTabs).toBeDefined();
 
     // Active unread = conv-direct-open (2) + conv-care-team (1) = 3 (excludes conv-teleconsult-call=4 and conv-archived-1=5)
-    const tabHtml = renderToStaticMarkup(convTab);
+    const tabHtml = renderToStaticMarkup(sectionTabs);
     expect(tabHtml).toContain('Conversations');
     expect(tabHtml).toContain('>3<');
     expect(tabHtml).not.toContain('>12<');
@@ -881,8 +875,8 @@ describe('Comms Drawer Archive, Unread Reset, Mute Suppression & Department Guar
 
     harness.rerender();
     const updatedNodes = collectElementsByType(harness.result.current);
-    const updatedTab = updatedNodes.find((n) => n.props?.accessibilityRole === 'tab');
-    const updatedTabHtml = renderToStaticMarkup(updatedTab);
+    const updatedTabs = updatedNodes.find((n) => n.props?.testID === 'comms-drawer-section-tabs');
+    const updatedTabHtml = renderToStaticMarkup(updatedTabs);
     expect(updatedTabHtml).toContain('>1<');
     harness.unmount();
   });
@@ -982,11 +976,9 @@ describe('Comms Drawer Archive, Unread Reset, Mute Suppression & Department Guar
     const fallbackHarness = createClinicHookHarness(() => ClinicChatDrawerHost());
     renderToStaticMarkup(fallbackHarness.result.current);
     const fallbackNodes = collectElementsByType(fallbackHarness.result.current);
-    const fallbackConvTab = fallbackNodes.find(
-      (n) => n.props?.accessibilityRole === 'tab' && n.props?.accessibilityState?.selected === true
-    );
-    expect(fallbackConvTab).toBeDefined();
-    const fallbackTabHtml = renderToStaticMarkup(fallbackConvTab);
+    const fallbackTabs = fallbackNodes.find((n) => n.props?.testID === 'comms-drawer-section-tabs');
+    expect(fallbackTabs).toBeDefined();
+    const fallbackTabHtml = renderToStaticMarkup(fallbackTabs);
     expect(fallbackTabHtml).toContain('Conversations');
     expect(fallbackTabHtml).toContain('>5<');
     fallbackHarness.unmount();
@@ -1017,11 +1009,9 @@ describe('Comms Drawer Archive, Unread Reset, Mute Suppression & Department Guar
     const excludedHarness = createClinicHookHarness(() => ClinicChatDrawerHost());
     renderToStaticMarkup(excludedHarness.result.current);
     const excludedNodes = collectElementsByType(excludedHarness.result.current);
-    const excludedConvTab = excludedNodes.find(
-      (n) => n.props?.accessibilityRole === 'tab' && n.props?.accessibilityState?.selected === true
-    );
-    expect(excludedConvTab).toBeDefined();
-    const excludedTabHtml = renderToStaticMarkup(excludedConvTab);
+    const excludedTabs = excludedNodes.find((n) => n.props?.testID === 'comms-drawer-section-tabs');
+    expect(excludedTabs).toBeDefined();
+    const excludedTabHtml = renderToStaticMarkup(excludedTabs);
     expect(excludedTabHtml).toContain('Conversations');
     expect(excludedTabHtml).not.toContain('>9<');
     expect(excludedTabHtml).not.toContain('>5<');
@@ -1262,10 +1252,8 @@ describe('Comms Drawer Archive, Unread Reset, Mute Suppression & Department Guar
     // Active list excludes Answered thread and active unread badge only counts Open Thread (2)
     expect(capturedChatDrawerProps.items.map((i: any) => i.id)).toEqual(['conv-open-1']);
     const nodes = collectElementsByType(harness.result.current);
-    const convTab = nodes.find(
-      (n) => n.props?.accessibilityRole === 'tab' && n.props?.accessibilityState?.selected === true,
-    );
-    expect(renderToStaticMarkup(convTab)).toContain('>2<');
+    const sectionTabs = nodes.find((n) => n.props?.testID === 'comms-drawer-section-tabs');
+    expect(renderToStaticMarkup(sectionTabs)).toContain('>2<');
 
     // Switching to Archived shows the Answered thread with isArchived: true
     await act(async () => {

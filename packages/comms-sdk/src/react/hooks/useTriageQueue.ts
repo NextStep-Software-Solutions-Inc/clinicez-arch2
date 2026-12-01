@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TERMINAL_CONVERSATION_STATUSES } from '../../core/conversationFilters';
 import { resolvePatientFacilityDisplayTitle } from '../../core/messageCategory';
 import { ConversationDto, TriageDisposition } from '../../core/types';
 import { useCommsContext } from '../CommsContext';
+import { coalesceCommsGet, resolveCommsAuthHeaders } from '../internal/authHeaders';
 import {
   TriageDispositionInput,
   TriageQueueItem,
@@ -20,37 +21,31 @@ export function useTriageQueue(
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSubmittingDisposition, setIsSubmittingDisposition] = useState<boolean>(false);
   const [error, setError] = useState<Error | null>(null);
+  const activeTicketRef = useRef(activeTicket);
+  activeTicketRef.current = activeTicket;
+  const lastFetchedAtRef = useRef<number>(0);
 
   const refresh = useCallback(async (): Promise<void> => {
     setIsLoading(true);
     try {
       if (baseUrl) {
         const cleanBase = baseUrl.replace(/\/$/, '');
-        let ticket = activeTicket?.ticket;
-        if (!ticket && refreshTicket) {
-          try {
-            const refreshed = await refreshTicket();
-            ticket = refreshed?.ticket;
-          } catch {
-            // ignore ticket refresh error
-          }
-        }
         const url = `${cleanBase}/api/v1/comms/conversations?scope=PatientFacility&facilityId=${encodeURIComponent(facilityId)}`;
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          ...(ticket ? { Authorization: `Bearer ${ticket}` } : {})
-        };
-        const res = await fetch(url, {
-          method: 'GET',
-          headers
+        const data = await coalesceCommsGet(client, url, async () => {
+          const headers = await resolveCommsAuthHeaders(activeTicketRef.current, refreshTicket);
+          const res = await fetch(url, {
+            method: 'GET',
+            headers
+          });
+          if (!res.ok) {
+            throw new Error(`Failed to fetch triage queue: ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`);
+          }
+          return res.json();
         });
-        if (!res.ok) {
-          throw new Error(`Failed to fetch triage queue: ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`);
-        }
-        const data = await res.json();
         if (Array.isArray(data)) {
           setRawItems(data);
         }
+        lastFetchedAtRef.current = Date.now();
       }
       setError(null);
     } catch (err: any) {
@@ -58,7 +53,7 @@ export function useTriageQueue(
     } finally {
       setIsLoading(false);
     }
-  }, [activeTicket?.ticket, baseUrl, facilityId, refreshTicket]);
+  }, [baseUrl, client, facilityId, refreshTicket]);
 
   useEffect(() => {
     refresh().catch(() => {});
@@ -97,7 +92,7 @@ export function useTriageQueue(
     });
 
     const unsubState = client.events.on('connectionStateChanged', (state) => {
-      if (state === 'Connected') {
+      if (state === 'Connected' && Date.now() - lastFetchedAtRef.current > 2000) {
         refresh().catch(() => {});
       }
     });

@@ -26,6 +26,89 @@ import {
 } from './types';
 import { formatMessageCategory } from '../core/messageCategory';
 
+export interface TriageStaffOption {
+  id: string;
+  name: string;
+  role?: string | null;
+  avatarUrl?: string | null;
+}
+
+export interface TriageRouteSelection {
+  staffId: string;
+  staffName: string;
+}
+
+export type TriageDispositionExtendedPayload = TriageDispositionPayload & {
+  routedStaffName?: string;
+};
+
+export interface TriageDispositionModalRenderParams {
+  visible: boolean;
+  mode: 'Answer' | 'Decline' | 'Route' | null;
+  item: TriageQueueItem | null;
+  replyText: string;
+  onChangeReplyText: (text: string) => void;
+  declineReason: TriageDispositionPayload['declineReasonCode'];
+  onChangeDeclineReason: (code: TriageDispositionPayload['declineReasonCode']) => void;
+  declineNotes: string;
+  onChangeDeclineNotes: (text: string) => void;
+  declineReasons: ReadonlyArray<{
+    code: TriageDispositionPayload['declineReasonCode'];
+    label: string;
+  }>;
+  staffOptions: ReadonlyArray<TriageStaffOption>;
+  filteredStaffOptions: ReadonlyArray<TriageStaffOption>;
+  selectedRouteStaffId: string | null;
+  onSelectRouteStaffId: (id: string) => void;
+  routeStaffSearch: string;
+  onChangeRouteStaffSearch: (query: string) => void;
+  isSubmitting: boolean;
+  onClose: () => void;
+  onSubmit: () => Promise<void>;
+}
+
+export type TriageQueueViewComponentProps = Omit<
+  TriageQueueViewProps,
+  'facilityName' | 'onExecuteDisposition'
+> & {
+  facilityName?: string | null;
+  onExecuteDisposition: (payload: TriageDispositionExtendedPayload) => Promise<void>;
+  staffOptions?: TriageStaffOption[];
+  onRoute?: (
+    selection: TriageRouteSelection,
+    item: TriageQueueItem
+  ) => Promise<void> | void;
+  renderStaffAvatar?: (staff: TriageStaffOption) => React.ReactNode;
+  renderDispositionModal?: (params: TriageDispositionModalRenderParams) => React.ReactNode;
+};
+
+const STAFF_HONORIFIC_TOKENS = new Set([
+  'dr',
+  'dra',
+  'doc',
+  'prof',
+  'nurse',
+  'atty',
+  'mr',
+  'ms',
+  'mrs',
+  'md',
+  'rn'
+]);
+
+function getStaffInitials(name: string): string {
+  const rawParts = (name || '')
+    .replace(/,/g, ' ')
+    .split(/\s+/)
+    .map((part) => part.replace(/^\.+|\.+$/g, ''))
+    .filter(Boolean);
+  if (rawParts.length === 0) return '??';
+  const stripped = rawParts.filter((part) => !STAFF_HONORIFIC_TOKENS.has(part.toLowerCase()));
+  const parts = stripped.length > 0 ? stripped : rawParts;
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
 export function isItemSlaBreached(item: TriageQueueItem): boolean {
   if (item.slaBreached || item.isSlaBreached) return true;
   if (typeof item.slaTimeRemainingSeconds === 'number') return item.slaTimeRemainingSeconds <= 0;
@@ -113,12 +196,20 @@ const DECLINE_REASONS = [
   { code: 'OTHER', label: 'Other Administrative Reason' }
 ] as const;
 
-export const TriageQueueView: React.FC<TriageQueueViewProps> = ({
+export const TriageQueueView: React.FC<TriageQueueViewComponentProps> = ({
   items,
   facilityName,
   onExecuteDisposition,
   onRefresh,
   onSelectCard,
+  staffOptions,
+  onRoute,
+  renderStaffAvatar,
+  renderFilterBar,
+  renderEmptyState,
+  renderErrorState,
+  renderCardActions,
+  renderDispositionModal,
   isLoading = false,
   error = null,
   activeFilter = 'All',
@@ -134,6 +225,9 @@ export const TriageQueueView: React.FC<TriageQueueViewProps> = ({
   const s = useMemo(() => ({ ...createShadows(c, isLiveWebDom), ...shadows }), [c, shadows]);
   const styles = useMemo(() => createStyles(c, s), [c, s]);
 
+  const resolvedFacilityName = facilityName?.trim() || 'your clinic';
+  const availableStaffOptions = useMemo(() => staffOptions ?? [], [staffOptions]);
+
   const [, setTick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => setTick((t) => t + 1), 15000);
@@ -145,18 +239,43 @@ export const TriageQueueView: React.FC<TriageQueueViewProps> = ({
   const [replyText, setReplyText] = useState('');
   const [declineReason, setDeclineReason] = useState<TriageDispositionPayload['declineReasonCode']>('OUT_OF_SCOPE');
   const [declineNotes, setDeclineNotes] = useState('');
+  const [selectedRouteStaffId, setSelectedRouteStaffId] = useState<string | null>(null);
+  const [routeStaffSearch, setRouteStaffSearch] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const filteredStaffOptions = useMemo(() => {
+    const query = routeStaffSearch.trim().toLowerCase();
+    if (!query) return availableStaffOptions;
+    return availableStaffOptions.filter(
+      (staff) =>
+        staff.name.toLowerCase().includes(query) ||
+        (staff.role || '').toLowerCase().includes(query)
+    );
+  }, [availableStaffOptions, routeStaffSearch]);
 
   const handleOpenAction = (item: TriageQueueItem, mode: 'Answer' | 'Decline' | 'Route') => {
     setSelectedItem(item);
     setModalMode(mode);
     setReplyText('');
     setDeclineNotes('');
+    setRouteStaffSearch('');
+    if (mode === 'Route') {
+      const assignedMatch =
+        item.assignedStaffId &&
+        availableStaffOptions.find((staff) => staff.id === item.assignedStaffId);
+      setSelectedRouteStaffId(
+        assignedMatch ? assignedMatch.id : (availableStaffOptions[0]?.id ?? null)
+      );
+    } else {
+      setSelectedRouteStaffId(null);
+    }
   };
 
   const handleCloseModal = () => {
     setModalMode(null);
     setSelectedItem(null);
+    setSelectedRouteStaffId(null);
+    setRouteStaffSearch('');
   };
 
   const handleSubmitDisposition = async () => {
@@ -178,11 +297,32 @@ export const TriageQueueView: React.FC<TriageQueueViewProps> = ({
           declineNotes
         });
       } else if (modalMode === 'Route') {
-        await onExecuteDisposition({
-          conversationId: selectedItem.conversationId,
-          disposition: 'Routed',
-          routedPriority: selectedItem.priority === 'Emergency' ? 'Urgent' : 'Routine'
-        });
+        const selectedStaff =
+          availableStaffOptions.length > 0
+            ? availableStaffOptions.find((staff) => staff.id === selectedRouteStaffId) ??
+              availableStaffOptions[0]
+            : undefined;
+        const routedPriority: 'Routine' | 'Urgent' =
+          selectedItem.priority === 'Emergency' ? 'Urgent' : 'Routine';
+
+        if (onRoute && selectedStaff) {
+          await onRoute(
+            { staffId: selectedStaff.id, staffName: selectedStaff.name },
+            selectedItem
+          );
+        } else {
+          await onExecuteDisposition({
+            conversationId: selectedItem.conversationId,
+            disposition: 'Routed',
+            routedPriority,
+            ...(selectedStaff
+              ? {
+                  routedStaffId: selectedStaff.id,
+                  routedStaffName: selectedStaff.name
+                }
+              : {})
+          });
+        }
       }
       handleCloseModal();
     } catch {
@@ -205,30 +345,49 @@ export const TriageQueueView: React.FC<TriageQueueViewProps> = ({
     return item.priority === activeFilter;
   });
 
+  const filterCounts = useMemo(
+    () => ({
+      All: items.length,
+      Emergency: items.filter((item) => item.priority === 'Emergency').length,
+      Urgent: items.filter((item) => item.priority === 'Urgent').length,
+      Routine: items.filter((item) => item.priority === 'Routine').length
+    }),
+    [items]
+  );
+
   return (
     <View style={[styles.container, style]}>
       {/* Header with Filter Bar */}
       {onFilterChange && (
-        <View style={styles.header}>
-          <View style={styles.filterBar}>
-            {(['All', 'Emergency', 'Urgent', 'Routine'] as const).map((filter) => {
-              const isActive = activeFilter === filter;
-              return (
-                <TouchableOpacity
-                  key={filter}
-                  style={[styles.filterPill, isActive && styles.filterPillActive]}
-                  onPress={() => onFilterChange(filter)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: isActive }}
-                >
-                  <Text style={[styles.filterPillText, isActive && styles.filterPillTextActive]}>
-                    {filter === 'Emergency' ? 'Emergency' : filter === 'Urgent' ? 'Urgent' : filter}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+        renderFilterBar ? (
+          renderFilterBar({
+            filters: ['All', 'Emergency', 'Urgent', 'Routine'] as const,
+            activeFilter,
+            onFilterChange,
+            counts: filterCounts
+          })
+        ) : (
+          <View style={styles.header}>
+            <View style={styles.filterBar}>
+              {(['All', 'Emergency', 'Urgent', 'Routine'] as const).map((filter) => {
+                const isActive = activeFilter === filter;
+                return (
+                  <TouchableOpacity
+                    key={filter}
+                    style={[styles.filterPill, isActive && styles.filterPillActive]}
+                    onPress={() => onFilterChange(filter)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isActive }}
+                  >
+                    <Text style={[styles.filterPillText, isActive && styles.filterPillTextActive]}>
+                      {filter === 'Emergency' ? 'Emergency' : filter === 'Urgent' ? 'Urgent' : filter}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
-        </View>
+        )
       )}
 
       {/* Content States */}
@@ -258,61 +417,61 @@ export const TriageQueueView: React.FC<TriageQueueViewProps> = ({
           ))}
         </ScrollView>
       ) : error ? (
-        <View style={styles.stateContainer}>
-          <View style={styles.errorAlertContainer}>
-            <View style={styles.errorIconContainer}>
-              <Text style={styles.errorIconGlyph}>!</Text>
+        renderErrorState ? (
+          renderErrorState({ error, onRefresh })
+        ) : (
+          <View style={styles.stateContainer}>
+            <View style={styles.errorAlertContainer}>
+              <View style={styles.errorIconContainer}>
+                <Text style={styles.errorIconGlyph}>!</Text>
+              </View>
+              <Text style={styles.errorAlertTitle}>Triage Connection Error</Text>
+              <Text style={styles.errorAlertSubtitle}>{error}</Text>
+              <TouchableOpacity
+                style={styles.errorRetryButton}
+                onPress={onRefresh}
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading triage queue"
+              >
+                <Text style={styles.errorRetryButtonText}>Retry Connection</Text>
+              </TouchableOpacity>
             </View>
-            <Text style={styles.errorAlertTitle}>Triage Connection Error</Text>
-            <Text style={styles.errorAlertSubtitle}>{error}</Text>
+          </View>
+        )
+      ) : filteredItems.length === 0 ? (
+        renderEmptyState ? (
+          renderEmptyState({ facilityName: resolvedFacilityName, onRefresh })
+        ) : (
+          <View style={styles.emptyContainer}>
+            {/* Stylized Check-Shield Icon Container */}
+            <View style={styles.shieldIconContainer}>
+              <View style={styles.checkmarkGlyph} />
+            </View>
+
+            <Text style={styles.emptyTitle}>Queue Clear - All caught up!</Text>
+            <Text style={styles.emptySubtitle}>
+              Inbound patient inquiries for {resolvedFacilityName} will appear here with live SLA countdowns.
+            </Text>
+
+            {/* Honest Pending Count */}
+            <View style={styles.emptyMetricsStrip}>
+              <View style={styles.emptyMetricCard}>
+                <Text style={styles.emptyMetricValue}>0</Text>
+                <Text style={styles.emptyMetricLabel}>Pending</Text>
+              </View>
+            </View>
+
+            {/* Actionable Refresh CTA */}
             <TouchableOpacity
-              style={styles.errorRetryButton}
+              style={styles.emptyRefreshButton}
               onPress={onRefresh}
               accessibilityRole="button"
-              accessibilityLabel="Retry loading triage queue"
+              accessibilityLabel="Refresh triage queue"
             >
-              <Text style={styles.errorRetryButtonText}>Retry Connection</Text>
+              <Text style={styles.emptyRefreshButtonText}>Refresh Queue</Text>
             </TouchableOpacity>
           </View>
-        </View>
-      ) : filteredItems.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          {/* Stylized Check-Shield Icon Container */}
-          <View style={styles.shieldIconContainer}>
-            <View style={styles.checkmarkGlyph} />
-          </View>
-
-          <Text style={styles.emptyTitle}>Queue Clear - All caught up!</Text>
-          <Text style={styles.emptySubtitle}>
-            Inbound patient inquiries from Nextstep OPD will appear here with live SLA countdowns.
-          </Text>
-
-          {/* SLA Metric Ribbon */}
-          <View style={styles.emptyMetricsStrip}>
-            <View style={styles.emptyMetricCard}>
-              <Text style={styles.emptyMetricValue}>0</Text>
-              <Text style={styles.emptyMetricLabel}>Pending</Text>
-            </View>
-            <View style={styles.emptyMetricCard}>
-              <Text style={[styles.emptyMetricValue, styles.metricSuccess]}>100%</Text>
-              <Text style={styles.emptyMetricLabel}>SLA Met</Text>
-            </View>
-            <View style={styles.emptyMetricCard}>
-              <Text style={styles.emptyMetricValue}>&lt; 5m</Text>
-              <Text style={styles.emptyMetricLabel}>Avg Response</Text>
-            </View>
-          </View>
-
-          {/* Actionable Refresh CTA */}
-          <TouchableOpacity
-            style={styles.emptyRefreshButton}
-            onPress={onRefresh}
-            accessibilityRole="button"
-            accessibilityLabel="Refresh triage queue"
-          >
-            <Text style={styles.emptyRefreshButtonText}>Refresh Queue</Text>
-          </TouchableOpacity>
-        </View>
+        )
       ) : (
         <ScrollView style={styles.list}>
           {filteredItems.map((item) => {
@@ -378,50 +537,66 @@ export const TriageQueueView: React.FC<TriageQueueViewProps> = ({
                 {/* Patient Information */}
                 <View style={styles.patientRow}>
                   <Text style={styles.patientName}>{item.patientNameMasked || 'Patient Inquiry'}</Text>
-                  {item.isEmergencyConfirmed && (
-                    <View style={styles.screenedBadge}>
+                  {item.isEmergencyConfirmed === true ? (
+                    <View style={styles.emergencyConfirmedBadge} testID={`emergency-confirmed-badge-${item.conversationId}`}>
+                      <Text style={styles.emergencyConfirmedBadgeText}>Emergency Confirmed</Text>
+                    </View>
+                  ) : item.isEmergencyConfirmed === false ? (
+                    <View style={styles.screenedBadge} testID={`non-emergency-badge-${item.conversationId}`}>
                       <Text style={styles.screenedBadgeText}>Non-Emergency Confirmed</Text>
                     </View>
-                  )}
+                  ) : null}
                 </View>
 
                 {/* Inquiry text */}
                 <Text style={styles.contentText}>{item.contentText}</Text>
 
                 {/* Action Bar */}
-                <View style={styles.actionBar}>
-                  <TouchableOpacity
-                    style={styles.answerButton}
-                    onPress={() => handleOpenAction(item, 'Answer')}
-                    accessibilityLabel="Answer inquiry"
-                  >
-                    <Text style={styles.answerButtonText}>Answer</Text>
-                  </TouchableOpacity>
+                {renderCardActions ? (
+                  renderCardActions({
+                    item,
+                    onAnswer: () => handleOpenAction(item, 'Answer'),
+                    onNeedsVisit: () => {
+                      void handle1ClickNeedsVisit(item);
+                    },
+                    onRoute: () => handleOpenAction(item, 'Route'),
+                    onDecline: () => handleOpenAction(item, 'Decline')
+                  })
+                ) : (
+                  <View style={styles.actionBar}>
+                    <TouchableOpacity
+                      style={styles.answerButton}
+                      onPress={() => handleOpenAction(item, 'Answer')}
+                      accessibilityLabel="Answer inquiry"
+                    >
+                      <Text style={styles.answerButtonText}>Answer</Text>
+                    </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={styles.visitButton}
-                    onPress={() => handle1ClickNeedsVisit(item)}
-                    accessibilityLabel="Flag as needs visit"
-                  >
-                    <Text style={styles.visitButtonText}>Needs Visit</Text>
-                  </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.visitButton}
+                      onPress={() => handle1ClickNeedsVisit(item)}
+                      accessibilityLabel="Flag as needs visit"
+                    >
+                      <Text style={styles.visitButtonText}>Needs Visit</Text>
+                    </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={styles.routeButton}
-                    onPress={() => handleOpenAction(item, 'Route')}
-                    accessibilityLabel="Route to provider"
-                  >
-                    <Text style={styles.routeButtonText}>Route</Text>
-                  </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.routeButton}
+                      onPress={() => handleOpenAction(item, 'Route')}
+                      accessibilityLabel="Route to provider"
+                    >
+                      <Text style={styles.routeButtonText}>Route</Text>
+                    </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={styles.declineButton}
-                    onPress={() => handleOpenAction(item, 'Decline')}
-                    accessibilityLabel="Decline inquiry"
-                  >
-                    <Text style={styles.declineButtonText}>Decline</Text>
-                  </TouchableOpacity>
-                </View>
+                    <TouchableOpacity
+                      style={styles.declineButton}
+                      onPress={() => handleOpenAction(item, 'Decline')}
+                      accessibilityLabel="Decline inquiry"
+                    >
+                      <Text style={styles.declineButtonText}>Decline</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </TouchableOpacity>
             );
           })}
@@ -429,12 +604,35 @@ export const TriageQueueView: React.FC<TriageQueueViewProps> = ({
       )}
 
       {/* Disposition Modal */}
-      <Modal
-        visible={modalMode !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={handleCloseModal}
-      >
+      {renderDispositionModal ? (
+        renderDispositionModal({
+          visible: modalMode !== null,
+          mode: modalMode,
+          item: selectedItem,
+          replyText,
+          onChangeReplyText: setReplyText,
+          declineReason,
+          onChangeDeclineReason: setDeclineReason,
+          declineNotes,
+          onChangeDeclineNotes: setDeclineNotes,
+          declineReasons: DECLINE_REASONS,
+          staffOptions: availableStaffOptions,
+          filteredStaffOptions,
+          selectedRouteStaffId,
+          onSelectRouteStaffId: setSelectedRouteStaffId,
+          routeStaffSearch,
+          onChangeRouteStaffSearch: setRouteStaffSearch,
+          isSubmitting,
+          onClose: handleCloseModal,
+          onSubmit: handleSubmitDisposition
+        })
+      ) : (
+        <Modal
+          visible={modalMode !== null}
+          transparent
+          animationType="fade"
+          onRequestClose={handleCloseModal}
+        >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>
@@ -489,9 +687,79 @@ export const TriageQueueView: React.FC<TriageQueueViewProps> = ({
             )}
 
             {modalMode === 'Route' && (
-              <Text style={styles.modalDescription}>
-                This inquiry will be assigned to the facility care team queue with priority.
-              </Text>
+              availableStaffOptions.length > 0 ? (
+                <View style={styles.routePickerContainer}>
+                  <Text style={styles.modalFieldLabel}>Select Colleague:</Text>
+                  {availableStaffOptions.length > 5 && (
+                    <TextInput
+                      style={styles.routeSearchInput}
+                      value={routeStaffSearch}
+                      onChangeText={setRouteStaffSearch}
+                      placeholder="Filter colleagues by name or role..."
+                      placeholderTextColor={c.textMuted}
+                      accessibilityLabel="Filter colleagues"
+                    />
+                  )}
+                  <ScrollView style={styles.routeStaffList} nestedScrollEnabled>
+                    {filteredStaffOptions.length === 0 ? (
+                      <View style={styles.routeEmptyStaff}>
+                        <Text style={styles.routeEmptyStaffText}>No matching colleagues found.</Text>
+                      </View>
+                    ) : (
+                      filteredStaffOptions.map((staff) => {
+                        const isSelected = selectedRouteStaffId === staff.id;
+                        return (
+                          <TouchableOpacity
+                            key={staff.id}
+                            testID={`route-staff-option-${staff.id}`}
+                            style={[
+                              styles.routeStaffRow,
+                              isSelected && styles.routeStaffRowSelected
+                            ]}
+                            onPress={() => setSelectedRouteStaffId(staff.id)}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: isSelected }}
+                            accessibilityLabel={`Route to ${staff.name}${staff.role ? `, ${staff.role}` : ''}`}
+                          >
+                            {renderStaffAvatar ? (
+                              renderStaffAvatar(staff)
+                            ) : (
+                              <View style={styles.routeStaffAvatar}>
+                                <Text style={styles.routeStaffAvatarText}>
+                                  {getStaffInitials(staff.name)}
+                                </Text>
+                              </View>
+                            )}
+                            <View style={styles.routeStaffInfo}>
+                              <Text
+                                style={[
+                                  styles.routeStaffName,
+                                  isSelected && styles.routeStaffNameSelected
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {staff.name}
+                              </Text>
+                              {staff.role ? (
+                                <Text style={styles.routeStaffRole} numberOfLines={1}>
+                                  {staff.role}
+                                </Text>
+                              ) : null}
+                            </View>
+                            {isSelected ? (
+                              <Text style={styles.routeStaffSelectedMark}>Selected</Text>
+                            ) : null}
+                          </TouchableOpacity>
+                        );
+                      })
+                    )}
+                  </ScrollView>
+                </View>
+              ) : (
+                <Text style={styles.modalDescription}>
+                  This inquiry will be assigned to the facility care team queue with priority.
+                </Text>
+              )
             )}
 
             <View style={styles.modalActions}>
@@ -499,6 +767,7 @@ export const TriageQueueView: React.FC<TriageQueueViewProps> = ({
                 style={styles.modalCancelButton}
                 onPress={handleCloseModal}
                 disabled={isSubmitting}
+                accessibilityRole="button"
               >
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </TouchableOpacity>
@@ -506,6 +775,7 @@ export const TriageQueueView: React.FC<TriageQueueViewProps> = ({
                 style={styles.modalSubmitButton}
                 onPress={handleSubmitDisposition}
                 disabled={isSubmitting}
+                accessibilityRole="button"
               >
                 <Text style={styles.modalSubmitText}>
                   {isSubmitting ? 'Submitting...' : 'Confirm Clinical Decision'}
@@ -515,6 +785,7 @@ export const TriageQueueView: React.FC<TriageQueueViewProps> = ({
           </View>
         </View>
       </Modal>
+      )}
     </View>
   );
 };
@@ -719,6 +990,19 @@ function createStyles(
       fontWeight: '700',
       color: c.text
     },
+    emergencyConfirmedBadge: {
+      backgroundColor: c.emergencyBg,
+      borderColor: c.emergencyBorder,
+      borderWidth: 1,
+      paddingHorizontal: spaceScale.xs,
+      paddingVertical: 2,
+      borderRadius: radiusScale.xs
+    },
+    emergencyConfirmedBadgeText: {
+      fontSize: fontSizeScale.xs,
+      fontWeight: '700',
+      color: c.emergencyText
+    },
     screenedBadge: {
       backgroundColor: c.successBg,
       borderColor: c.successBorder,
@@ -838,6 +1122,90 @@ function createStyles(
       fontSize: fontSizeScale.sm,
       color: c.textSecondary,
       marginBottom: spaceScale.md
+    },
+    routePickerContainer: {
+      marginBottom: spaceScale.md
+    },
+    routeSearchInput: {
+      backgroundColor: c.surfaceSubtle,
+      borderColor: c.border,
+      borderWidth: 1,
+      borderRadius: radiusScale.sm,
+      paddingHorizontal: spaceScale.sm,
+      paddingVertical: spaceScale.xs,
+      fontSize: fontSizeScale.sm,
+      color: c.text,
+      marginBottom: spaceScale.xs,
+      minHeight: 36
+    },
+    routeStaffList: {
+      maxHeight: 220,
+      borderColor: c.border,
+      borderWidth: 1,
+      borderRadius: radiusScale.sm,
+      backgroundColor: c.surface
+    },
+    routeEmptyStaff: {
+      padding: spaceScale.md,
+      alignItems: 'center',
+      justifyContent: 'center'
+    },
+    routeEmptyStaffText: {
+      fontSize: fontSizeScale.xs,
+      color: c.textMuted
+    },
+    routeStaffRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spaceScale.sm,
+      paddingHorizontal: spaceScale.sm,
+      paddingVertical: spaceScale.xs,
+      minHeight: sizes.touchTarget,
+      borderBottomWidth: 1,
+      borderBottomColor: c.borderLight
+    },
+    routeStaffRowSelected: {
+      backgroundColor: c.primarySubtle,
+      borderLeftWidth: 3,
+      borderLeftColor: c.primary
+    },
+    routeStaffAvatar: {
+      width: 32,
+      height: 32,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.primarySubtle,
+      borderWidth: 1,
+      borderColor: c.primaryBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0
+    },
+    routeStaffAvatarText: {
+      fontSize: fontSizeScale.xs,
+      fontWeight: '700',
+      color: c.primary
+    },
+    routeStaffInfo: {
+      flex: 1,
+      minWidth: 0
+    },
+    routeStaffName: {
+      fontSize: fontSizeScale.sm,
+      fontWeight: '600',
+      color: c.text
+    },
+    routeStaffNameSelected: {
+      color: c.primaryDark
+    },
+    routeStaffRole: {
+      fontSize: fontSizeScale.xs,
+      color: c.textSecondary
+    },
+    routeStaffSelectedMark: {
+      fontSize: fontSizeScale.xs,
+      fontWeight: '700',
+      color: c.primaryDark,
+      flexShrink: 0
     },
     modalFieldLabel: {
       fontSize: fontSizeScale.xs,
@@ -1085,9 +1453,10 @@ function createStyles(
     },
     emptyMetricsStrip: {
       flexDirection: 'row',
+      justifyContent: 'center',
       gap: spaceScale.sm,
       width: '100%',
-      maxWidth: 360,
+      maxWidth: 160,
       marginBottom: spaceScale.lg
     },
     emptyMetricCard: {

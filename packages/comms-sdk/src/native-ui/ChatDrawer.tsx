@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -23,6 +23,10 @@ import {
   ConversationScopeFilter
 } from './types';
 
+export type ChatDrawerComponentProps = ChatDrawerProps & {
+  renderAvatar?: (item: ChatDrawerItem) => React.ReactNode;
+};
+
 const SCOPES: ConversationScopeFilter[] = [
   'All',
   'Unread',
@@ -33,16 +37,61 @@ const SCOPES: ConversationScopeFilter[] = [
   'Archived'
 ];
 
+const HONORIFIC_TOKENS = new Set([
+  'dr',
+  'dra',
+  'doc',
+  'prof',
+  'nurse',
+  'atty',
+  'mr',
+  'ms',
+  'mrs',
+  'md',
+  'rn'
+]);
+
 export function getInitials(name: string): string {
   if (!name) return '??';
-  const clean = name.replace(/^(Dr\.|Doc\.|Nurse|Atty\.|Mr\.|Ms\.|Mrs\.)\s+/i, '').trim();
-  const parts = clean.split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '??';
+  const rawParts = name
+    .replace(/,/g, ' ')
+    .split(/\s+/)
+    .map((part) => part.replace(/^\.+|\.+$/g, ''))
+    .filter(Boolean);
+  if (rawParts.length === 0) return '??';
+  const stripped = rawParts.filter((part) => !HONORIFIC_TOKENS.has(part.toLowerCase()));
+  const parts = stripped.length > 0 ? stripped : rawParts;
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-export const ChatDrawer: React.FC<ChatDrawerProps> = ({
+export function formatConversationTimestamp(
+  isoUtc?: string | null,
+  now: Date = new Date()
+): string {
+  if (!isoUtc) return '';
+  const date = new Date(isoUtc);
+  if (Number.isNaN(date.getTime())) return '';
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const diffDays = Math.round(
+    (startOfToday.getTime() - startOfDate.getTime()) / (24 * 60 * 60 * 1000)
+  );
+
+  if (diffDays === 0 || (diffDays === -1 && date.getTime() - now.getTime() <= 5 * 60 * 1000)) {
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  if (diffDays === 1) {
+    return 'Yesterday';
+  }
+  if (diffDays > 1 && diffDays < 7) {
+    return date.toLocaleDateString([], { weekday: 'short' });
+  }
+  return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+export const ChatDrawer: React.FC<ChatDrawerComponentProps> = ({
   items,
   activeConversationId,
   onSelectConversation,
@@ -57,9 +106,14 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
   loading = false,
   error = null,
   onNewConversation,
+  renderAvatar,
   renderScopeIcon,
   renderEmptyState,
+  renderErrorState,
   renderSearchIcon,
+  renderSearchBar,
+  renderNewButton,
+  renderScopeFilters,
   colors,
   shadows: shadowsProp,
   style
@@ -73,6 +127,59 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
     [c, shadowsProp]
   );
   const styles = useMemo(() => createStyles(c, s), [c, s]);
+
+  const [scopeScrollMetrics, setScopeScrollMetrics] = useState({
+    scrollX: 0,
+    viewportWidth: 0,
+    contentWidth: 0
+  });
+  const scopeChipRefs = useRef<Record<string, any>>({});
+
+  useEffect(() => {
+    if (!isLiveWebDom) return;
+    const node = scopeChipRefs.current[selectedScope];
+    if (!node || typeof node.scrollIntoView !== 'function') return;
+
+    const reveal = () => {
+      try {
+        node.scrollIntoView({
+          behavior: 'smooth',
+          inline: 'nearest',
+          block: 'nearest'
+        });
+      } catch {
+        // Ignore in environments where scrollIntoView options are unsupported
+      }
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      const rafId = requestAnimationFrame(reveal);
+      return () => cancelAnimationFrame(rafId);
+    }
+    reveal();
+    return undefined;
+  }, [selectedScope]);
+
+  const canScrollScopesLeft = scopeScrollMetrics.scrollX > 4;
+  const canScrollScopesRight =
+    scopeScrollMetrics.contentWidth > scopeScrollMetrics.viewportWidth + 4
+      ? scopeScrollMetrics.contentWidth -
+          scopeScrollMetrics.viewportWidth -
+          scopeScrollMetrics.scrollX >
+        4
+      : scopeScrollMetrics.viewportWidth === 0;
+  const scopesFadeMask = isLiveWebDom
+    ? canScrollScopesLeft && canScrollScopesRight
+      ? 'linear-gradient(to right, transparent 0, black 20px, black calc(100% - 28px), transparent 100%)'
+      : canScrollScopesRight
+        ? 'linear-gradient(to right, black 0, black calc(100% - 28px), transparent 100%)'
+        : canScrollScopesLeft
+          ? 'linear-gradient(to right, transparent 0, black 20px, black 100%)'
+          : undefined
+    : undefined;
+  const scopesFadeStyle = scopesFadeMask
+    ? ({ maskImage: scopesFadeMask, WebkitMaskImage: scopesFadeMask } as any)
+    : null;
 
   const resolvedUnreadFilterCount = useMemo(() => {
     if (typeof unreadFilterCount === 'number') {
@@ -93,6 +200,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
         <TouchableOpacity
           style={styles.touchTarget}
           onPress={onToggleCollapse}
+          accessibilityRole="button"
           accessibilityLabel="Expand communication drawer"
         >
           {renderSearchIcon ? renderSearchIcon() : <Text style={styles.iconText}>•</Text>}
@@ -112,39 +220,52 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
       <View style={styles.header}>
         {/* Search & New Button Inline Row */}
         <View style={styles.searchRow}>
-          <View style={styles.searchContainer}>
-            {renderSearchIcon ? (
-              renderSearchIcon()
-            ) : (
-              <View style={styles.searchIconWrap}>
-                <View style={styles.searchIconLens} />
-                <View style={styles.searchIconStem} />
-              </View>
-            )}
-            <TextInput
-              style={styles.searchInput}
-              value={searchQuery}
-              onChangeText={onSearchChange}
-              placeholder="Search conversations..."
-              placeholderTextColor={c.textMuted}
-              accessibilityLabel="Search conversations"
-            />
-          </View>
-
-          {onNewConversation && (
-            <TouchableOpacity
-              style={styles.primaryIconButton}
-              onPress={onNewConversation}
-              accessibilityLabel="New conversation"
-            >
-              <Text style={styles.primaryIconButtonText}>+ New</Text>
-            </TouchableOpacity>
+          {renderSearchBar ? (
+            renderSearchBar({
+              value: searchQuery,
+              onChangeText: onSearchChange,
+              placeholder: 'Search conversations...'
+            })
+          ) : (
+            <View style={styles.searchContainer}>
+              {renderSearchIcon ? (
+                renderSearchIcon()
+              ) : (
+                <View style={styles.searchIconWrap}>
+                  <View style={styles.searchIconLens} />
+                  <View style={styles.searchIconStem} />
+                </View>
+              )}
+              <TextInput
+                style={styles.searchInput}
+                value={searchQuery}
+                onChangeText={onSearchChange}
+                placeholder="Search conversations..."
+                placeholderTextColor={c.textMuted}
+                accessibilityLabel="Search conversations"
+              />
+            </View>
           )}
+
+          {onNewConversation &&
+            (renderNewButton ? (
+              renderNewButton({ onPress: onNewConversation })
+            ) : (
+              <TouchableOpacity
+                style={styles.primaryIconButton}
+                onPress={onNewConversation}
+                accessibilityRole="button"
+                accessibilityLabel="New conversation"
+              >
+                <Text style={styles.primaryIconButtonText}>+ New</Text>
+              </TouchableOpacity>
+            ))}
 
           {onToggleCollapse && (
             <TouchableOpacity
               style={styles.headerButton}
               onPress={onToggleCollapse}
+              accessibilityRole="button"
               accessibilityLabel="Collapse drawer"
             >
               <Text style={styles.headerButtonText}>&lt;</Text>
@@ -153,37 +274,92 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
         </View>
 
         {/* Scopes Filter */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.scopesScroll}>
-          {SCOPES.map((scope) => {
-            const isSelected = selectedScope === scope;
-            const scopeLabel =
-              scope === 'Unread'
-                ? resolvedUnreadFilterCount > 0
-                  ? `Unread (${resolvedUnreadFilterCount > 99 ? '99+' : resolvedUnreadFilterCount})`
-                  : 'Unread'
-                : scope === 'PatientFacility'
-                  ? 'Triage'
-                  : scope === 'StaffContext'
-                    ? 'Care Team'
-                    : scope;
-            return (
-              <TouchableOpacity
-                key={scope}
-                testID={`scope-chip-${scope}`}
-                style={[styles.scopePill, isSelected && styles.scopePillActive]}
-                onPress={() => onSelectScope(scope)}
-                accessibilityRole="button"
-                accessibilityLabel={scopeLabel}
-                accessibilityState={{ selected: isSelected }}
-                hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
-              >
-                <Text style={[styles.scopePillText, isSelected && styles.scopePillTextActive]}>
-                  {scopeLabel}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+        {renderScopeFilters ? (
+          renderScopeFilters({
+            scopes: SCOPES,
+            selectedScope,
+            onSelectScope,
+            unreadCount: resolvedUnreadFilterCount
+          })
+        ) : (
+          <View
+            style={[styles.scopesFadeWrap, scopesFadeStyle]}
+            onLayout={(event) => {
+              const width = event?.nativeEvent?.layout?.width ?? 0;
+              if (width > 0) {
+                setScopeScrollMetrics((prev) =>
+                  Math.abs(prev.viewportWidth - width) < 1 ? prev : { ...prev, viewportWidth: width }
+                );
+              }
+            }}
+          >
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.scopesScroll}
+              contentContainerStyle={styles.scopesScrollContent}
+              scrollEventThrottle={16}
+              onScroll={(event) => {
+                const nextX = Math.max(0, event?.nativeEvent?.contentOffset?.x ?? 0);
+                setScopeScrollMetrics((prev) =>
+                  Math.abs(prev.scrollX - nextX) < 1 ? prev : { ...prev, scrollX: nextX }
+                );
+              }}
+              onContentSizeChange={(width) => {
+                if (width > 0) {
+                  setScopeScrollMetrics((prev) =>
+                    Math.abs(prev.contentWidth - width) < 1 ? prev : { ...prev, contentWidth: width }
+                  );
+                }
+              }}
+            >
+              {SCOPES.map((scope, idx) => {
+                const isSelected = selectedScope === scope;
+                const isLast = idx === SCOPES.length - 1;
+                const scopeLabel =
+                  scope === 'Unread'
+                    ? resolvedUnreadFilterCount > 0
+                      ? `Unread (${resolvedUnreadFilterCount > 99 ? '99+' : resolvedUnreadFilterCount})`
+                      : 'Unread'
+                    : scope === 'PatientFacility'
+                      ? 'Triage'
+                      : scope === 'StaffContext'
+                        ? 'Care Team'
+                        : scope;
+                return (
+                  <TouchableOpacity
+                    key={scope}
+                    ref={(node) => {
+                      if (node) {
+                        scopeChipRefs.current[scope] = node;
+                      } else {
+                        delete scopeChipRefs.current[scope];
+                      }
+                    }}
+                    testID={`scope-chip-${scope}`}
+                    style={[
+                      styles.scopePill,
+                      isLast && styles.scopePillLast,
+                      isSelected && styles.scopePillActive
+                    ]}
+                    onPress={() => onSelectScope(scope)}
+                    accessibilityRole="button"
+                    accessibilityLabel={scopeLabel}
+                    accessibilityState={{ selected: isSelected }}
+                    hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
+                  >
+                    <Text
+                      style={[styles.scopePillText, isSelected && styles.scopePillTextActive]}
+                      numberOfLines={1}
+                    >
+                      {scopeLabel}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
       </View>
 
       {/* Content States */}
@@ -193,11 +369,15 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
           <Text style={styles.stateText}>Loading conversations...</Text>
         </View>
       ) : error ? (
-        <View style={styles.stateContainer}>
-          <Text style={styles.errorIcon}>!</Text>
-          <Text style={styles.errorTitle}>Error Loading Conversations</Text>
-          <Text style={styles.errorSubtitle}>{error}</Text>
-        </View>
+        renderErrorState ? (
+          renderErrorState({ error })
+        ) : (
+          <View style={styles.stateContainer}>
+            <Text style={styles.errorIcon}>!</Text>
+            <Text style={styles.errorTitle}>Error Loading Conversations</Text>
+            <Text style={styles.errorSubtitle}>{error}</Text>
+          </View>
+        )
       ) : items.length === 0 ? (
         renderEmptyState ? (
           renderEmptyState()
@@ -220,7 +400,11 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
             <Text style={styles.emptyTitle}>No Conversations</Text>
             <Text style={styles.emptySubtitle}>No messages match your selected filter.</Text>
             {onNewConversation && (
-              <TouchableOpacity style={styles.emptyCta} onPress={onNewConversation}>
+              <TouchableOpacity
+                style={styles.emptyCta}
+                onPress={onNewConversation}
+                accessibilityRole="button"
+              >
                 <Text style={styles.emptyCtaText}>Start Conversation</Text>
               </TouchableOpacity>
             )}
@@ -232,6 +416,8 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
             const isActive = item.id === activeConversationId;
             const isUnread = !item.isArchived && item.unreadCount > 0;
             const hasRecentMessage = Boolean(item.lastMessageSnippet);
+            const customAvatar = renderAvatar ? renderAvatar(item) : null;
+            const formattedTimestamp = formatConversationTimestamp(item.lastMessageAtUtc);
             return (
               <TouchableOpacity
                 key={item.id}
@@ -247,32 +433,38 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                 accessibilityState={{ selected: isActive }}
               >
                 <View style={[styles.cardContentRow, !hasRecentMessage && styles.cardContentRowCentered]}>
-                  <View
-                    style={[
-                      styles.cardAvatar,
-                      !hasRecentMessage && styles.cardAvatarCentered,
-                      item.scope === 'Direct' && styles.cardAvatarDirect,
-                      item.scope === 'StaffContext' && styles.cardAvatarCareTeam,
-                      item.scope === 'Facility' && styles.cardAvatarFacility,
-                      item.scope === 'PatientFacility' && styles.cardAvatarTriage,
-                    ]}
-                  >
-                    {item.scope === 'Direct' ? (
-                      <Text style={[styles.cardAvatarText, styles.cardAvatarMonogramText]}>
-                        {getInitials(item.title)}
-                      </Text>
-                    ) : renderScopeIcon ? (
-                      renderScopeIcon(item.scope)
-                    ) : (
-                      <Text style={styles.cardAvatarText}>
-                        {item.scope === 'StaffContext'
-                          ? 'C'
-                          : item.scope === 'Facility'
-                            ? '#'
-                            : 'T'}
-                      </Text>
-                    )}
-                  </View>
+                  {customAvatar !== null && customAvatar !== undefined ? (
+                    <View style={[styles.cardAvatarSlot, !hasRecentMessage && styles.cardAvatarCentered]}>
+                      {customAvatar}
+                    </View>
+                  ) : (
+                    <View
+                      style={[
+                        styles.cardAvatar,
+                        !hasRecentMessage && styles.cardAvatarCentered,
+                        item.scope === 'Direct' && styles.cardAvatarDirect,
+                        item.scope === 'StaffContext' && styles.cardAvatarCareTeam,
+                        item.scope === 'Facility' && styles.cardAvatarFacility,
+                        item.scope === 'PatientFacility' && styles.cardAvatarTriage,
+                      ]}
+                    >
+                      {item.scope === 'Direct' ? (
+                        <Text style={[styles.cardAvatarText, styles.cardAvatarMonogramText]}>
+                          {getInitials(item.title)}
+                        </Text>
+                      ) : renderScopeIcon ? (
+                        renderScopeIcon(item.scope)
+                      ) : (
+                        <Text style={styles.cardAvatarText}>
+                          {item.scope === 'StaffContext'
+                            ? 'C'
+                            : item.scope === 'Facility'
+                              ? '#'
+                              : 'T'}
+                        </Text>
+                      )}
+                    </View>
+                  )}
 
                   <View style={[styles.cardMain, !hasRecentMessage && styles.cardMainCentered]}>
                     <View style={[styles.cardHeader, !hasRecentMessage && styles.cardHeaderCentered]}>
@@ -307,9 +499,9 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                                   : 'Direct'}
                           </Text>
                         </View>
-                        {item.lastMessageAtUtc && (
+                        {Boolean(formattedTimestamp) && (
                           <Text style={[styles.cardTime, isUnread && styles.cardTimeUnread]}>
-                            {new Date(item.lastMessageAtUtc).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            {formattedTimestamp}
                           </Text>
                         )}
                       </View>
@@ -413,7 +605,9 @@ function createStyles(
       fontWeight: '700'
     },
     header: {
-      padding: spaceScale.md,
+      paddingHorizontal: spaceScale.md,
+      paddingTop: spaceScale.sm,
+      paddingBottom: spaceScale.sm,
       borderBottomWidth: 1,
       borderBottomColor: c.border
     },
@@ -488,8 +682,10 @@ function createStyles(
     },
     searchContainer: {
       flex: 1,
+      minWidth: 0,
       flexDirection: 'row',
       alignItems: 'center',
+      gap: spaceScale.sm,
       backgroundColor: c.surfaceSubtle,
       borderRadius: radiusScale.full,
       borderWidth: 1,
@@ -500,9 +696,9 @@ function createStyles(
     searchIconWrap: {
       width: 14,
       height: 14,
-      marginRight: spaceScale.xs,
       position: 'relative',
       opacity: 0.7,
+      flexShrink: 0,
     },
     searchIconLens: {
       width: 10,
@@ -522,11 +718,22 @@ function createStyles(
     },
     searchInput: {
       flex: 1,
+      minWidth: 0,
       fontSize: fontSizeScale.sm,
       color: c.text
     },
+    scopesFadeWrap: {
+      minWidth: 0,
+      maxWidth: '100%',
+      overflow: 'hidden'
+    },
     scopesScroll: {
       flexDirection: 'row'
+    },
+    scopesScrollContent: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingRight: spaceScale.xl
     },
     scopePill: {
       minHeight: 30,
@@ -537,8 +744,12 @@ function createStyles(
       borderWidth: 1,
       borderColor: c.border,
       marginRight: spaceScale.xs,
+      flexShrink: 0,
       justifyContent: 'center',
       alignItems: 'center'
+    },
+    scopePillLast: {
+      marginRight: 0
     },
     scopePillActive: {
       backgroundColor: c.primaryLight,
@@ -580,6 +791,10 @@ function createStyles(
     cardContentRowCentered: {
       alignItems: 'center',
     },
+    cardAvatarSlot: {
+      marginTop: 2,
+      flexShrink: 0,
+    },
     cardAvatar: {
       width: 36,
       height: 36,
@@ -590,6 +805,7 @@ function createStyles(
       alignItems: 'center',
       justifyContent: 'center',
       marginTop: 2,
+      flexShrink: 0,
     },
     cardAvatarCentered: {
       marginTop: 0,

@@ -819,11 +819,13 @@ describe('Challenger 2 Empirical Verification: Comms Active Thread, Modals & Dra
       expect(html).toContain('aria-label="Manual reconnect to clinic communications"');
       expect(html).toContain('lucide-refresh-cw');
 
-      // Verify positioning inside connectionGroup right beside connection pill
+      // Verify live status dot appears in header left and ghost reconnect button in header right action cluster
       const pillPos = html.indexOf('Connected');
       const reconnectPos = html.indexOf('aria-label="Manual reconnect to clinic communications"');
+      const expandPos = html.indexOf('aria-label="Expand side panel"');
+      expect(pillPos).toBeGreaterThan(-1);
       expect(reconnectPos).toBeGreaterThan(pillPos);
-      expect(reconnectPos - pillPos).toBeLessThan(450); // Adjacent in DOM
+      expect(expandPos).toBeGreaterThan(reconnectPos);
     });
 
     test('Empirical 4.3: Manual reconnect executes comms.reconnect() and refreshes both conversations and triage', async () => {

@@ -51,6 +51,7 @@ export function findPortalContainer(node: any): any {
     curr = curr.parentNode;
   }
   if (!curr || curr.parentNode !== document.body) return null;
+  if (curr.id === 'root' || curr.id === 'app' || curr.id === '__next') return null;
   if (isTopLayerPortalElement(curr)) return null;
   return curr;
 }

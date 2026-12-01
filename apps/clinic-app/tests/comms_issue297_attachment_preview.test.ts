@@ -384,11 +384,15 @@ describe('Issue #297: ClinicActiveThread In-App Attachment Preview Modal', () =>
       expect(modalEl.props.attachment.fileName).toBe('EPRESS_Patient_Rx.pdf');
       expect(modalEl.props.colors).toEqual(getActiveThemeState().resolvedColors);
 
-      // Invoking loadPreview fetches authenticated PDF blob and returns a revocable object URL
+      // Invoking loadPreview fetches authenticated PDF blob and mints a short-lived session-bound view link
       const preview = await modalEl.props.loadPreview(modalEl.props.attachment);
       expect(fetchCalls).toEqual([
         {
           url: 'https://comms.dev.clinicez.net/api/v1/comms/attachments/att-clinic-pdf-1/download',
+          auth: 'Bearer clinic-comms-ticket-xyz',
+        },
+        {
+          url: 'https://comms.dev.clinicez.net/api/v1/comms/attachments/att-clinic-pdf-1/view-link',
           auth: 'Bearer clinic-comms-ticket-xyz',
         },
       ]);

@@ -134,7 +134,7 @@ public sealed record RecordDispositionApiRequest(
     string? PublicResponseText = null);
 
 public sealed record ReopenConversationApiRequest(
-    Guid PatientId,
-    bool? IsEmergencyConfirmed,
-    string Reason,
+    Guid PatientId = default,
+    bool? IsEmergencyConfirmed = null,
+    string Reason = "",
     bool IsStaffReopen = false);

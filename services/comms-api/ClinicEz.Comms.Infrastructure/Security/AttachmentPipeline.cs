@@ -87,6 +87,26 @@ public class AttachmentPipeline : IAttachmentPipeline
                 strippedExif = false;
                 break;
             }
+            case "image/webp":
+            case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+            case "application/msword":
+            case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+            case "application/vnd.ms-excel":
+            case "text/csv":
+            case "text/plain":
+            case "audio/webm":
+            case "audio/ogg":
+            case "audio/wav":
+            case "audio/mp4":
+            case "audio/mpeg":
+            {
+                if (stream.CanSeek) stream.Seek(0, SeekOrigin.Begin);
+                using var ms = new MemoryStream();
+                await stream.CopyToAsync(ms, ct);
+                cleanBytes = ms.ToArray();
+                strippedExif = false;
+                break;
+            }
             default:
                 return new SanitizedAttachmentResult(
                     IsClean: false,

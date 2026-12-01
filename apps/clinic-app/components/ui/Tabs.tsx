@@ -371,6 +371,7 @@ export default function Tabs<T extends string = string>({
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active, disabled: isTabDisabled }}
                 accessibilityLabel={a11yLabel}
+                {...(Platform.OS === 'web' ? ({ 'aria-selected': active } as Record<string, unknown>) : {})}
                 {...webTooltipProps}
                 style={({ pressed, hovered }: HoverState) => [
                   styles.tabLayer,

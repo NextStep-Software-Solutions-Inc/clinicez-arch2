@@ -7,7 +7,7 @@ import {
 } from '../../core/conversationFilters';
 import { ConversationDto, ConversationScope, ParticipantDto } from '../../core/types';
 import { useCommsContext } from '../CommsContext';
-import { resolveCommsAuthHeaders } from '../internal/authHeaders';
+import { coalesceCommsGet, resolveCommsAuthHeaders } from '../internal/authHeaders';
 import {
   ConversationsFilterOptions,
   ConversationScopeFilter,
@@ -47,6 +47,9 @@ export function useConversations(
   const [conversations, setConversations] = useState<ConversationDto[]>([]);
   const conversationsRef = useRef<ConversationDto[]>(conversations);
   conversationsRef.current = conversations;
+  const activeTicketRef = useRef(activeTicket);
+  activeTicketRef.current = activeTicket;
+  const lastFetchedAtRef = useRef<number>(0);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -72,7 +75,6 @@ export function useConversations(
     try {
       if (baseUrl) {
         const cleanBase = baseUrl.replace(/\/$/, '');
-        const headers = await resolveCommsAuthHeaders(activeTicket, refreshTicket);
         const params = new URLSearchParams();
         if (facilityId) params.append('facilityId', facilityId);
         if (scope && scope !== 'All' && scope !== 'Unread' && scope !== 'Archived' && !Array.isArray(scope)) {
@@ -80,17 +82,21 @@ export function useConversations(
         }
         const queryString = params.toString();
         const url = `${cleanBase}/api/v1/comms/conversations${queryString ? `?${queryString}` : ''}`;
-        const res = await fetch(url, {
-          method: 'GET',
-          headers
+        const data = await coalesceCommsGet(client, url, async () => {
+          const headers = await resolveCommsAuthHeaders(activeTicketRef.current, refreshTicket);
+          const res = await fetch(url, {
+            method: 'GET',
+            headers
+          });
+          if (!res.ok) {
+            throw new Error(`Failed to fetch conversations: ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`);
+          }
+          return res.json();
         });
-        if (!res.ok) {
-          throw new Error(`Failed to fetch conversations: ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`);
-        }
-        const data = await res.json();
         if (Array.isArray(data)) {
           setConversations(data);
         }
+        lastFetchedAtRef.current = Date.now();
       }
       setError(null);
     } catch (err: any) {
@@ -99,7 +105,7 @@ export function useConversations(
       setIsRefreshing(false);
       setIsLoading(false);
     }
-  }, [activeTicket, baseUrl, facilityId, refreshTicket, scope]);
+  }, [baseUrl, client, facilityId, refreshTicket, scope]);
 
   useEffect(() => {
     refresh().catch(() => {});
@@ -453,7 +459,7 @@ export function useConversations(
     });
 
     const unsubState = client.events.on('connectionStateChanged', (state) => {
-      if (state === 'Connected') {
+      if (state === 'Connected' && Date.now() - lastFetchedAtRef.current > 2000) {
         refresh().catch(() => {});
       }
     });

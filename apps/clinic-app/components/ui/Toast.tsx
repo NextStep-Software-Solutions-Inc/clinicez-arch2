@@ -364,7 +364,13 @@ export default function Toast({ toast, onDismiss }: ToastProps) {
         </View>
 
         <View style={styles.toastBody}>
-          <ThemedText variant="bodyBold" color={theme.colors.text} style={styles.titleText}>
+          <ThemedText
+            variant="bodyBold"
+            color={theme.colors.text}
+            style={styles.titleText}
+            numberOfLines={2}
+            ellipsizeMode="tail"
+          >
             {title}
           </ThemedText>
 
@@ -373,6 +379,8 @@ export default function Toast({ toast, onDismiss }: ToastProps) {
               variant="small"
               color={theme.colors.textSecondary}
               style={styles.descriptionText}
+              numberOfLines={3}
+              ellipsizeMode="tail"
             >
               {description}
             </ThemedText>
@@ -458,6 +466,7 @@ const styles = StyleSheet.create({
     position: 'relative',
     overflow: 'hidden',
     maxWidth: 420,
+    maxHeight: 200,
     width: '100%',
     paddingVertical: theme.spacing.md,
     paddingHorizontal: theme.spacing.md,

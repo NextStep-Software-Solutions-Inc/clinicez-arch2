@@ -75,6 +75,7 @@ public class ApplicationDbContext : DbContext, IInteropDbContext, IWorkspaceProf
     public DbSet<CustomFieldDefinition> CustomFieldDefinitions { get; set; } = null!;
     public DbSet<FacilitySettings> Settings { get; set; } = null!;
     public DbSet<StaffNotification> StaffNotifications { get; set; } = null!;
+    public DbSet<StaffNotificationReadReceipt> StaffNotificationReadReceipts { get; set; } = null!;
     public DbSet<AuditEntry> AuditEntries { get; set; } = null!;
     public DbSet<DentalToothRecord> DentalToothRecords { get; set; } = null!;
     public DbSet<DoctorScheduleTemplate> DoctorScheduleTemplates { get; set; } = null!;
@@ -214,6 +215,7 @@ public class ApplicationDbContext : DbContext, IInteropDbContext, IWorkspaceProf
         modelBuilder.Entity<CustomFieldDefinition>().HasQueryFilter(e => !e.IsDeleted && e.ClinicId == CurrentClinicId);
         modelBuilder.Entity<FacilitySettings>().HasQueryFilter(e => !e.IsDeleted && e.ClinicId == CurrentClinicId);
         modelBuilder.Entity<StaffNotification>().HasQueryFilter(e => !e.IsDeleted && e.ClinicId == CurrentClinicId);
+        modelBuilder.Entity<StaffNotificationReadReceipt>().HasQueryFilter(e => !e.IsDeleted && e.ClinicId == CurrentClinicId);
         modelBuilder.Entity<RefreshToken>().HasQueryFilter(e => !e.IsDeleted && e.ClinicId == CurrentClinicId);
         modelBuilder.Entity<AuditEntry>().HasQueryFilter(e => e.ClinicId == CurrentClinicId);
         modelBuilder.Entity<PatientAddress>().HasQueryFilter(e => !e.IsDeleted && e.ClinicId == CurrentClinicId);
@@ -623,6 +625,19 @@ public class ApplicationDbContext : DbContext, IInteropDbContext, IWorkspaceProf
                     subErr.TenantId = sub.TenantId;
                 }
             }
+            else if (entry.Entity is StaffNotificationReadReceipt receipt && receipt.ClinicId == Guid.Empty)
+            {
+                if (receipt.Notification != null && receipt.Notification.ClinicId != Guid.Empty)
+                {
+                    receipt.ClinicId = receipt.Notification.ClinicId;
+                    receipt.TenantId = receipt.Notification.TenantId;
+                }
+                else if (StaffNotifications.Local.FirstOrDefault(n => n.Id == receipt.NotificationId) is { } notif && notif.ClinicId != Guid.Empty)
+                {
+                    receipt.ClinicId = notif.ClinicId;
+                    receipt.TenantId = notif.TenantId;
+                }
+            }
             else if (entry.Entity is PhilHealthDailySequence pds && pds.ClinicId == Guid.Empty)
             {
                 if (CurrentClinicId != Guid.Empty)
@@ -796,6 +811,49 @@ public class ApplicationDbContext : DbContext, IInteropDbContext, IWorkspaceProf
                     throw new DbUpdateException(
                         $"23505: duplicate key value violates unique constraint \"IX_TeleconsultRecordingSegments_SessionId_SegmentIndex\". Key (session_id, segment_index)=({seg.SessionId}, {seg.SegmentIndex}) already exists.",
                         new InvalidOperationException($"23505: duplicate key value violates unique constraint \"IX_TeleconsultRecordingSegments_SessionId_SegmentIndex\""));
+                }
+            }
+        }
+
+        var addedReceipts = ChangeTracker.Entries<StaffNotificationReadReceipt>()
+            .Where(e => e.State == EntityState.Added && !e.Entity.IsDeleted)
+            .Select(e => e.Entity)
+            .ToList();
+
+        if (addedReceipts.Count > 0)
+        {
+            var duplicateReceiptInBatch = addedReceipts
+                .GroupBy(r => (r.ClinicId, r.NotificationId, r.StaffId))
+                .FirstOrDefault(g => g.Count() > 1);
+
+            if (duplicateReceiptInBatch != null)
+            {
+                var sample = duplicateReceiptInBatch.First();
+                throw new DbUpdateException(
+                    $"23505: duplicate key value violates unique constraint \"IX_StaffNotificationReadReceipts_ClinicId_NotificationId_StaffId\". Key (clinic_id, notification_id, staff_id)=({sample.ClinicId}, {sample.NotificationId}, {sample.StaffId}) already exists.",
+                    new InvalidOperationException("23505: duplicate key value violates unique constraint \"IX_StaffNotificationReadReceipts_ClinicId_NotificationId_StaffId\""));
+            }
+
+            foreach (var receipt in addedReceipts)
+            {
+                var exists = StaffNotificationReadReceipts.Local.Any(existing =>
+                    existing != receipt &&
+                    !existing.IsDeleted &&
+                    existing.ClinicId == receipt.ClinicId &&
+                    existing.NotificationId == receipt.NotificationId &&
+                    existing.StaffId == receipt.StaffId)
+                    || StaffNotificationReadReceipts.IgnoreQueryFilters().Any(existing =>
+                    existing.Id != receipt.Id &&
+                    !existing.IsDeleted &&
+                    existing.ClinicId == receipt.ClinicId &&
+                    existing.NotificationId == receipt.NotificationId &&
+                    existing.StaffId == receipt.StaffId);
+
+                if (exists)
+                {
+                    throw new DbUpdateException(
+                        $"23505: duplicate key value violates unique constraint \"IX_StaffNotificationReadReceipts_ClinicId_NotificationId_StaffId\". Key (clinic_id, notification_id, staff_id)=({receipt.ClinicId}, {receipt.NotificationId}, {receipt.StaffId}) already exists.",
+                        new InvalidOperationException("23505: duplicate key value violates unique constraint \"IX_StaffNotificationReadReceipts_ClinicId_NotificationId_StaffId\""));
                 }
             }
         }

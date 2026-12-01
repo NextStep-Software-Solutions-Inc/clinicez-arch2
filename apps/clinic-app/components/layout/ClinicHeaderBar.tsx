@@ -109,11 +109,19 @@ function HeaderGhostIconButton({
   );
 }
 
-function CommsChatButtonContent() {
-  const { toggleChatDrawer } = useClinicComms();
-  const { conversations, unreadCount } = useConversations();
-  const { user, can } = useAuth();
-  const { facilityId } = useCommsContext();
+interface CommsChatButtonViewProps {
+  toggleChatDrawer: () => void;
+  activeUnreadCount: number;
+  triageCount: number;
+  hasUrgent: boolean;
+}
+
+function CommsChatButtonView({
+  toggleChatDrawer,
+  activeUnreadCount,
+  triageCount,
+  hasUrgent,
+}: CommsChatButtonViewProps) {
   const [isHovered, setIsHovered] = useState(false);
   const [, setThemeTick] = useState(0);
 
@@ -122,23 +130,6 @@ function CommsChatButtonContent() {
       setThemeTick((v) => v + 1);
     });
   }, []);
-
-  const canViewTriage = can(PERMISSIONS.triageRead) || can('messaging:triage') || user?.role === 'Admin';
-  const { pendingCount, urgentCount } = useTriageQueue(facilityId);
-
-  const triageCount = canViewTriage ? pendingCount : 0;
-  const hasUrgent = canViewTriage && urgentCount > 0;
-
-  const activeUnreadCount = useMemo(() => {
-    if (!Array.isArray(conversations) || conversations.length === 0) {
-      return unreadCount;
-    }
-    return conversations.reduce((sum, c) => {
-      if (c.status === 'Closed') return sum;
-      if (c.scope === 'StaffContext' && c.contextType === 'TeleconsultCall') return sum;
-      return sum + (c.unreadCount ?? 0);
-    }, 0);
-  }, [conversations, unreadCount]);
 
   const hasActiveAttention = activeUnreadCount > 0 || triageCount > 0;
 
@@ -227,7 +218,10 @@ function CommsChatButtonContent() {
         <View
           style={[
             styles.triagePip,
-            hasUrgent ? styles.triagePipUrgent : styles.triagePipRoutine,
+            { borderColor: theme.colors.surface },
+            hasUrgent
+              ? [styles.triagePipUrgent, { backgroundColor: theme.colors.emergency }]
+              : [styles.triagePipRoutine, { backgroundColor: theme.colors.urgent }],
           ]}
         />
       ) : null}
@@ -242,10 +236,81 @@ function CommsChatButtonContent() {
   );
 }
 
+function CommsChatButtonShared({
+  toggleChatDrawer,
+  activeUnreadCount,
+  pendingCount,
+  urgentCount,
+}: {
+  toggleChatDrawer: () => void;
+  activeUnreadCount: number;
+  pendingCount: number;
+  urgentCount: number;
+}) {
+  const { user, can } = useAuth();
+  const canViewTriage =
+    can(PERMISSIONS.triageRead) || can('messaging:triage') || user?.role === 'Admin';
+  const triageCount = canViewTriage ? pendingCount : 0;
+  const hasUrgent = canViewTriage && urgentCount > 0;
+
+  return (
+    <CommsChatButtonView
+      toggleChatDrawer={toggleChatDrawer}
+      activeUnreadCount={activeUnreadCount}
+      triageCount={triageCount}
+      hasUrgent={hasUrgent}
+    />
+  );
+}
+
+function CommsChatButtonContent() {
+  const { toggleChatDrawer } = useClinicComms();
+  const { conversations, unreadCount } = useConversations();
+  const { user, can } = useAuth();
+  const { facilityId } = useCommsContext();
+
+  const canViewTriage =
+    can(PERMISSIONS.triageRead) || can('messaging:triage') || user?.role === 'Admin';
+  const { pendingCount, urgentCount } = useTriageQueue(facilityId);
+
+  const triageCount = canViewTriage ? pendingCount : 0;
+  const hasUrgent = canViewTriage && urgentCount > 0;
+
+  const activeUnreadCount = useMemo(() => {
+    if (!Array.isArray(conversations) || conversations.length === 0) {
+      return unreadCount;
+    }
+    return conversations.reduce((sum, c) => {
+      if (c.status === 'Closed' || Boolean((c as any).closedAtUtc)) return sum;
+      if (c.scope === 'StaffContext' && c.contextType === 'TeleconsultCall') return sum;
+      return sum + (c.unreadCount ?? 0);
+    }, 0);
+  }, [conversations, unreadCount]);
+
+  return (
+    <CommsChatButtonView
+      toggleChatDrawer={toggleChatDrawer}
+      activeUnreadCount={activeUnreadCount}
+      triageCount={triageCount}
+      hasUrgent={hasUrgent}
+    />
+  );
+}
+
 function CommsChatButton() {
   const commsCtx = React.useContext(CommsContext);
-  const { isCommsEnabled } = useClinicComms();
-  if (!commsCtx || isCommsEnabled === false) return null;
+  const clinicComms = useClinicComms();
+  if (!commsCtx || clinicComms.isCommsEnabled === false) return null;
+  if (clinicComms.hasSharedBadgeMetrics) {
+    return (
+      <CommsChatButtonShared
+        toggleChatDrawer={clinicComms.toggleChatDrawer}
+        activeUnreadCount={clinicComms.headerUnreadCount ?? 0}
+        pendingCount={clinicComms.headerTriagePendingCount ?? 0}
+        urgentCount={clinicComms.headerTriageUrgentCount ?? 0}
+      />
+    );
+  }
   return <CommsChatButtonContent />;
 }
 
@@ -280,10 +345,22 @@ export default function ClinicHeaderBar({
     unreadCount,
     hasStatAlert,
     loading,
+    refreshing,
+    error,
     refresh,
     markAsRead,
     markAllAsRead,
+    openDrawer,
+    isHostedDrawer,
   } = useClinicNotifications();
+
+  const handleOpenNotifications = () => {
+    if (isHostedDrawer && typeof openDrawer === 'function') {
+      openDrawer();
+    } else {
+      setModalVisible(true);
+    }
+  };
 
   const handleToggleDarkMode = () => {
     const nextMode = isDark ? 'light' : 'dark';
@@ -517,7 +594,7 @@ export default function ClinicHeaderBar({
           <CommsChatButton />
 
           <Pressable
-            onPress={() => setModalVisible(true)}
+            onPress={handleOpenNotifications}
             onHoverIn={() => setIsBellHovered(true)}
             onHoverOut={() => setIsBellHovered(false)}
             style={({ hovered, pressed }: any) => [
@@ -598,16 +675,20 @@ export default function ClinicHeaderBar({
           {isCompact ? <UserMenu compact /> : null}
         </View>
 
-        <ClinicNotificationCenterModal
-          visible={modalVisible}
-          onClose={() => setModalVisible(false)}
-          notifications={notifications}
-          unreadCount={unreadCount}
-          loading={loading}
-          onMarkRead={markAsRead}
-          onMarkAllRead={markAllAsRead}
-          onRefresh={refresh}
-        />
+        {!isHostedDrawer ? (
+          <ClinicNotificationCenterModal
+            visible={modalVisible}
+            onClose={() => setModalVisible(false)}
+            notifications={notifications}
+            unreadCount={unreadCount}
+            loading={loading}
+            refreshing={refreshing}
+            error={error}
+            onMarkRead={markAsRead}
+            onMarkAllRead={markAllAsRead}
+            onRefresh={refresh}
+          />
+        ) : null}
       </View>
     </View>
   );

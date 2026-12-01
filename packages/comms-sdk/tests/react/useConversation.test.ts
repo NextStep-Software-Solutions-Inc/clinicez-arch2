@@ -406,4 +406,117 @@ describe('useConversation Hook', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('hydrates newest cursor page via GET /messages?limit=30 and prepends earlier pages chronologically via beforeSeq', async () => {
+    const originalFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
+    let releaseSecondPage: (() => void) | null = null;
+
+    const makeMsg = (seq: number) => ({
+      messageId: `msg-${seq}`,
+      conversationId: 'conv-paged-1',
+      seq,
+      clientMessageId: `client-${seq}`,
+      senderType: 'Staff',
+      senderId: 'staff-1',
+      senderDisplayName: 'Dr. Santos',
+      contentText: `Message #${seq}`,
+      visibility: 'Public',
+      requiresAcknowledgement: false,
+      isAcknowledged: false,
+      attachments: [],
+      deliveryState: 'Received',
+      sentAtUtc: new Date(Date.UTC(2026, 11, 1, 10, seq, 0)).toISOString(),
+    });
+
+    globalThis.fetch = (async (url: string) => {
+      requestedUrls.push(url);
+      if (url.includes('/messages?') && url.includes('beforeSeq=31')) {
+        // Hold second page briefly so we can assert isLoadingEarlier === true while in-flight
+        await new Promise<void>((resolve) => {
+          releaseSecondPage = resolve;
+        });
+        return new Response(
+          JSON.stringify({
+            items: Array.from({ length: 10 }, (_, idx) => makeMsg(21 + idx)),
+            hasMore: false,
+            nextBeforeSeq: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/messages?limit=30')) {
+        return new Response(
+          JSON.stringify({
+            items: Array.from({ length: 10 }, (_, idx) => makeMsg(31 + idx)),
+            hasMore: true,
+            nextBeforeSeq: 31,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          id: 'conv-paged-1',
+          tenantId: 't1',
+          facilityId: 'f1',
+          scope: 'Direct',
+          kind: 'Direct',
+          title: 'Dr. Santos',
+          status: 'Submitted',
+          isEmergencyConfirmed: false,
+          isLocalOnly: false,
+          reopenCount: 0,
+          messageCount: 20,
+          lastSeq: 40,
+          createdAtUtc: '2026-12-01T00:00:00Z',
+          createdBy: 'staff-1',
+          participants: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as any;
+
+    try {
+      const client = new MockCommsClient();
+      const tracker = new SubscriptionTracker();
+      const store = new OptimisticStore();
+      const mockContext = createMockContext(client, store, tracker, 'https://comms.test');
+      const contextMap = new Map();
+      contextMap.set(CommsContext, mockContext);
+
+      const harness = createHookHarness(
+        () => useConversation('conv-paged-1', { markAsReadOnMount: false }),
+        { contextValues: contextMap }
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      expect(requestedUrls.some((u) => u.endsWith('/api/v1/comms/conversations/conv-paged-1/messages?limit=30'))).toBe(true);
+      expect(harness.result.current.messages.map((m) => m.seq)).toEqual([31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
+      expect(harness.result.current.hasEarlierMessages).toBe(true);
+      expect(harness.result.current.isLoadingEarlier).toBe(false);
+
+      // Trigger cursor backread
+      const loadPromise = harness.result.current.loadEarlierMessages();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(harness.result.current.isLoadingEarlier).toBe(true);
+
+      // Resolve earlier page and verify chronological prepend + indicator reset
+      releaseSecondPage?.();
+      await loadPromise;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+
+      expect(requestedUrls.some((u) => u.endsWith('/api/v1/comms/conversations/conv-paged-1/messages?limit=30&beforeSeq=31'))).toBe(true);
+      expect(harness.result.current.isLoadingEarlier).toBe(false);
+      expect(harness.result.current.hasEarlierMessages).toBe(false);
+      expect(harness.result.current.messages.map((m) => m.seq)).toEqual(
+        Array.from({ length: 20 }, (_, i) => 21 + i)
+      );
+
+      harness.unmount();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

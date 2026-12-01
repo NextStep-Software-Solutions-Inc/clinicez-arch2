@@ -280,7 +280,8 @@ mock.module('@clinicez/comms-sdk/react', () => ({
 
 mock.module('@clinicez/comms-sdk/native-ui', () => ({
   ChatDrawer: createMockComponent('ChatDrawer'),
-  MessageThread: createMockComponent('MessageThread'),
+  MessageThread: (props: any) =>
+    React.createElement('MessageThread', props, props.composerTopSlot, props.children),
   AttachmentPreviewModal: createMockComponent('AttachmentPreviewModal'),
   TriageQueueView: createMockComponent('TriageQueueView'),
 }));

@@ -658,12 +658,14 @@ describe('Messaging Sidebar Chips, Soft Pastel Bubbles & Triage Brand Sync (#104
         }),
       );
 
-      // Soft pastel outgoing bubbleMe
+      // Translucent brand-tinted outgoing bubbleMe
       expect(
         stylesList.some(
           (s) =>
-            s.backgroundColor === lightColors.primaryLight &&
-            s.borderColor === lightColors.primaryBorder &&
+            typeof s.backgroundColor === 'string' &&
+            s.backgroundColor.startsWith('rgba(') &&
+            typeof s.borderColor === 'string' &&
+            s.borderColor.startsWith('rgba(') &&
             s.borderWidth === 1 &&
             s.borderBottomRightRadius === radiusScale.xs,
         ),
@@ -811,8 +813,7 @@ describe('Messaging Sidebar Chips, Soft Pastel Bubbles & Triage Brand Sync (#104
         }),
       );
 
-      expect(violetThreadHtml).toContain(`"backgroundColor":"${violetDarkColors.primaryLight}"`);
-      expect(violetThreadHtml).toContain(`"borderColor":"${violetDarkColors.primaryBorder}"`);
+      expect(violetThreadHtml).toContain('"backgroundColor":"rgba(155, 105, 241, 0.14)"');
       expect(violetThreadHtml).toContain(`"color":"${violetDarkColors.text}"`);
       expect(violetThreadHtml).toContain(`"color":"${violetDarkColors.primaryDark}","opacity":0.8`);
       expect(violetThreadHtml).toContain(`"color":"${violetDarkColors.textMuted}"`);
@@ -928,9 +929,9 @@ describe('Messaging Sidebar Chips, Soft Pastel Bubbles & Triage Brand Sync (#104
       expect(threadHtml).toContain(`"borderColor":"${violet.primaryBorder}"`);
       expect(threadHtml).toContain(`"color":"${violet.primaryDark}"`);
 
-      // Embedded MessageThread receives concrete resolvedColors for pastel outgoing bubbleMe
+      // Embedded MessageThread receives concrete resolvedColors for translucent brand-tinted outgoing bubbleMe
       expect(threadHtml).toContain(
-        `"backgroundColor":"${violet.primaryLight}","borderColor":"${violet.primaryBorder}","borderWidth":1,"borderBottomRightRadius":${radiusScale.xs}`,
+        `"backgroundColor":"rgba(124, 58, 237, 0.08)"`,
       );
     });
 

@@ -144,6 +144,16 @@ public class CommsHubTests
         var db = TestDbContextFactory.CreateInMemory();
         var conversationId = Guid.NewGuid();
 
+        db.Conversations.Add(new Conversation
+        {
+            Id = conversationId,
+            TenantId = "tenant-1",
+            FacilityId = "fac-1",
+            Title = "General Staff Channel",
+            Scope = ConversationScope.Facility,
+            Status = RequestStatus.Routed
+        });
+
         for (int i = 1; i <= 5; i++)
         {
             db.Messages.Add(new Message

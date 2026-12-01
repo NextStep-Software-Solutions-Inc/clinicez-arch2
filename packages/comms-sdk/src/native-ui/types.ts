@@ -46,9 +46,23 @@ export interface ChatDrawerProps {
   loading?: boolean;
   error?: string | null;
   onNewConversation?: () => void;
+  renderAvatar?: (item: ChatDrawerItem) => React.ReactNode;
   renderScopeIcon?: (scope: ChatDrawerItem['scope']) => React.ReactNode;
   renderEmptyState?: () => React.ReactNode;
+  renderErrorState?: (params: { error: string }) => React.ReactNode;
   renderSearchIcon?: () => React.ReactNode;
+  renderSearchBar?: (params: {
+    value: string;
+    onChangeText: (query: string) => void;
+    placeholder: string;
+  }) => React.ReactNode;
+  renderNewButton?: (params: { onPress: () => void }) => React.ReactNode;
+  renderScopeFilters?: (params: {
+    scopes: readonly ConversationScopeFilter[];
+    selectedScope: ConversationScopeFilter;
+    onSelectScope: (scope: ConversationScopeFilter) => void;
+    unreadCount: number;
+  }) => React.ReactNode;
   colors?: CommsThemeColors;
   shadows?: CommsThemeShadows;
   style?: ViewStyle;
@@ -64,7 +78,7 @@ export interface ThreadAttachment {
   isClean: boolean;
 }
 
-export type AttachmentPreviewKind = 'image' | 'pdf' | 'other';
+export type AttachmentPreviewKind = 'image' | 'pdf' | 'audio' | 'other';
 
 export interface AttachmentPreviewData {
   uri: string;
@@ -72,6 +86,8 @@ export interface AttachmentPreviewData {
   fileName: string;
   sizeBytes?: number;
   blob?: Blob;
+  /** Optional short-lived signed HTTP(S) inline view URL for reliable Open-in-New-Tab across webviews. */
+  externalViewUrl?: string;
   /** Optional cleanup function invoked when the preview closes or switches files. */
   revoke?: () => void;
 }
@@ -94,6 +110,20 @@ export interface AttachmentPreviewModalProps {
   onOpenInNewTab?: (attachment: ThreadAttachment, preview: AttachmentPreviewData) => void | Promise<void>;
   /** Optional native PDF renderer (e.g. react-native-pdf on iOS/Android). */
   renderNativePdf?: (uri: string, fileName: string) => React.ReactNode;
+  /** Optional host-provided canonical modal container wrapper. */
+  renderContainer?: (params: {
+    visible: boolean;
+    onClose: () => void;
+    title: string;
+    subtitle: string;
+    canDownload: boolean;
+    canOpenInNewTab: boolean;
+    openInNewTabHref?: string;
+    onDownload: () => void;
+    onOpenInNewTab: () => void;
+    onPrepareOpenInNewTab?: () => void;
+    children: React.ReactNode;
+  }) => React.ReactNode;
   colors?: CommsThemeColors;
   shadows?: CommsThemeShadows;
   testID?: string;
@@ -132,7 +162,17 @@ export interface MessageThreadProps {
   onResendMessage: (messageId: string) => Promise<void>;
   onAcknowledgeMessage?: (messageId: string) => Promise<void>;
   onOpenAttachment?: (attachment: ThreadAttachment, message: ThreadMessage) => void | Promise<void>;
+  onDownloadAttachment?: (attachment: ThreadAttachment, message: ThreadMessage) => void | Promise<void>;
+  loadAttachmentPreview?: (attachment: ThreadAttachment) => Promise<AttachmentPreviewData>;
+  loadAttachmentThumbnail?: (attachment: ThreadAttachment) => Promise<AttachmentPreviewData>;
   onPickAttachment?: () => Promise<ThreadAttachment | ThreadAttachment[] | null>;
+  isRecordingVoice?: boolean;
+  isUploadingVoice?: boolean;
+  recordingDurationSec?: number;
+  recordingWaveform?: number[];
+  onStartVoiceRecording?: () => void | Promise<void>;
+  onStopVoiceRecording?: () => Promise<ThreadAttachment | null>;
+  onCancelVoiceRecording?: () => void;
   allowAttachmentRename?: boolean;
   renderRenameIcon?: () => React.ReactNode;
   privacyBlurEnabled: boolean;
@@ -143,10 +183,39 @@ export interface MessageThreadProps {
   showHeader?: boolean;
   renderEmptyState?: () => React.ReactNode;
   renderSendIcon?: () => React.ReactNode;
+  renderInternalToggle?: (params: {
+    isInternal: boolean;
+    onToggle: () => void;
+  }) => React.ReactNode;
+  renderAttachButton?: (params: {
+    onPress: () => void;
+    disabled: boolean;
+    loading: boolean;
+  }) => React.ReactNode;
+  renderVoiceButton?: (params: {
+    onPress: () => void;
+    disabled: boolean;
+  }) => React.ReactNode;
+  renderRecordingControls?: (params: {
+    durationSec: number;
+    waveform: number[];
+    isUploading: boolean;
+    onCancel: () => void;
+    onStop: () => void;
+  }) => React.ReactNode;
+  renderSendButton?: (params: {
+    onPress: () => void;
+    disabled: boolean;
+  }) => React.ReactNode;
+  /** Optional quick-action strip rendered directly above the floating composer box. */
+  composerTopSlot?: React.ReactNode;
+  /** Optional avatar renderer shown beside incoming messages in the thread. */
+  renderSenderAvatar?: (message: ThreadMessage) => React.ReactNode;
   canWriteInternalNotes?: boolean;
   isLoading?: boolean;
   error?: string | null;
   hasMoreHistory?: boolean;
+  isLoadingMoreHistory?: boolean;
   onLoadMoreHistory?: () => void;
   isArchived?: boolean;
   archivedBannerText?: string;
@@ -200,6 +269,27 @@ export interface TriageQueueViewProps {
   error?: string | null;
   activeFilter?: 'All' | 'Emergency' | 'Urgent' | 'Routine';
   onFilterChange?: (filter: 'All' | 'Emergency' | 'Urgent' | 'Routine') => void;
+  renderFilterBar?: (params: {
+    filters: readonly ('All' | 'Emergency' | 'Urgent' | 'Routine')[];
+    activeFilter: 'All' | 'Emergency' | 'Urgent' | 'Routine';
+    onFilterChange: (filter: 'All' | 'Emergency' | 'Urgent' | 'Routine') => void;
+    counts: Record<'All' | 'Emergency' | 'Urgent' | 'Routine', number>;
+  }) => React.ReactNode;
+  renderEmptyState?: (params: {
+    facilityName: string;
+    onRefresh: () => void;
+  }) => React.ReactNode;
+  renderErrorState?: (params: {
+    error: string;
+    onRefresh: () => void;
+  }) => React.ReactNode;
+  renderCardActions?: (params: {
+    item: TriageQueueItem;
+    onAnswer: () => void;
+    onNeedsVisit: () => void;
+    onRoute: () => void;
+    onDecline: () => void;
+  }) => React.ReactNode;
   colors?: CommsThemeColors;
   shadows?: CommsThemeShadows;
   style?: ViewStyle;
