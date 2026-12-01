@@ -642,4 +642,48 @@ public sealed class PatientSharingFlowTests
         snapshot.Items.Should().ContainSingle(i => i.Kind == "labResult" && i.Name == "Complete Blood Count" && i.Children!.Count == 1);
         snapshot.Items.Should().ContainSingle(i => i.Kind == "prescription" && i.Children!.Count == 1 && i.Children[0].Name == "Amoxicillin");
     }
+
+    [Fact]
+    public async Task Redeeming_conditions_emits_menarche_age_and_period_duration_from_obstetric_profile_notes()
+    {
+        using var h = new PatientInteropHarness();
+        var patientId = Guid.NewGuid();
+        await h.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Patient
+            {
+                Id = patientId,
+                ClerkUserId = "clerk_obs_336",
+                FirstName = "Clara",
+                LastName = "Reyes",
+                DateOfBirth = new DateOnly(1996, 4, 12),
+                Sex = SexType.Female,
+                ObstetricProfile = new PatientObstetricProfile
+                {
+                    LastMenstrualPeriod = new DateOnly(2026, 10, 29),
+                    MenstrualCycleLengthDays = 28,
+                    HasDysmenorrhea = false,
+                    Notes = "Age at menarche: 12; Cycle duration: 5; Dysmenorrhea: None"
+                }
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var request = Redeem(
+            PatientInteropHarness.Clinic(Guid.NewGuid()),
+            patientId,
+            IssueToken(h, patientId, SharingScopes.Demographics | SharingScopes.Conditions));
+
+        await h.DeliverAsync(request);
+        var snapshot = await SingleSnapshotAsync(h, request);
+
+        var obs = snapshot.Items.Should().ContainSingle(i => i.Kind == "obstetricProfile").Subject;
+        obs.Attributes.Should().NotBeNull();
+        obs.Attributes!["lastMenstrualPeriod"].Should().Be("2026-10-29");
+        obs.Attributes["menstrualCycleLengthDays"].Should().Be("28");
+        obs.Attributes["menarcheAge"].Should().Be("12");
+        obs.Attributes["periodDurationDays"].Should().Be("5");
+        obs.Attributes["dysmenorrheaSeverity"].Should().Be("None");
+        obs.Attributes["hasDysmenorrhea"].Should().Be("false");
+    }
 }

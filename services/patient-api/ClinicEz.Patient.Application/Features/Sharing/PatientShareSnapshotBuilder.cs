@@ -285,25 +285,49 @@ public sealed class PatientShareSnapshotBuilder
             ("industry", occupation?.Industry),
             ("educationLevel", educationLevel?.ToString())));
 
-    private static ShareItemDto ObstetricProfileItem(PatientObstetricProfile ob) => Item(
-        "obstetricProfile",
-        "Obstetric & Reproductive Profile",
-        Detail(
-            ob.Gravida.HasValue || ob.Para.HasValue ? $"G{ob.Gravida ?? 0}P{ob.Para ?? 0}" : null,
-            ob.LastMenstrualPeriod is { } lmp ? $"LMP {lmp:yyyy-MM-dd}" : null,
-            ob.IsPregnant ? "Currently pregnant" : null),
-        AtStartOfDay(ob.LastMenstrualPeriod),
-        notes: ob.Notes,
-        attributes: Attrs(
-            ("gravida", ob.Gravida?.ToString(CultureInfo.InvariantCulture)),
-            ("para", ob.Para?.ToString(CultureInfo.InvariantCulture)),
-            ("abortusCount", ob.AbortusCount?.ToString(CultureInfo.InvariantCulture)),
-            ("livingChildren", ob.LivingChildren?.ToString(CultureInfo.InvariantCulture)),
-            ("lastMenstrualPeriod", ob.LastMenstrualPeriod?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
-            ("menarche", ob.Menarche?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
-            ("isPregnant", ob.IsPregnant ? "true" : "false"),
-            ("menstrualCycleLengthDays", ob.MenstrualCycleLengthDays?.ToString(CultureInfo.InvariantCulture)),
-            ("hasDysmenorrhea", ob.HasDysmenorrhea ? "true" : "false")));
+    private static ShareItemDto ObstetricProfileItem(PatientObstetricProfile ob)
+    {
+        var menarcheAge = ParseStructuredNoteInt(ob.Notes, "Age at menarche:", "Menarche age:");
+        var periodDurationDays = ParseStructuredNoteInt(ob.Notes, "Cycle duration:", "Menstrual duration:", "Period duration:");
+        var menopauseAge = ParseStructuredNoteInt(ob.Notes, "Age at menopause:");
+        var dysmenorrheaSeverity = ParseStructuredNoteToken(ob.Notes, "Dysmenorrhea:");
+        var menopausalStatus = ParseStructuredNoteToken(ob.Notes, "Menopausal:");
+        var deliveryType = ParseStructuredNoteToken(ob.Notes, "Delivery type:");
+        var pihToken = ParseStructuredNoteToken(ob.Notes, "PIH:");
+        var hadPreEclampsiaHypertension = pihToken is null
+            ? (bool?)null
+            : string.Equals(pihToken, "Yes", StringComparison.OrdinalIgnoreCase)
+              || string.Equals(pihToken, "true", StringComparison.OrdinalIgnoreCase);
+        var contraceptiveMethod = ParseStructuredNoteToken(ob.Notes, "Contraceptive:");
+
+        return Item(
+            "obstetricProfile",
+            "Obstetric & Reproductive Profile",
+            Detail(
+                ob.Gravida.HasValue || ob.Para.HasValue ? $"G{ob.Gravida ?? 0}P{ob.Para ?? 0}" : null,
+                ob.LastMenstrualPeriod is { } lmp ? $"LMP {lmp:yyyy-MM-dd}" : null,
+                ob.IsPregnant ? "Currently pregnant" : null),
+            AtStartOfDay(ob.LastMenstrualPeriod),
+            notes: ob.Notes,
+            attributes: Attrs(
+                ("gravida", ob.Gravida?.ToString(CultureInfo.InvariantCulture)),
+                ("para", ob.Para?.ToString(CultureInfo.InvariantCulture)),
+                ("abortusCount", ob.AbortusCount?.ToString(CultureInfo.InvariantCulture)),
+                ("livingChildren", ob.LivingChildren?.ToString(CultureInfo.InvariantCulture)),
+                ("lastMenstrualPeriod", ob.LastMenstrualPeriod?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+                ("menarche", ob.Menarche?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+                ("menarcheAge", menarcheAge?.ToString(CultureInfo.InvariantCulture)),
+                ("periodDurationDays", periodDurationDays?.ToString(CultureInfo.InvariantCulture)),
+                ("menopauseAge", menopauseAge?.ToString(CultureInfo.InvariantCulture)),
+                ("menopausalStatus", menopausalStatus),
+                ("dysmenorrheaSeverity", dysmenorrheaSeverity),
+                ("deliveryType", deliveryType),
+                ("hadPreEclampsiaHypertension", hadPreEclampsiaHypertension.HasValue ? (hadPreEclampsiaHypertension.Value ? "true" : "false") : null),
+                ("contraceptiveMethod", contraceptiveMethod),
+                ("isPregnant", ob.IsPregnant ? "true" : "false"),
+                ("menstrualCycleLengthDays", ob.MenstrualCycleLengthDays?.ToString(CultureInfo.InvariantCulture)),
+                ("hasDysmenorrhea", ob.HasDysmenorrhea ? "true" : "false")));
+    }
 
     private static ShareItemDto SelfImmunizationItem(PatientImmunizationSelf i) => Item(
         "immunization",
@@ -516,5 +540,28 @@ public sealed class PatientShareSnapshotBuilder
     {
         var present = parts.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         return present.Count == 0 ? null : string.Join(separator, present);
+    }
+
+    private static string? ParseStructuredNoteToken(string? notes, params string[] prefixes)
+    {
+        if (string.IsNullOrWhiteSpace(notes)) return null;
+        foreach (var rawSegment in notes.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            foreach (var prefix in prefixes)
+            {
+                if (rawSegment.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var val = rawSegment[prefix.Length..].Trim();
+                    if (!string.IsNullOrWhiteSpace(val)) return val;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int? ParseStructuredNoteInt(string? notes, params string[] prefixes)
+    {
+        var raw = ParseStructuredNoteToken(notes, prefixes);
+        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
     }
 }

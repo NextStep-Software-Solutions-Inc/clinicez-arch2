@@ -961,4 +961,265 @@ public class PatientShareSnapshotHandlerTestsAdversarial
         (await _db.PatientImmunizations.IgnoreQueryFilters().CountAsync(i => i.PatientId == patientId)).Should().Be(0);
         (await _db.LabOrders.IgnoreQueryFilters().CountAsync(l => l.PatientId == patientId)).Should().Be(0);
     }
+
+    // =========================================================================
+    // 5. Issue #336: Re-Scan Condition Deduplication & Obstetric Menstrual Mapping
+    // =========================================================================
+
+    [Fact]
+    public async Task Issue336_ReScan_AfterClinicalHistoryReconciliation_DoesNotDuplicateOrCombineActiveProblems_AndMapsMenarcheAndDuration()
+    {
+        var demographics = new ShareDemographicsDto
+        {
+            FirstName = "Clara",
+            LastName = "Reyes",
+            FullName = "Clara Reyes",
+            DateOfBirth = "1996-04-12",
+            Sex = "Female"
+        };
+
+        var items = new List<ShareItemDto>
+        {
+            new() { Kind = "allergy", Name = "Penicillin", Category = "Drug", Severity = "Moderate" },
+            new() { Kind = "condition", Name = "Acute Tonsillitis", Category = "PastIllness", Status = "Active" },
+            new() { Kind = "condition", Name = "Chickenpox", Category = "PastIllness", Status = "Active" },
+            new()
+            {
+                Kind = "obstetricProfile",
+                Name = "Obstetric & Reproductive Profile",
+                Notes = "Age at menarche: 12; Cycle duration: 5; Dysmenorrhea: None",
+                Attributes = new Dictionary<string, string>
+                {
+                    ["lastMenstrualPeriod"] = "2026-10-29",
+                    ["menstrualCycleLengthDays"] = "28",
+                    ["menarcheAge"] = "12",
+                    ["periodDurationDays"] = "5",
+                    ["dysmenorrheaSeverity"] = "None",
+                    ["hasDysmenorrhea"] = "false"
+                }
+            }
+        };
+
+        var payload = new PatientShareSnapshotPayload
+        {
+            Granted = true,
+            GrantId = Guid.NewGuid(),
+            PatientId = _patientPlaneId,
+            ClinicEzId = "CE-ISSUE-336",
+            Scopes = SharingScopes.Demographics | SharingScopes.Allergies | SharingScopes.Conditions,
+            ExpiresAtUtc = DateTime.UtcNow.AddHours(2),
+            RedemptionNumber = 1,
+            MaxRedemptions = 5,
+            Demographics = demographics,
+            Items = items
+        };
+
+        // Scan 1
+        var import1 = SeedImport();
+        await Deliver(import1, payload);
+        var saved1 = await Reload(import1);
+        saved1.Status.Should().Be(ShareImportStatus.Imported);
+        var patientId = saved1.PatientId!.Value;
+
+        // Simulate ClinicalHistoryTab reconciling PhilHealth '001' Allergy and '998' combined Others into MedicalHistory
+        _db.PatientMedicalHistories.AddRange(
+            new PatientMedicalHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = Tenant,
+                ClinicId = _clinicId,
+                PatientId = patientId,
+                Category = MedicalHistoryCategory.MedicalHistory,
+                ConditionTitle = "Allergy",
+                PhilHealthMdiseaseCode = "001",
+                Status = ProblemStatus.Active,
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = "ClinicStaff"
+            },
+            new PatientMedicalHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = Tenant,
+                ClinicId = _clinicId,
+                PatientId = patientId,
+                Category = MedicalHistoryCategory.MedicalHistory,
+                ConditionTitle = "Acute Tonsillitis, Chickenpox",
+                PhilHealthMdiseaseCode = "998",
+                SpecificDescription = "Acute Tonsillitis, Chickenpox",
+                Status = ProblemStatus.Active,
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = "ClinicStaff"
+            });
+        await _db.SaveChangesAsync();
+
+        // Scan 2 (Re-scan)
+        var import2 = SeedImport();
+        await Deliver(import2, payload with { RedemptionNumber = 2, IsRefresh = true });
+        (await Reload(import2)).Status.Should().Be(ShareImportStatus.Imported);
+
+        var problemItems = await _db.PatientMedicalHistories
+            .IgnoreQueryFilters()
+            .Where(m => !m.IsDeleted && m.PatientId == patientId && m.Category == MedicalHistoryCategory.ProblemListItem)
+            .ToListAsync();
+
+        problemItems.Should().HaveCount(2);
+        problemItems.Select(p => p.ConditionTitle).Should().BeEquivalentTo(["Acute Tonsillitis", "Chickenpox"]);
+        problemItems.Should().NotContain(p => p.ConditionTitle == "Allergy");
+        problemItems.Should().NotContain(p => p.ConditionTitle.Contains(','));
+
+        var repro = await _db.PatientReproductiveHistories
+            .IgnoreQueryFilters()
+            .SingleAsync(r => !r.IsDeleted && r.PatientId == patientId);
+        repro.MenarcheAge.Should().Be(12);
+        repro.HasMenarche.Should().BeTrue();
+        repro.LastMenstrualPeriod.Should().Be(new DateOnly(2026, 10, 29));
+        repro.CycleIntervalDays.Should().Be(28);
+        repro.PeriodDurationDays.Should().Be(5);
+        repro.HasDysmenorrhea.Should().BeFalse();
+        repro.DysmenorrheaSeverity.Should().Be("None");
+        repro.Remarks.Should().BeNull("structured key-value note tokens should not pollute freeform Remarks");
+    }
+
+    [Fact]
+    public async Task Issue336_ReScan_PromotesLegacyImportedMedicalHistoryRowsAndParsesNotesFallbackWithoutDuplicates()
+    {
+        MessagingTestKit.SeedClinic(_db, _clinicId, Tenant);
+        var existingPatient = Phase3TestKit.NewPatient(_clinicId, Tenant, _patientPlaneId);
+        existingPatient.ClinicEzId = "CE-LEG-336";
+        existingPatient.Sex = BiologicalSex.Female;
+        _db.Patients.Add(existingPatient);
+
+        // Pre-existing legacy state from earlier buggy scans + ClinicalHistoryTab auto-reconciliation
+        _db.PatientAllergies.Add(new PatientAllergy
+        {
+            Id = Guid.NewGuid(),
+            TenantId = Tenant,
+            ClinicId = _clinicId,
+            PatientId = existingPatient.Id,
+            Category = AllergyCategory.Medication,
+            Allergen = "Penicillin",
+            Severity = AllergySeverity.Moderate,
+            Status = AllergyStatus.Active,
+            CreatedAt = DateTime.UtcNow.AddMinutes(-10),
+            CreatedBy = "System:PatientShareImport"
+        });
+        _db.PatientMedicalHistories.AddRange(
+            new PatientMedicalHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = Tenant,
+                ClinicId = _clinicId,
+                PatientId = existingPatient.Id,
+                Category = MedicalHistoryCategory.MedicalHistory,
+                ConditionTitle = "Acute Tonsillitis",
+                Status = ProblemStatus.Active,
+                CreatedAt = DateTime.UtcNow.AddMinutes(-10),
+                CreatedBy = "System:PatientShareImport"
+            },
+            new PatientMedicalHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = Tenant,
+                ClinicId = _clinicId,
+                PatientId = existingPatient.Id,
+                Category = MedicalHistoryCategory.MedicalHistory,
+                ConditionTitle = "Chickenpox",
+                Status = ProblemStatus.Active,
+                CreatedAt = DateTime.UtcNow.AddMinutes(-10),
+                CreatedBy = "System:PatientShareImport"
+            },
+            new PatientMedicalHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = Tenant,
+                ClinicId = _clinicId,
+                PatientId = existingPatient.Id,
+                Category = MedicalHistoryCategory.MedicalHistory,
+                ConditionTitle = "Allergy",
+                PhilHealthMdiseaseCode = "001",
+                Status = ProblemStatus.Active,
+                CreatedAt = DateTime.UtcNow.AddMinutes(-5),
+                CreatedBy = "ClinicStaff"
+            },
+            new PatientMedicalHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = Tenant,
+                ClinicId = _clinicId,
+                PatientId = existingPatient.Id,
+                Category = MedicalHistoryCategory.MedicalHistory,
+                ConditionTitle = "Acute Tonsillitis, Chickenpox",
+                PhilHealthMdiseaseCode = "998",
+                SpecificDescription = "Acute Tonsillitis, Chickenpox",
+                Status = ProblemStatus.Active,
+                CreatedAt = DateTime.UtcNow.AddMinutes(-5),
+                CreatedBy = "ClinicStaff"
+            });
+
+        // Previously soft-deleted reproductive row should revive cleanly on re-scan
+        _db.PatientReproductiveHistories.Add(new PatientReproductiveHistory
+        {
+            Id = Guid.NewGuid(),
+            TenantId = Tenant,
+            ClinicId = _clinicId,
+            PatientId = existingPatient.Id,
+            IsDeleted = true,
+            DeletedAt = DateTime.UtcNow.AddDays(-1),
+            CreatedAt = DateTime.UtcNow.AddDays(-2),
+            CreatedBy = "ClinicStaff"
+        });
+        await _db.SaveChangesAsync();
+
+        // Snapshot using Notes-only obstetric payload (simulating older patient-api sender) + generic "Allergy" guard test
+        var import = SeedImport();
+        var payload = new PatientShareSnapshotPayload
+        {
+            Granted = true,
+            GrantId = Guid.NewGuid(),
+            PatientId = _patientPlaneId,
+            ClinicEzId = "CE-LEG-336",
+            Scopes = SharingScopes.Allergies | SharingScopes.Conditions,
+            ExpiresAtUtc = DateTime.UtcNow.AddHours(2),
+            Items =
+            [
+                new ShareItemDto { Kind = "allergy", Name = "Penicillin" },
+                new ShareItemDto { Kind = "condition", Name = "Acute Tonsillitis", Category = "PastIllness", Status = "Active" },
+                new ShareItemDto { Kind = "condition", Name = "Chickenpox", Category = "PastIllness", Status = "Active" },
+                new ShareItemDto { Kind = "condition", Name = "Allergy", Category = "PastIllness", Status = "Active" },
+                new ShareItemDto
+                {
+                    Kind = "obstetricProfile",
+                    Name = "Obstetric & Reproductive Profile",
+                    Notes = "Age at menarche: 12; Cycle duration: 5; Dysmenorrhea: None; Custom note",
+                    Attributes = new Dictionary<string, string>
+                    {
+                        ["lastMenstrualPeriod"] = "2026-10-29",
+                        ["menstrualCycleLengthDays"] = "28"
+                    }
+                }
+            ]
+        };
+
+        await Deliver(import, payload);
+        (await Reload(import)).Status.Should().Be(ShareImportStatus.Imported);
+
+        var problems = await _db.PatientMedicalHistories
+            .IgnoreQueryFilters()
+            .Where(m => !m.IsDeleted && m.PatientId == existingPatient.Id && m.Category == MedicalHistoryCategory.ProblemListItem)
+            .ToListAsync();
+        problems.Should().HaveCount(2);
+        problems.Select(p => p.ConditionTitle).Should().BeEquivalentTo(["Acute Tonsillitis", "Chickenpox"]);
+
+        var repro = await _db.PatientReproductiveHistories
+            .IgnoreQueryFilters()
+            .SingleAsync(r => r.PatientId == existingPatient.Id);
+        repro.IsDeleted.Should().BeFalse();
+        repro.MenarcheAge.Should().Be(12);
+        repro.PeriodDurationDays.Should().Be(5);
+        repro.CycleIntervalDays.Should().Be(28);
+        repro.LastMenstrualPeriod.Should().Be(new DateOnly(2026, 10, 29));
+        repro.DysmenorrheaSeverity.Should().Be("None");
+        repro.HasDysmenorrhea.Should().BeFalse();
+        repro.Remarks.Should().Be("Custom note");
+    }
 }
