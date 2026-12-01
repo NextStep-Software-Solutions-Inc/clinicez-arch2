@@ -9,7 +9,7 @@ import {
   IconRefresh,
   IconShieldCheck,
 } from '@tabler/icons-react';
-import { Button, Chip, SelectField, Text } from '@/components/ui';
+import { Button, Chip, SelectField, Switch, Text } from '@/components/ui';
 import type {
   StorageProviderFilter,
   StorageTargetPlaneFilter,
@@ -221,26 +221,13 @@ export function ConnectionActionDeck({
                 : 'Overwrite previously migrated v1 records on re-run to apply migration fixes and refresh document verification without touching native v2 records.'}
             </Text>
           </div>
-          <Button
-            variant="unstyled"
-            role="switch"
-            aria-checked={forceRemigrate}
+          <Switch
+            checked={forceRemigrate}
+            onCheckedChange={onToggleForceRemigrate}
             aria-label="Force Re-Migrate previously migrated records"
             data-testid="force-remigrate-toggle"
             disabled={actionsLocked || binding.isFrozen}
-            onClick={() => onToggleForceRemigrate(!forceRemigrate)}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border p-0 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-              forceRemigrate
-                ? 'bg-primary border-primary'
-                : 'bg-surface-muted border-border'
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform ${
-                forceRemigrate ? 'translate-x-5' : 'translate-x-1'
-              }`}
-            />
-          </Button>
+          />
         </div>
       )}
 

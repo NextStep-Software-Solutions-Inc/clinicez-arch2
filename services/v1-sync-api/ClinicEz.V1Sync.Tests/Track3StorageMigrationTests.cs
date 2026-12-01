@@ -1559,25 +1559,37 @@ public sealed class Track3StorageMigrationTests
             InputStream = new MemoryStream(new byte[27])
         });
 
-        // Flip rows to AES-256-GCM AFTER DownloadAsync starts so Stage 1 planned them as NONE, forcing pre-check inside lock
+        // Flip rows to AES-256-GCM AFTER DownloadAsync starts so Stage 1 planned them as NONE, forcing pre-check inside lock.
+        // Gate all concurrent download workers behind flipDone so none can proceed to PutObjectAsync before the SQL UPDATE commits.
         var flipped = 0;
+        var flipDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler = new StubHttpMessageHandler(async (req, ct) =>
         {
             if (Interlocked.CompareExchange(ref flipped, 1, 0) == 0)
             {
-                await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, $"""
-                    UPDATE public."RecordAttachments"
-                    SET "EncryptionAlgorithm" = 'AES-256-GCM',
-                        "EncryptionKeyId" = 'cmk-v1',
-                        "StorageUri" = CASE "Id"
-                            WHEN '{missingR2AttId}' THEN '{missingKey}'
-                            WHEN '{mismatchR2AttId}' THEN '{mismatchKey}'
-                            ELSE '{validKey}'
-                        END,
-                        "EncryptedSizeBytes" = 27
-                    WHERE "Id" IN ('{missingR2AttId}', '{mismatchR2AttId}', '{validR2AttId}');
-                    """);
+                try
+                {
+                    await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, $"""
+                        UPDATE public."RecordAttachments"
+                        SET "EncryptionAlgorithm" = 'AES-256-GCM',
+                            "EncryptionKeyId" = 'cmk-v1',
+                            "StorageUri" = CASE "Id"
+                                WHEN '{missingR2AttId}' THEN '{missingKey}'
+                                WHEN '{mismatchR2AttId}' THEN '{mismatchKey}'
+                                ELSE '{validKey}'
+                            END,
+                            "EncryptedSizeBytes" = 27
+                        WHERE "Id" IN ('{missingR2AttId}', '{mismatchR2AttId}', '{validR2AttId}');
+                        """);
+                    flipDone.TrySetResult();
+                }
+                catch (Exception ex)
+                {
+                    flipDone.TrySetException(ex);
+                    throw;
+                }
             }
+            await flipDone.Task.WaitAsync(ct);
             return StubHttpMessageHandler.Bytes(HttpStatusCode.OK, payload, "application/pdf");
         });
 
