@@ -6,10 +6,9 @@ import {
   Pressable,
 } from 'react-native';
 import { theme } from '../../constants/theme';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 import {
   ThemedText,
-  Button,
-  Chip,
   Icon,
   Input,
   ValidatedDateInput,
@@ -18,6 +17,9 @@ import {
   SkeletonList,
   ErrorState,
 } from '../ui';
+import Button from '../ui/Button';
+import Chip from '../ui/Chip';
+import Switch from '../ui/Switch';
 import { notify } from '../../utils/feedback';
 import { useStaff } from '../../context/StaffContext';
 import {
@@ -69,6 +71,7 @@ export default function AdministerVaccineModal({
   onAdministerVaccine,
   onSuccess,
 }: AdministerVaccineModalProps) {
+  const { isCompact } = useBreakpoint();
   const { current: currentStaff, currentName } = useStaff();
 
   const initialCohort = resolveInitialVaccineCohort(demographics, patient, preferredCohort);
@@ -364,18 +367,14 @@ export default function AdministerVaccineModal({
         </ThemedText>
         <View style={styles.chipRow}>
           {cohorts.map((c) => (
-            <Pressable
+            <Chip
               key={c.key}
+              label={c.modalLabel}
+              selected={selectedCohort === c.key}
+              tone="primary"
+              size="sm"
               onPress={() => handleCohortChange(c.key)}
-              style={[styles.cohortChip, selectedCohort === c.key && styles.cohortChip_active]}
-            >
-              <ThemedText
-                variant="smallBold"
-                color={selectedCohort === c.key ? theme.colors.onPrimary : theme.colors.textSecondary}
-              >
-                {c.modalLabel}
-              </ThemedText>
-            </Pressable>
+            />
           ))}
         </View>
       </View>
@@ -386,31 +385,22 @@ export default function AdministerVaccineModal({
           <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
             2. Select Vaccine ({vaccinesLoading && currentVaccineList.length === 0 ? 'Loading...' : `${currentVaccineList.length} available`}) *
           </ThemedText>
-          <Pressable
+          <Button
             testID="toggle-custom-vaccine-btn"
-            accessibilityRole="button"
+            size="xs"
+            variant={isCustomVaccine ? 'primarySubtle' : 'outline'}
+            icon={isCustomVaccine ? 'list' : 'plus'}
+            title={isCustomVaccine ? 'Choose from Category List' : 'Custom / Unlisted Vaccine'}
             onPress={handleToggleCustomMode}
-            style={[styles.customVaccinePill, isCustomVaccine && styles.customVaccinePillActive]}
-          >
-            <Icon
-              name={isCustomVaccine ? 'list' : 'plus'}
-              size={theme.sizes.iconSm}
-              color={isCustomVaccine ? theme.colors.primaryDark : theme.colors.primary}
-            />
-            <ThemedText
-              variant="captionBold"
-              color={isCustomVaccine ? theme.colors.primaryDark : theme.colors.primary}
-            >
-              {isCustomVaccine ? 'Choose from Category List' : 'Custom / Unlisted Vaccine'}
-            </ThemedText>
-          </Pressable>
+          />
         </View>
 
         {isCustomVaccine ? (
           <View style={styles.customVaccineBox}>
             <Input
               testID="custom-vaccine-name-input"
-              label="Vaccine Name (Not in Category List) *"
+              label="Vaccine Name (Not in Category List)"
+              required
               placeholder="Enter vaccine name..."
               maxLength={150}
               value={customVaccineName}
@@ -494,19 +484,20 @@ export default function AdministerVaccineModal({
       </View>
 
       {/* Lot & Expiration Row */}
-      <View style={styles.twoColumnRow}>
-        <View style={styles.halfCol}>
+      <View style={[styles.twoColumnRow, isCompact && styles.twoColumnRowCompact]}>
+        <View style={isCompact ? styles.fullCol : styles.halfCol}>
           <Input
-            label="Lot / Batch Number *"
+            label="Lot / Batch Number"
+            required
             placeholder="e.g. LOT-2026-X99"
             value={lotBatchNumber}
             onChangeText={setLotBatchNumber}
           />
         </View>
 
-        <View style={styles.halfCol}>
+        <View style={isCompact ? styles.fullCol : styles.halfCol}>
           <ValidatedDateInput
-            label="Expiration Date *"
+            label="Expiration Date"
             required
             boundaryMode="futureOrToday"
             placeholder="YYYY-MM-DD"
@@ -517,8 +508,8 @@ export default function AdministerVaccineModal({
       </View>
 
       {/* Brand & Manufacturer Row */}
-      <View style={styles.twoColumnRow}>
-        <View style={styles.halfCol}>
+      <View style={[styles.twoColumnRow, isCompact && styles.twoColumnRowCompact]}>
+        <View style={isCompact ? styles.fullCol : styles.halfCol}>
           <Input
             label="Brand Name (Optional)"
             placeholder="Manufacturer brand name"
@@ -527,7 +518,7 @@ export default function AdministerVaccineModal({
           />
         </View>
 
-        <View style={styles.halfCol}>
+        <View style={isCompact ? styles.fullCol : styles.halfCol}>
           <Input
             label="Manufacturer (Optional)"
             placeholder="Vaccine manufacturer"
@@ -538,10 +529,11 @@ export default function AdministerVaccineModal({
       </View>
 
       {/* Dose Sequence & Series Completed */}
-      <View style={styles.twoColumnRow}>
-        <View style={styles.halfCol}>
+      <View style={[styles.twoColumnRow, isCompact && styles.twoColumnRowCompact]}>
+        <View style={isCompact ? styles.fullCol : styles.halfCol}>
           <Input
-            label="Dose Sequence Number *"
+            label="Dose Sequence Number"
+            required
             placeholder="1"
             keyboardType="numeric"
             value={doseSequence}
@@ -549,8 +541,8 @@ export default function AdministerVaccineModal({
           />
         </View>
 
-        <View style={[styles.halfCol, styles.switchContainer]}>
-          <View style={styles.flex1}>
+        <View style={[isCompact ? styles.fullCol : styles.halfCol, styles.switchContainer]}>
+          <View style={styles.switchTextWrap}>
             <ThemedText variant="smallBold" color={theme.colors.text}>
               Series Completed?
             </ThemedText>
@@ -558,17 +550,19 @@ export default function AdministerVaccineModal({
               Mark final dose in sequence
             </ThemedText>
           </View>
-          <Pressable
-            style={[styles.toggleBtn, isSeriesCompleted && styles.toggleBtnActive]}
-            onPress={() => setIsSeriesCompleted(!isSeriesCompleted)}
-          >
+          <View style={styles.switchControlRow}>
             <ThemedText
-              variant="smallBold"
-              color={isSeriesCompleted ? theme.colors.onPrimary : theme.colors.textSecondary}
+              variant="captionBold"
+              color={isSeriesCompleted ? theme.colors.primaryDark : theme.colors.textSecondary}
             >
               {isSeriesCompleted ? 'Yes' : 'No'}
             </ThemedText>
-          </Pressable>
+            <Switch
+              value={isSeriesCompleted}
+              onValueChange={setIsSeriesCompleted}
+              accessibilityLabel="Series completed"
+            />
+          </View>
         </View>
       </View>
 
@@ -628,17 +622,18 @@ export default function AdministerVaccineModal({
       ) : null}
 
       {/* Clinician Credentials */}
-      <View style={styles.twoColumnRow}>
-        <View style={styles.halfCol}>
+      <View style={[styles.twoColumnRow, isCompact && styles.twoColumnRowCompact]}>
+        <View style={isCompact ? styles.fullCol : styles.halfCol}>
           <Input
-            label="Administering Staff Name *"
+            label="Administering Staff Name"
+            required
             placeholder="Nurse / Physician Name"
             value={staffName}
             onChangeText={setStaffName}
           />
         </View>
 
-        <View style={styles.halfCol}>
+        <View style={isCompact ? styles.fullCol : styles.halfCol}>
           <Input
             label="PRC License Number"
             placeholder="e.g. 0123456"
@@ -671,18 +666,20 @@ export default function AdministerVaccineModal({
               Automatically mark queue visit as completed and discharged
             </ThemedText>
           </View>
-          <Pressable
-            testID="complete-visit-toggle"
-            style={[styles.toggleBtn, completeVisit && styles.toggleBtnActive]}
-            onPress={() => setCompleteVisit(!completeVisit)}
-          >
+          <View style={styles.switchControlRow}>
             <ThemedText
-              variant="smallBold"
-              color={completeVisit ? theme.colors.onPrimary : theme.colors.textSecondary}
+              variant="captionBold"
+              color={completeVisit ? theme.colors.primaryDark : theme.colors.textSecondary}
             >
               {completeVisit ? 'Yes' : 'No'}
             </ThemedText>
-          </Pressable>
+            <Switch
+              testID="complete-visit-toggle"
+              value={completeVisit}
+              onValueChange={setCompleteVisit}
+              accessibilityLabel="Complete and discharge visit"
+            />
+          </View>
         </View>
       </View>
     </Modal>
@@ -721,33 +718,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
-  cohortChip: {
-    paddingVertical: theme.spacing.xs + 2,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-  },
-  cohortChip_active: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
-  customVaccinePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm + 2,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.primarySubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
-  },
-  customVaccinePillActive: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-  },
   customVaccineBox: {
     padding: theme.spacing.md,
     borderRadius: theme.radii.md,
@@ -770,18 +740,6 @@ const styles = StyleSheet.create({
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
     gap: theme.spacing.sm,
-  },
-  smallChip: {
-    paddingVertical: theme.spacing.xs + 2,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-  },
-  smallChip_active: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
   },
   vaccineListContainer: {
     maxHeight: 192,
@@ -824,8 +782,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: theme.spacing.lg,
   },
+  twoColumnRowCompact: {
+    flexDirection: 'column',
+    gap: theme.spacing.md,
+  },
   halfCol: {
     flex: 1,
+    minWidth: 0,
+  },
+  fullCol: {
+    width: '100%',
     minWidth: 0,
   },
   textInput: {
@@ -857,22 +823,18 @@ const styles = StyleSheet.create({
   },
   switchTextWrap: {
     flex: 1,
+    minWidth: 0,
     paddingRight: theme.spacing.sm,
   },
-  toggleBtn: {
-    paddingVertical: theme.spacing.xs + 2,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  toggleBtnActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
+  switchControlRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flexShrink: 0,
   },
   modalFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     gap: theme.spacing.sm,

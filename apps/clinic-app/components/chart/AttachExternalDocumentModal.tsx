@@ -2,10 +2,12 @@ import React, { useState, useEffect } from 'react';
 import {
   View,
   StyleSheet,
-  ScrollView,
 } from 'react-native';
 import { Alert, notify } from '../../utils/feedback';
-import { ThemedText, Icon, Input, Chip, ValidatedDateInput, validateDateString, Modal, Button } from '../ui';
+import { ThemedText, Icon, Input, ValidatedDateInput, validateDateString, Modal } from '../ui';
+import Badge from '../ui/Badge';
+import Chip from '../ui/Chip';
+import Button from '../ui/Button';
 import { theme } from '../../constants/theme';
 import { useStaff } from '../../context/StaffContext';
 import { useAuth } from '../../context/AuthContext';
@@ -252,238 +254,219 @@ export default function AttachExternalDocumentModal({
   const patientDisplayName = patient?.fullName || (patient as any)?.patientName || 'Patient';
 
   return (
-    <Modal raw visible={visible} transparent animationType="slide" onClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <View style={[styles.modalContent, { maxWidth: 500 }]}>
-          <View style={styles.modalHeader}>
-            <ThemedText variant="title" color={theme.colors.text}>
-              Attach External Physical Document
-            </ThemedText>
-            <Button
-              variant="ghost"
-              size="xs"
-              icon="close"
-              iconOnly
-              accessibilityLabel="Close"
-              onPress={onClose}
-            />
-          </View>
-          <ThemedText variant="small" color={theme.colors.textMuted}>
-            Ingest scanned physical documents (outside Chest X-Ray films, lab sheets, or med certs) directly into {patientDisplayName}&apos;s profile.
+    <Modal
+      visible={visible}
+      onClose={onClose}
+      title="Attach External Physical Document"
+      subtitle={`Ingest scanned physical documents (outside Chest X-Ray films, lab sheets, or med certs) directly into ${patientDisplayName}'s profile.`}
+      maxWidth={500}
+      footer={
+        <View style={styles.modalFooter}>
+          <Button
+            variant="secondary"
+            size="sm"
+            title="Cancel"
+            disabled={uploadingDoc}
+            onPress={onClose}
+          />
+          <Button
+            variant="primary"
+            size="sm"
+            title="Save & Attach to Profile"
+            loading={uploadingDoc}
+            disabled={uploadingDoc}
+            onPress={handleUploadDocument}
+          />
+        </View>
+      }
+    >
+      <View style={styles.formBody}>
+        <Input
+          label="Document Title"
+          required
+          placeholder="e.g. Chest X-ray (outside clinic)"
+          value={docTitle}
+          onChangeText={setDocTitle}
+        />
+
+        <ValidatedDateInput
+          label="Document Date (YYYY-MM-DD)"
+          required
+          value={docDate}
+          onChangeText={setDocDate}
+          boundaryMode="pastOrToday"
+          placeholder="YYYY-MM-DD"
+        />
+
+        <View>
+          <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
+            Document / Record Classification
           </ThemedText>
+          <View style={styles.chipWrapRow}>
+            {[
+              { key: 'OutsideChestXRay', label: 'Chest X-Ray' },
+              { key: 'MedicalCertificate', label: 'Outside MedCert' },
+              { key: 'LabResult', label: 'Lab Sheet' },
+              { key: 'Other', label: 'Other' },
+            ].map((t) => (
+              <Chip
+                key={t.key}
+                label={t.label}
+                selected={docRecordType === t.key}
+                tone="primary"
+                size="sm"
+                onPress={() => setDocRecordType(t.key)}
+              />
+            ))}
+          </View>
+        </View>
 
-          <ScrollView
-            style={{ flexShrink: 1 }}
-            contentContainerStyle={{ gap: 12, paddingVertical: 4 }}
-            showsVerticalScrollIndicator={true}
-            keyboardShouldPersistTaps="handled"
-          >
-            <Input
-              label="Document Title *"
-              placeholder="e.g. Chest X-ray (outside clinic)"
-              value={docTitle}
-              onChangeText={setDocTitle}
-            />
+        <View>
+          <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
+            Ingestion Source / Format
+          </ThemedText>
+          <View style={styles.formatWrapRow}>
+            {(['PDF', 'Photo'] as const).map((fmt) => (
+              <Chip
+                key={fmt}
+                label={fmt === 'PDF' ? 'Scanned PDF' : 'Flatbed / Camera Scan'}
+                selected={docFileType === fmt}
+                tone="primary"
+                size="sm"
+                onPress={() => setDocFileType(fmt)}
+              />
+            ))}
+          </View>
+        </View>
 
-            <ValidatedDateInput
-              label="Document Date (YYYY-MM-DD)"
-              required
-              value={docDate}
-              onChangeText={setDocDate}
-              boundaryMode="pastOrToday"
-              placeholder="YYYY-MM-DD"
-            />
-
-            <View>
-              <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
-                Document / Record Classification
-              </ThemedText>
-              <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-                {[
-                  { key: 'OutsideChestXRay', label: 'Chest X-Ray' },
-                  { key: 'MedicalCertificate', label: 'Outside MedCert' },
-                  { key: 'LabResult', label: 'Lab Sheet' },
-                  { key: 'Other', label: 'Other' },
-                ].map((t) => (
-                  <Chip
-                    key={t.key}
-                    label={t.label}
-                    selected={docRecordType === t.key}
-                    tone="primary"
-                    size="sm"
-                    onPress={() => setDocRecordType(t.key)}
+        <View>
+          <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
+            File Attachment (PDF, JPEG, PNG)
+          </ThemedText>
+          {pickedDocFile ? (
+            <View style={styles.pickedFileContainer}>
+              <View style={styles.pickedFileBox}>
+                <View style={styles.pickedFileInfo}>
+                  <Icon
+                    name={pickedDocFile.name.toLowerCase().endsWith('.pdf') ? 'file' : 'fileImage'}
+                    size={theme.sizes.iconMd}
+                    color={theme.colors.primary}
                   />
-                ))}
-              </View>
-            </View>
-
-            <View>
-              <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
-                Ingestion Source / Format
-              </ThemedText>
-              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                {(['PDF', 'Photo'] as const).map((fmt) => (
-                  <Chip
-                    key={fmt}
-                    label={fmt === 'PDF' ? 'Scanned PDF' : 'Flatbed / Camera Scan'}
-                    selected={docFileType === fmt}
-                    tone="primary"
-                    size="sm"
-                    onPress={() => setDocFileType(fmt)}
-                  />
-                ))}
-              </View>
-            </View>
-
-            <View>
-              <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
-                File Attachment (PDF, JPEG, PNG)
-              </ThemedText>
-              {pickedDocFile ? (
-                <View style={styles.pickedFileContainer}>
-                  <View style={styles.pickedFileBox}>
-                    <View style={styles.pickedFileInfo}>
-                      <Icon
-                        name={pickedDocFile.name.toLowerCase().endsWith('.pdf') ? 'file' : 'paperclip'}
-                        size={theme.sizes.iconMd}
-                        color={theme.colors.primary}
-                      />
-                      <View style={{ flex: 1 }}>
-                        <ThemedText variant="bodyBold" color={theme.colors.text} numberOfLines={1}>
-                          {pickedDocFile.name}
-                        </ThemedText>
-                        <ThemedText variant="caption" color={theme.colors.textMuted}>
-                          {pickedDocFile.size ? `${(pickedDocFile.size / 1024).toFixed(1)} KB` : 'Ready to upload'}
-                        </ThemedText>
-                      </View>
-                    </View>
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        title="Change"
-                        onPress={handlePickDocument}
-                      />
-                      <Button
-                        variant="dangerOutline"
-                        size="xs"
-                        title="Clear"
-                        onPress={() => {
-                          setPickedDocFile(null);
-                          setCustomFileName('');
-                          setFileExtension('');
-                        }}
-                      />
-                    </View>
-                  </View>
-
-                  <View style={styles.renameFieldWrap}>
-                    <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
-                      Attachment Display Name (Renaming)
+                  <View style={styles.pickedFileTextCol}>
+                    <ThemedText variant="bodyBold" color={theme.colors.text} numberOfLines={1}>
+                      {pickedDocFile.name}
                     </ThemedText>
-                    <View style={styles.renameInputRow}>
-                      <Input
-                        containerStyle={styles.renameInput}
-                        placeholder="e.g. Chest_XRay_Nov2026"
-                        value={customFileName}
-                        onChangeText={setCustomFileName}
-                        accessibilityLabel="Attachment Display Name"
-                      />
-                      {fileExtension ? (
-                        <View style={styles.extensionBadge}>
-                          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                            {fileExtension}
-                          </ThemedText>
-                        </View>
-                      ) : null}
-                    </View>
                     <ThemedText variant="caption" color={theme.colors.textMuted}>
-                      Preserves file extension and underlying content. The customized name will be saved in Doc Vault.
+                      {pickedDocFile.size ? `${(pickedDocFile.size / 1024).toFixed(1)} KB` : 'Ready to upload'}
                     </ThemedText>
                   </View>
                 </View>
-              ) : (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon="upload"
-                  title="Select Document File (PDF, JPEG, PNG)"
-                  onPress={handlePickDocument}
-                />
-              )}
+                <View style={styles.pickedFileActions}>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    title="Change"
+                    onPress={handlePickDocument}
+                  />
+                  <Button
+                    variant="dangerOutline"
+                    size="xs"
+                    title="Clear"
+                    onPress={() => {
+                      setPickedDocFile(null);
+                      setCustomFileName('');
+                      setFileExtension('');
+                    }}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.renameFieldWrap}>
+                <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
+                  Attachment Display Name (Renaming)
+                </ThemedText>
+                <View style={styles.renameInputRow}>
+                  <Input
+                    containerStyle={styles.renameInput}
+                    placeholder="e.g. Chest_XRay_Nov2026"
+                    value={customFileName}
+                    onChangeText={setCustomFileName}
+                    accessibilityLabel="Attachment Display Name"
+                  />
+                  {fileExtension ? (
+                    <Badge
+                      label={fileExtension}
+                      variant="neutral"
+                      size="xs"
+                      style={styles.extensionBadge}
+                    />
+                  ) : null}
+                </View>
+                <ThemedText variant="caption" color={theme.colors.textMuted}>
+                  Preserves file extension and underlying content. The customized name will be saved in Doc Vault.
+                </ThemedText>
+              </View>
             </View>
-
-            <Input
-              label="Clinical Review Findings & Notes"
-              multiline
-              placeholder="e.g. Clean chest PA film, no active pulmonary disease seen."
-              value={docNotes}
-              onChangeText={setDocNotes}
-            />
-          </ScrollView>
-
-          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 14 }}>
+          ) : (
             <Button
               variant="secondary"
               size="sm"
-              title="Cancel"
-              disabled={uploadingDoc}
-              onPress={onClose}
+              icon="upload"
+              title="Select Document File (PDF, JPEG, PNG)"
+              onPress={handlePickDocument}
             />
-            <Button
-              variant="primary"
-              size="sm"
-              title="Save & Attach to Profile"
-              loading={uploadingDoc}
-              disabled={uploadingDoc}
-              onPress={handleUploadDocument}
-            />
-          </View>
+          )}
         </View>
+
+        <Input
+          label="Clinical Review Findings & Notes"
+          multiline
+          placeholder="e.g. Clean chest PA film, no active pulmonary disease seen."
+          value={docNotes}
+          onChangeText={setDocNotes}
+        />
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: theme.colors.overlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: theme.spacing.md,
+  formBody: {
+    gap: theme.spacing.md,
   },
-  modalContent: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.lg,
-    padding: theme.spacing.xl,
-    gap: theme.spacing.lg,
-    width: '100%',
-    maxWidth: 720,
-    maxHeight: '95%',
-    alignSelf: 'center',
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    overflow: 'hidden',
-  },
-  modalHeader: {
+  chipWrapRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    gap: theme.spacing.xs + 2,
+    flexWrap: 'wrap',
+  },
+  formatWrapRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.sm,
+    flexWrap: 'wrap',
+  },
+  pickedFileActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs + 2,
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
     alignItems: 'center',
-    borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.borderLight,
-    paddingBottom: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
   inputLabel: {
     marginBottom: 4,
   },
   pickedFileBox: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: theme.spacing.sm,
     backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
     borderRadius: theme.radii.md,
     gap: theme.spacing.sm,
@@ -493,6 +476,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.xs,
     flex: 1,
+    minWidth: 0,
+  },
+  pickedFileTextCol: {
+    flex: 1,
+    minWidth: 0,
   },
   pickedFileContainer: {
     gap: theme.spacing.sm,
@@ -503,19 +491,14 @@ const styles = StyleSheet.create({
   renameInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: theme.spacing.xs + 2,
   },
   renameInput: {
     flex: 1,
+    minWidth: 0,
   },
   extensionBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignSelf: 'center',
+    flexShrink: 0,
   },
 });

@@ -295,7 +295,7 @@ export default function PatientOtcDispensingCard({
         <View style={styles.headerTitleGroup}>
           <View style={[styles.headerIconPill, hasOpenWork && styles.headerIconPillWarning]}>
             <Icon
-              name="pill"
+              name="pillBottle"
               size={theme.sizes.iconSm}
               color={hasOpenWork ? theme.colors.warningText : theme.colors.primaryDark}
             />

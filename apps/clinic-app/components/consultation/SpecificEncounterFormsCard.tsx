@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, StyleSheet, Pressable, ScrollView } from 'react-native';
+import { View, StyleSheet, Pressable } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Badge from '../ui/Badge';
 import Icon from '../ui/Icon';
+import Tabs, { type TabOption } from '../ui/Tabs';
 import Input from '../ui/Input';
+import { CollapsibleSection, RotatingChevron } from '../chart/chartMotion';
 import { theme } from '../../constants/theme';
 import type {
   EncounterObGyneExamDto,
@@ -289,6 +291,14 @@ export default function SpecificEncounterFormsCard({
     Boolean(adolescentAssessment?.menarcheAgeYears != null || adolescentAssessment?.smrBreastRating);
 
   const cohortSummaryLabel = visibleTabs.map((t) => t.shortLabel).join(', ');
+  const formTabOptions: ReadonlyArray<TabOption<FormTab>> = visibleTabs.map((tab) => ({
+    value: tab.id,
+    label: tab.label,
+    icon: tab.hasData ? 'check' : undefined,
+    count: tab.isRecommended && !tab.hasData ? 'Recommended' : undefined,
+    badgeVariant: tab.isRecommended ? 'primary' : 'neutral',
+    testID: `encounter-form-tab-${tab.id}`,
+  }));
 
   return (
     <View
@@ -307,90 +317,41 @@ export default function SpecificEncounterFormsCard({
         onPress={() => setIsExpanded((prev) => !prev)}
         style={({ pressed }) => [styles.headerRow, pressed && { opacity: 0.85 }]}
       >
-        <View style={styles.titleInfo}>
-          <ThemedText variant="bodyBold">Specific Encounter Forms</ThemedText>
-          <ThemedText variant="small" color={theme.colors.textSecondary}>
-            PhilHealth YAKAP 2.0 specialized cohorts ({cohortSummaryLabel})
-          </ThemedText>
+        <View style={styles.headerLeft}>
+          <View style={styles.headerIcon}>
+            <Icon name="notebookTabs" size={theme.sizes.iconSm} color={theme.colors.primary} />
+          </View>
+          <View style={styles.titleInfo}>
+            <ThemedText variant="bodyBold">Specific Encounter Forms</ThemedText>
+            <ThemedText variant="small" color={theme.colors.textSecondary}>
+              PhilHealth YAKAP 2.0 specialized cohorts ({cohortSummaryLabel})
+            </ThemedText>
+          </View>
         </View>
         <View style={styles.headerRight}>
           <Badge
             variant={activeCount > 0 ? 'primary' : 'neutral'}
             label={`${activeCount} Active`}
           />
-          <Icon
-            name={isExpanded ? 'chevronUp' : 'chevronDown'}
+          <RotatingChevron
+            rotated={isExpanded}
             size={theme.sizes.iconMd}
             color={theme.colors.textSecondary}
           />
         </View>
       </Pressable>
 
-      {isExpanded && (
-        <View style={{ marginTop: theme.spacing.md }}>
-          {/* Tab Selector */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={[styles.tabBar, { gap: theme.spacing.xs, marginBottom: theme.spacing.md }]}
-          >
-            {visibleTabs.map((tab) => {
-              const selected = effectiveActiveTab === tab.id;
-              const highlighted = !selected && (tab.isRecommended || tab.hasData);
-              return (
-                <Pressable
-                  key={tab.id}
-                  testID={`encounter-form-tab-${tab.id}`}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected }}
-                  onPress={() => setActiveTab(tab.id)}
-                  style={({ pressed }) => [
-                    styles.tabPill,
-                    {
-                      backgroundColor: selected
-                        ? theme.colors.primaryLight
-                        : highlighted
-                          ? theme.colors.primaryLighter
-                          : theme.colors.surfaceSubtle,
-                      borderColor: selected
-                        ? theme.colors.primary
-                        : highlighted
-                          ? theme.colors.primaryBorder
-                          : theme.colors.border,
-                      borderRadius: theme.radii.full,
-                      paddingHorizontal: theme.spacing.md,
-                      paddingVertical: theme.spacing.xs,
-                    },
-                    pressed && { opacity: 0.85 },
-                  ]}
-                >
-                  {tab.hasData ? (
-                    <Icon
-                      name="check"
-                      size={theme.sizes.iconSm}
-                      color={selected ? theme.colors.primaryDark : theme.colors.success}
-                    />
-                  ) : null}
-                  <ThemedText
-                    variant="caption"
-                    style={{
-                      color: selected || highlighted ? theme.colors.primaryDark : theme.colors.text,
-                      fontWeight: selected ? '700' : highlighted ? '600' : '500',
-                    }}
-                  >
-                    {tab.label}
-                  </ThemedText>
-                  {tab.isRecommended && !tab.hasData ? (
-                    <Badge
-                      variant={selected ? 'primary' : 'routine'}
-                      size="xs"
-                      label="Recommended"
-                    />
-                  ) : null}
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+      <CollapsibleSection expanded={isExpanded} innerStyle={styles.expandedBody}>
+        {/* Tab Selector */}
+        <Tabs<FormTab>
+          variant="pills"
+          size="sm"
+          options={formTabOptions}
+          value={effectiveActiveTab}
+          onChange={setActiveTab}
+          accessibilityLabel="Specific encounter form cohorts"
+          style={styles.cohortTabs}
+        />
 
           {/* Tab 1: Ob-Gyne Exam */}
           {effectiveActiveTab === 'obgyne' && (
@@ -653,8 +614,7 @@ export default function SpecificEncounterFormsCard({
               </View>
             </View>
           )}
-        </View>
-      )}
+      </CollapsibleSection>
     </View>
   );
 }
@@ -669,34 +629,45 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    flex: 1,
+    minWidth: 0,
+    marginRight: theme.spacing.md,
+  },
+  headerIcon: {
+    width: theme.sizes.controlSm,
+    height: theme.sizes.controlSm,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.primarySubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
   titleInfo: {
     flex: 1,
-    marginRight: theme.spacing.md,
+    minWidth: 0,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
   },
-  tabBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  expandedBody: {
+    marginTop: theme.spacing.md,
   },
-  tabPill: {
-    borderWidth: theme.sizes.borderWidth,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-  },
-  recommendedDot: {
-    width: theme.spacing.xs + 2,
-    height: theme.spacing.xs + 2,
+  cohortTabs: {
+    marginBottom: theme.spacing.md,
   },
   rowTwo: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: theme.spacing.md,
   },
   flexField: {
     flex: 1,
+    minWidth: 140,
   },
 });

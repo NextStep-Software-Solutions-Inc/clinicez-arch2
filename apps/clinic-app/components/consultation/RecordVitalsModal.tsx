@@ -335,7 +335,7 @@ export default function RecordVitalsModal({
         <View style={styles.modalFooter}>
           <Button
             title="Cancel"
-            variant="ghost"
+            variant="outline"
             onPress={onClose}
             disabled={saving}
           />

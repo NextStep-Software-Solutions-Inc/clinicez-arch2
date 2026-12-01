@@ -1,8 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { View, StyleSheet, ScrollView, Pressable, Platform, type LayoutChangeEvent } from 'react-native';
 import { theme } from '../../constants/theme';
 import { useBreakpoint } from '../../utils/useBreakpoint';
-import { ThemedText, Badge, Chip, Icon, EmptyState, Button, Modal, Input } from '../ui';
+import { ThemedText, Badge, Icon, EmptyState, Modal, Input } from '../ui';
+import Chip from '../ui/Chip';
+import Button from '../ui/Button';
 import MarkdownText from '../ui/MarkdownText';
 import { stripMarkdownSingleLine } from '../../utils/markdown';
 import { notify } from '@utils/feedback';
@@ -81,6 +83,62 @@ export default function DiagnosticLabTab({
   onRefreshChart,
 }: DiagnosticLabTabProps) {
   const { isCompact } = useBreakpoint();
+  const [topBarWidth, setTopBarWidth] = useState(0);
+  const [filterScrollMetrics, setFilterScrollMetrics] = useState({
+    scrollX: 0,
+    viewportWidth: 0,
+    contentWidth: 0,
+  });
+
+  const handleTopBarLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextWidth = Math.round(event.nativeEvent.layout.width);
+    if (nextWidth > 0 && Math.abs(nextWidth - topBarWidth) > 2) {
+      setTopBarWidth(nextWidth);
+    }
+  }, [topBarWidth]);
+
+  const handleFilterViewportLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextWidth = Math.round(event.nativeEvent.layout.width);
+    if (nextWidth <= 0) return;
+    setFilterScrollMetrics((prev) =>
+      Math.abs(prev.viewportWidth - nextWidth) < 2 ? prev : { ...prev, viewportWidth: nextWidth }
+    );
+  }, []);
+
+  const handleFilterContentSize = useCallback((width: number) => {
+    const nextWidth = Math.round(width);
+    if (nextWidth <= 0) return;
+    setFilterScrollMetrics((prev) =>
+      Math.abs(prev.contentWidth - nextWidth) < 2 ? prev : { ...prev, contentWidth: nextWidth }
+    );
+  }, []);
+
+  const handleFilterScroll = useCallback((event: any) => {
+    const nextX = Math.max(0, Math.round(event?.nativeEvent?.contentOffset?.x ?? 0));
+    setFilterScrollMetrics((prev) =>
+      Math.abs(prev.scrollX - nextX) < 2 ? prev : { ...prev, scrollX: nextX }
+    );
+  }, []);
+
+  const isNarrowTopBar = isCompact || (topBarWidth > 0 && topBarWidth < 600);
+  const canScrollFiltersLeft = filterScrollMetrics.scrollX > 4;
+  const canScrollFiltersRight =
+    filterScrollMetrics.contentWidth > filterScrollMetrics.viewportWidth + 4 &&
+    filterScrollMetrics.contentWidth - filterScrollMetrics.viewportWidth - filterScrollMetrics.scrollX > 4;
+  const filterFadeMask =
+    Platform.OS === 'web'
+      ? canScrollFiltersLeft && canScrollFiltersRight
+        ? 'linear-gradient(to right, transparent 0, black 22px, black calc(100% - 22px), transparent 100%)'
+        : canScrollFiltersRight
+          ? 'linear-gradient(to right, black 0, black calc(100% - 22px), transparent 100%)'
+          : canScrollFiltersLeft
+            ? 'linear-gradient(to right, transparent 0, black 22px, black 100%)'
+            : undefined
+      : undefined;
+  const filterFadeStyle = filterFadeMask
+    ? ({ maskImage: filterFadeMask, WebkitMaskImage: filterFadeMask } as Record<string, unknown>)
+    : null;
+
   const { user } = useAuth();
   const staffCtx = useStaff();
   const currentStaff = staffCtx?.current || (staffCtx as any)?.currentStaff;
@@ -216,7 +274,7 @@ export default function DiagnosticLabTab({
               <Button
                 variant="danger"
                 size="xs"
-                icon="checkCircle"
+                icon="phone"
                 title="Acknowledge & Document Verbal Readback"
                 onPress={() => handleOpenPanicModal(pOrder)}
                 style={styles.acknowledgeBtn}
@@ -229,11 +287,24 @@ export default function DiagnosticLabTab({
       {/* ========================================================================= */}
       {/* FILTER BUTTONS & ACTION BAR                                               */}
       {/* ========================================================================= */}
-      <View style={[styles.topBar, isCompact && styles.topBarCompact]}>
-        <View style={[styles.filterScrollWrap, isCompact && styles.filterScrollWrapCompact]}>
+      <View
+        onLayout={handleTopBarLayout}
+        style={[styles.topBar, isNarrowTopBar && styles.topBarCompact]}
+      >
+        <View
+          onLayout={handleFilterViewportLayout}
+          style={[
+            styles.filterScrollWrap,
+            isNarrowTopBar && styles.filterScrollWrapCompact,
+            filterFadeStyle,
+          ]}
+        >
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
+            onScroll={handleFilterScroll}
+            onContentSizeChange={handleFilterContentSize}
+            scrollEventThrottle={16}
             style={styles.filterScroll}
             contentContainerStyle={styles.filterRow}
           >
@@ -287,20 +358,18 @@ export default function DiagnosticLabTab({
             style={styles.orderDiagnosticBtn}
           />
         ) : isDoctor && (user ? hasLabOrdersWrite : true) && !hasPrcLicense ? (
-          <Pressable
+          <Button
             testID="order-diagnostic-prc-required"
-            accessibilityRole="button"
+            variant="dangerOutline"
+            size="sm"
+            icon="alert"
+            title="PRC License Required"
             accessibilityLabel="PRC License Required to order diagnostics"
             onPress={() => {
               notify.warning('Physicians must have a registered PRC license number on file to issue diagnostic orders.');
             }}
-            style={styles.orderDiagnosticBtn_disabled}
-          >
-            <Icon name="alert" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
-            <ThemedText variant="captionBold" numberOfLines={1} color={theme.colors.emergencyText}>
-              PRC License Required
-            </ThemedText>
-          </Pressable>
+            style={styles.orderDiagnosticBtn}
+          />
         ) : null}
       </View>
 
@@ -418,7 +487,7 @@ export default function DiagnosticLabTab({
                   <Button
                     variant="secondary"
                     size="xs"
-                    icon="file"
+                    icon="qrCode"
                     title="View Lab Slip & QR"
                     onPress={() => handleSlipAction(order)}
                   />
@@ -449,7 +518,7 @@ export default function DiagnosticLabTab({
                     <Button
                       variant="dangerOutline"
                       size="xs"
-                      icon="checkCircle"
+                      icon="phone"
                       title="Document Readback"
                       onPress={() => handleOpenPanicModal(order)}
                     />
@@ -470,45 +539,46 @@ export default function DiagnosticLabTab({
       {/* ========================================================================= */}
       {/* VERBAL READBACK ACKNOWLEDGMENT MODAL                                      */}
       {/* ========================================================================= */}
-      <Modal raw visible={panicModalVisible} transparent animationType="fade" onClose={() => setPanicModalVisible(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
-            <View style={styles.modalHeader}>
-              <Icon name="emergency" size={theme.sizes.iconMd} color={theme.colors.emergencyText} />
-              <ThemedText variant="title" color={theme.colors.text}>
-                Verbal Readback Acknowledgment
-              </ThemedText>
-            </View>
-
-            <ThemedText variant="body" color={theme.colors.textSecondary} style={{ marginBottom: theme.spacing.sm }}>
-              Order #{targetPanicOrder?.orderNumber} contains critical panic findings that require clinician verbal confirmation with the reporting pathologist / laboratory technician.
-            </ThemedText>
-
-            <Input
-              label="Verbal Readback Verification Notes"
-              multiline
-              numberOfLines={3}
-              value={readbackNotes}
-              onChangeText={setReadbackNotes}
-              placeholder="Document verbal readback details, clinician name, time, and patient action taken..."
+      <Modal
+        visible={panicModalVisible}
+        onClose={() => setPanicModalVisible(false)}
+        title="Critical Value Verbal Readback"
+        subtitle="Document direct laboratory confirmation and immediate action"
+        maxWidth={500}
+        footer={
+          <View style={styles.modalActions}>
+            <Button
+              title="Cancel"
+              variant="outline"
+              onPress={() => setPanicModalVisible(false)}
+              disabled={submittingPanic}
             />
-
-            <View style={styles.modalActions}>
-              <Button
-                title="Cancel"
-                variant="ghost"
-                onPress={() => setPanicModalVisible(false)}
-                disabled={submittingPanic}
-              />
-              <Button
-                title={submittingPanic ? 'Recording...' : 'Confirm Verbal Readback'}
-                variant="primary"
-                onPress={handleConfirmPanic}
-                loading={submittingPanic}
-              />
-            </View>
+            <Button
+              title={submittingPanic ? 'Recording...' : 'Confirm Verbal Readback'}
+              variant="danger"
+              icon="phone"
+              onPress={handleConfirmPanic}
+              loading={submittingPanic}
+              disabled={submittingPanic}
+            />
           </View>
+        }
+      >
+        <View style={styles.panicModalNotice}>
+          <Icon name="emergency" size={theme.sizes.iconMd} color={theme.colors.emergencyText} />
+          <ThemedText variant="body" color={theme.colors.emergencyText} style={styles.panicModalNoticeText}>
+            Order #{targetPanicOrder?.orderNumber} contains critical panic findings that require clinician verbal confirmation with the reporting pathologist / laboratory technician.
+          </ThemedText>
         </View>
+
+        <Input
+          label="Verbal Readback Verification Notes"
+          multiline
+          numberOfLines={3}
+          value={readbackNotes}
+          onChangeText={setReadbackNotes}
+          placeholder="Document verbal readback details, clinician name, time, and patient action taken..."
+        />
       </Modal>
 
       {/* Attach External Lab Result Modal */}
@@ -678,43 +748,26 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: theme.colors.borderLight,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: theme.colors.overlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: theme.spacing.md,
-  },
-  modalBox: {
-    width: '100%',
-    maxWidth: 480,
-    maxHeight: '95%',
-    overflow: 'hidden',
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.md,
-    padding: theme.spacing.md,
-    gap: theme.spacing.sm,
-  },
-  modalHeader: {
+  panicModalNotice: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-  },
-  readbackInput: {
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderColor: theme.colors.border,
-    borderWidth: 1,
-    borderRadius: theme.radii.sm,
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+    backgroundColor: theme.colors.emergencyBg,
+    borderColor: theme.colors.emergencyBorder,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.md,
     padding: theme.spacing.sm,
-    color: theme.colors.text,
-    minHeight: 80,
-    textAlignVertical: 'top',
+  },
+  panicModalNoticeText: {
+    flex: 1,
+    minWidth: 0,
   },
   modalActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     justifyContent: 'flex-end',
     gap: theme.spacing.sm,
-    marginTop: theme.spacing.xs,
   },
   topBar: {
     flexDirection: 'row',
@@ -735,19 +788,6 @@ const styles = StyleSheet.create({
   },
   orderDiagnosticBtn: {
     flexShrink: 0,
-  },
-  orderDiagnosticBtn_disabled: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 0,
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.sm,
-    minHeight: theme.sizes.controlSm,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: theme.colors.emergencyBorder,
   },
   modalContent: {
     padding: theme.spacing.md,
@@ -770,20 +810,22 @@ const styles = StyleSheet.create({
   },
   classificationRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 8,
-    marginTop: 4,
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.xs,
   },
   formatChipRow: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
   },
   formatChip: {
     paddingVertical: 4,
     paddingHorizontal: 10,
     borderRadius: theme.radii.sm,
     backgroundColor: theme.colors.surface,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
   },
   formatChip_active: {
@@ -791,15 +833,16 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.primaryBorder,
   },
   pickedFileBox: {
-    gap: 4,
+    gap: theme.spacing.xs,
   },
   pickedFileCard: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: theme.spacing.sm,
     backgroundColor: theme.colors.surface,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.primaryBorder,
     borderRadius: theme.radii.md,
     gap: theme.spacing.sm,
@@ -809,10 +852,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.sm,
     flex: 1,
+    minWidth: 0,
+  },
+  pickedFileTextCol: {
+    flex: 1,
+    minWidth: 0,
   },
   pickedFileActions: {
     flexDirection: 'row',
-    gap: 6,
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs + 2,
   },
   pickFileBtn: {
     alignItems: 'center',
@@ -835,18 +884,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.primaryBorder,
     marginBottom: theme.spacing.sm,
-  },
-  orderSelectChip: {
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
-  },
-  orderSelectChip_active: {
-    backgroundColor: theme.colors.primarySubtle,
-    borderColor: theme.colors.primaryBorder,
   },
   specimenCollectedBlock: {
     flexDirection: 'row',
@@ -989,21 +1026,14 @@ export function AttachExternalLabModal({
             </ThemedText>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
               {pendingOrders.map((o) => (
-                <Pressable
+                <Chip
                   key={o.id}
+                  label={`#${o.orderNumber}`}
+                  selected={(selectedOrderId || activeTargetOrder?.id) === o.id}
+                  tone="primary"
+                  size="sm"
                   onPress={() => setSelectedOrderId(o.id)}
-                  style={[
-                    styles.orderSelectChip,
-                    (selectedOrderId || activeTargetOrder?.id) === o.id && styles.orderSelectChip_active,
-                  ]}
-                >
-                  <ThemedText
-                    variant="captionBold"
-                    color={(selectedOrderId || activeTargetOrder?.id) === o.id ? theme.colors.primaryDark : theme.colors.textSecondary}
-                  >
-                    #{o.orderNumber}
-                  </ThemedText>
-                </Pressable>
+                />
               ))}
             </View>
           </View>
@@ -1013,7 +1043,8 @@ export function AttachExternalLabModal({
           EXTERNAL LABORATORY DETAILS
         </ThemedText>
         <Input
-          label="Diagnostic Laboratory Name *"
+          label="Diagnostic Laboratory Name"
+          required
           value={labName}
           onChangeText={setLabName}
           placeholder="e.g. Hi-Precision Diagnostics / St. Luke's"
@@ -1032,7 +1063,7 @@ export function AttachExternalLabModal({
                     size={theme.sizes.iconMd}
                     color={theme.colors.primary}
                   />
-                  <View style={{ flex: 1 }}>
+                  <View style={styles.pickedFileTextCol}>
                     <ThemedText variant="bodyBold" color={theme.colors.text} numberOfLines={1}>
                       {pickedFile.name}
                     </ThemedText>

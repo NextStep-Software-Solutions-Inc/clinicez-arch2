@@ -70,6 +70,8 @@ export interface TabsProps<T extends string = string> {
   constantLabelWeight?: boolean;
   /** Automatically reveals the active tab inside horizontally scrollable strips on Web via scrollIntoView. */
   autoRevealActive?: boolean;
+  /** Applies subtle horizontal edge-fade gradient masks on Web whenever the strip overflows its viewport. */
+  edgeFade?: boolean;
   /** Optional ScrollView scroll handler (e.g. for edge-fade masks). */
   onScroll?: (event: any) => void;
   /** Optional ScrollView content size change handler. */
@@ -99,6 +101,7 @@ export default function Tabs<T extends string = string>({
   hideBottomBorder = false,
   constantLabelWeight = false,
   autoRevealActive = false,
+  edgeFade = false,
   onScroll,
   onContentSizeChange,
   scrollEventThrottle = 16,
@@ -118,6 +121,7 @@ export default function Tabs<T extends string = string>({
   const supportsSlidingIndicator = isUnderline || variant === 'segmented';
 
   const [tabLayouts, setTabLayouts] = useState<Record<string, { x: number; width: number }>>({});
+  const [scrollMetrics, setScrollMetrics] = useState({ scrollX: 0, viewportWidth: 0, contentWidth: 0 });
   const tabRefs = useRef<Record<string, any>>({});
   const activeKey = String(value);
   const activeLayout = supportsSlidingIndicator ? tabLayouts[activeKey] : undefined;
@@ -194,7 +198,54 @@ export default function Tabs<T extends string = string>({
     });
   };
 
-  return (
+  const canScrollLeft = edgeFade && scrollMetrics.scrollX > 4;
+  const canScrollRight =
+    edgeFade &&
+    scrollMetrics.contentWidth > scrollMetrics.viewportWidth + 4 &&
+    scrollMetrics.contentWidth - scrollMetrics.viewportWidth - scrollMetrics.scrollX > 4;
+  const edgeFadeMask =
+    Platform.OS === 'web' && edgeFade
+      ? canScrollLeft && canScrollRight
+        ? 'linear-gradient(to right, transparent 0, black 28px, black calc(100% - 28px), transparent 100%)'
+        : canScrollRight
+          ? 'linear-gradient(to right, black 0, black calc(100% - 28px), transparent 100%)'
+          : canScrollLeft
+            ? 'linear-gradient(to right, transparent 0, black 28px, black 100%)'
+            : undefined
+      : undefined;
+  const edgeFadeStyle = edgeFadeMask
+    ? ({ maskImage: edgeFadeMask, WebkitMaskImage: edgeFadeMask } as any)
+    : null;
+
+  const handleScrollEvent = (event: any) => {
+    if (edgeFade) {
+      const nextX = Math.max(0, event?.nativeEvent?.contentOffset?.x ?? 0);
+      setScrollMetrics((prev) =>
+        Math.abs(prev.scrollX - nextX) < 1 ? prev : { ...prev, scrollX: nextX }
+      );
+    }
+    onScroll?.(event);
+  };
+
+  const handleViewportLayout = (event: LayoutChangeEvent) => {
+    if (!edgeFade) return;
+    const width = event.nativeEvent.layout.width;
+    if (width <= 0) return;
+    setScrollMetrics((prev) =>
+      Math.abs(prev.viewportWidth - width) < 1 ? prev : { ...prev, viewportWidth: width }
+    );
+  };
+
+  const handleContentSize = (width: number, height: number) => {
+    if (edgeFade && width > 0) {
+      setScrollMetrics((prev) =>
+        Math.abs(prev.contentWidth - width) < 1 ? prev : { ...prev, contentWidth: width }
+      );
+    }
+    onContentSizeChange?.(width, height);
+  };
+
+  const scrollViewElement = (
     <ScrollView
       testID={scrollViewTestID ?? testID}
       horizontal
@@ -202,14 +253,15 @@ export default function Tabs<T extends string = string>({
       bounces={false}
       alwaysBounceHorizontal={false}
       overScrollMode="never"
-      onScroll={onScroll}
-      onContentSizeChange={onContentSizeChange}
+      onLayout={edgeFade ? undefined : handleViewportLayout}
+      onScroll={handleScrollEvent}
+      onContentSizeChange={handleContentSize}
       scrollEventThrottle={scrollEventThrottle}
       style={[
         styles.scroll,
         isUnderline && !hideBottomBorder && styles.scrollUnderline,
         fullWidth && styles.scrollFullWidth,
-        style,
+        edgeFade ? styles.scrollInsideFade : style,
       ]}
       contentContainerStyle={[
         styles.track,
@@ -420,9 +472,37 @@ export default function Tabs<T extends string = string>({
       </View>
     </ScrollView>
   );
+
+  if (edgeFade) {
+    return (
+      <View
+        onLayout={handleViewportLayout}
+        style={[
+          styles.edgeFadeViewport,
+          (fullWidth || isUnderline) && styles.scrollFullWidth,
+          style,
+          edgeFadeStyle,
+        ]}
+      >
+        {scrollViewElement}
+      </View>
+    );
+  }
+
+  return scrollViewElement;
 }
 
 const styles = StyleSheet.create({
+  edgeFadeViewport: {
+    flexGrow: 0,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
+  },
+  scrollInsideFade: {
+    width: '100%',
+  },
   scroll: {
     flexGrow: 0,
     flexShrink: 1,

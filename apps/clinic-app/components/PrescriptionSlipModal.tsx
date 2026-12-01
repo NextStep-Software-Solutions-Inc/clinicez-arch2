@@ -168,7 +168,7 @@ export default function PrescriptionSlipModal({
           {isDraftSlip ? (
             <Badge label="Draft — Unsigned" variant="warning" icon="clock" />
           ) : printMode === 'wet' ? (
-            <Badge label="Wet Signature (Pen)" variant="neutral" icon="pencil" />
+            <Badge label="Wet Signature (Pen)" variant="neutral" icon="signature" />
           ) : (
             <Badge label="E-Signed PDF" variant="success" icon="check" />
           )}
@@ -506,7 +506,7 @@ export default function PrescriptionSlipModal({
                     QR code
                   </ThemedText>
                 </View>
-                <View style={styles.flex}>
+                <View style={styles.qrPayloadTextCol}>
                   <ThemedText variant="caption" color={theme.colors.textMuted}>
                     Encrypted payload
                   </ThemedText>
@@ -536,12 +536,14 @@ export default function PrescriptionSlipModal({
 const styles = StyleSheet.create({
   flex: {
     flex: 1,
+    minWidth: 0,
   },
   centered: {
     textAlign: 'center',
   },
   footerBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     gap: theme.spacing.sm,
@@ -555,7 +557,9 @@ const styles = StyleSheet.create({
   },
   metaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
+    gap: theme.spacing.xs,
     width: '100%',
     paddingTop: theme.spacing.md,
   },
@@ -607,6 +611,7 @@ const styles = StyleSheet.create({
   },
   sectionHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: theme.spacing.sm,
@@ -711,6 +716,11 @@ const styles = StyleSheet.create({
     padding: theme.spacing.xs,
     gap: 2,
   },
+  qrPayloadTextCol: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
+  },
   portalLabel: {
     marginTop: theme.spacing.xs,
   },
@@ -725,8 +735,10 @@ const styles = StyleSheet.create({
   },
   printModeHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: theme.spacing.xs,
   },
   pdeaWarningBox: {
     backgroundColor: theme.colors.warningBg,

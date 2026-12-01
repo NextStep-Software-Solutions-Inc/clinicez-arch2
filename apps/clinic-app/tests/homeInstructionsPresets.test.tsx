@@ -200,28 +200,31 @@ describe('Issue #154 — Consultations Home Instructions Quick Presets Smart Tog
   });
 
   describe('5. Component Styles & Token Compliance Invariants', () => {
-    test('Consultations.screen.tsx defines presetChip, presetChipActive, and presetChipText styles', async () => {
+    test('Consultations.screen.tsx renders Home Instructions presets via canonical Chip primitive and design tokens', async () => {
       const screenSource = await Bun.file(
         'apps/clinic-app/navigation/screens/Consultations.screen.tsx'
       ).text();
+      const chipSource = await Bun.file(
+        'apps/clinic-app/components/ui/Chip.tsx'
+      ).text();
 
-      expect(screenSource).toContain('presetChip: {');
-      expect(screenSource).toContain('presetChipActive: {');
-      expect(screenSource).toContain('presetChipText: {');
+      expect(screenSource).toContain('<Chip');
+      expect(screenSource).toContain('selected={isActive}');
+      expect(screenSource).toContain('tone="primary"');
       expect(screenSource).toContain('theme.colors.primaryLight');
       expect(screenSource).toContain('theme.colors.primary');
-      expect(screenSource).toContain('theme.radii.full');
-      expect(screenSource).toContain('theme.sizes.controlSm');
+      expect(chipSource).toContain('theme.radii.full');
+      expect(chipSource).toContain('theme.sizes.controlSm');
     });
 
-    test('Consultations.screen.tsx renders Pressable with accessibilityRole and accessibilityState', async () => {
+    test('Consultations.screen.tsx wires toggleHomeInstructionPreset on Home Instructions preset chips', async () => {
       const screenSource = await Bun.file(
         'apps/clinic-app/navigation/screens/Consultations.screen.tsx'
       ).text();
 
-      expect(screenSource).toContain('accessibilityRole="button"');
-      expect(screenSource).toContain('accessibilityState={{ selected: isActive }}');
+      expect(screenSource).toContain('HOME_INSTRUCTION_PRESETS');
       expect(screenSource).toContain('toggleHomeInstructionPreset');
+      expect(screenSource).toContain('accessibilityLabel={`${preset.label} preset`}');
     });
   });
 });

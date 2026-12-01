@@ -1,15 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Animated, Platform, StyleSheet, View } from 'react-native';
 import ThemedText from './ThemedText';
-import Icon, { type IconName } from './Icon';
+import Icon, { resolveIconName, type IconName } from './Icon';
 import Button from './Button';
-import { dismissToast, type ToastKind, type ToastRequest } from '../../utils/feedback';
+import {
+  dismissToast,
+  type ToastAction,
+  type ToastKind,
+  type ToastRequest,
+} from '../../utils/feedback';
+import { resolveToastContent } from '../../utils/toastContent';
 import {
   getActiveThemeState,
   subscribeActiveTheme,
   theme,
   type NativeShadowToken,
 } from '../../constants/theme';
+import { motionDurations, prefersReducedMotion } from '../../constants/motion';
 
 function getActiveThemeSnapshot(): string {
   const s = getActiveThemeState();
@@ -82,29 +89,67 @@ export function getToastStyle(kind: ToastKind): ToastVisualStyle {
 export default function Toast({ toast, onDismiss }: ToastProps) {
   useSyncExternalStore(subscribeActiveTheme, getActiveThemeSnapshot, getActiveThemeSnapshot);
   const [copied, setCopied] = useState(false);
-  const initialOffset = Platform.OS === 'web' ? 16 : -16;
-  const slideAnim = useRef(new Animated.Value(initialOffset)).current;
-  const opacityAnim = useRef(new Animated.Value(0)).current;
+
+  const reducedMotion = prefersReducedMotion();
+  const initialOffset = Platform.OS === 'web' ? 12 : -12;
+  const slideAnim = useRef(new Animated.Value(reducedMotion ? 0 : initialOffset)).current;
+  const opacityAnim = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+  const progressAnim = useRef(new Animated.Value(1)).current;
+
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
+  const dismissedRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const remainingMsRef = useRef(toast.durationMs);
+  const startedAtRef = useRef<number | null>(null);
+  const hoveredRef = useRef(false);
+  const focusedRef = useRef(false);
+  const progressAnimHandleRef = useRef<Animated.CompositeAnimation | null>(null);
+
+  const stopCountdown = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (
+      progressAnimHandleRef.current &&
+      typeof progressAnimHandleRef.current.stop === 'function'
+    ) {
+      progressAnimHandleRef.current.stop();
+      progressAnimHandleRef.current = null;
+    }
+    if (startedAtRef.current !== null) {
+      const elapsed = Date.now() - startedAtRef.current;
+      remainingMsRef.current = Math.max(0, remainingMsRef.current - elapsed);
+      startedAtRef.current = null;
+    }
+  }, []);
 
   const finalizeDismiss = useCallback(() => {
-    if (onDismiss) {
-      onDismiss(toast.id);
+    if (onDismissRef.current) {
+      onDismissRef.current(toast.id);
     } else {
       dismissToast(toast.id);
     }
-  }, [onDismiss, toast.id]);
+  }, [toast.id]);
 
   const handleDismiss = useCallback(() => {
-    if (typeof Animated.parallel === 'function') {
+    if (dismissedRef.current) return;
+    dismissedRef.current = true;
+    stopCountdown();
+
+    if (!reducedMotion && typeof Animated.parallel === 'function') {
       Animated.parallel([
         Animated.timing(slideAnim, {
           toValue: initialOffset,
-          duration: 160,
+          duration: motionDurations.fast,
           useNativeDriver: Platform.OS !== 'web',
         }),
         Animated.timing(opacityAnim, {
           toValue: 0,
-          duration: 160,
+          duration: motionDurations.fast,
           useNativeDriver: Platform.OS !== 'web',
         }),
       ]).start(() => {
@@ -113,27 +158,116 @@ export default function Toast({ toast, onDismiss }: ToastProps) {
     } else {
       finalizeDismiss();
     }
-  }, [finalizeDismiss, initialOffset, opacityAnim, slideAnim]);
+  }, [finalizeDismiss, initialOffset, opacityAnim, reducedMotion, slideAnim, stopCountdown]);
+
+  const startCountdown = useCallback(
+    (ms: number) => {
+      if (dismissedRef.current || toast.durationMs <= 0) return;
+      const safeMs = Math.max(0, ms);
+      remainingMsRef.current = safeMs;
+      if (safeMs === 0) {
+        handleDismiss();
+        return;
+      }
+
+      startedAtRef.current = Date.now();
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        startedAtRef.current = null;
+        remainingMsRef.current = 0;
+        handleDismiss();
+      }, safeMs);
+
+      if (!reducedMotion && typeof Animated.timing === 'function') {
+        const fraction =
+          toast.durationMs > 0 ? Math.min(1, Math.max(0, safeMs / toast.durationMs)) : 0;
+        if (typeof progressAnim.setValue === 'function') {
+          progressAnim.setValue(fraction);
+        }
+        const anim = Animated.timing(progressAnim, {
+          toValue: 0,
+          duration: safeMs,
+          easing: (t) => t,
+          useNativeDriver: false,
+        });
+        progressAnimHandleRef.current = anim;
+        if (anim && typeof anim.start === 'function') {
+          anim.start();
+        }
+      }
+    },
+    [handleDismiss, progressAnim, reducedMotion, toast.durationMs]
+  );
 
   useEffect(() => {
-    if (typeof Animated.parallel === 'function') {
+    if (reducedMotion || typeof Animated.parallel !== 'function') {
+      if (typeof slideAnim.setValue === 'function') slideAnim.setValue(0);
+      if (typeof opacityAnim.setValue === 'function') opacityAnim.setValue(1);
+    } else {
       Animated.parallel([
         Animated.timing(slideAnim, {
           toValue: 0,
-          duration: 220,
+          duration: motionDurations.base,
           useNativeDriver: Platform.OS !== 'web',
         }),
         Animated.timing(opacityAnim, {
           toValue: 1,
-          duration: 220,
+          duration: motionDurations.base,
           useNativeDriver: Platform.OS !== 'web',
         }),
       ]).start();
     }
 
-    const timer = setTimeout(handleDismiss, toast.durationMs);
-    return () => clearTimeout(timer);
-  }, [handleDismiss, opacityAnim, slideAnim, toast.durationMs]);
+    remainingMsRef.current = toast.durationMs;
+    startCountdown(toast.durationMs);
+
+    return () => {
+      stopCountdown();
+      if (copyResetTimerRef.current !== null) {
+        clearTimeout(copyResetTimerRef.current);
+        copyResetTimerRef.current = null;
+      }
+    };
+  }, [opacityAnim, reducedMotion, slideAnim, startCountdown, stopCountdown, toast.durationMs]);
+
+  const resumeIfUnheld = useCallback(() => {
+    if (hoveredRef.current || focusedRef.current) return;
+    if (timerRef.current !== null || dismissedRef.current) return;
+    startCountdown(remainingMsRef.current);
+  }, [startCountdown]);
+
+  const handleMouseEnter = useCallback(() => {
+    hoveredRef.current = true;
+    stopCountdown();
+  }, [stopCountdown]);
+
+  const handleMouseLeave = useCallback(() => {
+    hoveredRef.current = false;
+    resumeIfUnheld();
+  }, [resumeIfUnheld]);
+
+  const handleFocus = useCallback(() => {
+    focusedRef.current = true;
+    stopCountdown();
+  }, [stopCountdown]);
+
+  const handleBlur = useCallback(
+    (event?: { currentTarget?: { contains?: (node: unknown) => boolean }; relatedTarget?: unknown }) => {
+      const currentTarget = event?.currentTarget;
+      const relatedTarget = event?.relatedTarget;
+      if (
+        currentTarget &&
+        relatedTarget &&
+        typeof currentTarget.contains === 'function' &&
+        currentTarget.contains(relatedTarget)
+      ) {
+        return;
+      }
+      focusedRef.current = false;
+      resumeIfUnheld();
+    },
+    [resumeIfUnheld]
+  );
 
   const handleCopyRef = async () => {
     if (!toast.traceId) return;
@@ -145,62 +279,141 @@ export default function Toast({ toast, onDismiss }: ToastProps) {
       // Ignore clipboard permission errors in restricted contexts
     }
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (copyResetTimerRef.current !== null) {
+      clearTimeout(copyResetTimerRef.current);
+    }
+    copyResetTimerRef.current = setTimeout(() => {
+      copyResetTimerRef.current = null;
+      setCopied(false);
+    }, 2000);
   };
 
+  const renderAction = (action: ToastAction, isSecondary: boolean) => (
+    <Button
+      title={action.label}
+      icon={action.icon}
+      variant={action.variant ?? (isSecondary ? 'ghost' : 'secondary')}
+      size="xs"
+      accessibilityLabel={action.label}
+      onPress={() => {
+        action.onPress();
+        if (action.dismissOnPress !== false) {
+          handleDismiss();
+        }
+      }}
+    />
+  );
+
   const look = getToastStyle(toast.kind);
+  const resolvedIcon: IconName = resolveIconName(toast.icon) ?? look.icon;
+  const { title, description } = resolveToastContent(toast);
+  const hasFooter = Boolean(toast.action || toast.secondaryAction || toast.traceId);
+  const isCompact = !description && !hasFooter;
+  const isAssertive = toast.kind === 'error' || toast.kind === 'warning';
+  const cardBorderColor =
+    toast.kind === 'error' || toast.kind === 'warning' ? look.border : theme.colors.border;
+  const showProgressBar = !reducedMotion && toast.durationMs > 0;
+  const progressWidth =
+    typeof progressAnim.interpolate === 'function'
+      ? progressAnim.interpolate({
+          inputRange: [0, 1],
+          outputRange: ['0%', '100%'],
+        })
+      : '100%';
+
+  const webA11yAndHoverProps: Record<string, unknown> =
+    Platform.OS === 'web'
+      ? {
+          role: isAssertive ? 'alert' : 'status',
+          'aria-live': isAssertive ? 'assertive' : 'polite',
+          'aria-atomic': true,
+          onMouseEnter: handleMouseEnter,
+          onMouseLeave: handleMouseLeave,
+          onFocus: handleFocus,
+          onBlur: handleBlur,
+        }
+      : {};
 
   return (
     <Animated.View
       accessibilityRole="alert"
+      accessibilityLiveRegion={isAssertive ? 'assertive' : 'polite'}
+      {...webA11yAndHoverProps}
       style={[
         styles.toast,
-        look.shadow,
+        theme.shadows.lg,
         {
-          backgroundColor: look.bg,
-          borderColor: look.border,
+          backgroundColor: theme.colors.surface,
+          borderColor: cardBorderColor,
           opacity: opacityAnim,
           transform: [{ translateY: slideAnim }],
         },
       ]}
     >
-      <View style={[styles.accentBar, { backgroundColor: look.accent }]} />
+      <View style={[styles.contentRow, isCompact && styles.contentRowCompact]}>
+        <View
+          style={[
+            styles.iconTile,
+            {
+              backgroundColor: look.bg,
+              borderColor: look.border,
+            },
+          ]}
+        >
+          <Icon name={resolvedIcon} size={theme.sizes.iconSm} color={look.accent} />
+        </View>
 
-      <View style={styles.toastHeaderRow}>
-        <Icon name={look.icon} size={theme.sizes.iconMd} color={look.color} />
         <View style={styles.toastBody}>
-          <ThemedText variant="bodyBold" color={look.color} style={styles.toastText}>
-            {toast.message}
+          <ThemedText variant="bodyBold" color={theme.colors.text} style={styles.titleText}>
+            {title}
           </ThemedText>
 
-          {toast.traceId ? (
-            <View style={styles.traceRow}>
-              <ThemedText variant="caption" color={look.color} style={styles.traceText} numberOfLines={1}>
-                Ref ID: {toast.traceId}
-              </ThemedText>
-              <Button
-                title={copied ? 'Copied' : 'Copy Ref ID'}
-                icon={copied ? 'check' : 'copy'}
-                variant={copied ? 'outline' : 'secondary'}
-                size="xs"
-                accessibilityLabel="Copy Ref ID"
-                onPress={handleCopyRef}
-              />
-            </View>
+          {description ? (
+            <ThemedText
+              variant="small"
+              color={theme.colors.textSecondary}
+              style={styles.descriptionText}
+            >
+              {description}
+            </ThemedText>
           ) : null}
 
-          {toast.action ? (
-            <Button
-              title={toast.action.label}
-              variant="secondary"
-              size="xs"
-              accessibilityLabel={toast.action.label}
-              onPress={() => {
-                toast.action?.onPress();
-                handleDismiss();
-              }}
-              style={styles.actionBtnWrap}
-            />
+          {hasFooter ? (
+            <View style={styles.footerRow}>
+              {toast.action ? renderAction(toast.action, false) : null}
+              {toast.secondaryAction ? renderAction(toast.secondaryAction, true) : null}
+
+              {toast.traceId ? (
+                <View style={styles.traceGroup}>
+                  <View
+                    style={[
+                      styles.tracePill,
+                      {
+                        backgroundColor: theme.colors.surfaceMuted,
+                        borderColor: theme.colors.borderLight,
+                      },
+                    ]}
+                  >
+                    <ThemedText
+                      variant="code"
+                      color={theme.colors.textMuted}
+                      style={styles.traceText}
+                      numberOfLines={1}
+                    >
+                      Ref {toast.traceId}
+                    </ThemedText>
+                  </View>
+                  <Button
+                    title={copied ? 'Copied' : 'Copy'}
+                    icon={copied ? 'check' : 'copy'}
+                    variant={copied ? 'outline' : 'ghost'}
+                    size="xs"
+                    accessibilityLabel="Copy Ref ID"
+                    onPress={handleCopyRef}
+                  />
+                </View>
+              ) : null}
+            </View>
           ) : null}
         </View>
 
@@ -211,8 +424,31 @@ export default function Toast({ toast, onDismiss }: ToastProps) {
           iconOnly
           accessibilityLabel="Close notification"
           onPress={handleDismiss}
+          style={styles.closeBtn}
         />
       </View>
+
+      {showProgressBar ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.progressTrack,
+            {
+              backgroundColor: theme.colors.borderLight,
+            },
+          ]}
+        >
+          <Animated.View
+            style={[
+              styles.progressFill,
+              {
+                backgroundColor: look.accent,
+                width: progressWidth as any,
+              },
+            ]}
+          />
+        </View>
+      ) : null}
     </Animated.View>
   );
 }
@@ -224,45 +460,79 @@ const styles = StyleSheet.create({
     maxWidth: 420,
     width: '100%',
     paddingVertical: theme.spacing.md,
-    paddingLeft: theme.spacing.lg + 4,
-    paddingRight: theme.spacing.lg,
-    borderRadius: theme.radii.md,
+    paddingHorizontal: theme.spacing.md,
+    borderRadius: theme.radii.lg,
     borderWidth: theme.sizes.borderWidth,
     pointerEvents: 'auto',
   },
-  accentBar: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    width: 4,
-  },
-  toastHeaderRow: {
+  contentRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: theme.spacing.sm,
+    gap: theme.spacing.md,
     width: '100%',
+  },
+  contentRowCompact: {
+    alignItems: 'center',
+  },
+  iconTile: {
+    width: theme.sizes.controlSm,
+    height: theme.sizes.controlSm,
+    borderRadius: theme.radii.md,
+    borderWidth: theme.sizes.borderWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   toastBody: {
     flex: 1,
-    gap: theme.spacing.xs,
+    minWidth: 0,
+    gap: 2,
   },
-  toastText: {
+  titleText: {
     flexShrink: 1,
   },
-  traceRow: {
+  descriptionText: {
+    flexShrink: 1,
+  },
+  footerRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    marginTop: theme.spacing.xs,
+  },
+  traceGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.sm,
-    marginTop: 2,
-    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    maxWidth: '100%',
+    flexShrink: 1,
+    minWidth: 0,
   },
-  traceText: {
-    opacity: 0.9,
+  tracePill: {
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: 2,
+    borderRadius: theme.radii.sm,
+    borderWidth: theme.sizes.borderWidth,
+    maxWidth: 210,
+    minWidth: 0,
     flexShrink: 1,
   },
-  actionBtnWrap: {
-    alignSelf: 'flex-start',
-    marginTop: 2,
+  traceText: {
+    flexShrink: 1,
+  },
+  closeBtn: {
+    flexShrink: 0,
+  },
+  progressTrack: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 2,
+  },
+  progressFill: {
+    height: '100%',
+    opacity: 0.45,
   },
 });

@@ -1,8 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
-import { Modal, ThemedText, Input, Button, Badge } from '@ui';
+import { View, StyleSheet } from 'react-native';
+import Modal from '../ui/Modal';
+import ThemedText from '../ui/ThemedText';
+import Input from '../ui/Input';
+import Button from '../ui/Button';
+import Chip, { type ChipTone } from '../ui/Chip';
+import Icon, { type IconName } from '../ui/Icon';
 import MarkdownEditor from '../ui/MarkdownEditor';
 import { theme } from '@constants/theme';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 import { useStaff } from '../../context/StaffContext';
 import {
   clinicService,
@@ -28,10 +34,15 @@ export interface IssueReferralLetterModalProps {
   onSuccess?: (letter: ReferralLetterRecord) => void;
 }
 
-const URGENCY_OPTIONS: Array<{ key: ReferralUrgency; label: string; variant: 'neutral' | 'warning' | 'emergency' }> = [
-  { key: 'Routine', label: 'Routine', variant: 'neutral' },
-  { key: 'Urgent', label: 'Urgent', variant: 'warning' },
-  { key: 'Emergency', label: 'Emergency (STAT)', variant: 'emergency' },
+const URGENCY_OPTIONS: Array<{
+  key: ReferralUrgency;
+  label: string;
+  tone: ChipTone;
+  icon: IconName;
+}> = [
+  { key: 'Routine', label: 'Routine', tone: 'primary', icon: 'clock' },
+  { key: 'Urgent', label: 'Urgent', tone: 'warning', icon: 'alert' },
+  { key: 'Emergency', label: 'Emergency (STAT)', tone: 'danger', icon: 'emergency' },
 ];
 
 export default function IssueReferralLetterModal({
@@ -43,6 +54,7 @@ export default function IssueReferralLetterModal({
   allowDuplicateActive = false,
   onSuccess,
 }: IssueReferralLetterModalProps) {
+  const { isCompact } = useBreakpoint();
   const { current: currentStaff, currentName, staff: staffList } = useStaff();
 
   const doctors = useMemo(() => {
@@ -186,6 +198,15 @@ export default function IssueReferralLetterModal({
     }
   };
 
+  const rowStyle = isCompact ? styles.formRowStacked : styles.formRow;
+  const fieldColStyle = isCompact ? styles.fieldFullWidth : styles.flex1;
+  const urgencyIconColor =
+    urgency === 'Emergency'
+      ? theme.colors.emergency
+      : urgency === 'Urgent'
+        ? theme.colors.warning
+        : theme.colors.primary;
+
   const footer = (
     <View style={styles.footerRow}>
       <Button
@@ -198,7 +219,7 @@ export default function IssueReferralLetterModal({
       <Button
         title="Issue Referral Letter"
         variant="primary"
-        icon="check"
+        icon="send"
         onPress={handleSubmit}
         loading={submitting}
         testID="referral-submit-btn"
@@ -216,60 +237,70 @@ export default function IssueReferralLetterModal({
       footer={footer}
       testID="issue-referral-letter-modal"
     >
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+      <View style={styles.formContent}>
         {/* Referring Physician section */}
         <View style={styles.section}>
-          <ThemedText variant="bodyBold" color={theme.colors.text}>
-            Referring Physician
-          </ThemedText>
+          <View style={styles.sectionHeader}>
+            <Icon name="stethoscope" size={theme.sizes.iconSm} color={theme.colors.primary} />
+            <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+              Referring Physician
+            </ThemedText>
+          </View>
           {doctors.length > 1 && (
-            <View style={styles.doctorChipsRow}>
+            <View style={styles.chipsRow}>
               {doctors.map((d) => {
                 const isSelected = d.id === doctorId;
                 const dName = d.lastName ? `Dr. ${d.lastName}` : d.firstName;
                 return (
-                  <Pressable
+                  <Chip
                     key={d.id}
+                    label={dName}
+                    icon="stethoscope"
+                    selected={isSelected}
+                    tone="primary"
+                    size="md"
+                    role="radio"
+                    accessibilityRole="radio"
                     onPress={() => handleSelectDoctor(d)}
-                    style={[styles.doctorChip, isSelected && styles.doctorChipSelected]}
-                  >
-                    <ThemedText
-                      variant="captionBold"
-                      color={isSelected ? theme.colors.primaryDark : theme.colors.text}
-                    >
-                      {dName}
-                    </ThemedText>
-                  </Pressable>
+                  />
                 );
               })}
             </View>
           )}
           <Input
-            label="Physician Name *"
+            label="Physician Name"
+            required
             value={doctorName}
             onChangeText={setDoctorName}
             placeholder="Dr. Full Name"
           />
         </View>
 
+        <View style={styles.sectionDivider} />
+
         {/* Destination Facility & Department */}
         <View style={styles.section}>
-          <ThemedText variant="bodyBold" color={theme.colors.text}>
-            Receiving Facility & Department
-          </ThemedText>
-          <View style={styles.formRow}>
-            <View style={styles.flex1}>
+          <View style={styles.sectionHeader}>
+            <Icon name="clinic" size={theme.sizes.iconSm} color={theme.colors.primary} />
+            <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+              Receiving Facility & Department
+            </ThemedText>
+          </View>
+          <View style={rowStyle}>
+            <View style={fieldColStyle}>
               <Input
-                label="Receiving Facility *"
+                label="Receiving Facility"
+                required
                 value={receivingFacility}
                 onChangeText={setReceivingFacility}
                 placeholder="e.g. Philippine General Hospital"
                 testID="referral-receiving-facility-input"
               />
             </View>
-            <View style={styles.flex1}>
+            <View style={fieldColStyle}>
               <Input
-                label="Department / Specialty *"
+                label="Department / Specialty"
+                required
                 value={referredDepartment}
                 onChangeText={setReferredDepartment}
                 placeholder="e.g. Cardiology, Pulmonology"
@@ -285,40 +316,50 @@ export default function IssueReferralLetterModal({
           />
         </View>
 
+        <View style={styles.sectionDivider} />
+
         {/* Urgency */}
         <View style={styles.section}>
-          <ThemedText variant="bodyBold" color={theme.colors.text}>
-            Clinical Urgency
-          </ThemedText>
-          <View style={styles.urgencyPillsRow}>
+          <View style={styles.sectionHeader}>
+            <Icon name="alert" size={theme.sizes.iconSm} color={urgencyIconColor} />
+            <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+              Clinical Urgency
+            </ThemedText>
+          </View>
+          <View style={styles.chipsRow}>
             {URGENCY_OPTIONS.map((opt) => {
               const isSelected = urgency === opt.key;
               return (
-                <Pressable
+                <Chip
                   key={opt.key}
+                  label={opt.label}
+                  icon={opt.icon}
+                  selected={isSelected}
+                  tone={opt.tone}
+                  size="md"
+                  role="radio"
+                  accessibilityRole="radio"
                   onPress={() => setUrgency(opt.key)}
-                  style={[styles.urgencyPill, isSelected && styles.urgencyPillSelected]}
                   testID={`referral-urgency-${opt.key.toLowerCase()}`}
-                >
-                  <ThemedText
-                    variant="captionBold"
-                    color={isSelected ? theme.colors.primaryDark : theme.colors.text}
-                  >
-                    {opt.label}
-                  </ThemedText>
-                </Pressable>
+                />
               );
             })}
           </View>
         </View>
 
+        <View style={styles.sectionDivider} />
+
         {/* Clinical Assessment & Reason */}
         <View style={styles.section}>
-          <ThemedText variant="bodyBold" color={theme.colors.text}>
-            Clinical Evaluation & Reason
-          </ThemedText>
+          <View style={styles.sectionHeader}>
+            <Icon name="clipboardPen" size={theme.sizes.iconSm} color={theme.colors.primary} />
+            <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+              Clinical Evaluation & Reason
+            </ThemedText>
+          </View>
           <Input
-            label="Provisional Diagnosis / Assessment *"
+            label="Provisional Diagnosis / Assessment"
+            required
             value={provisionalDiagnosis}
             onChangeText={setProvisionalDiagnosis}
             placeholder="e.g. Acute Coronary Syndrome, Unstable Angina"
@@ -327,7 +368,8 @@ export default function IssueReferralLetterModal({
             testID="referral-diagnosis-input"
           />
           <Input
-            label="Reason for Referral *"
+            label="Reason for Referral"
+            required
             value={reasonForReferral}
             onChangeText={setReasonForReferral}
             placeholder="e.g. Higher-level cardiac care and urgent coronary angiogram"
@@ -338,7 +380,8 @@ export default function IssueReferralLetterModal({
           <MarkdownEditor
             compact
             minHeight={96}
-            label="Clinical Summary / Findings *"
+            label="Clinical Summary / Findings"
+            required
             value={clinicalSummary}
             onChangeText={setClinicalSummary}
             placeholder="Summary of presentation, physical exam, and initial interventions"
@@ -346,11 +389,16 @@ export default function IssueReferralLetterModal({
           />
         </View>
 
+        <View style={styles.sectionDivider} />
+
         {/* Additional Clinical Context */}
         <View style={styles.section}>
-          <ThemedText variant="bodyBold" color={theme.colors.text}>
-            Additional Medical Context (Optional)
-          </ThemedText>
+          <View style={styles.sectionHeader}>
+            <Icon name="file" size={theme.sizes.iconSm} color={theme.colors.primary} />
+            <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+              Additional Medical Context (Optional)
+            </ThemedText>
+          </View>
           <Input
             label="Current Medications & Dosages"
             value={currentMedications}
@@ -368,64 +416,54 @@ export default function IssueReferralLetterModal({
             numberOfLines={2}
           />
         </View>
-      </ScrollView>
+      </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  scrollContent: {
+  formContent: {
     gap: theme.spacing.md,
-    paddingBottom: theme.spacing.sm,
   },
   section: {
     gap: theme.spacing.sm,
   },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  sectionDivider: {
+    height: theme.sizes.borderWidth,
+    backgroundColor: theme.colors.borderLight,
+  },
   formRow: {
     flexDirection: 'row',
-    gap: theme.spacing.sm,
+    gap: theme.spacing.md,
+  },
+  formRowStacked: {
+    flexDirection: 'column',
+    gap: theme.spacing.md,
   },
   flex1: {
     flex: 1,
+    minWidth: 0,
   },
-  doctorChipsRow: {
+  fieldFullWidth: {
+    width: '100%',
+    minWidth: 0,
+  },
+  chipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: theme.spacing.xs,
-    marginBottom: theme.spacing.xs,
-  },
-  doctorChip: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 6,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  doctorChipSelected: {
-    backgroundColor: theme.colors.primaryLighter,
-    borderColor: theme.colors.primaryBorder,
-  },
-  urgencyPillsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.spacing.xs,
-  },
-  urgencyPill: {
-    paddingHorizontal: theme.spacing.sm + 4,
-    paddingVertical: 7,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  urgencyPillSelected: {
-    backgroundColor: theme.colors.primaryLighter,
-    borderColor: theme.colors.primaryBorder,
+    gap: theme.spacing.sm,
   },
   footerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
+    alignItems: 'center',
     gap: theme.spacing.sm,
+    width: '100%',
   },
 });

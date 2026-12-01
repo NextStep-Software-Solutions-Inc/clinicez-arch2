@@ -676,7 +676,7 @@ export default function PatientSummarySpine({
       alerts.push({
         title: 'PREGNANCY / OB ALERT',
         subtitle: 'Maternal care protocol active • Review teratogenic meds',
-        icon: 'alert',
+        icon: 'baby',
       });
     }
 
@@ -708,7 +708,7 @@ export default function PatientSummarySpine({
       alerts.push({
         title: 'SAFETY ALERT: COMBATIVE RISK',
         subtitle: 'Staff caution advised • De-escalation precautions in place',
-        icon: 'alert',
+        icon: 'shieldAlert',
       });
     }
 
@@ -1272,13 +1272,13 @@ export default function PatientSummarySpine({
 
                 {/* Anthropometrics / BMI */}
                 <View style={styles.vitalTile}>
-                  <ThemedText variant="caption" color={theme.colors.textSecondary}>BMI (kg/m²)</ThemedText>
+                  <ThemedText variant="caption" color={theme.colors.textSecondary} truncate>BMI (kg/m²)</ThemedText>
                   <ThemedText variant="bodyBold" color={theme.colors.text}>
                     {bmiValue !== undefined ? `${bmiValue}` : '—'}
                   </ThemedText>
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
+                  <ThemedText variant="caption" color={theme.colors.textMuted} numberOfLines={1} truncate>
                     {weightValue ? `${weightValue} kg` : ''}
-                    {weightValue && heightValue ? ` • ${heightValue} cm` : heightValue ? `${heightValue} cm` : ''}
+                    {weightValue && heightValue ? ` · ${heightValue} cm` : heightValue ? `${heightValue} cm` : ''}
                   </ThemedText>
                 </View>
               </View>
@@ -1294,9 +1294,9 @@ export default function PatientSummarySpine({
             {isPediatric && latestVitals && (hasZScores || isPost60Months) ? (
               <View style={styles.pediatricBox}>
                 <View style={styles.pediatricTitleRow}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.spacing.xs }}>
+                  <View style={styles.pediatricTitleHeading}>
                     <Icon name="baby" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
-                    <ThemedText variant="smallBold" color={theme.colors.primaryDark}>
+                    <ThemedText variant="smallBold" color={theme.colors.primaryDark} style={styles.pediatricTitleText}>
                       {hasZScores
                         ? 'WHO Pediatric Anthropometrics & Z-Scores'
                         : 'WHO Pediatric Anthropometrics'}
@@ -1621,8 +1621,20 @@ const styles = StyleSheet.create({
   },
   pediatricTitleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.xs,
+  },
+  pediatricTitleHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  pediatricTitleText: {
+    flexShrink: 1,
   },
   pediatricPillsRow: {
     flexDirection: 'row',

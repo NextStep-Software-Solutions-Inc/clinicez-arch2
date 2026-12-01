@@ -11,9 +11,9 @@ import {
   ThemedText,
   Badge,
   Icon,
-  Tabs,
   Button,
 } from '../../ui';
+import Tabs from '../../ui/Tabs';
 import { useBreakpoint } from '../../../utils/useBreakpoint';
 import { formatLongAge } from '../../../utils/age';
 import PatientSummarySpine, { formatBloodTypeLabel } from '../PatientSummarySpine';
@@ -218,6 +218,9 @@ export default function SlideOverDrawerChartLayout(props: ChartLayoutProps) {
             <Tabs
               variant="underline"
               size="md"
+              autoRevealActive
+              edgeFade
+              constantLabelWeight
               options={props.availableTabs || CHART_TABS}
               value={activeTab}
               onChange={onTabChange}

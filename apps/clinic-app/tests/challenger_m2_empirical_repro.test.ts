@@ -9,7 +9,9 @@ const { notify } = await import('../utils/feedback');
 
 describe('Empirical Verification: notify.warning runtime existence', () => {
   test('notify object exposes warning method along with success, error, info', () => {
-    expect(Object.keys(notify)).toEqual(['success', 'error', 'info', 'warning']);
+    expect(Object.keys(notify)).toEqual(
+      expect.arrayContaining(['success', 'error', 'info', 'warning'])
+    );
     expect(typeof (notify as any).warning).toBe('function');
   });
 

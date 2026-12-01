@@ -2,15 +2,14 @@ import React, { useState } from 'react';
 import {
   View,
   StyleSheet,
-  Pressable,
-  ScrollView,
 } from 'react-native';
 import Modal from '../ui/Modal';
 import Input from '../ui/Input';
 import Button from '../ui/Button';
 import Badge, { BadgeVariant } from '../ui/Badge';
 import Chip from '../ui/Chip';
-import Icon, { IconSlot } from '../ui/Icon';
+import Switch from '../ui/Switch';
+import { IconSlot } from '../ui/Icon';
 import ThemedText from '../ui/ThemedText';
 import ValidatedDateInput, { validateDateString } from '../ui/ValidatedDateInput';
 import { theme } from '../../constants/theme';
@@ -169,19 +168,14 @@ export const AllergyPillList: React.FC<AllergyPillListProps> = ({
             </View>
 
             {!readOnly && onRemove ? (
-              <Pressable
-                style={styles.pillRemoveBtn}
+              <Button
+                iconOnly
+                icon="trash"
+                variant="dangerGhost"
+                size="xs"
                 onPress={() => onRemove(index)}
-                accessibilityRole="button"
                 accessibilityLabel={`Remove allergy ${item.allergen}`}
-                hitSlop={theme.spacing.sm}
-              >
-                <Icon
-                  name="trash"
-                  size={theme.sizes.iconSm}
-                  color={isCritical ? theme.colors.emergencyText : theme.colors.textSecondary}
-                />
-              </Pressable>
+              />
             ) : null}
           </View>
         );
@@ -245,11 +239,12 @@ export default function StructuredAllergyIntakeModal({
     }
   };
 
-  const handleToggleAnaphylactic = () => {
-    const nextVal = !isAnaphylactic;
+  const handleToggleAnaphylactic = (nextVal: boolean) => {
     setIsAnaphylactic(nextVal);
     if (nextVal && (severity === 'Mild' || severity === 'Moderate')) {
       setSeverity('LifeThreatening');
+    } else if (!nextVal && severity === 'LifeThreatening') {
+      setSeverity('Severe');
     }
   };
 
@@ -345,6 +340,7 @@ export default function StructuredAllergyIntakeModal({
       title={title}
       subtitle="Record drug, food, or environmental allergies"
       maxWidth={620}
+      testID={testID}
       footer={
         <View style={styles.modalFooterRow}>
           <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
@@ -363,7 +359,7 @@ export default function StructuredAllergyIntakeModal({
         </View>
       }
     >
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.container}>
+      <View style={styles.container}>
         {/* Section 1: Summary of Recorded Allergies */}
         <View style={styles.summarySection}>
           <View style={styles.sectionHeader}>
@@ -500,16 +496,13 @@ export default function StructuredAllergyIntakeModal({
           </View>
 
           {/* 4. High-Urgency Red Alert Toggle for Anaphylaxis */}
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityState={{ checked: isAnaphylaxisActive }}
+          <View
             style={[
               styles.anaphylaxisToggleCard,
               isAnaphylaxisActive
                 ? styles.anaphylaxisCardActive
                 : styles.anaphylaxisCardInactive,
             ]}
-            onPress={handleToggleAnaphylactic}
           >
             <View style={styles.anaphylaxisHeader}>
               <View style={styles.anaphylaxisIconTitle}>
@@ -546,11 +539,19 @@ export default function StructuredAllergyIntakeModal({
                 </View>
               </View>
 
-              <Badge
-                label={isAnaphylaxisActive ? 'High Risk' : 'Off'}
-                variant={isAnaphylaxisActive ? 'emergency' : 'neutral'}
-                size="sm"
-              />
+              <View style={styles.anaphylaxisSwitchGroup}>
+                <Badge
+                  label={isAnaphylaxisActive ? 'High Risk' : 'Off'}
+                  variant={isAnaphylaxisActive ? 'emergency' : 'neutral'}
+                  size="sm"
+                />
+                <Switch
+                  value={isAnaphylaxisActive}
+                  onValueChange={handleToggleAnaphylactic}
+                  accessibilityLabel="Severe / Anaphylaxis Alert"
+                  testID="allergy-anaphylaxis-switch"
+                />
+              </View>
             </View>
 
             {isAnaphylaxisActive ? (
@@ -560,7 +561,7 @@ export default function StructuredAllergyIntakeModal({
                 </ThemedText>
               </View>
             ) : null}
-          </Pressable>
+          </View>
 
           {/* 5. Reaction Manifestation & Onset */}
           <Input
@@ -606,7 +607,7 @@ export default function StructuredAllergyIntakeModal({
             />
           </View>
         </View>
-      </ScrollView>
+      </View>
     </Modal>
   );
 }
@@ -614,7 +615,6 @@ export default function StructuredAllergyIntakeModal({
 const styles = StyleSheet.create({
   container: {
     gap: theme.spacing.lg,
-    paddingBottom: theme.spacing.md,
   },
   summarySection: {
     gap: theme.spacing.sm,
@@ -652,6 +652,7 @@ const styles = StyleSheet.create({
   },
   pillContent: {
     flex: 1,
+    minWidth: 0,
     gap: theme.spacing.xs,
   },
   badgeRow: {
@@ -663,13 +664,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.xs,
-  },
-  pillRemoveBtn: {
-    padding: theme.spacing.sm,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceMuted,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   divider: {
     height: theme.sizes.borderWidth,
@@ -696,22 +690,8 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
   },
-  categoryChip: {
-    paddingVertical: theme.spacing.xs + 2,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
-    backgroundColor: theme.colors.surface,
-  },
-  categoryChipSelected: {
-    borderColor: theme.colors.primaryBorder,
-    backgroundColor: theme.colors.primaryLight,
-  },
   quickPickRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
+    flexDirection: 'column',
     marginTop: theme.spacing.xs,
     gap: theme.spacing.xs,
   },
@@ -723,33 +703,12 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing.xs,
-    flex: 1,
-  },
-  quickPickBadge: {
-    paddingVertical: theme.spacing.xs / 2,
-    paddingHorizontal: theme.spacing.sm,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.primarySubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
+    width: '100%',
   },
   severityGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
-  },
-  severityChip: {
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    padding: theme.spacing.xs,
-  },
-  severityChipSelected: {
-    borderColor: theme.colors.primary,
-  },
-  severityChipLifeThreatening: {
-    borderColor: theme.colors.emergency,
-    backgroundColor: theme.colors.emergencySubtle,
   },
   anaphylaxisToggleCard: {
     borderRadius: theme.radii.lg,
@@ -767,6 +726,7 @@ const styles = StyleSheet.create({
   },
   anaphylaxisHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: theme.spacing.sm,
@@ -775,25 +735,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
+    minWidth: 0,
     gap: theme.spacing.sm,
+  },
+  anaphylaxisSwitchGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flexShrink: 0,
   },
   flexFill: {
     flex: 1,
-  },
-  switchPill: {
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  switchPillInactive: {
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
-  },
-  switchPillActive: {
-    backgroundColor: theme.colors.emergency,
+    minWidth: 0,
   },
   anaphylaxisNoticeBanner: {
     padding: theme.spacing.sm,
@@ -811,7 +764,10 @@ const styles = StyleSheet.create({
   },
   modalFooterRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+    width: '100%',
   },
 });

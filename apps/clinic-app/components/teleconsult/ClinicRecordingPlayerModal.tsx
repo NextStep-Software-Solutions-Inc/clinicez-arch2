@@ -1401,6 +1401,7 @@ const createStyles = () =>
     },
     footerRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       width: '100%',

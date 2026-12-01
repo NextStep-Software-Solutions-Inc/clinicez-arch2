@@ -1000,7 +1000,12 @@ export default function EncountersTimelineTab({
                     </View>
 
                     <View style={styles.cardHeaderRight}>
-                      <Badge label={typeLabel} variant={isYakapScreening ? 'purple' : 'info'} size="sm" icon="heartPulse" />
+                      <Badge
+                        label={typeLabel}
+                        variant={isYakapScreening ? 'purple' : 'info'}
+                        size="sm"
+                        icon={isYakapScreening ? 'yakap' : 'heartPulse'}
+                      />
                       <Badge label={dispBadge.label} variant={dispBadge.variant} size="sm" />
                       <RotatingChevron
                         rotated={isExpanded}

@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
 import { theme } from '../../constants/theme';
-import { ThemedText, Badge, Chip, Button, SkeletonList, ErrorState, Input } from '../ui';
+import { ThemedText, Badge, Chip, Button, Icon, SkeletonList, ErrorState, Input } from '../ui';
 import { useClinic } from '../../context/ClinicContext';
 import { formatClinicDateTime } from '../../services/clinicService';
 import { usePhilHealthCatalog } from '../../utils/usePhilHealthCatalog';
@@ -203,6 +203,7 @@ export default function OrganSystemsExamSection({
     <View style={[styles.sectionContainer, spaced && styles.sectionSpaced]}>
       <View style={styles.sectionHeaderRow}>
         <View style={styles.sectionTitleGroup}>
+          <Icon name="stethoscope" size={theme.sizes.iconMd} color={theme.colors.primary} />
           <ThemedText variant="h3">{title}</ThemedText>
           {abnormalCount > 0 || !hideNormalSummaryBadge ? (
             <Badge
@@ -319,26 +320,6 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
     paddingVertical: 4,
     paddingRight: theme.spacing.md,
-  },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
-    flexShrink: 0,
-  },
-  chipSuccess: {
-    backgroundColor: theme.colors.successBg,
-    borderColor: theme.colors.success,
-  },
-  chipWarning: {
-    backgroundColor: theme.colors.warningBg,
-    borderColor: theme.colors.warning,
   },
   remarksRow: {
     marginTop: theme.spacing.xs,

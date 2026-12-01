@@ -7,8 +7,9 @@ import Icon from '../ui/Icon';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Chip from '../ui/Chip';
-import SegmentedControl from '../ui/SegmentedControl';
+import Tabs from '../ui/Tabs';
 import { theme } from '../../constants/theme';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 import type { ApiError } from '@shared/safe';
 import {
   ROS_CATEGORY_OPTIONS,
@@ -1092,6 +1093,14 @@ export function StandardVitalsSection({
   cohort,
   errors,
 }: StandardVitalsSectionProps) {
+  const { width, isCompact } = useBreakpoint();
+  const vitalCellStyle =
+    width < 520
+      ? styles.vitalCellFull
+      : isCompact
+        ? styles.vitalCellCompact
+        : styles.vitalCell;
+
   return (
     <View style={styles.sectionFirst}>
       <View style={styles.sectionHeader}>
@@ -1105,7 +1114,7 @@ export function StandardVitalsSection({
       </View>
 
       <View style={styles.vitalsGrid}>
-        <View style={styles.vitalCell}>
+        <View style={vitalCellStyle}>
           <Input
             label={cohort.isInfant ? 'Systolic BP (optional)' : 'Systolic BP (mmHg)'}
             placeholder={cohort.isInfant ? 'Optional for infants' : 'e.g. 120'}
@@ -1116,7 +1125,7 @@ export function StandardVitalsSection({
             helperText={!errors?.bpSys ? (cohort.isInfant ? undefined : 'Range: 50–300') : undefined}
           />
         </View>
-        <View style={styles.vitalCell}>
+        <View style={vitalCellStyle}>
           <Input
             label={cohort.isInfant ? 'Diastolic BP (optional)' : 'Diastolic BP (mmHg)'}
             placeholder={cohort.isInfant ? 'Optional for infants' : 'e.g. 80'}
@@ -1127,7 +1136,7 @@ export function StandardVitalsSection({
             helperText={!errors?.bpDia ? (cohort.isInfant ? undefined : 'Range: 30–200') : undefined}
           />
         </View>
-        <View style={styles.vitalCell}>
+        <View style={vitalCellStyle}>
           <Input
             label="Heart rate (bpm)"
             placeholder="e.g. 72"
@@ -1138,7 +1147,7 @@ export function StandardVitalsSection({
             helperText={!errors?.hr ? 'Range: 30–250' : undefined}
           />
         </View>
-        <View style={styles.vitalCell}>
+        <View style={vitalCellStyle}>
           <Input
             label="Respiratory rate (/min)"
             required
@@ -1150,7 +1159,7 @@ export function StandardVitalsSection({
             helperText={!errors?.rr ? 'Range: 8–60' : undefined}
           />
         </View>
-        <View style={styles.vitalCell}>
+        <View style={vitalCellStyle}>
           <Input
             label="Temperature (°C)"
             placeholder="e.g. 36.5"
@@ -1161,7 +1170,7 @@ export function StandardVitalsSection({
             helperText={!errors?.temp ? 'Range: 30–45' : undefined}
           />
         </View>
-        <View style={styles.vitalCell}>
+        <View style={vitalCellStyle}>
           <Input
             label="Oxygen Saturation (%)"
             placeholder="e.g. 98"
@@ -1172,7 +1181,7 @@ export function StandardVitalsSection({
             helperText={!errors?.spo2 ? 'Range: 50–100' : undefined}
           />
         </View>
-        <View style={styles.vitalCell}>
+        <View style={vitalCellStyle}>
           <Input
             label="Pain score (0–10)"
             placeholder="0 = None, 10 = Severe"
@@ -1209,6 +1218,13 @@ export function AnthropometricsSection({
   zScorePreview,
   errors,
 }: AnthropometricsSectionProps) {
+  const { width, isCompact } = useBreakpoint();
+  const vitalCellStyle =
+    width < 520
+      ? styles.vitalCellFull
+      : isCompact
+        ? styles.vitalCellCompact
+        : styles.vitalCell;
   const [showAdvancedAnthropometrics, setShowAdvancedAnthropometrics] = React.useState<boolean>(
     () =>
       !cohort.isPediatric ||
@@ -1384,7 +1400,7 @@ export function AnthropometricsSection({
           </>
         ) : (
           <>
-            <View style={styles.vitalCell}>
+            <View style={vitalCellStyle}>
               <Input
                 label="Height (cm)"
                 placeholder="e.g. 165"
@@ -1394,7 +1410,7 @@ export function AnthropometricsSection({
                 error={errors?.height}
               />
             </View>
-            <View style={styles.vitalCell}>
+            <View style={vitalCellStyle}>
               <Input
                 label="Weight (kg)"
                 placeholder="e.g. 62.5"
@@ -1404,7 +1420,7 @@ export function AnthropometricsSection({
                 error={errors?.weight}
               />
             </View>
-            <View style={styles.vitalCell}>
+            <View style={vitalCellStyle}>
               <Input
                 label="Waist Circumference (cm)"
                 placeholder={cohort.isFemale ? 'Target < 80 cm' : 'Target < 90 cm'}
@@ -1414,7 +1430,7 @@ export function AnthropometricsSection({
                 error={errors?.waistCircumference}
               />
             </View>
-            <View style={styles.vitalCell}>
+            <View style={vitalCellStyle}>
               <Input
                 label="Hip Circumference (cm)"
                 placeholder="e.g. 96"
@@ -1506,7 +1522,9 @@ export function AnthropometricsSection({
           <ThemedText variant="caption" color={theme.colors.textSecondary} style={{ marginBottom: theme.spacing.xs }}>
             Measurement Posture (WHO 2006 Standard)
           </ThemedText>
-          <SegmentedControl<MeasurementPosture>
+          <Tabs<MeasurementPosture>
+            variant="segmented"
+            size="sm"
             value={form.posture}
             onChange={(val) => updateField('posture', val)}
             options={[
@@ -1653,7 +1671,9 @@ export function PreAssessmentSection({
         <ThemedText variant="caption" color={theme.colors.textSecondary} style={{ marginBottom: theme.spacing.xs }}>
           Triage Acuity Priority
         </ThemedText>
-        <SegmentedControl<'Routine' | 'Urgent' | 'Emergency'>
+        <Tabs<'Routine' | 'Urgent' | 'Emergency'>
+          variant="segmented"
+          size="sm"
           value={form.triagePriority}
           onChange={(val) => updateField('triagePriority', val)}
           options={[
@@ -1754,7 +1774,7 @@ export function RosCategorySelectorSection({
   return (
     <View style={compact ? styles.rosCompactCard : styles.sectionCard}>
       <View style={styles.sectionHeader}>
-        <Icon name="stethoscope" size={theme.sizes.iconSm} color={theme.colors.primary} />
+        <Icon name="listChecks" size={theme.sizes.iconSm} color={theme.colors.primary} />
         <ThemedText variant="smallBold" color={theme.colors.text}>
           {title}
         </ThemedText>
@@ -1934,7 +1954,7 @@ export function NurseCareAndOtcDispensingSection({
 
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
-          <Icon name="clipboard" size={theme.sizes.iconSm} color={theme.colors.primary} />
+          <Icon name="houseHeart" size={theme.sizes.iconSm} color={theme.colors.primary} />
           <ThemedText variant="smallBold" color={theme.colors.text}>
             Complaint &amp; Home Care Instructions
           </ThemedText>
@@ -2026,7 +2046,9 @@ export function NurseCareAndOtcDispensingSection({
           <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
             Log Any Other Clinic OTC Medicine or Supply
           </ThemedText>
-          <SegmentedControl<ClinicDispenseItemCategory>
+          <Tabs<ClinicDispenseItemCategory>
+            variant="segmented"
+            size="sm"
             value={customCategory}
             onChange={(val) => {
               setCustomCategory(val);
@@ -2236,6 +2258,18 @@ const styles = StyleSheet.create({
     maxWidth: 215,
     minWidth: 150,
   },
+  vitalCellCompact: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 170,
+    minWidth: 150,
+  },
+  vitalCellFull: {
+    width: '100%',
+    flexBasis: '100%',
+    maxWidth: '100%',
+    minWidth: 0,
+  },
   centralObesityContainer: {
     marginTop: theme.spacing.xs,
     marginBottom: theme.spacing.xs,
@@ -2252,7 +2286,7 @@ const styles = StyleSheet.create({
   },
   zScoreCard: {
     backgroundColor: theme.colors.primaryLighter,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.primaryBorder,
     borderRadius: theme.radii.md,
     padding: theme.spacing.sm,
@@ -2261,8 +2295,10 @@ const styles = StyleSheet.create({
   },
   zScoreHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.xs,
     marginBottom: theme.spacing.xs,
   },
   zScoreGrid: {
@@ -2292,7 +2328,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.spacing.sm,
     paddingVertical: theme.spacing.xs,
     borderRadius: theme.radii.full,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface,
   },
@@ -2318,7 +2354,7 @@ const styles = StyleSheet.create({
     padding: theme.spacing.sm,
     borderRadius: theme.radii.md,
     backgroundColor: theme.colors.warningBg,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.warningBorder,
   },
   rosAlignmentPromptText: {
@@ -2339,14 +2375,14 @@ const styles = StyleSheet.create({
     padding: theme.spacing.sm,
     borderRadius: theme.radii.md,
     backgroundColor: theme.colors.infoBg,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.infoBorder,
   },
   customDispenseBox: {
     padding: theme.spacing.sm,
     borderRadius: theme.radii.md,
     backgroundColor: theme.colors.surfaceMuted,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     gap: theme.spacing.sm,
   },
@@ -2367,7 +2403,7 @@ const styles = StyleSheet.create({
     padding: theme.spacing.sm,
     borderRadius: theme.radii.md,
     backgroundColor: theme.colors.surface,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.primaryBorder,
   },
   qtyStepper: {

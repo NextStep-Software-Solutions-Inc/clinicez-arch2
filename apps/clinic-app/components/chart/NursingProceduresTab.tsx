@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
-import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { View, StyleSheet, ScrollView } from 'react-native';
 import { theme } from '../../constants/theme';
 import { useBreakpoint } from '../../utils/useBreakpoint';
 import {
@@ -13,6 +13,8 @@ import {
   ValidatedDateInput,
   validateDateString,
 } from '../ui';
+import Tabs, { type TabOption } from '../ui/Tabs';
+import Switch from '../ui/Switch';
 import MarkdownText from '../ui/MarkdownText';
 import MarkdownEditor from '../ui/MarkdownEditor';
 import { notify } from '@utils/feedback';
@@ -257,6 +259,31 @@ export default function NursingProceduresTab({
     [patientId, patient, patientName, queueItemId, materializedQueueItemId, allowDuplicateActive, onRefreshChart]
   );
 
+  const scheduledCount = useMemo(
+    () => procedures.filter((p) => p.status === 'Ordered').length,
+    [procedures],
+  );
+  const inProgressCount = useMemo(
+    () => procedures.filter((p) => p.status === 'InProgress').length,
+    [procedures],
+  );
+  const completedCount = useMemo(
+    () => procedures.filter((p) => p.status === 'Completed').length,
+    [procedures],
+  );
+
+  const filterOptions = useMemo<
+    TabOption<'ALL' | 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED'>[]
+  >(
+    () => [
+      { value: 'ALL', label: 'All', count: procedures.length },
+      { value: 'SCHEDULED', label: 'Ordered / Scheduled', count: scheduledCount },
+      { value: 'IN_PROGRESS', label: 'In Progress', count: inProgressCount },
+      { value: 'COMPLETED', label: 'Completed', count: completedCount },
+    ],
+    [procedures.length, scheduledCount, inProgressCount, completedCount],
+  );
+
   const filteredProcedures = useMemo(() => {
     return procedures.filter((p) => {
       if (selectedFilter === 'SCHEDULED') {
@@ -309,61 +336,14 @@ export default function NursingProceduresTab({
       {/* ========================================================================= */}
       <View style={[styles.topBar, isCompact && styles.topBarCompact]}>
         <View style={[styles.filterScrollWrap, isCompact && styles.filterScrollWrapCompact]}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.filterScroll}
-            contentContainerStyle={styles.filterRow}
-          >
-            <Pressable
-              onPress={() => setSelectedFilter('ALL')}
-              style={[styles.filterBtn, selectedFilter === 'ALL' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'ALL' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                All ({procedures.length})
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              onPress={() => setSelectedFilter('SCHEDULED')}
-              style={[styles.filterBtn, selectedFilter === 'SCHEDULED' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'SCHEDULED' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                Ordered / Scheduled
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              onPress={() => setSelectedFilter('IN_PROGRESS')}
-              style={[styles.filterBtn, selectedFilter === 'IN_PROGRESS' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'IN_PROGRESS' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                In Progress
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              onPress={() => setSelectedFilter('COMPLETED')}
-              style={[styles.filterBtn, selectedFilter === 'COMPLETED' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'COMPLETED' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                Completed
-              </ThemedText>
-            </Pressable>
-          </ScrollView>
+          <Tabs<'ALL' | 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED'>
+            variant="segmented"
+            size="sm"
+            options={filterOptions}
+            value={selectedFilter}
+            onChange={setSelectedFilter}
+            accessibilityLabel="Procedure status filter"
+          />
         </View>
 
         {canOrderProcedures ? (
@@ -743,6 +723,7 @@ const styles = StyleSheet.create({
   },
   modalFooterActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     gap: theme.spacing.sm,
@@ -751,7 +732,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
     padding: theme.spacing.sm,
     borderRadius: theme.radii.sm,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
     gap: 4,
     marginTop: -2,
@@ -776,7 +757,7 @@ const styles = StyleSheet.create({
     padding: theme.spacing.sm,
     backgroundColor: theme.colors.primarySubtle,
     borderRadius: theme.radii.sm,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.primaryBorder,
   },
   doctorSelectionBox: {
@@ -789,26 +770,36 @@ const styles = StyleSheet.create({
     padding: theme.spacing.xs,
     backgroundColor: theme.colors.warningBg,
     borderRadius: theme.radii.sm,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.warningBorder,
   },
   modalSection: {
     backgroundColor: theme.colors.surfaceSubtle,
     borderRadius: theme.radii.md,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
     padding: theme.spacing.md,
     gap: theme.spacing.sm,
   },
   vitalsInputRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: theme.spacing.sm,
+  },
+  vitalsInputRowCompact: {
+    flexDirection: 'column',
   },
   inputHalf: {
     flex: 1,
+    minWidth: 190,
+  },
+  inputFull: {
+    width: '100%',
+    minWidth: 0,
   },
   modalActionRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     gap: theme.spacing.sm,
@@ -822,20 +813,13 @@ const styles = StyleSheet.create({
     paddingVertical: theme.spacing.xs,
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radii.sm,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
   },
-  toggleBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
-  },
-  toggleBtnActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
+  reEvalTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: theme.spacing.sm,
   },
 });
 
@@ -856,6 +840,7 @@ export function ProcedureExecutionModal({
   onSuccess,
   onSubmit,
 }: ProcedureExecutionModalProps) {
+  const { isCompact } = useBreakpoint();
   const { current: currentStaff } = useStaff();
   const [submitting, setSubmitting] = useState(false);
 
@@ -987,8 +972,8 @@ export function ProcedureExecutionModal({
           <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
             PRE-PROCEDURE VITALS
           </ThemedText>
-          <View style={styles.vitalsInputRow}>
-            <View style={styles.inputHalf}>
+          <View style={[styles.vitalsInputRow, isCompact && styles.vitalsInputRowCompact]}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="Systolic BP (mmHg)"
                 value={preSys}
@@ -997,7 +982,7 @@ export function ProcedureExecutionModal({
                 keyboardType="numeric"
               />
             </View>
-            <View style={styles.inputHalf}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="Diastolic BP (mmHg)"
                 value={preDia}
@@ -1007,8 +992,8 @@ export function ProcedureExecutionModal({
               />
             </View>
           </View>
-          <View style={styles.vitalsInputRow}>
-            <View style={styles.inputHalf}>
+          <View style={[styles.vitalsInputRow, isCompact && styles.vitalsInputRowCompact]}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="Heart Rate (bpm)"
                 value={preHr}
@@ -1017,7 +1002,7 @@ export function ProcedureExecutionModal({
                 keyboardType="numeric"
               />
             </View>
-            <View style={styles.inputHalf}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="Resp Rate (cpm)"
                 value={preRr}
@@ -1027,8 +1012,8 @@ export function ProcedureExecutionModal({
               />
             </View>
           </View>
-          <View style={styles.vitalsInputRow}>
-            <View style={styles.inputHalf}>
+          <View style={[styles.vitalsInputRow, isCompact && styles.vitalsInputRowCompact]}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="Temp (°C)"
                 value={preTemp}
@@ -1037,7 +1022,7 @@ export function ProcedureExecutionModal({
                 keyboardType="numeric"
               />
             </View>
-            <View style={styles.inputHalf}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="SpO2 (%)"
                 value={preSpo2}
@@ -1060,8 +1045,8 @@ export function ProcedureExecutionModal({
             onChangeText={setMedication}
             placeholder="e.g. Salbutamol 2.5mg / 2.5mL nebule"
           />
-          <View style={styles.vitalsInputRow}>
-            <View style={styles.inputHalf}>
+          <View style={[styles.vitalsInputRow, isCompact && styles.vitalsInputRowCompact]}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="Lot / Batch Number"
                 value={lotNumber}
@@ -1069,7 +1054,7 @@ export function ProcedureExecutionModal({
                 placeholder="e.g. LOT-99214A"
               />
             </View>
-            <View style={styles.inputHalf}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <ValidatedDateInput
                 label="Expiry Date (YYYY-MM-DD)"
                 value={expirationDate}
@@ -1092,8 +1077,8 @@ export function ProcedureExecutionModal({
           <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
             POST-PROCEDURE VITALS & OUTCOME
           </ThemedText>
-          <View style={styles.vitalsInputRow}>
-            <View style={styles.inputHalf}>
+          <View style={[styles.vitalsInputRow, isCompact && styles.vitalsInputRowCompact]}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="Post Systolic BP"
                 value={postSys}
@@ -1102,7 +1087,7 @@ export function ProcedureExecutionModal({
                 keyboardType="numeric"
               />
             </View>
-            <View style={styles.inputHalf}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="Post Diastolic BP"
                 value={postDia}
@@ -1112,8 +1097,8 @@ export function ProcedureExecutionModal({
               />
             </View>
           </View>
-          <View style={styles.vitalsInputRow}>
-            <View style={styles.inputHalf}>
+          <View style={[styles.vitalsInputRow, isCompact && styles.vitalsInputRowCompact]}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="Post Heart Rate (bpm)"
                 value={postHr}
@@ -1122,7 +1107,7 @@ export function ProcedureExecutionModal({
                 keyboardType="numeric"
               />
             </View>
-            <View style={styles.inputHalf}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="Post Resp Rate (cpm)"
                 value={postRr}
@@ -1132,8 +1117,8 @@ export function ProcedureExecutionModal({
               />
             </View>
           </View>
-          <View style={styles.vitalsInputRow}>
-            <View style={styles.inputHalf}>
+          <View style={[styles.vitalsInputRow, isCompact && styles.vitalsInputRowCompact]}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="Post Temp (°C)"
                 value={postTemp}
@@ -1142,7 +1127,7 @@ export function ProcedureExecutionModal({
                 keyboardType="numeric"
               />
             </View>
-            <View style={styles.inputHalf}>
+            <View style={isCompact ? styles.inputFull : styles.inputHalf}>
               <Input
                 label="Post SpO2 (%)"
                 value={postSpo2}
@@ -1174,7 +1159,7 @@ export function ProcedureExecutionModal({
             ROUTING & DISCHARGE
           </ThemedText>
           <View style={styles.reEvalContainer}>
-            <View style={{ flex: 1, paddingRight: theme.spacing.sm }}>
+            <View style={styles.reEvalTextWrap}>
               <ThemedText variant="smallBold" color={theme.colors.text}>
                 Requires Doctor Re-Evaluation?
               </ThemedText>
@@ -1184,18 +1169,12 @@ export function ProcedureExecutionModal({
                   : 'Standalone procedure: complete and discharge patient visit directly.'}
               </ThemedText>
             </View>
-            <Pressable
+            <Switch
               testID="requires-doctor-re-eval-toggle"
-              style={[styles.toggleBtn, requiresDoctorReEvaluation && styles.toggleBtnActive]}
-              onPress={() => setRequiresDoctorReEvaluation(!requiresDoctorReEvaluation)}
-            >
-              <ThemedText
-                variant="captionBold"
-                color={requiresDoctorReEvaluation ? theme.colors.onPrimary : theme.colors.textSecondary}
-              >
-                {requiresDoctorReEvaluation ? 'Yes' : 'No'}
-              </ThemedText>
-            </Pressable>
+              value={requiresDoctorReEvaluation}
+              onValueChange={setRequiresDoctorReEvaluation}
+              accessibilityLabel="Requires Doctor Re-Evaluation"
+            />
           </View>
         </View>
       </View>

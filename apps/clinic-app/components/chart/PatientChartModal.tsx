@@ -28,6 +28,7 @@ import {
   popChartTabHistory,
 } from './types';
 import { getActiveAudioPreferences } from '../../utils/alertSounds';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 
 export { CHART_TABS };
 export type { ChartTab, ChartLayoutMode, PatientChartModalProps };
@@ -77,6 +78,7 @@ export default function PatientChartModal({
   allowDuplicateActive = false,
 }: PatientChartModalProps) {
   const { settings } = useClinic();
+  const { isCompact } = useBreakpoint();
   const personalPreferredLayout = getActiveAudioPreferences().preferredChartLayout;
   const configuredLayout: ChartLayoutMode =
     preferredLayoutProp ||
@@ -374,6 +376,9 @@ export default function PatientChartModal({
     return null;
   }
 
+  const effectiveChartLayout: ChartLayoutMode =
+    isCompact && activeLayout === 'split' ? 'modal' : activeLayout;
+
   const layoutProps: ChartLayoutProps = {
     patient: displayPatient,
     patientChart: reconciledChart,
@@ -385,7 +390,7 @@ export default function PatientChartModal({
     onClose,
     onRefreshChart: handleRefresh,
     onEditDemographics: handleEditPress,
-    currentLayout: activeLayout,
+    currentLayout: effectiveChartLayout,
     onSwitchLayout: setActiveLayout,
     canGoBackTab: Boolean(previousTab),
     previousTabLabel: previousTab ? CHART_TAB_LABELS[previousTab] : null,
@@ -419,9 +424,9 @@ export default function PatientChartModal({
       onClose={onClose}
     >
       {/* Declarative layout dispatcher: clean, modular, zero spaghetti */}
-      {activeLayout === 'split' ? (
+      {effectiveChartLayout === 'split' ? (
         <SplitPaneChartLayout {...layoutProps} />
-      ) : activeLayout === 'drawer' ? (
+      ) : effectiveChartLayout === 'drawer' ? (
         <SlideOverDrawerChartLayout {...layoutProps} />
       ) : (
         <CenteredModalChartLayout {...layoutProps} />

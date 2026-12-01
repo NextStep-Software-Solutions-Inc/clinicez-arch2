@@ -1118,6 +1118,7 @@ export default function DentalChartTab({
       {/* ========================================================================= */}
       <Card style={styles.odontogramCard} testID="odontogram-visualizer-card">
         <CardHeader
+          icon="tooth"
           title="Odontogram Visualizer"
           subtitle="Interactive FDI two-digit notation chart"
           rightAction={

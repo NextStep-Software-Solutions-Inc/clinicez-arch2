@@ -15,13 +15,19 @@ import {
   Button,
 } from '../../ui';
 import type { IconName } from '../../ui/Icon';
+import type { TabOption } from '../../ui/Tabs';
 import { useBreakpoint } from '../../../utils/useBreakpoint';
 import { formatCompressedLongAge } from '../../../utils/age';
 import { formatPhilHealthPin, formatBloodTypeLabel } from '../PatientSummarySpine';
 import ChartLayoutSwitcher from '../ChartLayoutSwitcher';
 import ChartTabContentView from '../ChartTabContentView';
 import { PatientAvatar } from '../../patient/PatientAvatar';
-import type { ChartLayoutProps, ChartTab } from '../types';
+import {
+  CHART_TABS,
+  DENTAL_CHART_TAB,
+  type ChartLayoutProps,
+  type ChartTab,
+} from '../types';
 
 interface NavItemMeta {
   tab: ChartTab;
@@ -30,54 +36,37 @@ interface NavItemMeta {
   getCount?: (chart: any, attachments?: any[]) => number | undefined;
 }
 
-const SPLIT_NAV_ITEMS: readonly NavItemMeta[] = [
-  { tab: 'summary', label: 'Executive Summary', icon: 'dashboard' },
-  {
-    tab: 'encounters',
-    label: 'Encounters Timeline',
-    icon: 'consultations',
-    getCount: (chart) => chart?.consultations?.length,
-  },
-  {
-    tab: 'diagnostics',
-    label: 'Diagnostic Labs',
-    icon: 'lab',
-    getCount: (chart) => chart?.labOrdersHistory?.length,
-  },
-  {
-    tab: 'procedures',
-    label: 'Nursing Procedures',
-    icon: 'bandage',
-    getCount: (chart) => chart?.proceduresHistory?.length,
-  },
-  {
-    tab: 'immunizations',
-    label: 'Vaccines & Immunization',
-    icon: 'syringe',
-    getCount: (chart) => chart?.immunizations?.length,
-  },
-  { tab: 'profiles', label: 'Health Profiles', icon: 'clipboard' },
-  {
-    tab: 'vault',
-    label: 'Doc Vault',
-    icon: 'folderOpen',
-    getCount: (_, attachments) => attachments?.length,
-  },
-  {
-    tab: 'documents',
-    label: 'Admin Vault',
-    icon: 'fileBadge',
-    getCount: (chart) =>
-      ((chart?.medicalCertificates?.length ?? 0) + (chart?.referralLetters?.length ?? 0)) || undefined,
-  },
-] as const;
-
-export const DENTAL_NAV_ITEM: NavItemMeta = {
-  tab: 'dental',
-  label: 'Dental Chart',
-  icon: 'tooth',
-  getCount: (chart) => chart?.dentalTeeth?.length || chart?.dentalChart?.teeth?.length,
+const SPLIT_NAV_LONG_LABELS: Partial<Record<ChartTab, string>> = {
+  summary: 'Executive Summary',
+  encounters: 'Encounters Timeline',
+  diagnostics: 'Diagnostic Labs',
+  procedures: 'Nursing Procedures',
+  immunizations: 'Vaccines & Immunization',
 };
+
+const SPLIT_NAV_COUNTS: Partial<
+  Record<ChartTab, (chart: any, attachments?: any[]) => number | undefined>
+> = {
+  encounters: (chart) => chart?.consultations?.length,
+  diagnostics: (chart) => chart?.labOrdersHistory?.length,
+  procedures: (chart) => chart?.proceduresHistory?.length,
+  immunizations: (chart) => chart?.immunizations?.length,
+  vault: (_, attachments) => attachments?.length,
+  documents: (chart) =>
+    ((chart?.medicalCertificates?.length ?? 0) + (chart?.referralLetters?.length ?? 0)) || undefined,
+  dental: (chart) => chart?.dentalTeeth?.length || chart?.dentalChart?.teeth?.length,
+};
+
+function toSplitNavItem(option: TabOption<ChartTab>): NavItemMeta {
+  return {
+    tab: option.value,
+    label: SPLIT_NAV_LONG_LABELS[option.value] ?? option.label,
+    icon: option.icon ?? 'folder',
+    getCount: SPLIT_NAV_COUNTS[option.value],
+  };
+}
+
+export const DENTAL_NAV_ITEM: NavItemMeta = toSplitNavItem(DENTAL_CHART_TAB);
 
 export default function SplitPaneChartLayout(props: ChartLayoutProps) {
   const {
@@ -101,11 +90,11 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
   }, []);
 
   const navItems = useMemo<readonly NavItemMeta[]>(() => {
-    const isDentalAvailable = props.availableTabs?.some((t) => t.value === 'dental');
-    if (isDentalAvailable) {
-      return [...SPLIT_NAV_ITEMS, DENTAL_NAV_ITEM];
-    }
-    return SPLIT_NAV_ITEMS;
+    const sourceTabs =
+      props.availableTabs && props.availableTabs.length > 0
+        ? props.availableTabs
+        : CHART_TABS;
+    return sourceTabs.map(toSplitNavItem);
   }, [props.availableTabs]);
 
   const formattedPin = patient ? formatPhilHealthPin(patient.philHealthNumber) : null;
@@ -360,6 +349,11 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                   size="sm"
                   icon="arrowLeft"
                   iconOnly
+                  tooltip={
+                    props.previousTabLabel
+                      ? `Back to ${props.previousTabLabel}`
+                      : 'Back to Summary'
+                  }
                   accessibilityLabel={
                     props.previousTabLabel
                       ? `Back to ${props.previousTabLabel}`
@@ -631,20 +625,6 @@ const styles = StyleSheet.create({
   },
   navBadgeText: {
     fontWeight: '700',
-  },
-  sidebarFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.borderLight,
-    backgroundColor: theme.colors.surface,
-  },
-  footerBtn: {
-    flex: 1,
-    minWidth: 0,
   },
   canvasContainer: {
     flex: 1,

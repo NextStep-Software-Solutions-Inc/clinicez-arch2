@@ -5,6 +5,7 @@ import {
   ScrollView,
   StyleSheet,
   View,
+  type LayoutChangeEvent,
   type NativeSyntheticEvent,
   type StyleProp,
   type TextInputSelectionChangeEventData,
@@ -119,6 +120,62 @@ export default function MarkdownEditor({
   const [isFocused, setIsFocused] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
+  const [containerWidth, setContainerWidth] = useState(480);
+  const [toolsScrollMetrics, setToolsScrollMetrics] = useState({
+    scrollX: 0,
+    viewportWidth: 0,
+    contentWidth: 0,
+  });
+
+  const handleContainerLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextWidth = Math.round(event.nativeEvent.layout.width);
+    if (nextWidth > 0 && Math.abs(nextWidth - containerWidth) > 2) {
+      setContainerWidth(nextWidth);
+    }
+  }, [containerWidth]);
+
+  const handleToolsViewportLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextWidth = Math.round(event.nativeEvent.layout.width);
+    if (nextWidth <= 0) return;
+    setToolsScrollMetrics((prev) =>
+      Math.abs(prev.viewportWidth - nextWidth) < 2 ? prev : { ...prev, viewportWidth: nextWidth }
+    );
+  }, []);
+
+  const handleToolsContentSize = useCallback((width: number) => {
+    const nextWidth = Math.round(width);
+    if (nextWidth <= 0) return;
+    setToolsScrollMetrics((prev) =>
+      Math.abs(prev.contentWidth - nextWidth) < 2 ? prev : { ...prev, contentWidth: nextWidth }
+    );
+  }, []);
+
+  const handleToolsScroll = useCallback((event: any) => {
+    const nextX = Math.max(0, Math.round(event?.nativeEvent?.contentOffset?.x ?? 0));
+    setToolsScrollMetrics((prev) =>
+      Math.abs(prev.scrollX - nextX) < 2 ? prev : { ...prev, scrollX: nextX }
+    );
+  }, []);
+
+  const canScrollToolsLeft = toolsScrollMetrics.scrollX > 4;
+  const canScrollToolsRight =
+    toolsScrollMetrics.contentWidth > toolsScrollMetrics.viewportWidth + 4 &&
+    toolsScrollMetrics.contentWidth - toolsScrollMetrics.viewportWidth - toolsScrollMetrics.scrollX > 4;
+  const toolsFadeMask =
+    Platform.OS === 'web'
+      ? canScrollToolsLeft && canScrollToolsRight
+        ? 'linear-gradient(to right, transparent 0, black 20px, black calc(100% - 20px), transparent 100%)'
+        : canScrollToolsRight
+          ? 'linear-gradient(to right, black 0, black calc(100% - 20px), transparent 100%)'
+          : canScrollToolsLeft
+            ? 'linear-gradient(to right, transparent 0, black 20px, black 100%)'
+            : undefined
+      : undefined;
+  const toolsFadeStyle = toolsFadeMask
+    ? ({ maskImage: toolsFadeMask, WebkitMaskImage: toolsFadeMask } as Record<string, unknown>)
+    : null;
+
+  const isCompactModeTabs = containerWidth > 0 && containerWidth < 390;
 
   const inputRef = useRef<any>(null);
   const selectionRef = useRef<TextSelectionRange>({
@@ -234,12 +291,16 @@ export default function MarkdownEditor({
       value: 'write',
       label: 'Write',
       icon: 'edit',
+      iconOnly: isCompactModeTabs,
+      tooltip: 'Write',
       testID: testID ? `${testID}-tab-write` : undefined,
     },
     {
       value: 'preview',
       label: 'Preview',
       icon: 'eye',
+      iconOnly: isCompactModeTabs,
+      tooltip: 'Preview',
       testID: testID ? `${testID}-tab-preview` : undefined,
     },
   ];
@@ -308,6 +369,7 @@ export default function MarkdownEditor({
   return (
     <View
       testID={testID ? `${testID}-container` : undefined}
+      onLayout={handleContainerLayout}
       style={[styles.container, showTooltip ? styles.containerTooltipActive : null, containerStyle]}
     >
       {renderLabel()}
@@ -339,37 +401,45 @@ export default function MarkdownEditor({
             style={styles.toolbar}
           >
             {mode === 'write' ? (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="always"
-                style={styles.toolsScroll}
-                contentContainerStyle={styles.toolsRow}
+              <View
+                onLayout={handleToolsViewportLayout}
+                style={[styles.toolsViewport, toolsFadeStyle]}
               >
-                {visibleToolbarItems.map((item) => (
-                  <React.Fragment key={item.action}>
-                    {item.dividerBefore ? <View style={styles.toolDivider} /> : null}
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      icon={item.icon}
-                      iconOnly
-                      tooltip={item.tooltip}
-                      accessibilityLabel={`${item.label}${accessibilityLabel ? ` (${accessibilityLabel})` : ''}`}
-                      testID={testID ? `${testID}-btn-${item.action}` : undefined}
-                      onPress={() => handleFormat(item.action)}
-                      {...(Platform.OS === 'web'
-                        ? ({
-                            onMouseDown: (e: any) => {
-                              e?.preventDefault?.();
-                            },
-                          } as Record<string, unknown>)
-                        : null)}
-                      style={styles.toolButton}
-                    />
-                  </React.Fragment>
-                ))}
-              </ScrollView>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="always"
+                  onScroll={handleToolsScroll}
+                  onContentSizeChange={handleToolsContentSize}
+                  scrollEventThrottle={16}
+                  style={styles.toolsScroll}
+                  contentContainerStyle={styles.toolsRow}
+                >
+                  {visibleToolbarItems.map((item) => (
+                    <React.Fragment key={item.action}>
+                      {item.dividerBefore ? <View style={styles.toolDivider} /> : null}
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        icon={item.icon}
+                        iconOnly
+                        tooltip={item.tooltip}
+                        accessibilityLabel={`${item.label}${accessibilityLabel ? ` (${accessibilityLabel})` : ''}`}
+                        testID={testID ? `${testID}-btn-${item.action}` : undefined}
+                        onPress={() => handleFormat(item.action)}
+                        {...(Platform.OS === 'web'
+                          ? ({
+                              onMouseDown: (e: any) => {
+                                e?.preventDefault?.();
+                              },
+                            } as Record<string, unknown>)
+                          : null)}
+                        style={styles.toolButton}
+                      />
+                    </React.Fragment>
+                  ))}
+                </ScrollView>
+              </View>
             ) : (
               <View style={styles.previewModeBanner}>
                 <Icon name="eye" size={theme.sizes.iconSm - 2} color={theme.colors.primary} />
@@ -379,6 +449,7 @@ export default function MarkdownEditor({
               </View>
             )}
 
+            <View style={styles.toolsModeDivider} />
             <View style={styles.modeToggleWrap}>
               <Tabs
                 variant="segmented"
@@ -545,14 +616,25 @@ const styles = StyleSheet.create({
     minHeight: theme.sizes.controlMd,
     flexWrap: 'nowrap',
   },
-  toolsScroll: {
+  toolsViewport: {
     flex: 1,
     minWidth: 0,
+    overflow: 'hidden',
+  },
+  toolsScroll: {
+    width: '100%',
   },
   toolsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 1,
+    paddingRight: theme.spacing.xs,
+  },
+  toolsModeDivider: {
+    width: theme.sizes.borderWidth,
+    height: theme.sizes.iconMd,
+    backgroundColor: theme.colors.borderLight,
+    flexShrink: 0,
   },
   toolButton: {
     borderRadius: theme.radii.sm,

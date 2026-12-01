@@ -6,10 +6,9 @@ import {
   Pressable,
 } from 'react-native';
 import { theme } from '../../constants/theme';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 import {
   ThemedText,
-  Button,
-  Chip,
   Icon,
   Input,
   ValidatedDateInput,
@@ -18,6 +17,9 @@ import {
   SkeletonList,
   ErrorState,
 } from '../ui';
+import Button from '../ui/Button';
+import Chip from '../ui/Chip';
+import Switch from '../ui/Switch';
 import { notify } from '../../utils/feedback';
 import {
   CUSTOM_VACCINE_CODE,
@@ -57,6 +59,7 @@ export default function HistoricalVaccineModal({
   onRecordHistoricalVaccine,
   onSuccess,
 }: HistoricalVaccineModalProps) {
+  const { isCompact } = useBreakpoint();
   const initialCohort = resolveInitialVaccineCohort(demographics, patient, preferredCohort);
   const [selectedCohort, setSelectedCohort] = useState<VaccineCohortKey>(initialCohort);
 
@@ -305,18 +308,14 @@ export default function HistoricalVaccineModal({
         </ThemedText>
         <View style={styles.chipRow}>
           {cohorts.map((c) => (
-            <Pressable
+            <Chip
               key={c.key}
+              label={c.modalLabel}
+              selected={selectedCohort === c.key}
+              tone="primary"
+              size="sm"
               onPress={() => handleCohortChange(c.key)}
-              style={[styles.cohortChip, selectedCohort === c.key && styles.cohortChip_active]}
-            >
-              <ThemedText
-                variant="smallBold"
-                color={selectedCohort === c.key ? theme.colors.onPrimary : theme.colors.textSecondary}
-              >
-                {c.modalLabel}
-              </ThemedText>
-            </Pressable>
+            />
           ))}
         </View>
       </View>
@@ -327,31 +326,22 @@ export default function HistoricalVaccineModal({
           <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
             2. Select Vaccine ({vaccinesLoading && currentVaccineList.length === 0 ? 'Loading...' : `${currentVaccineList.length} available`}) *
           </ThemedText>
-          <Pressable
+          <Button
             testID="toggle-custom-historical-vaccine-btn"
-            accessibilityRole="button"
+            size="xs"
+            variant={isCustomVaccine ? 'primarySubtle' : 'outline'}
+            icon={isCustomVaccine ? 'list' : 'plus'}
+            title={isCustomVaccine ? 'Choose from Category List' : 'Custom / Unlisted Vaccine'}
             onPress={handleToggleCustomMode}
-            style={[styles.customVaccinePill, isCustomVaccine && styles.customVaccinePillActive]}
-          >
-            <Icon
-              name={isCustomVaccine ? 'list' : 'plus'}
-              size={theme.sizes.iconSm}
-              color={isCustomVaccine ? theme.colors.primaryDark : theme.colors.primary}
-            />
-            <ThemedText
-              variant="captionBold"
-              color={isCustomVaccine ? theme.colors.primaryDark : theme.colors.primary}
-            >
-              {isCustomVaccine ? 'Choose from Category List' : 'Custom / Unlisted Vaccine'}
-            </ThemedText>
-          </Pressable>
+          />
         </View>
 
         {isCustomVaccine ? (
           <View style={styles.customVaccineBox}>
             <Input
               testID="custom-historical-vaccine-name-input"
-              label="Vaccine Name (Not in Category List) *"
+              label="Vaccine Name (Not in Category List)"
+              required
               placeholder="Enter vaccine name..."
               maxLength={150}
               value={customVaccineName}
@@ -435,10 +425,10 @@ export default function HistoricalVaccineModal({
       </View>
 
       {/* Administered Date & Dose Sequence Row */}
-      <View style={styles.twoColumnRow}>
-        <View style={styles.halfCol}>
+      <View style={[styles.twoColumnRow, isCompact && styles.twoColumnRowCompact]}>
+        <View style={isCompact ? styles.fullCol : styles.halfCol}>
           <ValidatedDateInput
-            label="Date Administered *"
+            label="Date Administered"
             required
             boundaryMode="pastOrToday"
             placeholder="YYYY-MM-DD"
@@ -447,9 +437,10 @@ export default function HistoricalVaccineModal({
           />
         </View>
 
-        <View style={styles.halfCol}>
+        <View style={isCompact ? styles.fullCol : styles.halfCol}>
           <Input
-            label="Dose Sequence Number *"
+            label="Dose Sequence Number"
+            required
             placeholder="1"
             keyboardType="numeric"
             value={doseSequence}
@@ -459,8 +450,8 @@ export default function HistoricalVaccineModal({
       </View>
 
       {/* Series Completed & Historical Facility */}
-      <View style={styles.twoColumnRow}>
-        <View style={styles.halfCol}>
+      <View style={[styles.twoColumnRow, isCompact && styles.twoColumnRowCompact]}>
+        <View style={isCompact ? styles.fullCol : styles.halfCol}>
           <Input
             label="Outside Clinic / Facility Name"
             placeholder="e.g. City Health Center, Private Pedia"
@@ -469,8 +460,8 @@ export default function HistoricalVaccineModal({
           />
         </View>
 
-        <View style={[styles.halfCol, styles.switchContainer]}>
-          <View style={styles.flex1}>
+        <View style={[isCompact ? styles.fullCol : styles.halfCol, styles.switchContainer]}>
+          <View style={styles.switchTextWrap}>
             <ThemedText variant="smallBold" color={theme.colors.text}>
               Series Completed?
             </ThemedText>
@@ -478,14 +469,11 @@ export default function HistoricalVaccineModal({
               Mark full immunization series
             </ThemedText>
           </View>
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityState={{ checked: isSeriesCompleted }}
-            onPress={() => setIsSeriesCompleted(!isSeriesCompleted)}
-            style={[styles.toggleTrack, isSeriesCompleted && styles.toggleTrackActive]}
-          >
-            <View style={[styles.toggleThumb, isSeriesCompleted && styles.toggleThumbActive]} />
-          </Pressable>
+          <Switch
+            value={isSeriesCompleted}
+            onValueChange={setIsSeriesCompleted}
+            accessibilityLabel="Series completed"
+          />
         </View>
       </View>
 
@@ -601,33 +589,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
-  cohortChip: {
-    paddingVertical: theme.spacing.xs + 2,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-  },
-  cohortChip_active: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
-  customVaccinePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm + 2,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.primarySubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
-  },
-  customVaccinePillActive: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-  },
   customVaccineBox: {
     padding: theme.spacing.md,
     borderRadius: theme.radii.md,
@@ -650,18 +611,6 @@ const styles = StyleSheet.create({
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
     gap: theme.spacing.sm,
-  },
-  smallChip: {
-    paddingVertical: theme.spacing.xs + 2,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-  },
-  smallChip_active: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
   },
   vaccineListContainer: {
     maxHeight: 192,
@@ -704,8 +653,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: theme.spacing.lg,
   },
+  twoColumnRowCompact: {
+    flexDirection: 'column',
+    gap: theme.spacing.md,
+  },
   halfCol: {
     flex: 1,
+    minWidth: 0,
+  },
+  fullCol: {
+    width: '100%',
     minWidth: 0,
   },
   textInput: {
@@ -735,32 +692,14 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.borderLight,
     gap: theme.spacing.sm,
   },
-  toggleTrack: {
-    width: 44,
-    height: 24,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    justifyContent: 'center',
-    paddingHorizontal: 2,
-  },
-  toggleTrackActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
-  toggleThumb: {
-    width: 18,
-    height: 18,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.borderDark,
-  },
-  toggleThumbActive: {
-    alignSelf: 'flex-end',
-    backgroundColor: theme.colors.onPrimary,
+  switchTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: theme.spacing.sm,
   },
   modalFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     gap: theme.spacing.sm,

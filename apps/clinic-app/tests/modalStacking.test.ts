@@ -545,7 +545,7 @@ describe('Modal Stacking System — Nested & Layered Modals', () => {
           labOrders: [],
         })
       );
-      expect(markup).toContain('Verbal Readback Acknowledgment');
+      expect(markup).toContain('Critical Value Verbal Readback');
     });
 
     test('StatutoryImmunizationsTab AEFI modal participates in modal stack', () => {

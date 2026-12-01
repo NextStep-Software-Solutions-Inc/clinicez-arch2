@@ -1364,7 +1364,7 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
         '../components/layout/WorkstationSidebar.tsx',
         '../components/layout/MobileBottomTabBar.tsx',
         '../components/layout/ClinicHeaderBar.tsx',
-        '../components/consultation/PlanManagementCard.tsx',
+        '../components/ui/Tabs.tsx',
         '../components/patient/PhilHealthCoverageModal.tsx',
         '../components/screening/HealthScreeningModal.tsx',
       ];
@@ -1372,6 +1372,11 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
         const src = fs.readFileSync(path.resolve(__dirname, rel), 'utf8');
         expect(src).toContain('theme.shadows.brandSubtle');
       }
+      const planMgmtSrc = fs.readFileSync(
+        path.resolve(__dirname, '../components/consultation/PlanManagementCard.tsx'),
+        'utf8',
+      );
+      expect(planMgmtSrc).toContain('<Tabs');
 
       // Verify ClinicHeaderBar (#72): subscribes to subscribeActiveTheme, tints Header Title ONLY (not subtitle),
       // and tints Search Bar + Message & Bell icons with brand shadows

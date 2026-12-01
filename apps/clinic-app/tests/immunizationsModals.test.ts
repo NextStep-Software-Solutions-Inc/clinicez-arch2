@@ -480,9 +480,10 @@ describe('Milestone M3: Backend-Driven Statutory Immunizations & Clinical Modals
       expect(inferPreferredVaccineRoute('C01', 'BCG', sampleRoutes)).toBe('Intradermal (ID)');
       expect(inferPreferredVaccineRoute('C09', 'Hepatitis B1', sampleRoutes)).toBe('Intramuscular (IM)');
 
-      expect(html).toContain('Lot / Batch Number *');
-      expect(html).toContain('Expiration Date *');
-      expect(html).toContain('Administering Staff Name *');
+      const plainText = html.replace(/<[^>]+>/g, '');
+      expect(plainText).toContain('Lot / Batch Number *');
+      expect(plainText).toContain('Expiration Date *');
+      expect(plainText).toContain('Administering Staff Name *');
     });
 
     test('renders loading skeleton, error state with retry, and zero-static-array empty fallback cleanly', () => {
@@ -558,9 +559,10 @@ describe('Milestone M3: Backend-Driven Statutory Immunizations & Clinical Modals
         })
       );
 
+      const plainText = html.replace(/<[^>]+>/g, '');
       expect(html).toContain('Add Historical Vaccine');
       expect(html).toContain('Record vaccines received outside this facility');
-      expect(html).toContain('Date Administered *');
+      expect(plainText).toContain('Date Administered *');
       expect(html).toContain('Outside Clinic / Facility Name');
       expect(html).toContain('Series Completed?');
       expect(html).toContain('Save Historical Vaccine');

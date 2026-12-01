@@ -204,6 +204,7 @@ const styles = StyleSheet.create({
   },
   rightAction: {
     flexShrink: 0,
+    maxWidth: '100%',
   },
   content: {
     gap: theme.spacing.md,

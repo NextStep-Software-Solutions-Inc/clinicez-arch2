@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { theme } from '@constants/theme';
-import { Modal, Input, Button, ThemedText } from '@ui';
+import { Modal, Input, Button } from '@ui';
+import Chip from './ui/Chip';
 import { Alert } from '@utils/feedback';
+import { useBreakpoint } from '../utils/useBreakpoint';
 import { clinicService, PrescriptionSlipData, RecordExternalDispensePayload } from '../services/clinicService';
 
 interface RecordExternalDispenseModalProps {
@@ -20,6 +22,7 @@ export default function RecordExternalDispenseModal({
   prescriptionNumber,
   onSuccess,
 }: RecordExternalDispenseModalProps) {
+  const { isCompact } = useBreakpoint();
   const [pharmacyName, setPharmacyName] = useState('');
   // Drugstores this clinic has already used (learned from its own records; there is no built-in list).
   const [recentPharmacies, setRecentPharmacies] = useState<string[]>([]);
@@ -84,17 +87,15 @@ export default function RecordExternalDispenseModal({
   const renderChip = (label: string, value: string, text: string = label) => {
     const isSelected = pharmacyName === value;
     return (
-      <Pressable
+      <Chip
         key={value}
-        style={[styles.chip, isSelected && styles.chipActive]}
+        label={text}
+        selected={isSelected}
+        tone="primary"
+        size="md"
         onPress={() => setPharmacyName(value)}
         accessibilityRole="button"
-        accessibilityState={{ selected: isSelected }}
-      >
-        <ThemedText variant="captionBold" color={isSelected ? theme.colors.onPrimary : theme.colors.textSecondary}>
-          {text}
-        </ThemedText>
-      </Pressable>
+      />
     );
   };
 
@@ -123,7 +124,8 @@ export default function RecordExternalDispenseModal({
         />
         {recentPharmacies.length > 0 ? (
           <View style={styles.chipRow}>{recentPharmacies.map((p) => renderChip(p, p))}</View>
-        ) : null}      </View>
+        ) : null}
+      </View>
 
       <Input
         label="Branch location"
@@ -141,16 +143,16 @@ export default function RecordExternalDispenseModal({
         helperText="Required for BIR and PhilHealth audit compliance."
       />
 
-      <View style={styles.twoColRow}>
+      <View style={[styles.twoColRow, isCompact && styles.twoColRowStacked]}>
         <Input
-          containerStyle={styles.col}
+          containerStyle={isCompact ? styles.colFull : styles.col}
           label="Dispensing pharmacist"
           placeholder="Name and title"
           value={pharmacistName}
           onChangeText={setPharmacistName}
         />
         <Input
-          containerStyle={styles.col}
+          containerStyle={isCompact ? styles.colFull : styles.col}
           label="Pharmacist PRC license no."
           placeholder="PRC license number"
           value={pharmacistPrc}
@@ -179,27 +181,24 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
-  chip: {
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.borderDark,
-    borderWidth: theme.sizes.borderWidth,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radii.full,
-  },
-  chipActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
   twoColRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: theme.spacing.md,
+  },
+  twoColRowStacked: {
+    flexDirection: 'column',
   },
   col: {
     flex: 1,
+    minWidth: 160,
+  },
+  colFull: {
+    width: '100%',
   },
   footer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     gap: theme.spacing.sm,

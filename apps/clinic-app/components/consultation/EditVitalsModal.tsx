@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { View, StyleSheet, Alert } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
 import ErrorState from '../ui/ErrorState';
@@ -228,7 +228,7 @@ export default function EditVitalsModal({
 
   const handleSave = async (escalateToDoctor: boolean = false) => {
     if (!queueItemId) {
-      Alert.alert('Cannot update vitals', 'Active queue item ID is missing for this consultation.');
+      notify.error('Active queue item ID is missing for this consultation.');
       return;
     }
 
@@ -277,7 +277,7 @@ export default function EditVitalsModal({
     ].some((v) => v !== null) || !!visualAcuityLeft || !!visualAcuityRight;
 
     if (!hasAnyVital) {
-      Alert.alert('No vitals entered', 'Enter at least one vital sign before saving.');
+      notify.warning('Enter at least one vital sign before saving.');
       return;
     }
 
@@ -528,6 +528,7 @@ const styles = StyleSheet.create({
   modalFooter: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    alignItems: 'center',
     justifyContent: 'flex-end',
     gap: theme.spacing.sm,
   },

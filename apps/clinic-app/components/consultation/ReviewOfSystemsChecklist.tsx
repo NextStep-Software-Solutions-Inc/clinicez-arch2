@@ -1,8 +1,10 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { View, StyleSheet, Pressable, TextInput } from 'react-native';
+import { View, StyleSheet } from 'react-native';
+import { Card, CardHeader, CardContent } from '../ui/Card';
 import ThemedText from '../ui/ThemedText';
 import Badge from '../ui/Badge';
-import Icon from '../ui/Icon';
+import Chip from '../ui/Chip';
+import SearchBar from '../ui/SearchBar';
 import Input from '../ui/Input';
 import { theme } from '../../constants/theme';
 import type { EncounterReviewOfSystemsItemDto } from '../../services/clinicService';
@@ -154,51 +156,20 @@ export default function ReviewOfSystemsChecklist({
     );
   };
 
-  return (
-    <View style={[styles.wrapper, !embedded && styles.cardContainer]}>
-      <View style={styles.headerRow}>
-        <View style={styles.headerTextArea}>
-          {!embedded ? (
-            <ThemedText variant="bodyBold">Presenting Symptoms</ThemedText>
-          ) : null}
-          <ThemedText variant="small" color={theme.colors.textMuted}>
-            Select the symptoms reported during this visit. Each selection is added to the notes below.
-          </ThemedText>
-        </View>
-        {!embedded || items.length > 0 ? (
-          <Badge
-            variant={items.length > 0 ? 'primary' : 'neutral'}
-            size="sm"
-            label={`${items.length} selected`}
-          />
-        ) : null}
-      </View>
-
+  const checklistBody = (
+    <>
       {/* Search Filter */}
-      <View style={styles.searchBox}>
-        <Icon name="search" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-        <TextInput
-          value={filterText}
-          onChangeText={setFilterText}
-          placeholder="Search symptoms (e.g. fever, cough, chest pain)..."
-          placeholderTextColor={theme.colors.textMuted}
-          style={styles.searchInput}
-          editable={!disabled}
-          accessibilityLabel="Search symptoms"
-        />
-        {filterText ? (
-          <Pressable
-            onPress={() => setFilterText('')}
-            accessibilityRole="button"
-            accessibilityLabel="Clear symptom search"
-            hitSlop={theme.spacing.xs}
-          >
-            <Icon name="close" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-          </Pressable>
-        ) : null}
-      </View>
+      <SearchBar
+        size="sm"
+        value={filterText}
+        onChangeText={setFilterText}
+        placeholder="Search symptoms (e.g. fever, cough, chest pain)..."
+        disabled={disabled}
+        accessibilityLabel="Search symptoms"
+        clearAccessibilityLabel="Clear symptom search"
+      />
 
-      {/* Unified Symptom Chips (matches ToggleChip styling) */}
+      {/* Unified Symptom Chips */}
       <View style={styles.chipsRow}>
         {loading && options.length === 0 ? (
           <ThemedText variant="small" color={theme.colors.textMuted}>
@@ -212,31 +183,16 @@ export default function ReviewOfSystemsChecklist({
           filteredOptions.map((opt) => {
             const isSelected = activeCodes.has(opt.code);
             return (
-              <Pressable
+              <Chip
                 key={opt.code}
-                accessibilityRole="button"
-                accessibilityState={{ selected: isSelected, disabled }}
+                label={opt.label}
+                selected={isSelected}
                 disabled={disabled}
+                tone="primary"
+                size="sm"
+                icon={isSelected ? 'check' : 'plus'}
                 onPress={() => toggleItem(opt.code, opt.label)}
-                style={({ pressed }) => [
-                  styles.chip,
-                  isSelected ? styles.chipSelected : styles.chipIdle,
-                  pressed && !disabled && styles.chipPressed,
-                  disabled && styles.chipDisabled,
-                ]}
-              >
-                <Icon
-                  name={isSelected ? 'check' : 'plus'}
-                  size={theme.sizes.iconSm}
-                  color={isSelected ? theme.colors.primaryDark : theme.colors.textMuted}
-                />
-                <ThemedText
-                  variant="small"
-                  color={isSelected ? theme.colors.primaryDark : theme.colors.textSecondary}
-                >
-                  {opt.label}
-                </ThemedText>
-              </Pressable>
+              />
             );
           })
         )}
@@ -263,21 +219,57 @@ export default function ReviewOfSystemsChecklist({
           editable={!disabled}
         />
       ) : null}
+    </>
+  );
+
+  if (!embedded) {
+    return (
+      <Card style={styles.standaloneCard}>
+        <CardHeader
+          title="Presenting Symptoms"
+          icon="listChecks"
+          subtitle="Select the symptoms reported during this visit. Each selection is added to the notes below."
+          rightAction={
+            <Badge
+              variant={items.length > 0 ? 'primary' : 'neutral'}
+              size="sm"
+              label={`${items.length} selected`}
+            />
+          }
+        />
+        <CardContent style={styles.wrapper}>{checklistBody}</CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <View style={styles.wrapper}>
+      <View style={styles.headerRow}>
+        <View style={styles.headerTextArea}>
+          <ThemedText variant="small" color={theme.colors.textMuted}>
+            Select the symptoms reported during this visit. Each selection is added to the notes below.
+          </ThemedText>
+        </View>
+        {items.length > 0 ? (
+          <Badge
+            variant="primary"
+            size="sm"
+            label={`${items.length} selected`}
+          />
+        ) : null}
+      </View>
+      {checklistBody}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  standaloneCard: {
+    width: '100%',
+  },
   wrapper: {
     width: '100%',
     gap: theme.spacing.sm,
-  },
-  cardContainer: {
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border,
-    borderWidth: theme.sizes.borderWidth,
-    borderRadius: theme.radii.lg,
-    padding: theme.spacing.md,
   },
   headerRow: {
     flexDirection: 'row',
@@ -289,50 +281,9 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: theme.spacing.xs,
   },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: theme.sizes.controlSm,
-    paddingHorizontal: theme.spacing.sm,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceSubtle,
-    gap: theme.spacing.xs,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: theme.fontSizes.sm,
-    color: theme.colors.text,
-    paddingVertical: theme.spacing.xs,
-  },
   chipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: theme.spacing.sm,
-  },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    minHeight: theme.sizes.controlSm,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderWidth: theme.sizes.borderWidth,
-    borderRadius: theme.radii.md,
-  },
-  chipIdle: {
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.borderDark,
-  },
-  chipSelected: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-  },
-  chipPressed: {
-    opacity: 0.85,
-  },
-  chipDisabled: {
-    opacity: 0.6,
+    gap: theme.spacing.xs + 2,
   },
 });

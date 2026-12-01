@@ -8,9 +8,12 @@ import {
   Input,
   Select,
   type SelectOption,
-  SegmentedControl,
 } from '../ui';
 import Button from '../ui/Button';
+import SearchBar from '../ui/SearchBar';
+import Tabs from '../ui/Tabs';
+import Chip from '../ui/Chip';
+import EmptyState from '../ui/EmptyState';
 import { theme } from '../../constants/theme';
 import { PERMISSIONS } from '../../constants/permissions';
 import {
@@ -131,6 +134,16 @@ export const EMPTY_EXISTING_ORDERS: readonly ExistingOrderItemContext[] = Object
 export const EMPTY_ROOMS: readonly ClinicRoom[] = Object.freeze([]);
 
 const IN_HOUSE_RAPID_TEST_REGEX = /fingerstick|ecg|dipstick|rapid|rbs|urinalysis/i;
+const DENTAL_CATALOG_ITEM_REGEX =
+  /\b(dental|tooth|teeth|oral prophylaxis|odontectomy|root canal|pulpectomy|endodont\w*|periodont\w*|orthodont\w*|denture|gingiv\w*|composite filling|amalgam|fluoride varnish|sealant|scaling\s*(?:&|and)\s*polishing)\b/i;
+
+function isDentalCatalogItem(item: ClinicServiceItem): boolean {
+  const category = (item.category || '').toLowerCase();
+  if (category.includes('dental')) return true;
+  const serviceType = ((item as { serviceType?: string }).serviceType || '').toLowerCase();
+  if (serviceType.includes('dental')) return true;
+  return DENTAL_CATALOG_ITEM_REGEX.test(item.name || '');
+}
 
 function getHeuristicFulfillmentMode(item: ClinicServiceItem): FulfillmentMode {
   const isDiagnostic = (item.category || '').toLowerCase().includes('diagnostic');
@@ -533,12 +546,13 @@ export function OrderCatalogSearchModal({
           </View>
         ) : null}
         {/* Search input */}
-        <Input
+        <SearchBar
+          size="sm"
           placeholder="Search by name, code, PhilHealth code, or description..."
-          leftIcon="search"
           value={searchQuery}
           onChangeText={setSearchQuery}
-          testID={`${testID}-search-input`}
+          inputTestID={`${testID}-search-input`}
+          testID={`${testID}-search-bar`}
         />
 
         {/* Category Tabs */}
@@ -547,10 +561,13 @@ export function OrderCatalogSearchModal({
             <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
               Filter Category:
             </ThemedText>
-            <SegmentedControl<CategoryTab>
+            <Tabs<CategoryTab>
+              variant="segmented"
+              size="sm"
               options={availableCategoryTabs}
               value={selectedCategory}
               onChange={setSelectedCategory}
+              accessibilityLabel="Filter category"
             />
           </View>
         ) : null}
@@ -577,19 +594,17 @@ export function OrderCatalogSearchModal({
           showsVerticalScrollIndicator
         >
           {filteredCatalog.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Icon name="search" size={theme.sizes.iconLg} color={theme.colors.textLight} />
-              <ThemedText variant="bodyBold" color={theme.colors.textMuted}>
-                No matching catalog items found
-              </ThemedText>
-              <ThemedText variant="caption" color={theme.colors.textLight}>
-                Try adjusting your search query or switching the category tab.
-              </ThemedText>
-            </View>
+            <EmptyState
+              icon="search"
+              title="No matching catalog items found"
+              description="Try adjusting your search query or switching the category tab."
+              style={styles.emptyState}
+            />
           ) : (
             filteredCatalog.map((item) => {
               const isSelected = selectedItem?.id === item.id;
               const isItemDiag = (item.category || '').toLowerCase().includes('diagnostic');
+              const isItemDental = isDentalCatalogItem(item);
               const isItemOrdered =
                 alreadyOrderedNames.some((n) => n.toLowerCase() === item.name.toLowerCase()) ||
                 alreadyOrderedCodes.some((c) => c.toLowerCase() === item.code.toLowerCase());
@@ -613,9 +628,11 @@ export function OrderCatalogSearchModal({
                           ? 'checkCircle'
                           : isItemOrdered
                           ? 'edit'
+                          : isItemDental
+                          ? 'tooth'
                           : isItemDiag
                           ? 'lab'
-                          : 'medical'
+                          : 'bandage'
                       }
                       size={theme.sizes.iconSm}
                       color={
@@ -684,7 +701,7 @@ export function OrderCatalogSearchModal({
                   size={theme.sizes.iconSm}
                   color={isSelectedAlreadyOrdered ? theme.colors.warningText : theme.colors.primary}
                 />
-                <ThemedText variant="smallBold" color={theme.colors.text}>
+                <ThemedText variant="smallBold" color={theme.colors.text} style={styles.configHeaderTitle}>
                   {isSelectedAlreadyOrdered ? 'Edit Order:' : 'Configure Order:'} {selectedItem.name}
                 </ThemedText>
               </View>
@@ -702,10 +719,13 @@ export function OrderCatalogSearchModal({
                 <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                   Fulfillment Mode
                 </ThemedText>
-                <SegmentedControl<FulfillmentMode>
+                <Tabs<FulfillmentMode>
+                  variant="segmented"
+                  size="sm"
                   options={FULFILLMENT_OPTIONS}
                   value={fulfillmentMode}
                   onChange={setFulfillmentMode}
+                  accessibilityLabel="Fulfillment mode"
                 />
                 <ThemedText variant="caption" color={theme.colors.textMuted}>
                   {fulfillmentMode === 'in_house'
@@ -725,25 +745,16 @@ export function OrderCatalogSearchModal({
                   {targetRooms.map((room) => {
                     const isSelected = selectedRoomId === room.id;
                     return (
-                      <Pressable
+                      <Chip
                         key={room.id}
-                        style={[
-                          styles.instructionChip,
-                          isSelected && styles.instructionChipActive,
-                        ]}
+                        label={room.name}
+                        selected={isSelected}
+                        tone="primary"
+                        size="sm"
                         onPress={() => setSelectedRoomId(room.id)}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: isSelected }}
                         accessibilityLabel={`Assign to ${room.name}`}
                         testID={`${testID}-room-option-${room.id}`}
-                      >
-                        <ThemedText
-                          variant="captionBold"
-                          color={isSelected ? theme.colors.primaryDark : theme.colors.textSecondary}
-                        >
-                          {room.name}
-                        </ThemedText>
-                      </Pressable>
+                      />
                     );
                   })}
                 </View>
@@ -799,19 +810,14 @@ export function OrderCatalogSearchModal({
                   (chip) => {
                     const isActive = instructions.includes(chip);
                     return (
-                      <Pressable
+                      <Chip
                         key={chip}
-                        style={[styles.instructionChip, isActive && styles.instructionChipActive]}
+                        label={chip}
+                        selected={isActive}
+                        tone="primary"
+                        size="sm"
                         onPress={() => handleToggleChip(chip)}
-                        accessibilityRole="button"
-                      >
-                        <ThemedText
-                          variant="captionBold"
-                          color={isActive ? theme.colors.primaryDark : theme.colors.textSecondary}
-                        >
-                          {chip}
-                        </ThemedText>
-                      </Pressable>
+                      />
                     );
                   }
                 )}
@@ -891,11 +897,14 @@ const styles = StyleSheet.create({
   },
   modalFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     justifyContent: 'flex-end',
     gap: theme.spacing.sm,
   },
   filterRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: theme.spacing.sm,
@@ -918,10 +927,9 @@ const styles = StyleSheet.create({
     gap: theme.spacing.xs,
   },
   emptyState: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: theme.spacing.xl,
-    gap: theme.spacing.xs,
+    padding: theme.spacing.lg,
+    borderWidth: 0,
+    backgroundColor: theme.colors.transparent,
   },
   itemRow: {
     flexDirection: 'row',
@@ -954,6 +962,7 @@ const styles = StyleSheet.create({
   },
   itemInfoCol: {
     flex: 1,
+    minWidth: 0,
     gap: theme.spacing.xs,
   },
   itemTitleRow: {
@@ -976,8 +985,10 @@ const styles = StyleSheet.create({
   },
   configHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.xs,
     paddingBottom: theme.spacing.xs,
     borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.borderLight,
@@ -987,6 +998,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.xs,
     flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
+  },
+  configHeaderTitle: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
   },
   configFieldSection: {
     gap: theme.spacing.xs,
@@ -995,18 +1013,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
-  },
-  instructionChip: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
-    backgroundColor: theme.colors.surface,
-  },
-  instructionChipActive: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primaryLight,
   },
   pricePreviewCard: {
     borderWidth: theme.sizes.borderWidth,
@@ -1018,12 +1024,14 @@ const styles = StyleSheet.create({
   },
   pricePreviewRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: theme.spacing.sm,
   },
   pricePreviewValueRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing.xs,
   },

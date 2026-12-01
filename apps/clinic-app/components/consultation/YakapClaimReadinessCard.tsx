@@ -2,13 +2,13 @@ import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import {
   ThemedText,
-  Badge,
   Button,
   Card,
   CardHeader,
   CardContent,
   Icon,
 } from '../ui';
+import ProgressBar from '../ui/ProgressBar';
 import { theme } from '../../constants/theme';
 import { notify } from '../../utils/feedback';
 import type { YakapClaimReadinessDto } from '../../services/clinicService';
@@ -297,7 +297,7 @@ export const YakapClaimReadinessCard: React.FC<YakapClaimReadinessCardProps> = (
     <Card style={[styles.card, isReady ? styles.cardReady : styles.cardIncomplete]}>
       <CardHeader
         title="PhilHealth Yakap Claim Readiness"
-        icon="shield"
+        icon="yakap"
         subtitle="Pre-flight consultation and claim readiness checklist"
         rightAction={
           <View style={styles.headerRight}>
@@ -319,15 +319,12 @@ export const YakapClaimReadinessCard: React.FC<YakapClaimReadinessCardProps> = (
       <CardContent style={styles.content}>
         {/* Progress Metric */}
         <View style={styles.progressContainer}>
-          <View style={styles.progressBarBackground}>
-            <View
-              style={[
-                styles.progressBarFill,
-                { width: `${(passedCount / 10) * 100}%` },
-                isReady ? styles.progressBarFillSuccess : styles.progressBarFillWarning,
-              ]}
-            />
-          </View>
+          <ProgressBar
+            progress={(passedCount / 10) * 100}
+            color={isReady ? theme.colors.success : theme.colors.warning}
+            trackColor={theme.colors.surfaceSubtle}
+            height={theme.spacing.sm}
+          />
           <ThemedText
             variant="captionBold"
             color={isReady ? theme.colors.successText : theme.colors.warningText}
@@ -373,7 +370,7 @@ export const YakapClaimReadinessCard: React.FC<YakapClaimReadinessCardProps> = (
                   title="Fix"
                   size="sm"
                   variant="outline"
-                  icon="arrowRight"
+                  rightIcon="arrowRight"
                   onPress={() => onJumpToSection(item.sectionKey)}
                 />
               )}
@@ -471,22 +468,6 @@ const styles = StyleSheet.create({
   progressContainer: {
     marginBottom: theme.spacing.md,
     gap: theme.spacing.xs,
-  },
-  progressBarBackground: {
-    height: 8,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surfaceSubtle,
-    overflow: 'hidden',
-  },
-  progressBarFill: {
-    height: '100%',
-    borderRadius: theme.radii.full,
-  },
-  progressBarFillSuccess: {
-    backgroundColor: theme.colors.success,
-  },
-  progressBarFillWarning: {
-    backgroundColor: theme.colors.warning,
   },
   conditionsGrid: {
     gap: theme.spacing.xs,

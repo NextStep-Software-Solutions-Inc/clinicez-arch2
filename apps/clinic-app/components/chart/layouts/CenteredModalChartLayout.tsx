@@ -5,9 +5,9 @@ import { ensureChartMotionStyles } from '../chartMotion';
 import {
   ThemedText,
   Badge,
-  Tabs,
   Button,
 } from '../../ui';
+import Tabs from '../../ui/Tabs';
 import { useBreakpoint } from '../../../utils/useBreakpoint';
 import { formatLongAge } from '../../../utils/age';
 import PatientSummarySpine, { formatBloodTypeLabel } from '../PatientSummarySpine';
@@ -215,6 +215,9 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
             <Tabs
               variant="underline"
               size="md"
+              autoRevealActive
+              edgeFade
+              constantLabelWeight
               options={props.availableTabs || CHART_TABS}
               value={activeTab}
               onChange={onTabChange}

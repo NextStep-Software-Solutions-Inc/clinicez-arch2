@@ -1,8 +1,11 @@
 import React, { useState, useMemo } from 'react';
-import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { View, StyleSheet, ScrollView } from 'react-native';
 import { theme } from '../../constants/theme';
 import { useBreakpoint } from '../../utils/useBreakpoint';
-import { ThemedText, Badge, Chip, Input, Icon, EmptyState, Button, Modal } from '../ui';
+import { ThemedText, Badge, Input, Icon, EmptyState, Modal } from '../ui';
+import Chip from '../ui/Chip';
+import Button from '../ui/Button';
+import Tabs, { type TabOption } from '../ui/Tabs';
 import AdministerVaccineModal from './AdministerVaccineModal';
 import HistoricalVaccineModal from './HistoricalVaccineModal';
 import {
@@ -79,13 +82,28 @@ export default function StatutoryImmunizationsTab({
     ? selectedCohort
     : undefined;
 
-  const isCohortRecommended = (cohortKey: VaccineCohortKey): boolean => {
-    if (cohortKey === 'lib_immchild') return isChild;
-    if (cohortKey === 'lib_immyoungw') return isYoungWoman;
-    if (cohortKey === 'lib_immelderly') return isSenior;
-    if (cohortKey === 'OtherImm') return isAdultGeneral;
-    return false;
-  };
+  const cohortTabOptions = useMemo<TabOption<string>[]>(
+    () => [
+      { value: 'ALL', label: 'All Recorded', count: immunizations.length },
+      ...cohorts.map((cohort) => {
+        const recommended =
+          cohort.key === 'lib_immchild'
+            ? isChild
+            : cohort.key === 'lib_immyoungw'
+              ? isYoungWoman
+              : cohort.key === 'lib_immelderly'
+                ? isSenior
+                : cohort.key === 'OtherImm'
+                  ? isAdultGeneral
+                  : false;
+        return {
+          value: cohort.key,
+          label: `${cohort.tabLabel}${recommended ? ' • Recommended' : ''}`,
+        };
+      }),
+    ],
+    [immunizations.length, cohorts, isChild, isYoungWoman, isSenior, isAdultGeneral],
+  );
 
   const filteredImmunizations = useMemo(() => {
     return immunizations.filter((imm) => {
@@ -147,60 +165,29 @@ export default function StatutoryImmunizationsTab({
       {/* ========================================================================= */}
       <View style={[styles.headerActionBar, isCompact && styles.headerActionBarCompact]}>
         <View style={[styles.filterScrollWrap, isCompact && styles.filterScrollWrapCompact]}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.filterScrollView}
-            contentContainerStyle={styles.cohortFilterRow}
-          >
-            <Pressable
-              onPress={() => setSelectedCohort('ALL')}
-              style={[styles.cohortPill, selectedCohort === 'ALL' && styles.cohortPill_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedCohort === 'ALL' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                All Recorded ({immunizations.length})
-              </ThemedText>
-            </Pressable>
-
-            {cohorts.map((cohort) => {
-              const isActive = selectedCohort === cohort.key;
-              const recommended = isCohortRecommended(cohort.key);
-              return (
-                <Pressable
-                  key={cohort.key}
-                  onPress={() => setSelectedCohort(cohort.key)}
-                  style={[styles.cohortPill, isActive && styles.cohortPill_active]}
-                >
-                  <ThemedText
-                    variant="captionBold"
-                    numberOfLines={1}
-                    color={isActive ? theme.colors.primaryDark : theme.colors.textSecondary}
-                  >
-                    {cohort.tabLabel}
-                    {recommended ? ' • Recommended' : ''}
-                  </ThemedText>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+          <Tabs<string>
+            variant="pills"
+            size="sm"
+            autoRevealActive
+            options={cohortTabOptions}
+            value={selectedCohort}
+            onChange={setSelectedCohort}
+            accessibilityLabel="Immunization cohort filter"
+          />
         </View>
 
         <View style={styles.actionButtonsRow}>
           <Button
             title="Administer Vax"
             variant="primary"
-            icon="plus"
+            icon="syringe"
             size="sm"
             onPress={() => setAdministerModalVisible(true)}
           />
           <Button
             title="Log Vax History"
             variant="secondary"
-            icon="plus"
+            icon="calendarClock"
             size="sm"
             onPress={() => setHistoricalModalVisible(true)}
           />
@@ -328,15 +315,13 @@ export default function StatutoryImmunizationsTab({
                 </View>
               ) : (
                 <View style={styles.immFooter}>
-                  <Pressable
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    icon="alert"
+                    title="Report Adverse Reaction (AEFI)"
                     onPress={() => handleOpenAefi(imm)}
-                    style={styles.aefiBtn}
-                  >
-                    <Icon name="alert" size={12} color={theme.colors.warningText} />
-                    <ThemedText variant="caption" color={theme.colors.warningText}>
-                      Report Adverse Reaction (AEFI)
-                    </ThemedText>
-                  </Pressable>
+                  />
                 </View>
               )}
             </View>
@@ -506,12 +491,6 @@ export const styles = StyleSheet.create({
     flexBasis: '100%',
     width: '100%',
   },
-  filterScrollView: {
-    width: '100%',
-    flexShrink: 1,
-    minWidth: 0,
-    maxWidth: '100%',
-  },
   actionButtonsRow: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
@@ -549,19 +528,6 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'nowrap',
     gap: theme.spacing.xs,
-  },
-  cohortPill: {
-    flexShrink: 0,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-  },
-  cohortPill_active: {
-    backgroundColor: theme.colors.primarySubtle,
-    borderColor: theme.colors.primaryBorder,
   },
   immunizationsList: {
     gap: theme.spacing.sm,
@@ -648,13 +614,6 @@ export const styles = StyleSheet.create({
     borderTopColor: theme.colors.borderLight,
     alignItems: 'flex-start',
   },
-  aefiBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-  },
   severityPickerRow: {
     gap: theme.spacing.xs,
   },
@@ -663,30 +622,9 @@ export const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
   },
-  sevBtn: {
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-  },
-  sevBtn_active: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
-  aefiInput: {
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.borderDark,
-    borderWidth: theme.sizes.borderWidth,
-    borderRadius: theme.radii.md,
-    padding: theme.spacing.md,
-    color: theme.colors.text,
-    minHeight: 80,
-    textAlignVertical: 'top',
-  },
   modalActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     gap: theme.spacing.sm,
