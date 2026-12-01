@@ -38,6 +38,10 @@ public static class AuditRequestMetadataRegistry
 {
     private static readonly ConcurrentDictionary<Type, AuditRequestDescriptor> Cache = new();
 
+    private static readonly Regex LegacyPatientLabelRegex = new(
+        @"(?i)\bPatient:\s*([^)\r\n;|]+?)(\s*(?=[)\r\n;|]|$))",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     public static AuditRequestDescriptor GetDescriptor<TRequest>() =>
         Cache.GetOrAdd(typeof(TRequest), BuildDescriptor);
 
@@ -73,15 +77,127 @@ public static class AuditRequestMetadataRegistry
             PatientPinGetter = CreateStringPropertyGetter(type, "PhilHealthPin", "PhilHealthNumber", "Pin"),
             DescriptionFormatter = (req, id, pName) =>
             {
-                if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(pName))
-                    return $"{defaultDesc} (Target ID: {id}, Patient: {pName})";
+                var maskedName = !string.IsNullOrWhiteSpace(pName) ? MaskPatientName(pName) : null;
+                if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(maskedName))
+                    return $"{defaultDesc} (Target ID: {id}, Patient: {maskedName})";
                 if (!string.IsNullOrWhiteSpace(id))
                     return $"{defaultDesc} (Target ID: {id})";
-                if (!string.IsNullOrWhiteSpace(pName))
-                    return $"{defaultDesc} (Patient: {pName})";
+                if (!string.IsNullOrWhiteSpace(maskedName))
+                    return $"{defaultDesc} (Patient: {maskedName})";
                 return defaultDesc;
             }
         };
+    }
+
+    /// <summary>
+    /// Deterministically masks a patient's full name per Philippine DPA RA 10173
+    /// (e.g. "Dela Cruz, Sofia A." -> "D*** C***, S*** A***"). Idempotent on already-masked inputs.
+    /// </summary>
+    public static string MaskPatientName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return string.Empty;
+
+        var trimmed = name.Trim();
+
+        if (trimmed.Contains(','))
+        {
+            var parts = trimmed.Split(',', 2, StringSplitOptions.TrimEntries);
+            var maskedLast = MaskNameSegment(parts[0]);
+            var maskedFirst = parts.Length > 1 ? MaskNameSegment(parts[1]) : string.Empty;
+
+            if (string.IsNullOrEmpty(maskedFirst))
+                return maskedLast;
+
+            return $"{maskedLast}, {maskedFirst}";
+        }
+
+        return MaskNameSegment(trimmed);
+    }
+
+    /// <summary>
+    /// Read-time DPA RA 10173 guard for legacy persisted audit descriptions containing
+    /// "Patient: &lt;Real Name&gt;". Replaces the patient name with <paramref name="patientNameMasked"/>
+    /// whenever <paramref name="patientNameMasked"/> is non-empty.
+    /// </summary>
+    public static string SanitizeDescription(string? description, string? patientNameMasked)
+    {
+        if (string.IsNullOrWhiteSpace(description) || string.IsNullOrWhiteSpace(patientNameMasked))
+            return description ?? string.Empty;
+
+        if (description.IndexOf("Patient:", StringComparison.OrdinalIgnoreCase) < 0)
+            return description;
+
+        var masked = patientNameMasked.Trim();
+
+        // Exact handling for DescriptionFormatter parenthetical suffix:
+        // "... (Target ID: <id>, Patient: <name>)" or "... (Patient: <name>)"
+        if (description.EndsWith(')'))
+        {
+            var markerIndex = description.LastIndexOf(", Patient:", StringComparison.OrdinalIgnoreCase);
+            if (markerIndex >= 0)
+            {
+                var openParenIndex = description.LastIndexOf('(', markerIndex);
+                if (openParenIndex >= 0)
+                {
+                    return $"{description[..markerIndex]}, Patient: {masked})";
+                }
+            }
+
+            var standaloneIndex = description.LastIndexOf("(Patient:", StringComparison.OrdinalIgnoreCase);
+            if (standaloneIndex >= 0)
+            {
+                return $"{description[..standaloneIndex]}(Patient: {masked})";
+            }
+        }
+
+        return LegacyPatientLabelRegex.Replace(description, match => $"Patient: {masked}{match.Groups[2].Value}");
+    }
+
+    private static string MaskNameSegment(string segment)
+    {
+        if (string.IsNullOrWhiteSpace(segment))
+            return string.Empty;
+
+        var tokens = segment.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length == 0)
+            return string.Empty;
+
+        var maskedTokens = new string[tokens.Length];
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            var token = tokens[i];
+            if (token.Contains('-'))
+            {
+                var subParts = token.Split('-', StringSplitOptions.RemoveEmptyEntries);
+                maskedTokens[i] = string.Join("-", subParts.Select(MaskSingleWord));
+            }
+            else
+            {
+                maskedTokens[i] = MaskSingleWord(token);
+            }
+        }
+
+        return string.Join(" ", maskedTokens);
+    }
+
+    private static string MaskSingleWord(string word)
+    {
+        if (string.IsNullOrWhiteSpace(word))
+            return string.Empty;
+
+        if (word.All(c => c == '*'))
+            return "***";
+
+        for (var j = 0; j < word.Length; j++)
+        {
+            if (char.IsLetter(word[j]))
+            {
+                return $"{char.ToUpperInvariant(word[j])}***";
+            }
+        }
+
+        return $"{char.ToUpperInvariant(word[0])}***";
     }
 
     private static bool IsAuditableQuery(string typeName) =>

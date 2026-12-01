@@ -1,10 +1,17 @@
 import React, { useMemo } from 'react';
-import { View, StyleSheet, Pressable, ScrollView } from 'react-native';
+import { View, StyleSheet, ScrollView } from 'react-native';
 import { theme } from '../../constants/theme';
-import ThemedText from '../ui/ThemedText';
-import { TextInput } from '../ui/Text';
-import { IconSlot, type IconName } from '../ui/Icon';
-import Button from '../ui/Button';
+import {
+  ThemedText,
+  SearchBar,
+  Chip,
+  Button,
+  ActionMenu,
+  IconSlot,
+  type IconName,
+  type ChipTone,
+  type ActionMenuItem,
+} from '../ui';
 import { useBreakpoint } from '../../utils/useBreakpoint';
 import type { AuditDatePreset } from '../../services/clinicService';
 
@@ -46,6 +53,19 @@ export const SEVERITY_OPTIONS = [
   { key: 'Urgent', label: 'Urgent' },
   { key: 'Routine', label: 'Routine' },
 ];
+
+export function getSeverityChipTone(severityKey: string): ChipTone {
+  switch (severityKey) {
+    case 'Emergency':
+      return 'danger';
+    case 'Urgent':
+      return 'warning';
+    case 'Routine':
+      return 'primary';
+    default:
+      return 'neutral';
+  }
+}
 
 export interface AuditFilterBarProps {
   selectedCategory: string;
@@ -98,7 +118,10 @@ export function AuditFilterBar({
   const isCategoryFiltered = selectedCategory.toLowerCase() !== 'all';
   const isSeverityFiltered = severityFilter.toLowerCase() !== 'all';
   const isSearchFiltered = search.trim().length > 0;
-  const isDateFiltered = Boolean(startDate || endDate || (datePreset && datePreset !== 'all' && datePreset !== '7d'));
+  const isDateFiltered =
+    datePreset === 'custom'
+      ? Boolean(startDate || endDate)
+      : Boolean(datePreset && datePreset !== '7d');
 
   const activeFiltersCount = useMemo(() => {
     let count = 0;
@@ -109,16 +132,6 @@ export function AuditFilterBar({
     return count;
   }, [isCategoryFiltered, isSeverityFiltered, isDateFiltered, isSearchFiltered]);
 
-  const dateLabel = useMemo(() => {
-    if (startDate && endDate) {
-      return startDate === endDate ? startDate : `${startDate} → ${endDate}`;
-    }
-    if (startDate) return `From ${startDate}`;
-    if (endDate) return `Until ${endDate}`;
-    const preset = DATE_PRESETS.find((p) => p.key === datePreset);
-    return preset ? preset.label : 'Date Range';
-  }, [startDate, endDate, datePreset]);
-
   const customRangeLabel = useMemo(() => {
     if (startDate && endDate) {
       return startDate === endDate ? startDate : `${startDate} → ${endDate}`;
@@ -128,76 +141,125 @@ export function AuditFilterBar({
     return '';
   }, [startDate, endDate]);
 
+  const dateLabel = useMemo(() => {
+    if (datePreset === 'custom' && customRangeLabel) {
+      return customRangeLabel;
+    }
+    const preset = DATE_PRESETS.find((p) => p.key === datePreset);
+    if (preset && preset.key !== 'custom') return preset.label;
+    if (customRangeLabel) return customRangeLabel;
+    return 'Date Range';
+  }, [datePreset, customRangeLabel]);
+
+  const mobileMenuItems = useMemo<ActionMenuItem[]>(() => {
+    const menuItems: ActionMenuItem[] = [];
+    if (onRefresh) {
+      menuItems.push({
+        id: 'refresh',
+        label: isRefreshing ? 'Refreshing...' : 'Refresh Log',
+        icon: 'refresh',
+        disabled: isRefreshing,
+        onPress: onRefresh,
+      });
+    }
+    if (onOpenExport) {
+      menuItems.push({
+        id: 'export',
+        label: isExporting ? 'Exporting...' : 'Export Log',
+        icon: 'download',
+        disabled: isExporting,
+        onPress: onOpenExport,
+      });
+    }
+    if (activeFiltersCount > 0) {
+      menuItems.push({
+        id: 'reset',
+        label: 'Reset Filters',
+        icon: 'rotateCcw',
+        destructive: true,
+        dividerBefore: menuItems.length > 0,
+        onPress: onResetFilters,
+      });
+    }
+    return menuItems;
+  }, [onRefresh, isRefreshing, onOpenExport, isExporting, activeFiltersCount, onResetFilters]);
+
+  const handleClearDateFilter = () => {
+    if (onDatePresetChange) {
+      onDatePresetChange('7d');
+    } else {
+      onStartDateChange('');
+      onEndDateChange('');
+    }
+  };
+
   return (
     <View style={styles.container}>
-      {/* Search & Mobile Filter Trigger Row */}
+      {/* Row 1: Canonical SearchBar + Severity Chips (Desktop) OR Filter + ActionMenu (Mobile) */}
       <View style={styles.searchRow}>
-        <View style={styles.searchInputContainer}>
-          <View style={styles.searchIcon}>
-            <IconSlot
-              value="search"
-              size={theme.sizes.iconSm}
-              color={theme.colors.textMuted}
-            />
-          </View>
-          <TextInput
-            value={search}
-            onChangeText={onSearchChange}
-            placeholder="Search action, actor name, patient, entity ID or description..."
-            placeholderTextColor={theme.colors.textMuted}
-            style={styles.searchInput}
-            accessibilityLabel="Search audit trail"
-          />
-          {search.length > 0 && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Clear search"
-              onPress={() => onSearchChange('')}
-              style={styles.clearSearchButton}
-            >
-              <IconSlot value="close" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-            </Pressable>
-          )}
-        </View>
+        <SearchBar
+          value={search}
+          onChangeText={onSearchChange}
+          placeholder="Search action, actor name, patient, entity ID or description..."
+          accessibilityLabel="Search audit trail"
+          clearAccessibilityLabel="Clear search"
+          containerStyle={styles.searchBar}
+        />
 
-        {/* Mobile "More Filters" Trigger Button */}
-        {isCompact && onOpenMoreFilters && (
-          <Button
-            title={`Filters${activeFiltersCount > 0 ? ` (${activeFiltersCount})` : ''}`}
-            variant={activeFiltersCount > 0 ? 'outline' : 'secondary'}
-            size="md"
-            icon="settings"
-            onPress={onOpenMoreFilters}
-            accessibilityLabel={`Filter options, ${activeFiltersCount} active`}
-          />
+        {/* Mobile "Filters" Trigger + ActionMenu (Refresh / Export / Reset) */}
+        {isCompact && (
+          <View style={styles.mobileTriggerGroup}>
+            {onOpenMoreFilters && (
+              <Button
+                title={activeFiltersCount > 0 ? `Filters (${activeFiltersCount})` : 'Filters'}
+                variant={activeFiltersCount > 0 ? 'primarySubtle' : 'secondary'}
+                size="md"
+                icon="filter"
+                onPress={onOpenMoreFilters}
+                accessibilityLabel={`Filter options, ${activeFiltersCount} active`}
+              />
+            )}
+            {mobileMenuItems.length > 0 && (
+              <ActionMenu
+                align="right"
+                triggerAriaLabel="Audit log actions"
+                items={mobileMenuItems}
+                customTrigger={({ open }) => (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    icon="kebab"
+                    iconOnly
+                    accessibilityLabel="Audit log actions"
+                    onPress={open}
+                  />
+                )}
+              />
+            )}
+          </View>
         )}
 
-        {/* Desktop Severities Picker */}
+        {/* Desktop & Tablet Severities Picker (Canonical Chips with semantic tone + dot) */}
         {!isCompact && (
           <View style={styles.severityContainer}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.severityScroll}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.severityScroll}
+            >
               {SEVERITY_OPTIONS.map((opt) => {
                 const isSelected = severityFilter.toLowerCase() === opt.key.toLowerCase();
                 return (
-                  <Pressable
+                  <Chip
                     key={opt.key}
-                    accessibilityRole="button"
+                    label={opt.label}
+                    size="sm"
+                    tone={getSeverityChipTone(opt.key)}
+                    dot={opt.key !== 'All'}
+                    selected={isSelected}
                     accessibilityLabel={`Filter by severity ${opt.label}`}
                     onPress={() => onSeverityFilterChange(opt.key)}
-                    style={[
-                      styles.severityPill,
-                      isSelected ? styles.severityPillSelected : styles.severityPillUnselected,
-                    ]}
-                  >
-                    <ThemedText
-                      style={[
-                        styles.severityText,
-                        isSelected ? styles.severityTextSelected : styles.severityTextUnselected,
-                      ]}
-                    >
-                      {opt.label}
-                    </ThemedText>
-                  </Pressable>
+                  />
                 );
               })}
             </ScrollView>
@@ -205,7 +267,7 @@ export function AuditFilterBar({
         )}
       </View>
 
-      {/* Category Pills & Quick Chips Row */}
+      {/* Row 2: Category Pills & Compact Date Quick Trigger */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -213,157 +275,94 @@ export function AuditFilterBar({
       >
         {/* On Mobile: Date Range Trigger Quick Chip */}
         {isCompact && onOpenDateRangePicker && (
-          <Pressable
-            accessibilityRole="button"
+          <Chip
+            label={dateLabel}
+            icon="calendar"
+            rightIcon="chevronDown"
+            size="md"
+            tone="primary"
+            selected={isDateFiltered}
             accessibilityLabel={`Date range: ${dateLabel}`}
             onPress={onOpenDateRangePicker}
-            style={[
-              styles.quickDateChip,
-              Boolean(startDate || endDate) ? styles.quickDateChipActive : styles.quickDateChipInactive,
-            ]}
-          >
-            <IconSlot
-              value="calendar"
-              size={theme.sizes.iconSm}
-              color={Boolean(startDate || endDate) ? theme.colors.primary : theme.colors.textMuted}
-            />
-            <ThemedText
-              style={[
-                styles.quickDateChipText,
-                Boolean(startDate || endDate) ? styles.quickDateChipTextActive : styles.quickDateChipTextInactive,
-              ]}
-            >
-              {dateLabel}
-            </ThemedText>
-            <IconSlot
-              value="chevronDown"
-              size={theme.fontSizes.xs}
-              color={Boolean(startDate || endDate) ? theme.colors.primary : theme.colors.textMuted}
-            />
-          </Pressable>
+          />
         )}
 
-        {/* Category Filter Pills */}
+        {/* Category Filter Pills (Canonical Chips with hover descriptions) */}
         {CATEGORY_PILLS.map((pill) => {
           const isSelected = selectedCategory.toLowerCase() === pill.key.toLowerCase();
           return (
-            <Pressable
+            <Chip
               key={pill.key}
-              accessibilityRole="button"
+              label={pill.label}
+              icon={pill.icon}
+              size="md"
+              tone="primary"
+              selected={isSelected}
+              tooltip={pill.description}
               accessibilityLabel={`Filter by ${pill.label}`}
               onPress={() => onSelectCategory(pill.key)}
-              style={[styles.pill, isSelected ? styles.pillSelected : styles.pillUnselected]}
-            >
-              <IconSlot
-                value={pill.icon}
-                size={theme.sizes.iconSm}
-                color={isSelected ? theme.colors.primary : theme.colors.textSecondary}
-              />
-              <ThemedText
-                style={[
-                  styles.pillText,
-                  isSelected ? styles.pillTextSelected : styles.pillTextUnselected,
-                ]}
-              >
-                {pill.label}
-              </ThemedText>
-            </Pressable>
+            />
           );
         })}
-
-        {/* On Mobile: Active Severity Quick Chip if filtered */}
-        {isCompact && isSeverityFiltered && onOpenMoreFilters && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Urgency filter: ${severityFilter}`}
-            onPress={onOpenMoreFilters}
-            style={[styles.pill, styles.pillSelected]}
-          >
-            <ThemedText style={[styles.pillText, styles.pillTextSelected]}>
-              {severityFilter}
-            </ThemedText>
-          </Pressable>
-        )}
-
-        {/* On Mobile: Reset Quick Chip if filters active */}
-        {isCompact && activeFiltersCount > 0 && (
-          <Button
-            title="Clear"
-            variant="dangerOutline"
-            size="xs"
-            icon="close"
-            onPress={onResetFilters}
-            accessibilityLabel="Reset all filters"
-            style={styles.mobileResetChip}
-          />
-        )}
       </ScrollView>
 
-      {/* Desktop Controls Row: Date Presets & Action Buttons */}
+      {/* Row 3 (Desktop & Tablet): Date Presets & Cohesive Toolbar Actions */}
       {!isCompact && (
         <View style={styles.controlsRow}>
           <View style={styles.datePresetsGroup}>
             {DATE_PRESETS.map((preset) => {
               const isSelected = datePreset === preset.key;
               return (
-                <Pressable
+                <Chip
                   key={preset.key}
-                  accessibilityRole="button"
+                  label={preset.label}
+                  icon={preset.key === 'custom' ? 'calendar' : undefined}
+                  size="sm"
+                  tone="primary"
+                  selected={isSelected}
                   accessibilityLabel={`Date preset ${preset.label}`}
                   onPress={() => {
                     if (preset.key === 'custom') {
-                      onDatePresetChange?.('custom');
-                      onOpenDateRangePicker?.();
+                      if (onOpenDateRangePicker) {
+                        onOpenDateRangePicker();
+                      } else {
+                        onDatePresetChange?.('custom');
+                      }
                     } else {
                       onDatePresetChange?.(preset.key);
                     }
                   }}
-                  style={[
-                    styles.presetButton,
-                    isSelected ? styles.presetButtonSelected : styles.presetButtonUnselected,
-                  ]}
-                >
-                  <ThemedText
-                    style={[
-                      styles.presetText,
-                      isSelected ? styles.presetTextSelected : styles.presetTextUnselected,
-                    ]}
-                  >
-                    {preset.label}
-                  </ThemedText>
-                </Pressable>
+                />
               );
             })}
 
-            {/* When Custom is selected and a date range is active: show the date range as an interactive badge */}
+            {/* When Custom is active with a concrete range: interactive date range badge */}
             {datePreset === 'custom' && Boolean(customRangeLabel) && (
-              <Pressable
-                accessibilityRole="button"
+              <Chip
+                label={customRangeLabel}
+                icon="calendar"
+                rightIcon="chevronDown"
+                size="sm"
+                tone="primary"
+                selected
                 accessibilityLabel={`Selected date range: ${customRangeLabel}. Tap to change.`}
                 onPress={onOpenDateRangePicker}
-                style={styles.customRangeBadge}
-              >
-                <IconSlot value="calendar" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                <ThemedText style={styles.customRangeText}>
-                  {customRangeLabel}
-                </ThemedText>
-                <IconSlot value="chevronDown" size={theme.fontSizes.xs} color={theme.colors.primary} />
-              </Pressable>
+              />
             )}
           </View>
 
           <View style={styles.actionsGroup}>
             <Button
               title="Reset Filters"
-              variant="secondary"
+              variant="ghost"
               size="sm"
-              icon="refresh"
+              icon="rotateCcw"
               onPress={onResetFilters}
             />
             {onOpenExport && (
               <Button
                 title="Export Log"
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 icon="download"
                 loading={isExporting}
@@ -373,7 +372,7 @@ export function AuditFilterBar({
             {onRefresh && (
               <Button
                 title="Refresh"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 icon="refresh"
                 loading={isRefreshing}
@@ -381,6 +380,75 @@ export function AuditFilterBar({
               />
             )}
           </View>
+        </View>
+      )}
+
+      {/* Row 4: 1-Click Removable Active Filters Strip (Always visible across all viewports) */}
+      {activeFiltersCount > 0 && (
+        <View style={styles.activeFiltersRow}>
+          <ThemedText style={styles.activeFiltersLabel}>Active:</ThemedText>
+
+          {isCategoryFiltered && (
+            <Chip
+              label={selectedCategory}
+              size="sm"
+              tone="primary"
+              selected
+              rightIcon="close"
+              accessibilityLabel={`Remove category filter ${selectedCategory}`}
+              onPress={() => onSelectCategory('All')}
+            />
+          )}
+
+          {isSeverityFiltered && (
+            <Chip
+              label={severityFilter === 'Emergency' ? 'STAT' : severityFilter}
+              size="sm"
+              tone={getSeverityChipTone(severityFilter)}
+              dot
+              selected
+              rightIcon="close"
+              accessibilityLabel={`Remove severity filter ${severityFilter}`}
+              onPress={() => onSeverityFilterChange('All')}
+            />
+          )}
+
+          {isDateFiltered && (
+            <Chip
+              label={dateLabel}
+              icon="calendar"
+              size="sm"
+              tone="info"
+              selected
+              rightIcon="close"
+              accessibilityLabel={`Remove date filter ${dateLabel}`}
+              onPress={handleClearDateFilter}
+            />
+          )}
+
+          {isSearchFiltered && (
+            <Chip
+              label={`"${search.trim()}"`}
+              icon="search"
+              size="sm"
+              tone="neutral"
+              selected
+              rightIcon="close"
+              accessibilityLabel={`Remove search filter ${search.trim()}`}
+              onPress={() => onSearchChange('')}
+            />
+          )}
+
+          {(isCompact || activeFiltersCount > 1) && (
+            <Button
+              title="Clear all"
+              variant="ghost"
+              size="xs"
+              icon="rotateCcw"
+              onPress={onResetFilters}
+              accessibilityLabel="Reset all filters"
+            />
+          )}
         </View>
       )}
 
@@ -406,128 +474,37 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
     gap: theme.spacing.sm,
   },
-  pillsScrollContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-  },
-  pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-    minHeight: theme.sizes.controlSm,
-  },
-  pillSelected: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-  },
-  pillUnselected: {
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.borderDark,
-  },
-  pillText: {
-    ...theme.typography.smallBold,
-  },
-  pillTextSelected: {
-    color: theme.colors.primary,
-  },
-  pillTextUnselected: {
-    color: theme.colors.textSecondary,
-  },
-  quickDateChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-    minHeight: theme.sizes.controlSm,
-  },
-  quickDateChipActive: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-  },
-  quickDateChipInactive: {
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderColor: theme.colors.borderLight,
-  },
-  quickDateChipText: {
-    ...theme.typography.captionBold,
-  },
-  quickDateChipTextActive: {
-    color: theme.colors.primary,
-  },
-  quickDateChipTextInactive: {
-    color: theme.colors.textSecondary,
-  },
-  mobileResetChip: {
-    borderRadius: theme.radii.full,
-  },
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
+    minWidth: 0,
   },
-  searchInputContainer: {
+  searchBar: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 0,
+  },
+  mobileTriggerGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.colors.surfaceMuted,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radii.md,
-    paddingHorizontal: theme.spacing.sm,
-    height: theme.sizes.controlMd,
-  },
-  searchIcon: {
-    marginRight: theme.spacing.xs,
-  },
-  searchInput: {
-    flex: 1,
-    color: theme.colors.text,
-    ...theme.typography.body,
-    paddingVertical: 0,
-  },
-  clearSearchButton: {
-    padding: theme.spacing.xs,
+    gap: theme.spacing.xs,
+    flexShrink: 0,
   },
   severityContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
   },
   severityScroll: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: theme.spacing.xs,
   },
-  severityPill: {
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
-  },
-  severityPillSelected: {
-    backgroundColor: theme.colors.surfaceHighlight,
-    borderColor: theme.colors.borderDark,
-  },
-  severityPillUnselected: {
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.borderLight,
-  },
-  severityText: {
-    ...theme.typography.captionBold,
-  },
-  severityTextSelected: {
-    color: theme.colors.text,
-  },
-  severityTextUnselected: {
-    color: theme.colors.textMuted,
+  pillsScrollContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    paddingVertical: 2,
   },
   controlsRow: {
     flexDirection: 'row',
@@ -535,6 +512,9 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     justifyContent: 'space-between',
     gap: theme.spacing.sm,
+    paddingTop: theme.spacing.xs,
+    borderTopWidth: theme.sizes.borderWidth,
+    borderTopColor: theme.colors.borderLight,
   },
   datePresetsGroup: {
     flexDirection: 'row',
@@ -542,48 +522,25 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
   },
-  presetButton: {
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
-    borderRadius: theme.radii.sm,
-    borderWidth: theme.sizes.borderWidth,
-  },
-  presetButtonSelected: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primaryBorder,
-  },
-  presetButtonUnselected: {
-    backgroundColor: theme.colors.surfaceMuted,
-    borderColor: theme.colors.borderLight,
-  },
-  presetText: {
-    ...theme.typography.captionBold,
-  },
-  presetTextSelected: {
-    color: theme.colors.primary,
-  },
-  presetTextUnselected: {
-    color: theme.colors.textSecondary,
-  },
-  customRangeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
-    borderRadius: theme.radii.sm,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
-    backgroundColor: theme.colors.primaryLight,
-  },
-  customRangeText: {
-    ...theme.typography.captionBold,
-    color: theme.colors.primary,
-  },
   actionsGroup: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: theme.spacing.xs,
+  },
+  activeFiltersRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    paddingTop: theme.spacing.xs,
+    borderTopWidth: theme.sizes.borderWidth,
+    borderTopColor: theme.colors.borderLight,
+  },
+  activeFiltersLabel: {
+    ...theme.typography.captionBold,
+    color: theme.colors.textMuted,
+    marginRight: 2,
   },
   dateErrorAlert: {
     flexDirection: 'row',
