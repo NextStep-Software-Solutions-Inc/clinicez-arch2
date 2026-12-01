@@ -394,7 +394,7 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
             model["reason"] = draft.Reason.Trim();
         }
 
-        var appointmentsUrl = ResolvePatientPortalUrl();
+        var appointmentsUrl = ResolvePatientAppointmentsUrl();
         if (appointmentsUrl is not null)
         {
             model["appointmentsUrl"] = appointmentsUrl;
@@ -417,6 +417,19 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
 
     internal static string FormatBookingReference(Guid draftId) =>
         $"EZ-{draftId.ToString("N")[..7].ToUpperInvariant()}";
+
+    private string? ResolvePatientAppointmentsUrl()
+    {
+        var baseUrl = ResolvePatientPortalUrl();
+        if (baseUrl is null)
+        {
+            return null;
+        }
+
+        return baseUrl.EndsWith("/appointments", StringComparison.OrdinalIgnoreCase)
+            ? baseUrl
+            : $"{baseUrl}/appointments";
+    }
 
     private string? ResolvePatientPortalUrl()
     {

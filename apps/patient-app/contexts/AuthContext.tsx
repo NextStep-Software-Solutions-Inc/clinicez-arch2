@@ -18,6 +18,7 @@ import { clearNetworkDirectoryCache, refreshNetworkDirectory } from '../services
 import { markLegacyWelcomeBannerPending } from '../services/home/legacyWelcomeBanner';
 import { useNetworkOnline } from '../hooks/useNetworkOnline';
 import { computeIsSessionExpired } from '../utils/sessionExpiry';
+import { clearPendingRedirectPath } from '../navigation/pendingRedirect';
 
 const PIN_KEY = 'app_pin';
 const PIN_SALT_KEY = 'app_pin_salt';
@@ -527,7 +528,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       } catch {}
     }
 
-    // 4. Reset in-memory React state
+    // 4. Reset in-memory React state and clear any pending deep-link redirect
+    clearPendingRedirectPath();
     setHasPIN(false);
     setIsLocked(false);
     setIsReauthenticating(false);

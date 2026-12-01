@@ -236,7 +236,7 @@ public class NotificationEmailRequestedHandlerTests : IDisposable
                 ["scheduledTime"] = "10:30 AM PHT",
                 ["consultationMode"] = "In-Person Visit",
                 ["reason"] = "General Consultation",
-                ["appointmentsUrl"] = "https://my.dev.clinicez.net"
+                ["appointmentsUrl"] = "https://my.dev.clinicez.net/appointments"
             }
         };
 
@@ -250,7 +250,8 @@ public class NotificationEmailRequestedHandlerTests : IDisposable
         Assert.Contains("Dr. Maria Santos", mail.HtmlBody);
         Assert.Contains("December 5, 2026", mail.HtmlBody);
         Assert.Contains("10:30 AM PHT", mail.HtmlBody);
-        Assert.Contains("https://my.dev.clinicez.net/", mail.HtmlBody);
+        Assert.Contains("https://my.dev.clinicez.net/appointments", mail.HtmlBody);
+        Assert.Contains("https://my.dev.clinicez.net/appointments", mail.TextBody);
         Assert.Contains("#EZ-A21EAB7", mail.TextBody);
     }
 }
@@ -352,7 +353,7 @@ public class EmailTemplateRendererTests
             ["scheduledTime"] = "2:00 PM PHT",
             ["consultationMode"] = "Telehealth Video",
             ["reason"] = "Follow-up & Review",
-            ["appointmentsUrl"] = "https://my.dev.clinicez.net"
+            ["appointmentsUrl"] = "https://my.dev.clinicez.net/appointments"
         };
 
         var mail = _renderer.Render(EmailTemplateKeys.AppointmentBookingConfirmation, "Appointment Confirmed", model);
@@ -366,8 +367,11 @@ public class EmailTemplateRendererTests
         Assert.Contains("Telehealth Video", mail.Html);
         Assert.Contains("Follow-up &amp; Review", mail.Html);
         Assert.Contains("View in My Appointments", mail.Html);
+        Assert.Contains("href=\"https://my.dev.clinicez.net/appointments\"", mail.Html);
+        Assert.Contains(">https://my.dev.clinicez.net/appointments</a>", mail.Html);
         Assert.Contains("#EZ-A21EAB7", mail.Text);
         Assert.Contains("Dr. Maria Santos", mail.Text);
+        Assert.Contains("https://my.dev.clinicez.net/appointments", mail.Text);
     }
 
     [Fact]
