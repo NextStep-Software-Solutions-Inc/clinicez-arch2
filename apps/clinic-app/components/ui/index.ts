@@ -21,6 +21,8 @@ export { extractNodeText, resolveUiTooltip, buildWebTooltipProps, SINGLE_LINE_TE
 export { Card, CardHeader, CardContent, CardFooter, type CardProps, type CardHeaderProps } from './Card';
 export { default as StatCard, type StatCardProps } from './StatCard';
 export { default as Input, type InputProps } from './Input';
+export { default as MarkdownText, type MarkdownTextProps } from './MarkdownText';
+export { default as MarkdownEditor, type MarkdownEditorProps, type MarkdownEditorMode } from './MarkdownEditor';
 export { default as ProgressBar, type ProgressBarProps, type ProgressBarVariant } from './ProgressBar';
 export { default as RangeSlider, clampRangeValues, type RangeSliderProps } from './RangeSlider';
 export { default as EmptyState, type EmptyStateProps } from './EmptyState';

@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
 import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Icon, EmptyState, Button } from '../ui';
+import MarkdownText from '../ui/MarkdownText';
 import { useClinic } from '../../context/ClinicContext';
 import {
   clinicService,
@@ -284,9 +285,9 @@ export default function AdministrativeDocumentsTab({
                       <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailLabel}>
                         Findings:
                       </ThemedText>
-                      <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.detailValue}>
+                      <MarkdownText size="small" compact color={theme.colors.textSecondary} style={styles.detailValue}>
                         {cert.clinicalFindings}
-                      </ThemedText>
+                      </MarkdownText>
                     </View>
                   ) : null}
 
@@ -295,9 +296,9 @@ export default function AdministrativeDocumentsTab({
                       <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailLabel}>
                         Remarks:
                       </ThemedText>
-                      <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.detailValue}>
+                      <MarkdownText size="small" compact color={theme.colors.textSecondary} style={styles.detailValue}>
                         {cert.remarks}
-                      </ThemedText>
+                      </MarkdownText>
                     </View>
                   ) : null}
                 </View>
@@ -383,9 +384,9 @@ export default function AdministrativeDocumentsTab({
                     <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailLabel}>
                       Reason:
                     </ThemedText>
-                    <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.detailValue}>
+                    <MarkdownText size="small" compact color={theme.colors.textSecondary} style={styles.detailValue}>
                       {letter.reasonForReferral}
-                    </ThemedText>
+                    </MarkdownText>
                   </View>
 
                   {letter.clinicalSummary ? (
@@ -393,9 +394,9 @@ export default function AdministrativeDocumentsTab({
                       <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailLabel}>
                         Summary:
                       </ThemedText>
-                      <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.detailValue}>
+                      <MarkdownText size="small" compact color={theme.colors.textSecondary} style={styles.detailValue}>
                         {letter.clinicalSummary}
-                      </ThemedText>
+                      </MarkdownText>
                     </View>
                   ) : null}
                 </View>

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Input from '../ui/Input';
+import MarkdownEditor from '../ui/MarkdownEditor';
 import Icon from '../ui/Icon';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
@@ -1690,13 +1691,13 @@ export function PreAssessmentSection({
       </View>
 
       <View style={{ marginTop: theme.spacing.xs }}>
-        <Input
-          label="Pre-assessment notes &amp; remarks (optional)"
+        <MarkdownEditor
+          compact
+          minHeight={84}
+          label="Pre-assessment notes & remarks (optional)"
           placeholder="e.g. Patient presents in mild respiratory distress, alert and oriented. Ambulatory with assist. Denies chest pain..."
           value={form.preAssessmentNotes}
           onChangeText={(txt) => updateField('preAssessmentNotes', txt)}
-          multiline
-          numberOfLines={3}
           error={errors?.preAssessmentNotes}
         />
       </View>

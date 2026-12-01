@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { View, StyleSheet, useWindowDimensions } from 'react-native';
 import { Modal, ThemedText, Input, Button, Chip, Icon, type IconName } from '@ui';
+import MarkdownEditor from '../ui/MarkdownEditor';
 import { theme } from '@constants/theme';
 import { useStaff } from '../../context/StaffContext';
 import {
@@ -345,13 +346,13 @@ export default function IssueMedicalCertificateModal({
             numberOfLines={2}
             error={fieldErrors.diagnosis}
           />
-          <Input
+          <MarkdownEditor
+            compact
+            minHeight={84}
             label="Clinical Findings"
             value={clinicalFindings}
             onChangeText={setClinicalFindings}
             placeholder="Relevant exam findings, vital signs, or observations"
-            multiline
-            numberOfLines={2}
           />
         </View>
 

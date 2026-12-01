@@ -17,6 +17,8 @@ import {
   validatePhilHealthPinMod11,
   type IconName,
 } from '../ui';
+import MarkdownEditor from '../ui/MarkdownEditor';
+import MarkdownText from '../ui/MarkdownText';
 import { notify } from '../../utils/feedback';
 import { useSingleFlight } from '../../hooks/useSingleFlight';
 import {
@@ -4496,12 +4498,13 @@ export default function HealthScreeningModal({
                 </View>
               ) : null}
 
-              <Input
+              <MarkdownEditor
+                compact
+                minHeight={84}
                 label="Nurse Screening & Handoff Notes"
                 value={nurseScreeningNotes}
                 onChangeText={setNurseScreeningNotes}
                 placeholder="Key triage observations or nursing remarks for the physician..."
-                multiline
               />
             </View>
           ) : null}
@@ -4556,9 +4559,14 @@ export default function HealthScreeningModal({
                   {allergies.length > 0 ? allergies.map((a) => a.allergen).join(', ') : 'None'}
                 </ThemedText>
                 {nurseScreeningNotes.trim() ? (
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Nurse Notes: {nurseScreeningNotes.trim()}
-                  </ThemedText>
+                  <View style={styles.handoffNotesRow}>
+                    <ThemedText variant="captionBold" color={theme.colors.textMuted}>
+                      Nurse Notes
+                    </ThemedText>
+                    <MarkdownText size="small" compact color={theme.colors.textMuted}>
+                      {nurseScreeningNotes.trim()}
+                    </MarkdownText>
+                  </View>
                 ) : null}
               </View>
 
@@ -4980,20 +4988,22 @@ export default function HealthScreeningModal({
                   })}
                 </View>
 
-                <Input
+                <MarkdownEditor
+                  compact
+                  minHeight={84}
                   label="Clinical Summary / Impression"
                   value={clinicalImpression}
                   onChangeText={setClinicalImpression}
                   placeholder="Summarize screening findings and overall fitness impression..."
-                  multiline
                 />
 
-                <Input
+                <MarkdownEditor
+                  compact
+                  minHeight={84}
                   label="Preventive Counseling & Patient Advice"
                   value={preventiveCounselingNotes}
                   onChangeText={setPreventiveCounselingNotes}
                   placeholder="Diet, exercise, smoking cessation, screening follow-up advice..."
-                  multiline
                 />
 
                 <ValidatedDateInput
@@ -5308,6 +5318,9 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surfaceMuted,
     gap: theme.spacing.xs,
+  },
+  handoffNotesRow: {
+    gap: 2,
   },
   cardTitleRow: {
     flexDirection: 'row',

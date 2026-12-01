@@ -17,6 +17,8 @@ import {
   BadgeVariant,
   Button,
   Input,
+  MarkdownEditor,
+  MarkdownText,
   Card,
   CardHeader,
   CardContent,
@@ -5821,14 +5823,14 @@ export default function ConsultationsScreen() {
                   }
                   loading={isYakapEligible ? symptomLibrary.loading : undefined}
                 />
-                <Input
-                  multiline
+                <MarkdownEditor
+                  testID="consultation-subjective-editor"
                   placeholder="Patient narrative, symptoms, onset and duration"
                   accessibilityLabel="Subjective notes"
+                  emptyReadOnlyText="No subjective narrative documented."
                   value={subjective}
                   onChangeText={setSubjective}
                   editable={!isSigned}
-                  inputStyle={styles.textArea}
                 />
               </Card>
             </View>
@@ -5870,14 +5872,14 @@ export default function ConsultationsScreen() {
                     disabled={isSigned}
                   />
                 ) : null}
-                <Input
-                  multiline
+                <MarkdownEditor
+                  testID="consultation-objective-editor"
                   placeholder="Additional objective notes and clinical observations"
                   accessibilityLabel="Objective notes"
+                  emptyReadOnlyText="No objective notes documented."
                   value={objective}
                   onChangeText={setObjective}
                   editable={!isSigned}
-                  inputStyle={styles.textArea}
                 />
               </Card>
             </View>
@@ -5928,9 +5930,13 @@ export default function ConsultationsScreen() {
                   subtitle="Clinical impression and ICD-10 diagnoses"
                 />
 
-                <Input
-                  placeholder="Primary impression"
+                <MarkdownEditor
+                  testID="consultation-assessment-editor"
+                  compact
+                  minHeight={84}
+                  placeholder="Primary impression and clinical assessment"
                   accessibilityLabel="Assessment"
+                  emptyReadOnlyText="No narrative assessment documented."
                   value={assessment}
                   onChangeText={setAssessment}
                   editable={!isSigned}
@@ -6465,27 +6471,27 @@ export default function ConsultationsScreen() {
                     onOpenIssueReferral={handleOpenIssueReferral}
                   />
                   <View style={styles.planNotesDivider}>
-                    <Input
+                    <MarkdownEditor
+                      testID="consultation-plan-editor"
                       label="Clinical treatment notes"
-                      multiline
                       placeholder="Treatment plan, requested tests, dietary advice"
                       accessibilityLabel="Plan"
+                      emptyReadOnlyText="No management plan documented."
                       value={plan}
                       onChangeText={setPlan}
                       editable={!isSigned}
-                      inputStyle={styles.textArea}
                     />
                   </View>
                 </View>
               ) : (
-                <Input
-                  multiline
+                <MarkdownEditor
+                  testID="consultation-plan-editor"
                   placeholder="Treatment plan, requested tests, dietary advice"
                   accessibilityLabel="Plan"
+                  emptyReadOnlyText="No management plan documented."
                   value={plan}
                   onChangeText={setPlan}
                   editable={!isSigned}
-                  inputStyle={styles.textArea}
                 />
               )}
             </Card>
@@ -6849,14 +6855,14 @@ export default function ConsultationsScreen() {
                   </View>
                 ) : null}
 
-                <Input
-                  multiline
+                <MarkdownEditor
+                  testID="consultation-home-instructions-editor"
                   placeholder="Specific instructions for home care, red flag warnings, activity limits, return schedule..."
                   accessibilityLabel="Home Instructions"
+                  emptyReadOnlyText="No home care instructions documented."
                   value={homeInstructions}
                   onChangeText={setHomeInstructions}
                   editable={!isSigned}
-                  inputStyle={styles.textArea}
                 />
               </Card>
             </View>
@@ -7605,9 +7611,14 @@ export default function ConsultationsScreen() {
                       </View>
                     ) : null}
                     {latestExecutedProcedure.clinicalNotes ? (
-                      <ThemedText variant="small" color={theme.colors.textSecondary}>
-                        Nurse notes: {latestExecutedProcedure.clinicalNotes}
-                      </ThemedText>
+                      <View style={styles.stackXs}>
+                        <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                          Nurse notes
+                        </ThemedText>
+                        <MarkdownText size="small" compact color={theme.colors.textSecondary}>
+                          {latestExecutedProcedure.clinicalNotes}
+                        </MarkdownText>
+                      </View>
                     ) : null}
                   </View>
                 ) : null}
@@ -7874,13 +7885,15 @@ export default function ConsultationsScreen() {
                 : undefined
             }
           />
-          <Input
+          <MarkdownEditor
+            testID="consultation-referral-summary-editor"
+            compact
+            minHeight={88}
             label="Clinical summary"
             required
             placeholder="Summary of examination, diagnostics and clinical findings"
             value={refSummary}
             onChangeText={setRefSummary}
-            multiline
             error={
               refValidationAttempted && !refSummary.trim() && !subjective.trim()
                 ? 'Clinical summary is required'
@@ -8069,9 +8082,14 @@ export default function ConsultationsScreen() {
                 <View style={styles.paperBox}>
                   <ThemedText variant="bodyBold">Diagnosis: {issuedMedCert.diagnosis}</ThemedText>
                   {issuedMedCert.clinicalFindings ? (
-                    <ThemedText variant="small" color={theme.colors.textSecondary}>
-                      Findings: {issuedMedCert.clinicalFindings}
-                    </ThemedText>
+                    <View style={styles.stackXs}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                        Findings
+                      </ThemedText>
+                      <MarkdownText size="small" compact color={theme.colors.textSecondary}>
+                        {issuedMedCert.clinicalFindings}
+                      </MarkdownText>
+                    </View>
                   ) : null}
                 </View>
                 <ThemedText variant="body" color={theme.colors.textSecondary}>
@@ -8113,10 +8131,26 @@ export default function ConsultationsScreen() {
                 </ThemedText>
                 <View style={styles.paperBox}>
                   <ThemedText variant="bodyBold">Reason: {issuedReferral.reasonForReferral}</ThemedText>
-                  <ThemedText variant="small" color={theme.colors.textSecondary}>
-                    Clinical summary: {issuedReferral.clinicalSummary}
-                  </ThemedText>
-                  <ThemedText variant="small">Impression: {issuedReferral.provisionalDiagnosis}</ThemedText>
+                  {issuedReferral.clinicalSummary ? (
+                    <View style={styles.stackXs}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                        Clinical summary
+                      </ThemedText>
+                      <MarkdownText size="small" compact color={theme.colors.textSecondary}>
+                        {issuedReferral.clinicalSummary}
+                      </MarkdownText>
+                    </View>
+                  ) : null}
+                  {issuedReferral.provisionalDiagnosis ? (
+                    <View style={styles.stackXs}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                        Impression
+                      </ThemedText>
+                      <MarkdownText size="small" compact>
+                        {issuedReferral.provisionalDiagnosis}
+                      </MarkdownText>
+                    </View>
+                  ) : null}
                 </View>
               </View>
             ) : null}
@@ -9075,6 +9109,9 @@ const styles = StyleSheet.create({
   },
   stack: {
     gap: theme.spacing.sm,
+  },
+  stackXs: {
+    gap: theme.spacing.xs,
   },
   chipsRow: {
     flexDirection: 'row',

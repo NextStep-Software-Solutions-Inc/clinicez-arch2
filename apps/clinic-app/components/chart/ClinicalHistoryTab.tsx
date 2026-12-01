@@ -14,6 +14,7 @@ import {
   Icd10AutocompleteInput,
   validateDateString,
 } from '@ui';
+import MarkdownText from '../ui/MarkdownText';
 import { Alert, notify } from '@utils/feedback';
 import { usePhilHealthCatalog } from '@utils/usePhilHealthCatalog';
 import { useClinic } from '../../context/ClinicContext';
@@ -1701,9 +1702,9 @@ export default function ClinicalHistoryTab({
                   />
                 </View>
                 {prob.clinicalNotes ? (
-                  <ThemedText variant="small" color={theme.colors.textSecondary}>
+                  <MarkdownText size="small" compact color={theme.colors.textSecondary}>
                     {prob.clinicalNotes}
-                  </ThemedText>
+                  </MarkdownText>
                 ) : null}
               </View>
             ))}

@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { View, StyleSheet, ScrollView, Pressable, Platform } from 'react-native';
 import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Chip, SearchBar, Tabs, Icon, EmptyState, ErrorState, SkeletonList, Button, type BadgeVariant } from '../ui';
+import MarkdownText from '../ui/MarkdownText';
 import { CollapsibleSection, RotatingChevron } from './chartMotion';
 import { useClinic } from '../../context/ClinicContext';
 import ClinicRecordingPlayerModal from '../teleconsult/ClinicRecordingPlayerModal';
@@ -624,9 +625,9 @@ export default function EncountersTimelineTab({
                           <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
                             SUBJECTIVE (S)
                           </ThemedText>
-                          <ThemedText variant="body" color={theme.colors.text}>
-                            {enc.subjective || 'No subjective narrative documented.'}
-                          </ThemedText>
+                          <MarkdownText emptyText="No subjective narrative documented.">
+                            {enc.subjective}
+                          </MarkdownText>
                           {enc.philHealthPainSite ? (
                             <ThemedText variant="caption" color={theme.colors.textSecondary}>
                               Pain Site: {enc.philHealthPainSite}
@@ -639,62 +640,64 @@ export default function EncountersTimelineTab({
                           <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
                             OBJECTIVE (O)
                           </ThemedText>
-                          <ThemedText variant="body" color={theme.colors.text}>
-                            {(() => {
-                              const narrative = (enc.objective || '').trim();
-                              if (narrative) return narrative;
-                              const peLines: string[] = [];
-                              if (Array.isArray(enc.physicalExams) && enc.physicalExams.length > 0) {
-                                for (const pe of enc.physicalExams) {
-                                  if (pe.generalSurveyRemarks) {
-                                    peLines.push(`General Survey: ${pe.generalSurveyRemarks}`);
-                                  }
-                                  if (Array.isArray(pe.findings) && pe.findings.length > 0) {
-                                    const grouped = new Map<string, string[]>();
-                                    for (const f of pe.findings) {
-                                      const sysLabel = f.system || 'Exam';
-                                      const entry =
-                                        f.isNormal && !f.remarks
-                                          ? f.findingTitle || 'Essentially normal'
-                                          : [f.findingTitle || f.optionCode, f.remarks]
-                                              .filter(Boolean)
-                                              .join(' — ') || 'Documented';
-                                      const existing = grouped.get(sysLabel) ?? [];
-                                      existing.push(entry);
-                                      grouped.set(sysLabel, existing);
-                                    }
-                                    for (const [sysLabel, entries] of grouped.entries()) {
-                                      peLines.push(`${sysLabel}: ${entries.join(', ')}`);
-                                    }
-                                  }
+                          {(() => {
+                            const narrative = (enc.objective || '').trim();
+                            if (narrative) {
+                              return <MarkdownText>{narrative}</MarkdownText>;
+                            }
+                            const peLines: string[] = [];
+                            if (Array.isArray(enc.physicalExams) && enc.physicalExams.length > 0) {
+                              for (const pe of enc.physicalExams) {
+                                if (pe.generalSurveyRemarks) {
+                                  peLines.push(`General Survey: ${pe.generalSurveyRemarks}`);
                                 }
-                              } else if (enc.physicalExamFindingsJson) {
-                                try {
-                                  const parsed = JSON.parse(enc.physicalExamFindingsJson);
-                                  if (parsed && typeof parsed === 'object') {
-                                    for (const [sys, val] of Object.entries(parsed)) {
-                                      if (val && typeof val === 'string' && val.trim()) {
-                                        peLines.push(`${sys}: ${val.trim()}`);
-                                      } else if (val && typeof val === 'object') {
-                                        const v = val as Record<string, any>;
-                                        const parts = [
-                                          ...(Array.isArray(v.findings) ? v.findings : []),
-                                          v.isNormal ? 'Essentially normal' : null,
-                                          v.notes || v.remarks,
-                                        ].filter(Boolean);
-                                        if (parts.length > 0) peLines.push(`${sys}: ${parts.join(', ')}`);
-                                      }
-                                    }
+                                if (Array.isArray(pe.findings) && pe.findings.length > 0) {
+                                  const grouped = new Map<string, string[]>();
+                                  for (const f of pe.findings) {
+                                    const sysLabel = f.system || 'Exam';
+                                    const entry =
+                                      f.isNormal && !f.remarks
+                                        ? f.findingTitle || 'Essentially normal'
+                                        : [f.findingTitle || f.optionCode, f.remarks]
+                                            .filter(Boolean)
+                                            .join(' — ') || 'Documented';
+                                    const existing = grouped.get(sysLabel) ?? [];
+                                    existing.push(entry);
+                                    grouped.set(sysLabel, existing);
                                   }
-                                } catch {
-                                  // ignore malformed JSON
+                                  for (const [sysLabel, entries] of grouped.entries()) {
+                                    peLines.push(`${sysLabel}: ${entries.join(', ')}`);
+                                  }
                                 }
                               }
-                              return peLines.length > 0
-                                ? `Physical Exam — ${peLines.join(' · ')}`
-                                : 'No objective findings documented.';
-                            })()}
-                          </ThemedText>
+                            } else if (enc.physicalExamFindingsJson) {
+                              try {
+                                const parsed = JSON.parse(enc.physicalExamFindingsJson);
+                                if (parsed && typeof parsed === 'object') {
+                                  for (const [sys, val] of Object.entries(parsed)) {
+                                    if (val && typeof val === 'string' && val.trim()) {
+                                      peLines.push(`${sys}: ${val.trim()}`);
+                                    } else if (val && typeof val === 'object') {
+                                      const v = val as Record<string, any>;
+                                      const parts = [
+                                        ...(Array.isArray(v.findings) ? v.findings : []),
+                                        v.isNormal ? 'Essentially normal' : null,
+                                        v.notes || v.remarks,
+                                      ].filter(Boolean);
+                                      if (parts.length > 0) peLines.push(`${sys}: ${parts.join(', ')}`);
+                                    }
+                                  }
+                                }
+                              } catch {
+                                // ignore malformed JSON
+                              }
+                            }
+                            return (
+                              <MarkdownText emptyText="No objective findings documented.">
+                                {peLines.length > 0 ? `Physical Exam — ${peLines.join(' · ')}` : ''}
+                              </MarkdownText>
+                            );
+                          })()}
                         </View>
 
                         {/* A: Assessment */}
@@ -702,9 +705,9 @@ export default function EncountersTimelineTab({
                           <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
                             ASSESSMENT (A)
                           </ThemedText>
-                          <ThemedText variant="body" color={theme.colors.text}>
-                            {enc.assessment || 'No narrative assessment documented.'}
-                          </ThemedText>
+                          <MarkdownText emptyText="No narrative assessment documented.">
+                            {enc.assessment}
+                          </MarkdownText>
                           {orderedDiagnoses.length > 0 ? (
                             <View style={styles.diagPillsRow}>
                               {orderedDiagnoses.map((d, diagIdx) => {
@@ -732,10 +735,20 @@ export default function EncountersTimelineTab({
                           <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
                             PLAN (P)
                           </ThemedText>
-                          <ThemedText variant="body" color={theme.colors.text}>
-                            {enc.plan || 'No management plan documented.'}
-                          </ThemedText>
+                          <MarkdownText emptyText="No management plan documented.">
+                            {enc.plan}
+                          </MarkdownText>
                         </View>
+
+                        {/* Home Instructions (when documented or migrated from V1 Konsulta Advice) */}
+                        {enc.homeInstructions?.trim() ? (
+                          <View style={styles.soapSection}>
+                            <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
+                              HOME INSTRUCTIONS
+                            </ThemedText>
+                            <MarkdownText>{enc.homeInstructions}</MarkdownText>
+                          </View>
+                        ) : null}
 
                         {/* Prescriptions & Actions */}
                         {(enc.prescriptions || []).length > 0 ? (
@@ -1022,9 +1035,7 @@ export default function EncountersTimelineTab({
                           <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
                             CLINICAL IMPRESSION
                           </ThemedText>
-                          <ThemedText variant="body" color={theme.colors.text}>
-                            {hs.clinicalImpression}
-                          </ThemedText>
+                          <MarkdownText>{hs.clinicalImpression}</MarkdownText>
                         </View>
                       ) : null}
                       {hs.preventiveCounselingNotes ? (
@@ -1032,9 +1043,7 @@ export default function EncountersTimelineTab({
                           <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
                             PREVENTIVE COUNSELING
                           </ThemedText>
-                          <ThemedText variant="body" color={theme.colors.text}>
-                            {hs.preventiveCounselingNotes}
-                          </ThemedText>
+                          <MarkdownText>{hs.preventiveCounselingNotes}</MarkdownText>
                         </View>
                       ) : null}
                       {hs.nurseScreeningNotes ? (
@@ -1042,9 +1051,7 @@ export default function EncountersTimelineTab({
                           <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
                             NURSE SCREENING NOTES
                           </ThemedText>
-                          <ThemedText variant="body" color={theme.colors.text}>
-                            {hs.nurseScreeningNotes}
-                          </ThemedText>
+                          <MarkdownText>{hs.nurseScreeningNotes}</MarkdownText>
                         </View>
                       ) : null}
                       <View style={styles.signingFooter}>

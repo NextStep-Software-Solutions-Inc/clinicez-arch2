@@ -13,6 +13,8 @@ import {
   ValidatedDateInput,
   validateDateString,
 } from '../ui';
+import MarkdownText from '../ui/MarkdownText';
+import MarkdownEditor from '../ui/MarkdownEditor';
 import { notify } from '@utils/feedback';
 import { useAuth, usePermission } from '../../context/AuthContext';
 import { useClinic } from '../../context/ClinicContext';
@@ -447,9 +449,9 @@ export default function NursingProceduresTab({
                     <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
                       Clinical Notes / Indication:
                     </ThemedText>
-                    <ThemedText variant="body" color={theme.colors.text}>
+                    <MarkdownText compact>
                       {proc.clinicalNotes}
-                    </ThemedText>
+                    </MarkdownText>
                   </View>
                 ) : null}
 
@@ -1156,12 +1158,13 @@ export function ProcedureExecutionModal({
             onChangeText={setComplications}
             placeholder="None"
           />
-          <Input
+          <MarkdownEditor
+            compact
+            minHeight={84}
             label="Clinical Execution Notes"
             value={clinicalNotes}
             onChangeText={setClinicalNotes}
             placeholder="Patient tolerated procedure well without distress."
-            multiline
           />
         </View>
 

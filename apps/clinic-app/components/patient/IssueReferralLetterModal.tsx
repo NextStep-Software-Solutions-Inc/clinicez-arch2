@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
 import { Modal, ThemedText, Input, Button, Badge } from '@ui';
+import MarkdownEditor from '../ui/MarkdownEditor';
 import { theme } from '@constants/theme';
 import { useStaff } from '../../context/StaffContext';
 import {
@@ -334,13 +335,13 @@ export default function IssueReferralLetterModal({
             numberOfLines={2}
             testID="referral-reason-input"
           />
-          <Input
+          <MarkdownEditor
+            compact
+            minHeight={96}
             label="Clinical Summary / Findings *"
             value={clinicalSummary}
             onChangeText={setClinicalSummary}
             placeholder="Summary of presentation, physical exam, and initial interventions"
-            multiline
-            numberOfLines={3}
             testID="referral-summary-input"
           />
         </View>

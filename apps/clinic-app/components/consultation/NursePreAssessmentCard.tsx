@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import ThemedText from '../ui/ThemedText';
+import MarkdownText from '../ui/MarkdownText';
 import Badge from '../ui/Badge';
 import Icon from '../ui/Icon';
 import { theme } from '../../constants/theme';
@@ -130,9 +131,9 @@ export default function NursePreAssessmentCard({
               <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                 Notes
               </ThemedText>
-              <ThemedText variant="small" color={theme.colors.text}>
+              <MarkdownText size="small" compact>
                 {notesText}
-              </ThemedText>
+              </MarkdownText>
             </View>
           ) : null}
         </View>
