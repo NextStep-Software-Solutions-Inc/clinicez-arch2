@@ -4,6 +4,9 @@ import * as Clipboard from 'expo-clipboard';
 import { AppIcon } from '../ui/Icon';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 import type { ConsultationMode } from './BookingSlotStep';
+import { maskPatientEmail } from './emailMask';
+
+export { maskPatientEmail };
 
 export interface BookingConfirmationStepProps {
   bookingReference: string;
@@ -25,15 +28,7 @@ function BookingConfirmationStepComponent({
   const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
   const [hasCopied, setHasCopied] = useState(false);
 
-  const maskedEmail = useMemo(() => {
-    if (!patientEmail) return 'your registered email';
-    const parts = patientEmail.split('@');
-    if (parts.length < 2) return patientEmail;
-    const name = parts[0] || '';
-    const domain = parts[1] || '';
-    const prefix = name.slice(0, Math.min(name.length, 5));
-    return `${prefix}***@${domain}`;
-  }, [patientEmail]);
+  const maskedEmail = useMemo(() => maskPatientEmail(patientEmail), [patientEmail]);
 
   const handleCopyReference = async () => {
     try {
@@ -127,9 +122,14 @@ function BookingConfirmationStepComponent({
             },
           ]}
         >
-          Your consultation is officially scheduled. We&apos;ve sent a summary to{' '}
-          <Text style={{ fontWeight: '700', color: colors.navyText }}>{maskedEmail}</Text>{' '}
-          and via SMS.
+          {maskedEmail ? (
+            <>
+              Your consultation is officially scheduled. We&apos;ve sent a summary to{' '}
+              <Text style={{ fontWeight: '700', color: colors.navyText }}>{maskedEmail}</Text>.
+            </>
+          ) : (
+            'Your consultation is officially scheduled. You can review your booking details anytime in My Appointments.'
+          )}
         </Text>
 
         <Pressable

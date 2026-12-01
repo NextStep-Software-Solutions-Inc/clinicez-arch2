@@ -421,7 +421,7 @@ export default function BookingDraftScreenWeb(props: Props) {
     const notesPayload = [
       `Provider: ${selectedDoctor.name}`,
       `Mode: ${consultationMode === 'telehealth' ? 'Telehealth Video' : 'In-Person Visit'}`,
-      `Reminders: ${sendReminders ? 'SMS & Calendar reminders enabled' : 'Disabled'}`,
+      `Reminders: ${sendReminders ? 'In-App & Push reminders enabled' : 'Disabled'}`,
     ].join('\n');
 
     let consentedShareFields: ShareableFieldKey[] = [

@@ -99,7 +99,7 @@ public class MessageCoverageTests
         new(InteropTypes.BillingInvoicePaid, [Billing], [Portal]),
         new(InteropTypes.BillingInvoiceVoided, [Billing], [Clinic, Lab, Pharmacy, Portal]),
 
-        new(InteropTypes.NotificationEmailRequested, [Portal], [Portal]),
+        new(InteropTypes.NotificationEmailRequested, [Portal, Patient, Clinic], [Portal]),
 
         new(InteropTypes.CommsEligibilityGranted, [Clinic, Lab, Pharmacy], [Comms]),
         new(InteropTypes.CommsEligibilityRevoked, [Clinic, Lab, Pharmacy], [Comms]),

@@ -98,7 +98,8 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
     expect(reviewStepSrc.includes('Estimated Cost Breakdown')).toBe(true);
     expect(reviewStepSrc.includes('Total Patient Responsibility')).toBe(true);
     expect(reviewStepSrc.includes('Clinic EZ Guarantees')).toBe(true);
-    expect(reviewStepSrc.includes('SMS &amp; Calendar reminders')).toBe(true);
+    expect(reviewStepSrc.includes('Appointment reminders')).toBe(true);
+    expect(reviewStepSrc.includes('SMS')).toBe(false);
     expect(reviewStepSrc.includes('setInterval')).toBe(true);
   });
 
@@ -106,6 +107,7 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
     const confirmStepSrc = readAppFile('components/booking/BookingConfirmationStep.tsx');
     expect(confirmStepSrc.includes('STEP 3 OF 3 • COMPLETED')).toBe(true);
     expect(confirmStepSrc.includes('Appointment Confirmed!')).toBe(true);
+    expect(confirmStepSrc.includes('via SMS')).toBe(false);
     expect(confirmStepSrc.includes('Booking Ref')).toBe(true);
     expect(confirmStepSrc.includes('setStringAsync')).toBe(true);
     expect(confirmStepSrc.includes('Before Your Visit')).toBe(true);

@@ -64,12 +64,15 @@ public sealed class PatientInteropFlowTests
         await SubmitAsync(h, patientId, draftId);
 
         var outbox = await h.WithDbAsync(db => db.InteropOutbox.AsNoTracking().ToListAsync());
-        outbox.Should().ContainSingle().Which.Type.Should().Be(InteropTypes.PatientAppointmentBooked);
+        outbox.Select(m => m.Type).Should().BeEquivalentTo(
+            [InteropTypes.PatientAppointmentBooked, InteropTypes.NotificationEmailRequested]);
         (await h.WithDbAsync(db => db.BookingDrafts.AsNoTracking().SingleAsync())).Status.Should().Be(BookingDraftStatus.Ready);
 
-        (await h.Relay.RunOnceAsync(default)).Should().Be(1);
+        (await h.Relay.RunOnceAsync(default)).Should().Be(2);
 
-        var sent = h.Hub.Sent.Should().ContainSingle().Subject;
+        h.Hub.Sent.Should().HaveCount(2);
+
+        var sent = h.Hub.Sent.Should().ContainSingle(e => e.Type == InteropTypes.PatientAppointmentBooked).Subject;
         sent.CorrelationId.Should().Be(draftId);
         sent.From.Kind.Should().Be(PartyKind.Patient);
         sent.From.PatientId.Should().Be(patientId.ToString());
@@ -79,6 +82,16 @@ public sealed class PatientInteropFlowTests
         var payload = sent.GetPayload<AppointmentBookedEvent>();
         payload.TenantId.Should().Be(PatientInteropHarness.TenantA);
         payload.PatientLastName.Should().Be("Dela Cruz");
+
+        var emailSent = h.Hub.Sent.Should().ContainSingle(e => e.Type == InteropTypes.NotificationEmailRequested).Subject;
+        emailSent.CorrelationId.Should().Be(draftId);
+        emailSent.From.Should().Be(Party.PatientPlane);
+        emailSent.To.Should().Be(Party.Portal);
+        var emailPayload = emailSent.GetPayload<NotificationEmailRequestedPayload>();
+        emailPayload.To.Should().Be("juan@example.test");
+        emailPayload.TemplateKey.Should().Be(NotificationEmailTemplates.AppointmentBookingConfirmation);
+        emailPayload.Model["bookingReference"].Should().Be($"EZ-{draftId.ToString("N")[..7].ToUpperInvariant()}");
+        emailPayload.Model["clinicName"].Should().Be("City Health");
     }
 
     [Fact]

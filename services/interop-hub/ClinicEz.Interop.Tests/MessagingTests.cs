@@ -108,10 +108,14 @@ public class OwnershipAndRoutingTests
 
         (await hub.SendAsync("clinic", W.Env(InteropTypes.ClinicAppointmentUpdated, W.A1Clinic, Party.ForPatient("p1")))).Status.Should().Be(SendResult.Accepted);
         (await hub.SendAsync("clinic", W.Env(InteropTypes.NotificationEmailRequested, W.A1Clinic, Party.Portal))).Status.Should().Be(SendResult.Accepted);
+        (await hub.SendAsync("patient", W.Env(InteropTypes.NotificationEmailRequested, Party.PatientPlane, Party.Portal))).Status.Should().Be(SendResult.Accepted);
         (await hub.SendAsync("patient", W.Env(InteropTypes.PatientAppointmentBooked, Party.ForPatient("p1"), W.A1Clinic))).Status.Should().Be(SendResult.Accepted);
 
         (await hub.PullAsync("patient", "patient")).Should().ContainSingle().Which.Envelope.To.PatientId.Should().Be("p1");
-        (await hub.PullAsync("portal", "portal")).Should().ContainSingle().Which.Envelope.Type.Should().Be(InteropTypes.NotificationEmailRequested);
+        var portalMessages = await hub.PullAsync("portal", "portal");
+        portalMessages.Should().HaveCount(2);
+        portalMessages.Should().OnlyContain(m => m.Envelope.Type == InteropTypes.NotificationEmailRequested);
+        portalMessages.Select(m => m.Envelope.From).Should().Contain(Party.PatientPlane);
         (await hub.PullAsync("clinic", "clinic")).Should().ContainSingle().Which.Envelope.Type.Should().Be(InteropTypes.PatientAppointmentBooked);
 
         var patientToPatient = await hub.SendAsync("patient", W.Env(Chatter, Party.ForPatient("p1"), Party.ForPatient("p2")));

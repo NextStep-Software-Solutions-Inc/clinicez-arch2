@@ -3,6 +3,14 @@ using System.Collections.Generic;
 namespace ClinicEz.Shared.Interoperability;
 
 /// <summary>
+/// Well-known template keys shared between producers and <c>portal-api</c>'s <c>EmailTemplateRenderer</c>.
+/// </summary>
+public static class NotificationEmailTemplates
+{
+    public const string AppointmentBookingConfirmation = "appointment.booking.confirmation";
+}
+
+/// <summary>
 /// Any service -> portal-api (<c>InteropTypes.NotificationEmailRequested</c>). Asks the portal to send a
 /// templated email from the unified mail server. Only templates registered in portal-api can be requested:
 /// a requester never supplies a raw body, so the mail server cannot be used as an open relay.

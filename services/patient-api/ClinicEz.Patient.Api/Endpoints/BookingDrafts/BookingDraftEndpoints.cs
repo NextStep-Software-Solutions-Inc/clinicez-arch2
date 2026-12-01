@@ -1,6 +1,7 @@
 using ClinicEz.Shared.Common;
 using MediatR;
 using ClinicEz.Patient.Api.Abstractions;
+using ClinicEz.Patient.Api.Auth;
 using ClinicEz.Patient.Application.Common.DTOs;
 using ClinicEz.Patient.Application.Features.BookingDrafts.Commands.CreateBookingDraft;
 using ClinicEz.Patient.Application.Features.BookingDrafts.Commands.SubmitBookingDraft;
@@ -68,9 +69,10 @@ public sealed class SubmitBookingDraftEndpoint : IEndpoint
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
         app.MapPost("/patients/{patientId:guid}/booking-drafts/{draftId:guid}/submit", async (
-                Guid patientId, Guid draftId, ISender sender, CancellationToken ct) =>
+                Guid patientId, Guid draftId, HttpContext httpContext, ISender sender, CancellationToken ct) =>
             {
-                var bookingRef = await sender.Send(new SubmitBookingDraftCommand(patientId, draftId), ct);
+                var verifiedEmail = ClaimEmailExtractor.ExtractVerifiedEmails(httpContext.User).FirstOrDefault();
+                var bookingRef = await sender.Send(new SubmitBookingDraftCommand(patientId, draftId, verifiedEmail), ct);
                 return Results.Accepted(
                     (string?)null,
                     ApiResponse<string?>.Success(bookingRef, "Booking submitted to clinic."));
