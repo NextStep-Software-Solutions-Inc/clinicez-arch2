@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { View, StyleSheet } from 'react-native';
-import ThemedText from '@ui/ThemedText';
 import ProfileFormField from './ProfileFormField';
 import ProfileToggle from './ProfileToggle';
 import ProfileSelectModal, { SelectOption } from './ProfileSelectModal';
@@ -485,34 +484,23 @@ export default function CascadingAddressPicker({
   return (
     <View style={styles.container}>
       {showSameAsPermanentToggle && (
-        <View>
-          <ProfileToggle
-            label="Same as Permanent Address"
-            description="Copy full PSGC address and synchronize with permanent residence"
-            value={Boolean(value.isSameAsPermanent)}
-            onValueChange={(checked) => {
-              if (checked && permanentAddress && hasAnyAddressLocation(permanentAddress)) {
-                lastBackfillSignatureRef.current = null;
-                onChange(copyPrimaryAddressFields(permanentAddress, value));
-                return;
-              }
-              onChange({
-                ...value,
-                isSameAsPermanent: checked,
-              });
-            }}
-          />
-          {errors?.sameAsPermanent ? (
-            <ThemedText
-              variant="small"
-              color="emergencyText"
-              style={styles.toggleError}
-              accessibilityRole="alert"
-            >
-              {errors.sameAsPermanent}
-            </ThemedText>
-          ) : null}
-        </View>
+        <ProfileToggle
+          label="Same as Permanent Address"
+          description="Copy full PSGC address and synchronize with permanent residence"
+          value={Boolean(value.isSameAsPermanent)}
+          error={errors?.sameAsPermanent}
+          onValueChange={(checked) => {
+            if (checked && permanentAddress && hasAnyAddressLocation(permanentAddress)) {
+              lastBackfillSignatureRef.current = null;
+              onChange(copyPrimaryAddressFields(permanentAddress, value));
+              return;
+            }
+            onChange({
+              ...value,
+              isSameAsPermanent: checked,
+            });
+          }}
+        />
       )}
 
       {/* Region Picker */}
@@ -674,9 +662,5 @@ export default function CascadingAddressPicker({
 const styles = StyleSheet.create({
   container: {
     width: '100%',
-  },
-  toggleError: {
-    marginTop: -8,
-    marginBottom: 14,
   },
 });
