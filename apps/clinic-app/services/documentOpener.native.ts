@@ -11,7 +11,7 @@ import { ensureFreshToken, getAccessToken } from './authSession';
  * The file is downloaded into the app cache with the session's bearer token, then handed to the system share sheet
  * (view in a PDF reader, print, save, send). URLs outside the clinic API are opened with the system handler.
  */
-export async function openDocument(url: string, contentType?: string): Promise<boolean> {
+export async function openDocument(url: string, contentType?: string, _fileName?: string): Promise<boolean> {
   const base = getApiBaseUrl();
   const isClinicApi = (Boolean(base) && url.startsWith(base!)) || url.startsWith('/');
   if (!isClinicApi) {
@@ -47,7 +47,7 @@ export async function openDocument(url: string, contentType?: string): Promise<b
     const mimeType = contentType || 'application/pdf';
     await Sharing.shareAsync(file.uri, {
       mimeType,
-      UTI: mimeType === 'application/pdf' ? 'com.adobe.pdf' : undefined,
+      UTI: mimeType === 'application/pdf' ? 'com.adobe.pdf' : mimeType === 'application/json' ? 'public.json' : undefined,
     });
     return true;
   } catch {

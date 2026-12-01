@@ -1593,10 +1593,10 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     notify.success(isApproved ? 'Document verified.' : 'Document rejected.');
   };
 
-  const handleDownloadAttachment = async (attachmentId: string) => {
+  const handleDownloadAttachment = async (attachmentId: string, contentType?: string, fileName?: string) => {
     try {
       const url = clinicService.getRecordAttachmentDownloadUrl(attachmentId);
-      if (!(await openDocument(url))) throw new Error('Could not open the document');
+      if (!(await openDocument(url, contentType, fileName))) throw new Error('Could not open the document');
     } catch (e: any) {
       Alert.alert('Unable to open document', e.message || 'Network error');
     }
