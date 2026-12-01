@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Settings.Services;
+using ClinicEz.Clinic.Application.Features.Staff;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Infrastructure.Persistence;
@@ -737,7 +738,7 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
 
         var doctorName = incomingName ?? normalizedExistingName ?? staffFormattedName;
         var specialty = staff != null ? ClinicDirectorySnapshotBuilder.ResolveSpecialty(staff) : null;
-        var avatarUrl = !string.IsNullOrWhiteSpace(staff?.AvatarUrl) ? staff.AvatarUrl : null;
+        var avatarUrl = StaffAvatarUrlResolver.ResolveForPublicDirectory(staff?.AvatarUrl);
 
         return (doctorId, doctorName, specialty, avatarUrl);
     }
