@@ -4,10 +4,14 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Controllers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
+using ClinicEz.Clinic.Application.Features.Settings.DTOs;
+using ClinicEz.Clinic.Application.Features.Settings.Queries;
+using ClinicEz.Clinic.Domain.Constants;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Clinic.Infrastructure.Persistence.Repositories;
+using ClinicEz.Shared.Common;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using NSubstitute;
@@ -62,7 +66,7 @@ public class SettingsControllerTests
     }
 
     [Fact]
-    public async Task DownloadReceptionPlacardPdf_WhenPdfServiceAvailable_ReturnsFileResult()
+    public async Task DownloadReceptionPlacardPdf_WhenPdfServiceAvailable_ReturnsFileResult_AndNeverForwardsUntrustedQrUrl()
     {
         var placardBytes = Encoding.UTF8.GetBytes("%PDF-1.4 placard");
         _pdfService.GenerateReceptionPlacardPdf(
@@ -80,6 +84,106 @@ public class SettingsControllerTests
         fileResult.ContentType.Should().Be("application/pdf");
         fileResult.FileDownloadName.Should().Be("ReceptionPlacard.pdf");
         fileResult.FileContents.Should().Equal(placardBytes);
+
+        _pdfService.Received(1).GenerateReceptionPlacardPdf(
+            Arg.Any<FacilitySettings>(),
+            string.Empty,
+            Arg.Any<string?>(),
+            Arg.Any<string?>());
+    }
+
+    [Fact]
+    public async Task DownloadReceptionPlacardPdf_WithoutSettingsManage_IgnoresQrUrlAndJoinOverrides_UsesPersistedSettings()
+    {
+        var clinicId = Guid.NewGuid();
+        var clinicContext = Substitute.For<IClinicContext>();
+        clinicContext.TenantId.Returns("test-tenant");
+        clinicContext.ClinicId.Returns(clinicId);
+        clinicContext.HasPermission(ClinicPermissions.SettingsManage).Returns(false);
+
+        var (context, _, sieve) = TestDbHelper.CreateTestContext(clinicContext);
+        context.Settings.Add(new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            TenantId = "test-tenant",
+            ClinicId = clinicId,
+            ClinicName = "Authoritative Clinic",
+            JoinCode = "AUTH2026",
+            JoinCodeExpiresAt = new DateTime(2026, 12, 31, 4, 0, 0, DateTimeKind.Utc),
+            TimeZoneId = "Asia/Manila",
+            DateFormat = "MMM d, yyyy",
+            TimeFormat = "12h"
+        });
+        await context.SaveChangesAsync();
+
+        var settingsRepo = new Repository<FacilitySettings>(context, sieve);
+        var placardBytes = Encoding.UTF8.GetBytes("%PDF-1.4 placard");
+        _pdfService.GenerateReceptionPlacardPdf(
+            Arg.Any<FacilitySettings>(),
+            Arg.Any<string>(),
+            Arg.Any<string?>(),
+            Arg.Any<string?>())
+            .Returns(placardBytes);
+
+        var controller = new SettingsController(_sender, _pdfService, settingsRepo, _sampleGenerator, clinicContext);
+
+        var result = await controller.DownloadReceptionPlacardPdf(
+            "https://phishing.example.com/fake-checkin",
+            "SPOOFED",
+            "Never Expires",
+            CancellationToken.None);
+
+        result.Should().BeOfType<FileContentResult>();
+        _pdfService.Received(1).GenerateReceptionPlacardPdf(
+            Arg.Is<FacilitySettings>(s => s.ClinicName == "Authoritative Clinic" && s.JoinCode == "AUTH2026"),
+            string.Empty,
+            "AUTH2026",
+            "Dec 31, 2026 12:00 PM");
+    }
+
+    [Fact]
+    public async Task DownloadReceptionPlacardPdf_WithSettingsManage_AllowsJoinOverrides_ButStillIgnoresUntrustedQrUrl()
+    {
+        var clinicId = Guid.NewGuid();
+        var clinicContext = Substitute.For<IClinicContext>();
+        clinicContext.TenantId.Returns("test-tenant");
+        clinicContext.ClinicId.Returns(clinicId);
+        clinicContext.HasPermission(ClinicPermissions.SettingsManage).Returns(true);
+
+        var (context, _, sieve) = TestDbHelper.CreateTestContext(clinicContext);
+        context.Settings.Add(new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            TenantId = "test-tenant",
+            ClinicId = clinicId,
+            ClinicName = "Authoritative Clinic",
+            JoinCode = "OLD2026"
+        });
+        await context.SaveChangesAsync();
+
+        var settingsRepo = new Repository<FacilitySettings>(context, sieve);
+        var placardBytes = Encoding.UTF8.GetBytes("%PDF-1.4 placard");
+        _pdfService.GenerateReceptionPlacardPdf(
+            Arg.Any<FacilitySettings>(),
+            Arg.Any<string>(),
+            Arg.Any<string?>(),
+            Arg.Any<string?>())
+            .Returns(placardBytes);
+
+        var controller = new SettingsController(_sender, _pdfService, settingsRepo, _sampleGenerator, clinicContext);
+
+        var result = await controller.DownloadReceptionPlacardPdf(
+            "https://phishing.example.com/fake-checkin",
+            "DRAFT99",
+            "Jan 15, 2027 5:00 PM",
+            CancellationToken.None);
+
+        result.Should().BeOfType<FileContentResult>();
+        _pdfService.Received(1).GenerateReceptionPlacardPdf(
+            Arg.Is<FacilitySettings>(s => s.ClinicName == "Authoritative Clinic"),
+            string.Empty,
+            "DRAFT99",
+            "Jan 15, 2027 5:00 PM");
     }
 
     [Fact]
@@ -91,5 +195,91 @@ public class SettingsControllerTests
 
         var statusResult = result.Should().BeOfType<ObjectResult>().Subject;
         statusResult.StatusCode.Should().Be(503);
+    }
+
+    [Fact]
+    public async Task GetOperationsSummary_ReturnsOkApiResponseWithNonSensitiveSummary()
+    {
+        var clinicId = Guid.NewGuid();
+        var expected = new ClinicOperationsSummaryDto(
+            ClinicId: clinicId,
+            TenantId: "tenant-alpha",
+            ClinicName: "Alpha Medical Clinic",
+            TenantSlug: "alpha",
+            FacilitySlug: "main",
+            IsJoinEnabled: true,
+            JoinCode: "ALPHA1",
+            IsPhilHealthConfigured: true,
+            AccreditationNumber: "H10000001");
+
+        _sender.Send(Arg.Any<GetClinicOperationsSummaryQuery>(), Arg.Any<CancellationToken>())
+            .Returns(expected);
+
+        var controller = new SettingsController(_sender, _pdfService, null, _sampleGenerator);
+
+        var actionResult = await controller.GetOperationsSummary(CancellationToken.None);
+
+        var okResult = actionResult.Result.Should().BeOfType<OkObjectResult>().Subject;
+        var apiResponse = okResult.Value.Should().BeOfType<ApiResponse<ClinicOperationsSummaryDto>>().Subject;
+        apiResponse.Succeeded.Should().BeTrue();
+        apiResponse.Data.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task DownloadReceptionPlacardPdf_WhenFacilityTimeZoneNull_FallsBackToWorkspaceProfileTimeZone()
+    {
+        var clinicId = Guid.NewGuid();
+        var clinicContext = Substitute.For<IClinicContext>();
+        clinicContext.TenantId.Returns("test-tenant-tz");
+        clinicContext.ClinicId.Returns(clinicId);
+        clinicContext.HasPermission(ClinicPermissions.SettingsManage).Returns(false);
+
+        var (context, _, sieve) = TestDbHelper.CreateTestContext(clinicContext);
+        context.Settings.Add(new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            TenantId = "test-tenant-tz",
+            ClinicId = clinicId,
+            ClinicName = "Workspace TZ Clinic",
+            JoinCode = "TZ2026",
+            JoinCodeExpiresAt = new DateTime(2026, 12, 31, 4, 0, 0, DateTimeKind.Utc),
+            TimeZoneId = null, // Must inherit from WorkspaceProfile!
+            DateFormat = null,
+            TimeFormat = "24h"
+        });
+        await context.SaveChangesAsync();
+
+        var workspaceProfiles = Substitute.For<ClinicEz.Shared.Workspace.IWorkspaceProfileProvider>();
+        workspaceProfiles.GetAsync("test-tenant-tz", Arg.Any<CancellationToken>())
+            .Returns(new ClinicEz.Shared.Workspace.WorkspaceProfile(
+                TenantSlug: "test-tenant-tz",
+                Version: 1,
+                DisplayName: "Workspace TZ Clinic",
+                LogoUrl: null,
+                AccentColorHex: null,
+                TimeZoneId: "Asia/Tokyo", // UTC+9 -> 04:00 UTC == 13:00 JST
+                Locale: "en-PH",
+                DateFormat: "yyyy-MM-dd",
+                CurrencyCode: "PHP"));
+
+        var settingsRepo = new Repository<FacilitySettings>(context, sieve);
+        var placardBytes = Encoding.UTF8.GetBytes("%PDF-1.4 placard");
+        _pdfService.GenerateReceptionPlacardPdf(
+            Arg.Any<FacilitySettings>(),
+            Arg.Any<string>(),
+            Arg.Any<string?>(),
+            Arg.Any<string?>())
+            .Returns(placardBytes);
+
+        var controller = new SettingsController(_sender, _pdfService, settingsRepo, _sampleGenerator, clinicContext, workspaceProfiles);
+
+        var result = await controller.DownloadReceptionPlacardPdf(null, null, null, CancellationToken.None);
+
+        result.Should().BeOfType<FileContentResult>();
+        _pdfService.Received(1).GenerateReceptionPlacardPdf(
+            Arg.Is<FacilitySettings>(s => s.ClinicName == "Workspace TZ Clinic"),
+            string.Empty,
+            "TZ2026",
+            "2026-12-31 13:00");
     }
 }

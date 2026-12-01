@@ -34,10 +34,11 @@ import {
   decidePoll,
   DEFAULT_SHARE_PURPOSE,
   describeShareStatus,
+  formatAmbiguousShareCodeWarning,
   formatClinicEzIdInput,
   formatShareCodeInput,
+  isAutoVerifyShareCode,
   isAutoVerifyShareToken,
-  isRedeemReady,
   normalizeClinicEzId,
   normalizeShareCode,
   parseSmartShareInput,
@@ -52,10 +53,92 @@ import CameraQrScannerModal from '../../components/CameraQrScannerModal';
 
 type Phase = 'idle' | 'submitting' | 'polling' | 'timedOut' | 'done';
 
+export type ShareImportReturnTarget = 'Tools' | 'Patients';
+
+export interface InitialShareImportPlan {
+  mode: RedeemMode;
+  token: string;
+  clinicEzId: string;
+  code: string;
+  autoVerify: boolean;
+}
+
+/**
+ * Classifies an incoming `initialToken` route handoff (from Tools or deep links)
+ * using `parseSmartShareInput` so short 6-character / 8-character share codes or
+ * Clinic EZ IDs open directly in `'code'` mode while QR tokens / share links open in `'token'` mode.
+ */
+export function resolveInitialShareImportInput(
+  rawInitial?: string | null
+): InitialShareImportPlan {
+  const trimmed = rawInitial?.trim() ?? '';
+  if (!trimmed) {
+    return { mode: 'token', token: '', clinicEzId: '', code: '', autoVerify: false };
+  }
+
+  const parsed = parseSmartShareInput(trimmed);
+  if (parsed && (parsed.clinicEzId || parsed.code) && !parsed.token) {
+    const nextId = parsed.clinicEzId ?? '';
+    const nextCode = parsed.code ?? '';
+    return {
+      mode: 'code',
+      token: '',
+      clinicEzId: nextId,
+      code: nextCode,
+      autoVerify: Boolean(normalizeClinicEzId(nextId) && isAutoVerifyShareCode(nextCode)),
+    };
+  }
+
+  if (parsed?.token || isAutoVerifyShareToken(trimmed)) {
+    return {
+      mode: 'token',
+      token: trimmed,
+      clinicEzId: '',
+      code: '',
+      autoVerify: isAutoVerifyShareToken(trimmed),
+    };
+  }
+
+  // Fallback for partial Clinic EZ IDs (CE-... / CE + alnum) and bare partial alphanumeric codes
+  const isSimpleAlnum =
+    !trimmed.includes('://') &&
+    !trimmed.includes('.') &&
+    !trimmed.startsWith('{') &&
+    /^[0-9A-Za-z\s-]+$/.test(trimmed);
+  const cleanAlnum = trimmed.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  if (isSimpleAlnum && cleanAlnum.startsWith('CE') && cleanAlnum.length >= 2 && cleanAlnum.length <= 9) {
+    return {
+      mode: 'code',
+      token: '',
+      clinicEzId: formatClinicEzIdInput(trimmed),
+      code: '',
+      autoVerify: false,
+    };
+  }
+  if (isSimpleAlnum && !cleanAlnum.startsWith('CE') && cleanAlnum.length >= 4 && cleanAlnum.length <= 8) {
+    return {
+      mode: 'code',
+      token: '',
+      clinicEzId: '',
+      code: formatShareCodeInput(trimmed),
+      autoVerify: false,
+    };
+  }
+
+  return {
+    mode: 'token',
+    token: trimmed,
+    clinicEzId: '',
+    code: '',
+    autoVerify: false,
+  };
+}
+
 interface ShareImportScreenProps {
   route?: {
     params?: {
       initialToken?: string;
+      returnTo?: ShareImportReturnTarget;
     };
   };
 }
@@ -97,17 +180,25 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
   const submitFlight = useSingleFlight();
   const checkInFlight = useSingleFlight();
 
+  const returnTo: ShareImportReturnTarget =
+    route?.params?.returnTo === 'Tools' ? 'Tools' : 'Patients';
+
   // Step 1: Verify patient identity via QR or One-Time Code
-  const [mode, setMode] = useState<RedeemMode>('token');
-  const [token, setToken] = useState(route?.params?.initialToken ?? '');
-  const [clinicEzId, setClinicEzId] = useState('');
-  const [code, setCode] = useState('');
+  const initialPlan = useMemo(
+    () => resolveInitialShareImportInput(route?.params?.initialToken),
+    [route?.params?.initialToken]
+  );
+  const [mode, setMode] = useState<RedeemMode>(initialPlan.mode);
+  const [token, setToken] = useState(initialPlan.token);
+  const [clinicEzId, setClinicEzId] = useState(initialPlan.clinicEzId);
+  const [code, setCode] = useState(initialPlan.code);
   const [formError, setFormError] = useState<string | null>(null);
   const [cameraScannerVisible, setCameraScannerVisible] = useState(false);
   const codeInputRef = useRef<any>(null);
   const pollGenerationRef = useRef(0);
   const phaseRef = useRef<Phase>('idle');
   const lastAutoAttemptKeyRef = useRef<string | null>(null);
+  const lastAppliedInitialRef = useRef<string | null>(null);
   const tokenAutoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [phase, setPhase] = useState<Phase>('idle');
@@ -187,6 +278,7 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
     clearAutoTimer();
     pollGenerationRef.current += 1;
     lastAutoAttemptKeyRef.current = null;
+    lastAppliedInitialRef.current = null;
     setToken('');
     setClinicEzId('');
     setCode('');
@@ -220,6 +312,16 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
         const effectiveToken = overrides?.token ?? token;
         const effectiveClinicEzId = overrides?.clinicEzId ?? clinicEzId;
         const effectiveCode = overrides?.code ?? code;
+
+        if (effectiveMode === 'code') {
+          const ambiguousWarning = formatAmbiguousShareCodeWarning(effectiveCode);
+          if (ambiguousWarning) {
+            if (!options?.auto) {
+              setFormError(ambiguousWarning);
+            }
+            return;
+          }
+        }
 
         const built = buildRedeemRequest({
           mode: effectiveMode,
@@ -271,17 +373,37 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
     [clearAutoTimer, submitFlight, mode, token, clinicEzId, code, setPhaseTracked]
   );
 
-  // Auto-verify deep-linked initial tokens on arrival when format is strictly valid
+  const verifyWithValuesRef = useRef(verifyWithValues);
+  verifyWithValuesRef.current = verifyWithValues;
+
+  // Parse & route deep-linked / Tools-handed-off initialToken on arrival or param change
   useEffect(() => {
     const initial = route?.params?.initialToken?.trim();
-    if (!initial) return;
-    setMode('token');
-    setToken(initial);
-    setFormError(null);
-    if (isAutoVerifyShareToken(initial)) {
-      void verifyWithValues({ mode: 'token', token: initial }, { auto: true });
+    if (!initial) {
+      lastAppliedInitialRef.current = null;
+      return;
     }
-  }, [route?.params?.initialToken, verifyWithValues]);
+    if (lastAppliedInitialRef.current === initial) return;
+    lastAppliedInitialRef.current = initial;
+
+    const plan = resolveInitialShareImportInput(initial);
+    setMode(plan.mode);
+    setToken(plan.token);
+    setClinicEzId(plan.clinicEzId);
+    setCode(plan.code);
+    setFormError(null);
+
+    if (plan.autoVerify) {
+      if (plan.mode === 'code' && plan.clinicEzId && plan.code) {
+        void verifyWithValuesRef.current(
+          { mode: 'code', clinicEzId: plan.clinicEzId, code: plan.code },
+          { auto: true }
+        );
+      } else if (plan.mode === 'token' && plan.token) {
+        void verifyWithValuesRef.current({ mode: 'token', token: plan.token }, { auto: true });
+      }
+    }
+  }, [route?.params]);
 
   const handleVerify = useCallback(() => {
     void verifyWithValues(undefined, { auto: false });
@@ -340,8 +462,10 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
       if (parsed.clinicEzId) setClinicEzId(parsed.clinicEzId);
       if (parsed.code) setCode(parsed.code);
       setToken('');
-      if (normalizeClinicEzId(nextId) && normalizeShareCode(nextCode)) {
+      if (normalizeClinicEzId(nextId) && isAutoVerifyShareCode(nextCode)) {
         void verifyWithValues({ mode: 'code', clinicEzId: nextId, code: nextCode }, { auto: true });
+      } else if (formatAmbiguousShareCodeWarning(nextCode)) {
+        notify.warning(formatAmbiguousShareCodeWarning(nextCode)!);
       } else {
         notify.info('Switched to One-Time Code — enter the remaining field to verify.');
       }
@@ -379,10 +503,12 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
     if (parsed?.clinicEzId && parsed?.code) {
       setClinicEzId(parsed.clinicEzId);
       setCode(parsed.code);
-      void verifyWithValues(
-        { mode: 'code', clinicEzId: parsed.clinicEzId, code: parsed.code },
-        { auto: true }
-      );
+      if (isAutoVerifyShareCode(parsed.code)) {
+        void verifyWithValues(
+          { mode: 'code', clinicEzId: parsed.clinicEzId, code: parsed.code },
+          { auto: true }
+        );
+      }
       return;
     }
     const formatted = formatClinicEzIdInput(value);
@@ -391,7 +517,7 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
       lastAutoAttemptKeyRef.current = null;
       return;
     }
-    if (normalizeClinicEzId(formatted) && normalizeShareCode(code)) {
+    if (normalizeClinicEzId(formatted) && isAutoVerifyShareCode(code)) {
       void verifyWithValues({ mode: 'code', clinicEzId: formatted, code }, { auto: true });
     } else if (normalizeClinicEzId(formatted) && !code.trim()) {
       codeInputRef.current?.focus?.();
@@ -412,10 +538,12 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
     if (parsed?.clinicEzId && parsed?.code) {
       setClinicEzId(parsed.clinicEzId);
       setCode(parsed.code);
-      void verifyWithValues(
-        { mode: 'code', clinicEzId: parsed.clinicEzId, code: parsed.code },
-        { auto: true }
-      );
+      if (isAutoVerifyShareCode(parsed.code)) {
+        void verifyWithValues(
+          { mode: 'code', clinicEzId: parsed.clinicEzId, code: parsed.code },
+          { auto: true }
+        );
+      }
       return;
     }
     const formatted = formatShareCodeInput(value);
@@ -424,7 +552,7 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
       lastAutoAttemptKeyRef.current = null;
       return;
     }
-    if (normalizeClinicEzId(clinicEzId) && normalizeShareCode(formatted)) {
+    if (normalizeClinicEzId(clinicEzId) && isAutoVerifyShareCode(formatted)) {
       void verifyWithValues({ mode: 'code', clinicEzId, code: formatted }, { auto: true });
     }
   };
@@ -442,9 +570,11 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
       if (parsed.clinicEzId) setClinicEzId(parsed.clinicEzId);
       if (parsed.code) setCode(parsed.code);
       setToken('');
-      if (normalizeClinicEzId(nextId) && normalizeShareCode(nextCode)) {
+      if (normalizeClinicEzId(nextId) && isAutoVerifyShareCode(nextCode)) {
         notify.info('QR captured — verifying patient…');
         void verifyWithValues({ mode: 'code', clinicEzId: nextId, code: nextCode }, { auto: true });
+      } else if (formatAmbiguousShareCodeWarning(nextCode)) {
+        notify.warning(formatAmbiguousShareCodeWarning(nextCode)!);
       } else {
         notify.info('Code captured — enter the remaining field to verify.');
       }
@@ -473,7 +603,8 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
   const isDeniedOrFailed = phase === 'done' && Boolean(status) && status?.status !== 'Imported';
 
   const clinicEzIdValid = useMemo(() => normalizeClinicEzId(clinicEzId) !== null, [clinicEzId]);
-  const shareCodeValid = useMemo(() => normalizeShareCode(code) !== null, [code]);
+  const ambiguousCodeWarning = useMemo(() => formatAmbiguousShareCodeWarning(code), [code]);
+  const shareCodeValid = useMemo(() => isAutoVerifyShareCode(code), [code]);
   const canVerify = useMemo(
     () =>
       !busy &&
@@ -483,7 +614,7 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
           Boolean(
             (() => {
               const p = parseSmartShareInput(token);
-              return p?.clinicEzId && p?.code;
+              return p?.clinicEzId && p?.code && isAutoVerifyShareCode(p.code);
             })()
           )),
     [busy, mode, token, clinicEzIdValid, shareCodeValid]
@@ -809,7 +940,7 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
                       onSubmitEditing={handleVerify}
                       returnKeyType="go"
                       editable={!busy}
-                      error={codeError}
+                      error={codeError ?? ambiguousCodeWarning ?? undefined}
                       testID="share-one-time-code-input"
                     />
                   </View>
@@ -1015,12 +1146,20 @@ export default function ShareImportScreen({ route }: ShareImportScreenProps = {}
       headerTitle="Import Patient"
       actions={[
         {
-          id: 'back-to-patients',
-          label: 'Back to Patients',
+          id: returnTo === 'Tools' ? 'back-to-tools' : 'back-to-patients',
+          label: returnTo === 'Tools' ? 'Back to Tools' : 'Back to Patients',
           shortLabel: 'Back',
           icon: 'arrowLeft',
-          variant: 'outline',
+          variant: 'secondary',
           onPress: () => {
+            lastAppliedInitialRef.current = null;
+            lastAutoAttemptKeyRef.current = null;
+            if (returnTo === 'Tools') {
+              navigation.dispatch(
+                CommonActions.navigate('Tools', { tab: 'operations', tool: 'share-import' })
+              );
+              return;
+            }
             navigation.dispatch(CommonActions.navigate('Patients'));
           },
         },

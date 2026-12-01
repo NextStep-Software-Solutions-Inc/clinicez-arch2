@@ -10,6 +10,8 @@ export interface SegmentedControlProps<T extends string> {
   onChange: (value: T) => void;
   size?: TabsSize;
   fullWidth?: boolean;
+  edgeFade?: boolean;
+  autoRevealActive?: boolean;
   style?: StyleProp<ViewStyle>;
   disabled?: boolean;
   accessibilityLabel?: string;
@@ -25,6 +27,8 @@ export default function SegmentedControl<T extends string>({
   onChange,
   size = 'md',
   fullWidth = false,
+  edgeFade = true,
+  autoRevealActive = true,
   style,
   disabled = false,
   accessibilityLabel,
@@ -35,6 +39,8 @@ export default function SegmentedControl<T extends string>({
       variant="segmented"
       size={size}
       fullWidth={fullWidth}
+      edgeFade={edgeFade}
+      autoRevealActive={autoRevealActive}
       options={options}
       value={value}
       onChange={onChange}

@@ -295,29 +295,35 @@ public class ChallengerM2WhoZScoreEmpiricalTests
     }
 
     [Fact]
-    public void ExtremeInputs_ExtremeTallLength_ClampsSafelyToCatalogMax()
+    public void ExtremeInputs_ExtremeTallLength_PreservesTrueAdjustedHeightAndClampsWhzLookup()
     {
         var today = new DateOnly(2026, 10, 11);
         var dob = new DateOnly(2025, 10, 11); // 12 months (< 24m)
 
-        // 250 cm length for 12-month infant (catalog max is 110 cm for 0-23m cohort)
+        // 250 cm length for 12-month infant (WHZ catalog max is 110 cm for 0-23m cohort,
+        // but reported AdjustedLengthHeightCm & HAZ must use the true unclamped measurement).
         var result = _calculator.Calculate(dob, "Male", 250.0m, 15.0m, isMeasuredRecumbent: true, assessmentDate: today);
 
         result.Should().NotBeNull();
-        result!.AdjustedLengthHeightCm.Should().Be(110.0m, "must clamp to 0-23 cohort ceiling (110.0 cm)");
+        result!.AdjustedLengthHeightCm.Should().Be(250.0m, "must report true unclamped adjusted height");
+        result.HeightForAgeZScore.Should().BeGreaterThan(50m, "HAZ must compute from unclamped height");
+        result.PhilHealthZScoreCategory.Should().NotBeNullOrWhiteSpace("WHZ lookup must clamp safely to 110.0 cm bracket");
     }
 
     [Fact]
-    public void ExtremeInputs_ExtremeShortLength_ClampsSafelyToCatalogMin()
+    public void ExtremeInputs_ExtremeShortLength_PreservesTrueAdjustedHeightAndClampsWhzLookup()
     {
         var today = new DateOnly(2026, 10, 11);
         var dob = new DateOnly(2025, 10, 11); // 12 months (< 24m)
 
-        // 10 cm length for 12-month infant (catalog min is 45.0 cm for 0-23m cohort)
+        // 10 cm length for 12-month infant (WHZ catalog min is 45.0 cm for 0-23m cohort,
+        // but reported AdjustedLengthHeightCm & HAZ must use the true unclamped measurement).
         var result = _calculator.Calculate(dob, "Male", 10.0m, 8.0m, isMeasuredRecumbent: true, assessmentDate: today);
 
         result.Should().NotBeNull();
-        result!.AdjustedLengthHeightCm.Should().Be(45.0m, "must clamp to 0-23 cohort floor (45.0 cm)");
+        result!.AdjustedLengthHeightCm.Should().Be(10.0m, "must report true unclamped adjusted height");
+        result.HeightForAgeZScore.Should().BeLessThan(-20m, "HAZ must compute from unclamped height");
+        result.PhilHealthZScoreCategory.Should().NotBeNullOrWhiteSpace("WHZ lookup must clamp safely to 45.0 cm bracket");
     }
 
     #endregion

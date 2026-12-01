@@ -222,6 +222,8 @@ const Tab = createBottomTabNavigator({
         parse: {
           state: String,
           scope: String,
+          orderId: String,
+          patientId: String,
         },
       },
       options: {

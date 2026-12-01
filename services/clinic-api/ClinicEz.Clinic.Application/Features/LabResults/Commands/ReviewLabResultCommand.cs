@@ -58,6 +58,11 @@ public class ReviewLabResultCommandHandler : IRequestHandler<ReviewLabResultComm
             throw new BadRequestException("Remarks are required when rejecting a result.");
         }
 
+        if (remarks != null && remarks.Length > 1000)
+        {
+            throw new BadRequestException("Review remarks cannot exceed 1000 characters.");
+        }
+
         var result = await _resultRepo.Query(r => r.Id == request.ResultId).FirstOrDefaultAsync(cancellationToken)
             ?? throw new NotFoundException($"Lab result '{request.ResultId}' was not found.");
 
@@ -73,6 +78,8 @@ public class ReviewLabResultCommandHandler : IRequestHandler<ReviewLabResultComm
 
         var order = await _orderRepo.Query(o => o.Id == result.LabOrderId)
             .Include(o => o.Items)
+            .Include(o => o.Observations)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(cancellationToken)
             ?? throw new NotFoundException($"Clinic lab order '{result.LabOrderId}' was not found.");
 
@@ -81,6 +88,18 @@ public class ReviewLabResultCommandHandler : IRequestHandler<ReviewLabResultComm
         var reviewer = await _staffRepo.Query(s => s.Id == staffId && s.ClinicId == _clinicContext.ClinicId)
             .FirstOrDefaultAsync(cancellationToken)
             ?? throw new BadRequestException("The reviewing staff member was not found in this clinic.");
+
+        var otherVerifiedResults = await _resultRepo.Query(r =>
+                r.LabOrderId == order.Id
+                && r.Id != result.Id
+                && r.Verification == VerificationState.Verified)
+            .AsNoTracking()
+            .Select(r => new { r.Source })
+            .ToListAsync(cancellationToken);
+
+        var hasFinalizedClinicEzReport = order.Stage == LabOrderStage.ResultFinalized
+            || otherVerifiedResults.Any(r => r.Source == ResultSource.ClinicEzLab);
+        var hasOtherVerifiedResult = otherVerifiedResults.Count > 0;
 
         var now = DateTime.UtcNow;
         var reviewerName = $"{reviewer.Title} {reviewer.FirstName} {reviewer.LastName}".Trim();
@@ -94,9 +113,21 @@ public class ReviewLabResultCommandHandler : IRequestHandler<ReviewLabResultComm
         result.UpdatedAt = now;
         result.UpdatedBy = reviewerName;
 
-        order.Stage = request.Accepted ? LabOrderStage.Reviewed : LabOrderStage.Rejected;
-        order.StageChangedAt = now;
-        order.StageReason = request.Accepted ? null : remarks;
+        if (!hasFinalizedClinicEzReport)
+        {
+            if (request.Accepted)
+            {
+                order.Stage = LabOrderStage.Reviewed;
+                order.StageChangedAt = now;
+                order.StageReason = null;
+            }
+            else if (!hasOtherVerifiedResult)
+            {
+                order.Stage = LabOrderStage.Rejected;
+                order.StageChangedAt = now;
+                order.StageReason = remarks is { Length: > 500 } ? remarks[..500] : remarks;
+            }
+        }
 
         // Queued in the interop outbox: it commits in the same SaveChanges as the decision, or not at all.
         await _reviewPublisher.PublishAsync(order, new LabResultReviewedPayload
@@ -111,7 +142,14 @@ public class ReviewLabResultCommandHandler : IRequestHandler<ReviewLabResultComm
         }, cancellationToken);
         await _documents.PublishAsync(LabResultDocuments.For(order, result), cancellationToken);
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            throw new ConflictException("This result was already reviewed by another clinician.", ex);
+        }
 
         return LabResultReviewItemDto.From(result, order);
     }

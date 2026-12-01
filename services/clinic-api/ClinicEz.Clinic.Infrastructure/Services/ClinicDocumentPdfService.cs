@@ -26,6 +26,8 @@ namespace ClinicEz.Clinic.Infrastructure.Services;
 
 public class ClinicDocumentPdfService : IClinicDocumentPdfService
 {
+    private const string DefaultPublicPortalBaseUrl = "https://portal.clinicez.ph";
+
     private readonly IDocumentSecurityService _securityService;
     private readonly IQrCodeService _qrCodeService;
     private readonly string _verificationBaseUrl;
@@ -940,11 +942,7 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         var config = MapToTenantConfig(settings);
         var primaryColor = config.GetSafePrimaryColorHex();
         var effectiveJoinCode = !string.IsNullOrWhiteSpace(joinCode) ? joinCode.Trim().ToUpperInvariant() : settings.JoinCode?.Trim().ToUpperInvariant();
-        var effectiveQrUrl = !string.IsNullOrWhiteSpace(qrUrl)
-            ? qrUrl.Trim()
-            : (!string.IsNullOrWhiteSpace(effectiveJoinCode)
-                ? PublicRoutes.Join(_verificationBaseUrl, effectiveJoinCode)
-                : PublicRoutes.FacilityJoin(settings.TenantSlug ?? settings.TenantId, settings.FacilitySlug ?? "main", _verificationBaseUrl));
+        var effectiveQrUrl = ResolveReceptionPlacardQrUrl(settings, qrUrl, effectiveJoinCode, _verificationBaseUrl);
 
         var qrBytes = _qrCodeService.GenerateQrCodePng(effectiveQrUrl, 10);
 
@@ -1027,6 +1025,68 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         });
 
         return doc.GeneratePdf();
+    }
+
+    public static string ResolveReceptionPlacardQrUrl(
+        FacilitySettings settings,
+        string? qrUrl,
+        string? effectiveJoinCode,
+        string? verificationBaseUrl)
+    {
+        var baseUrl = !string.IsNullOrWhiteSpace(verificationBaseUrl)
+            ? verificationBaseUrl.Trim().TrimEnd('/')
+            : DefaultPublicPortalBaseUrl;
+
+        if (!string.IsNullOrWhiteSpace(qrUrl))
+        {
+            var trimmed = qrUrl.Trim();
+            if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+                (uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                 uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+            {
+                return trimmed;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(effectiveJoinCode))
+        {
+            return PublicRoutes.Join(baseUrl, effectiveJoinCode);
+        }
+
+        var safeTenantSlug = ResolveSafeJoinSlug(settings.TenantSlug, settings.TenantId, string.Empty);
+        if (string.IsNullOrWhiteSpace(safeTenantSlug))
+        {
+            return PublicRoutes.Join(baseUrl);
+        }
+
+        var safeFacilitySlug = ResolveSafeJoinSlug(settings.FacilitySlug, null, "main");
+        return PublicRoutes.FacilityJoin(safeTenantSlug, safeFacilitySlug, baseUrl);
+    }
+
+    public static string ResolveSafeJoinSlug(string? slug, string? fallback, string defaultSlug)
+    {
+        if (IsSafeJoinSlug(slug))
+        {
+            return slug!.Trim();
+        }
+
+        if (IsSafeJoinSlug(fallback))
+        {
+            return fallback!.Trim();
+        }
+
+        return defaultSlug;
+    }
+
+    private static bool IsSafeJoinSlug(string? candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return false;
+        }
+
+        var trimmed = candidate.Trim();
+        return !Guid.TryParse(trimmed, out _);
     }
 
     // ==========================================

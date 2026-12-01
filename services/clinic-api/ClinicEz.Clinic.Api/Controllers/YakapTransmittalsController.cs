@@ -178,7 +178,7 @@ public sealed class YakapTransmittalsController : ControllerBase
     }
 
     [HttpPost("submissions/{id:guid}/poll")]
-    [HasPermission(ClinicPermissions.YakapRead)]
+    [HasAnyPermission(ClinicPermissions.YakapWrite, ClinicPermissions.YakapSubmit)]
     public async Task<ActionResult<ApiResponse<PortalYakapSubmissionDto>>> PollSubmissionStatus(
         Guid id,
         CancellationToken ct = default)
@@ -188,7 +188,7 @@ public sealed class YakapTransmittalsController : ControllerBase
     }
 
     [HttpPost("submissions/{id:guid}/retry")]
-    [HasPermission(ClinicPermissions.YakapRead)]
+    [HasAnyPermission(ClinicPermissions.YakapWrite, ClinicPermissions.YakapSubmit)]
     public async Task<ActionResult<ApiResponse<PortalYakapSubmissionDto>>> RetrySubmission(
         Guid id,
         CancellationToken ct = default)
@@ -198,7 +198,7 @@ public sealed class YakapTransmittalsController : ControllerBase
     }
 
     [HttpPost("masterlist/sync")]
-    [HasPermission(ClinicPermissions.YakapRead)]
+    [HasAnyPermission(ClinicPermissions.YakapWrite, ClinicPermissions.YakapSubmit)]
     public async Task<ActionResult<ApiResponse<PortalYakapMasterlistSyncResultDto>>> SyncMasterlist(
         [FromBody] SyncMasterlistApiRequest? request,
         CancellationToken ct = default)

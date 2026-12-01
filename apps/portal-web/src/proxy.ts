@@ -19,6 +19,8 @@ export const isProtectedRoute = createRouteMatcher([
 export const PUBLIC_ROUTE_PATTERNS = [
     '/claim(.*)',
     '/join(.*)',
+    '/queue-display(.*)',
+    '/queue-tv(.*)',
     '/teleconsult(.*)',
     '/verify(.*)',
     '/upload(.*)',

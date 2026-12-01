@@ -113,7 +113,20 @@ public sealed class VerifyPhilHealthPinQueryHandler : IRequestHandler<VerifyPhil
 
         if (!standingResponse.Succeeded || standingResponse.Data == null)
         {
-            var isServerError = IsVerificationServerError(standingResponse.ErrorCode, standingResponse.Message);
+            var normalizedErrorCode = string.IsNullOrWhiteSpace(standingResponse.ErrorCode)
+                ? null
+                : standingResponse.ErrorCode.Trim().ToUpperInvariant();
+            var isServerError = IsVerificationServerError(normalizedErrorCode, standingResponse.Message);
+            var fallbackFailureReason = normalizedErrorCode switch
+            {
+                "PHILHEALTH_CONNECTION_URL_MISSING" => "PhilHealth Connection URL is not configured in Clinic Settings.",
+                "PHILHEALTH_CONNECTION_URL_INVALID" => "PhilHealth Connection URL in Clinic Settings is invalid.",
+                "PHILHEALTH_ENDPOINT_NOT_FOUND" => "PhilHealth verification endpoint was not found. Check Clinic Settings.",
+                "PHILHEALTH_AUTH_FAILED" or "UNAUTHORIZED" or "HTTP_401" or "HTTP_403" => "PhilHealth rejected facility credentials. Check Clinic Settings.",
+                _ => isServerError
+                    ? "PhilHealth verification service is unavailable right now."
+                    : "PIN could not be verified in PhilHealth records."
+            };
             return new PinVerificationResultDto(
                 IsValid: false,
                 FormattedPin: formattedPin,
@@ -121,11 +134,10 @@ public sealed class VerifyPhilHealthPinQueryHandler : IRequestHandler<VerifyPhil
                 IsPhilHealthVerified: false,
                 MemberName: null,
                 FailureReason: string.IsNullOrWhiteSpace(standingResponse.Message)
-                    ? (isServerError
-                        ? "PhilHealth verification service is unavailable right now."
-                        : "PIN could not be verified in PhilHealth records.")
+                    ? fallbackFailureReason
                     : standingResponse.Message,
-                IsServerError: isServerError);
+                IsServerError: isServerError,
+                ErrorCode: normalizedErrorCode);
         }
 
         var nameParts = new[] { standingResponse.Data.PatientLname, standingResponse.Data.PatientFname }
@@ -148,10 +160,13 @@ public sealed class VerifyPhilHealthPinQueryHandler : IRequestHandler<VerifyPhil
         if (!string.IsNullOrWhiteSpace(errorCode))
         {
             var code = errorCode.Trim().ToUpperInvariant();
+            // Facility configuration, endpoint, and authentication failures are service/config issues —
+            // never present them as an invalid patient PIN.
             if (code is "PHILHEALTH_CONNECTION_URL_MISSING" or "PHILHEALTH_CONNECTION_URL_INVALID"
-                or "PHILHEALTH_ENDPOINT_NOT_FOUND" or "PHILHEALTH_AUTH_FAILED")
+                or "PHILHEALTH_ENDPOINT_NOT_FOUND" or "PHILHEALTH_AUTH_FAILED"
+                or "UNAUTHORIZED" or "HTTP_401" or "HTTP_403")
             {
-                return false;
+                return true;
             }
             if (code is "SERVICE_UNAVAILABLE" or "TIMEOUT" or "UPSTREAM_SERVER_ERROR" or "UPSTREAM_UNREADABLE"
                 or "PHILHEALTH_SERVER_UNREACHABLE" or "RATE_LIMITED" or "429"
@@ -179,6 +194,9 @@ public sealed class VerifyPhilHealthPinQueryHandler : IRequestHandler<VerifyPhil
             || msg.Contains("unavailable", StringComparison.Ordinal)
             || msg.Contains("server error", StringComparison.Ordinal)
             || msg.Contains("unreachable", StringComparison.Ordinal)
-            || msg.Contains("rate limit", StringComparison.Ordinal);
+            || msg.Contains("rate limit", StringComparison.Ordinal)
+            || msg.Contains("connection url", StringComparison.Ordinal)
+            || msg.Contains("rejected facility credentials", StringComparison.Ordinal)
+            || msg.Contains("unauthorized", StringComparison.Ordinal);
     }
 }

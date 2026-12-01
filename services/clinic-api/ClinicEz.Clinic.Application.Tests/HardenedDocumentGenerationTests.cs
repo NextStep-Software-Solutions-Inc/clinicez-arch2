@@ -406,6 +406,63 @@ public class HardenedDocumentGenerationTests
         pdfText.Should().Contain("%%EOF");
     }
 
+    [Fact]
+    public void ClinicDocumentPdfService_ReceptionPlacard_NeverLeaksRawTenantGuidOrThrowsOnEmptySlugs_AndUsesAbsoluteUrl()
+    {
+        var rawTenantGuid = Guid.NewGuid().ToString();
+        var rawFacilityGuid = Guid.NewGuid().ToString();
+        string? capturedQrUrl = null;
+
+        var qrMock = Substitute.For<ClinicEz.Shared.Documents.Security.IQrCodeService>();
+        qrMock.GenerateQrCodePng(Arg.Do<string>(u => capturedQrUrl = u), Arg.Any<int>())
+            .Returns(Sample1x1PngBytes);
+
+        // Construct with no configuration -> VerificationUrlResolver returns empty string
+        var pdfService = new ClinicDocumentPdfService(qrCodeService: qrMock, configuration: null);
+
+        // Case 1: Empty qrUrl, no joinCode, raw GUID TenantId, empty TenantSlug/FacilitySlug
+        var guidSettings = new FacilitySettings
+        {
+            TenantId = rawTenantGuid,
+            ClinicId = Guid.NewGuid(),
+            ClinicName = "Raw GUID Clinic",
+            TenantSlug = "",
+            FacilitySlug = rawFacilityGuid,
+            JoinCode = null
+        };
+
+        var pdfBytes = pdfService.GenerateReceptionPlacardPdf(guidSettings, string.Empty);
+        pdfBytes.Should().NotBeEmpty();
+        capturedQrUrl.Should().NotBeNullOrWhiteSpace();
+        capturedQrUrl.Should().StartWith("https://", "printed QR placards must never emit broken relative URLs");
+        capturedQrUrl.Should().NotContain(rawTenantGuid, "raw TenantId UUID must never leak into patient QR URL");
+        capturedQrUrl.Should().NotContain(rawFacilityGuid, "raw Facility GUID must never leak into patient QR URL");
+        capturedQrUrl.Should().Be("https://portal.clinicez.ph/join");
+
+        // Case 2: Valid slugs with empty qrUrl & no joinCode -> FacilityJoin with absolute base URL
+        var slugSettings = new FacilitySettings
+        {
+            TenantId = rawTenantGuid,
+            ClinicId = Guid.NewGuid(),
+            ClinicName = "Slugged Clinic",
+            TenantSlug = "st-jude",
+            FacilitySlug = "",
+            JoinCode = null
+        };
+        pdfService.GenerateReceptionPlacardPdf(slugSettings, string.Empty);
+        capturedQrUrl.Should().Be("https://portal.clinicez.ph/join/st-jude/main");
+
+        // Case 3: Active joinCode with empty configuration -> absolute join?code URL
+        slugSettings.JoinCode = "JUDE2026";
+        pdfService.GenerateReceptionPlacardPdf(slugSettings, string.Empty);
+        capturedQrUrl.Should().Be("https://portal.clinicez.ph/join?code=JUDE2026");
+
+        // Direct helper checks
+        ClinicDocumentPdfService.ResolveSafeJoinSlug(null, rawTenantGuid, "clinic").Should().Be("clinic");
+        ClinicDocumentPdfService.ResolveSafeJoinSlug("  ", "", "main").Should().Be("main");
+        ClinicDocumentPdfService.ResolveSafeJoinSlug("st-jude", rawTenantGuid, "clinic").Should().Be("st-jude");
+    }
+
     private static FacilitySettings CreateReportTestSettings() => new()
     {
         TenantId = "tenant-test-01",

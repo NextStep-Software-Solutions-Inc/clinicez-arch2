@@ -9,9 +9,14 @@ import { SkeletonList } from '../ui/Skeleton';
 import { theme } from '../../constants/theme';
 import { notify } from '../../utils/feedback';
 import { clinicService, ClinicSettingsRecord } from '../../services/clinicService';
-import { getPortalBaseUrl, getApiBaseUrl } from '../../services/runtimeConfig';
+import { getPortalBaseUrl } from '../../services/runtimeConfig';
+import { useClinic } from '../../context/ClinicContext';
 import { resolveTenantContext } from '@shared/safe';
-import { buildCloudTvDisplayUrl } from '../../utils/queueDisplayRoute';
+import {
+  buildCloudTvDisplayUrl,
+  pickValidTvSlug,
+  resolveLocalLanTvUrl,
+} from '../../utils/queueDisplayRoute';
 import { playAlertChime, playQueueCallAlert } from '../../utils/audioChime';
 import TvDisplayUrlCards from './tv/TvDisplayUrlCards';
 import TvPasscodeSection, { TV_PIN_REGEX } from './tv/TvPasscodeSection';
@@ -64,35 +69,39 @@ export default function WaitingAreaTvSettingsCard({
     }
   }, [settings]);
 
-  const localLanUrl = useMemo<string>(() => {
-    if (typeof window !== 'undefined' && window.location?.origin) {
-      return `${window.location.origin}/#/queue-display`;
-    }
-    const apiBase = getApiBaseUrl();
-    if (apiBase) {
-      try {
-        const u = new URL(apiBase);
-        return `http://${u.hostname}:3000/#/queue-display`;
-      } catch {
-        return '/#/queue-display';
-      }
-    }
-    return '/#/queue-display';
-  }, []);
-
+  const { license, workspaceProfile } = useClinic();
   const portalBase = useMemo(() => getPortalBaseUrl(), []);
   const ctx = useMemo(() => resolveTenantContext(), []);
+
+  const localLanUrl = useMemo<string>(
+    () => resolveLocalLanTvUrl({ portalBaseUrl: portalBase }),
+    [portalBase]
+  );
 
   const activePin = savedPin ?? settings?.tvDisplayPin ?? null;
   const isPinConfigured = Boolean(activePin && activePin.trim().length > 0);
   const isPinDirty = pinInput.trim() !== (activePin || '');
 
+  const resolvedTenantSlug = pickValidTvSlug(
+    settings?.tenantSlug,
+    workspaceProfile?.tenantSlug,
+    license?.tenantSlug
+  );
+  const resolvedFacilitySlug = pickValidTvSlug(
+    settings?.facilitySlug,
+    license?.facilitySlug
+  );
+
   const publicCloudTvUrl = useMemo<string>(() => {
-    const effectiveSettings = settings
-      ? { ...settings, tvDisplayPin: activePin }
-      : { tvDisplayPin: activePin };
+    const effectiveSettings = {
+      ...(settings || {}),
+      tenantSlug: resolvedTenantSlug,
+      facilitySlug: resolvedFacilitySlug,
+      tenantId: settings?.tenantId ?? null,
+      tvDisplayPin: activePin,
+    };
     return buildCloudTvDisplayUrl(portalBase, effectiveSettings, ctx, false);
-  }, [portalBase, settings, activePin, ctx]);
+  }, [portalBase, settings, resolvedTenantSlug, resolvedFacilitySlug, activePin, ctx]);
 
   const handleToggleMask = useCallback(
     async (val: boolean) => {

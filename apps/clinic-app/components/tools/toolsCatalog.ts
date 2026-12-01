@@ -247,9 +247,19 @@ export const LEGACY_YAKAP_TAB_IDS: ReadonlySet<string> = new Set([
   'masterlist',
 ]);
 
+function matchesExplicitPermission(
+  permissions: readonly string[],
+  permission: PermissionKey,
+): boolean {
+  const target = permission.toLowerCase();
+  return permissions.includes('*') || permissions.some((p) => p.toLowerCase() === target);
+}
+
 /**
  * Evaluates whether the signed-in staff member can access a given tool or tab.
  * Tools without `permission` and `roles` are open to every clinic staff member.
+ * When explicit permissions are loaded on `auth.permissions`, they take strict precedence
+ * over role fallbacks (including `Admin`).
  */
 export function canAccessTool(
   spec: { permission?: PermissionKey; roles?: readonly string[] },
@@ -257,11 +267,22 @@ export function canAccessTool(
 ): boolean {
   if (!spec.permission && !spec.roles) return true;
   if (!auth.user) return true;
-  if (auth.user.role === 'Admin') return true;
-  if (spec.permission && auth.can?.(spec.permission)) return true;
 
   const hasExplicitPermissions = Array.isArray(auth.permissions) && auth.permissions.length > 0;
-  if (!hasExplicitPermissions && spec.roles && auth.user.role && spec.roles.includes(auth.user.role)) {
+  if (hasExplicitPermissions) {
+    if (spec.permission) {
+      if (typeof auth.can === 'function') {
+        return auth.can(spec.permission);
+      }
+      return matchesExplicitPermission(auth.permissions!, spec.permission);
+    }
+    if (auth.user.role === 'Admin') return true;
+    return Boolean(spec.roles && auth.user.role && spec.roles.includes(auth.user.role));
+  }
+
+  if (spec.permission && auth.can?.(spec.permission)) return true;
+  if (auth.user.role === 'Admin') return true;
+  if (spec.roles && auth.user.role && spec.roles.includes(auth.user.role)) {
     return true;
   }
   return false;
@@ -397,4 +418,103 @@ export function resolveToolsRouteIntent(params?: {
   }
 
   return {};
+}
+
+export interface ToolsStorageScope {
+  userId?: string | null;
+  clinicId?: string | null;
+}
+
+const VALID_TOOL_ID_SET: ReadonlySet<string> = new Set(ALL_TOOL_IDS);
+
+/**
+ * Scopes a local Tools persistence key to the signed-in staff user and clinic
+ * so shared clinical workstations never leak tabs, pinned tools, or recent history
+ * across staff accounts. Falls back cleanly to `baseKey` when anonymous/unscoped.
+ */
+export function buildScopedToolsStorageKey(
+  baseKey: string,
+  scope?: ToolsStorageScope | null,
+): string {
+  const clinicId = scope?.clinicId?.trim();
+  const userId = scope?.userId?.trim();
+  if (clinicId && userId) return `${baseKey}:${clinicId}:${userId}`;
+  if (userId) return `${baseKey}:user:${userId}`;
+  if (clinicId) return `${baseKey}:clinic:${clinicId}`;
+  return baseKey;
+}
+
+/**
+ * Safely parses a JSON-encoded list of tool IDs from device storage,
+ * stripping unknown/removed tool IDs and deduplicating while preserving order.
+ */
+export function parseStoredToolIds(
+  raw: string | null | undefined,
+  maxItems?: number,
+): ClinicToolId[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<ClinicToolId>();
+    const result: ClinicToolId[] = [];
+    for (const item of parsed) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!VALID_TOOL_ID_SET.has(trimmed)) continue;
+      const id = trimmed as ClinicToolId;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      result.push(id);
+      if (maxItems !== undefined && result.length >= maxItems) break;
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Toggles a tool ID in the user's pinned tools list while preserving stable pin order.
+ */
+export function togglePinnedToolId(
+  current: readonly ClinicToolId[],
+  toolId: ClinicToolId,
+): ClinicToolId[] {
+  if (!VALID_TOOL_ID_SET.has(toolId)) return [...current];
+  if (current.includes(toolId)) {
+    return current.filter((id) => id !== toolId);
+  }
+  return [...current, toolId];
+}
+
+/**
+ * Records a newly opened tool at the front of the recently-used list, deduplicated and capped.
+ */
+export function recordRecentToolId(
+  current: readonly ClinicToolId[],
+  toolId: ClinicToolId,
+  maxRecent = 4,
+): ClinicToolId[] {
+  if (!VALID_TOOL_ID_SET.has(toolId)) return [...current];
+  const deduped = current.filter((id) => id !== toolId && VALID_TOOL_ID_SET.has(id));
+  return [toolId, ...deduped].slice(0, Math.max(1, maxRecent));
+}
+
+/**
+ * Resolves the effective sub-tool for a category tab, enforcing both tab membership
+ * and RBAC access via `canAccessTool`. Falls back to the first accessible tool in that tab.
+ */
+export function resolveAccessibleToolForTab<T extends ClinicToolId = ClinicToolId>(
+  tab: ToolCategoryKey,
+  candidateToolId: string | null | undefined,
+  auth: ToolAccessSubject,
+  accessibleTools?: readonly ClinicToolDefinition[],
+): T {
+  const toolDef = findToolById(candidateToolId);
+  if (toolDef && toolDef.tab === tab && canAccessTool(toolDef, auth)) {
+    return toolDef.id as T;
+  }
+  const pool = accessibleTools ?? getAccessibleTools(auth);
+  return getDefaultToolForTab(tab, pool) as T;
 }

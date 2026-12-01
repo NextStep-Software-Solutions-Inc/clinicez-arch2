@@ -82,10 +82,12 @@ export function calculateBmiAndBsa(input: BmiBsaInput): BmiBsaResult | null {
     idealBodyWeightKg = Math.round((base + 2.3 * inchesOverFiveFeet) * 10) / 10;
   }
 
+  const roundedBmi = Math.round(bmi * 10) / 10;
+
   return {
-    bmi: Math.round(bmi * 10) / 10,
-    whoGlobal: classifyWhoGlobalBmi(bmi),
-    asiaPacific: classifyAsiaPacificBmi(bmi),
+    bmi: roundedBmi,
+    whoGlobal: classifyWhoGlobalBmi(roundedBmi),
+    asiaPacific: classifyAsiaPacificBmi(roundedBmi),
     bsaMosteller: Math.round(bsaMosteller * 100) / 100,
     bsaDuBois: Math.round(bsaDuBois * 100) / 100,
     idealBodyWeightKg,
@@ -182,21 +184,30 @@ export function calculateObEddAndAog(input: ObEddInput): ObEddResult | null {
   const eddMs = lmpMs + gestationDays * MS_PER_DAY;
   const conceptionMs = lmpMs + (14 + cycleAdjustment) * MS_PER_DAY;
 
-  const aogTotalDays = Math.floor((refMs - lmpMs) / MS_PER_DAY);
-  if (aogTotalDays < 0 || aogTotalDays > 320) {
+  const rawDaysFromLmp = Math.floor((refMs - lmpMs) / MS_PER_DAY);
+  if (rawDaysFromLmp < 0 || rawDaysFromLmp > 320) {
     return null;
   }
 
+  // Adjust gestational age for non-28-day cycles (equivalent to 280 - daysRemaining when >= 0).
+  // Clamp to 0 when reference date is after LMP but earlier than the cycle-adjusted baseline.
+  const aogTotalDays = Math.max(0, rawDaysFromLmp - cycleAdjustment);
   const aogWeeks = Math.floor(aogTotalDays / 7);
   const aogDays = aogTotalDays % 7;
   const daysRemaining = Math.floor((eddMs - refMs) / MS_PER_DAY);
-  const progressPercent = Math.max(0, Math.min(100, Math.round((aogTotalDays / gestationDays) * 100)));
+  const progressPercent = Math.max(0, Math.min(100, Math.round((aogTotalDays / 280) * 100)));
 
   let trimesterLabel = '1st Trimester';
   let trimesterTone: ClinicalTone = 'info';
   if (aogTotalDays >= 294) {
     trimesterLabel = 'Post-Term (≥42w)';
     trimesterTone = 'emergency';
+  } else if (aogTotalDays >= 287) {
+    trimesterLabel = 'Late-Term (41w0d–41w6d)';
+    trimesterTone = 'warning';
+  } else if (aogTotalDays >= 281) {
+    trimesterLabel = 'Past EDD (40w1d–40w6d)';
+    trimesterTone = 'warning';
   } else if (aogTotalDays >= 196) {
     trimesterLabel = '3rd Trimester';
     trimesterTone = aogTotalDays >= 259 ? 'success' : 'warning';
@@ -206,7 +217,7 @@ export function calculateObEddAndAog(input: ObEddInput): ObEddResult | null {
   }
 
   const milestoneSpecs = [
-    { weeks: 12, label: 'End of 1st trimester / NT screen' },
+    { weeks: 12, label: 'First-trimester NT screen window' },
     { weeks: 20, label: 'Congenital Anomaly Scan (CAS)' },
     { weeks: 28, label: 'Start of 3rd trimester / OGTT' },
     { weeks: 37, label: 'Early term threshold' },
@@ -214,12 +225,13 @@ export function calculateObEddAndAog(input: ObEddInput): ObEddResult | null {
   ];
 
   const milestones: ObMilestone[] = milestoneSpecs.map((spec) => {
-    const targetDays = spec.weeks * 7 + (spec.weeks === 40 ? cycleAdjustment : 0);
+    const targetDaysFromLmp = spec.weeks * 7 + cycleAdjustment;
+    const targetMs = lmpMs + targetDaysFromLmp * MS_PER_DAY;
     return {
       weeks: spec.weeks,
       label: spec.label,
-      dateStr: formatUtcIsoDate(lmpMs + targetDays * MS_PER_DAY),
-      reached: aogTotalDays >= targetDays,
+      dateStr: formatUtcIsoDate(targetMs),
+      reached: refMs >= targetMs,
     };
   });
 
@@ -254,6 +266,8 @@ export interface PediatricDoseInput {
   concentrationMg?: number;
   concentrationMl?: number;
   maxDailyDoseMg?: number;
+  maxMgPerKgPerDay?: number;
+  maxSingleDoseMg?: number;
 }
 
 export interface PediatricDoseResult {
@@ -264,9 +278,14 @@ export interface PediatricDoseResult {
   singleDoseMl: number | null;
   dailyTotalMl: number | null;
   exceedsMaxDaily: boolean;
+  exceedsMaxMgPerKgPerDay: boolean;
+  exceedsMaxSingleDose: boolean;
+  exceedsAnyCap: boolean;
+  capAlertReason: string | null;
   cappedSingleDoseMg: number | null;
   cappedDailyTotalMg: number | null;
   cappedSingleDoseMl: number | null;
+  cappedDailyTotalMl: number | null;
 }
 
 export interface PediatricDosePreset {
@@ -278,6 +297,8 @@ export interface PediatricDosePreset {
   concentrationMg: number;
   concentrationMl: number;
   maxDailyDoseMg: number;
+  maxMgPerKgPerDay: number;
+  maxSingleDoseMg: number;
   note: string;
 }
 
@@ -291,7 +312,9 @@ export const PEDIATRIC_DOSE_PRESETS: PediatricDosePreset[] = [
     concentrationMg: 250,
     concentrationMl: 5,
     maxDailyDoseMg: 4000,
-    note: 'Reference: 10–15 mg/kg per dose every 4–6 hours; max 75 mg/kg/day (up to 4 g/day). Confirm indication.',
+    maxMgPerKgPerDay: 75,
+    maxSingleDoseMg: 1000,
+    note: 'Reference: 10–15 mg/kg per dose every 4–6 hours; max 1000 mg/dose, 75 mg/kg/day (up to 4 g/day). Confirm indication.',
   },
   {
     id: 'ibuprofen',
@@ -302,7 +325,9 @@ export const PEDIATRIC_DOSE_PRESETS: PediatricDosePreset[] = [
     concentrationMg: 100,
     concentrationMl: 5,
     maxDailyDoseMg: 2400,
-    note: 'Reference: Ages 6 months and older; 5–10 mg/kg per dose every 6–8 hours; max 40 mg/kg/day.',
+    maxMgPerKgPerDay: 40,
+    maxSingleDoseMg: 400,
+    note: 'Reference: Ages 6 months and older; 5–10 mg/kg per dose every 6–8 hours; max 400 mg/dose, 40 mg/kg/day (up to 2.4 g/day).',
   },
   {
     id: 'amoxicillin',
@@ -313,7 +338,9 @@ export const PEDIATRIC_DOSE_PRESETS: PediatricDosePreset[] = [
     concentrationMg: 250,
     concentrationMl: 5,
     maxDailyDoseMg: 3000,
-    note: 'Reference: Standard 40–50 mg/kg/day (high-dose 80–90 mg/kg/day for ear or chest infections).',
+    maxMgPerKgPerDay: 90,
+    maxSingleDoseMg: 1000,
+    note: 'Reference: Standard 40–50 mg/kg/day (high-dose 80–90 mg/kg/day for ear or chest infections); max 1000 mg/dose, 90 mg/kg/day (up to 3 g/day).',
   },
   {
     id: 'cefalexin',
@@ -324,12 +351,26 @@ export const PEDIATRIC_DOSE_PRESETS: PediatricDosePreset[] = [
     concentrationMg: 250,
     concentrationMl: 5,
     maxDailyDoseMg: 4000,
-    note: 'Reference: 25–50 mg/kg/day split every 6–8 hours (up to 100 mg/kg/day for severe infections).',
+    maxMgPerKgPerDay: 100,
+    maxSingleDoseMg: 1000,
+    note: 'Reference: 25–50 mg/kg/day split every 6–8 hours; max 1000 mg/dose, 100 mg/kg/day (up to 4 g/day for severe infections).',
   },
 ];
 
+const DOSE_CAP_EPSILON = 1e-9;
+
 export function calculatePediatricDose(input: PediatricDoseInput): PediatricDoseResult | null {
-  const { weightKg, doseMgPerKg, mode, dosesPerDay, concentrationMg, concentrationMl, maxDailyDoseMg } = input;
+  const {
+    weightKg,
+    doseMgPerKg,
+    mode,
+    dosesPerDay,
+    concentrationMg,
+    concentrationMl,
+    maxDailyDoseMg,
+    maxMgPerKgPerDay,
+    maxSingleDoseMg,
+  } = input;
   if (
     !Number.isFinite(weightKg) ||
     !Number.isFinite(doseMgPerKg) ||
@@ -355,18 +396,58 @@ export function calculatePediatricDose(input: PediatricDoseInput): PediatricDose
 
   const mgPerMl = hasConcentration ? concentrationMg! / concentrationMl! : null;
 
-  const exceedsMaxDaily = Boolean(
-    maxDailyDoseMg !== undefined &&
-      Number.isFinite(maxDailyDoseMg) &&
-      maxDailyDoseMg > 0 &&
-      rawDailyTotalMg > maxDailyDoseMg
-  );
+  const hasMaxDaily =
+    maxDailyDoseMg !== undefined && Number.isFinite(maxDailyDoseMg) && maxDailyDoseMg > 0;
+  const hasMaxMgPerKgPerDay =
+    maxMgPerKgPerDay !== undefined && Number.isFinite(maxMgPerKgPerDay) && maxMgPerKgPerDay > 0;
+  const hasMaxSingleDose =
+    maxSingleDoseMg !== undefined && Number.isFinite(maxSingleDoseMg) && maxSingleDoseMg > 0;
 
-  const cappedDailyTotalMg = exceedsMaxDaily ? Math.round(maxDailyDoseMg! * 10) / 10 : null;
-  const cappedSingleDoseMg =
-    exceedsMaxDaily ? Math.round((maxDailyDoseMg! / dosesPerDay) * 10) / 10 : null;
-  const cappedSingleDoseMl =
-    exceedsMaxDaily && mgPerMl ? Math.round((cappedSingleDoseMg! / mgPerMl) * 10) / 10 : null;
+  const maxDailyFromAbs = hasMaxDaily ? maxDailyDoseMg! : Infinity;
+  const maxDailyFromWeight = hasMaxMgPerKgPerDay ? maxMgPerKgPerDay! * weightKg : Infinity;
+  const maxDailyFromSingle = hasMaxSingleDose ? maxSingleDoseMg! * dosesPerDay : Infinity;
+
+  const exceedsMaxDaily = hasMaxDaily && rawDailyTotalMg > maxDailyFromAbs + DOSE_CAP_EPSILON;
+  const exceedsMaxMgPerKgPerDay =
+    hasMaxMgPerKgPerDay && rawDailyTotalMg > maxDailyFromWeight + DOSE_CAP_EPSILON;
+  const exceedsMaxSingleDose =
+    hasMaxSingleDose && rawSingleDoseMg > maxSingleDoseMg! + DOSE_CAP_EPSILON;
+  const exceedsAnyCap = exceedsMaxDaily || exceedsMaxMgPerKgPerDay || exceedsMaxSingleDose;
+
+  let cappedDailyTotalMg: number | null = null;
+  let cappedSingleDoseMg: number | null = null;
+  let cappedSingleDoseMl: number | null = null;
+  let cappedDailyTotalMl: number | null = null;
+  let capAlertReason: string | null = null;
+
+  if (exceedsAnyCap) {
+    const effectiveDailyMg = Math.min(
+      rawDailyTotalMg,
+      maxDailyFromAbs,
+      maxDailyFromWeight,
+      maxDailyFromSingle,
+    );
+    const effectiveSingleMg = effectiveDailyMg / dosesPerDay;
+
+    cappedDailyTotalMg = Math.round(effectiveDailyMg * 10) / 10;
+    cappedSingleDoseMg = Math.round(effectiveSingleMg * 10) / 10;
+    // Compute capped liquid volumes directly from unrounded mg values to prevent double-rounding drift.
+    cappedSingleDoseMl = mgPerMl ? Math.round((effectiveSingleMg / mgPerMl) * 10) / 10 : null;
+    cappedDailyTotalMl = mgPerMl ? Math.round((effectiveDailyMg / mgPerMl) * 10) / 10 : null;
+
+    const reasons: string[] = [];
+    if (exceedsMaxDaily) {
+      reasons.push(`daily maximum (${Math.round(maxDailyDoseMg! * 10) / 10} mg/day)`);
+    }
+    if (exceedsMaxMgPerKgPerDay) {
+      const weightCapMg = Math.round(maxDailyFromWeight * 10) / 10;
+      reasons.push(`weight-based limit (${maxMgPerKgPerDay} mg/kg/day = ${weightCapMg} mg/day)`);
+    }
+    if (exceedsMaxSingleDose) {
+      reasons.push(`single-dose maximum (${Math.round(maxSingleDoseMg! * 10) / 10} mg/dose)`);
+    }
+    capAlertReason = `Exceeds ${reasons.join(' and ')}`;
+  }
 
   return {
     singleDoseMg: Math.round(rawSingleDoseMg * 10) / 10,
@@ -376,9 +457,14 @@ export function calculatePediatricDose(input: PediatricDoseInput): PediatricDose
     singleDoseMl: mgPerMl ? Math.round((rawSingleDoseMg / mgPerMl) * 10) / 10 : null,
     dailyTotalMl: mgPerMl ? Math.round((rawDailyTotalMg / mgPerMl) * 10) / 10 : null,
     exceedsMaxDaily,
+    exceedsMaxMgPerKgPerDay,
+    exceedsMaxSingleDose,
+    exceedsAnyCap,
+    capAlertReason,
     cappedSingleDoseMg,
     cappedDailyTotalMg,
     cappedSingleDoseMl,
+    cappedDailyTotalMl,
   };
 }
 

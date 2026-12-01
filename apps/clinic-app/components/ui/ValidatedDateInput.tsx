@@ -3,16 +3,16 @@ import {
   View,
   StyleSheet,
   Pressable,
-  Platform,
   StyleProp,
   ViewStyle,
   TextStyle,
+  type ReturnKeyTypeOptions,
 } from 'react-native';
+import Input, { type InputValidationTone } from './Input';
 import ThemedText from './ThemedText';
-import { TextInput } from './Text';
 import { IconSlot } from './Icon';
 import DatePickerModal from './DatePickerModal';
-import { theme } from '../../constants/theme';
+import { subscribeActiveTheme, theme } from '../../constants/theme';
 
 /**
  * Strips non-digit characters and masks numeric input into standard YYYY-MM-DD.
@@ -227,6 +227,8 @@ export interface ValidatedDateInputProps {
   hideValidFeedback?: boolean;
   accessibilityHint?: string;
   title?: string;
+  onSubmitEditing?: () => void;
+  returnKeyType?: ReturnKeyTypeOptions;
 }
 
 export default function ValidatedDateInput({
@@ -257,11 +259,19 @@ export default function ValidatedDateInput({
   hideValidFeedback = true,
   accessibilityHint,
   title,
+  onSubmitEditing,
+  returnKeyType = 'done',
 }: ValidatedDateInputProps) {
-  const [isFocused, setIsFocused] = useState(false);
+  const [, setThemeVersion] = useState(0);
   const [touched, setTouched] = useState(false);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
   const prevValueRef = useRef(value);
+
+  useEffect(() => {
+    return subscribeActiveTheme(() => {
+      setThemeVersion((v) => v + 1);
+    });
+  }, []);
 
   const isInteractive = !disabled && editable;
   const validation = useMemo(
@@ -302,7 +312,6 @@ export default function ValidatedDateInput({
   };
 
   const handleBlur = () => {
-    setIsFocused(false);
     setTouched(true);
   };
 
@@ -324,99 +333,55 @@ export default function ValidatedDateInput({
 
   const isValidComplete = validation.isComplete && validation.isValid;
   const showValidAccent = !hideValidFeedback && isValidComplete;
-
-  const wrapperBorderColor = hasError
-    ? theme.colors.emergencyBorder
-    : isFocused
-    ? theme.colors.primary
+  const validationTone: InputValidationTone = hasError
+    ? 'error'
     : showValidAccent
-    ? theme.colors.successBorder
-    : theme.colors.borderDark;
+      ? 'success'
+      : 'default';
 
-  const wrapperBgColor = hasError
-    ? theme.colors.emergencySubtle
-    : !isInteractive
-    ? theme.colors.surfaceMuted
-    : theme.colors.surface;
+  const resolvedInputTestID = inputTestID || (testID ? `${testID}-input` : undefined);
+  const effectiveRequired = Boolean(required && !(label && label.trim().endsWith('*')));
 
-  return (
-    <View style={[styles.container, containerStyle]} testID={testID}>
-      {label ? (
-        <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.label}>
-          {label}
-          {required && !label.trim().endsWith('*') ? (
-            <ThemedText variant="captionBold" color={theme.colors.emergency}> *</ThemedText>
-          ) : null}
-        </ThemedText>
-      ) : null}
+  const leftElement = isCalendarPressable ? (
+    <Pressable
+      onPress={handleCalendarPress}
+      accessibilityRole="button"
+      accessibilityLabel="Open calendar picker"
+      hitSlop={theme.spacing.xs}
+    >
+      <IconSlot
+        value={leftIcon}
+        size={theme.sizes.iconSm}
+        color={showValidAccent ? theme.colors.success : theme.colors.textMuted}
+      />
+    </Pressable>
+  ) : (
+    <IconSlot
+      value={leftIcon}
+      size={theme.sizes.iconSm}
+      color={showValidAccent ? theme.colors.success : theme.colors.textMuted}
+    />
+  );
 
-      <View
-        {...({
-          ...(title ? { title } : {}),
-        } as any)}
-        style={[
-          styles.inputWrapper,
-          { borderColor: wrapperBorderColor, backgroundColor: wrapperBgColor },
-          !isInteractive && styles.disabledWrapper,
-        ]}
-      >
-        {isCalendarPressable ? (
-          <Pressable
-            onPress={handleCalendarPress}
-            style={styles.leftIcon}
-            accessibilityRole="button"
-            accessibilityLabel="Open calendar picker"
-            hitSlop={theme.spacing.xs}
-          >
-            <IconSlot
-              value={leftIcon}
-              size={theme.sizes.iconSm}
-              color={showValidAccent ? theme.colors.success : theme.colors.textMuted}
-            />
-          </Pressable>
-        ) : (
-          <View style={styles.leftIcon}>
-            <IconSlot
-              value={leftIcon}
-              size={theme.sizes.iconSm}
-              color={showValidAccent ? theme.colors.success : theme.colors.textMuted}
-            />
-          </View>
-        )}
-
-        <TextInput
-          data-testid={inputTestID || (testID ? `${testID}-input` : undefined)}
-          testID={inputTestID || (testID ? `${testID}-input` : undefined)}
-          style={[styles.input, Platform.OS === 'web' && (styles.inputWeb as any), inputStyle]}
-          value={value}
-          onChangeText={handleChangeText}
-          placeholder={placeholder}
-          placeholderTextColor={theme.colors.textLight}
-          keyboardType="numeric"
-          maxLength={10} // YYYY-MM-DD
-          editable={isInteractive}
-          onFocus={() => setIsFocused(true)}
-          onBlur={handleBlur}
-          autoCorrect={false}
-          autoCapitalize="none"
-          accessibilityHint={accessibilityHint}
-          {...(title ? { title } : {})}
-        />
-
-        {value.length > 0 && isInteractive ? (
+  const hasClearButton = value.length > 0 && isInteractive;
+  const rightElement =
+    hasClearButton || rightIcon ? (
+      <>
+        {hasClearButton ? (
           <Pressable
             onPress={() => handleChangeText('')}
-            style={styles.clearBtn}
+            style={styles.actionBtn}
             hitSlop={theme.spacing.sm}
+            accessibilityRole="button"
+            accessibilityLabel="Clear date"
           >
             <IconSlot value="close" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
           </Pressable>
         ) : null}
-
         {rightIcon ? (
           <Pressable
             onPress={onRightIconPress || (rightIcon === 'calendar' ? handleCalendarPress : undefined)}
-            style={styles.rightIconBtn}
+            style={styles.actionBtn}
             hitSlop={theme.spacing.sm}
             accessibilityRole={rightIcon === 'calendar' && !onRightIconPress ? 'button' : undefined}
             accessibilityLabel={rightIcon === 'calendar' && !onRightIconPress ? 'Open calendar picker' : undefined}
@@ -424,32 +389,62 @@ export default function ValidatedDateInput({
             <IconSlot value={rightIcon} size={theme.sizes.iconSm} color={theme.colors.textMuted} />
           </Pressable>
         ) : null}
-      </View>
+      </>
+    ) : undefined;
 
-      {/* Visual Feedback Row */}
-      {hasError && errorMessage ? (
-        <View style={styles.feedbackRow}>
-          <IconSlot value="alertCircle" size={theme.fontSizes.xs} color={theme.colors.emergency} />
-          <ThemedText variant="caption" color={theme.colors.emergencyText}>
-            {errorMessage}
-          </ThemedText>
-        </View>
-      ) : hideValidFeedback ? null : isValidComplete ? (
-        <View style={styles.feedbackRow}>
-          <IconSlot value="checkCircle" size={theme.fontSizes.xs} color={theme.colors.success} />
-          <ThemedText variant="captionBold" color={theme.colors.successText}>
-            Valid Date
-          </ThemedText>
-        </View>
-      ) : helperText ? (
-        <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.feedback}>
-          {helperText}
+  const feedbackElement =
+    hasError && errorMessage ? (
+      <View style={styles.feedbackRow}>
+        <IconSlot value="alertCircle" size={theme.fontSizes.xs} color={theme.colors.emergency} />
+        <ThemedText variant="caption" color={theme.colors.emergencyText}>
+          {errorMessage}
         </ThemedText>
-      ) : (
-        <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.feedback}>
-          Format: YYYY-MM-DD
+      </View>
+    ) : hideValidFeedback ? null : isValidComplete ? (
+      <View style={styles.feedbackRow}>
+        <IconSlot value="checkCircle" size={theme.fontSizes.xs} color={theme.colors.success} />
+        <ThemedText variant="captionBold" color={theme.colors.successText}>
+          Valid Date
         </ThemedText>
-      )}
+      </View>
+    ) : helperText ? (
+      <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.feedback}>
+        {helperText}
+      </ThemedText>
+    ) : (
+      <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.feedback}>
+        Format: YYYY-MM-DD
+      </ThemedText>
+    );
+
+  return (
+    <View style={containerStyle}>
+      <Input
+        containerTestID={testID}
+        testID={resolvedInputTestID}
+        {...({ 'data-testid': resolvedInputTestID } as any)}
+        label={label}
+        required={effectiveRequired}
+        value={value}
+        onChangeText={handleChangeText}
+        placeholder={placeholder}
+        keyboardType="numeric"
+        maxLength={10}
+        disabled={disabled}
+        editable={editable}
+        onBlur={handleBlur}
+        onSubmitEditing={onSubmitEditing}
+        returnKeyType={returnKeyType}
+        autoCorrect={false}
+        autoCapitalize="none"
+        accessibilityHint={accessibilityHint}
+        title={title}
+        inputStyle={[styles.dateInput, inputStyle]}
+        validationTone={validationTone}
+        leftElement={leftElement}
+        rightElement={rightElement}
+        feedbackElement={feedbackElement}
+      />
 
       {/* Built-in Single Date Calendar Picker Modal */}
       {!disableCalendarPicker && isInteractive && (
@@ -471,51 +466,13 @@ export default function ValidatedDateInput({
 }
 
 const styles = StyleSheet.create({
-  container: {
-    gap: theme.spacing.xs,
-  },
-  label: {
-    marginBottom: 2,
-  },
-  inputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: theme.sizes.borderWidth,
-    borderRadius: theme.radii.md,
-    paddingHorizontal: theme.spacing.sm,
-    minHeight: theme.sizes.controlMd,
-    overflow: 'hidden',
-  },
-  disabledWrapper: {
-    opacity: 0.6,
-  },
-  leftIcon: {
-    marginRight: theme.spacing.xs,
-    flexShrink: 0,
-  },
-  clearBtn: {
-    padding: theme.spacing.xs,
-    marginLeft: theme.spacing.xs,
-    flexShrink: 0,
-  },
-  rightIconBtn: {
-    padding: theme.spacing.xs,
-    marginLeft: theme.spacing.xs,
-    flexShrink: 0,
-  },
-  input: {
-    flex: 1,
-    minWidth: 0,
-    flexShrink: 1,
-    color: theme.colors.text,
-    fontSize: theme.fontSizes.md,
+  dateInput: {
     letterSpacing: 0.5,
-    paddingVertical: theme.spacing.sm,
   },
-  inputWeb: {
-    outlineStyle: 'none',
-    outlineWidth: 0,
-  } as any,
+  actionBtn: {
+    padding: theme.spacing.xs,
+    flexShrink: 0,
+  },
   feedbackRow: {
     flexDirection: 'row',
     alignItems: 'center',

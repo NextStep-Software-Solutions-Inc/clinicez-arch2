@@ -33,11 +33,30 @@ public sealed class LabResultsController : ControllerBase
     public async Task<ActionResult<ApiResponse<List<LabResultReviewItemDto>>>> GetReviewQueue(
         [FromQuery] VerificationState state = VerificationState.Unverified,
         [FromQuery] string scope = "mine",
+        [FromQuery] string? q = null,
+        [FromQuery] ResultSource? source = null,
+        [FromQuery] bool panicOnly = false,
+        [FromQuery] Guid? orderId = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
         CancellationToken ct = default)
     {
         var mineOnly = !string.Equals(scope, "all", StringComparison.OrdinalIgnoreCase);
-        var result = await _sender.Send(new GetLabResultReviewQueueQuery(state, mineOnly), ct);
+        var result = await _sender.Send(
+            new GetLabResultReviewQueueQuery(state, mineOnly, q, source, panicOnly, orderId, page, pageSize), ct);
         return Ok(ApiResponse<List<LabResultReviewItemDto>>.Success(result));
+    }
+
+    /// <param name="scope"><c>mine</c> (default: results of the signed-in doctor's own orders) or <c>all</c>.</param>
+    [HttpGet("review/summary")]
+    [HasPermission(ClinicPermissions.LabOrdersRead)]
+    public async Task<ActionResult<ApiResponse<LabResultReviewSummaryDto>>> GetReviewSummary(
+        [FromQuery] string scope = "mine",
+        CancellationToken ct = default)
+    {
+        var mineOnly = !string.Equals(scope, "all", StringComparison.OrdinalIgnoreCase);
+        var summary = await _sender.Send(new GetLabResultReviewSummaryQuery(mineOnly), ct);
+        return Ok(ApiResponse<LabResultReviewSummaryDto>.Success(summary));
     }
 
     [HttpPost("{id:guid}/review")]

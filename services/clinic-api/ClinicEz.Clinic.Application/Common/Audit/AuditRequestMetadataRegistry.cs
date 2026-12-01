@@ -68,7 +68,7 @@ public static class AuditRequestMetadataRegistry
             Severity = severity,
             SeverityResolver = CreateSeverityResolver(type, name, severity),
             TargetEntityType = targetEntity,
-            TargetEntityIdGetter = CreatePropertyGetter(type, "Id", "LogIds", "HealthScreeningId", "InvoiceId", "PatientId", "AppointmentId", "ConsultationId", "QueueItemId", "StaffId", "RoleId", "RoomId", "NotificationId", "ResultId", "AllergyId", "TransmittalId", "LeaveId", "TemplateId", "PrescriptionItemId", "LabOrderId", "Token"),
+            TargetEntityIdGetter = CreatePropertyGetter(type, "Id", "LogIds", "HealthScreeningId", "InvoiceId", "PatientId", "AppointmentId", "ConsultationId", "QueueItemId", "StaffId", "RoleId", "RoomId", "NotificationId", "ResultId", "AllergyId", "TransmittalId", "LeaveId", "TemplateId", "PrescriptionItemId", "LabOrderId", "OrderId", "Token"),
             ResponseIdGetter = ExtractResponseId,
             PatientIdGetter = CreateGuidPropertyGetter(type, "PatientId"),
             PatientNameGetter = CreateStringPropertyGetter(type, "PatientName"),
@@ -201,7 +201,12 @@ public static class AuditRequestMetadataRegistry
     }
 
     private static bool IsAuditableQuery(string typeName) =>
-        typeName is "GetPatientChartQuery" or "GetAuditLogsQuery" or "GetAuditLogDetailQuery" or "ExportAuditLogsQuery";
+        typeName is "GetPatientChartQuery"
+            or "GetAuditLogsQuery"
+            or "GetAuditLogDetailQuery"
+            or "ExportAuditLogsQuery"
+            or "GetLabResultFileQuery"
+            or "GetLabOrderReportFileQuery";
 
     private static (string Category, string Action, string Severity, string TargetEntity, string DefaultDesc) ResolveMetadata(string name)
     {
@@ -383,6 +388,10 @@ public static class AuditRequestMetadataRegistry
                 return (ClinicAuditCategories.Clinical, "clinical.panic_alert.acknowledged", ClinicAuditSeverities.Urgent, "LabOrder", "Acknowledged critical panic lab value alert");
             case "ReviewLabResultCommand":
                 return (ClinicAuditCategories.Clinical, "clinical.lab_result.reviewed", ClinicAuditSeverities.Routine, "LabResult", "Physician reviewed diagnostic laboratory results");
+            case "GetLabResultFileQuery":
+                return (ClinicAuditCategories.Clinical, "clinical.lab_result.file_downloaded", ClinicAuditSeverities.Routine, "LabResult", "Clinician downloaded or previewed encrypted laboratory result document");
+            case "GetLabOrderReportFileQuery":
+                return (ClinicAuditCategories.Clinical, "clinical.lab_order.report_downloaded", ClinicAuditSeverities.Routine, "LabOrder", "Clinician downloaded signed diagnostic laboratory PDF report");
             case "RecordExternalDispenseCommand":
                 return (ClinicAuditCategories.Clinical, "clinical.prescription.external_dispensed", ClinicAuditSeverities.Routine, "PrescriptionItem", "Recorded external pharmacy dispensation");
             case "SubmitPublicRxDispenseCommand":

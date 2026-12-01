@@ -41,6 +41,8 @@ public class GetClinicLabOrdersQueryHandler : IRequestHandler<GetClinicLabOrders
     {
         var query = _orderRepo.Query()
             .Include(o => o.Items)
+            .Include(o => o.Observations)
+            .AsSplitQuery()
             .AsNoTracking();
 
         if (!request.IncludeUnsigned)
@@ -76,7 +78,14 @@ public class GetClinicLabOrdersQueryHandler : IRequestHandler<GetClinicLabOrders
                 .ToListAsync(cancellationToken))
             .ToLookup(r => r.LabOrderId);
 
-        return orders.Select(o => CreateClinicLabOrderCommandHandler.MapToDto(o, results[o.Id])).ToList();
+        return orders.Select(o => CreateClinicLabOrderCommandHandler.MapToDto(o, results[o.Id]) with
+        {
+            Observations = o.Observations
+                .OrderByDescending(obs => obs.IsCriticalPanic)
+                .ThenBy(obs => obs.AnalyteName)
+                .Select(LabObservationDto.From)
+                .ToList()
+        }).ToList();
     }
 }
 

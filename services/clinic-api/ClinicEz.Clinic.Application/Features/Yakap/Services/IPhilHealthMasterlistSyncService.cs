@@ -26,7 +26,9 @@ public sealed record YakapMasterlistSyncResult(
     int ActiveEnlistmentsCount,
     int TransferredCount,
     int UnmatchedBeneficiariesCount,
-    IReadOnlyList<string> MatchedPatientCodes);
+    IReadOnlyList<string> MatchedPatientCodes,
+    int CreatedCount = 0,
+    int UpdatedCount = 0);
 
 /// <summary>
 /// Service interface for synchronizing PhilHealth YAKAP 2.0 (Service 05) clinic roster assignments

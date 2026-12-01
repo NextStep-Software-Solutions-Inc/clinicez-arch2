@@ -1,33 +1,47 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  View,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { Icon, ThemedText } from '@ui';
+import { Tabs, type TabOption } from '@ui';
 import { ResponsiveLayout } from '@layout';
 import { theme } from '@constants/theme';
 import { PERMISSIONS } from '@constants/permissions';
 import { useAuth } from '../../context/AuthContext';
-import { usePersistedTab } from '../../hooks/usePersistedTab';
-import ToolsDirectoryView from '../../components/tools/ToolsDirectoryView';
+import { useClinic } from '../../context/ClinicContext';
+import {
+  normalizePersistedTabValue,
+  usePersistedTab,
+} from '../../hooks/usePersistedTab';
+import {
+  getDeviceItem,
+  getSessionItem,
+  setDeviceItem,
+} from '../../utils/deviceStorage';
+import ToolsDirectoryView, {
+  TOOLS_PINNED_STORAGE_BASE_KEY,
+  TOOLS_RECENT_STORAGE_BASE_KEY,
+} from '../../components/tools/ToolsDirectoryView';
 import PhilHealthYakapToolsSection from '../../components/tools/PhilHealthYakapToolsSection';
 import ClinicalCalculatorsSection from '../../components/tools/ClinicalCalculatorsSection';
 import MedicalLookupsSection from '../../components/tools/MedicalLookupsSection';
 import OperationsUtilitiesSection from '../../components/tools/OperationsUtilitiesSection';
+import { useToolsThemeSync } from '../../components/tools/ToolsUiHelpers';
 import {
-  ALL_TOOL_IDS,
-  ALL_TOOLS_TABS,
+  buildScopedToolsStorageKey,
   canAccessTool,
   findToolById,
   getAccessibleTools,
   getDefaultToolForTab,
   getVisibleToolTabs,
+  parseStoredToolIds,
+  recordRecentToolId,
+  resolveAccessibleToolForTab,
   resolveToolsRouteIntent,
+  togglePinnedToolId,
   type CalculatorSubTool,
   type ClinicToolDefinition,
   type ClinicToolId,
@@ -45,6 +59,10 @@ export interface ToolsScreenProps {
     };
   };
 }
+
+const TOOLS_TAB_STORAGE_BASE_KEY = 'clinicez_tools_active_tab';
+const TOOLS_TOOL_STORAGE_BASE_KEY = 'clinicez_tools_active_tool';
+const MAX_RECENT_TOOLS = 4;
 
 const LEGACY_TAB_VALUE_ALIASES: Record<string, ClinicToolsTab> = {
   'pin-checker': 'yakap',
@@ -75,16 +93,60 @@ export default function ToolsScreen({ route: routeProp }: ToolsScreenProps = {})
   const routeParams = routeProp?.params ?? hookRoute?.params;
 
   const { user, permissions, can } = useAuth();
+  const { settings: clinicSettings, refresh: refreshClinic } = useClinic();
+  const { themeVersion, scaleSpace } = useToolsThemeSync();
+  const styles = useMemo(() => createStyles(scaleSpace), [themeVersion, scaleSpace]);
+
   const authSubject = useMemo(
     () => ({ user, permissions, can }),
     [user, permissions, can],
   );
 
+  const scopedClinicId = user?.clinicId ?? clinicSettings?.clinicId ?? null;
+  const storageScope = useMemo(
+    () => ({
+      userId: user?.id ?? null,
+      clinicId: scopedClinicId,
+    }),
+    [user?.id, scopedClinicId],
+  );
+
+  const tabStorageKey = useMemo(
+    () => buildScopedToolsStorageKey(TOOLS_TAB_STORAGE_BASE_KEY, storageScope),
+    [storageScope],
+  );
+  const toolStorageKey = useMemo(
+    () => buildScopedToolsStorageKey(TOOLS_TOOL_STORAGE_BASE_KEY, storageScope),
+    [storageScope],
+  );
+  const pinnedStorageKey = useMemo(
+    () => buildScopedToolsStorageKey(TOOLS_PINNED_STORAGE_BASE_KEY, storageScope),
+    [storageScope],
+  );
+  const recentStorageKey = useMemo(
+    () => buildScopedToolsStorageKey(TOOLS_RECENT_STORAGE_BASE_KEY, storageScope),
+    [storageScope],
+  );
+
   const accessibleTools = useMemo(() => getAccessibleTools(authSubject), [authSubject]);
   const visibleTabs = useMemo(() => getVisibleToolTabs(authSubject), [authSubject]);
+  const visibleTabKeys = useMemo<readonly ClinicToolsTab[]>(
+    () => visibleTabs.map((t) => t.key),
+    [visibleTabs],
+  );
+  const accessibleToolIds = useMemo<readonly ClinicToolId[]>(
+    () => accessibleTools.map((t) => t.id),
+    [accessibleTools],
+  );
 
   const canAccessYakap = useMemo(
     () => canAccessTool({ permission: PERMISSIONS.yakapRead, roles: ['Doctor', 'Admin'] }, authSubject),
+    [authSubject],
+  );
+  const canWriteYakap = useMemo(
+    () =>
+      canAccessTool({ permission: PERMISSIONS.yakapWrite, roles: ['Admin'] }, authSubject) ||
+      canAccessTool({ permission: PERMISSIONS.yakapSubmit, roles: ['Admin'] }, authSubject),
     [authSubject],
   );
   const canAccessPediatricZScore = useMemo(
@@ -126,6 +188,16 @@ export default function ToolsScreen({ route: routeProp }: ToolsScreenProps = {})
     () => canAccessTool({ permission: PERMISSIONS.settingsRead, roles: ['Admin'] }, authSubject),
     [authSubject],
   );
+  const canManageSettings = useMemo(
+    () => canAccessTool({ permission: PERMISSIONS.settingsManage, roles: ['Admin'] }, authSubject),
+    [authSubject],
+  );
+  const canManageServices = useMemo(
+    () =>
+      canAccessTool({ permission: PERMISSIONS.servicesManage, roles: ['Admin'] }, authSubject) ||
+      canAccessTool({ permission: PERMISSIONS.settingsManage, roles: ['Admin'] }, authSubject),
+    [authSubject],
+  );
 
   const initialPathname =
     Platform.OS === 'web' && typeof window !== 'undefined' ? window.location?.pathname : '';
@@ -139,26 +211,54 @@ export default function ToolsScreen({ route: routeProp }: ToolsScreenProps = {})
     [routeParams?.tab, routeParams?.tool, initialPathname],
   );
 
+  const safeIntentTab: ClinicToolsTab | undefined =
+    resolvedIntent.tab && visibleTabKeys.includes(resolvedIntent.tab)
+      ? resolvedIntent.tab
+      : undefined;
+  const rawRouteTabParam = routeParams?.tab ?? resolvedIntent.tab;
+  const safeRouteTabParam: string | undefined =
+    resolvedIntent.tab && !visibleTabKeys.includes(resolvedIntent.tab)
+      ? 'directory'
+      : rawRouteTabParam;
+  const safeIntentTool: ClinicToolId | undefined =
+    resolvedIntent.tool && accessibleToolIds.includes(resolvedIntent.tool)
+      ? resolvedIntent.tool
+      : undefined;
+
+  const activeTabValueAliases = useMemo(
+    () => (canAccessYakap ? LEGACY_TAB_VALUE_ALIASES : undefined),
+    [canAccessYakap],
+  );
+
   const [activeTab, setActiveTab] = usePersistedTab<ClinicToolsTab>({
-    storageKey: 'clinicez_tools_active_tab',
-    allowedValues: ALL_TOOLS_TABS,
-    defaultValue: resolvedIntent.tab ?? 'directory',
-    routeParam: routeParams?.tab ?? resolvedIntent.tab,
+    storageKey: tabStorageKey,
+    allowedValues: visibleTabKeys,
+    defaultValue: 'directory',
+    routeParam: safeRouteTabParam,
     queryParam: 'tab',
     queryParamAliases: TOOLS_QUERY_PARAM_ALIASES,
-    valueAliases: LEGACY_TAB_VALUE_ALIASES,
+    valueAliases: activeTabValueAliases,
     cleanupParamsByValue: TOOLS_CLEANUP_PARAMS_BY_VALUE,
     navigation,
     pathnameMatcher: toolsPathnameMatcher,
   });
 
+  const effectiveActiveTab: ClinicToolsTab = visibleTabKeys.includes(activeTab)
+    ? activeTab
+    : 'directory';
+
+  const defaultAccessibleTool: ClinicToolId =
+    safeIntentTab && safeIntentTab !== 'directory'
+      ? getDefaultToolForTab(safeIntentTab, accessibleTools)
+      : accessibleTools[0]?.id ?? 'bmi-bsa';
+
   const [activeTool, setActiveTool] = usePersistedTab<ClinicToolId>({
-    storageKey: 'clinicez_tools_active_tool',
-    allowedValues: ALL_TOOL_IDS,
-    defaultValue: resolvedIntent.tool ?? 'pin-checker',
-    routeParam: resolvedIntent.tool ?? routeParams?.tool,
+    storageKey: toolStorageKey,
+    allowedValues: accessibleToolIds,
+    defaultValue: defaultAccessibleTool,
+    routeParam: safeIntentTool,
     queryParam: 'tool',
-    syncUrl: activeTab !== 'directory',
+    syncUrl: effectiveActiveTab !== 'directory',
     clearUrlOnInactive: true,
     navigation,
     pathnameMatcher: toolsPathnameMatcher,
@@ -167,19 +267,121 @@ export default function ToolsScreen({ route: routeProp }: ToolsScreenProps = {})
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState(0);
 
-  // Align activeTool with the active category tab when navigating directly to a tab without ?tool=
+  const [pinnedToolIds, setPinnedToolIds] = useState<ClinicToolId[]>(() =>
+    parseStoredToolIds(getDeviceItem(pinnedStorageKey)),
+  );
+  const [recentToolIds, setRecentToolIds] = useState<ClinicToolId[]>(() =>
+    parseStoredToolIds(getDeviceItem(recentStorageKey), MAX_RECENT_TOOLS),
+  );
+
   useEffect(() => {
-    if (activeTab === 'directory') return;
+    setPinnedToolIds(parseStoredToolIds(getDeviceItem(pinnedStorageKey)));
+  }, [pinnedStorageKey]);
+
+  useEffect(() => {
+    setRecentToolIds(parseStoredToolIds(getDeviceItem(recentStorageKey), MAX_RECENT_TOOLS));
+  }, [recentStorageKey]);
+
+  // Shared-workstation account switch guard: reload incoming staff member's scoped tab & tool
+  const scopeIdentity = `${storageScope.clinicId ?? ''}|${storageScope.userId ?? ''}`;
+  const prevScopeIdentityRef = useRef(scopeIdentity);
+  useEffect(() => {
+    if (prevScopeIdentityRef.current === scopeIdentity) return;
+    const hadPreviousIdentity = prevScopeIdentityRef.current !== '|';
+    prevScopeIdentityRef.current = scopeIdentity;
+    if (!hadPreviousIdentity) return;
+
+    const storedTab = normalizePersistedTabValue<ClinicToolsTab>(
+      getSessionItem(tabStorageKey),
+      visibleTabKeys,
+      activeTabValueAliases,
+    );
+    const nextTab: ClinicToolsTab =
+      storedTab && visibleTabKeys.includes(storedTab) ? storedTab : 'directory';
+    setActiveTab(nextTab);
+
+    if (nextTab !== 'directory') {
+      const storedTool = normalizePersistedTabValue<ClinicToolId>(
+        getSessionItem(toolStorageKey),
+        accessibleToolIds,
+      );
+      const nextTool = resolveAccessibleToolForTab(
+        nextTab,
+        storedTool,
+        authSubject,
+        accessibleTools,
+      );
+      setActiveTool(nextTool);
+    }
+  }, [
+    scopeIdentity,
+    tabStorageKey,
+    toolStorageKey,
+    visibleTabKeys,
+    activeTabValueAliases,
+    accessibleToolIds,
+    accessibleTools,
+    authSubject,
+    setActiveTab,
+    setActiveTool,
+  ]);
+
+  // Role/permission fallback guard: restricted users never get stranded on a hidden tab
+  useEffect(() => {
+    if (!visibleTabKeys.includes(activeTab)) {
+      setActiveTab('directory');
+    }
+  }, [activeTab, visibleTabKeys, setActiveTab]);
+
+  // Align activeTool with the active category tab AND enforce RBAC access on the active tool
+  useEffect(() => {
+    if (effectiveActiveTab === 'directory') return;
     const currentDef = findToolById(activeTool);
-    if (currentDef?.tab === activeTab) return;
-    const fallbackTool = getDefaultToolForTab(activeTab, accessibleTools);
+    const isAllowedForTab = Boolean(
+      currentDef &&
+      currentDef.tab === effectiveActiveTab &&
+      canAccessTool(currentDef, authSubject),
+    );
+    if (isAllowedForTab) return;
+    const fallbackTool = getDefaultToolForTab(effectiveActiveTab, accessibleTools);
     if (fallbackTool !== activeTool) {
       setActiveTool(fallbackTool);
     }
-  }, [activeTab, activeTool, accessibleTools, setActiveTool]);
+  }, [effectiveActiveTab, activeTool, authSubject, accessibleTools, setActiveTool]);
+
+  const recordRecentTool = useCallback(
+    (toolId: ClinicToolId) => {
+      setRecentToolIds((prev) => {
+        const next = recordRecentToolId(prev, toolId, MAX_RECENT_TOOLS);
+        setDeviceItem(recentStorageKey, JSON.stringify(next));
+        return next;
+      });
+    },
+    [recentStorageKey],
+  );
+
+  const handleTogglePinTool = useCallback(
+    (toolId: ClinicToolId) => {
+      setPinnedToolIds((prev) => {
+        const next = togglePinnedToolId(prev, toolId);
+        setDeviceItem(pinnedStorageKey, next.length > 0 ? JSON.stringify(next) : null);
+        return next;
+      });
+    },
+    [pinnedStorageKey],
+  );
+
+  const handleClearRecentTools = useCallback(() => {
+    setRecentToolIds([]);
+    setDeviceItem(recentStorageKey, null);
+  }, [recentStorageKey]);
 
   const handleSelectTab = useCallback(
     (nextTab: ClinicToolsTab) => {
+      if (!visibleTabKeys.includes(nextTab)) {
+        setActiveTab('directory');
+        return;
+      }
       setActiveTab(nextTab);
       if (nextTab !== 'directory') {
         const currentToolDef = findToolById(activeTool);
@@ -190,24 +392,35 @@ export default function ToolsScreen({ route: routeProp }: ToolsScreenProps = {})
         }
       }
     },
-    [activeTool, authSubject, accessibleTools, setActiveTab, setActiveTool],
+    [visibleTabKeys, activeTool, authSubject, accessibleTools, setActiveTab, setActiveTool],
+  );
+
+  const handleSelectTool = useCallback(
+    (toolId: ClinicToolId) => {
+      const def = findToolById(toolId);
+      if (!def || !canAccessTool(def, authSubject)) return;
+      setActiveTool(toolId);
+      recordRecentTool(toolId);
+    },
+    [authSubject, recordRecentTool, setActiveTool],
   );
 
   const handleOpenTool = useCallback(
     (tool: ClinicToolDefinition) => {
+      if (!canAccessTool(tool, authSubject)) return;
       setActiveTab(tool.tab);
       setActiveTool(tool.id);
+      recordRecentTool(tool.id);
     },
-    [setActiveTab, setActiveTool],
+    [authSubject, recordRecentTool, setActiveTab, setActiveTool],
   );
 
   const handleOpenShareImport = useCallback(
     (initialToken?: string) => {
-      if (initialToken) {
-        navigation?.navigate?.('ShareImport', { initialToken });
-      } else {
-        navigation?.navigate?.('ShareImport');
-      }
+      navigation?.navigate?.('ShareImport', {
+        ...(initialToken ? { initialToken } : {}),
+        returnTo: 'Tools',
+      });
     },
     [navigation],
   );
@@ -221,113 +434,137 @@ export default function ToolsScreen({ route: routeProp }: ToolsScreenProps = {})
 
   const onRefresh = useCallback(async () => {
     setIsRefreshing(true);
-    setRefreshSignal((n) => n + 1);
-    setTimeout(() => setIsRefreshing(false), 350);
-  }, []);
+    try {
+      setRefreshSignal((n) => n + 1);
+      if (typeof refreshClinic === 'function') {
+        await refreshClinic();
+      }
+    } catch {
+      // ClinicContext and section views handle their own error presentation
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [refreshClinic]);
 
-  // Resolve effective sub-tool for each category section so switching tabs never passes a mismatched ID
-  const resolvedYakapTool: YakapSubTool =
-    findToolById(activeTool)?.tab === 'yakap'
-      ? (activeTool as YakapSubTool)
-      : (getDefaultToolForTab('yakap', accessibleTools) as YakapSubTool);
+  const tabOptions = useMemo<Array<TabOption<ClinicToolsTab>>>(
+    () =>
+      visibleTabs.map(({ key, label, icon }) => ({
+        value: key,
+        label,
+        icon,
+        testID: `tools-tab-${key}`,
+      })),
+    [visibleTabs],
+  );
 
-  const resolvedCalculatorTool: CalculatorSubTool =
-    findToolById(activeTool)?.tab === 'calculators'
-      ? (activeTool as CalculatorSubTool)
-      : (getDefaultToolForTab('calculators', accessibleTools) as CalculatorSubTool);
+  // Resolve effective sub-tool for each category section with strict RBAC enforcement
+  const resolvedYakapTool: YakapSubTool = resolveAccessibleToolForTab<YakapSubTool>(
+    'yakap',
+    activeTool,
+    authSubject,
+    accessibleTools,
+  );
 
-  const resolvedLookupTool: LookupSubTool =
-    findToolById(activeTool)?.tab === 'lookups' &&
-    canAccessTool(findToolById(activeTool)!, authSubject)
-      ? (activeTool as LookupSubTool)
-      : (getDefaultToolForTab('lookups', accessibleTools) as LookupSubTool);
+  const resolvedCalculatorTool: CalculatorSubTool = resolveAccessibleToolForTab<CalculatorSubTool>(
+    'calculators',
+    activeTool,
+    authSubject,
+    accessibleTools,
+  );
 
-  const resolvedOperationsTool: OperationsSubTool =
-    findToolById(activeTool)?.tab === 'operations' &&
-    canAccessTool(findToolById(activeTool)!, authSubject)
-      ? (activeTool as OperationsSubTool)
-      : (getDefaultToolForTab('operations', accessibleTools) as OperationsSubTool);
+  const resolvedLookupTool: LookupSubTool = resolveAccessibleToolForTab<LookupSubTool>(
+    'lookups',
+    activeTool,
+    authSubject,
+    accessibleTools,
+  );
+
+  const resolvedOperationsTool: OperationsSubTool = resolveAccessibleToolForTab<OperationsSubTool>(
+    'operations',
+    activeTool,
+    authSubject,
+    accessibleTools,
+  );
 
   return (
     <ResponsiveLayout headerTitle="Tools">
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={onRefresh} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={onRefresh}
+            tintColor={theme.colors.primary}
+            colors={[theme.colors.primary]}
+          />
+        }
       >
-        {/* Top-Level Horizontal Category Tabs */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.tabScroll}
-          contentContainerStyle={styles.tabNavContainer}
-        >
-          {visibleTabs.map(({ key, label, icon }) => {
-            const isActive = activeTab === key;
-            return (
-              <Pressable
-                key={key}
-                testID={`tools-tab-${key}`}
-                onPress={() => handleSelectTab(key)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: isActive }}
-                style={[styles.tabButton, isActive && styles.tabButtonActive]}
-              >
-                <Icon
-                  name={icon}
-                  size={theme.sizes.iconSm}
-                  color={isActive ? theme.colors.primary : theme.colors.textMuted}
-                />
-                <ThemedText
-                  variant={isActive ? 'bodyBold' : 'body'}
-                  color={isActive ? theme.colors.primary : theme.colors.textMuted}
-                >
-                  {label}
-                </ThemedText>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+        {/* Top-Level Canonical Underline Tabs */}
+        <Tabs
+          variant="underline"
+          edgeFade
+          autoRevealActive
+          accessibilityLabel="Clinic tools sections"
+          options={tabOptions}
+          value={effectiveActiveTab}
+          onChange={handleSelectTab}
+        />
 
-        {activeTab === 'directory' ? (
-          <ToolsDirectoryView tools={accessibleTools} onOpenTool={handleOpenTool} />
+        {effectiveActiveTab === 'directory' ? (
+          <ToolsDirectoryView
+            tools={accessibleTools}
+            onOpenTool={handleOpenTool}
+            pinnedToolIds={pinnedToolIds}
+            recentToolIds={recentToolIds}
+            onTogglePinTool={handleTogglePinTool}
+            onClearRecentTools={handleClearRecentTools}
+            storageScope={storageScope}
+          />
         ) : null}
 
-        {activeTab === 'yakap' ? (
+        {effectiveActiveTab === 'yakap' && canAccessYakap ? (
           <PhilHealthYakapToolsSection
             activeTool={resolvedYakapTool}
-            onSelectTool={(t) => setActiveTool(t)}
+            onSelectTool={handleSelectTool}
             canAccess={canAccessYakap}
+            canViewSettings={canViewSettings}
+            canManageSettings={canManageSettings}
+            canWriteYakap={canWriteYakap}
+            onOpenSettingsTab={handleOpenSettingsTab}
             refreshSignal={refreshSignal}
           />
         ) : null}
 
-        {activeTab === 'calculators' ? (
+        {effectiveActiveTab === 'calculators' ? (
           <ClinicalCalculatorsSection
             activeTool={resolvedCalculatorTool}
-            onSelectTool={(t) => setActiveTool(t)}
+            onSelectTool={handleSelectTool}
             canAccessPediatricZScore={canAccessPediatricZScore}
           />
         ) : null}
 
-        {activeTab === 'lookups' ? (
+        {effectiveActiveTab === 'lookups' ? (
           <MedicalLookupsSection
             activeTool={resolvedLookupTool}
-            onSelectTool={(t) => setActiveTool(t)}
+            onSelectTool={handleSelectTool}
             canAccessIcd10={canAccessIcd10}
             canAccessServices={canAccessServices}
+            canManageServices={canManageServices}
+            onOpenSettingsTab={handleOpenSettingsTab}
             refreshSignal={refreshSignal}
           />
         ) : null}
 
-        {activeTab === 'operations' ? (
+        {effectiveActiveTab === 'operations' ? (
           <OperationsUtilitiesSection
             activeTool={resolvedOperationsTool}
-            onSelectTool={(t) => setActiveTool(t)}
+            onSelectTool={handleSelectTool}
             canImportPatient={canImportPatient}
             canViewSettings={canViewSettings}
             onOpenShareImport={handleOpenShareImport}
             onOpenSettingsTab={handleOpenSettingsTab}
+            refreshSignal={refreshSignal}
           />
         ) : null}
       </ScrollView>
@@ -335,40 +572,19 @@ export default function ToolsScreen({ route: routeProp }: ToolsScreenProps = {})
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  content: {
-    padding: theme.spacing.xl,
-    paddingBottom: theme.spacing['4xl'],
-    gap: theme.spacing.lg,
-    width: '100%',
-    maxWidth: theme.sizes.contentMaxWidth,
-    alignSelf: 'center',
-  },
-  tabScroll: {
-    flexGrow: 0,
-    borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.border,
-  },
-  tabNavContainer: {
-    flexDirection: 'row',
-    gap: theme.spacing.sm,
-  },
-  tabButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs + 2,
-    paddingVertical: theme.spacing.md,
-    paddingHorizontal: theme.spacing.lg,
-    borderTopLeftRadius: theme.radii.md,
-    borderTopRightRadius: theme.radii.md,
-    borderBottomWidth: theme.spacing.xs / 2,
-    borderBottomColor: theme.colors.transparent,
-  },
-  tabButtonActive: {
-    borderBottomColor: theme.colors.primary,
-    backgroundColor: theme.colors.primarySubtle,
-  },
-});
+function createStyles(scaleSpace: (value: number) => number) {
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: theme.colors.background,
+    },
+    content: {
+      padding: scaleSpace(theme.spacing.xl),
+      paddingBottom: scaleSpace(theme.spacing['4xl']),
+      gap: scaleSpace(theme.spacing.lg),
+      width: '100%',
+      maxWidth: theme.sizes.contentMaxWidth,
+      alignSelf: 'center',
+    },
+  });
+}

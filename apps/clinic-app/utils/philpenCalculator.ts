@@ -58,6 +58,14 @@ export const RISK_BAND_MIDPOINTS: Record<RiskBandType, number> = {
  * and PhilHealth YAKAP 2.0 (PCAPI) statutory requirements.
  */
 export function calculatePhilPenRisk(input: PhilPenInput): PhilPenComputationResult {
+  const hasUrgentWarningSymptoms = Boolean(
+    input.severeChestPainOver30Mins || input.transientNeurologicalDeficits,
+  );
+  const urgentSymptomsOverrideReason =
+    'Acute Warning Symptoms (Chest Pain >30 min / Transient Neurological Deficits) — Urgent Emergency Referral';
+  const urgentSymptomsEmergencyGuidance =
+    'EMERGENCY: Acute warning symptoms (severe chest pain >30 min or transient neurological deficits). Immediate emergency referral and acute coronary/stroke evaluation required — do not defer to routine outpatient follow-up.';
+
   // 1. Crisis & Clinical Override Rules
   // Rule A: Hypertensive crisis (SBP >= 180 or DBP >= 110)
   if ((input.systolicBp && input.systolicBp >= 180) || (input.diastolicBp && input.diastolicBp >= 110)) {
@@ -66,24 +74,30 @@ export function calculatePhilPenRisk(input: PhilPenInput): PhilPenComputationRes
       calculatedScorePercent: 45.0,
       usedBmiFallback: false,
       crisisOverrideApplied: true,
-      overrideReason: 'Hypertensive Emergency: Blood pressure ≥ 180/110 mmHg warrants immediate Band E classification.',
-      managementRecommendation:
-        'EMERGENCY: Hypertensive crisis. Immediate specialist referral and aggressive antihypertensive intervention required.',
+      overrideReason: hasUrgentWarningSymptoms
+        ? `Hypertensive Emergency + ${urgentSymptomsOverrideReason}: Blood pressure ≥ 180/110 mmHg with acute red-flag symptoms warrants immediate Band E emergency classification.`
+        : 'Hypertensive Emergency: Blood pressure ≥ 180/110 mmHg warrants immediate Band E classification.',
+      managementRecommendation: hasUrgentWarningSymptoms
+        ? 'EMERGENCY: Hypertensive crisis with acute warning symptoms (chest pain >30 min or transient neurological deficits). Immediate emergency referral, ECG/neurologic evaluation, and urgent intervention required.'
+        : 'EMERGENCY: Hypertensive crisis. Immediate specialist referral and aggressive antihypertensive intervention required.',
       totalPoints: 15,
     };
   }
 
   // Rule B: Established CVD (prior Angina, Heart Attack, Stroke, or TIA)
+  // Always surface acute warning symptoms FIRST if co-present so acute MI/stroke is never masked by routine secondary prevention.
   if (input.hasAnginaOrHeartAttack || input.hasStrokeOrTia) {
     return {
       riskBand: 'BandE',
       calculatedScorePercent: 40.0,
       usedBmiFallback: false,
       crisisOverrideApplied: true,
-      overrideReason:
-        'Established CVD: History of documented Angina, Heart Attack, Stroke, or TIA elevates patient immediately to Band E (≥40%).',
-      managementRecommendation:
-        'Very High Risk: Established cardiovascular or cerebrovascular disease. Intensive secondary prevention, high-intensity statin, and cardiology follow-up.',
+      overrideReason: hasUrgentWarningSymptoms
+        ? `${urgentSymptomsOverrideReason}. Established CVD: History of documented Angina, Heart Attack, Stroke, or TIA elevates patient immediately to Band E (≥40%).`
+        : 'Established CVD: History of documented Angina, Heart Attack, Stroke, or TIA elevates patient immediately to Band E (≥40%).',
+      managementRecommendation: hasUrgentWarningSymptoms
+        ? `${urgentSymptomsEmergencyGuidance} Patient also has established cardiovascular/cerebrovascular disease.`
+        : 'Very High Risk: Established cardiovascular or cerebrovascular disease. Intensive secondary prevention, high-intensity statin, and cardiology follow-up.',
       totalPoints: 15,
     };
   }
@@ -148,15 +162,21 @@ export function calculatePhilPenRisk(input: PhilPenInput): PhilPenComputationRes
     rec = 'Lifestyle coaching, lipid monitoring, and follow-up in 3-6 months.';
   }
 
-  // Urgent symptomatic elevation rule (severe chest pain >30 min or transient neuro)
-  if (
-    (input.severeChestPainOver30Mins || input.transientNeurologicalDeficits) &&
-    (riskBand === 'BandA' || riskBand === 'BandB' || riskBand === 'BandC')
-  ) {
-    riskBand = 'BandD';
-    percent = Math.max(percent, 30.0);
-    rec =
-      'Urgent symptomatic risk: Severe prolonged chest pain or neurological deficits warrant expedited clinical assessment.';
+  // 4. Urgent Warning Symptom Override (applied across ALL baseline bands A–E)
+  if (hasUrgentWarningSymptoms) {
+    if (riskBand === 'BandA' || riskBand === 'BandB' || riskBand === 'BandC') {
+      riskBand = 'BandD';
+      percent = Math.max(percent, 30.0);
+    }
+    return {
+      riskBand,
+      calculatedScorePercent: percent,
+      usedBmiFallback,
+      crisisOverrideApplied: true,
+      overrideReason: urgentSymptomsOverrideReason,
+      managementRecommendation: urgentSymptomsEmergencyGuidance,
+      totalPoints: points,
+    };
   }
 
   return {

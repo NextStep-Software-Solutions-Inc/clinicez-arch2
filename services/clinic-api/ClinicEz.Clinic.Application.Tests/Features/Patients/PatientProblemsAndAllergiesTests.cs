@@ -280,6 +280,30 @@ public class PatientMedicalHistorysAndAllergiesTests
         result.CalculatedScorePercent.Should().BeLessThan(10m);
     }
 
+    [Fact]
+    public void PhilPenRiskScorer_NormalizesShortSexCodes_AndFallsBackToBmiWhenCholesterolIsZero()
+    {
+        var maleFull = PhilPenRiskScorer.CalculateRiskScore(new PhilPenSurveyInput(
+            AgeYears: 52,
+            Sex: "Male",
+            IsSmoker: false,
+            SystolicBp: 135,
+            TotalCholesterolMgDl: null,
+            BodyMassIndex: 31m));
+
+        var maleShortWithZeroChol = PhilPenRiskScorer.CalculateRiskScore(new PhilPenSurveyInput(
+            AgeYears: 52,
+            Sex: "M",
+            IsSmoker: false,
+            SystolicBp: 135,
+            TotalCholesterolMgDl: 0m,
+            BodyMassIndex: 31m));
+
+        maleShortWithZeroChol.Should().Be(maleFull);
+        maleShortWithZeroChol.UsedBmiFallback.Should().BeTrue();
+        maleShortWithZeroChol.RiskBand.Should().Be(PhilPenCvdRiskBand.BandC_20ToUnder30Percent);
+    }
+
     // ==========================================
     // 4. Clinical Decision Support (CDS) Tests
     // ==========================================

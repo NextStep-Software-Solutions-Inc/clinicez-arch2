@@ -91,6 +91,8 @@ public class PhilHealthMasterlistSyncService : IPhilHealthMasterlistSyncService
         int activeCount = 0;
         int transferredCount = 0;
         int unmatchedCount = 0;
+        int createdCount = 0;
+        int updatedCount = 0;
         var matchedCodes = new List<string>();
 
         // 3. Process each incoming assignment
@@ -157,8 +159,16 @@ public class PhilHealthMasterlistSyncService : IPhilHealthMasterlistSyncService
                     ProfilingTransNo = null
                 };
 
+                var existedForYear = patient.YakapEnlistments != null &&
+                    patient.YakapEnlistments.Any(e => e.EffectiveYear == effYear && !e.IsDeleted);
+
                 // AddOrRenew preserves existing allocated control numbers and historical prior years
                 patient.AddOrRenewYakapEnlistment(newEnlistment);
+
+                if (existedForYear)
+                    updatedCount++;
+                else
+                    createdCount++;
             }
         }
 
@@ -166,8 +176,8 @@ public class PhilHealthMasterlistSyncService : IPhilHealthMasterlistSyncService
         {
             await _dbContext.SaveChangesAsync(ct);
             _logger?.LogInformation(
-                "[PhilHealthMasterlistSync] Synced {MatchedCount} patients ({Active} active, {Transferred} transferred) out of {Total} masterlist records.",
-                matchedCount, activeCount, transferredCount, totalProcessed);
+                "[PhilHealthMasterlistSync] Synced {MatchedCount} patients ({Created} added, {Updated} updated, {Active} active, {Transferred} transferred) out of {Total} masterlist records.",
+                matchedCount, createdCount, updatedCount, activeCount, transferredCount, totalProcessed);
         }
 
         return new YakapMasterlistSyncResult(
@@ -176,7 +186,9 @@ public class PhilHealthMasterlistSyncService : IPhilHealthMasterlistSyncService
             ActiveEnlistmentsCount: activeCount,
             TransferredCount: transferredCount,
             UnmatchedBeneficiariesCount: unmatchedCount,
-            MatchedPatientCodes: matchedCodes);
+            MatchedPatientCodes: matchedCodes,
+            CreatedCount: createdCount,
+            UpdatedCount: updatedCount);
     }
 
     public async Task<YakapMasterlistSyncResult> SyncMasterlistDownloadAsync(

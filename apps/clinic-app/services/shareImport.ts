@@ -247,6 +247,39 @@ export function normalizeClinicEzId(input: string | null | undefined): string | 
 }
 
 /**
+ * Canonical 31-character alphabet used by `patient-api` `ShareCodeService.cs`.
+ * Excludes visually ambiguous characters (`0`, `O`, `1`, `I`, `L`).
+ */
+export const SHARE_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+/**
+ * Returns the deduplicated list of ambiguous characters (`0`, `O`, `1`, `I`, `L`)
+ * found in a share code input, or an empty array when every character belongs to
+ * the `ShareCodeService` alphabet.
+ */
+export function findAmbiguousShareCodeChars(input: string | null | undefined): string[] {
+  if (!input) return [];
+  const clean = input.trim().toUpperCase().replace(/[^0-9A-Z]/g, '');
+  const found: string[] = [];
+  for (const ch of clean) {
+    if (!SHARE_CODE_ALPHABET.includes(ch) && !found.includes(ch)) {
+      found.push(ch);
+    }
+  }
+  return found;
+}
+
+/**
+ * Builds an actionable warning message when a typed share code includes
+ * excluded ambiguous characters (`0`, `O`, `1`, `I`, `L`), or returns `null`.
+ */
+export function formatAmbiguousShareCodeWarning(input: string | null | undefined): string | null {
+  const ambiguous = findAmbiguousShareCodeChars(input);
+  if (ambiguous.length === 0) return null;
+  return `One-time codes never use ${ambiguous.join(', ')} (0, O, 1, I, L are excluded to avoid typos). Check the code on the patient's screen.`;
+}
+
+/**
  * Normalizes an 8-character one-time share code (e.g. "ABCD-EFGH", "abcd-efgh", "abcdefgh", "abcd efgh")
  * to the canonical format "XXXX-XXXX".
  */
@@ -260,6 +293,17 @@ export function normalizeShareCode(input: string | null | undefined): string | n
     return `${clean.slice(0, 4)}-${clean.slice(4, 8)}`;
   }
   return null;
+}
+
+/**
+ * Returns true only when `input` is a complete 8-character share code AND every
+ * character belongs to the `ShareCodeService` alphabet (no ambiguous 0/O/1/I/L).
+ * Guards automatic verification so typos do not burn facility rate-limit slots.
+ */
+export function isAutoVerifyShareCode(input: string | null | undefined): boolean {
+  const normalized = normalizeShareCode(input);
+  if (!normalized) return false;
+  return findAmbiguousShareCodeChars(normalized).length === 0;
 }
 
 export interface SmartShareInputResult {
@@ -342,7 +386,9 @@ export function parseSmartShareInput(input: string | null | undefined): SmartSha
   }
 
   // 4. Check if the entire string is an 8-character Share Code (e.g. "WXYZ-5678" or "CE42-7890")
-  const directCode = normalizeShareCode(trimmed);
+  // Do NOT misclassify an explicit "CE-" / "CE " prefixed partial Clinic EZ ID (e.g. "CE-ABCD-12") as a share code.
+  const hasExplicitCePrefix = /^CE[\s-]/i.test(trimmed);
+  const directCode = hasExplicitCePrefix ? null : normalizeShareCode(trimmed);
   if (directCode && !trimmed.includes('.')) {
     return { code: directCode };
   }

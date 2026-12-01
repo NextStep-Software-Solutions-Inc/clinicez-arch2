@@ -1,5 +1,7 @@
 // token-guard:ignore-file
-import { theme } from '../../constants/theme';
+import { getActiveThemeState, theme } from '../../constants/theme';
+import { DEFAULT_CLINIC_BRAND_COLOR, HEX_COLOR, deriveBrandPalette } from '../../constants/color';
+import { palette } from '../../constants/tokens';
 import type { PrintLetterhead } from '../../utils/receiptHtml';
 import { generateQrMatrix, buildQrSvgString } from './qrGenerator';
 
@@ -9,6 +11,80 @@ export interface ReceptionPlacardData {
   joinCode?: string | null;
   expiresAtFormatted?: string;
   letterhead?: PrintLetterhead;
+  /** Optional explicit `#RRGGBB` brand accent override for printed placard accents. */
+  brandColorHex?: string | null;
+}
+
+export interface ReceptionPlacardPrintPalette {
+  surface: string;
+  surfaceSubtle: string;
+  border: string;
+  borderDark: string;
+  text: string;
+  textSecondary: string;
+  textMuted: string;
+  primary: string;
+  primaryDark: string;
+  primaryLight: string;
+  primaryBorder: string;
+  qrForeground: string;
+  qrBackground: string;
+}
+
+/**
+ * Extracts a clean 6-digit `#RRGGBB` hex string from raw hex or CSS `var(--..., #FALLBACK)` values.
+ */
+function extractHexCandidate(value?: string | null): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const cssVarMatch = trimmed.match(/^var\(\s*--[^,]+,\s*([^)]+)\)$/i);
+  const candidate = (cssVarMatch ? cssVarMatch[1] : trimmed).trim();
+  if (HEX_COLOR.test(candidate)) {
+    return candidate.toUpperCase();
+  }
+  const shortHex = candidate.match(/^#([0-9a-fA-F]{3})$/);
+  if (shortHex) {
+    const [r, g, b] = shortHex[1].split('');
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  const anyHex = candidate.match(/#([0-9a-fA-F]{6})\b/);
+  if (anyHex) {
+    return `#${anyHex[1]}`.toUpperCase();
+  }
+  return null;
+}
+
+/**
+ * Resolves a dedicated Light Print Palette with explicit resolved `#RRGGBB` hex values
+ * regardless of whether the workstation is currently in Web CSS-var mode or Native Dark Mode.
+ * Guarantees crisp dark-ink-on-white posters and high-contrast dark-on-white scannable QR codes.
+ */
+export function resolveReceptionPlacardPrintPalette(
+  brandColorHex?: string | null
+): ReceptionPlacardPrintPalette {
+  const activeBrand = getActiveThemeState().brandColorHex;
+  const resolvedBrandHex =
+    extractHexCandidate(brandColorHex) ??
+    extractHexCandidate(activeBrand) ??
+    DEFAULT_CLINIC_BRAND_COLOR;
+  const brand = deriveBrandPalette(resolvedBrandHex, 'light');
+
+  return {
+    surface: palette.slate[0],
+    surfaceSubtle: palette.slate[100],
+    border: palette.slate[200],
+    borderDark: palette.slate[300],
+    text: palette.slate[900],
+    textSecondary: palette.slate[600],
+    textMuted: palette.slate[500],
+    primary: brand.primary,
+    primaryDark: brand.primaryDark,
+    primaryLight: brand.primaryLight,
+    primaryBorder: brand.primaryBorder,
+    qrForeground: palette.slate[900],
+    qrBackground: palette.slate[0],
+  };
 }
 
 function escapeHtml(value: string): string {
@@ -20,12 +96,14 @@ function escapeHtml(value: string): string {
 }
 
 export function buildReceptionPlacardHtml(data: ReceptionPlacardData): string {
+  const printColors = resolveReceptionPlacardPrintPalette(data.brandColorHex);
   const qrMatrix = generateQrMatrix(data.qrUrl);
-  const qrSvg = buildQrSvgString(qrMatrix, theme.colors.text, theme.colors.surface);
+  const qrSvg = buildQrSvgString(qrMatrix, printColors.qrForeground, printColors.qrBackground);
   const facilityName = data.letterhead?.header || data.facilityName || 'Clinic EZ Healthcare';
   const subHeader = data.letterhead?.subHeader || 'Patient Self-Registration & Enlistment Station';
   const address = data.letterhead?.address;
   const contact = data.letterhead?.contact;
+  const expiresAtFormatted = data.expiresAtFormatted?.trim();
 
   return `<!DOCTYPE html>
 <html>
@@ -38,6 +116,9 @@ export function buildReceptionPlacardHtml(data: ReceptionPlacardData): string {
       size: portrait;
       margin: 12mm;
     }
+    :root {
+      color-scheme: light;
+    }
     * {
       box-sizing: border-box;
       margin: 0;
@@ -45,8 +126,10 @@ export function buildReceptionPlacardHtml(data: ReceptionPlacardData): string {
     }
     body {
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-      color: ${theme.colors.text};
-      background: ${theme.colors.surface};
+      color: ${printColors.text};
+      background: ${printColors.surface};
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -57,38 +140,39 @@ export function buildReceptionPlacardHtml(data: ReceptionPlacardData): string {
     .placard-container {
       width: 100%;
       max-width: 650px;
-      border: 3px solid ${theme.colors.primary};
+      background: ${printColors.surface};
+      border: 3px solid ${printColors.primary};
       border-radius: ${theme.radii.xl}px;
       padding: 36px 32px;
       text-align: center;
-      box-shadow: 0 4px 16px ${theme.colors.borderDark};
+      box-shadow: 0 4px 16px ${printColors.borderDark};
     }
     .facility-header {
-      border-bottom: 2px solid ${theme.colors.primaryLight};
+      border-bottom: 2px solid ${printColors.primaryLight};
       padding-bottom: 18px;
       margin-bottom: 24px;
     }
     .facility-name {
       font-size: 28px;
       font-weight: 800;
-      color: ${theme.colors.primaryDark};
+      color: ${printColors.primaryDark};
       text-transform: uppercase;
       letter-spacing: 0.5px;
     }
     .facility-sub {
       font-size: 14px;
-      color: ${theme.colors.textSecondary};
+      color: ${printColors.textSecondary};
       margin-top: 4px;
     }
     .headline {
       font-size: 22px;
       font-weight: 700;
-      color: ${theme.colors.text};
+      color: ${printColors.text};
       margin-bottom: 8px;
     }
     .subhead {
       font-size: 14px;
-      color: ${theme.colors.textSecondary};
+      color: ${printColors.textSecondary};
       margin-bottom: 24px;
     }
     .qr-card {
@@ -96,69 +180,75 @@ export function buildReceptionPlacardHtml(data: ReceptionPlacardData): string {
       width: 260px;
       height: 260px;
       padding: 14px;
-      background: ${theme.colors.surface};
-      border: 2px solid ${theme.colors.border};
+      background: ${printColors.qrBackground};
+      border: 2px solid ${printColors.border};
       border-radius: ${theme.radii.lg}px;
       margin-bottom: 20px;
     }
     .passcode-pill {
-      background: ${theme.colors.primaryLight};
-      border: 1px solid ${theme.colors.primaryBorder};
+      background: ${printColors.primaryLight};
+      border: 1px solid ${printColors.primaryBorder};
       border-radius: ${theme.radii.md}px;
       padding: 10px 20px;
       display: inline-block;
-      margin-bottom: 24px;
+      margin-bottom: 12px;
     }
     .passcode-label {
       font-size: 11px;
       text-transform: uppercase;
       letter-spacing: 1px;
-      color: ${theme.colors.primaryDark};
+      color: ${printColors.primaryDark};
       font-weight: 600;
     }
     .passcode-val {
       font-size: 24px;
       font-weight: 800;
       letter-spacing: 3px;
-      color: ${theme.colors.primaryDark};
+      color: ${printColors.primaryDark};
       font-family: 'Courier New', Courier, monospace;
     }
+    .passcode-validity {
+      font-size: 12px;
+      color: ${printColors.textSecondary};
+      margin-bottom: 20px;
+    }
     .steps-container {
-      background: ${theme.colors.surfaceSubtle};
+      background: ${printColors.surfaceSubtle};
       border-radius: ${theme.radii.md}px;
       padding: 16px 20px;
       text-align: left;
+      margin-top: 8px;
       margin-bottom: 24px;
     }
     .steps-title {
       font-size: 13px;
       font-weight: 700;
       text-transform: uppercase;
-      color: ${theme.colors.textSecondary};
+      color: ${printColors.textSecondary};
       margin-bottom: 10px;
     }
     .step-item {
       font-size: 13px;
       line-height: 1.5;
       margin-bottom: 6px;
-      color: ${theme.colors.text};
+      color: ${printColors.text};
     }
     .step-num {
       font-weight: 700;
-      color: ${theme.colors.primary};
+      color: ${printColors.primary};
       margin-right: 4px;
     }
     .url-text {
       font-size: 11px;
-      color: ${theme.colors.textMuted};
+      color: ${printColors.textMuted};
       font-family: monospace;
       word-break: break-all;
       margin-bottom: 16px;
     }
     .footer-note {
       font-size: 12px;
-      color: ${theme.colors.textSecondary};
-      border-top: 1px dashed ${theme.colors.borderDark};
+      color: ${printColors.textSecondary};
+      border-top: 1px dashed ${printColors.borderDark};
       padding-top: 14px;
     }
   </style>
@@ -179,9 +269,12 @@ export function buildReceptionPlacardHtml(data: ReceptionPlacardData): string {
     </div>
 
     ${data.joinCode ? `
-      <div class="passcode-pill">
-        <div class="passcode-label">Access Passcode</div>
-        <div class="passcode-val">${escapeHtml(data.joinCode)}</div>
+      <div>
+        <div class="passcode-pill">
+          <div class="passcode-label">Access Passcode</div>
+          <div class="passcode-val">${escapeHtml(data.joinCode)}</div>
+        </div>
+        ${expiresAtFormatted ? `<div class="passcode-validity">Passcode validity: ${escapeHtml(expiresAtFormatted)}</div>` : ''}
       </div>
     ` : ''}
 

@@ -52,8 +52,11 @@ const {
   decidePoll,
   DEFAULT_SHARE_PURPOSE,
   describeShareStatus,
+  findAmbiguousShareCodeChars,
+  formatAmbiguousShareCodeWarning,
   formatClinicEzIdInput,
   formatShareCodeInput,
+  isAutoVerifyShareCode,
   isAutoVerifyShareToken,
   isRedeemReady,
   isTerminalShareStatus,
@@ -65,6 +68,7 @@ const {
   POLL_INTERVAL_MS,
   POLL_TIMEOUT_MS,
   scopeLabels,
+  SHARE_CODE_ALPHABET,
   SHARE_PURPOSE_PRESETS,
 } = await import('../services/shareImport');
 const { formatDateTime, isPast } = await import('../utils/formatDateTime');
@@ -446,5 +450,29 @@ describe('live input formatters & readiness validation', () => {
     expect(isAutoVerifyShareToken('CE-ABCD-1234')).toBe(false);
     expect(isAutoVerifyShareToken('WXYZ-5678')).toBe(false);
     expect(isAutoVerifyShareToken('{"hello":"world"}')).toBe(false);
+  });
+
+  test('SHARE_CODE_ALPHABET & ambiguous character guards match patient-api ShareCodeService.cs (excludes 0, O, 1, I, L)', () => {
+    expect(SHARE_CODE_ALPHABET).toBe('ABCDEFGHJKMNPQRSTUVWXYZ23456789');
+    expect(SHARE_CODE_ALPHABET.length).toBe(31);
+    for (const excluded of ['0', 'O', '1', 'I', 'L']) {
+      expect(SHARE_CODE_ALPHABET.includes(excluded)).toBe(false);
+    }
+
+    expect(findAmbiguousShareCodeChars('WXYZ-5678')).toEqual([]);
+    expect(findAmbiguousShareCodeChars('WXY0-1IL0')).toEqual(['0', '1', 'I', 'L']);
+    expect(formatAmbiguousShareCodeWarning('WXYZ-5678')).toBeNull();
+    expect(formatAmbiguousShareCodeWarning('WXYO-5678')).toContain('O');
+
+    expect(isAutoVerifyShareCode('WXYZ-5678')).toBe(true);
+    expect(isAutoVerifyShareCode('WXY0-5678')).toBe(false);
+    expect(isAutoVerifyShareCode('WXYO-5678')).toBe(false);
+    expect(isAutoVerifyShareCode('WXY1-5678')).toBe(false);
+    expect(isAutoVerifyShareCode('WXYI-5678')).toBe(false);
+    expect(isAutoVerifyShareCode('WXYL-5678')).toBe(false);
+    expect(isAutoVerifyShareCode('WXYZ')).toBe(false);
+
+    // Explicit CE- prefixed partial Clinic EZ ID must NOT be misclassified as an 8-char share code
+    expect(parseSmartShareInput('CE-ABCD-12')).toBeNull();
   });
 });

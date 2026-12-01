@@ -642,7 +642,19 @@ public class YakapMasterlistSyncTests
         var okResult = actionResult.Result.Should().BeOfType<OkObjectResult>().Subject;
         var apiResponse = okResult.Value.Should().BeOfType<ApiResponse<PortalYakapMasterlistSyncResultDto>>().Subject;
         apiResponse.Succeeded.Should().BeTrue();
-        apiResponse.Data!.RecordsUpdated.Should().Be(1);
+        apiResponse.Data!.RecordsAdded.Should().Be(1);
+        apiResponse.Data.RecordsUpdated.Should().Be(0);
+
+        // Re-syncing the exact same patient/year must count as Updated (not Added)
+        var secondActionResult = await controller.SyncMasterlist(
+            new SyncMasterlistApiRequest(
+                StartDate: new DateOnly(2026, 1, 1),
+                EndDate: new DateOnly(2026, 1, 20)),
+            CancellationToken.None);
+        var secondOk = secondActionResult.Result.Should().BeOfType<OkObjectResult>().Subject;
+        var secondApi = secondOk.Value.Should().BeOfType<ApiResponse<PortalYakapMasterlistSyncResultDto>>().Subject;
+        secondApi.Data!.RecordsAdded.Should().Be(0);
+        secondApi.Data.RecordsUpdated.Should().Be(1);
 
         var updatedPatient = await dbContext.Patients.FirstAsync(p => p.Id == patient.Id);
         var enlistments = updatedPatient.GetYakapEnlistments();
@@ -650,5 +662,53 @@ public class YakapMasterlistSyncTests
         enlistments[0].EffectiveYear.Should().Be(2026);
         enlistments[0].Status.Should().Be(YakapEnlistmentStatus.Active);
         enlistments[0].EnlistmentDate.Should().Be(new DateOnly(2026, 1, 20));
+    }
+
+    [Fact]
+    public async Task SyncYakapMasterlistCommand_SingleFutureStartDateOrInvertedRange_NormalizesStartLessOrEqualEnd()
+    {
+        var clinicId = Guid.NewGuid();
+        var tenantId = "tenant_range_test";
+        var clinicContext = Substitute.For<IClinicContext>();
+        clinicContext.ClinicId.Returns(clinicId);
+        clinicContext.TenantId.Returns(tenantId);
+
+        var (dbContext, _, sieve) = TestDbHelper.CreateTestContext(clinicContext);
+        dbContext.Settings.Add(new FacilitySettings { Id = Guid.NewGuid(), TenantId = tenantId, ClinicId = clinicId, ClinicName = "Range Clinic" });
+        await dbContext.SaveChangesAsync();
+
+        var settingsRepo = TestDbHelper.CreateRepository<FacilitySettings>(dbContext, sieve);
+        var syncService = new PhilHealthMasterlistSyncService(dbContext, null, clinicContext);
+        var capturedRequests = new List<MasterlistBatchRequest>();
+
+        var pcapiClient = Substitute.For<IYakapPcapiClient>();
+        pcapiClient.DownloadBatchMasterlistAsync(Arg.Do<MasterlistBatchRequest>(r => capturedRequests.Add(r)), Arg.Any<CancellationToken>())
+            .Returns(ApiResponse<MasterlistDownloadResponse>.Success(new MasterlistDownloadResponse(
+                AccreNo: "H00000921",
+                TransmittalNo: "RH1",
+                EffYear: "2026",
+                StartDate: "01/01/2026",
+                EndDate: "01/07/2026",
+                TotalRecords: 0,
+                Assignments: Array.Empty<MasterlistAssignmentItem>())));
+
+        var handler = new SyncYakapMasterlistCommandHandler(pcapiClient, syncService, settingsRepo, clinicContext);
+
+        // 1. Only a future StartDate supplied (EndDate omitted -> defaults to today < StartDate)
+        await handler.Handle(new SyncYakapMasterlistCommand(StartDate: DateOnly.FromDateTime(DateTime.UtcNow).AddDays(10)), CancellationToken.None);
+
+        // 2. Explicitly inverted StartDate > EndDate
+        await handler.Handle(new SyncYakapMasterlistCommand(
+            StartDate: new DateOnly(2026, 5, 20),
+            EndDate: new DateOnly(2026, 5, 10)), CancellationToken.None);
+
+        capturedRequests.Should().HaveCount(2);
+        foreach (var req in capturedRequests)
+        {
+            var startParsed = DateOnly.ParseExact(req.StartDate, "MM/dd/yyyy", System.Globalization.CultureInfo.InvariantCulture);
+            var endParsed = DateOnly.ParseExact(req.EndDate, "MM/dd/yyyy", System.Globalization.CultureInfo.InvariantCulture);
+            startParsed.Should().BeOnOrBefore(endParsed);
+            (endParsed.DayNumber - startParsed.DayNumber).Should().BeLessThanOrEqualTo(6);
+        }
     }
 }

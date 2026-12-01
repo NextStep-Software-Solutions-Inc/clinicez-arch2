@@ -26,10 +26,19 @@ public class GetActivePanicAlertsQueryHandler : IRequestHandler<GetActivePanicAl
     {
         var orders = await _orderRepo.Query(o => o.HasCriticalPanicAlert && o.PanicAcknowledgedAt == null)
             .Include(o => o.Items)
+            .Include(o => o.Observations)
+            .AsSplitQuery()
             .OrderByDescending(o => o.PanicAlertTriggeredAt)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
 
-        return orders.Select(o => CreateClinicLabOrderCommandHandler.MapToDto(o)).ToList();
+        return orders.Select(o => CreateClinicLabOrderCommandHandler.MapToDto(o) with
+        {
+            Observations = o.Observations
+                .OrderByDescending(obs => obs.IsCriticalPanic)
+                .ThenBy(obs => obs.AnalyteName)
+                .Select(LabObservationDto.From)
+                .ToList()
+        }).ToList();
     }
 }

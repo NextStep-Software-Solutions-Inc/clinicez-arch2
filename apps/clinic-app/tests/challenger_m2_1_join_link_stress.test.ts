@@ -279,28 +279,33 @@ describe('Empirical Stress: QR Generator & SVG Well-Formedness', () => {
     expect(mShort.modules.length).toBe(33);
     expect(mShort.modules[0].length).toBe(33);
 
-    // Boundary: exactly 50 chars -> Version 4: size 33
-    const exactly50 = 'https://portal.clinicez.ph/join/t/f?code=123456789'; // 50 chars
-    expect(exactly50.length).toBe(50);
-    const m50 = generateQrMatrix(exactly50);
-    expect(m50.size).toBe(33);
+    // Boundary: 78 bytes -> Version 4-L: size 33
+    const exactly78 = 'https://portal.clinicez.ph/join/t/f?code=' + '1'.repeat(37); // 78 bytes
+    expect(exactly78.length).toBe(78);
+    const m78 = generateQrMatrix(exactly78);
+    expect(m78.size).toBe(33);
 
-    // Boundary: 51 chars -> Version 5: size = 17 + 4*5 = 37
-    const at51 = 'https://portal.clinicez.ph/join/t/f?code=1234567890'; // 51 chars
-    expect(at51.length).toBe(51);
-    const m51 = generateQrMatrix(at51);
-    expect(m51.size).toBe(37);
-    expect(m51.modules.length).toBe(37);
-    expect(m51.modules[0].length).toBe(37);
+    // Boundary: 79 bytes -> Version 5-L: size = 17 + 4*5 = 37
+    const at79 = 'https://portal.clinicez.ph/join/t/f?code=' + '1'.repeat(38); // 79 bytes
+    expect(at79.length).toBe(79);
+    const m79 = generateQrMatrix(at79);
+    expect(m79.size).toBe(37);
+    expect(m79.modules.length).toBe(37);
+    expect(m79.modules[0].length).toBe(37);
   });
 
   test('EMP-4.2: Stress-test long text payloads (100, 250, 500, 1000 chars) without crash', () => {
-    const lengths = [100, 250, 500, 1000];
-    for (const len of lengths) {
+    const cases: Array<{ len: number; expectedSize: number }> = [
+      { len: 100, expectedSize: 45 }, // 137 bytes -> Version 7-L (size 45)
+      { len: 250, expectedSize: 57 }, // 287 bytes -> capped at Version 10-L (size 57)
+      { len: 500, expectedSize: 57 },
+      { len: 1000, expectedSize: 57 },
+    ];
+    for (const { len, expectedSize } of cases) {
       const longUrl = 'https://portal.clinicez.ph/join/test/' + 'A'.repeat(len);
       const matrix = generateQrMatrix(longUrl);
-      expect(matrix.size).toBe(37);
-      expect(matrix.modules.length).toBe(37);
+      expect(matrix.size).toBe(expectedSize);
+      expect(matrix.modules.length).toBe(expectedSize);
 
       const pathData = buildQrPathData(matrix.modules);
       expect(pathData.length).toBeGreaterThan(0);

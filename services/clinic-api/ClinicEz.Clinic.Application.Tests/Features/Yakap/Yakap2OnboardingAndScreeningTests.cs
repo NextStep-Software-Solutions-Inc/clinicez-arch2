@@ -520,6 +520,28 @@ public sealed class Yakap2OnboardingAndScreeningTests
         timedOut.IsSequenceValid.Should().BeTrue();
         timedOut.IsPhilHealthVerified.Should().BeFalse();
         timedOut.IsServerError.Should().BeTrue();
+        timedOut.ErrorCode.Should().Be("TIMEOUT");
+
+        // 2c. Config & Auth failures must NEVER present as a patient PIN error (IsServerError = true + ErrorCode populated)
+        foreach (var configErrCode in new[]
+        {
+            "PHILHEALTH_CONNECTION_URL_MISSING",
+            "PHILHEALTH_CONNECTION_URL_INVALID",
+            "PHILHEALTH_ENDPOINT_NOT_FOUND",
+            "PHILHEALTH_AUTH_FAILED",
+            "UNAUTHORIZED"
+        })
+        {
+            pcapi.ValidateStandingAsync(Arg.Any<YakapValidateStandingRequest>(), Arg.Any<CancellationToken>())
+                .Returns(ApiResponse<YakapValidatorResponse>.Fail(string.Empty, configErrCode));
+            var cfgErr = await handler.Handle(new VerifyPhilHealthPinQuery("12-345678901-8"), CancellationToken.None);
+            cfgErr.IsValid.Should().BeFalse(configErrCode);
+            cfgErr.IsSequenceValid.Should().BeTrue(configErrCode);
+            cfgErr.IsPhilHealthVerified.Should().BeFalse(configErrCode);
+            cfgErr.IsServerError.Should().BeTrue($"{configErrCode} must not be classified as a patient PIN error");
+            cfgErr.ErrorCode.Should().Be(configErrCode);
+            cfgErr.FailureReason.Should().NotContain("PIN could not be verified");
+        }
 
         // 3. Valid Mod-11 sequence AND PhilHealth DB confirmed -> IsValid true
         pcapi.ValidateStandingAsync(Arg.Any<YakapValidateStandingRequest>(), Arg.Any<CancellationToken>())

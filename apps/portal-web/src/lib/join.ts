@@ -4,11 +4,25 @@
 
 import { validatePhilHealthPinMod11 } from "./philhealth";
 
+export interface PublicFacilityJoinData {
+  isValid: boolean;
+  tenantSlug: string;
+  tenantName: string;
+  facilitySlug: string;
+  facilityName: string;
+  facilityAddress?: string;
+  operatingHours?: string;
+  expiresAt?: string;
+  requiresJoinCode: boolean;
+}
+
 export function isProxyPublicRoute(pathname: string): boolean {
   // Canonical unauthenticated public routes whitelisted from Clerk auth middleware
   const publicPatterns = [
     /^\/claim(\/.*)?$/,
     /^\/join(\/.*)?$/,
+    /^\/queue-display(\/.*)?$/,
+    /^\/queue-tv(\/.*)?$/,
     /^\/teleconsult(\/.*)?$/,
     /^\/verify(\/.*)?$/,
     /^\/upload(\/.*)?$/,

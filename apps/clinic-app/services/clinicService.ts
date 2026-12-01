@@ -1384,6 +1384,41 @@ export interface ShareImportStatusDto {
 
 export type LabResultReviewScope = 'mine' | 'all';
 
+export interface LabResultObservation {
+  id?: string | null;
+  labOrderId: string;
+  labOrderItemId?: string | null;
+  loincCode?: string | null;
+  analyteCode: string;
+  analyteName: string;
+  valueText: string;
+  numericValue?: number | null;
+  unit?: string | null;
+  referenceRangeLow?: number | null;
+  referenceRangeHigh?: number | null;
+  referenceRangeText?: string | null;
+  abnormalFlag?: string | null;
+  isCriticalPanic: boolean;
+  method?: string | null;
+  remarks?: string | null;
+}
+
+export interface LabResultReviewSummary {
+  unverifiedCount: number;
+  verifiedCount: number;
+  rejectedCount: number;
+  unacknowledgedPanicCount: number;
+}
+
+export interface LabResultReviewQueryOptions {
+  search?: string;
+  source?: LabResultSource;
+  panicOnly?: boolean;
+  orderId?: string;
+  page?: number;
+  pageSize?: number;
+}
+
 export interface LabResultReviewItem {
   id: string;
   labOrderId: string;
@@ -1403,6 +1438,18 @@ export interface LabResultReviewItem {
   verifiedAtUtc?: string | null;
   remarks?: string | null;
   hasPanicAlert: boolean;
+  hasFile?: boolean;
+  notes?: string | null;
+  clinicalDiagnosis?: string | null;
+  pathologistImpression?: string | null;
+  verifiedByPathologist?: string | null;
+  pathologistPrcLicense?: string | null;
+  consultationId?: string | null;
+  verifiedByPrc?: string | null;
+  panicAlertTriggeredAtUtc?: string | null;
+  panicAcknowledgedAtUtc?: string | null;
+  panicAcknowledgedBy?: string | null;
+  observations?: LabResultObservation[];
 }
 
 export interface ReviewLabResultRequest {
@@ -3653,6 +3700,34 @@ export interface ClinicBookingPauseResult {
   message: string;
 }
 
+export interface ClinicOperationsSummary {
+  clinicId: string;
+  tenantId: string;
+  clinicName: string;
+  tenantSlug?: string | null;
+  facilitySlug?: string | null;
+  isJoinEnabled: boolean;
+  joinCode?: string | null;
+  joinCodeExpiresAt?: string | null;
+  tvDisplayMaskPatientNames: boolean;
+  tvDisplayPin?: string | null;
+  tvDisplayShowPhysicianName: boolean;
+  tvDisplaySoundTheme?: string | null;
+  tvDisplayVoiceEnabled?: boolean;
+  isKioskIntakeEnabled?: boolean;
+  isPhilHealthConfigured: boolean;
+  accreditationNumber?: string | null;
+  primaryColorHex?: string | null;
+  primaryLogoUrl?: string | null;
+  letterheadHeader?: string | null;
+  letterheadSubHeader?: string | null;
+  letterheadAddress?: string | null;
+  letterheadContact?: string | null;
+  letterheadFooter?: string | null;
+  letterheadDohLto?: string | null;
+  letterheadAccentColorHex?: string | null;
+}
+
 export interface ClinicSettingsRecord {
   id: string;
   tenantId: string;
@@ -4661,9 +4736,24 @@ export const clinicService = {
   },
 
   // Interop: doctor lab-result review inbox
-  async getLabResultReviewQueue(state: LabResultVerificationState, scope: LabResultReviewScope) {
+  async getLabResultReviewQueue(
+    state: LabResultVerificationState,
+    scope: LabResultReviewScope,
+    options?: LabResultReviewQueryOptions,
+  ) {
     const params = new URLSearchParams({ state, scope });
+    if (options?.search?.trim()) params.set('q', options.search.trim());
+    if (options?.source) params.set('source', options.source);
+    if (options?.panicOnly) params.set('panicOnly', 'true');
+    if (options?.orderId?.trim()) params.set('orderId', options.orderId.trim());
+    if (options?.page && options.page > 0) params.set('page', String(options.page));
+    if (options?.pageSize && options.pageSize > 0) params.set('pageSize', String(options.pageSize));
     return clinicApiClient.get<LabResultReviewItem[]>(`/lab-results/review?${params.toString()}`);
+  },
+
+  async getLabResultReviewSummary(scope: LabResultReviewScope) {
+    const params = new URLSearchParams({ scope });
+    return clinicApiClient.get<LabResultReviewSummary>(`/lab-results/review/summary?${params.toString()}`);
   },
 
   async reviewLabResult(resultId: string, payload: ReviewLabResultRequest) {
@@ -4672,6 +4762,10 @@ export const clinicService = {
 
   getLabResultFileUrl(resultId: string) {
     return clinicApiUrl(`/lab-results/${encodeURIComponent(resultId)}/file`);
+  },
+
+  async getLabResultFileBlob(resultId: string) {
+    return clinicApiClient.getBlob(`/lab-results/${encodeURIComponent(resultId)}/file`);
   },
 
   // Clinical Decision Support (CDS) Safety Engine
@@ -5685,6 +5779,10 @@ export const clinicService = {
 
   async getWorkspaceProfile() {
     return clinicApiClient.get<WorkspaceProfile>('/settings/workspace-profile');
+  },
+
+  async getOperationsSummary() {
+    return clinicApiClient.get<ClinicOperationsSummary>('/settings/operations-summary');
   },
 
   // Clinic Publishing & Dynamic Booking Capacity
