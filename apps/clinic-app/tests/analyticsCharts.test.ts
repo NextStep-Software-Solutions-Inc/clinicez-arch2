@@ -66,18 +66,65 @@ mock.module('react-native', () => ({
   Alert: { alert: () => {} },
 }));
 
+const createSvgMockComponent = (name: string) => {
+  const Comp = ({
+    children,
+    testID,
+    cx,
+    cy,
+    r,
+    x,
+    y,
+    x1,
+    y1,
+    x2,
+    y2,
+    width,
+    height,
+    d,
+    textAnchor,
+    fill,
+    stroke,
+  }: any) =>
+    React.createElement(
+      'div',
+      {
+        'data-component': name,
+        ...(testID ? { 'data-testid': testID } : {}),
+        ...(cx !== undefined ? { 'data-cx': String(cx) } : {}),
+        ...(cy !== undefined ? { 'data-cy': String(cy) } : {}),
+        ...(r !== undefined ? { 'data-r': String(r) } : {}),
+        ...(x !== undefined ? { 'data-x': String(x) } : {}),
+        ...(y !== undefined ? { 'data-y': String(y) } : {}),
+        ...(x1 !== undefined ? { 'data-x1': String(x1) } : {}),
+        ...(y1 !== undefined ? { 'data-y1': String(y1) } : {}),
+        ...(x2 !== undefined ? { 'data-x2': String(x2) } : {}),
+        ...(y2 !== undefined ? { 'data-y2': String(y2) } : {}),
+        ...(width !== undefined ? { 'data-width': String(width) } : {}),
+        ...(height !== undefined ? { 'data-height': String(height) } : {}),
+        ...(d !== undefined ? { 'data-d': String(d) } : {}),
+        ...(textAnchor !== undefined ? { 'data-text-anchor': String(textAnchor) } : {}),
+        ...(fill !== undefined ? { 'data-fill': String(fill) } : {}),
+        ...(stroke !== undefined ? { 'data-stroke': String(stroke) } : {}),
+      },
+      children
+    );
+  Comp.displayName = name;
+  return Comp;
+};
+
 mock.module('react-native-svg', () => ({
-  Svg: createMockComponent('Svg'),
-  Path: createMockComponent('Path'),
-  Circle: createMockComponent('Circle'),
-  Rect: createMockComponent('Rect'),
-  Line: createMockComponent('Line'),
-  Defs: createMockComponent('Defs'),
-  LinearGradient: createMockComponent('LinearGradient'),
-  Stop: createMockComponent('Stop'),
-  G: createMockComponent('G'),
-  Text: createMockComponent('SvgText'),
-  default: createMockComponent('Svg'),
+  Svg: createSvgMockComponent('Svg'),
+  Path: createSvgMockComponent('Path'),
+  Circle: createSvgMockComponent('Circle'),
+  Rect: createSvgMockComponent('Rect'),
+  Line: createSvgMockComponent('Line'),
+  Defs: createSvgMockComponent('Defs'),
+  LinearGradient: createSvgMockComponent('LinearGradient'),
+  Stop: createSvgMockComponent('Stop'),
+  G: createSvgMockComponent('G'),
+  Text: createSvgMockComponent('SvgText'),
+  default: createSvgMockComponent('Svg'),
 }));
 
 mock.module('../constants/fonts', () => ({
@@ -683,6 +730,63 @@ describe('Milestone 3: Interactive SVG Charting Components Suite', () => {
       expect(markup).toContain('Urgent Triage');
       expect(markup).toContain('Emergency Critical');
       expect(markup).toContain('60'); // total 45 + 12 + 3 = 60
+    });
+  });
+
+  // =========================================================================
+  // 7. Sub-Unit Domain Scaling & Tick Deduplication Regression
+  // =========================================================================
+  describe('Sub-Unit Domain Scaling & Tick Deduplication', () => {
+    const extractYAxisLabels = (markup: string): string[] => {
+      const matches = [
+        ...markup.matchAll(/data-component="SvgText"[^>]*data-text-anchor="end"[^>]*>([^<]+)</g),
+      ];
+      return matches.map((m) => m[1]);
+    };
+
+    const extractCircleCys = (markup: string): number[] => {
+      const matches = [
+        ...markup.matchAll(/data-component="Circle"[^>]*data-cy="([^"]+)"/g),
+      ];
+      return matches.map((m) => Number(m[1]));
+    };
+
+    test('TrendLineChart sub-unit revenue [0.40, 0.84] plots 0.84 at cy === 24 and renders unique Y-axis labels', () => {
+      const subUnitTrend = [
+        { dateLabel: '2026-10-01', revenue: 0.40, patientCount: 1 },
+        { dateLabel: '2026-10-02', revenue: 0.84, patientCount: 3 },
+      ];
+      const markup = renderToStaticMarkup(
+        React.createElement(TrendLineChart, {
+          data: subUnitTrend,
+          initialMetric: 'revenue',
+        })
+      );
+      const yLabels = extractYAxisLabels(markup);
+      expect(yLabels).toEqual(['₱0', '₱1']);
+      expect(new Set(yLabels).size).toBe(yLabels.length);
+
+      const cys = extractCircleCys(markup);
+      expect(cys).toHaveLength(2);
+      // plotHeight = 300 - 24 - 40 = 236; 0.84 plots at paddingTop = 24
+      expect(cys[1]).toBe(24);
+      expect(cys[0]).toBeCloseTo(260 - (0.40 / 0.84) * 236, 4);
+    });
+
+    test('WorkloadBarChart sub-unit totalBilled [0.42, 0.84] renders strictly unique Y-axis labels', () => {
+      const subUnitWorkload = [
+        { doctorName: 'Dr. A', encountersCount: 1, totalBilled: 0.42 },
+        { doctorName: 'Dr. B', encountersCount: 2, totalBilled: 0.84 },
+      ];
+      const markup = renderToStaticMarkup(
+        React.createElement(WorkloadBarChart, {
+          data: subUnitWorkload,
+          initialMetric: 'billed',
+        })
+      );
+      const yLabels = extractYAxisLabels(markup);
+      expect(yLabels).toEqual(['₱0', '₱1']);
+      expect(new Set(yLabels).size).toBe(yLabels.length);
     });
   });
 });

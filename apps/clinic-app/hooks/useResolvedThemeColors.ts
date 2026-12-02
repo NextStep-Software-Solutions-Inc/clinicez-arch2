@@ -29,27 +29,28 @@ export function useResolvedThemeColors(): Record<ThemeColor, string> {
 }
 
 /**
- * Generates clean, deduplicated integer Y-axis ticks for small count domains
- * (avoiding repeated labels like `0, 0, 1, 1` when max is 1 or 2).
+ * Generates clean, deduplicated Y-axis ticks across `[minValue, effectiveMax]`.
+ * Preserves integer/currency formatting for count & peso domains (`minValue = 0`)
+ * while honoring positive/negative `minValue` baselines and formatting fractional
+ * spans/steps (e.g., lab analytes, temperature, Z-scores) with clean decimal precision.
  */
 export function buildCleanNumericTicks(
   effectiveMax: number,
   options: { isCurrency?: boolean; tickCount?: number; minValue?: number } = {}
 ): { ratio: number; val: number; label: string }[] {
   const { isCurrency = false, tickCount = 4, minValue = 0 } = options;
-  const safeMin = Number.isFinite(minValue) && minValue < 0 ? minValue : 0;
-  const safeMax = Math.max(safeMin < 0 ? 0 : 1, effectiveMax);
+  const safeMin = Number.isFinite(minValue) ? minValue : 0;
+  const rawMax = Number.isFinite(effectiveMax) ? effectiveMax : safeMin + 1;
+  const safeMax = rawMax > safeMin ? rawMax : safeMin + 1;
+  const count = Math.max(2, Math.floor(tickCount));
 
-  const formatVal = (val: number): string => {
-    if (isCurrency) {
-      if (Math.abs(val) >= 1000000) return `₱${(val / 1000000).toFixed(1)}M`;
-      if (Math.abs(val) >= 1000) return `₱${Math.round(val / 1000)}k`;
-      return `₱${Math.round(val)}`;
-    }
-    return `${Math.round(val)}`;
-  };
-
-  if (!isCurrency && safeMin === 0 && safeMax < tickCount) {
+  if (
+    !isCurrency &&
+    safeMin === 0 &&
+    Number.isInteger(safeMax) &&
+    safeMax >= 1 &&
+    safeMax < count
+  ) {
     const intMax = Math.max(1, Math.ceil(safeMax));
     const ticks: { ratio: number; val: number; label: string }[] = [];
     for (let v = 0; v <= intMax; v++) {
@@ -58,21 +59,53 @@ export function buildCleanNumericTicks(
     return ticks;
   }
 
-  const range = Math.max(1, safeMax - safeMin);
-  const ratios = Array.from({ length: tickCount }, (_, i) => i / (tickCount - 1));
+  const range = safeMax - safeMin;
+  const step = range / (count - 1);
+
+  const decimals = (() => {
+    if (isCurrency) return 0;
+    if (step < 0.1) return 2;
+    if (safeMin === 0 && Number.isInteger(safeMax) && safeMax >= 1) return 0;
+    if (
+      range < 10 ||
+      !Number.isInteger(safeMin) ||
+      !Number.isInteger(safeMax) ||
+      (range < 25 && !Number.isInteger(step))
+    ) {
+      return 1;
+    }
+    return 0;
+  })();
+
+  const formatVal = (val: number): string => {
+    if (isCurrency) {
+      if (Math.abs(val) >= 1000000) return `₱${(val / 1000000).toFixed(1)}M`;
+      if (Math.abs(val) >= 1000) return `₱${Math.round(val / 1000)}k`;
+      return `₱${Math.round(val)}`;
+    }
+    const rounded = Number(val.toFixed(decimals));
+    const normalized = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded;
+    return decimals > 0 ? normalized.toFixed(decimals) : `${normalized}`;
+  };
+
+  const ratios = Array.from({ length: count }, (_, i) => i / (count - 1));
   const raw = ratios.map((ratio) => {
     const val = safeMin + ratio * range;
     return { ratio, val, label: formatVal(val) };
   });
 
-  // Deduplicate identical labels while keeping 0 and top tick
+  // Deduplicate identical labels while keeping bottom and top tick distinct
+  const topLabel = raw[raw.length - 1].label;
   const seen = new Set<string>();
   return raw.filter((t, idx) => {
-    if (idx === 0 || idx === raw.length - 1) {
+    if (idx === 0) {
       seen.add(t.label);
       return true;
     }
-    if (seen.has(t.label)) return false;
+    if (idx === raw.length - 1) {
+      return raw.length === 1 || t.label !== raw[0].label;
+    }
+    if (t.label === topLabel || seen.has(t.label)) return false;
     seen.add(t.label);
     return true;
   });

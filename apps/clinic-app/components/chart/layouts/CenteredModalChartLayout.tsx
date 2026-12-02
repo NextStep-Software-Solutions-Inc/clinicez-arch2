@@ -185,6 +185,12 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
               loading={loadingChart}
               hideIdentityHeader
               defaultCollapsed={isCompact || activeTab === 'summary' || activeTab === 'dental'}
+              onPressRecordVitals={props.onPressRecordVitals}
+              onPressViewVitalsHistory={() =>
+                props.onNavigateToVitalsSection
+                  ? props.onNavigateToVitalsSection('vitals')
+                  : onTabChange('vitals')
+              }
             />
           </View>
         ) : null}

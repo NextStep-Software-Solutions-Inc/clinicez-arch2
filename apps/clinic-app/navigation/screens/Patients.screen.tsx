@@ -23,6 +23,7 @@ import {
   PatientChartModal,
   CHART_TABS,
   type ChartTab,
+  type VitalsHistorySection,
   ExecutiveSummaryTab,
   EncountersTimelineTab,
   DiagnosticLabTab,
@@ -246,11 +247,27 @@ export type PatientsScreenProps = StaticScreenProps<
       openRegister?: boolean;
       tab?: ChartTab | string;
       openChartTab?: ChartTab | string;
+      vitalsSection?: VitalsHistorySection | string;
       toothNumber?: number | string;
       tooth?: number | string;
     }
   | undefined
 >;
+
+const VALID_VITALS_SECTIONS: readonly VitalsHistorySection[] = [
+  'vitals',
+  'physical_exam',
+  'ros',
+  'labs_ncd',
+  'specialty',
+];
+
+function normalizeVitalsSection(raw?: string | null): VitalsHistorySection | undefined {
+  if (!raw) return undefined;
+  return (VALID_VITALS_SECTIONS as readonly string[]).includes(raw)
+    ? (raw as VitalsHistorySection)
+    : undefined;
+}
 
 export default function PatientsScreen({ route }: PatientsScreenProps) {
   const navigation = useNavigation<any>();
@@ -265,6 +282,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       ? undefined
       : rawOpenPatientId;
   const routeTab = (routeParams?.tab || routeParams?.openChartTab) as ChartTab | undefined;
+  const routeVitalsSection = normalizeVitalsSection(routeParams?.vitalsSection);
   const rawRouteTooth = routeParams?.toothNumber ?? routeParams?.tooth;
   const routeToothNumber = useMemo(() => {
     if (rawRouteTooth === undefined || rawRouteTooth === null) return undefined;
@@ -523,7 +541,20 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     return undefined;
   };
 
+  const getInitialVitalsSection = (): VitalsHistorySection => {
+    if (routeVitalsSection) return routeVitalsSection;
+    if (typeof window !== 'undefined' && window.location?.search) {
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        const fromQuery = normalizeVitalsSection(sp.get('vitalsSection'));
+        if (fromQuery) return fromQuery;
+      } catch {}
+    }
+    return 'vitals';
+  };
+
   const [focusToothNumber, setFocusToothNumber] = useState<number | undefined>(getInitialFocusTooth);
+  const [vitalsSection, setVitalsSection] = useState<VitalsHistorySection>(getInitialVitalsSection);
 
   const handleChartTabChange = (tab: ChartTab) => {
     setActiveChartTab(tab);
@@ -1280,13 +1311,17 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     tabToOpen?: ChartTab,
     toothToFocus?: number,
     queueItemId?: string | null,
-    forceSeparateVisit: boolean = false
+    forceSeparateVisit: boolean = false,
+    vitalsSectionToFocus?: VitalsHistorySection,
   ) => {
     setChartQueueItemId(queueItemId ?? null);
     setChartForceSeparateVisit(forceSeparateVisit);
     setSelectedPatient(patient);
     const targetTab = tabToOpen ?? activeChartTab ?? 'summary';
     setActiveChartTab(targetTab);
+    if (vitalsSectionToFocus) {
+      setVitalsSection(vitalsSectionToFocus);
+    }
     if (toothToFocus !== undefined) {
       setFocusToothNumber(toothToFocus);
     }
@@ -1297,6 +1332,9 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         const url = new URL(window.location.href);
         url.searchParams.set('patientId', patient.id);
         url.searchParams.set('tab', targetTab);
+        if (vitalsSectionToFocus) {
+          url.searchParams.set('vitalsSection', vitalsSectionToFocus);
+        }
         if (toothToFocus !== undefined) {
           url.searchParams.set('toothNumber', String(toothToFocus));
         }
@@ -1359,6 +1397,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     setSelectedPatient(null);
     setChartQueueItemId(null);
     setFocusToothNumber(undefined);
+    setVitalsSection('vitals');
     setActiveChartTab('summary');
     setSessionItem('clinicez_active_patient_id', null);
     setSessionItem('clinicez_active_chart_tab', null);
@@ -1368,6 +1407,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         url.searchParams.delete('patientId');
         url.searchParams.delete('tab');
         url.searchParams.delete('subTab');
+        url.searchParams.delete('vitalsSection');
         url.searchParams.delete('tooth');
         url.searchParams.delete('toothNumber');
         window.history.replaceState(null, '', url.toString());
@@ -1416,6 +1456,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         patientId: undefined,
         tab: undefined,
         openChartTab: undefined,
+        vitalsSection: undefined,
         toothNumber: undefined,
         tooth: undefined,
       });
@@ -1431,7 +1472,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
           return [patient, ...prev];
         });
         const targetTab = routeTab || (routeToothNumber ? 'dental' : undefined);
-        handleOpenChart(patient, targetTab, routeToothNumber);
+        handleOpenChart(patient, targetTab, routeToothNumber, undefined, false, routeVitalsSection);
       } else {
         notify.error(err?.message || 'Could not open the imported patient.');
       }
@@ -1440,13 +1481,16 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openPatientId, routeTab, routeToothNumber]);
+  }, [openPatientId, routeTab, routeToothNumber, routeVitalsSection]);
 
-  // Reactive tab/tooth switching when chart is already open for the active patient
+  // Reactive tab/tooth/vitalsSection switching when chart is already open for the active patient
   useEffect(() => {
     if (chartVisible && selectedPatient && !openPatientId) {
       if (routeTab) {
         setActiveChartTab(routeTab);
+      }
+      if (routeVitalsSection) {
+        setVitalsSection(routeVitalsSection);
       }
       if (routeToothNumber !== undefined) {
         setFocusToothNumber(routeToothNumber);
@@ -1454,15 +1498,17 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
           setActiveChartTab('dental');
         }
       }
-      if (routeTab || routeToothNumber !== undefined) {
+      if (routeTab || routeToothNumber !== undefined || routeVitalsSection) {
         navigation.setParams({
           tab: undefined,
+          openChartTab: undefined,
+          vitalsSection: undefined,
           toothNumber: undefined,
           tooth: undefined,
         });
       }
     }
-  }, [chartVisible, selectedPatient, openPatientId, routeTab, routeToothNumber]);
+  }, [chartVisible, selectedPatient, openPatientId, routeTab, routeToothNumber, routeVitalsSection]);
 
   // Arriving from Dashboard "New patient": open the registration dialog automatically.
   useEffect(() => {
@@ -1861,6 +1907,15 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     setVitalsForceSeparateVisit(false);
     notify.success('Vitals recorded successfully');
     fetchPatients();
+    if (chartVisible && selectedPatient) {
+      void handleOpenChart(
+        selectedPatient,
+        activeChartTab,
+        undefined,
+        chartQueueItemId,
+        chartForceSeparateVisit
+      );
+    }
   };
 
   const activeTotal = useMemo(() => {
@@ -2944,8 +2999,12 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         patientAttachments={patientAttachments}
         initialTab={activeChartTab}
         activeTab={activeChartTab}
+        initialVitalsSection={vitalsSection}
         focusToothNumber={focusToothNumber}
         onTabChange={handleChartTabChange}
+        onPressRecordVitals={
+          selectedPatient ? () => handleRecordVitalsAction(selectedPatient) : undefined
+        }
         onClose={handleCloseChart}
         onRefreshChart={() =>
           selectedPatient

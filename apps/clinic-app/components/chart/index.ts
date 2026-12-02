@@ -24,7 +24,36 @@ export {
   popChartTabHistory,
   type ChartLayoutProps,
   type ChartLayoutOptionMeta,
+  type VitalsHistorySection,
 } from './types';
+
+export {
+  VitalsHistoryTab,
+  VitalsInsightsGrid,
+  VitalsTrendChart,
+  VitalsFlowsheetView,
+  VitalsRangesCompareView,
+  VitalsTimelineView,
+  VitalReadingDetailDrawer,
+  PhysicalExamHistoryView,
+  RosHistoryView,
+  LabAndNcdTrendsView,
+  SpecialtyHistoryView,
+} from './vitals';
+export type {
+  VitalsHistoryTabProps,
+  VitalsPresentationView,
+  VitalsInsightsGridProps,
+  VitalsTrendChartProps,
+  VitalsFlowsheetViewProps,
+  VitalsRangesCompareViewProps,
+  VitalsTimelineViewProps,
+  VitalReadingDetailDrawerProps,
+  PhysicalExamHistoryViewProps,
+  RosHistoryViewProps,
+  LabAndNcdTrendsViewProps,
+  SpecialtyHistoryViewProps,
+} from './vitals';
 
 export {
   CenteredModalChartLayout,

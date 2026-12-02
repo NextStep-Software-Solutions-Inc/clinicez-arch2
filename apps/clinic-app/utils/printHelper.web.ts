@@ -4,6 +4,8 @@ import type {
   InvoicePdfData,
   ReceiptItem,
   ThermalQueueTicketData,
+  VitalsFlowsheetPdfData,
+  VitalsFlowsheetPdfMode,
 } from './printHelper';
 import {
   buildReceiptHtml,
@@ -12,6 +14,7 @@ import {
   buildProfessionalReceiptHtml,
   buildInvoicePdfHtml,
 } from './receiptHtml';
+import { buildVitalsFlowsheetPdfHtml } from './vitalsFlowsheetHtml';
 import { openDocument } from '../services/documentOpener';
 import { notify } from './feedback';
 
@@ -21,6 +24,8 @@ export type {
   InvoicePdfData,
   ReceiptItem,
   ThermalQueueTicketData,
+  VitalsFlowsheetPdfData,
+  VitalsFlowsheetPdfMode,
 } from './printHelper';
 
 export async function openPrintableUrl(url: string): Promise<boolean> {
@@ -70,4 +75,11 @@ export function printProfessionalReceipt(data: ReceiptData, letterhead?: PrintLe
 
 export function printInvoicePdf(invoice: InvoicePdfData, letterhead?: PrintLetterhead) {
   openWebPrintWindow(buildInvoicePdfHtml(invoice, letterhead), 820, 950);
+}
+
+export async function printVitalsFlowsheetPdf(
+  data: VitalsFlowsheetPdfData,
+  letterhead?: PrintLetterhead
+): Promise<void> {
+  openWebPrintWindow(buildVitalsFlowsheetPdfHtml(data, letterhead), 1080, 860);
 }

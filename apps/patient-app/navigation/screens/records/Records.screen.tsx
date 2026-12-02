@@ -365,6 +365,92 @@ export default function RecordsScreen() {
             onSelect={setClinicFilter}
           />
 
+          {/* Clinical Trends Quick-Access Strip */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={[styles.trendsStripRow, { gap: spacing.xs }]}
+          >
+            <Pressable
+              onPress={() =>
+                navigation.navigate('Main', {
+                  screen: 'VitalSignsScreen',
+                  params: { initialView: 'trends' },
+                })
+              }
+              accessibilityRole="button"
+              accessibilityLabel="Open Vitals Trends"
+              style={[
+                styles.trendsStripChip,
+                {
+                  backgroundColor: colors.primaryLight,
+                  borderColor: colors.primaryBorder,
+                  borderRadius: radii.full,
+                  paddingHorizontal: spacing.md,
+                  paddingVertical: spacing.xs,
+                  gap: spacing.xs,
+                },
+              ]}
+            >
+              <AppIcon name="trendingUp" size={14} color={colors.primaryText} />
+              <ThemedText variant="captionBold" color="primaryText">
+                Vitals Trends
+              </ThemedText>
+            </Pressable>
+
+            <Pressable
+              onPress={() =>
+                navigation.navigate('Main', {
+                  screen: 'LabResultsScreen',
+                })
+              }
+              accessibilityRole="button"
+              accessibilityLabel="Open Lab Trends"
+              style={[
+                styles.trendsStripChip,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  borderRadius: radii.full,
+                  paddingHorizontal: spacing.md,
+                  paddingVertical: spacing.xs,
+                  gap: spacing.xs,
+                },
+              ]}
+            >
+              <AppIcon name="lab" size={14} color={colors.textSecondary} />
+              <ThemedText variant="captionBold" color="textSecondary">
+                Lab Trends
+              </ThemedText>
+            </Pressable>
+
+            <Pressable
+              onPress={() =>
+                navigation.navigate('Main', {
+                  screen: 'PhysicalExamScreen',
+                })
+              }
+              accessibilityRole="button"
+              accessibilityLabel="Open Physical Exams"
+              style={[
+                styles.trendsStripChip,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  borderRadius: radii.full,
+                  paddingHorizontal: spacing.md,
+                  paddingVertical: spacing.xs,
+                  gap: spacing.xs,
+                },
+              ]}
+            >
+              <AppIcon name="stethoscope" size={14} color={colors.textSecondary} />
+              <ThemedText variant="captionBold" color="textSecondary">
+                Physical Exams
+              </ThemedText>
+            </Pressable>
+          </ScrollView>
+
           {isLoadingClinic ? (
             <RecordSkeletonList />
           ) : (
@@ -618,6 +704,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
+  },
+  trendsStripRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  trendsStripChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
   },
   fab: {
     position: 'absolute',

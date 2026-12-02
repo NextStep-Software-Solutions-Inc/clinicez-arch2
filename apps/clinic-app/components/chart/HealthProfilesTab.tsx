@@ -35,6 +35,7 @@ export interface HealthProfilesTabProps {
   initialReproductiveHistory?: PatientReproductiveHistory;
   latestNcdAssessment?: NcdRiskAssessment;
   initialLatestAssessment?: NcdRiskAssessment;
+  onViewRiskTrends?: () => void;
   onRefreshChart?: () => void;
   initialSubTab?: ProfileSubTab;
   readOnly?: boolean;
@@ -53,6 +54,7 @@ export default function HealthProfilesTab({
   initialReproductiveHistory,
   latestNcdAssessment,
   initialLatestAssessment,
+  onViewRiskTrends,
   onRefreshChart,
   readOnly,
 }: HealthProfilesTabProps) {
@@ -319,6 +321,7 @@ export default function HealthProfilesTab({
           <CardiometabolicRiskTab
             patient={patient}
             initialLatestAssessment={ncd}
+            onViewRiskTrends={onViewRiskTrends}
             onRefreshChart={onRefreshChart}
             readOnly={!canWritePatients}
           />

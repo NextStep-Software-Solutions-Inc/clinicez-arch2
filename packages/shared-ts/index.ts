@@ -12,3 +12,5 @@ export * from './options';
 export * from './allergies';
 export * from './webIdleMonitor';
 export * from './markdown';
+export * from './clinicalHistory';
+

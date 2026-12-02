@@ -1,7 +1,23 @@
 import { getPathFromState as defaultGetPathFromState } from '@react-navigation/core';
 import type { LinkingOptions } from '@react-navigation/native';
+import { PLOTTABLE_VITAL_METRICS, type VitalTrendMetricKey } from '@shared/safe';
 import { parseShareScopesParam, stringifyShareScopesParam } from '../services/sharing/scopes';
 import type { RootParamList } from './Navigation';
+
+const VALID_VITAL_METRICS = new Set<string>(PLOTTABLE_VITAL_METRICS);
+const VALID_VITAL_VIEWS = new Set(['overview', 'trends', 'table', 'timeline']);
+
+export function parseVitalInitialMetricParam(val: string): VitalTrendMetricKey | undefined {
+  return VALID_VITAL_METRICS.has(val) ? (val as VitalTrendMetricKey) : undefined;
+}
+
+export function parseVitalInitialViewParam(
+  val: string,
+): 'overview' | 'trends' | 'table' | 'timeline' | undefined {
+  return VALID_VITAL_VIEWS.has(val)
+    ? (val as 'overview' | 'trends' | 'table' | 'timeline')
+    : undefined;
+}
 
 export function normalizeStateParams(node: any): any {
   if (!node || typeof node !== 'object') return node;
@@ -132,7 +148,13 @@ export const linking: LinkingOptions<RootParamList> = {
           MentalHealthScreen: 'profile/mental-health',
 
           // Clinical records
-          VitalSignsScreen: 'profile/vital-signs',
+          VitalSignsScreen: {
+            path: 'profile/vital-signs',
+            parse: {
+              initialMetric: parseVitalInitialMetricParam,
+              initialView: parseVitalInitialViewParam,
+            },
+          },
           ConsultationsScreen: 'profile/consultations',
           PrescriptionsScreen: 'profile/prescriptions',
           LabResultsScreen: 'profile/lab-results',

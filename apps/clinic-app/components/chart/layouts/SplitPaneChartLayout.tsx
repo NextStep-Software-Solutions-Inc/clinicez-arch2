@@ -39,6 +39,7 @@ interface NavItemMeta {
 
 const SPLIT_NAV_LONG_LABELS: Partial<Record<ChartTab, string>> = {
   summary: 'Executive Summary',
+  vitals: 'Vitals & Exams',
   encounters: 'Encounters Timeline',
   diagnostics: 'Diagnostic Labs',
   procedures: 'Nursing Procedures',
@@ -48,6 +49,7 @@ const SPLIT_NAV_LONG_LABELS: Partial<Record<ChartTab, string>> = {
 const SPLIT_NAV_COUNTS: Partial<
   Record<ChartTab, (chart: any, attachments?: any[]) => number | undefined>
 > = {
+  vitals: (chart) => chart?.vitalsHistory?.length,
   encounters: (chart) => chart?.consultations?.length,
   diagnostics: (chart) => chart?.labOrdersHistory?.length,
   procedures: (chart) => chart?.proceduresHistory?.length,
@@ -235,12 +237,36 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
 
             {/* Latest Vitals Snapshot */}
             {latestVitals ? (
-              <>
-                <View style={styles.sectionHeader}>
-                  <Icon name="heartPulse" size={14} color={theme.colors.primary} />
-                  <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.sectionTitle}>
-                    LATEST VITALS
-                  </ThemedText>
+              <Pressable
+                onPress={() =>
+                  props.onNavigateToVitalsSection
+                    ? props.onNavigateToVitalsSection('vitals')
+                    : onTabChange('vitals')
+                }
+                accessibilityRole="button"
+                accessibilityLabel="Open vitals history and trends"
+                {...(Platform.OS === 'web'
+                  ? ({ dataSet: { chartInteractive: 'true' } } as Record<string, unknown>)
+                  : null)}
+                style={({ pressed, hovered }: any) => [
+                  styles.vitalsSnapshotBtn,
+                  hovered && styles.vitalsSnapshotHovered,
+                  pressed && styles.vitalsSnapshotPressed,
+                ]}
+              >
+                <View style={[styles.sectionHeader, styles.vitalsSectionHeader]}>
+                  <View style={styles.vitalsHeaderLeft}>
+                    <Icon name="heartPulse" size={14} color={theme.colors.primary} />
+                    <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.sectionTitle}>
+                      LATEST VITALS
+                    </ThemedText>
+                  </View>
+                  <View style={styles.vitalsTrendsHint}>
+                    <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
+                      Trends
+                    </ThemedText>
+                    <Icon name="arrowRight" size={12} color={theme.colors.primaryDark} />
+                  </View>
                 </View>
                 <View style={styles.vitalsBox}>
                   <View style={styles.vitalMetric}>
@@ -270,7 +296,7 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                     </ThemedText>
                   </View>
                 </View>
-              </>
+              </Pressable>
             ) : null}
 
             {/* Vertical Tab Navigation Rail */}
@@ -551,6 +577,28 @@ const styles = StyleSheet.create({
   },
   allergyText: {
     fontWeight: '600',
+  },
+  vitalsSnapshotBtn: {
+    borderRadius: theme.radii.md,
+  },
+  vitalsSnapshotHovered: {
+    opacity: 0.92,
+  },
+  vitalsSnapshotPressed: {
+    opacity: 0.85,
+  },
+  vitalsSectionHeader: {
+    justifyContent: 'space-between',
+  },
+  vitalsHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  vitalsTrendsHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
   },
   vitalsBox: {
     flexDirection: 'row',
