@@ -550,7 +550,7 @@ public sealed class SyncTransformsAndDeterminismTests
             "CustomFieldDefinitions",
             "Patients", "PatientAddresses", "PatientGuardians", "PatientAllergies",
             "PatientMedicalHistories", "PatientFamilyHistories", "PatientSocialHistories",
-            "PatientReproductiveHistories", "PatientSurgicalHistories", "PatientImmunizations",
+            "PatientReproductiveHistories", "NcdRiskAssessments", "PatientSurgicalHistories", "PatientImmunizations",
             "PatientPhilHealthMemberships", "PatientAlerts", "Appointments",
             "HistoricalQueueItems", "Consultations", "PatientVitals", "Prescriptions",
             "ClinicDispensingLogs", "DiagnosticLabOrders", "LabOrderItems",
@@ -564,7 +564,7 @@ public sealed class SyncTransformsAndDeterminismTests
         {
             "Patients", "PatientAddresses", "EmergencyContacts", "PatientAllergies",
             "PatientChronicConditions", "PatientPastIllnesses", "PatientFamilyHistories",
-            "PatientSocialHistories", "PatientObstetricProfiles", "PatientSurgicalHistories",
+            "PatientSocialHistories", "PatientObstetricProfiles", "PatientNcdQuestionnaires", "PatientSurgicalHistories",
             "PatientDisabilities", "PatientImmunizationsSelf", "PatientMedications",
             "PatientGovernmentIds", "FileRecords (Incl. PRIVATE)", "ClinicMemberships",
             "BoundClinicAppointments", "BoundClinicConsultations", "VitalSigns",
@@ -605,5 +605,103 @@ public sealed class SyncTransformsAndDeterminismTests
                 entity.Columns.Should().NotBeEmpty();
             }
         }
+    }
+
+    [Theory]
+    [InlineData("Y", true)]
+    [InlineData("yes", true)]
+    [InlineData("TRUE", true)]
+    [InlineData("1", true)]
+    [InlineData("N", false)]
+    [InlineData("no", false)]
+    [InlineData("false", false)]
+    [InlineData("0", false)]
+    [InlineData("X", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void ParseYnBool_NormalizesV1QuestionnaireValues(string? raw, bool? expected)
+    {
+        SyncTransforms.ParseYnBool(raw).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("yes", "Y")]
+    [InlineData("NO", "N")]
+    [InlineData("Do not know", "X")]
+    [InlineData("x", "X")]
+    [InlineData("unknown", "X")]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void NormalizeNcdYnx_NormalizesPhilHealthCodes(string? raw, string? expected)
+    {
+        SyncTransforms.NormalizeNcdYnx(raw).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("A", false, false, false, false, "BandA", "A", 5.0)]
+    [InlineData("b", false, false, false, false, "BandB", "B", 15.0)]
+    [InlineData("C", false, false, false, false, "BandC", "C", 25.0)]
+    [InlineData("D", false, false, false, false, "BandD", "D", 35.0)]
+    [InlineData("E", false, false, false, false, "BandE", "E", 45.0)]
+    [InlineData(null, true, false, false, false, "BandD", "D", 34.0)]
+    [InlineData(null, false, false, true, false, "BandE", "E", 40.0)]
+    [InlineData(null, false, false, false, false, "BandA", null, null)]
+    public void MapNcdRiskBand_MapsV1Q17AndCriticalFlagsAccurately(
+        string? q17, bool severeChest, bool neuro, bool angina, bool stroke,
+        string expectedBand, string? expectedCode, double? expectedScore)
+    {
+        var (band, code, score) = SyncTransforms.MapNcdRiskBand(q17, severeChest, neuro, angina, stroke);
+        band.Should().Be(expectedBand);
+        code.Should().Be(expectedCode);
+        score.Should().Be(expectedScore.HasValue ? (decimal)expectedScore.Value : null);
+    }
+
+    [Theory]
+    [InlineData("POST", true)]
+    [InlineData("post-menopausal", true)]
+    [InlineData("PRE", false)]
+    [InlineData("PERI", false)]
+    [InlineData("NONE", false)]
+    [InlineData(null, false)]
+    public void MapIsMenopausal_MapsV1MenopauseStatus(string? raw, bool expected)
+    {
+        SyncTransforms.MapIsMenopausal(raw).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("VAGINAL", "Normal Spontaneous Vaginal")]
+    [InlineData("NSD", "Normal Spontaneous Vaginal")]
+    [InlineData("CESAREAN", "Cesarean")]
+    [InlineData("CSD", "Cesarean")]
+    [InlineData("MIXED", "Both Normal and Cesarean")]
+    [InlineData("Both Normal and Cesarean", "Both Normal and Cesarean")]
+    [InlineData("NONE", "NotApplicable")]
+    [InlineData("Water Birth", "Water Birth")]
+    [InlineData(null, null)]
+    public void MapDeliveryType_MapsV1EnumsToV2Options(string? raw, string? expected)
+    {
+        SyncTransforms.MapDeliveryType(raw).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("Pill", "Oral Contraceptives")]
+    [InlineData("PILLS", "Oral Contraceptives")]
+    [InlineData("POP", "Progestin-Only Pills")]
+    [InlineData("INJECTABLE", "Injectable Depo")]
+    [InlineData("IUD", "IUD")]
+    [InlineData("IMPLANT", "Subdermal Implant")]
+    [InlineData("CONDOM", "Male Condom")]
+    [InlineData("BTL", "Bilateral Tubal Ligation")]
+    [InlineData("VASECTOMY", "Vasectomy")]
+    [InlineData("NFP", "Natural Family Planning")]
+    [InlineData("LAM", "Lactational Amenorrhea")]
+    [InlineData("NONE", null)]
+    [InlineData("No method", null)]
+    [InlineData("OTHERS", "Other")]
+    [InlineData("Custom Herbal Method", "Custom Herbal Method")]
+    [InlineData(null, null)]
+    public void MapContraceptiveMethod_MapsV1BirthControlMethodsToV2Options(string? raw, string? expected)
+    {
+        SyncTransforms.MapContraceptiveMethod(raw).Should().Be(expected);
     }
 }

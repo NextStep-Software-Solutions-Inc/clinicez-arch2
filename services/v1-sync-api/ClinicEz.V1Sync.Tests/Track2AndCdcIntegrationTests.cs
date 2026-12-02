@@ -107,6 +107,12 @@ public sealed class Track2AndCdcIntegrationTests
         // Group B: vital_signs source='ClinicV1'
         Assert.Equal("ClinicV1", await ScalarStringAsync(v2, $"""SELECT source FROM public.vital_signs WHERE patient_id = '{auth0PatientId}' """));
 
+        // Group A: patient_ncd_questionnaires migrated accurately from PatientNcdQuestionnaire
+        Assert.Equal("N", await ScalarStringAsync(v2, $"""SELECT qid1yn FROM public.patient_ncd_questionnaires WHERE patient_id = '{auth0PatientId}' """));
+        Assert.Equal("A", await ScalarStringAsync(v2, $"""SELECT qid17abcde FROM public.patient_ncd_questionnaires WHERE patient_id = '{auth0PatientId}' """));
+        Assert.Equal("118.00", await ScalarStringAsync(v2, $"""SELECT qid19fbs_mgdl::text FROM public.patient_ncd_questionnaires WHERE patient_id = '{auth0PatientId}' """));
+        Assert.Equal("6.55", await ScalarStringAsync(v2, $"""SELECT qid19fbs_mmol::text FROM public.patient_ncd_questionnaires WHERE patient_id = '{auth0PatientId}' """));
+
         // Idempotency: Run 2 MUST report 0 Created, 0 Updated, 0 Conflicts, ReadyToFreeze == true
         var run2 = await fx.Coordinator.ExecuteAsync(
             binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false, triggeredBy: "test-t1-idem", ct: CancellationToken.None);
@@ -1266,6 +1272,19 @@ public sealed class Track2AndCdcIntegrationTests
             CREATE TABLE IF NOT EXISTS public."FamilyMedicalHistory" (id SERIAL PRIMARY KEY, "userId" INT NOT NULL, "conditionId" INT, details TEXT, "deletedAt" TIMESTAMPTZ, "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now());
             CREATE TABLE IF NOT EXISTS public."PersonalHistory" (id SERIAL PRIMARY KEY, "userId" INT NOT NULL, "smokingStatus" TEXT, "numberOfPacksPerYear" INT, "alcoholStatus" TEXT, "numberOfBottlesPerDay" INT, "illicitDrugUse" TEXT, "sexuallyActive" TEXT, "deletedAt" TIMESTAMPTZ, "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now());
             CREATE TABLE IF NOT EXISTS public."ObGyneHistory" (id SERIAL PRIMARY KEY, "userId" INT NOT NULL, gravidity INT, parity INT, abortion INT, "livingChildren" INT, "lastMenstrualPeriod" DATE, menarche INT, "menstrualCycleInterval" INT, "deletedAt" TIMESTAMPTZ, "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now());
+            ALTER TABLE public."PatientNcdQuestionnaire"
+                ADD COLUMN IF NOT EXISTS q1 TEXT, ADD COLUMN IF NOT EXISTS q2 TEXT, ADD COLUMN IF NOT EXISTS q3 TEXT, ADD COLUMN IF NOT EXISTS q4 TEXT,
+                ADD COLUMN IF NOT EXISTS q5 TEXT, ADD COLUMN IF NOT EXISTS q6 TEXT, ADD COLUMN IF NOT EXISTS q7 TEXT, ADD COLUMN IF NOT EXISTS q8 TEXT,
+                ADD COLUMN IF NOT EXISTS q9 TEXT, ADD COLUMN IF NOT EXISTS q10 TEXT, ADD COLUMN IF NOT EXISTS q11 TEXT, ADD COLUMN IF NOT EXISTS q12 TEXT,
+                ADD COLUMN IF NOT EXISTS q13 TEXT, ADD COLUMN IF NOT EXISTS q14 TEXT, ADD COLUMN IF NOT EXISTS q15 TEXT, ADD COLUMN IF NOT EXISTS q16 TEXT,
+                ADD COLUMN IF NOT EXISTS q17 TEXT, ADD COLUMN IF NOT EXISTS q18 TEXT, ADD COLUMN IF NOT EXISTS q19 TEXT, ADD COLUMN IF NOT EXISTS q20 TEXT,
+                ADD COLUMN IF NOT EXISTS q21 TEXT, ADD COLUMN IF NOT EXISTS q22 TEXT, ADD COLUMN IF NOT EXISTS q23 TEXT, ADD COLUMN IF NOT EXISTS q24 TEXT,
+                ADD COLUMN IF NOT EXISTS "q19_Fbsmg" TEXT, ADD COLUMN IF NOT EXISTS "q19_Fbsmmol" TEXT, ADD COLUMN IF NOT EXISTS "q19_Fbsdate" TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS "q20_Choleval" TEXT, ADD COLUMN IF NOT EXISTS "q20_Choledate" TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS "q21_Ketonval" TEXT, ADD COLUMN IF NOT EXISTS "q21_Ketondate" TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS "q22_Proteinval" TEXT, ADD COLUMN IF NOT EXISTS "q22_Proteindate" TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(),
+                ADD COLUMN IF NOT EXISTS "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now();
             CREATE TABLE IF NOT EXISTS public."SurgicalHistory" (id SERIAL PRIMARY KEY, "userId" INT NOT NULL, "operationName" TEXT NOT NULL, "operationDate" DATE, notes TEXT, "deletedAt" TIMESTAMPTZ, "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now());
             CREATE TABLE IF NOT EXISTS public."UserDisability" (id SERIAL PRIMARY KEY, "userId" INT NOT NULL, "disabilityId" INT, severity TEXT, reason TEXT, notes TEXT);
             CREATE TABLE IF NOT EXISTS public."UserVaccination" (id SERIAL PRIMARY KEY, "userId" INT NOT NULL, "vaccineId" INT, "doseId" INT, "routeId" INT, "dateGiven" TIMESTAMPTZ, "hpId" INT, "administeredBy" TEXT, notes TEXT, "isActive" BOOLEAN NOT NULL DEFAULT TRUE, "deletedAt" TIMESTAMPTZ, "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now());
@@ -1568,6 +1587,24 @@ public sealed class Track2AndCdcIntegrationTests
             );
             CREATE UNIQUE INDEX IF NOT EXISTS ix_patient_obstetric_profiles_patient_id ON public.patient_obstetric_profiles (patient_id);
 
+            CREATE TABLE IF NOT EXISTS public.patient_ncd_questionnaires (
+                id UUID PRIMARY KEY,
+                patient_id UUID NOT NULL REFERENCES public.patients(id) ON DELETE CASCADE,
+                qid1yn VARCHAR(5), qid2yn VARCHAR(5), qid3yn VARCHAR(5), qid4yn VARCHAR(5), qid5ynx VARCHAR(5),
+                qid6yn VARCHAR(5), qid7yn VARCHAR(5), qid8yn VARCHAR(5), qid9yn VARCHAR(5), qid10yn VARCHAR(5),
+                qid11yn VARCHAR(5), qid12yn VARCHAR(5), qid13yn VARCHAR(5), qid14yn VARCHAR(5), qid15yn VARCHAR(5),
+                qid16yn VARCHAR(5), qid17abcde VARCHAR(5), qid18yn VARCHAR(5),
+                qid19yn VARCHAR(5), qid19fbs_mgdl NUMERIC(6,2), qid19fbs_mmol NUMERIC(5,2), qid19fbs_date DATE,
+                qid20yn VARCHAR(5), qid20chole_val NUMERIC(6,2), qid20chole_date DATE,
+                qid21yn VARCHAR(5), qid21keton_val NUMERIC(5,2), qid21keton_date DATE,
+                qid22yn VARCHAR(5), qid22protein_val NUMERIC(5,2), qid22protein_date DATE,
+                qid23yn VARCHAR(5), qid24yn VARCHAR(5),
+                server_id VARCHAR(128), synced_at TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(), created_by VARCHAR(128) NOT NULL,
+                updated_at TIMESTAMPTZ, updated_by VARCHAR(128), is_deleted BOOLEAN NOT NULL DEFAULT FALSE
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_patient_ncd_questionnaires_patient_id ON public.patient_ncd_questionnaires (patient_id);
+
             CREATE TABLE IF NOT EXISTS public.patient_surgical_histories (
                 id UUID PRIMARY KEY, client_id UUID NOT NULL,
                 patient_id UUID NOT NULL REFERENCES public.patients(id) ON DELETE CASCADE,
@@ -1816,6 +1853,13 @@ public sealed class Track2AndCdcIntegrationTests
             VALUES (1, 2001, 'CURRENT', 5, 'OCCASIONAL', 'NO', 'YES');
             INSERT INTO public."ObGyneHistory" (id, "userId", gravidity, parity, abortion, "livingChildren", menarche)
             VALUES (1, 2002, 2, 2, 0, 2, 13);
+            INSERT INTO public."PatientNcdQuestionnaire" (
+                id, "patientId", q1, q2, q3, q4, q5, q6, q7, q8, q9, q15, q16, q17,
+                q19, "q19_Fbsmg", "q19_Fbsdate", q20, "q20_Choleval", q21, q22, q23, q24
+            ) VALUES (
+                1, 2001, 'N', 'Y', 'Y', 'Y', 'N', 'N', 'N', 'N', 'N', 'N', 'N', 'A',
+                'Y', '118', '2026-02-20T00:00:00Z', 'N', NULL, 'N', 'N', 'N', 'N'
+            );
             INSERT INTO public."SurgicalHistory" (id, "userId", "operationName", "operationDate", notes)
             VALUES (1, 2001, 'Appendectomy', '2020-05-01', 'Recovered');
             INSERT INTO public."UserDisability" (id, "userId", "disabilityId", severity, reason)

@@ -71,11 +71,12 @@ public sealed class ScopedCdcIdResolverTests
             new CdcChangelogEntry(22, "VitalSign", "D", "303", """{"id":303,"consultationTicketId":55}"""),
             new CdcChangelogEntry(23, "ClinicLaboratoryRequest", "D", "404", """{"id":404,"clinicPatientId":12}"""),
             new CdcChangelogEntry(24, "File", "D", "505", """{"id":505,"folderId":9}"""),
-            new CdcChangelogEntry(25, "UserHealthCondition", "D", "606", """{"id":606,"userId":42}""")
+            new CdcChangelogEntry(25, "UserHealthCondition", "D", "606", """{"id":606,"userId":42}"""),
+            new CdcChangelogEntry(26, "PatientNcdQuestionnaire", "D", "707", """{"id":707,"patientId":42}""")
         };
 
         var keys = ScopedCdcIdResolver.ExtractKeys(entries);
-        keys.DeletedEvents.Should().HaveCount(6);
+        keys.DeletedEvents.Should().HaveCount(7);
         keys.UserIds.Should().Contain(42);
 
         ScopedCdcIdResolver.GetTrack1DeleteMapKeys(keys.DeletedEvents[0])
@@ -110,6 +111,11 @@ public sealed class ScopedCdcIdResolverTests
             .Should().Contain(("PatientMedicalHistory", "hc:606"));
         ScopedCdcIdResolver.GetTrack2DeleteMapKeys(keys.DeletedEvents[5])
             .Should().Contain(("PatientChronicCondition", "606"));
+
+        ScopedCdcIdResolver.GetTrack1DeleteMapKeys(keys.DeletedEvents[6])
+            .Should().Contain(("NcdRiskAssessment", "707"));
+        ScopedCdcIdResolver.GetTrack2DeleteMapKeys(keys.DeletedEvents[6])
+            .Should().Contain(("PatientNcdQuestionnaire", "707"));
     }
 
     [Fact]

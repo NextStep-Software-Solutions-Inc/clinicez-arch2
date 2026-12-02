@@ -2117,6 +2117,286 @@ public sealed class Track1ClinicSyncIntegrationTests
         Assert.True(parity.Checks.Single(c => c.EntityType == "ClinicDispensingLogs").IsMatched);
     }
 
+    [Fact]
+    public async Task Backfill_Issue346_MigratesNcdRiskAssessmentsAndCompleteObGynWithLegacyUpgrade()
+    {
+        await using var fx = await CreateInitializedTrack1FixtureAsync();
+        var binding = await CreateClinicBindingAsync(fx, "Track1 Issue 346 NCD & OB-GYN Regression");
+
+        // Seed 5 patients covering every Issue #346 scenario:
+        // 4001: All-No 17/17 NCD assessment (Tan, Louie Jay T. pattern)
+        // 4002: Positive follow-up NCD (diabetes meds, angina Q13 vs Q14, FBS/cholesterol/urine labs)
+        // 4003: Empty placeholder NCD row (all NULL/blank — must be skipped!)
+        // 4004: Complete OB/GYN history (Labrador, Jane Faith A. pattern)
+        // 4005: Legacy pre-fix OB/GYN row synced by System:V1Sync with 5-key hash -> must auto-heal with 0 conflicts
+        // 4006: Legacy pre-fix OB/GYN row later edited by a v2 clinician -> must stay protected by v2-wins!
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, """
+            INSERT INTO public."User" (id, "firstName", "lastName", gender, dob, "isActive") VALUES
+                (4001, 'Louie', 'NcdAllNo', 'MALE', '1992-05-10', true),
+                (4002, 'Cardio', 'NcdFollowUp', 'MALE', '1980-08-20', true),
+                (4003, 'Blank', 'NcdEmpty', 'FEMALE', '1999-01-01', true),
+                (4004, 'Jane', 'ObGynFresh', 'FEMALE', '1994-03-15', true),
+                (4005, 'Ana', 'ObGynLegacyHeal', 'FEMALE', '1993-04-16', true),
+                (4006, 'Maria', 'ObGynClinicianEdited', 'FEMALE', '1991-06-18', true);
+
+            INSERT INTO public."ClinicPatient" (id, "clinicId", "patientId") VALUES
+                (4501, 101, 4001), (4502, 101, 4002), (4503, 101, 4003),
+                (4504, 101, 4004), (4505, 101, 4005), (4506, 101, 4006);
+
+            INSERT INTO public."PatientNcdQuestionnaire" (
+                id, "patientId",
+                q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18,
+                q19, "q19_Fbsmg", "q19_Fbsmmol", "q19_Fbsdate",
+                q20, "q20_Choleval", "q20_Choledate",
+                q21, "q21_Ketonval", "q21_Ketondate",
+                q22, "q22_Proteinval", "q22_Proteindate",
+                q23, q24
+            ) VALUES
+                (501, 4001,
+                 'N','N','N','N','N','N','N','N','N',NULL,NULL,NULL,NULL,NULL,'N','N','A',NULL,
+                 'N',NULL,NULL,NULL,
+                 'N',NULL,NULL,
+                 'N',NULL,NULL,
+                 'N',NULL,NULL,
+                 'N','N'),
+                (502, 4002,
+                 'Y','N','Y','N','Y','Y','N','Y','Y','Y','Y','Y','Y','N','Y','N','D','Y',
+                 'Y','145',NULL,'2026-03-01T00:00:00Z',
+                 'Y','240','2026-03-02T00:00:00Z',
+                 'Y','Trace','2026-03-03T00:00:00Z',
+                 'Y','1+','2026-03-04T00:00:00Z',
+                 'Y','N'),
+                (503, 4003,
+                 NULL,' ',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
+                 NULL,NULL,NULL,NULL,
+                 NULL,NULL,NULL,
+                 NULL,NULL,NULL,
+                 NULL,NULL,NULL,
+                 NULL,NULL);
+
+            INSERT INTO public."ObGyneHistory" (
+                id, "userId", menarche, "lastMenstrualPeriod", "menopauseAge", "menopauseStatus",
+                "ageAtFirstSexualIntercourse", "birthControlMethod",
+                "menstrualPeriodDuration", "menstrualCycleInterval", "numberOfPadsPerDay",
+                gravidity, parity, "fullTerm", premature, abortion, "livingChildren",
+                "typeOfDelivery", "hasPreEclampsia", "isFamilyPlanning"
+            ) VALUES
+                (604, 4004, 12, '2025-11-15', 49, 'POST', 22, 'Pill', 5, 28, 3, 1, 1, 1, 0, 0, 1, 'CESAREAN', true, true);
+            """);
+
+        // Run 1: Cleanly backfill all 6 Patients, NCD rows (4001/4002), and fresh OB/GYN (4004)
+        var run1 = await fx.Coordinator.ExecuteAsync(
+            binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false,
+            triggeredBy: "test-issue-346-run1", ct: CancellationToken.None);
+        Assert.Equal(SyncRunStatus.Completed, run1.Status);
+        Assert.True(string.IsNullOrEmpty(run1.ErrorMessage));
+
+        // Now simulate pre-fix legacy 5-key OB/GYN rows for Patients 4005 (untouched System:V1Sync) & 4006 (edited by Dr. Maria)
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, """
+            INSERT INTO public."ObGyneHistory" (
+                id, "userId", menarche, "lastMenstrualPeriod", "menopauseAge", "menopauseStatus",
+                "ageAtFirstSexualIntercourse", "birthControlMethod",
+                "menstrualPeriodDuration", "menstrualCycleInterval", "numberOfPadsPerDay",
+                gravidity, parity, "fullTerm", premature, abortion, "livingChildren",
+                "typeOfDelivery", "hasPreEclampsia", "isFamilyPlanning"
+            ) VALUES
+                (605, 4005, 13, '2025-10-10', NULL, 'PRE', 21, 'Pill', 4, 30, 3, 1, 1, 1, 0, 0, 1, 'CESAREAN', true, true),
+                (606, 4006, 14, '2025-09-05', NULL, 'PRE', 20, 'IUD', 5, 28, 4, 2, 2, 2, 0, 0, 2, 'VAGINAL', true, true);
+            """);
+
+        var pid4005 = DeterministicUuid.ClinicPatientId(V2ClinicId, 4005);
+        var pid4006 = DeterministicUuid.ClinicPatientId(V2ClinicId, 4006);
+        var repro4005Id = DeterministicUuid.Create(DeterministicUuid.ClinicNamespace, $"clinic:{V2ClinicId:D}:v1_repro_user:4005");
+        var repro4006Id = DeterministicUuid.Create(DeterministicUuid.ClinicNamespace, $"clinic:{V2ClinicId:D}:v1_repro_user:4006");
+
+        await Pg17TestFixture.ExecuteSqlAsync(fx.ClinicConnectionString, $"""
+            INSERT INTO public."PatientReproductiveHistories" (
+                "Id","PatientId","IsApplicable","MenarcheAge","LastMenstrualPeriod","IsMenopausal","IsCurrentlyPregnant",
+                "Gravidity","Parity","TermBirths","PretermBirths","Abortions","LivingChildren",
+                "MiscarriagesCount","EctopicCount","StillbirthsCount","HadGestationalDiabetes","HadPostpartumHemorrhage",
+                "DeliveryType","HadPreEclampsiaHypertension","ReceivedFamilyPlanningCounseling","ContraceptiveMethod",
+                "CreatedBy","UpdatedBy","IsDeleted","TenantId","ClinicId"
+            ) VALUES
+                ('{repro4005Id}','{pid4005}',true,13,'2025-10-10',false,false,1,1,0,0,0,0,0,0,0,false,false,'CESAREAN',false,false,NULL,'System:V1Sync','System:V1Sync',false,'{V2TenantId}','{V2ClinicId}'),
+                ('{repro4006Id}','{pid4006}',true,14,'2025-09-05',false,false,2,2,2,0,0,2,0,0,0,false,false,'VAGINAL',false,false,'Natural Family Planning','System:V1Sync','Dr. Maria',false,'{V2TenantId}','{V2ClinicId}');
+            """);
+
+        var legacy4005Hash = DeterministicUuid.ComputeCanonicalHash(new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["menarcheAge"] = "13",
+            ["lastMenstrualPeriod"] = "2025-10-10",
+            ["gravidity"] = "1",
+            ["parity"] = "1",
+            ["deliveryType"] = "CESAREAN"
+        });
+        var legacy4006Hash = DeterministicUuid.ComputeCanonicalHash(new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["menarcheAge"] = "14",
+            ["lastMenstrualPeriod"] = "2025-09-05",
+            ["gravidity"] = "2",
+            ["parity"] = "2",
+            ["deliveryType"] = "VAGINAL"
+        });
+        await fx.Ledger.UpsertIdMapAndHashBatchAsync(binding.Id, "PatientReproductiveHistory",
+            new[]
+            {
+                ("605", repro4005Id, legacy4005Hash, legacy4005Hash),
+                ("606", repro4006Id, legacy4006Hash, legacy4006Hash)
+            });
+
+        // Run 2: Execute normal Backfill (forceV1OnConflict = false)
+        var run = await fx.Coordinator.ExecuteAsync(
+            binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false,
+            triggeredBy: "test-issue-346-run2", ct: CancellationToken.None);
+        Assert.Equal(SyncRunStatus.Completed, run.Status);
+        Assert.True(string.IsNullOrEmpty(run.ErrorMessage));
+
+        await using var v2 = new NpgsqlConnection(fx.ClinicConnectionString);
+        await v2.OpenAsync();
+
+        // 1. Verify empty NCD placeholder (4003) was skipped; exactly 2 NCD rows migrated (4001 & 4002)
+        Assert.Equal(2L, await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."NcdRiskAssessments" WHERE "IsDeleted" = false"""));
+
+        // 2. Verify Patient 4001 (all-No 17/17 answered)
+        var pid4001 = DeterministicUuid.ClinicPatientId(V2ClinicId, 4001);
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT "EatsProcessedFoodWeekly","ThreeServingsVegetablesDaily","TwoToThreeServingsFruitDaily","PhysicalActivityAtLeast150MinsWeekly",
+                   "DiagnosedDiabetes","HasPolyphagia","HasPolydipsia","HasPolyuria",
+                   "HasChestPain","SevereChestPainOver30Mins","TransientNeurologicalDeficits",
+                   "HasRaisedBloodGlucose","HasRaisedBloodLipids","UrineKetonesPresent","UrineProteinPresent",
+                   "HasHistoryAnginaHeartAttack","HasHistoryStrokeOrTia",
+                   "RiskBand","CvdRiskLevelCode","CalculatedRiskScorePercent",
+                   "PainInCenterOfChestOrLeftArm","DiabetesMedicationStatus"
+            FROM public."NcdRiskAssessments" WHERE "PatientId" = @pid
+            """, v2))
+        {
+            cmd.Parameters.AddWithValue("pid", pid4001);
+            await using var r = await cmd.ExecuteReaderAsync();
+            Assert.True(await r.ReadAsync());
+            // All 17 core questions answered!
+            Assert.False(r.GetBoolean(0));
+            Assert.False(r.GetBoolean(1));
+            Assert.False(r.GetBoolean(2));
+            Assert.False(r.GetBoolean(3));
+            Assert.Equal("N", r.GetString(4));
+            Assert.False(r.GetBoolean(5));
+            Assert.False(r.GetBoolean(6));
+            Assert.False(r.GetBoolean(7));
+            Assert.False(r.GetBoolean(8));
+            Assert.False(r.GetBoolean(9));
+            Assert.False(r.GetBoolean(10));
+            Assert.False(r.GetBoolean(11));
+            Assert.False(r.GetBoolean(12));
+            Assert.False(r.GetBoolean(13));
+            Assert.False(r.GetBoolean(14));
+            Assert.False(r.GetBoolean(15));
+            Assert.False(r.GetBoolean(16));
+            Assert.Equal("BandA", r.GetString(17));
+            Assert.Equal("A", r.GetString(18));
+            Assert.Equal(5.00m, r.GetDecimal(19));
+            // Conditional follow-ups stay NULL when parent Q9/Q5 is No
+            Assert.True(r.IsDBNull(20));
+            Assert.True(r.IsDBNull(21));
+        }
+
+        // 3. Verify Patient 4002 (follow-ups, Q13 vs Q14 semantic split, labs, BandD)
+        var pid4002 = DeterministicUuid.ClinicPatientId(V2ClinicId, 4002);
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT "DiagnosedDiabetes","DiabetesMedicationStatus",
+                   "HasChestPain","PainInCenterOfChestOrLeftArm","PainWhenWalkingUphill","SlowsDownWhenPainOccurs",
+                   "PainRelievedByNitrates","PainRelievedWithin10Mins","PainRelievedWithin10MinsOrNitrates",
+                   "FastingBloodSugarMgDl","FastingBloodSugarMmolL","FastingBloodSugarDate",
+                   "TotalCholesterolMgDl","UrineKetonesValue","UrineProteinValue",
+                   "RiskBand","CvdRiskLevelCode","CalculatedRiskScorePercent"
+            FROM public."NcdRiskAssessments" WHERE "PatientId" = @pid
+            """, v2))
+        {
+            cmd.Parameters.AddWithValue("pid", pid4002);
+            await using var r = await cmd.ExecuteReaderAsync();
+            Assert.True(await r.ReadAsync());
+            Assert.Equal("Y", r.GetString(0));
+            Assert.Equal("Y", r.GetString(1));
+            Assert.True(r.GetBoolean(2));
+            Assert.True(r.GetBoolean(3));
+            Assert.True(r.GetBoolean(4));
+            Assert.True(r.GetBoolean(5));
+            Assert.True(r.GetBoolean(6));   // Q13 -> PainRelievedByNitrates
+            Assert.False(r.GetBoolean(7));  // Q14 -> PainRelievedWithin10Mins
+            Assert.True(r.GetBoolean(8));   // Combined OR
+            Assert.Equal(145.00m, r.GetDecimal(9));
+            Assert.Equal(8.05m, r.GetDecimal(10));
+            Assert.Equal(new DateOnly(2026, 3, 1), r.GetFieldValue<DateOnly>(11));
+            Assert.Equal(240.00m, r.GetDecimal(12));
+            Assert.Equal("Trace", r.GetString(13));
+            Assert.Equal("1+", r.GetString(14));
+            Assert.Equal("BandD", r.GetString(15));
+            Assert.Equal("D", r.GetString(16));
+            Assert.Equal(35.00m, r.GetDecimal(17));
+        }
+
+        // 4. Verify Patient 4004 (fresh complete OB/GYN history: Labrador pattern)
+        var pid4004 = DeterministicUuid.ClinicPatientId(V2ClinicId, 4004);
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT "Gravidity","Parity","TermBirths","PretermBirths","Abortions","LivingChildren",
+                   "DeliveryType","HadPreEclampsiaHypertension","ReceivedFamilyPlanningCounseling","ContraceptiveMethod",
+                   "IsMenopausal","MenopauseAge","MenarcheAge","PeriodDurationDays","CycleIntervalDays","PadsPerDay","CoitarcheAge"
+            FROM public."PatientReproductiveHistories" WHERE "PatientId" = @pid
+            """, v2))
+        {
+            cmd.Parameters.AddWithValue("pid", pid4004);
+            await using var r = await cmd.ExecuteReaderAsync();
+            Assert.True(await r.ReadAsync());
+            Assert.Equal(1, r.GetInt32(0));
+            Assert.Equal(1, r.GetInt32(1));
+            Assert.Equal(1, r.GetInt32(2));
+            Assert.Equal(0, r.GetInt32(3));
+            Assert.Equal(0, r.GetInt32(4));
+            Assert.Equal(1, r.GetInt32(5));
+            Assert.Equal("Cesarean", r.GetString(6));
+            Assert.True(r.GetBoolean(7));
+            Assert.True(r.GetBoolean(8));
+            Assert.Equal("Oral Contraceptives", r.GetString(9));
+            Assert.True(r.GetBoolean(10));
+            Assert.Equal(49, r.GetInt32(11));
+            Assert.Equal(12, r.GetInt32(12));
+            Assert.Equal(5, r.GetInt32(13));
+            Assert.Equal(28, r.GetInt32(14));
+            Assert.Equal(3, r.GetInt32(15));
+            Assert.Equal(22, r.GetInt32(16));
+        }
+
+        // 5. Verify Patient 4005 legacy 5-key-hash row auto-healed WITHOUT raising a conflict!
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT "TermBirths","LivingChildren","HadPreEclampsiaHypertension","ReceivedFamilyPlanningCounseling","ContraceptiveMethod","DeliveryType"
+            FROM public."PatientReproductiveHistories" WHERE "Id" = @id
+            """, v2))
+        {
+            cmd.Parameters.AddWithValue("id", repro4005Id);
+            await using var r = await cmd.ExecuteReaderAsync();
+            Assert.True(await r.ReadAsync());
+            Assert.Equal(1, r.GetInt32(0));
+            Assert.Equal(1, r.GetInt32(1));
+            Assert.True(r.GetBoolean(2));
+            Assert.True(r.GetBoolean(3));
+            Assert.Equal("Oral Contraceptives", r.GetString(4));
+            Assert.Equal("Cesarean", r.GetString(5));
+        }
+
+        // 6. Verify Patient 4006 clinician-edited row was PROTECTED by v2-wins (and ONLY 1 conflict exists across the binding)!
+        Assert.Equal("Natural Family Planning", await ScalarStringAsync(v2, $"""SELECT "ContraceptiveMethod" FROM public."PatientReproductiveHistories" WHERE "Id" = '{repro4006Id}'"""));
+        var (openConflicts, _) = await fx.Ledger.ListConflictsAsync(binding.Id, SyncConflictStatus.Open);
+        var reproConflict = Assert.Single(openConflicts);
+        Assert.Equal("PatientReproductiveHistory", reproConflict.EntityType);
+        Assert.Equal("606", reproConflict.V1Id);
+
+        // 7. Verify Parity Report includes NcdRiskAssessments (2 v1 non-empty == 2 v2) and matches!
+        var parity = await fx.Coordinator.GetParityReportAsync(binding.Id, CancellationToken.None);
+        var ncdParity = Assert.Single(parity.Checks, c => c.EntityType == "NcdRiskAssessments");
+        Assert.Equal(2L, ncdParity.V1ExpectedCount);
+        Assert.Equal(2L, ncdParity.V2ActualCount);
+        Assert.True(ncdParity.IsMatched);
+    }
+
     private static async Task<Pg17TestFixture> CreateInitializedTrack1FixtureAsync()
     {
         var fx = new Pg17TestFixture();
@@ -2198,6 +2478,19 @@ public sealed class Track1ClinicSyncIntegrationTests
                 "hasPreEclampsia" BOOLEAN NOT NULL DEFAULT FALSE, "isFamilyPlanning" BOOLEAN NOT NULL DEFAULT FALSE,
                 "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "deletedAt" TIMESTAMPTZ
             );
+            ALTER TABLE public."PatientNcdQuestionnaire"
+                ADD COLUMN IF NOT EXISTS q1 TEXT, ADD COLUMN IF NOT EXISTS q2 TEXT, ADD COLUMN IF NOT EXISTS q3 TEXT, ADD COLUMN IF NOT EXISTS q4 TEXT,
+                ADD COLUMN IF NOT EXISTS q5 TEXT, ADD COLUMN IF NOT EXISTS q6 TEXT, ADD COLUMN IF NOT EXISTS q7 TEXT, ADD COLUMN IF NOT EXISTS q8 TEXT,
+                ADD COLUMN IF NOT EXISTS q9 TEXT, ADD COLUMN IF NOT EXISTS q10 TEXT, ADD COLUMN IF NOT EXISTS q11 TEXT, ADD COLUMN IF NOT EXISTS q12 TEXT,
+                ADD COLUMN IF NOT EXISTS q13 TEXT, ADD COLUMN IF NOT EXISTS q14 TEXT, ADD COLUMN IF NOT EXISTS q15 TEXT, ADD COLUMN IF NOT EXISTS q16 TEXT,
+                ADD COLUMN IF NOT EXISTS q17 TEXT, ADD COLUMN IF NOT EXISTS q18 TEXT, ADD COLUMN IF NOT EXISTS q19 TEXT, ADD COLUMN IF NOT EXISTS q20 TEXT,
+                ADD COLUMN IF NOT EXISTS q21 TEXT, ADD COLUMN IF NOT EXISTS q22 TEXT, ADD COLUMN IF NOT EXISTS q23 TEXT, ADD COLUMN IF NOT EXISTS q24 TEXT,
+                ADD COLUMN IF NOT EXISTS "q19_Fbsmg" TEXT, ADD COLUMN IF NOT EXISTS "q19_Fbsmmol" TEXT, ADD COLUMN IF NOT EXISTS "q19_Fbsdate" TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS "q20_Choleval" TEXT, ADD COLUMN IF NOT EXISTS "q20_Choledate" TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS "q21_Ketonval" TEXT, ADD COLUMN IF NOT EXISTS "q21_Ketondate" TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS "q22_Proteinval" TEXT, ADD COLUMN IF NOT EXISTS "q22_Proteindate" TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(),
+                ADD COLUMN IF NOT EXISTS "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now();
             CREATE TABLE IF NOT EXISTS public."SurgicalHistory" (id SERIAL PRIMARY KEY, "userId" INT NOT NULL, "operationName" TEXT, "operationDate" DATE, notes TEXT, "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "deletedAt" TIMESTAMPTZ);
             CREATE TABLE IF NOT EXISTS public."Vaccine" (id SERIAL PRIMARY KEY, name TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS public."Dose" (id SERIAL PRIMARY KEY, dose TEXT NOT NULL);
@@ -2642,6 +2935,29 @@ public sealed class Track1ClinicSyncIntegrationTests
                 "DoseStrength" VARCHAR(100), "Form" VARCHAR(50), "Frequency" VARCHAR(100), "Duration" VARCHAR(50),
                 "IsPndfListed" BOOLEAN NOT NULL, "PrescribingPhysicianName" VARCHAR(200), "StartDate" DATE NOT NULL, "StoppedDate" DATE,
                 "IsActive" BOOLEAN NOT NULL, "Indication" TEXT, "Source" VARCHAR(50),
+                "CreatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "CreatedBy" TEXT, "UpdatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "UpdatedBy" TEXT,
+                "IsDeleted" BOOLEAN NOT NULL DEFAULT FALSE, "TenantId" TEXT NOT NULL, "ClinicId" UUID NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS public."NcdRiskAssessments" (
+                "Id" UUID PRIMARY KEY, "PatientId" UUID NOT NULL REFERENCES public."Patients"("Id") ON DELETE RESTRICT,
+                "ConsultationEncounterId" UUID, "AssessmentDate" TIMESTAMPTZ NOT NULL,
+                "AssessedByStaffId" UUID, "AssessedByStaffName" VARCHAR(150),
+                "EatsProcessedFoodWeekly" BOOLEAN, "HighSaltIntake" BOOLEAN,
+                "ThreeServingsVegetablesDaily" BOOLEAN, "TwoToThreeServingsFruitDaily" BOOLEAN,
+                "PhysicalActivityAtLeast150MinsWeekly" BOOLEAN,
+                "DiagnosedDiabetes" VARCHAR(10), "HasPolyphagia" BOOLEAN, "HasPolydipsia" BOOLEAN, "HasPolyuria" BOOLEAN,
+                "DiabetesMedicationStatus" VARCHAR(10),
+                "HasRaisedBloodGlucose" BOOLEAN, "FastingBloodSugarMgDl" NUMERIC(6,2), "FastingBloodSugarMmolL" NUMERIC(6,2), "FastingBloodSugarDate" DATE,
+                "HasChestPain" BOOLEAN, "PainInCenterOfChestOrLeftArm" BOOLEAN, "PainWhenWalkingUphill" BOOLEAN,
+                "SlowsDownWhenPainOccurs" BOOLEAN, "PainRelievedWithin10Mins" BOOLEAN, "PainRelievedByNitrates" BOOLEAN,
+                "PainRelievedWithin10MinsOrNitrates" BOOLEAN, "SevereChestPainOver30Mins" BOOLEAN, "TransientNeurologicalDeficits" BOOLEAN,
+                "HasRaisedBloodLipids" BOOLEAN, "TotalCholesterolMgDl" NUMERIC(6,2), "TotalCholesterolDate" DATE,
+                "HasHistoryAnginaHeartAttack" BOOLEAN, "HasHistoryStrokeOrTia" BOOLEAN,
+                "UrineKetonesPresent" BOOLEAN, "UrineKetonesValue" VARCHAR(50), "UrineKetonesDate" DATE,
+                "UrineProteinPresent" BOOLEAN, "UrineProteinValue" VARCHAR(50), "UrineProteinDate" DATE,
+                "RiskBand" VARCHAR(50) NOT NULL DEFAULT 'BandA', "CvdRiskLevelCode" VARCHAR(20), "CalculatedRiskScorePercent" NUMERIC(5,2),
+                "Remarks" VARCHAR(1000), "VoidReason" TEXT,
                 "CreatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "CreatedBy" TEXT, "UpdatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "UpdatedBy" TEXT,
                 "IsDeleted" BOOLEAN NOT NULL DEFAULT FALSE, "TenantId" TEXT NOT NULL, "ClinicId" UUID NOT NULL
             );

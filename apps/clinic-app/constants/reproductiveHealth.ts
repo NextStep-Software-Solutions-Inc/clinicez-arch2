@@ -36,7 +36,7 @@ export function normalizeDeliveryType(val?: string | null): string {
   ) {
     return 'Cesarean';
   }
-  if (lower === 'b' || lower.includes('both')) {
+  if (lower === 'b' || lower === 'mixed' || lower.includes('both')) {
     return 'Both Normal and Cesarean';
   }
   if (lower.includes('forceps') || lower.includes('vacuum') || lower.includes('assisted')) {

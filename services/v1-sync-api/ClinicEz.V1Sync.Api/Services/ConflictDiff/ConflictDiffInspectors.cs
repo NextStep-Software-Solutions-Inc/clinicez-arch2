@@ -40,6 +40,21 @@ internal static class InspectorDbHelpers
 {
     public static string? GetStr(NpgsqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
 
+    public static bool? GetBoolNullable(NpgsqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetBoolean(i);
+
+    public static DateOnly? GetSafeDateOnly(NpgsqlDataReader r, int i)
+    {
+        if (r.IsDBNull(i)) return null;
+        var val = r.GetValue(i);
+        return val switch
+        {
+            DateOnly d => SyncTransforms.ToSafeDateOnly(d),
+            DateTime dt => SyncTransforms.ToSafeDateOnly(dt),
+            DateTimeOffset dto => SyncTransforms.ToSafeDateOnly(dto.UtcDateTime),
+            _ => null
+        };
+    }
+
     public static DateTimeOffset? GetUtc(NpgsqlDataReader r, int i)
     {
         if (r.IsDBNull(i)) return null;
@@ -1098,5 +1113,573 @@ public sealed class Track1PatientVitalsConflictInspector : IConflictDiffInspecto
         }
 
         return new ConflictLiveSnapshot(v1Status, v2Status, v1UpdatedAt, v2UpdatedAt, v1Fields, v2Fields, specs);
+    }
+}
+
+public sealed class Track1PatientReproductiveHistoryConflictInspector : IConflictDiffInspector
+{
+    public string Track => SyncTrack.Track1Clinic;
+    public string EntityType => "PatientReproductiveHistory";
+
+    private static readonly IReadOnlyList<ConflictFieldSpec> Specs =
+    [
+        new("isApplicable", "OB-GYN Applicable", FieldSensitivity.SafeEnumOrBool),
+        new("menarcheAge", "Menarche Age", FieldSensitivity.ClinicalMeasurement),
+        new("lastMenstrualPeriod", "Last Menstrual Period", FieldSensitivity.ClinicalMeasurement),
+        new("menopauseAge", "Menopause Age", FieldSensitivity.ClinicalMeasurement),
+        new("isMenopausal", "Post-Menopausal", FieldSensitivity.SafeEnumOrBool),
+        new("coitarcheAge", "Age at First Intercourse", FieldSensitivity.ClinicalMeasurement),
+        new("contraceptiveMethod", "Contraceptive Method", FieldSensitivity.SafeEnumOrBool),
+        new("periodDurationDays", "Period Duration (Days)", FieldSensitivity.ClinicalMeasurement),
+        new("cycleIntervalDays", "Cycle Interval (Days)", FieldSensitivity.ClinicalMeasurement),
+        new("padsPerDay", "Pads Per Day", FieldSensitivity.ClinicalMeasurement),
+        new("gravidity", "Gravidity (G)", FieldSensitivity.ClinicalMeasurement),
+        new("parity", "Parity (P)", FieldSensitivity.ClinicalMeasurement),
+        new("termBirths", "Term Births (T)", FieldSensitivity.ClinicalMeasurement),
+        new("pretermBirths", "Preterm Births (P)", FieldSensitivity.ClinicalMeasurement),
+        new("abortions", "Abortions (A)", FieldSensitivity.ClinicalMeasurement),
+        new("livingChildren", "Living Children (L)", FieldSensitivity.ClinicalMeasurement),
+        new("deliveryType", "Most Recent Delivery Type", FieldSensitivity.SafeEnumOrBool),
+        new("hadPreEclampsiaHypertension", "History of Pre-eclampsia", FieldSensitivity.SafeEnumOrBool),
+        new("receivedFamilyPlanningCounseling", "Family Planning Practice / Counseling", FieldSensitivity.SafeEnumOrBool),
+    ];
+
+    public async Task<ConflictLiveSnapshot> LoadSnapshotAsync(
+        SyncBinding binding,
+        SyncConflictRecord conflict,
+        NpgsqlConnection v1,
+        NpgsqlConnection v2,
+        CancellationToken ct)
+    {
+        var v1Status = ConflictRecordStatus.Missing;
+        DateTimeOffset? v1UpdatedAt = null;
+        Dictionary<string, string?>? v1Fields = null;
+
+        if (int.TryParse(conflict.V1Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ogId) &&
+            await InspectorDbHelpers.TableExistsAsync(v1, "ObGyneHistory", ct))
+        {
+            const string v1Sql = """
+                SELECT og.menarche, og."lastMenstrualPeriod", og."menopauseAge", og."menopauseStatus",
+                       og."ageAtFirstSexualIntercourse", og."birthControlMethod",
+                       og."menstrualPeriodDuration", og."menstrualCycleInterval", og."numberOfPadsPerDay",
+                       og.gravidity, og.parity, og."fullTerm", og.premature, og.abortion, og."livingChildren",
+                       og."typeOfDelivery", og."hasPreEclampsia", og."isFamilyPlanning",
+                       og."createdAt", og."updatedAt", og."deletedAt"
+                FROM public."ObGyneHistory" og
+                WHERE og.id = @id
+                """;
+            await using var cmd = new NpgsqlCommand(v1Sql, v1);
+            cmd.Parameters.AddWithValue("id", ogId);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            if (await r.ReadAsync(ct))
+            {
+                var createdAt = InspectorDbHelpers.GetUtc(r, 18);
+                v1UpdatedAt = InspectorDbHelpers.GetUtc(r, 19) ?? createdAt;
+                var deletedAt = InspectorDbHelpers.GetUtc(r, 20);
+                v1Status = deletedAt.HasValue ? ConflictRecordStatus.SoftDeleted : ConflictRecordStatus.Active;
+
+                v1Fields = Track1ClinicSyncEngine.BuildClinicReproductiveHistoryCanonicalMap(
+                    isApplicable: true,
+                    menarcheAge: r.IsDBNull(0) ? null : r.GetInt32(0),
+                    lastMenstrualPeriod: InspectorDbHelpers.GetSafeDateOnly(r, 1),
+                    menopauseAge: r.IsDBNull(2) ? null : r.GetInt32(2),
+                    isMenopausal: SyncTransforms.MapIsMenopausal(InspectorDbHelpers.GetStr(r, 3)),
+                    coitarcheAge: r.IsDBNull(4) ? null : r.GetInt32(4),
+                    contraceptiveMethod: SyncTransforms.MapContraceptiveMethod(InspectorDbHelpers.GetStr(r, 5)),
+                    periodDurationDays: r.IsDBNull(6) ? null : r.GetInt32(6),
+                    cycleIntervalDays: r.IsDBNull(7) ? null : r.GetInt32(7),
+                    padsPerDay: r.IsDBNull(8) ? null : r.GetInt32(8),
+                    gravidity: r.IsDBNull(9) ? 0 : Math.Max(0, r.GetInt32(9)),
+                    parity: r.IsDBNull(10) ? 0 : Math.Max(0, r.GetInt32(10)),
+                    termBirths: r.IsDBNull(11) ? 0 : Math.Max(0, r.GetInt32(11)),
+                    pretermBirths: r.IsDBNull(12) ? 0 : Math.Max(0, r.GetInt32(12)),
+                    abortions: r.IsDBNull(13) ? 0 : Math.Max(0, r.GetInt32(13)),
+                    livingChildren: r.IsDBNull(14) ? 0 : Math.Max(0, r.GetInt32(14)),
+                    deliveryType: SyncTransforms.MapDeliveryType(InspectorDbHelpers.GetStr(r, 15)),
+                    hadPreEclampsiaHypertension: !r.IsDBNull(16) && r.GetBoolean(16),
+                    receivedFamilyPlanningCounseling: !r.IsDBNull(17) && r.GetBoolean(17));
+            }
+        }
+
+        var v2Status = ConflictRecordStatus.Missing;
+        DateTimeOffset? v2UpdatedAt = null;
+        Dictionary<string, string?>? v2Fields = null;
+
+        if (await InspectorDbHelpers.TableExistsAsync(v2, "PatientReproductiveHistories", ct))
+        {
+            const string v2Sql = """
+                SELECT "IsApplicable","MenarcheAge","LastMenstrualPeriod","MenopauseAge","IsMenopausal",
+                       "CoitarcheAge","ContraceptiveMethod","PeriodDurationDays","CycleIntervalDays","PadsPerDay",
+                       "Gravidity","Parity","TermBirths","PretermBirths","Abortions","LivingChildren",
+                       "DeliveryType","HadPreEclampsiaHypertension","ReceivedFamilyPlanningCounseling",
+                       "CreatedAt","UpdatedAt","IsDeleted"
+                FROM public."PatientReproductiveHistories"
+                WHERE "Id" = @id
+                """;
+            await using var cmd = new NpgsqlCommand(v2Sql, v2);
+            cmd.Parameters.AddWithValue("id", conflict.V2Id);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            if (await r.ReadAsync(ct))
+            {
+                var createdAt = InspectorDbHelpers.GetUtc(r, 19);
+                v2UpdatedAt = InspectorDbHelpers.GetUtc(r, 20) ?? createdAt;
+                var isDeleted = !r.IsDBNull(21) && r.GetBoolean(21);
+                v2Status = isDeleted ? ConflictRecordStatus.SoftDeleted : ConflictRecordStatus.Active;
+
+                v2Fields = Track1ClinicSyncEngine.BuildClinicReproductiveHistoryCanonicalMap(
+                    isApplicable: !r.IsDBNull(0) && r.GetBoolean(0),
+                    menarcheAge: r.IsDBNull(1) ? null : r.GetInt32(1),
+                    lastMenstrualPeriod: InspectorDbHelpers.GetSafeDateOnly(r, 2),
+                    menopauseAge: r.IsDBNull(3) ? null : r.GetInt32(3),
+                    isMenopausal: !r.IsDBNull(4) && r.GetBoolean(4),
+                    coitarcheAge: r.IsDBNull(5) ? null : r.GetInt32(5),
+                    contraceptiveMethod: InspectorDbHelpers.GetStr(r, 6),
+                    periodDurationDays: r.IsDBNull(7) ? null : r.GetInt32(7),
+                    cycleIntervalDays: r.IsDBNull(8) ? null : r.GetInt32(8),
+                    padsPerDay: r.IsDBNull(9) ? null : r.GetInt32(9),
+                    gravidity: r.IsDBNull(10) ? 0 : r.GetInt32(10),
+                    parity: r.IsDBNull(11) ? 0 : r.GetInt32(11),
+                    termBirths: r.IsDBNull(12) ? 0 : r.GetInt32(12),
+                    pretermBirths: r.IsDBNull(13) ? 0 : r.GetInt32(13),
+                    abortions: r.IsDBNull(14) ? 0 : r.GetInt32(14),
+                    livingChildren: r.IsDBNull(15) ? 0 : r.GetInt32(15),
+                    deliveryType: InspectorDbHelpers.GetStr(r, 16),
+                    hadPreEclampsiaHypertension: !r.IsDBNull(17) && r.GetBoolean(17),
+                    receivedFamilyPlanningCounseling: !r.IsDBNull(18) && r.GetBoolean(18));
+            }
+        }
+
+        return new ConflictLiveSnapshot(v1Status, v2Status, v1UpdatedAt, v2UpdatedAt, v1Fields, v2Fields, Specs);
+    }
+}
+
+public sealed class Track1NcdRiskAssessmentConflictInspector : IConflictDiffInspector
+{
+    public string Track => SyncTrack.Track1Clinic;
+    public string EntityType => "NcdRiskAssessment";
+
+    private static readonly IReadOnlyList<ConflictFieldSpec> Specs =
+    [
+        new("eatsProcessedFoodWeekly", "High Fat/Salt/Processed Food (Q1)", FieldSensitivity.SafeEnumOrBool),
+        new("threeServingsVegetablesDaily", "3 Servings Vegetables Daily (Q2)", FieldSensitivity.SafeEnumOrBool),
+        new("twoToThreeServingsFruitDaily", "2-3 Servings Fruit Daily (Q3)", FieldSensitivity.SafeEnumOrBool),
+        new("physicalActivityAtLeast150MinsWeekly", "Physical Activity >=150 mins/wk (Q4)", FieldSensitivity.SafeEnumOrBool),
+        new("diagnosedDiabetes", "Diagnosed with Diabetes (Q5)", FieldSensitivity.SafeEnumOrBool),
+        new("hasPolyphagia", "Polyphagia / Excessive Hunger (Q6)", FieldSensitivity.SafeEnumOrBool),
+        new("hasPolydipsia", "Polydipsia / Excessive Thirst (Q7)", FieldSensitivity.SafeEnumOrBool),
+        new("hasPolyuria", "Polyuria / Frequent Urination (Q8)", FieldSensitivity.SafeEnumOrBool),
+        new("diabetesMedicationStatus", "Diabetes Medication Status (Q18)", FieldSensitivity.SafeEnumOrBool),
+        new("hasRaisedBloodGlucose", "Raised Blood Glucose (Q19)", FieldSensitivity.SafeEnumOrBool),
+        new("fastingBloodSugarMgDl", "Fasting Blood Sugar (mg/dL)", FieldSensitivity.ClinicalMeasurement),
+        new("fastingBloodSugarMmolL", "Fasting Blood Sugar (mmol/L)", FieldSensitivity.ClinicalMeasurement),
+        new("fastingBloodSugarDate", "Fasting Blood Sugar Date", FieldSensitivity.ClinicalMeasurement),
+        new("hasChestPain", "Chest Pain / Discomfort (Q9)", FieldSensitivity.SafeEnumOrBool),
+        new("painInCenterOfChestOrLeftArm", "Pain in Center of Chest / Left Arm (Q10)", FieldSensitivity.SafeEnumOrBool),
+        new("painWhenWalkingUphill", "Pain Walking Uphill / Hurrying (Q11)", FieldSensitivity.SafeEnumOrBool),
+        new("slowsDownWhenPainOccurs", "Slows Down When Pain Occurs (Q12)", FieldSensitivity.SafeEnumOrBool),
+        new("painRelievedByNitrates", "Relieved by Rest / Nitrates (Q13)", FieldSensitivity.SafeEnumOrBool),
+        new("painRelievedWithin10Mins", "Relieved Within 10 Mins (Q14)", FieldSensitivity.SafeEnumOrBool),
+        new("painRelievedWithin10MinsOrNitrates", "Relieved Within 10 Mins or Nitrates", FieldSensitivity.SafeEnumOrBool),
+        new("severeChestPainOver30Mins", "Severe Chest Pain >=30 Mins (Q15)", FieldSensitivity.SafeEnumOrBool),
+        new("transientNeurologicalDeficits", "Stroke / TIA Symptoms (Q16)", FieldSensitivity.SafeEnumOrBool),
+        new("hasRaisedBloodLipids", "Raised Blood Lipids (Q20)", FieldSensitivity.SafeEnumOrBool),
+        new("totalCholesterolMgDl", "Total Cholesterol (mg/dL)", FieldSensitivity.ClinicalMeasurement),
+        new("totalCholesterolDate", "Total Cholesterol Date", FieldSensitivity.ClinicalMeasurement),
+        new("hasHistoryAnginaHeartAttack", "History of Angina / Heart Attack (Q23)", FieldSensitivity.SafeEnumOrBool),
+        new("hasHistoryStrokeOrTia", "History of Stroke / TIA (Q24)", FieldSensitivity.SafeEnumOrBool),
+        new("urineKetonesPresent", "Urine Ketones Present (Q21)", FieldSensitivity.SafeEnumOrBool),
+        new("urineKetonesValue", "Urine Ketones Value", FieldSensitivity.ClinicalMeasurement),
+        new("urineKetonesDate", "Urine Ketones Date", FieldSensitivity.ClinicalMeasurement),
+        new("urineProteinPresent", "Urine Protein Present (Q22)", FieldSensitivity.SafeEnumOrBool),
+        new("urineProteinValue", "Urine Protein Value", FieldSensitivity.ClinicalMeasurement),
+        new("urineProteinDate", "Urine Protein Date", FieldSensitivity.ClinicalMeasurement),
+        new("riskBand", "CVD Risk Band", FieldSensitivity.SafeEnumOrBool),
+        new("cvdRiskLevelCode", "CVD Risk Level Code (Q17)", FieldSensitivity.SafeEnumOrBool),
+        new("calculatedRiskScorePercent", "Estimated CVD Risk Score (%)", FieldSensitivity.ClinicalMeasurement),
+    ];
+
+    public async Task<ConflictLiveSnapshot> LoadSnapshotAsync(
+        SyncBinding binding,
+        SyncConflictRecord conflict,
+        NpgsqlConnection v1,
+        NpgsqlConnection v2,
+        CancellationToken ct)
+    {
+        var v1Status = ConflictRecordStatus.Missing;
+        DateTimeOffset? v1UpdatedAt = null;
+        Dictionary<string, string?>? v1Fields = null;
+
+        if (int.TryParse(conflict.V1Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ncdId) &&
+            await InspectorDbHelpers.TableExistsAsync(v1, "PatientNcdQuestionnaire", ct) &&
+            await InspectorDbHelpers.ColumnExistsAsync(v1, "PatientNcdQuestionnaire", "q1", ct))
+        {
+            const string v1Sql = """
+                SELECT ncd.q1, ncd.q2, ncd.q3, ncd.q4, ncd.q5, ncd.q6, ncd.q7, ncd.q8,
+                       ncd.q9, ncd.q10, ncd.q11, ncd.q12, ncd.q13, ncd.q14, ncd.q15, ncd.q16,
+                       ncd.q17, ncd.q18, ncd.q19, ncd.q20, ncd.q21, ncd.q22, ncd.q23, ncd.q24,
+                       ncd."q19_Fbsmg", ncd."q19_Fbsmmol", ncd."q19_Fbsdate",
+                       ncd."q20_Choleval", ncd."q20_Choledate",
+                       ncd."q21_Ketonval", ncd."q21_Ketondate",
+                       ncd."q22_Proteinval", ncd."q22_Proteindate",
+                       ncd."createdAt", ncd."updatedAt"
+                FROM public."PatientNcdQuestionnaire" ncd
+                WHERE ncd.id = @id
+                """;
+            await using var cmd = new NpgsqlCommand(v1Sql, v1);
+            cmd.Parameters.AddWithValue("id", ncdId);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            if (await r.ReadAsync(ct))
+            {
+                var createdAt = InspectorDbHelpers.GetUtc(r, 33);
+                v1UpdatedAt = InspectorDbHelpers.GetUtc(r, 34) ?? createdAt;
+                v1Status = ConflictRecordStatus.Active;
+
+                var mapped = Track1ClinicSyncEngine.MapV1NcdToClinicFields(
+                    q1: InspectorDbHelpers.GetStr(r, 0), q2: InspectorDbHelpers.GetStr(r, 1),
+                    q3: InspectorDbHelpers.GetStr(r, 2), q4: InspectorDbHelpers.GetStr(r, 3),
+                    q5: InspectorDbHelpers.GetStr(r, 4), q6: InspectorDbHelpers.GetStr(r, 5),
+                    q7: InspectorDbHelpers.GetStr(r, 6), q8: InspectorDbHelpers.GetStr(r, 7),
+                    q9: InspectorDbHelpers.GetStr(r, 8), q10: InspectorDbHelpers.GetStr(r, 9),
+                    q11: InspectorDbHelpers.GetStr(r, 10), q12: InspectorDbHelpers.GetStr(r, 11),
+                    q13: InspectorDbHelpers.GetStr(r, 12), q14: InspectorDbHelpers.GetStr(r, 13),
+                    q15: InspectorDbHelpers.GetStr(r, 14), q16: InspectorDbHelpers.GetStr(r, 15),
+                    q17: InspectorDbHelpers.GetStr(r, 16), q18: InspectorDbHelpers.GetStr(r, 17),
+                    q19: InspectorDbHelpers.GetStr(r, 18), q20: InspectorDbHelpers.GetStr(r, 19),
+                    q21: InspectorDbHelpers.GetStr(r, 20), q22: InspectorDbHelpers.GetStr(r, 21),
+                    q23: InspectorDbHelpers.GetStr(r, 22), q24: InspectorDbHelpers.GetStr(r, 23),
+                    q19FbsMg: InspectorDbHelpers.GetStr(r, 24), q19FbsMmol: InspectorDbHelpers.GetStr(r, 25),
+                    q19FbsDate: InspectorDbHelpers.GetSafeDateOnly(r, 26),
+                    q20CholeVal: InspectorDbHelpers.GetStr(r, 27), q20CholeDate: InspectorDbHelpers.GetSafeDateOnly(r, 28),
+                    q21KetonVal: InspectorDbHelpers.GetStr(r, 29), q21KetonDate: InspectorDbHelpers.GetSafeDateOnly(r, 30),
+                    q22ProteinVal: InspectorDbHelpers.GetStr(r, 31), q22ProteinDate: InspectorDbHelpers.GetSafeDateOnly(r, 32));
+                v1Fields = Track1ClinicSyncEngine.BuildClinicNcdCanonicalMap(mapped);
+            }
+        }
+
+        var v2Status = ConflictRecordStatus.Missing;
+        DateTimeOffset? v2UpdatedAt = null;
+        Dictionary<string, string?>? v2Fields = null;
+
+        if (await InspectorDbHelpers.TableExistsAsync(v2, "NcdRiskAssessments", ct))
+        {
+            const string v2Sql = """
+                SELECT "EatsProcessedFoodWeekly","ThreeServingsVegetablesDaily","TwoToThreeServingsFruitDaily","PhysicalActivityAtLeast150MinsWeekly",
+                       "DiagnosedDiabetes","HasPolyphagia","HasPolydipsia","HasPolyuria","DiabetesMedicationStatus",
+                       "HasRaisedBloodGlucose","FastingBloodSugarMgDl","FastingBloodSugarMmolL","FastingBloodSugarDate",
+                       "HasChestPain","PainInCenterOfChestOrLeftArm","PainWhenWalkingUphill","SlowsDownWhenPainOccurs",
+                       "PainRelievedWithin10Mins","PainRelievedByNitrates","PainRelievedWithin10MinsOrNitrates",
+                       "SevereChestPainOver30Mins","TransientNeurologicalDeficits",
+                       "HasRaisedBloodLipids","TotalCholesterolMgDl","TotalCholesterolDate",
+                       "HasHistoryAnginaHeartAttack","HasHistoryStrokeOrTia",
+                       "UrineKetonesPresent","UrineKetonesValue","UrineKetonesDate",
+                       "UrineProteinPresent","UrineProteinValue","UrineProteinDate",
+                       "RiskBand","CvdRiskLevelCode","CalculatedRiskScorePercent",
+                       "CreatedAt","UpdatedAt","IsDeleted"
+                FROM public."NcdRiskAssessments"
+                WHERE "Id" = @id
+                """;
+            await using var cmd = new NpgsqlCommand(v2Sql, v2);
+            cmd.Parameters.AddWithValue("id", conflict.V2Id);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            if (await r.ReadAsync(ct))
+            {
+                var createdAt = InspectorDbHelpers.GetUtc(r, 36);
+                v2UpdatedAt = InspectorDbHelpers.GetUtc(r, 37) ?? createdAt;
+                var isDeleted = !r.IsDBNull(38) && r.GetBoolean(38);
+                v2Status = isDeleted ? ConflictRecordStatus.SoftDeleted : ConflictRecordStatus.Active;
+
+                v2Fields = Track1ClinicSyncEngine.BuildClinicNcdCanonicalMap(new Track1ClinicSyncEngine.MappedClinicNcdFields(
+                    EatsProcessedFoodWeekly: InspectorDbHelpers.GetBoolNullable(r, 0),
+                    ThreeServingsVegetablesDaily: InspectorDbHelpers.GetBoolNullable(r, 1),
+                    TwoToThreeServingsFruitDaily: InspectorDbHelpers.GetBoolNullable(r, 2),
+                    PhysicalActivityAtLeast150MinsWeekly: InspectorDbHelpers.GetBoolNullable(r, 3),
+                    DiagnosedDiabetes: InspectorDbHelpers.GetStr(r, 4),
+                    HasPolyphagia: InspectorDbHelpers.GetBoolNullable(r, 5),
+                    HasPolydipsia: InspectorDbHelpers.GetBoolNullable(r, 6),
+                    HasPolyuria: InspectorDbHelpers.GetBoolNullable(r, 7),
+                    DiabetesMedicationStatus: InspectorDbHelpers.GetStr(r, 8),
+                    HasRaisedBloodGlucose: InspectorDbHelpers.GetBoolNullable(r, 9),
+                    FastingBloodSugarMgDl: InspectorDbHelpers.GetDecNullable(r, 10),
+                    FastingBloodSugarMmolL: InspectorDbHelpers.GetDecNullable(r, 11),
+                    FastingBloodSugarDate: InspectorDbHelpers.GetSafeDateOnly(r, 12),
+                    HasChestPain: InspectorDbHelpers.GetBoolNullable(r, 13),
+                    PainInCenterOfChestOrLeftArm: InspectorDbHelpers.GetBoolNullable(r, 14),
+                    PainWhenWalkingUphill: InspectorDbHelpers.GetBoolNullable(r, 15),
+                    SlowsDownWhenPainOccurs: InspectorDbHelpers.GetBoolNullable(r, 16),
+                    PainRelievedWithin10Mins: InspectorDbHelpers.GetBoolNullable(r, 17),
+                    PainRelievedByNitrates: InspectorDbHelpers.GetBoolNullable(r, 18),
+                    PainRelievedWithin10MinsOrNitrates: InspectorDbHelpers.GetBoolNullable(r, 19),
+                    SevereChestPainOver30Mins: InspectorDbHelpers.GetBoolNullable(r, 20),
+                    TransientNeurologicalDeficits: InspectorDbHelpers.GetBoolNullable(r, 21),
+                    HasRaisedBloodLipids: InspectorDbHelpers.GetBoolNullable(r, 22),
+                    TotalCholesterolMgDl: InspectorDbHelpers.GetDecNullable(r, 23),
+                    TotalCholesterolDate: InspectorDbHelpers.GetSafeDateOnly(r, 24),
+                    HasHistoryAnginaHeartAttack: InspectorDbHelpers.GetBoolNullable(r, 25),
+                    HasHistoryStrokeOrTia: InspectorDbHelpers.GetBoolNullable(r, 26),
+                    UrineKetonesPresent: InspectorDbHelpers.GetBoolNullable(r, 27),
+                    UrineKetonesValue: InspectorDbHelpers.GetStr(r, 28),
+                    UrineKetonesDate: InspectorDbHelpers.GetSafeDateOnly(r, 29),
+                    UrineProteinPresent: InspectorDbHelpers.GetBoolNullable(r, 30),
+                    UrineProteinValue: InspectorDbHelpers.GetStr(r, 31),
+                    UrineProteinDate: InspectorDbHelpers.GetSafeDateOnly(r, 32),
+                    RiskBand: InspectorDbHelpers.GetStr(r, 33) ?? "BandA",
+                    CvdRiskLevelCode: InspectorDbHelpers.GetStr(r, 34),
+                    CalculatedRiskScorePercent: InspectorDbHelpers.GetDecNullable(r, 35)));
+            }
+        }
+
+        return new ConflictLiveSnapshot(v1Status, v2Status, v1UpdatedAt, v2UpdatedAt, v1Fields, v2Fields, Specs);
+    }
+}
+
+public sealed class Track2PatientObstetricProfileConflictInspector : IConflictDiffInspector
+{
+    public string Track => SyncTrack.Track2Patient;
+    public string EntityType => "PatientObstetricProfile";
+
+    private static readonly IReadOnlyList<ConflictFieldSpec> Specs =
+    [
+        new("gravida", "Gravida (G)", FieldSensitivity.ClinicalMeasurement),
+        new("para", "Para (P)", FieldSensitivity.ClinicalMeasurement),
+        new("abortus_count", "Abortions (A)", FieldSensitivity.ClinicalMeasurement),
+        new("living_children", "Living Children (L)", FieldSensitivity.ClinicalMeasurement),
+        new("last_menstrual_period", "Last Menstrual Period", FieldSensitivity.ClinicalMeasurement),
+        new("menstrual_cycle_length_days", "Cycle Length (Days)", FieldSensitivity.ClinicalMeasurement),
+        new("notes", "Obstetric Notes", FieldSensitivity.ClinicalNote),
+    ];
+
+    public async Task<ConflictLiveSnapshot> LoadSnapshotAsync(
+        SyncBinding binding,
+        SyncConflictRecord conflict,
+        NpgsqlConnection v1,
+        NpgsqlConnection v2,
+        CancellationToken ct)
+    {
+        var v1Status = ConflictRecordStatus.Missing;
+        DateTimeOffset? v1UpdatedAt = null;
+        Dictionary<string, string?>? v1Fields = null;
+
+        if (int.TryParse(conflict.V1Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ogId) &&
+            await InspectorDbHelpers.TableExistsAsync(v1, "ObGyneHistory", ct))
+        {
+            const string v1Sql = """
+                SELECT og.gravidity, og.parity, og.abortion, og."livingChildren",
+                       og."lastMenstrualPeriod", og.menarche, og."menstrualCycleInterval",
+                       og."createdAt", og."updatedAt", og."deletedAt"
+                FROM public."ObGyneHistory" og
+                WHERE og.id = @id
+                """;
+            await using var cmd = new NpgsqlCommand(v1Sql, v1);
+            cmd.Parameters.AddWithValue("id", ogId);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            if (await r.ReadAsync(ct))
+            {
+                var createdAt = InspectorDbHelpers.GetUtc(r, 7);
+                v1UpdatedAt = InspectorDbHelpers.GetUtc(r, 8) ?? createdAt;
+                var deletedAt = InspectorDbHelpers.GetUtc(r, 9);
+                v1Status = deletedAt.HasValue ? ConflictRecordStatus.SoftDeleted : ConflictRecordStatus.Active;
+
+                var menarcheNote = r.IsDBNull(5) ? null : $"Menarche age: {r.GetInt32(5)}";
+                v1Fields = Track2PatientSyncEngine.BuildPatientObstetricCanonicalMap(
+                    gravida: r.IsDBNull(0) ? null : r.GetInt32(0),
+                    para: r.IsDBNull(1) ? null : r.GetInt32(1),
+                    abortusCount: r.IsDBNull(2) ? null : r.GetInt32(2),
+                    livingChildren: r.IsDBNull(3) ? null : r.GetInt32(3),
+                    lastMenstrualPeriod: InspectorDbHelpers.GetSafeDateOnly(r, 4),
+                    menstrualCycleLengthDays: r.IsDBNull(6) ? null : r.GetInt32(6),
+                    notes: menarcheNote);
+            }
+        }
+
+        var v2Status = ConflictRecordStatus.Missing;
+        DateTimeOffset? v2UpdatedAt = null;
+        Dictionary<string, string?>? v2Fields = null;
+
+        if (await InspectorDbHelpers.TableExistsAsync(v2, "patient_obstetric_profiles", ct))
+        {
+            const string v2Sql = """
+                SELECT gravida, para, abortus_count, living_children,
+                       last_menstrual_period, menstrual_cycle_length_days, notes,
+                       created_at, updated_at, is_deleted
+                FROM public.patient_obstetric_profiles
+                WHERE id = @id
+                """;
+            await using var cmd = new NpgsqlCommand(v2Sql, v2);
+            cmd.Parameters.AddWithValue("id", conflict.V2Id);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            if (await r.ReadAsync(ct))
+            {
+                var createdAt = InspectorDbHelpers.GetUtc(r, 7);
+                v2UpdatedAt = InspectorDbHelpers.GetUtc(r, 8) ?? createdAt;
+                var isDeleted = !r.IsDBNull(9) && r.GetBoolean(9);
+                v2Status = isDeleted ? ConflictRecordStatus.SoftDeleted : ConflictRecordStatus.Active;
+
+                v2Fields = Track2PatientSyncEngine.BuildPatientObstetricCanonicalMap(
+                    gravida: r.IsDBNull(0) ? null : r.GetInt32(0),
+                    para: r.IsDBNull(1) ? null : r.GetInt32(1),
+                    abortusCount: r.IsDBNull(2) ? null : r.GetInt32(2),
+                    livingChildren: r.IsDBNull(3) ? null : r.GetInt32(3),
+                    lastMenstrualPeriod: InspectorDbHelpers.GetSafeDateOnly(r, 4),
+                    menstrualCycleLengthDays: r.IsDBNull(5) ? null : r.GetInt32(5),
+                    notes: InspectorDbHelpers.GetStr(r, 6));
+            }
+        }
+
+        return new ConflictLiveSnapshot(v1Status, v2Status, v1UpdatedAt, v2UpdatedAt, v1Fields, v2Fields, Specs);
+    }
+}
+
+public sealed class Track2PatientNcdQuestionnaireConflictInspector : IConflictDiffInspector
+{
+    public string Track => SyncTrack.Track2Patient;
+    public string EntityType => "PatientNcdQuestionnaire";
+
+    private static readonly IReadOnlyList<ConflictFieldSpec> Specs =
+    [
+        new("qid1yn", "High Fat/Salt/Processed Food (Q1)", FieldSensitivity.SafeEnumOrBool),
+        new("qid2yn", "3 Servings Vegetables Daily (Q2)", FieldSensitivity.SafeEnumOrBool),
+        new("qid3yn", "2-3 Servings Fruit Daily (Q3)", FieldSensitivity.SafeEnumOrBool),
+        new("qid4yn", "Physical Activity >=150 mins/wk (Q4)", FieldSensitivity.SafeEnumOrBool),
+        new("qid5ynx", "Diagnosed with Diabetes (Q5)", FieldSensitivity.SafeEnumOrBool),
+        new("qid6yn", "Polyphagia (Q6)", FieldSensitivity.SafeEnumOrBool),
+        new("qid7yn", "Polydipsia (Q7)", FieldSensitivity.SafeEnumOrBool),
+        new("qid8yn", "Polyuria (Q8)", FieldSensitivity.SafeEnumOrBool),
+        new("qid9yn", "Chest Pain (Q9)", FieldSensitivity.SafeEnumOrBool),
+        new("qid10yn", "Pain in Center of Chest / Left Arm (Q10)", FieldSensitivity.SafeEnumOrBool),
+        new("qid11yn", "Pain Walking Uphill (Q11)", FieldSensitivity.SafeEnumOrBool),
+        new("qid12yn", "Slows Down When Pain Occurs (Q12)", FieldSensitivity.SafeEnumOrBool),
+        new("qid13yn", "Relieved by Rest / Nitrates (Q13)", FieldSensitivity.SafeEnumOrBool),
+        new("qid14yn", "Relieved Within 10 Mins (Q14)", FieldSensitivity.SafeEnumOrBool),
+        new("qid15yn", "Severe Chest Pain >=30 Mins (Q15)", FieldSensitivity.SafeEnumOrBool),
+        new("qid16yn", "Stroke / TIA Symptoms (Q16)", FieldSensitivity.SafeEnumOrBool),
+        new("qid17abcde", "CVD Risk Level (Q17)", FieldSensitivity.SafeEnumOrBool),
+        new("qid18yn", "Diabetes Medication (Q18)", FieldSensitivity.SafeEnumOrBool),
+        new("qid19yn", "Raised Blood Glucose (Q19)", FieldSensitivity.SafeEnumOrBool),
+        new("qid19fbs_mgdl", "FBS (mg/dL)", FieldSensitivity.ClinicalMeasurement),
+        new("qid19fbs_mmol", "FBS (mmol/L)", FieldSensitivity.ClinicalMeasurement),
+        new("qid19fbs_date", "FBS Date", FieldSensitivity.ClinicalMeasurement),
+        new("qid20yn", "Raised Blood Lipids (Q20)", FieldSensitivity.SafeEnumOrBool),
+        new("qid20chole_val", "Total Cholesterol (mg/dL)", FieldSensitivity.ClinicalMeasurement),
+        new("qid20chole_date", "Total Cholesterol Date", FieldSensitivity.ClinicalMeasurement),
+        new("qid21yn", "Urine Ketones (Q21)", FieldSensitivity.SafeEnumOrBool),
+        new("qid21keton_val", "Urine Ketones Value", FieldSensitivity.ClinicalMeasurement),
+        new("qid21keton_date", "Urine Ketones Date", FieldSensitivity.ClinicalMeasurement),
+        new("qid22yn", "Urine Protein (Q22)", FieldSensitivity.SafeEnumOrBool),
+        new("qid22protein_val", "Urine Protein Value", FieldSensitivity.ClinicalMeasurement),
+        new("qid22protein_date", "Urine Protein Date", FieldSensitivity.ClinicalMeasurement),
+        new("qid23yn", "History of Angina / Heart Attack (Q23)", FieldSensitivity.SafeEnumOrBool),
+        new("qid24yn", "History of Stroke / TIA (Q24)", FieldSensitivity.SafeEnumOrBool),
+    ];
+
+    public async Task<ConflictLiveSnapshot> LoadSnapshotAsync(
+        SyncBinding binding,
+        SyncConflictRecord conflict,
+        NpgsqlConnection v1,
+        NpgsqlConnection v2,
+        CancellationToken ct)
+    {
+        var v1Status = ConflictRecordStatus.Missing;
+        DateTimeOffset? v1UpdatedAt = null;
+        Dictionary<string, string?>? v1Fields = null;
+
+        if (int.TryParse(conflict.V1Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ncdId) &&
+            await InspectorDbHelpers.TableExistsAsync(v1, "PatientNcdQuestionnaire", ct) &&
+            await InspectorDbHelpers.ColumnExistsAsync(v1, "PatientNcdQuestionnaire", "q1", ct))
+        {
+            const string v1Sql = """
+                SELECT ncd.q1, ncd.q2, ncd.q3, ncd.q4, ncd.q5, ncd.q6, ncd.q7, ncd.q8,
+                       ncd.q9, ncd.q10, ncd.q11, ncd.q12, ncd.q13, ncd.q14, ncd.q15, ncd.q16,
+                       ncd.q17, ncd.q18, ncd.q19, ncd.q20, ncd.q21, ncd.q22, ncd.q23, ncd.q24,
+                       ncd."q19_Fbsmg", ncd."q19_Fbsmmol", ncd."q19_Fbsdate",
+                       ncd."q20_Choleval", ncd."q20_Choledate",
+                       ncd."q21_Ketonval", ncd."q21_Ketondate",
+                       ncd."q22_Proteinval", ncd."q22_Proteindate",
+                       ncd."createdAt", ncd."updatedAt"
+                FROM public."PatientNcdQuestionnaire" ncd
+                WHERE ncd.id = @id
+                """;
+            await using var cmd = new NpgsqlCommand(v1Sql, v1);
+            cmd.Parameters.AddWithValue("id", ncdId);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            if (await r.ReadAsync(ct))
+            {
+                var createdAt = InspectorDbHelpers.GetUtc(r, 33);
+                v1UpdatedAt = InspectorDbHelpers.GetUtc(r, 34) ?? createdAt;
+                v1Status = ConflictRecordStatus.Active;
+
+                var mapped = Track2PatientSyncEngine.MapV1NcdToPatientFields(
+                    q1: InspectorDbHelpers.GetStr(r, 0), q2: InspectorDbHelpers.GetStr(r, 1),
+                    q3: InspectorDbHelpers.GetStr(r, 2), q4: InspectorDbHelpers.GetStr(r, 3),
+                    q5: InspectorDbHelpers.GetStr(r, 4), q6: InspectorDbHelpers.GetStr(r, 5),
+                    q7: InspectorDbHelpers.GetStr(r, 6), q8: InspectorDbHelpers.GetStr(r, 7),
+                    q9: InspectorDbHelpers.GetStr(r, 8), q10: InspectorDbHelpers.GetStr(r, 9),
+                    q11: InspectorDbHelpers.GetStr(r, 10), q12: InspectorDbHelpers.GetStr(r, 11),
+                    q13: InspectorDbHelpers.GetStr(r, 12), q14: InspectorDbHelpers.GetStr(r, 13),
+                    q15: InspectorDbHelpers.GetStr(r, 14), q16: InspectorDbHelpers.GetStr(r, 15),
+                    q17: InspectorDbHelpers.GetStr(r, 16), q18: InspectorDbHelpers.GetStr(r, 17),
+                    q19: InspectorDbHelpers.GetStr(r, 18), q20: InspectorDbHelpers.GetStr(r, 19),
+                    q21: InspectorDbHelpers.GetStr(r, 20), q22: InspectorDbHelpers.GetStr(r, 21),
+                    q23: InspectorDbHelpers.GetStr(r, 22), q24: InspectorDbHelpers.GetStr(r, 23),
+                    q19FbsMg: InspectorDbHelpers.GetStr(r, 24), q19FbsMmol: InspectorDbHelpers.GetStr(r, 25),
+                    q19FbsDate: InspectorDbHelpers.GetSafeDateOnly(r, 26),
+                    q20CholeVal: InspectorDbHelpers.GetStr(r, 27), q20CholeDate: InspectorDbHelpers.GetSafeDateOnly(r, 28),
+                    q21KetonVal: InspectorDbHelpers.GetStr(r, 29), q21KetonDate: InspectorDbHelpers.GetSafeDateOnly(r, 30),
+                    q22ProteinVal: InspectorDbHelpers.GetStr(r, 31), q22ProteinDate: InspectorDbHelpers.GetSafeDateOnly(r, 32));
+                v1Fields = Track2PatientSyncEngine.BuildPatientNcdCanonicalMap(mapped);
+            }
+        }
+
+        var v2Status = ConflictRecordStatus.Missing;
+        DateTimeOffset? v2UpdatedAt = null;
+        Dictionary<string, string?>? v2Fields = null;
+
+        if (await InspectorDbHelpers.TableExistsAsync(v2, "patient_ncd_questionnaires", ct))
+        {
+            const string v2Sql = """
+                SELECT qid1yn, qid2yn, qid3yn, qid4yn, qid5ynx, qid6yn, qid7yn, qid8yn,
+                       qid9yn, qid10yn, qid11yn, qid12yn, qid13yn, qid14yn, qid15yn, qid16yn,
+                       qid17abcde, qid18yn,
+                       qid19yn, qid19fbs_mgdl, qid19fbs_mmol, qid19fbs_date,
+                       qid20yn, qid20chole_val, qid20chole_date,
+                       qid21yn, qid21keton_val, qid21keton_date,
+                       qid22yn, qid22protein_val, qid22protein_date,
+                       qid23yn, qid24yn,
+                       created_at, updated_at, is_deleted
+                FROM public.patient_ncd_questionnaires
+                WHERE id = @id
+                """;
+            await using var cmd = new NpgsqlCommand(v2Sql, v2);
+            cmd.Parameters.AddWithValue("id", conflict.V2Id);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            if (await r.ReadAsync(ct))
+            {
+                var createdAt = InspectorDbHelpers.GetUtc(r, 33);
+                v2UpdatedAt = InspectorDbHelpers.GetUtc(r, 34) ?? createdAt;
+                var isDeleted = !r.IsDBNull(35) && r.GetBoolean(35);
+                v2Status = isDeleted ? ConflictRecordStatus.SoftDeleted : ConflictRecordStatus.Active;
+
+                v2Fields = Track2PatientSyncEngine.BuildPatientNcdCanonicalMap(new Track2PatientSyncEngine.MappedPatientNcdFields(
+                    Qid1Yn: InspectorDbHelpers.GetStr(r, 0), Qid2Yn: InspectorDbHelpers.GetStr(r, 1),
+                    Qid3Yn: InspectorDbHelpers.GetStr(r, 2), Qid4Yn: InspectorDbHelpers.GetStr(r, 3),
+                    Qid5Ynx: InspectorDbHelpers.GetStr(r, 4), Qid6Yn: InspectorDbHelpers.GetStr(r, 5),
+                    Qid7Yn: InspectorDbHelpers.GetStr(r, 6), Qid8Yn: InspectorDbHelpers.GetStr(r, 7),
+                    Qid9Yn: InspectorDbHelpers.GetStr(r, 8), Qid10Yn: InspectorDbHelpers.GetStr(r, 9),
+                    Qid11Yn: InspectorDbHelpers.GetStr(r, 10), Qid12Yn: InspectorDbHelpers.GetStr(r, 11),
+                    Qid13Yn: InspectorDbHelpers.GetStr(r, 12), Qid14Yn: InspectorDbHelpers.GetStr(r, 13),
+                    Qid15Yn: InspectorDbHelpers.GetStr(r, 14), Qid16Yn: InspectorDbHelpers.GetStr(r, 15),
+                    Qid17Abcde: InspectorDbHelpers.GetStr(r, 16), Qid18Yn: InspectorDbHelpers.GetStr(r, 17),
+                    Qid19Yn: InspectorDbHelpers.GetStr(r, 18), Qid19FbsMgdl: InspectorDbHelpers.GetDecNullable(r, 19),
+                    Qid19FbsMmol: InspectorDbHelpers.GetDecNullable(r, 20), Qid19FbsDate: InspectorDbHelpers.GetSafeDateOnly(r, 21),
+                    Qid20Yn: InspectorDbHelpers.GetStr(r, 22), Qid20CholeVal: InspectorDbHelpers.GetDecNullable(r, 23),
+                    Qid20CholeDate: InspectorDbHelpers.GetSafeDateOnly(r, 24),
+                    Qid21Yn: InspectorDbHelpers.GetStr(r, 25), Qid21KetonVal: InspectorDbHelpers.GetDecNullable(r, 26),
+                    Qid21KetonDate: InspectorDbHelpers.GetSafeDateOnly(r, 27),
+                    Qid22Yn: InspectorDbHelpers.GetStr(r, 28), Qid22ProteinVal: InspectorDbHelpers.GetDecNullable(r, 29),
+                    Qid22ProteinDate: InspectorDbHelpers.GetSafeDateOnly(r, 30),
+                    Qid23Yn: InspectorDbHelpers.GetStr(r, 31), Qid24Yn: InspectorDbHelpers.GetStr(r, 32)));
+            }
+        }
+
+        return new ConflictLiveSnapshot(v1Status, v2Status, v1UpdatedAt, v2UpdatedAt, v1Fields, v2Fields, Specs);
     }
 }
