@@ -968,6 +968,7 @@ export default function EncountersTimelineTab({
                         {/* Action Bar */}
                         {(() => {
                           const hasPrescriptions = (enc.prescriptions || []).length > 0;
+                          const hasDispensedPrescriptions = (enc.prescriptions || []).some((rx) => Boolean(rx.isDispensed));
                           const showSignedActions =
                             enc.isSigned &&
                             hasPrescriptions &&
@@ -1018,9 +1019,11 @@ export default function EncountersTimelineTab({
                                   ) : null}
                                   <Badge
                                     label={
-                                      hasPrescriptions
+                                      hasDispensedPrescriptions
                                         ? 'In Progress — Sign encounter to finalize & issue v2 E-Rx slip'
-                                        : 'In Progress — Sign encounter to finalize'
+                                        : hasPrescriptions
+                                          ? 'Draft — Sign encounter to validate Rx'
+                                          : 'In Progress — Sign encounter to finalize'
                                     }
                                     variant="warning"
                                     size="sm"
