@@ -2008,6 +2008,115 @@ public sealed class Track1ClinicSyncIntegrationTests
         Assert.NotNull(await ScalarStringAsync(v2, $"""SELECT "PortalAttestedAt"::text FROM public."MedicalCertificates" WHERE "Id" = '{nativeMcId}'"""));
     }
 
+    [Fact]
+    public async Task Issue344_StandaloneVitals_BlankPreAssessSkip_And_MultiSerialDispensedInProgressRx_SyncWithFullParity()
+    {
+        await using var fx = await CreateInitializedTrack1FixtureAsync();
+        var binding = await CreateClinicBindingAsync(fx, "Issue 344 Parity Clinic");
+
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, $"""
+            INSERT INTO public."User" (id, "firstName", "lastName", email, mobile, gender, dob, "isActive")
+            VALUES (9344, 'Clinic', 'Z', 'clinicz@ustp.test', '09173440004', 'FEMALE', '1999-04-04', true);
+
+            INSERT INTO public."ClinicPatient" (id, "clinicId", "patientId")
+            VALUES (93440, {V1ClinicId}, 9344);
+
+            INSERT INTO public."Appointment" (id, "clinicId", subject, complaint, "createdAt", "updatedAt")
+            VALUES (93441, {V1ClinicId}, 'Checkup', 'Routine', '2026-09-09T08:00:00Z', '2026-09-09T08:00:00Z');
+
+            INSERT INTO public."AppointmentRequester" (id, "appointmentId", "userId") VALUES (93441, 93441, 9344);
+
+            INSERT INTO public."AppointmentAttribute" (id, "appointmentId", date, "timeStart", "maxDuration", status, "isWalkIn")
+            VALUES (93441, 93441, '2026-09-09', '08:00', 30, 'COMPLETED', false);
+
+            -- Newer all-blank PreAssessmentNote stub on appointment 93441 (must NOT create blank PatientVitals row)
+            INSERT INTO public."PreAssessmentNote" (id, "clinicId", "appointmentId", assessment, "homeInstructions", remarks, "createdAt", "updatedAt")
+            VALUES (93442, {V1ClinicId}, 93441, '   ', '', NULL, '2026-09-09T08:05:00Z', '2026-09-09T08:05:00Z');
+
+            -- Standalone VitalSign (consultationTicketId IS NULL) with full measurements including respRate=16
+            INSERT INTO public."VitalSign" (
+                id, "userId", "consultationTicketId", "dateTaken", height, weight, bmi,
+                "bpSystolic", "bpDiastolic", "pulseRate", temp, spo2, "respRate", notes, "createdAt", "updatedAt"
+            ) VALUES (
+                93443, 9344, NULL, '2026-02-02T09:00:00Z', 160, 50, 19.53,
+                120, 80, 72, 36.0, 99, 16, 'Standalone triage vitals', '2026-02-02T09:00:00Z', '2026-02-02T09:00:00Z'
+            );
+
+            -- Historical In Progress (PROCESSING) consultation ticket with TWO dispensed prescriptions (#EZDN83DH1 and #EZ4E7JDH4)
+            INSERT INTO public."ConsultationTicket" (
+                id, "clinicId", "clinicPatientId", "appointmentId", subject, "isActive", "createdAt", "updatedAt"
+            ) VALUES (
+                53968, {V1ClinicId}, 93440, 93441, 'Checkup', true, '2026-09-09T08:10:00Z', '2026-09-21T10:00:00Z'
+            );
+            INSERT INTO public."ConsultationTicketAttribute" (id, "consultationTicketId", status)
+            VALUES (53968, 53968, 'PROCESSING');
+
+            -- Rx 1: standard ClinicPatient.id reference (#EZDN83DH1)
+            INSERT INTO public."Prescription" (id, "clinicId", "patientId", "consultationTicketId", "serialNumber", remarks, "isActive")
+            VALUES (7001, {V1ClinicId}, 93440, 53968, 'EZDN83DH1', 'Post-op med', true);
+
+            -- Rx 2: polymorphic User.id reference (#EZ4E7JDH4)
+            INSERT INTO public."Prescription" (id, "clinicId", "patientId", "consultationTicketId", "serialNumber", remarks, "isActive")
+            VALUES (7002, {V1ClinicId}, 9344, 53968, 'EZ4E7JDH4', 'Post-op Medications', true);
+
+            INSERT INTO public."Medicine" (id, "prescriptionId", name, "genericName", dosage, frequency, unit, qty, "isActive")
+            VALUES
+                (7101, 7001, 'Vitamins IV', 'VITAMINS INTRAVENOUS, WATER-SOLUBLE', '1 mL', 'OD', 'VIAL', 1, true),
+                (7102, 7002, 'Paracetamol Supp', 'PARACETAMOL', '250 mg', 'q6h PRN', 'SUPPOSITORY', 4, true);
+
+            INSERT INTO public."MedicineDispenseRecord" (id, "medicineId", "isDispensed", "dateDispensed", "dispensingPersonnel")
+            VALUES
+                (7201, 7101, true, '2026-09-21T09:00:00Z', 'RPh One'),
+                (7202, 7102, true, '2026-09-09T11:00:00Z', 'RPh Two');
+            """);
+
+        var run = await fx.Coordinator.ExecuteAsync(
+            binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false,
+            triggeredBy: "test-issue-344", ct: CancellationToken.None);
+        Assert.Equal(SyncRunStatus.Completed, run.Status);
+
+        await using var v2 = new NpgsqlConnection(fx.ClinicConnectionString);
+        await v2.OpenAsync();
+
+        var patientId = DeterministicUuid.ClinicPatientId(V2ClinicId, 9344);
+        var vitalId = DeterministicUuid.SharedVitalsId(V2ClinicId, 93443);
+        var consultId = DeterministicUuid.SharedConsultationId(V2ClinicId, 53968);
+        var rx1Id = DeterministicUuid.SharedPrescriptionId(V2ClinicId, 7101);
+        var rx2Id = DeterministicUuid.SharedPrescriptionId(V2ClinicId, 7102);
+
+        // 1. Only the real standalone VitalSign row exists (blank PreAssessmentNote was NOT inserted) and RR=16 migrated
+        Assert.Equal(1L, await ScalarInt64Async(v2, $"""SELECT COUNT(*) FROM public."PatientVitals" WHERE "PatientId" = '{patientId}' AND "IsDeleted" = false"""));
+        Assert.Equal("16", await ScalarStringAsync(v2, $"""SELECT "RespiratoryRateBreathsPerMin"::text FROM public."PatientVitals" WHERE "Id" = '{vitalId}'"""));
+        Assert.Equal("120", await ScalarStringAsync(v2, $"""SELECT "SystolicBp"::text FROM public."PatientVitals" WHERE "Id" = '{vitalId}'"""));
+
+        // 2. PROCESSING consultation remains IsSigned=false (Option A) while receiving primary serial + DispensedExternally + NULL PortalAttestedAt
+        Assert.Equal("false", await ScalarStringAsync(v2, $"""SELECT "IsSigned"::text FROM public."Consultations" WHERE "Id" = '{consultId}'"""));
+        Assert.Equal("EZDN83DH1", await ScalarStringAsync(v2, $"""SELECT "PrescriptionNumber" FROM public."Consultations" WHERE "Id" = '{consultId}'"""));
+        Assert.Equal("DispensedExternally", await ScalarStringAsync(v2, $"""SELECT "RxDispenseStatus" FROM public."Consultations" WHERE "Id" = '{consultId}'"""));
+        Assert.Null(await ScalarStringAsync(v2, $"""SELECT "PortalAttestedAt"::text FROM public."Consultations" WHERE "Id" = '{consultId}'"""));
+
+        // 3. Both dispensed prescriptions (including polymorphic User.id Rx 2) persisted their v1 serial numbers
+        Assert.Equal("EZDN83DH1", await ScalarStringAsync(v2, $"""SELECT "UniquePrescriptionSecurityCode" FROM public."Prescriptions" WHERE "Id" = '{rx1Id}'"""));
+        Assert.Equal("EZ4E7JDH4", await ScalarStringAsync(v2, $"""SELECT "UniquePrescriptionSecurityCode" FROM public."Prescriptions" WHERE "Id" = '{rx2Id}'"""));
+        Assert.Equal(2L, await ScalarInt64Async(v2, $"""SELECT COUNT(*) FROM public."ClinicDispensingLogs" WHERE "ConsultationEncounterId" = '{consultId}' AND "IsDeleted" = false"""));
+
+        // 4. Updating respRate in v1 and running ForceRemigrate updates RespiratoryRateBreathsPerMin in v2
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, """UPDATE public."VitalSign" SET "respRate" = 18 WHERE id = 93443;""");
+        var remigrateRun = await fx.Coordinator.ExecuteAsync(
+            binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: true,
+            triggeredBy: "test-issue-344-remigrate", ct: CancellationToken.None,
+            request: new RunSyncRequest(ForceRemigrate: true));
+        Assert.Equal(SyncRunStatus.Completed, remigrateRun.Status);
+        Assert.Equal("18", await ScalarStringAsync(v2, $"""SELECT "RespiratoryRateBreathsPerMin"::text FROM public."PatientVitals" WHERE "Id" = '{vitalId}'"""));
+
+        // 5. Parity report matches on PatientVitals, Consultations, Prescriptions, and ClinicDispensingLogs
+        var parity = await fx.Coordinator.GetParityReportAsync(binding.Id, CancellationToken.None);
+        Assert.True(parity.Checks.Single(c => c.EntityType == "PatientVitals").IsMatched);
+        Assert.True(parity.Checks.Single(c => c.EntityType == "Consultations").IsMatched);
+        Assert.True(parity.Checks.Single(c => c.EntityType == "Prescriptions").IsMatched);
+        Assert.True(parity.Checks.Single(c => c.EntityType == "ClinicDispensingLogs").IsMatched);
+    }
+
     private static async Task<Pg17TestFixture> CreateInitializedTrack1FixtureAsync()
     {
         var fx = new Pg17TestFixture();
@@ -2423,6 +2532,7 @@ public sealed class Track1ClinicSyncIntegrationTests
                 "IsSigned" BOOLEAN NOT NULL, "SignedAt" TIMESTAMPTZ, "VisitWorkflowMode" VARCHAR(30) NOT NULL, "IsYakapEligible" BOOLEAN NOT NULL,
                 "PhilHealthCaseNo" VARCHAR(50), "PhilHealthSoapTransNo" VARCHAR(50), "PhilHealthAtc" VARCHAR(50), "IsWalkedIn" BOOLEAN NOT NULL,
                 "ServiceDeliveryMethod" VARCHAR(30) NOT NULL, "RxDispenseStatus" VARCHAR(30) NOT NULL, "RxStage" VARCHAR(30) NOT NULL, "RosCategory" VARCHAR(100),
+                "PrescriptionNumber" TEXT, "RxPublicVerificationToken" TEXT, "RxDispensedAt" TIMESTAMPTZ, "PortalAttestedAt" TIMESTAMPTZ,
                 "HasCoPayment" BOOLEAN NOT NULL DEFAULT FALSE, "CoPaymentAmount" NUMERIC(12,2), "HomeInstructions" TEXT,
                 "DiagnosticServicesOption" VARCHAR(10), "OtherMedicalAdviceSpec" VARCHAR(500), "PhilHealthManagementCodes" TEXT,
                 "CreatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "CreatedBy" TEXT, "UpdatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "UpdatedBy" TEXT,
@@ -2453,7 +2563,7 @@ public sealed class Track1ClinicSyncIntegrationTests
                 "PrescriptionDate" DATE NOT NULL, "PrescribingPhysicianName" VARCHAR(200) NOT NULL, "PrescribingPhysicianPrcNo" VARCHAR(50),
                 "IsDispensed" BOOLEAN NOT NULL, "DispensedQuantity" INT, "DispensedDate" DATE, "DispensingPersonnel" TEXT,
                 "IsGamotCovered" BOOLEAN NOT NULL DEFAULT FALSE, "IsClinicDispensed" BOOLEAN NOT NULL, "ClinicDispensedAt" TIMESTAMPTZ, "ClinicDispensedBy" VARCHAR(150), "ClinicDispensedQuantity" INT,
-                "RosCategory" VARCHAR(100),
+                "RosCategory" VARCHAR(100), "UniquePrescriptionSecurityCode" TEXT,
                 "CreatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "CreatedBy" TEXT, "UpdatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "UpdatedBy" TEXT,
                 "IsDeleted" BOOLEAN NOT NULL DEFAULT FALSE, "TenantId" TEXT NOT NULL, "ClinicId" UUID NOT NULL
             );

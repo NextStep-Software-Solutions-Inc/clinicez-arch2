@@ -499,4 +499,122 @@ public sealed class DocumentAttestationBackfillAndLogoTests
         Encoding.ASCII.GetString(pdfBytes).Should().StartWith("%PDF-");
         fetchedUris.Should().ContainSingle(u => u.AbsoluteUri == "https://cdn.metro.ph/workspace-logo.png");
     }
+
+    [Fact]
+    public async Task Backfill_AttestsDispensedUnsignedV1DraftAndMultipleDistinctRxSerials()
+    {
+        var dbName = $"Issue344_MultiSerial_Rx_{Guid.NewGuid():N}";
+        var clinicId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid().ToString("D");
+        var securityService = new DocumentSecurityService();
+
+        await using var provider = BuildServiceProvider(dbName, clinicId, tenantId, securityService);
+
+        var consultId = Guid.NewGuid();
+        var patientId = Guid.NewGuid();
+        var dispensedAt = new DateTime(2026, 9, 21, 9, 0, 0, DateTimeKind.Utc);
+
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.Settings.Add(new FacilitySettings
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                ClinicName = "USTP Medical Clinic - CDO"
+            });
+
+            var encounter = new ConsultationEncounter
+            {
+                Id = consultId,
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                PatientId = patientId,
+                PatientName = "Z, Clinic",
+                DoctorId = Guid.NewGuid(),
+                DoctorName = "Dr. USTP",
+                DoctorPrcLicense = "PRC-77777",
+                EncounterDate = new DateTime(2026, 9, 9, 8, 10, 0, DateTimeKind.Utc),
+                PrescriptionNumber = "EZDN83DH1",
+                RxDispenseStatus = PrescriptionDispenseStatus.DispensedExternally,
+                RxDispensedAt = dispensedAt,
+                IsSigned = false, // Historical In Progress v1 ticket with already-dispensed Rx
+                PortalAttestedAt = null
+            };
+            encounter.Prescriptions.Add(new PrescriptionItem
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                ConsultationEncounterId = consultId,
+                GenericName = "VITAMINS INTRAVENOUS",
+                Dosage = "1 mL",
+                Form = "VIAL",
+                Sig = "1 mL OD",
+                Quantity = 1,
+                UniquePrescriptionSecurityCode = "EZDN83DH1",
+                IsDispensed = true,
+                IsClinicDispensed = true,
+                ClinicDispensedAt = dispensedAt
+            });
+            encounter.Prescriptions.Add(new PrescriptionItem
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                ConsultationEncounterId = consultId,
+                GenericName = "PARACETAMOL",
+                Dosage = "250 mg",
+                Form = "SUPPOSITORY",
+                Sig = "250 mg q6h PRN",
+                Quantity = 4,
+                UniquePrescriptionSecurityCode = "EZ4E7JDH4",
+                IsDispensed = true,
+                IsClinicDispensed = true,
+                ClinicDispensedAt = new DateTime(2026, 9, 9, 11, 0, 0, DateTimeKind.Utc)
+            });
+
+            db.Consultations.Add(encounter);
+            await db.SaveChangesAsync();
+        }
+
+        // Act
+        var hostedService = new ClinicPortalStartupBackfillHostedService(
+            provider,
+            NullLogger<ClinicPortalStartupBackfillHostedService>.Instance);
+
+        var attestedCount = await hostedService.BackfillPendingDocumentAttestationsAsync(CancellationToken.None);
+
+        // Assert: BOTH #EZDN83DH1 and #EZ4E7JDH4 are attested with distinct SourceDocumentIds and DISPENSED status
+        attestedCount.Should().Be(2);
+
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var outboxRows = await db.InteropOutbox
+                .Where(m => m.Type == InteropTypes.DocumentAttestationPublished)
+                .ToListAsync();
+
+            outboxRows.Should().HaveCount(2);
+            var payloads = outboxRows
+                .Select(m => InteropEnvelope.FromJson(m.EnvelopeJson).GetPayload<DocumentAttestationPublishedPayload>())
+                .ToList();
+
+            payloads.Select(p => p.DocumentNumber).Should().BeEquivalentTo(["EZDN83DH1", "EZ4E7JDH4"]);
+            payloads.Select(p => p.SourceDocumentId).Distinct().Should().HaveCount(2);
+            payloads.Should().OnlyContain(p =>
+                p.DocumentKind == "rx" &&
+                p.Status == "DISPENSED" &&
+                p.IsAlreadyDispensed &&
+                p.TenantId == tenantId &&
+                p.SecurityDigest.StartsWith(DocumentSecurityService.SecurityDigestPrefix));
+
+            var updated = await db.Consultations.IgnoreQueryFilters().SingleAsync(c => c.Id == consultId);
+            updated.PortalAttestedAt.Should().NotBeNull();
+        }
+
+        // Idempotent second run enqueues 0 more messages
+        (await hostedService.BackfillPendingDocumentAttestationsAsync(CancellationToken.None)).Should().Be(0);
+    }
 }

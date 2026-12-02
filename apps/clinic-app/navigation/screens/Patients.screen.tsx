@@ -2954,6 +2954,19 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         }
         onViewPrescriptionSlip={handleViewPrescriptionSlip}
         onOpenExternalDispense={handleOpenExternalDispense}
+        onResumeDraftConsultation={(consultation) => {
+          if (!selectedPatient) return;
+          handleCloseChart();
+          navigation.navigate('Consultations', {
+            consultationId: consultation.id,
+            queueId: consultation.queueItemId ?? undefined,
+            queueItemId: consultation.queueItemId ?? undefined,
+            patientId: selectedPatient.id,
+            patientName: selectedPatient.fullName,
+            directVisitMode: consultation.isYakapEligible ? 'yakap' : 'regular',
+          });
+          notify.info('Opening in-progress encounter in consultation workstation');
+        }}
         onViewLabSlip={handleViewSlip}
         onAttachExternalResult={handleOpenAttach}
         onUploadDocument={() => setUploadDocModalVisible(true)}

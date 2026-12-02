@@ -30,6 +30,7 @@ export default function ChartTabContentView(props: ChartLayoutProps) {
     onRefreshChart,
     onViewPrescriptionSlip,
     onOpenExternalDispense,
+    onResumeDraftConsultation,
     onViewLabSlip,
     onAttachExternalResult,
     onUploadDocument,
@@ -77,8 +78,10 @@ export default function ChartTabContentView(props: ChartLayoutProps) {
           patient={patient}
           patientId={patient?.id}
           consultations={patientChart?.consultations || []}
+          draftConsultations={patientChart?.draftConsultations || []}
           onViewPrescriptionSlip={onViewPrescriptionSlip}
           onOpenExternalDispense={onOpenExternalDispense}
+          onResumeDraftConsultation={onResumeDraftConsultation}
           onRefreshChart={onRefreshChart}
         />
       )}

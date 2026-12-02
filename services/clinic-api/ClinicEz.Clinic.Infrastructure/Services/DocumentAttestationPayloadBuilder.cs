@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -155,8 +156,12 @@ public static class DocumentAttestationPayloadBuilder
     {
         var tenantId = ResolveCanonicalTenantId(encounter.TenantId, settings);
         var issuedAt = encounter.SignedAt ?? encounter.EncounterDate;
-        var rxNumber = encounter.PrescriptionNumber
-            ?? $"RX-{encounter.EncounterDate:yyyyMMdd}-{encounter.Id.ToString("N")[..6].ToUpper()}";
+        var firstSerial = encounter.Prescriptions
+            .Select(p => p.UniquePrescriptionSecurityCode?.Trim())
+            .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+        var rxNumber = !string.IsNullOrWhiteSpace(encounter.PrescriptionNumber)
+            ? encounter.PrescriptionNumber.Trim()
+            : (firstSerial ?? $"RX-{encounter.EncounterDate:yyyyMMdd}-{encounter.Id.ToString("N")[..6].ToUpper()}");
 
         var digest = securityService.ComputeDocumentDigest(
             tenantId,
@@ -174,8 +179,18 @@ public static class DocumentAttestationPayloadBuilder
 
         var tokenHash = Convert.ToHexString(
             SHA256.HashData(Encoding.UTF8.GetBytes(encounter.RxPublicVerificationToken))).ToLowerInvariant();
+        var hasDispensedItems = encounter.Prescriptions.Any(p => p.IsDispensed || p.IsClinicDispensed);
         var isAlreadyDispensed = encounter.RxDispenseStatus is
-            PrescriptionDispenseStatus.DispensedAtPartnerPharmacy or PrescriptionDispenseStatus.DispensedExternally;
+            PrescriptionDispenseStatus.DispensedAtPartnerPharmacy or PrescriptionDispenseStatus.DispensedExternally
+            || hasDispensedItems;
+        var dispensedAtUtc = encounter.RxDispensedAt
+            ?? encounter.Prescriptions
+                .Where(p => p.ClinicDispensedAt.HasValue)
+                .Select(p => p.ClinicDispensedAt)
+                .Max();
+        var effectiveDispenseStatus = isAlreadyDispensed && encounter.RxDispenseStatus == PrescriptionDispenseStatus.Issued
+            ? PrescriptionDispenseStatus.DispensedExternally.ToString()
+            : encounter.RxDispenseStatus.ToString();
 
         return new DocumentAttestationPublishedPayload
         {
@@ -197,12 +212,101 @@ public static class DocumentAttestationPayloadBuilder
             ExpiresAtUtc = issuedAt.AddDays(30),
             Status = encounter.IsDeleted ? "REVOKED" : (isAlreadyDispensed ? "DISPENSED" : "VALID"),
             IsAlreadyDispensed = isAlreadyDispensed,
-            DispenseStatus = encounter.RxDispenseStatus.ToString(),
+            DispenseStatus = effectiveDispenseStatus,
             DispensedPharmacyName = encounter.RxDispensedPharmacyName ?? encounter.RxPharmacyName,
-            DispensedAtUtc = encounter.RxDispensedAt,
+            DispensedAtUtc = dispensedAtUtc,
             HasDangerousDrug = encounter.Prescriptions.Any(p => p.IsDangerousDrug),
             ItemCount = encounter.Prescriptions.Count
         };
+    }
+
+    /// <summary>
+    /// Builds the primary prescription attestation for <paramref name="encounter"/> plus companion
+    /// attestations for any additional distinct legacy v1 prescription serial numbers stored in
+    /// <see cref="PrescriptionItem.UniquePrescriptionSecurityCode"/> (e.g. a single v1 consultation
+    /// issuing multiple separate prescription headers such as #EZDN83DH1 and #EZ4E7JDH4).
+    /// </summary>
+    public static IReadOnlyList<DocumentAttestationPublishedPayload> BuildPrescriptions(
+        ConsultationEncounter encounter,
+        FacilitySettings? settings,
+        IDocumentSecurityService securityService)
+    {
+        var primary = BuildPrescription(encounter, settings, securityService);
+        var results = new List<DocumentAttestationPublishedPayload> { primary };
+
+        if (encounter.Prescriptions.Count == 0)
+        {
+            return results;
+        }
+
+        var secondaryGroups = encounter.Prescriptions
+            .Where(p => !string.IsNullOrWhiteSpace(p.UniquePrescriptionSecurityCode))
+            .GroupBy(p => p.UniquePrescriptionSecurityCode!.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Where(g => !string.Equals(g.Key, primary.DocumentNumber, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
+
+        var issuedAt = encounter.SignedAt ?? encounter.EncounterDate;
+
+        foreach (var group in secondaryGroups)
+        {
+            var serialNumber = group.Key;
+            var groupItems = group.ToList();
+            var groupDispensed = groupItems.Any(p => p.IsDispensed || p.IsClinicDispensed)
+                || encounter.RxDispenseStatus is PrescriptionDispenseStatus.DispensedAtPartnerPharmacy or PrescriptionDispenseStatus.DispensedExternally;
+            var groupDispensedAt = groupItems
+                .Where(p => p.ClinicDispensedAt.HasValue)
+                .Select(p => p.ClinicDispensedAt)
+                .Max() ?? encounter.RxDispensedAt;
+
+            var secondaryDigest = securityService.ComputeDocumentDigest(
+                primary.TenantId,
+                "PRESCRIPTION",
+                serialNumber,
+                encounter.PatientId,
+                encounter.DoctorPrcLicense ?? "PHYSICIAN",
+                issuedAt);
+
+            results.Add(new DocumentAttestationPublishedPayload
+            {
+                SourceDocumentId = DeriveSecondaryRxAttestationId(encounter.Id, serialNumber),
+                TenantId = primary.TenantId,
+                FacilityId = encounter.ClinicId,
+                DocumentKind = "rx",
+                DocumentNumber = serialNumber,
+                SecurityDigest = secondaryDigest,
+                VerificationTokenHash = null,
+                ClinicName = primary.ClinicName,
+                ClinicAddress = primary.ClinicAddress,
+                ClinicContact = primary.ClinicContact,
+                DoctorName = encounter.DoctorName,
+                DoctorPrcLicense = encounter.DoctorPrcLicense,
+                DoctorPtr = encounter.DoctorPtr,
+                DoctorS2License = encounter.DoctorS2License,
+                IssuedAtUtc = issuedAt,
+                ExpiresAtUtc = issuedAt.AddDays(30),
+                Status = encounter.IsDeleted ? "REVOKED" : (groupDispensed ? "DISPENSED" : "VALID"),
+                IsAlreadyDispensed = groupDispensed,
+                DispenseStatus = groupDispensed ? PrescriptionDispenseStatus.DispensedExternally.ToString() : encounter.RxDispenseStatus.ToString(),
+                DispensedPharmacyName = encounter.RxDispensedPharmacyName ?? encounter.RxPharmacyName,
+                DispensedAtUtc = groupDispensedAt,
+                HasDangerousDrug = groupItems.Any(p => p.IsDangerousDrug),
+                ItemCount = groupItems.Count
+            });
+        }
+
+        return results;
+    }
+
+    public static Guid DeriveSecondaryRxAttestationId(Guid encounterId, string serialNumber)
+    {
+        var input = $"clinicez:rx-secondary:{encounterId:D}:{serialNumber.Trim().ToUpperInvariant()}";
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+        var guidBytes = new byte[16];
+        Array.Copy(hash, 0, guidBytes, 0, 16);
+        // Set RFC 4122 version 5 / variant bits for deterministic UUID hygiene
+        guidBytes[6] = (byte)((guidBytes[6] & 0x0F) | 0x50);
+        guidBytes[8] = (byte)((guidBytes[8] & 0x3F) | 0x80);
+        return new Guid(guidBytes);
     }
 
     public static DocumentAttestationPublishedPayload BuildLabOrder(

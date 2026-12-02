@@ -161,6 +161,7 @@ export interface ChartLayoutProps {
   // Clinical Tab Action Handlers
   onViewPrescriptionSlip?: (consultation: ConsultationRecord) => void;
   onOpenExternalDispense?: (consultation: ConsultationRecord) => void;
+  onResumeDraftConsultation?: (consultation: ConsultationRecord) => void;
   onViewLabSlip?: (orderId: string) => void;
   onAttachExternalResult?: (orderId: string) => void;
   onUploadDocument?: () => void;
@@ -207,6 +208,7 @@ export interface PatientChartModalProps {
   // Tab Action Handlers
   onViewPrescriptionSlip?: (consultation: ConsultationRecord) => void;
   onOpenExternalDispense?: (consultation: ConsultationRecord) => void;
+  onResumeDraftConsultation?: (consultation: ConsultationRecord) => void;
   onViewLabSlip?: (orderId: string) => void;
   onAttachExternalResult?: (orderId: string) => void;
   onUploadDocument?: () => void;

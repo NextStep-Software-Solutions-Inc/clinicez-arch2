@@ -376,4 +376,115 @@ public class SignConsultationProcedureBayGuardTests
         result.SignedAt.Should().NotBeNull();
         queueItem.Status.Should().Be(QueueStatus.Completed);
     }
+
+    [Fact]
+    public async Task SignConsultation_OnMigratedDispensedDraft_PreservesSerialNumberDispenseStatusAndTimestamp()
+    {
+        // Arrange
+        var clinicId = Guid.NewGuid();
+        var tenantId = "tenant_test";
+        var encounterId = Guid.NewGuid();
+        var doctorId = Guid.NewGuid();
+        var patientId = Guid.NewGuid();
+        var queueItemId = Guid.NewGuid();
+        var rxId = Guid.NewGuid();
+        var originalDispensedAt = new DateTime(2026, 9, 21, 9, 0, 0, DateTimeKind.Utc);
+
+        var clinicContext = Substitute.For<IClinicContext>();
+        clinicContext.ClinicId.Returns(clinicId);
+        clinicContext.TenantId.Returns(tenantId);
+
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(clinicContext);
+        var consultationRepo = TestDbHelper.CreateRepository<ConsultationEncounter>(context, sieve);
+        var staffRepo = TestDbHelper.CreateRepository<StaffMember>(context, sieve);
+        var queueRepo = TestDbHelper.CreateRepository<QueueItem>(context, sieve);
+        var apptRepo = TestDbHelper.CreateRepository<Appointment>(context, sieve);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+        var dispRepo = TestDbHelper.CreateRepository<ClinicDispensingLog>(context, sieve);
+
+        await context.QueueItems.AddAsync(new QueueItem
+        {
+            Id = queueItemId,
+            TenantId = tenantId,
+            ClinicId = clinicId,
+            QueueNumber = "V1-C53968",
+            QueueDate = new DateOnly(2026, 2, 2),
+            PatientId = patientId,
+            PatientName = "Z, Clinic",
+            Status = QueueStatus.Completed
+        });
+
+        var encounter = new ConsultationEncounter
+        {
+            Id = encounterId,
+            TenantId = tenantId,
+            ClinicId = clinicId,
+            QueueItemId = queueItemId,
+            PatientId = patientId,
+            PatientName = "Z, Clinic",
+            DoctorId = doctorId,
+            DoctorName = "Dr. Legacy",
+            EncounterDate = new DateTime(2026, 2, 2, 10, 0, 0, DateTimeKind.Utc),
+            PrescriptionNumber = "EZDN83DH1",
+            RxDispenseStatus = PrescriptionDispenseStatus.DispensedExternally,
+            RxDispensedAt = originalDispensedAt,
+            IsSigned = false
+        };
+        encounter.Prescriptions.Add(new PrescriptionItem
+        {
+            Id = rxId,
+            TenantId = tenantId,
+            ClinicId = clinicId,
+            ConsultationEncounterId = encounterId,
+            GenericName = "PARACETAMOL",
+            Dosage = "250 mg",
+            Form = "SUPPOSITORY",
+            Sig = "250 mg q6h PRN",
+            Quantity = 4,
+            UniquePrescriptionSecurityCode = "EZDN83DH1",
+            IsDispensed = true,
+            IsClinicDispensed = true,
+            ClinicDispensedQuantity = 4,
+            ClinicDispensedAt = originalDispensedAt,
+            ClinicDispensedBy = "RPh Legacy"
+        });
+        await context.Consultations.AddAsync(encounter);
+        await context.ClinicDispensingLogs.AddAsync(new ClinicDispensingLog
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            ClinicId = clinicId,
+            PatientId = patientId,
+            PatientName = "Z, Clinic",
+            QueueItemId = queueItemId,
+            ConsultationEncounterId = encounterId,
+            PrescriptionItemId = rxId,
+            ItemName = "PARACETAMOL",
+            QuantityDispensed = 4,
+            DispensedByStaffName = "RPh Legacy",
+            DispensedByRole = "ClinicStaff",
+            DispensedAt = originalDispensedAt
+        });
+        await context.SaveChangesAsync();
+
+        var handler = new SignConsultationCommandHandler(
+            consultationRepo, staffRepo, queueRepo, apptRepo, patientRepo, uow, clinicContext,
+            Substitute.For<IClinicIdentityProvider>(), Substitute.For<IPatientAppointmentPublisher>(),
+            Substitute.For<IPrescriptionPublisher>(), Phase3TestKit.Claims(), Phase3TestKit.Documents(context),
+            dispensingLogRepository: dispRepo);
+
+        // Act
+        var result = await handler.Handle(
+            new SignConsultationCommand(encounterId, PrcLicenseNumber: "PRC-V2-999"),
+            CancellationToken.None);
+
+        // Assert
+        result.IsSigned.Should().BeTrue();
+        encounter.PrescriptionNumber.Should().Be("EZDN83DH1");
+        encounter.RxDispenseStatus.Should().Be(PrescriptionDispenseStatus.DispensedExternally);
+        var rx = encounter.Prescriptions.Single();
+        rx.ClinicDispensedAt.Should().Be(originalDispensedAt);
+        rx.ClinicDispensedBy.Should().Be("RPh Legacy");
+        context.ClinicDispensingLogs.Count(d => d.PrescriptionItemId == rxId).Should().Be(1);
+    }
 }

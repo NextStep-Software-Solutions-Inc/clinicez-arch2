@@ -11,6 +11,7 @@ import Tabs from '../../ui/Tabs';
 import { useBreakpoint } from '../../../utils/useBreakpoint';
 import { formatLongAge } from '../../../utils/age';
 import PatientSummarySpine, { formatBloodTypeLabel } from '../PatientSummarySpine';
+import { selectLatestMeasuredVitals } from '../vitalsSelector';
 import ChartLayoutSwitcher from '../ChartLayoutSwitcher';
 import ChartTabContentView from '../ChartTabContentView';
 import { CHART_TABS, type ChartLayoutProps } from '../types';
@@ -180,7 +181,7 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
             <PatientSummarySpine
               patient={patient}
               chart={patientChart}
-              vitals={patientChart?.vitalsHistory?.[0]}
+              vitals={selectLatestMeasuredVitals(patientChart?.vitalsHistory)}
               loading={loadingChart}
               hideIdentityHeader
               defaultCollapsed={isCompact || activeTab === 'summary' || activeTab === 'dental'}

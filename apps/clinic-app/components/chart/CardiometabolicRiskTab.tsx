@@ -5,6 +5,7 @@ import { ThemedText, Button, Input, Icon, Badge, ErrorState, SkeletonList, Valid
 import Tabs, { type TabOption } from '../ui/Tabs';
 import Chip, { type ChipTone } from '../ui/Chip';
 import { CollapsibleSection } from './chartMotion';
+import { selectLatestMeasuredVitals } from './vitalsSelector';
 import { Alert } from '@utils/feedback';
 import {
   clinicService,
@@ -484,7 +485,7 @@ export default function CardiometabolicRiskTab({
 
   // Extract vitals and smoking status for clinical CVD calculation
   const pAny = patient as any;
-  const latestVitals = pAny.vitalsHistory && pAny.vitalsHistory.length > 0 ? pAny.vitalsHistory[0] : null;
+  const latestVitals = selectLatestMeasuredVitals(pAny.vitalsHistory);
   const isSmoker = pAny.socialHistory?.isSmoker ?? false;
 
   // Real-time calculation using the official cardiovascular risk stratification engine

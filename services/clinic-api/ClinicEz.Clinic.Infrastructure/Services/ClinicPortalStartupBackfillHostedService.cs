@@ -233,7 +233,8 @@ public sealed class ClinicPortalStartupBackfillHostedService : BackgroundService
             || await db.ReferralLetters.IgnoreQueryFilters().AsNoTracking()
                 .AnyAsync(r => !r.IsDeleted && r.IsSigned && r.PortalAttestedAt == null, stoppingToken)
             || await db.Consultations.IgnoreQueryFilters().AsNoTracking()
-                .AnyAsync(e => !e.IsDeleted && e.IsSigned && e.PortalAttestedAt == null &&
+                .AnyAsync(e => !e.IsDeleted && e.PortalAttestedAt == null &&
+                               (e.IsSigned || e.Prescriptions.Any(p => p.IsDispensed || p.IsClinicDispensed)) &&
                                (!string.IsNullOrEmpty(e.PrescriptionNumber) || e.Prescriptions.Any()), stoppingToken)
             || await db.LabOrders.IgnoreQueryFilters().AsNoTracking()
                 .AnyAsync(o => !o.IsDeleted && o.IsSigned && o.PortalAttestedAt == null, stoppingToken)
@@ -362,7 +363,8 @@ public sealed class ClinicPortalStartupBackfillHostedService : BackgroundService
         {
             var batch = await db.Consultations.IgnoreQueryFilters()
                 .Include(e => e.Prescriptions)
-                .Where(e => e.ClinicId == clinic.ClinicId && !e.IsDeleted && e.IsSigned && e.PortalAttestedAt == null &&
+                .Where(e => e.ClinicId == clinic.ClinicId && !e.IsDeleted && e.PortalAttestedAt == null &&
+                            (e.IsSigned || e.Prescriptions.Any(p => p.IsDispensed || p.IsClinicDispensed)) &&
                             (!string.IsNullOrEmpty(e.PrescriptionNumber) || e.Prescriptions.Any()))
                 .OrderBy(e => e.Id)
                 .Take(_attestationBatchSize)
@@ -371,21 +373,26 @@ public sealed class ClinicPortalStartupBackfillHostedService : BackgroundService
             if (batch.Count == 0) break;
 
             var attestedAt = DateTime.UtcNow;
+            var stagedInBatch = 0;
             foreach (var encounter in batch)
             {
-                var payload = DocumentAttestationPayloadBuilder.BuildPrescription(encounter, clinic, securityService);
-                publisher.Enqueue(
-                    InteropTypes.DocumentAttestationPublished,
-                    Party.ForFacility(payload.TenantId, encounter.ClinicId.ToString(), FacilityType.Clinic),
-                    Party.Portal,
-                    encounter.Id,
-                    payload);
+                var payloads = DocumentAttestationPayloadBuilder.BuildPrescriptions(encounter, clinic, securityService);
+                foreach (var payload in payloads)
+                {
+                    publisher.Enqueue(
+                        InteropTypes.DocumentAttestationPublished,
+                        Party.ForFacility(payload.TenantId, encounter.ClinicId.ToString(), FacilityType.Clinic),
+                        Party.Portal,
+                        payload.SourceDocumentId,
+                        payload);
+                    stagedInBatch++;
+                }
                 encounter.PortalAttestedAt = attestedAt;
             }
 
             await db.SaveChangesAsync(ct);
             db.ChangeTracker.Clear();
-            count += batch.Count;
+            count += stagedInBatch;
 
             if (batch.Count < _attestationBatchSize) break;
         }

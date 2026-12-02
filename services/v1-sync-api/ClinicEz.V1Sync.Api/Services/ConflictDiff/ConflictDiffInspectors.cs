@@ -841,6 +841,7 @@ public sealed class Track1PatientVitalsConflictInspector : IConflictDiffInspecto
         new("systolicBp", "Systolic BP (mmHg)", FieldSensitivity.ClinicalMeasurement),
         new("diastolicBp", "Diastolic BP (mmHg)", FieldSensitivity.ClinicalMeasurement),
         new("heartRateBpm", "Heart Rate (bpm)", FieldSensitivity.ClinicalMeasurement),
+        new("respiratoryRateBreathsPerMin", "Respiratory Rate (br/min)", FieldSensitivity.ClinicalMeasurement),
         new("temperatureCelsius", "Temperature (°C)", FieldSensitivity.ClinicalMeasurement),
         new("oxygenSaturationPercent", "Oxygen Saturation (%)", FieldSensitivity.ClinicalMeasurement),
         new("heightCm", "Height (cm)", FieldSensitivity.ClinicalMeasurement),
@@ -902,7 +903,8 @@ public sealed class Track1PatientVitalsConflictInspector : IConflictDiffInspecto
             const string v1Sql = """
                 SELECT vs."bpSystolic", vs."bpDiastolic", vs."pulseRate", vs.temp, vs.spo2,
                        vs.height, vs.weight, vs.bmi, vs.notes,
-                       vs."dateTaken", vs."createdAt", vs."updatedAt", vs."deletedAt", vs."isActive"
+                       vs."dateTaken", vs."createdAt", vs."updatedAt", vs."deletedAt", vs."isActive",
+                       vs."respRate"
                 FROM public."VitalSign" vs
                 WHERE vs.id = @id
                 """;
@@ -929,7 +931,8 @@ public sealed class Track1PatientVitalsConflictInspector : IConflictDiffInspecto
                     heightCm: SyncTransforms.SanitizePositiveNumeric6_2(InspectorDbHelpers.GetDecNullable(r, 5)),
                     weightKg: SyncTransforms.SanitizePositiveNumeric6_2(InspectorDbHelpers.GetDecNullable(r, 6)),
                     bmi: SyncTransforms.SanitizeBmi(InspectorDbHelpers.GetDecNullable(r, 7)),
-                    notes: SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 8)));
+                    notes: SyncTransforms.Clean(InspectorDbHelpers.GetStr(r, 8)),
+                    respiratoryRateBreathsPerMin: r.IsDBNull(14) ? null : r.GetInt32(14));
             }
         }
 
@@ -941,7 +944,8 @@ public sealed class Track1PatientVitalsConflictInspector : IConflictDiffInspecto
         {
             const string v2Sql = """
                 SELECT "SystolicBp","DiastolicBp","HeartRateBpm","TemperatureCelsius","OxygenSaturationPercent",
-                       "HeightCm","WeightKg","Bmi","Notes","CreatedAt","UpdatedAt","IsDeleted"
+                       "HeightCm","WeightKg","Bmi","Notes","CreatedAt","UpdatedAt","IsDeleted",
+                       "RespiratoryRateBreathsPerMin"
                 FROM public."PatientVitals"
                 WHERE "Id" = @id
                 """;
@@ -964,7 +968,8 @@ public sealed class Track1PatientVitalsConflictInspector : IConflictDiffInspecto
                     heightCm: r.IsDBNull(5) ? null : r.GetDecimal(5),
                     weightKg: r.IsDBNull(6) ? null : r.GetDecimal(6),
                     bmi: r.IsDBNull(7) ? null : r.GetDecimal(7),
-                    notes: InspectorDbHelpers.GetStr(r, 8));
+                    notes: InspectorDbHelpers.GetStr(r, 8),
+                    respiratoryRateBreathsPerMin: r.IsDBNull(12) ? null : r.GetInt32(12));
             }
         }
 

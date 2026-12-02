@@ -4,6 +4,7 @@ import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Icon, EmptyState, Button, StatCard, type BadgeVariant } from '../ui';
 import { ensureChartMotionStyles } from './chartMotion';
 import { collectOngoingMedications } from './ongoingMedications';
+import { selectLatestMeasuredVitals } from './vitalsSelector';
 import PatientOtcDispensingCard from './PatientOtcDispensingCard';
 import { stripMarkdownSingleLine } from '../../utils/markdown';
 
@@ -230,7 +231,7 @@ export default function ExecutiveSummaryTab({
   const activePrescriptions = useMemo(() => collectOngoingMedications(chart), [chart]);
 
   // Latest vitals and recent labs
-  const latestVitals: TriageVitals | null = chart?.vitalsHistory?.[0] || null;
+  const latestVitals: TriageVitals | null = selectLatestMeasuredVitals(chart?.vitalsHistory);
   const recentLabs: ClinicLabOrderRecord[] = useMemo(() => {
     return (chart?.labOrdersHistory || []).slice(0, 3);
   }, [chart?.labOrdersHistory]);

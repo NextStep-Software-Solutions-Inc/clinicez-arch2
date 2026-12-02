@@ -288,20 +288,29 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
             if (!WasEverSigned(entry, encounter.IsSigned)) continue;
             if (string.IsNullOrWhiteSpace(encounter.PrescriptionNumber) && encounter.Prescriptions.Count == 0) continue;
 
-            if (alreadyStaged.Contains((InteropTypes.DocumentAttestationPublished, encounter.Id))) continue;
-
             var settings = await GetClinicSettingsAsync(db, encounter.ClinicId, clinicSettingsCache, cancellationToken);
-            var payload = DocumentAttestationPayloadBuilder.BuildPrescription(encounter, settings, _securityService);
+            var payloads = DocumentAttestationPayloadBuilder.BuildPrescriptions(encounter, settings, _securityService);
 
-            publisher.Enqueue(
-                InteropTypes.DocumentAttestationPublished,
-                Party.ForFacility(payload.TenantId, encounter.ClinicId.ToString(), FacilityType.Clinic),
-                Party.Portal,
-                encounter.Id,
-                payload);
+            var stagedAny = false;
+            foreach (var payload in payloads)
+            {
+                if (alreadyStaged.Contains((InteropTypes.DocumentAttestationPublished, payload.SourceDocumentId))) continue;
 
-            encounter.PortalAttestedAt = attestedNowUtc;
-            alreadyStaged.Add((InteropTypes.DocumentAttestationPublished, encounter.Id));
+                publisher.Enqueue(
+                    InteropTypes.DocumentAttestationPublished,
+                    Party.ForFacility(payload.TenantId, encounter.ClinicId.ToString(), FacilityType.Clinic),
+                    Party.Portal,
+                    payload.SourceDocumentId,
+                    payload);
+
+                alreadyStaged.Add((InteropTypes.DocumentAttestationPublished, payload.SourceDocumentId));
+                stagedAny = true;
+            }
+
+            if (stagedAny)
+            {
+                encounter.PortalAttestedAt = attestedNowUtc;
+            }
         }
 
         // 6. Process Lab Orders -> DocumentAttestationPublished

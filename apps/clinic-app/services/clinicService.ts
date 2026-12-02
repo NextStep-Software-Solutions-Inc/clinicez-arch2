@@ -552,6 +552,10 @@ export interface PrescriptionItem {
   clinicDispensedBy?: string;
   rosCategory?: RosCategoryCode | string;
   rosCategoryLabel?: string;
+  uniquePrescriptionSecurityCode?: string | null;
+  isDispensed?: boolean;
+  dispensedAt?: string | null;
+  dispensingPersonnel?: string | null;
 }
 
 export type VisitWorkflowMode = 'Regular' | 'YakapAvailment';
@@ -3174,6 +3178,7 @@ export interface PatientChart {
   healthScreenings?: HealthScreeningRecord[];
   homeMedications?: PatientHomeMedicationRecord[];
   sharedPrescriptions?: SharedPrescriptionRecord[];
+  draftConsultations?: ConsultationRecord[];
 }
 
 export type ToothStatus =

@@ -794,4 +794,145 @@ public class GetPatientChartQueryHandlerTests
         chart.Problems.Should().NotBeNull();
         chart.Problems!.Select(p => p.ProblemTitle).Should().BeEquivalentTo(["Acute Tonsillitis", "Chickenpox"]);
     }
+
+    [Fact]
+    public async Task Handle_PrioritizesMeasuredVitalsOverNewerNoteOnlyStub_AndReturnsDraftConsultationsSeparately()
+    {
+        // Arrange
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var consultRepo = TestDbHelper.CreateRepository<ConsultationEncounter>(context, sieve);
+        var triageRepo = TestDbHelper.CreateRepository<PatientVitals>(context, sieve);
+        var procRepo = TestDbHelper.CreateRepository<Procedure>(context, sieve);
+        var labRepo = TestDbHelper.CreateRepository<LabOrder>(context, sieve);
+        var invoiceRepo = TestDbHelper.CreateRepository<Invoice>(context, sieve);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+
+        var patientId = Guid.NewGuid();
+        await patientRepo.AddAsync(new Patient
+        {
+            Id = patientId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientCode = "V1-000004",
+            FirstName = "Clinic",
+            LastName = "Z",
+            DateOfBirth = new DateOnly(1999, 4, 4),
+            Sex = BiologicalSex.Female,
+            ContactNumber = "09170000004"
+        }, CancellationToken.None);
+
+        // Older standalone VitalSign with full measurements
+        var standaloneVitalsId = Guid.NewGuid();
+        await triageRepo.AddAsync(new PatientVitals
+        {
+            Id = standaloneVitalsId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            RecordedAt = new DateTime(2026, 2, 2, 9, 0, 0, DateTimeKind.Utc),
+            SystolicBp = 120,
+            DiastolicBp = 80,
+            HeartRateBpm = 72,
+            TemperatureCelsius = 36.0m,
+            RespiratoryRateBreathsPerMin = 16,
+            OxygenSaturationPercent = 99m,
+            HeightCm = 160m,
+            WeightKg = 50m,
+            Bmi = 19.53m
+        }, CancellationToken.None);
+
+        // Newer PreAssessmentNote-only row with NULL numeric measurements
+        var noteOnlyVitalsId = Guid.NewGuid();
+        await triageRepo.AddAsync(new PatientVitals
+        {
+            Id = noteOnlyVitalsId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            RecordedAt = new DateTime(2026, 9, 9, 8, 0, 0, DateTimeKind.Utc),
+            PreAssessmentNotes = "Follow-up intake notes"
+        }, CancellationToken.None);
+
+        // One signed encounter + one historical In Progress (unsigned) encounter with dispensed v1 Rx
+        var signedId = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        await consultRepo.AddAsync(new ConsultationEncounter
+        {
+            Id = signedId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            PatientName = "Z, Clinic",
+            DoctorId = Guid.NewGuid(),
+            DoctorName = "Dr. Signed",
+            EncounterDate = new DateTime(2026, 2, 4, 10, 0, 0, DateTimeKind.Utc),
+            Subjective = "Signed visit",
+            IsSigned = true,
+            SignedAt = new DateTime(2026, 2, 4, 10, 30, 0, DateTimeKind.Utc)
+        }, CancellationToken.None);
+
+        var draftEncounter = new ConsultationEncounter
+        {
+            Id = draftId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            PatientName = "Z, Clinic",
+            DoctorId = Guid.NewGuid(),
+            DoctorName = "Dr. Draft",
+            EncounterDate = new DateTime(2026, 2, 2, 10, 0, 0, DateTimeKind.Utc),
+            Subjective = "Checkup",
+            PrescriptionNumber = "EZDN83DH1",
+            RxDispenseStatus = PrescriptionDispenseStatus.DispensedExternally,
+            IsSigned = false
+        };
+        draftEncounter.Prescriptions.Add(new PrescriptionItem
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            ConsultationEncounterId = draftId,
+            GenericName = "VITAMINS INTRAVENOUS",
+            Dosage = "1 mL",
+            Form = "VIAL",
+            Sig = "1 mL OD",
+            Quantity = 1,
+            UniquePrescriptionSecurityCode = "EZDN83DH1",
+            IsDispensed = true,
+            IsClinicDispensed = true,
+            ClinicDispensedAt = new DateTime(2026, 9, 21, 9, 0, 0, DateTimeKind.Utc),
+            DispensingPersonnel = "RPh One"
+        });
+        await consultRepo.AddAsync(draftEncounter, CancellationToken.None);
+
+        await uow.SaveChangesAsync(CancellationToken.None);
+
+        var handler = new GetPatientChartQueryHandler(
+            consultRepo, triageRepo, procRepo, labRepo, invoiceRepo, _clinicContext,
+            patientRepo: patientRepo);
+
+        // Act
+        var chart = await handler.Handle(new GetPatientChartQuery(patientId), CancellationToken.None);
+
+        // Assert 1: VitalsHistory[0] is the measured standalone vitals row while note-only row is still preserved
+        chart.VitalsHistory.Should().HaveCount(2);
+        chart.VitalsHistory[0].Id.Should().Be(standaloneVitalsId);
+        chart.VitalsHistory[0].SystolicBp.Should().Be(120);
+        chart.VitalsHistory[0].RespiratoryRateBreathsPerMin.Should().Be(16);
+        chart.VitalsHistory[1].Id.Should().Be(noteOnlyVitalsId);
+
+        // Assert 2: TotalVisits & Consultations remain strictly signed-only
+        chart.TotalVisits.Should().Be(1);
+        chart.Consultations.Should().ContainSingle(c => c.Id == signedId);
+
+        // Assert 3: DraftConsultations exposes the historical unsigned consultation with Rx serial + dispense info
+        chart.DraftConsultations.Should().NotBeNull();
+        chart.DraftConsultations!.Should().ContainSingle(c => c.Id == draftId);
+        var draftDto = chart.DraftConsultations![0];
+        draftDto.IsSigned.Should().BeFalse();
+        draftDto.Prescriptions.Should().ContainSingle();
+        draftDto.Prescriptions[0].UniquePrescriptionSecurityCode.Should().Be("EZDN83DH1");
+        draftDto.Prescriptions[0].IsDispensed.Should().BeTrue();
+        draftDto.Prescriptions[0].DispensingPersonnel.Should().Be("RPh One");
+    }
 }
