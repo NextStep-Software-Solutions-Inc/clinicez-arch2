@@ -661,6 +661,7 @@ public sealed class Track1ClinicSyncEngine
                 case "PatientImmunization":
                 case "PatientPhilHealthMembership":
                 case "PatientAlert":
+                case "NcdRiskAssessment":
                     await SyncPatientProfilesAsync(
                         v1, v2, binding, runId, cohort, patientNames,
                         isDryRun: false, forceV1OnConflict: true, summary, ct,
@@ -924,6 +925,18 @@ public sealed class Track1ClinicSyncEngine
             WHERE pi."clinicId" = @cid AND {scopeUserFilter}
             """, scopeParams, ct);
 
+        var hasNcdQuestionnaireTable = await TableExistsAsync(v1, "PatientNcdQuestionnaire", ct)
+            && await ColumnExistsAsync(v1, "PatientNcdQuestionnaire", "q1", ct);
+        var hasV2NcdTable = await TableExistsAsync(v2, "NcdRiskAssessments", ct);
+
+        long v1Ncd = hasNcdQuestionnaireTable && hasV2NcdTable
+            ? await ScalarInt64Async(v1, $"""
+                SELECT COUNT(DISTINCT ncd."patientId") FROM public."PatientNcdQuestionnaire" ncd
+                JOIN public."User" u ON u.id = ncd."patientId"
+                WHERE {V1NcdHasAnswerPredicate} AND {scopeUserFilter}
+                """, scopeParams, ct)
+            : 0;
+
         long v1Appts = await ScalarInt64Async(v1, $"""
             SELECT COUNT(*) FROM public."Appointment" a
             JOIN public."AppointmentRequester" ar ON ar."appointmentId" = a.id
@@ -1133,6 +1146,9 @@ public sealed class Track1ClinicSyncEngine
         long v2Immunizations = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientImmunizations" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
         long v2PhilHealth = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientPhilHealthMemberships" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
         long v2Alerts = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientAlerts" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
+        long v2Ncd = hasV2NcdTable
+            ? await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."NcdRiskAssessments" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct)
+            : 0;
         long v2Appts = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."Appointments" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
         long v2Queue = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."QueueItems" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
         long v2Consults = await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."Consultations" WHERE "TenantId" = ANY(@tids) AND "ClinicId" = @cid AND "IsDeleted" = false""", v2Params, ct);
@@ -1162,6 +1178,7 @@ public sealed class Track1ClinicSyncEngine
             new("PatientImmunizations", v1Immunizations, v2Immunizations, MapCnt("PatientImmunization"), v2Immunizations >= v1Immunizations),
             new("PatientPhilHealthMemberships", v1PhilHealth, v2PhilHealth, MapCnt("PatientPhilHealthMembership"), v2PhilHealth >= v1PhilHealth),
             new("PatientAlerts", v1Alerts, v2Alerts, MapCnt("PatientAlert"), v2Alerts >= v1Alerts),
+            new("NcdRiskAssessments", v1Ncd, v2Ncd, MapCnt("NcdRiskAssessment"), v2Ncd >= v1Ncd),
             new("Appointments", v1Appts, v2Appts, MapCnt("Appointment"), v2Appts >= v1Appts),
             new("HistoricalQueueItems", v1QueueItems, v2Queue, MapCnt("QueueItem"), v2Queue >= v1QueueItems, "Visit spine + dedicated consultation queue items"),
             new("Consultations", v1Consults, v2Consults, MapCnt("Consultation"), v2Consults >= v1Consults),
@@ -2922,6 +2939,10 @@ public sealed class Track1ClinicSyncEngine
         var hasRouteTable = hasUserVaccinationTable && await TableExistsAsync(v1, "Route", ct);
         var hasPatientImmunizationTable = ShouldRun("PatientImmunization") && !hasUserVaccinationTable && await TableExistsAsync(v1, "PatientImmunization", ct);
         var hasPhilHealthImmunLibTable = hasPatientImmunizationTable && await TableExistsAsync(v1, "PhilHealthImmunizationLibrary", ct);
+        var hasNcdQuestionnaireTable = ShouldRun("NcdRiskAssessment")
+            && await TableExistsAsync(v1, "PatientNcdQuestionnaire", ct)
+            && await ColumnExistsAsync(v1, "PatientNcdQuestionnaire", "q1", ct)
+            && await TableExistsAsync(v2, "NcdRiskAssessments", ct);
 
         await foreach (var chunk in EnumerateBatchesAsync(cohortUserIds, ct))
         {
@@ -3493,15 +3514,24 @@ public sealed class Track1ClinicSyncEngine
             if (ShouldRun("PatientReproductiveHistory"))
             {
                 var natKeyMap = new Dictionary<Guid, Guid>();
+                var v1UntouchedReproIds = new HashSet<Guid>();
                 await using (var natCmd = new NpgsqlCommand("""
-                    SELECT "Id", "PatientId"
+                    SELECT "Id", "PatientId", COALESCE("UpdatedBy", "CreatedBy")
                     FROM public."PatientReproductiveHistories"
                     WHERE "PatientId" = ANY(@pids)
                     """, v2))
                 {
                     natCmd.Parameters.AddWithValue("pids", v2Pids);
                     await using var nr = await natCmd.ExecuteReaderAsync(ct);
-                    while (await nr.ReadAsync(ct)) natKeyMap[nr.GetGuid(1)] = nr.GetGuid(0);
+                    while (await nr.ReadAsync(ct))
+                    {
+                        var rowId = nr.GetGuid(0);
+                        natKeyMap[nr.GetGuid(1)] = rowId;
+                        if (string.Equals(GetStr(nr, 2), SyncTransforms.SyncActor, StringComparison.Ordinal))
+                        {
+                            v1UntouchedReproIds.Add(rowId);
+                        }
+                    }
                 }
 
                 var candidates = new List<ChildSyncCandidate>();
@@ -3527,34 +3557,46 @@ public sealed class Track1ClinicSyncEngine
                         Guid? adoptedId = natKeyMap.TryGetValue(pid, out var existingNatId) ? existingNatId : null;
 
                         var menarche = r.IsDBNull(2) ? (int?)null : r.GetInt32(2);
-                        var lmp = r.IsDBNull(3) ? (DateOnly?)null : r.GetFieldValue<DateOnly>(3);
+                        var lmp = GetSafeDateOnly(r, 3);
                         var menoAge = r.IsDBNull(4) ? (int?)null : r.GetInt32(4);
-                        var isMeno = SyncTransforms.IsYesStatus(GetStr(r, 5));
+                        var isMeno = SyncTransforms.MapIsMenopausal(GetStr(r, 5));
                         var coit = r.IsDBNull(6) ? (int?)null : r.GetInt32(6);
-                        var contra = SyncTransforms.Clean(GetStr(r, 7), 100);
+                        var contra = SyncTransforms.MapContraceptiveMethod(GetStr(r, 7));
                         var dur = r.IsDBNull(8) ? (int?)null : r.GetInt32(8);
                         var cyc = r.IsDBNull(9) ? (int?)null : r.GetInt32(9);
                         var pads = r.IsDBNull(10) ? (int?)null : r.GetInt32(10);
-                        var g = r.IsDBNull(11) ? 0 : r.GetInt32(11);
-                        var p = r.IsDBNull(12) ? 0 : r.GetInt32(12);
-                        var t = r.IsDBNull(13) ? 0 : r.GetInt32(13);
-                        var pre = r.IsDBNull(14) ? 0 : r.GetInt32(14);
-                        var a = r.IsDBNull(15) ? 0 : r.GetInt32(15);
-                        var l = r.IsDBNull(16) ? 0 : r.GetInt32(16);
-                        var delType = SyncTransforms.Clean(GetStr(r, 17), 50);
+                        var g = r.IsDBNull(11) ? 0 : Math.Max(0, r.GetInt32(11));
+                        var p = r.IsDBNull(12) ? 0 : Math.Max(0, r.GetInt32(12));
+                        var t = r.IsDBNull(13) ? 0 : Math.Max(0, r.GetInt32(13));
+                        var pre = r.IsDBNull(14) ? 0 : Math.Max(0, r.GetInt32(14));
+                        var a = r.IsDBNull(15) ? 0 : Math.Max(0, r.GetInt32(15));
+                        var l = r.IsDBNull(16) ? 0 : Math.Max(0, r.GetInt32(16));
+                        var delType = SyncTransforms.MapDeliveryType(GetStr(r, 17));
                         var preEc = !r.IsDBNull(18) && r.GetBoolean(18);
                         var fp = !r.IsDBNull(19) && r.GetBoolean(19);
                         var cat = GetUtc(r, 20) ?? DateTimeOffset.UtcNow;
                         var uat = GetUtc(r, 21) ?? cat;
 
-                        var canonical = new Dictionary<string, string?>(StringComparer.Ordinal)
-                        {
-                            ["menarcheAge"] = menarche?.ToString(CultureInfo.InvariantCulture),
-                            ["lastMenstrualPeriod"] = lmp?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                            ["gravidity"] = g.ToString(CultureInfo.InvariantCulture),
-                            ["parity"] = p.ToString(CultureInfo.InvariantCulture),
-                            ["deliveryType"] = delType
-                        };
+                        var canonical = BuildClinicReproductiveHistoryCanonicalMap(
+                            isApplicable: true,
+                            menarcheAge: menarche,
+                            lastMenstrualPeriod: lmp,
+                            menopauseAge: menoAge,
+                            isMenopausal: isMeno,
+                            coitarcheAge: coit,
+                            contraceptiveMethod: contra,
+                            periodDurationDays: dur,
+                            cycleIntervalDays: cyc,
+                            padsPerDay: pads,
+                            gravidity: g,
+                            parity: p,
+                            termBirths: t,
+                            pretermBirths: pre,
+                            abortions: a,
+                            livingChildren: l,
+                            deliveryType: delType,
+                            hadPreEclampsiaHypertension: preEc,
+                            receivedFamilyPlanningCounseling: fp);
 
                         candidates.Add(new ChildSyncCandidate(v1Id, detId, adoptedId, canonical, targetId =>
                         {
@@ -3574,8 +3616,18 @@ public sealed class Track1ClinicSyncEngine
                                     @delType,@preEc,@fp,
                                     @cat,@actor,@uat,@actor,false,@tid,@cid
                                 ) ON CONFLICT ("Id") DO UPDATE SET
+                                    "IsApplicable"=EXCLUDED."IsApplicable",
                                     "MenarcheAge"=EXCLUDED."MenarcheAge","LastMenstrualPeriod"=EXCLUDED."LastMenstrualPeriod",
-                                    "Gravidity"=EXCLUDED."Gravidity","Parity"=EXCLUDED."Parity","DeliveryType"=EXCLUDED."DeliveryType",
+                                    "MenopauseAge"=EXCLUDED."MenopauseAge","IsMenopausal"=EXCLUDED."IsMenopausal",
+                                    "CoitarcheAge"=EXCLUDED."CoitarcheAge","ContraceptiveMethod"=EXCLUDED."ContraceptiveMethod",
+                                    "PeriodDurationDays"=EXCLUDED."PeriodDurationDays","CycleIntervalDays"=EXCLUDED."CycleIntervalDays",
+                                    "PadsPerDay"=EXCLUDED."PadsPerDay",
+                                    "Gravidity"=EXCLUDED."Gravidity","Parity"=EXCLUDED."Parity",
+                                    "TermBirths"=EXCLUDED."TermBirths","PretermBirths"=EXCLUDED."PretermBirths",
+                                    "Abortions"=EXCLUDED."Abortions","LivingChildren"=EXCLUDED."LivingChildren",
+                                    "DeliveryType"=EXCLUDED."DeliveryType",
+                                    "HadPreEclampsiaHypertension"=EXCLUDED."HadPreEclampsiaHypertension",
+                                    "ReceivedFamilyPlanningCounseling"=EXCLUDED."ReceivedFamilyPlanningCounseling",
                                     "IsDeleted"=false,"UpdatedAt"=now(),"UpdatedBy"=@actor
                                 """);
                             c.Parameters.AddWithValue("id", targetId);
@@ -3611,18 +3663,36 @@ public sealed class Track1ClinicSyncEngine
                 await ExecuteChildSyncBatchAsync(
                     v2, binding, runId, "PatientReproductiveHistory", v2Pids, candidates,
                     targetIds => LoadStringMapRowsAsync(v2, """
-                        SELECT "Id","MenarcheAge","LastMenstrualPeriod","Gravidity","Parity","DeliveryType"
+                        SELECT "Id","IsApplicable","MenarcheAge","LastMenstrualPeriod","MenopauseAge","IsMenopausal",
+                               "CoitarcheAge","ContraceptiveMethod","PeriodDurationDays","CycleIntervalDays","PadsPerDay",
+                               "Gravidity","Parity","TermBirths","PretermBirths","Abortions","LivingChildren",
+                               "DeliveryType","HadPreEclampsiaHypertension","ReceivedFamilyPlanningCounseling"
                         FROM public."PatientReproductiveHistories"
                         WHERE "Id" = ANY(@ids) AND "IsDeleted" = false
-                        """, targetIds, r => new Dictionary<string, string?>(StringComparer.Ordinal)
-                        {
-                            ["menarcheAge"] = r.IsDBNull(1) ? null : r.GetInt32(1).ToString(CultureInfo.InvariantCulture),
-                            ["lastMenstrualPeriod"] = r.IsDBNull(2) ? null : r.GetFieldValue<DateOnly>(2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                            ["gravidity"] = r.IsDBNull(3) ? "0" : r.GetInt32(3).ToString(CultureInfo.InvariantCulture),
-                            ["parity"] = r.IsDBNull(4) ? "0" : r.GetInt32(4).ToString(CultureInfo.InvariantCulture),
-                            ["deliveryType"] = GetStr(r, 5)
-                        }, ct),
-                    isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct);
+                        """, targetIds, r => BuildClinicReproductiveHistoryCanonicalMap(
+                            isApplicable: !r.IsDBNull(1) && r.GetBoolean(1),
+                            menarcheAge: r.IsDBNull(2) ? null : r.GetInt32(2),
+                            lastMenstrualPeriod: GetSafeDateOnly(r, 3),
+                            menopauseAge: r.IsDBNull(4) ? null : r.GetInt32(4),
+                            isMenopausal: !r.IsDBNull(5) && r.GetBoolean(5),
+                            coitarcheAge: r.IsDBNull(6) ? null : r.GetInt32(6),
+                            contraceptiveMethod: GetStr(r, 7),
+                            periodDurationDays: r.IsDBNull(8) ? null : r.GetInt32(8),
+                            cycleIntervalDays: r.IsDBNull(9) ? null : r.GetInt32(9),
+                            padsPerDay: r.IsDBNull(10) ? null : r.GetInt32(10),
+                            gravidity: r.IsDBNull(11) ? 0 : r.GetInt32(11),
+                            parity: r.IsDBNull(12) ? 0 : r.GetInt32(12),
+                            termBirths: r.IsDBNull(13) ? 0 : r.GetInt32(13),
+                            pretermBirths: r.IsDBNull(14) ? 0 : r.GetInt32(14),
+                            abortions: r.IsDBNull(15) ? 0 : r.GetInt32(15),
+                            livingChildren: r.IsDBNull(16) ? 0 : r.GetInt32(16),
+                            deliveryType: GetStr(r, 17),
+                            hadPreEclampsiaHypertension: !r.IsDBNull(18) && r.GetBoolean(18),
+                            receivedFamilyPlanningCounseling: !r.IsDBNull(19) && r.GetBoolean(19)), ct),
+                    isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct,
+                    matchesLegacyExpectedHash: (targetId, liveFields, expectedHash) =>
+                        v1UntouchedReproIds.Contains(targetId) &&
+                        string.Equals(ComputeLegacyReproductiveHistory5KeyHash(liveFields), expectedHash, StringComparison.Ordinal));
             }
 
             // 5h. PatientSurgicalHistories
@@ -3979,6 +4049,231 @@ public sealed class Track1ClinicSyncEngine
                             ["notes"] = GetStr(r, 1),
                             ["expiresAt"] = GetUtc(r, 2)?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)
                         }, ct),
+                    isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct);
+            }
+
+            // 5l. NcdRiskAssessments (from v1 PatientNcdQuestionnaire -> Cardiometabolic & NCD)
+            if (hasNcdQuestionnaireTable)
+            {
+                var candidates = new List<ChildSyncCandidate>();
+                await using (var cmd = new NpgsqlCommand($"""
+                    SELECT DISTINCT ON (ncd."patientId")
+                           ncd.id, ncd."patientId",
+                           ncd.q1, ncd.q2, ncd.q3, ncd.q4, ncd.q5, ncd.q6, ncd.q7, ncd.q8,
+                           ncd.q9, ncd.q10, ncd.q11, ncd.q12, ncd.q13, ncd.q14, ncd.q15, ncd.q16,
+                           ncd.q17, ncd.q18, ncd.q19, ncd.q20, ncd.q21, ncd.q22, ncd.q23, ncd.q24,
+                           ncd."q19_Fbsmg", ncd."q19_Fbsmmol", ncd."q19_Fbsdate",
+                           ncd."q20_Choleval", ncd."q20_Choledate",
+                           ncd."q21_Ketonval", ncd."q21_Ketondate",
+                           ncd."q22_Proteinval", ncd."q22_Proteindate",
+                           ncd."createdAt", ncd."updatedAt"
+                    FROM public."PatientNcdQuestionnaire" ncd
+                    WHERE ncd."patientId" = ANY(@ids)
+                      AND {V1NcdHasAnswerPredicate}
+                    ORDER BY ncd."patientId", ncd."updatedAt" DESC NULLS LAST, ncd.id DESC
+                    """, v1))
+                {
+                    cmd.Parameters.AddWithValue("ids", ids);
+                    await using var r = await cmd.ExecuteReaderAsync(ct);
+                    while (await r.ReadAsync(ct))
+                    {
+                        var v1Id = r.GetInt32(0).ToString(CultureInfo.InvariantCulture);
+                        var uid = r.GetInt32(1);
+                        var pid = DeterministicUuid.ClinicPatientId(v2ClinicId, uid);
+                        var detId = DeterministicUuid.Create(DeterministicUuid.ClinicNamespace, $"clinic:{v2ClinicId:D}:v1_ncd_user:{uid}");
+
+                        var mapped = MapV1NcdToClinicFields(
+                            q1: GetStr(r, 2), q2: GetStr(r, 3), q3: GetStr(r, 4), q4: GetStr(r, 5),
+                            q5: GetStr(r, 6), q6: GetStr(r, 7), q7: GetStr(r, 8), q8: GetStr(r, 9),
+                            q9: GetStr(r, 10), q10: GetStr(r, 11), q11: GetStr(r, 12), q12: GetStr(r, 13),
+                            q13: GetStr(r, 14), q14: GetStr(r, 15), q15: GetStr(r, 16), q16: GetStr(r, 17),
+                            q17: GetStr(r, 18), q18: GetStr(r, 19), q19: GetStr(r, 20), q20: GetStr(r, 21),
+                            q21: GetStr(r, 22), q22: GetStr(r, 23), q23: GetStr(r, 24), q24: GetStr(r, 25),
+                            q19FbsMg: GetStr(r, 26), q19FbsMmol: GetStr(r, 27), q19FbsDate: GetSafeDateOnly(r, 28),
+                            q20CholeVal: GetStr(r, 29), q20CholeDate: GetSafeDateOnly(r, 30),
+                            q21KetonVal: GetStr(r, 31), q21KetonDate: GetSafeDateOnly(r, 32),
+                            q22ProteinVal: GetStr(r, 33), q22ProteinDate: GetSafeDateOnly(r, 34));
+
+                        var cat = GetUtc(r, 35) ?? DateTimeOffset.UtcNow;
+                        var uat = GetUtc(r, 36) ?? cat;
+                        var assessmentDate = uat;
+
+                        var canonical = BuildClinicNcdCanonicalMap(mapped);
+
+                        candidates.Add(new ChildSyncCandidate(v1Id, detId, null, canonical, targetId =>
+                        {
+                            var c = new NpgsqlBatchCommand("""
+                                INSERT INTO public."NcdRiskAssessments" (
+                                    "Id","PatientId","ConsultationEncounterId","AssessmentDate","AssessedByStaffId","AssessedByStaffName",
+                                    "EatsProcessedFoodWeekly","ThreeServingsVegetablesDaily","TwoToThreeServingsFruitDaily","PhysicalActivityAtLeast150MinsWeekly",
+                                    "DiagnosedDiabetes","HasPolyphagia","HasPolydipsia","HasPolyuria","DiabetesMedicationStatus",
+                                    "HasRaisedBloodGlucose","FastingBloodSugarMgDl","FastingBloodSugarMmolL","FastingBloodSugarDate",
+                                    "HasChestPain","PainInCenterOfChestOrLeftArm","PainWhenWalkingUphill","SlowsDownWhenPainOccurs",
+                                    "PainRelievedWithin10Mins","PainRelievedByNitrates","PainRelievedWithin10MinsOrNitrates",
+                                    "SevereChestPainOver30Mins","TransientNeurologicalDeficits",
+                                    "HasRaisedBloodLipids","TotalCholesterolMgDl","TotalCholesterolDate",
+                                    "HasHistoryAnginaHeartAttack","HasHistoryStrokeOrTia",
+                                    "UrineKetonesPresent","UrineKetonesValue","UrineKetonesDate",
+                                    "UrineProteinPresent","UrineProteinValue","UrineProteinDate",
+                                    "RiskBand","CvdRiskLevelCode","CalculatedRiskScorePercent",
+                                    "CreatedAt","CreatedBy","UpdatedAt","UpdatedBy","IsDeleted","TenantId","ClinicId"
+                                ) VALUES (
+                                    @id,@pid,NULL,@assessDate,NULL,'Clinic EZ (v1)',
+                                    @q1,@q2,@q3,@q4,
+                                    @q5,@q6,@q7,@q8,@q18,
+                                    @q19,@fbsMg,@fbsMmol,@fbsDate,
+                                    @q9,@q10,@q11,@q12,
+                                    @q14,@q13,@q13or14,
+                                    @q15,@q16,
+                                    @q20,@cholVal,@cholDate,
+                                    @q23,@q24,
+                                    @q21,@ketVal,@ketDate,
+                                    @q22,@protVal,@protDate,
+                                    @riskBand,@cvdCode,@scorePct,
+                                    @cat,@actor,@uat,@actor,false,@tid,@cid
+                                ) ON CONFLICT ("Id") DO UPDATE SET
+                                    "AssessmentDate"=EXCLUDED."AssessmentDate",
+                                    "EatsProcessedFoodWeekly"=EXCLUDED."EatsProcessedFoodWeekly",
+                                    "ThreeServingsVegetablesDaily"=EXCLUDED."ThreeServingsVegetablesDaily",
+                                    "TwoToThreeServingsFruitDaily"=EXCLUDED."TwoToThreeServingsFruitDaily",
+                                    "PhysicalActivityAtLeast150MinsWeekly"=EXCLUDED."PhysicalActivityAtLeast150MinsWeekly",
+                                    "DiagnosedDiabetes"=EXCLUDED."DiagnosedDiabetes",
+                                    "HasPolyphagia"=EXCLUDED."HasPolyphagia",
+                                    "HasPolydipsia"=EXCLUDED."HasPolydipsia",
+                                    "HasPolyuria"=EXCLUDED."HasPolyuria",
+                                    "DiabetesMedicationStatus"=EXCLUDED."DiabetesMedicationStatus",
+                                    "HasRaisedBloodGlucose"=EXCLUDED."HasRaisedBloodGlucose",
+                                    "FastingBloodSugarMgDl"=EXCLUDED."FastingBloodSugarMgDl",
+                                    "FastingBloodSugarMmolL"=EXCLUDED."FastingBloodSugarMmolL",
+                                    "FastingBloodSugarDate"=EXCLUDED."FastingBloodSugarDate",
+                                    "HasChestPain"=EXCLUDED."HasChestPain",
+                                    "PainInCenterOfChestOrLeftArm"=EXCLUDED."PainInCenterOfChestOrLeftArm",
+                                    "PainWhenWalkingUphill"=EXCLUDED."PainWhenWalkingUphill",
+                                    "SlowsDownWhenPainOccurs"=EXCLUDED."SlowsDownWhenPainOccurs",
+                                    "PainRelievedWithin10Mins"=EXCLUDED."PainRelievedWithin10Mins",
+                                    "PainRelievedByNitrates"=EXCLUDED."PainRelievedByNitrates",
+                                    "PainRelievedWithin10MinsOrNitrates"=EXCLUDED."PainRelievedWithin10MinsOrNitrates",
+                                    "SevereChestPainOver30Mins"=EXCLUDED."SevereChestPainOver30Mins",
+                                    "TransientNeurologicalDeficits"=EXCLUDED."TransientNeurologicalDeficits",
+                                    "HasRaisedBloodLipids"=EXCLUDED."HasRaisedBloodLipids",
+                                    "TotalCholesterolMgDl"=EXCLUDED."TotalCholesterolMgDl",
+                                    "TotalCholesterolDate"=EXCLUDED."TotalCholesterolDate",
+                                    "HasHistoryAnginaHeartAttack"=EXCLUDED."HasHistoryAnginaHeartAttack",
+                                    "HasHistoryStrokeOrTia"=EXCLUDED."HasHistoryStrokeOrTia",
+                                    "UrineKetonesPresent"=EXCLUDED."UrineKetonesPresent",
+                                    "UrineKetonesValue"=EXCLUDED."UrineKetonesValue",
+                                    "UrineKetonesDate"=EXCLUDED."UrineKetonesDate",
+                                    "UrineProteinPresent"=EXCLUDED."UrineProteinPresent",
+                                    "UrineProteinValue"=EXCLUDED."UrineProteinValue",
+                                    "UrineProteinDate"=EXCLUDED."UrineProteinDate",
+                                    "RiskBand"=EXCLUDED."RiskBand",
+                                    "CvdRiskLevelCode"=EXCLUDED."CvdRiskLevelCode",
+                                    "CalculatedRiskScorePercent"=EXCLUDED."CalculatedRiskScorePercent",
+                                    "IsDeleted"=false,"UpdatedAt"=now(),"UpdatedBy"=@actor
+                                """);
+                            c.Parameters.AddWithValue("id", targetId);
+                            c.Parameters.AddWithValue("pid", pid);
+                            c.Parameters.AddWithValue("assessDate", assessmentDate);
+                            c.Parameters.AddWithValue("q1", (object?)mapped.EatsProcessedFoodWeekly ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q2", (object?)mapped.ThreeServingsVegetablesDaily ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q3", (object?)mapped.TwoToThreeServingsFruitDaily ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q4", (object?)mapped.PhysicalActivityAtLeast150MinsWeekly ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q5", (object?)mapped.DiagnosedDiabetes ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q6", (object?)mapped.HasPolyphagia ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q7", (object?)mapped.HasPolydipsia ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q8", (object?)mapped.HasPolyuria ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q18", (object?)mapped.DiabetesMedicationStatus ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q19", (object?)mapped.HasRaisedBloodGlucose ?? DBNull.Value);
+                            c.Parameters.Add(new NpgsqlParameter("fbsMg", NpgsqlDbType.Numeric) { Value = mapped.FastingBloodSugarMgDl.HasValue ? mapped.FastingBloodSugarMgDl.Value : DBNull.Value });
+                            c.Parameters.Add(new NpgsqlParameter("fbsMmol", NpgsqlDbType.Numeric) { Value = mapped.FastingBloodSugarMmolL.HasValue ? mapped.FastingBloodSugarMmolL.Value : DBNull.Value });
+                            c.Parameters.Add(new NpgsqlParameter("fbsDate", NpgsqlDbType.Date) { Value = mapped.FastingBloodSugarDate.HasValue ? mapped.FastingBloodSugarDate.Value : DBNull.Value });
+                            c.Parameters.AddWithValue("q9", (object?)mapped.HasChestPain ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q10", (object?)mapped.PainInCenterOfChestOrLeftArm ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q11", (object?)mapped.PainWhenWalkingUphill ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q12", (object?)mapped.SlowsDownWhenPainOccurs ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q14", (object?)mapped.PainRelievedWithin10Mins ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q13", (object?)mapped.PainRelievedByNitrates ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q13or14", (object?)mapped.PainRelievedWithin10MinsOrNitrates ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q15", (object?)mapped.SevereChestPainOver30Mins ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q16", (object?)mapped.TransientNeurologicalDeficits ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q20", (object?)mapped.HasRaisedBloodLipids ?? DBNull.Value);
+                            c.Parameters.Add(new NpgsqlParameter("cholVal", NpgsqlDbType.Numeric) { Value = mapped.TotalCholesterolMgDl.HasValue ? mapped.TotalCholesterolMgDl.Value : DBNull.Value });
+                            c.Parameters.Add(new NpgsqlParameter("cholDate", NpgsqlDbType.Date) { Value = mapped.TotalCholesterolDate.HasValue ? mapped.TotalCholesterolDate.Value : DBNull.Value });
+                            c.Parameters.AddWithValue("q23", (object?)mapped.HasHistoryAnginaHeartAttack ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q24", (object?)mapped.HasHistoryStrokeOrTia ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q21", (object?)mapped.UrineKetonesPresent ?? DBNull.Value);
+                            c.Parameters.AddWithValue("ketVal", (object?)mapped.UrineKetonesValue ?? DBNull.Value);
+                            c.Parameters.Add(new NpgsqlParameter("ketDate", NpgsqlDbType.Date) { Value = mapped.UrineKetonesDate.HasValue ? mapped.UrineKetonesDate.Value : DBNull.Value });
+                            c.Parameters.AddWithValue("q22", (object?)mapped.UrineProteinPresent ?? DBNull.Value);
+                            c.Parameters.AddWithValue("protVal", (object?)mapped.UrineProteinValue ?? DBNull.Value);
+                            c.Parameters.Add(new NpgsqlParameter("protDate", NpgsqlDbType.Date) { Value = mapped.UrineProteinDate.HasValue ? mapped.UrineProteinDate.Value : DBNull.Value });
+                            c.Parameters.AddWithValue("riskBand", mapped.RiskBand);
+                            c.Parameters.AddWithValue("cvdCode", (object?)mapped.CvdRiskLevelCode ?? DBNull.Value);
+                            c.Parameters.Add(new NpgsqlParameter("scorePct", NpgsqlDbType.Numeric) { Value = mapped.CalculatedRiskScorePercent.HasValue ? mapped.CalculatedRiskScorePercent.Value : DBNull.Value });
+                            c.Parameters.AddWithValue("cat", cat);
+                            c.Parameters.AddWithValue("uat", uat);
+                            c.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
+                            c.Parameters.AddWithValue("tid", v2TenantId);
+                            c.Parameters.AddWithValue("cid", v2ClinicId);
+                            return c;
+                        }));
+                    }
+                }
+
+                await ExecuteChildSyncBatchAsync(
+                    v2, binding, runId, "NcdRiskAssessment", v2Pids, candidates,
+                    targetIds => LoadStringMapRowsAsync(v2, """
+                        SELECT "Id",
+                               "EatsProcessedFoodWeekly","ThreeServingsVegetablesDaily","TwoToThreeServingsFruitDaily","PhysicalActivityAtLeast150MinsWeekly",
+                               "DiagnosedDiabetes","HasPolyphagia","HasPolydipsia","HasPolyuria","DiabetesMedicationStatus",
+                               "HasRaisedBloodGlucose","FastingBloodSugarMgDl","FastingBloodSugarMmolL","FastingBloodSugarDate",
+                               "HasChestPain","PainInCenterOfChestOrLeftArm","PainWhenWalkingUphill","SlowsDownWhenPainOccurs",
+                               "PainRelievedWithin10Mins","PainRelievedByNitrates","PainRelievedWithin10MinsOrNitrates",
+                               "SevereChestPainOver30Mins","TransientNeurologicalDeficits",
+                               "HasRaisedBloodLipids","TotalCholesterolMgDl","TotalCholesterolDate",
+                               "HasHistoryAnginaHeartAttack","HasHistoryStrokeOrTia",
+                               "UrineKetonesPresent","UrineKetonesValue","UrineKetonesDate",
+                               "UrineProteinPresent","UrineProteinValue","UrineProteinDate",
+                               "RiskBand","CvdRiskLevelCode","CalculatedRiskScorePercent"
+                        FROM public."NcdRiskAssessments"
+                        WHERE "Id" = ANY(@ids) AND "IsDeleted" = false
+                        """, targetIds, r => BuildClinicNcdCanonicalMap(new MappedClinicNcdFields(
+                            EatsProcessedFoodWeekly: GetBoolNullable(r, 1),
+                            ThreeServingsVegetablesDaily: GetBoolNullable(r, 2),
+                            TwoToThreeServingsFruitDaily: GetBoolNullable(r, 3),
+                            PhysicalActivityAtLeast150MinsWeekly: GetBoolNullable(r, 4),
+                            DiagnosedDiabetes: GetStr(r, 5),
+                            HasPolyphagia: GetBoolNullable(r, 6),
+                            HasPolydipsia: GetBoolNullable(r, 7),
+                            HasPolyuria: GetBoolNullable(r, 8),
+                            DiabetesMedicationStatus: GetStr(r, 9),
+                            HasRaisedBloodGlucose: GetBoolNullable(r, 10),
+                            FastingBloodSugarMgDl: GetDecNullable(r, 11),
+                            FastingBloodSugarMmolL: GetDecNullable(r, 12),
+                            FastingBloodSugarDate: GetSafeDateOnly(r, 13),
+                            HasChestPain: GetBoolNullable(r, 14),
+                            PainInCenterOfChestOrLeftArm: GetBoolNullable(r, 15),
+                            PainWhenWalkingUphill: GetBoolNullable(r, 16),
+                            SlowsDownWhenPainOccurs: GetBoolNullable(r, 17),
+                            PainRelievedWithin10Mins: GetBoolNullable(r, 18),
+                            PainRelievedByNitrates: GetBoolNullable(r, 19),
+                            PainRelievedWithin10MinsOrNitrates: GetBoolNullable(r, 20),
+                            SevereChestPainOver30Mins: GetBoolNullable(r, 21),
+                            TransientNeurologicalDeficits: GetBoolNullable(r, 22),
+                            HasRaisedBloodLipids: GetBoolNullable(r, 23),
+                            TotalCholesterolMgDl: GetDecNullable(r, 24),
+                            TotalCholesterolDate: GetSafeDateOnly(r, 25),
+                            HasHistoryAnginaHeartAttack: GetBoolNullable(r, 26),
+                            HasHistoryStrokeOrTia: GetBoolNullable(r, 27),
+                            UrineKetonesPresent: GetBoolNullable(r, 28),
+                            UrineKetonesValue: GetStr(r, 29),
+                            UrineKetonesDate: GetSafeDateOnly(r, 30),
+                            UrineProteinPresent: GetBoolNullable(r, 31),
+                            UrineProteinValue: GetStr(r, 32),
+                            UrineProteinDate: GetSafeDateOnly(r, 33),
+                            RiskBand: GetStr(r, 34) ?? "BandA",
+                            CvdRiskLevelCode: GetStr(r, 35),
+                            CalculatedRiskScorePercent: GetDecNullable(r, 36))), ct),
                     isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct);
             }
         }
@@ -6961,7 +7256,8 @@ public sealed class Track1ClinicSyncEngine
         SyncRunSummary summary,
         CancellationToken ct,
         HashSet<string>? overrideActiveV1Ids = null,
-        bool skipChildDeletionShield = false)
+        bool skipChildDeletionShield = false,
+        Func<Guid, Dictionary<string, string?>, string, bool>? matchesLegacyExpectedHash = null)
     {
         var writtenV1Ids = new HashSet<string>(StringComparer.Ordinal);
         var writtenTargetIds = new List<Guid>();
@@ -7002,7 +7298,9 @@ public sealed class Track1ClinicSyncEngine
 
                     var liveV2Hash = DeterministicUuid.ComputeCanonicalHash(liveFields!);
                     var changedFields = DeterministicUuid.ComputeChangedFieldNames(liveFields!, c.CanonicalFields);
-                    if (!forceV1OnConflict && !IsForceRemigrate && !string.Equals(liveV2Hash, prevHash.V2ExpectedHash, StringComparison.Ordinal))
+                    var matchesExpected = string.Equals(liveV2Hash, prevHash.V2ExpectedHash, StringComparison.Ordinal) ||
+                        (matchesLegacyExpectedHash is not null && matchesLegacyExpectedHash(targetId, liveFields!, prevHash.V2ExpectedHash));
+                    if (!forceV1OnConflict && !IsForceRemigrate && !matchesExpected)
                     {
                         counter.SkippedV2Wins++;
                         if (diffBatch.Count < 500)
@@ -7160,6 +7458,7 @@ public sealed class Track1ClinicSyncEngine
         "PatientImmunization" => "PatientImmunizations",
         "PatientPhilHealthMembership" => "PatientPhilHealthMemberships",
         "PatientAlert" => "PatientAlerts",
+        "NcdRiskAssessment" => "NcdRiskAssessments",
         "Appointment" => "Appointments",
         "QueueItem" => "QueueItems",
         "Consultation" => "Consultations",
@@ -7264,6 +7563,10 @@ public sealed class Track1ClinicSyncEngine
                 return int.TryParse(v1Id, out var piId)
                     ? await QueryOptionalIntAsync(v1, """SELECT "patientId" FROM public."PatientInsight" WHERE id = @id AND "clinicId" = @cid""", piId, cid, ct)
                     : null;
+            case "NcdRiskAssessment":
+                if (!int.TryParse(v1Id, out var ncdId) || !await TableExistsAsync(v1, "PatientNcdQuestionnaire", ct))
+                    return null;
+                return await QueryOptionalIntAsync(v1, """SELECT "patientId" FROM public."PatientNcdQuestionnaire" WHERE id = @id""", ncdId, null, ct);
             case "Appointment":
                 return int.TryParse(v1Id, out var apptId)
                     ? await QueryOptionalIntAsync(v1, """SELECT ar."userId" FROM public."Appointment" a JOIN public."AppointmentRequester" ar ON ar."appointmentId" = a.id WHERE a.id = @id AND a."clinicId" = @cid AND a."deletedAt" IS NULL LIMIT 1""", apptId, cid, ct)
@@ -7503,6 +7806,282 @@ public sealed class Track1ClinicSyncEngine
             ["usesIllicitDrugs"] = usesIllicitDrugs ? "true" : "false",
             ["isSexuallyActive"] = isSexuallyActive ? "true" : "false"
         };
+
+    public static Dictionary<string, string?> BuildClinicReproductiveHistoryCanonicalMap(
+        bool isApplicable, int? menarcheAge, DateOnly? lastMenstrualPeriod, int? menopauseAge, bool isMenopausal,
+        int? coitarcheAge, string? contraceptiveMethod, int? periodDurationDays, int? cycleIntervalDays, int? padsPerDay,
+        int gravidity, int parity, int termBirths, int pretermBirths, int abortions, int livingChildren,
+        string? deliveryType, bool hadPreEclampsiaHypertension, bool receivedFamilyPlanningCounseling) =>
+        new(StringComparer.Ordinal)
+        {
+            ["isApplicable"] = isApplicable ? "true" : "false",
+            ["menarcheAge"] = menarcheAge?.ToString(CultureInfo.InvariantCulture),
+            ["lastMenstrualPeriod"] = lastMenstrualPeriod?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["menopauseAge"] = menopauseAge?.ToString(CultureInfo.InvariantCulture),
+            ["isMenopausal"] = isMenopausal ? "true" : "false",
+            ["coitarcheAge"] = coitarcheAge?.ToString(CultureInfo.InvariantCulture),
+            ["contraceptiveMethod"] = contraceptiveMethod,
+            ["periodDurationDays"] = periodDurationDays?.ToString(CultureInfo.InvariantCulture),
+            ["cycleIntervalDays"] = cycleIntervalDays?.ToString(CultureInfo.InvariantCulture),
+            ["padsPerDay"] = padsPerDay?.ToString(CultureInfo.InvariantCulture),
+            ["gravidity"] = gravidity.ToString(CultureInfo.InvariantCulture),
+            ["parity"] = parity.ToString(CultureInfo.InvariantCulture),
+            ["termBirths"] = termBirths.ToString(CultureInfo.InvariantCulture),
+            ["pretermBirths"] = pretermBirths.ToString(CultureInfo.InvariantCulture),
+            ["abortions"] = abortions.ToString(CultureInfo.InvariantCulture),
+            ["livingChildren"] = livingChildren.ToString(CultureInfo.InvariantCulture),
+            ["deliveryType"] = deliveryType,
+            ["hadPreEclampsiaHypertension"] = hadPreEclampsiaHypertension ? "true" : "false",
+            ["receivedFamilyPlanningCounseling"] = receivedFamilyPlanningCounseling ? "true" : "false"
+        };
+
+    public static string ComputeLegacyReproductiveHistory5KeyHash(Dictionary<string, string?> fields) =>
+        DeterministicUuid.ComputeCanonicalHash(new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["menarcheAge"] = fields.GetValueOrDefault("menarcheAge"),
+            ["lastMenstrualPeriod"] = fields.GetValueOrDefault("lastMenstrualPeriod"),
+            ["gravidity"] = fields.GetValueOrDefault("gravidity"),
+            ["parity"] = fields.GetValueOrDefault("parity"),
+            ["deliveryType"] = fields.GetValueOrDefault("deliveryType")
+        });
+
+    internal const string V1NcdHasAnswerPredicate = """
+        (
+            NULLIF(BTRIM(ncd.q1), '') IS NOT NULL OR NULLIF(BTRIM(ncd.q2), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd.q3), '') IS NOT NULL OR NULLIF(BTRIM(ncd.q4), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd.q5), '') IS NOT NULL OR NULLIF(BTRIM(ncd.q6), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd.q7), '') IS NOT NULL OR NULLIF(BTRIM(ncd.q8), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd.q9), '') IS NOT NULL OR NULLIF(BTRIM(ncd.q10), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd.q11), '') IS NOT NULL OR NULLIF(BTRIM(ncd.q12), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd.q13), '') IS NOT NULL OR NULLIF(BTRIM(ncd.q14), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd.q15), '') IS NOT NULL OR NULLIF(BTRIM(ncd.q16), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd.q17), '') IS NOT NULL OR NULLIF(BTRIM(ncd.q18), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd.q19), '') IS NOT NULL OR NULLIF(BTRIM(ncd.q20), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd.q21), '') IS NOT NULL OR NULLIF(BTRIM(ncd.q22), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd.q23), '') IS NOT NULL OR NULLIF(BTRIM(ncd.q24), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd."q19_Fbsmg"), '') IS NOT NULL OR NULLIF(BTRIM(ncd."q19_Fbsmmol"), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd."q20_Choleval"), '') IS NOT NULL OR NULLIF(BTRIM(ncd."q21_Ketonval"), '') IS NOT NULL OR
+            NULLIF(BTRIM(ncd."q22_Proteinval"), '') IS NOT NULL
+        )
+        """;
+
+    public sealed record MappedClinicNcdFields(
+        bool? EatsProcessedFoodWeekly,
+        bool? ThreeServingsVegetablesDaily,
+        bool? TwoToThreeServingsFruitDaily,
+        bool? PhysicalActivityAtLeast150MinsWeekly,
+        string? DiagnosedDiabetes,
+        bool? HasPolyphagia,
+        bool? HasPolydipsia,
+        bool? HasPolyuria,
+        string? DiabetesMedicationStatus,
+        bool? HasRaisedBloodGlucose,
+        decimal? FastingBloodSugarMgDl,
+        decimal? FastingBloodSugarMmolL,
+        DateOnly? FastingBloodSugarDate,
+        bool? HasChestPain,
+        bool? PainInCenterOfChestOrLeftArm,
+        bool? PainWhenWalkingUphill,
+        bool? SlowsDownWhenPainOccurs,
+        bool? PainRelievedWithin10Mins,
+        bool? PainRelievedByNitrates,
+        bool? PainRelievedWithin10MinsOrNitrates,
+        bool? SevereChestPainOver30Mins,
+        bool? TransientNeurologicalDeficits,
+        bool? HasRaisedBloodLipids,
+        decimal? TotalCholesterolMgDl,
+        DateOnly? TotalCholesterolDate,
+        bool? HasHistoryAnginaHeartAttack,
+        bool? HasHistoryStrokeOrTia,
+        bool? UrineKetonesPresent,
+        string? UrineKetonesValue,
+        DateOnly? UrineKetonesDate,
+        bool? UrineProteinPresent,
+        string? UrineProteinValue,
+        DateOnly? UrineProteinDate,
+        string RiskBand,
+        string? CvdRiskLevelCode,
+        decimal? CalculatedRiskScorePercent);
+
+    public static MappedClinicNcdFields MapV1NcdToClinicFields(
+        string? q1, string? q2, string? q3, string? q4, string? q5, string? q6, string? q7, string? q8,
+        string? q9, string? q10, string? q11, string? q12, string? q13, string? q14, string? q15, string? q16,
+        string? q17, string? q18, string? q19, string? q20, string? q21, string? q22, string? q23, string? q24,
+        string? q19FbsMg, string? q19FbsMmol, DateOnly? q19FbsDate,
+        string? q20CholeVal, DateOnly? q20CholeDate,
+        string? q21KetonVal, DateOnly? q21KetonDate,
+        string? q22ProteinVal, DateOnly? q22ProteinDate)
+    {
+        var eatsProcessed = SyncTransforms.ParseYnBool(q1);
+        var threeVeg = SyncTransforms.ParseYnBool(q2);
+        var twoFruit = SyncTransforms.ParseYnBool(q3);
+        var active150 = SyncTransforms.ParseYnBool(q4);
+
+        var diagDiabetes = SyncTransforms.NormalizeNcdYnx(q5);
+        var polyphagia = SyncTransforms.ParseYnBool(q6);
+        var polydipsia = SyncTransforms.ParseYnBool(q7);
+        var polyuria = SyncTransforms.ParseYnBool(q8);
+        var diabetesMed = string.Equals(diagDiabetes, "Y", StringComparison.Ordinal)
+            ? SyncTransforms.NormalizeNcdYn(q18)
+            : null;
+
+        var rawFbsMg = SyncTransforms.ParseNcdDecimal(q19FbsMg, 0.01m, 9999.99m);
+        var rawFbsMmol = SyncTransforms.ParseNcdDecimal(q19FbsMmol, 0.01m, 9999.99m);
+        var rawFbsDate = SyncTransforms.ToSafeDateOnly(q19FbsDate);
+        var raisedGlucose = SyncTransforms.ParseYnBool(q19);
+        if (raisedGlucose is null && (rawFbsMg.HasValue || rawFbsMmol.HasValue || rawFbsDate.HasValue))
+            raisedGlucose = true;
+        var fbsMg = raisedGlucose == false ? null : rawFbsMg;
+        var fbsMmol = raisedGlucose == false
+            ? null
+            : rawFbsMmol ?? (fbsMg.HasValue ? Math.Round(fbsMg.Value / 18.0182m, 2, MidpointRounding.AwayFromZero) : null);
+        var fbsDate = raisedGlucose == false ? null : rawFbsDate;
+
+        var rawCholVal = SyncTransforms.ParseNcdDecimal(q20CholeVal, 0.01m, 9999.99m);
+        var rawCholDate = SyncTransforms.ToSafeDateOnly(q20CholeDate);
+        var raisedLipids = SyncTransforms.ParseYnBool(q20);
+        if (raisedLipids is null && (rawCholVal.HasValue || rawCholDate.HasValue))
+            raisedLipids = true;
+        var cholVal = raisedLipids == false ? null : rawCholVal;
+        var cholDate = raisedLipids == false ? null : rawCholDate;
+
+        var rawKetVal = SyncTransforms.Clean(q21KetonVal, 50);
+        var rawKetDate = SyncTransforms.ToSafeDateOnly(q21KetonDate);
+        var ketonesPresent = SyncTransforms.ParseYnBool(q21);
+        if (ketonesPresent is null && (rawKetVal is not null || rawKetDate.HasValue))
+            ketonesPresent = true;
+        var ketVal = ketonesPresent == false ? null : rawKetVal;
+        var ketDate = ketonesPresent == false ? null : rawKetDate;
+
+        var rawProtVal = SyncTransforms.Clean(q22ProteinVal, 50);
+        var rawProtDate = SyncTransforms.ToSafeDateOnly(q22ProteinDate);
+        var proteinPresent = SyncTransforms.ParseYnBool(q22);
+        if (proteinPresent is null && (rawProtVal is not null || rawProtDate.HasValue))
+            proteinPresent = true;
+        var protVal = proteinPresent == false ? null : rawProtVal;
+        var protDate = proteinPresent == false ? null : rawProtDate;
+
+        var rawQ10 = SyncTransforms.ParseYnBool(q10);
+        var rawQ11 = SyncTransforms.ParseYnBool(q11);
+        var hasChestPain = SyncTransforms.ParseYnBool(q9);
+        if (hasChestPain is null && (rawQ10.HasValue || rawQ11.HasValue))
+            hasChestPain = true;
+
+        bool? painCenterLeft = null;
+        bool? painUphill = null;
+        bool? slowsDown = null;
+        bool? relievedNitrates = null; // Q13: stand still / tablet under the tongue
+        bool? relieved10Mins = null;   // Q14: goes away in less than 10 minutes
+        bool? relieved10OrNitrates = null;
+        if (hasChestPain == true)
+        {
+            painCenterLeft = rawQ10;
+            painUphill = rawQ11;
+            if (painUphill == true)
+            {
+                slowsDown = SyncTransforms.ParseYnBool(q12);
+                relievedNitrates = SyncTransforms.ParseYnBool(q13);
+                relieved10Mins = SyncTransforms.ParseYnBool(q14);
+                if (relieved10Mins.HasValue || relievedNitrates.HasValue)
+                {
+                    relieved10OrNitrates = (relieved10Mins == true) || (relievedNitrates == true);
+                }
+            }
+        }
+
+        var severePain30 = SyncTransforms.ParseYnBool(q15);
+        var transientNeuro = SyncTransforms.ParseYnBool(q16);
+        var historyAngina = SyncTransforms.ParseYnBool(q23);
+        var historyStroke = SyncTransforms.ParseYnBool(q24);
+
+        var (riskBand, cvdCode, scorePct) = SyncTransforms.MapNcdRiskBand(
+            q17, severePain30, transientNeuro, historyAngina, historyStroke);
+
+        return new MappedClinicNcdFields(
+            EatsProcessedFoodWeekly: eatsProcessed,
+            ThreeServingsVegetablesDaily: threeVeg,
+            TwoToThreeServingsFruitDaily: twoFruit,
+            PhysicalActivityAtLeast150MinsWeekly: active150,
+            DiagnosedDiabetes: diagDiabetes,
+            HasPolyphagia: polyphagia,
+            HasPolydipsia: polydipsia,
+            HasPolyuria: polyuria,
+            DiabetesMedicationStatus: diabetesMed,
+            HasRaisedBloodGlucose: raisedGlucose,
+            FastingBloodSugarMgDl: fbsMg,
+            FastingBloodSugarMmolL: fbsMmol,
+            FastingBloodSugarDate: fbsDate,
+            HasChestPain: hasChestPain,
+            PainInCenterOfChestOrLeftArm: painCenterLeft,
+            PainWhenWalkingUphill: painUphill,
+            SlowsDownWhenPainOccurs: slowsDown,
+            PainRelievedWithin10Mins: relieved10Mins,
+            PainRelievedByNitrates: relievedNitrates,
+            PainRelievedWithin10MinsOrNitrates: relieved10OrNitrates,
+            SevereChestPainOver30Mins: severePain30,
+            TransientNeurologicalDeficits: transientNeuro,
+            HasRaisedBloodLipids: raisedLipids,
+            TotalCholesterolMgDl: cholVal,
+            TotalCholesterolDate: cholDate,
+            HasHistoryAnginaHeartAttack: historyAngina,
+            HasHistoryStrokeOrTia: historyStroke,
+            UrineKetonesPresent: ketonesPresent,
+            UrineKetonesValue: ketVal,
+            UrineKetonesDate: ketDate,
+            UrineProteinPresent: proteinPresent,
+            UrineProteinValue: protVal,
+            UrineProteinDate: protDate,
+            RiskBand: riskBand,
+            CvdRiskLevelCode: cvdCode,
+            CalculatedRiskScorePercent: scorePct);
+    }
+
+    public static Dictionary<string, string?> BuildClinicNcdCanonicalMap(MappedClinicNcdFields f)
+    {
+        static string? FmtBoolNullable(bool? b) => b.HasValue ? (b.Value ? "true" : "false") : null;
+        static string? FmtDecNullable(decimal? d) => d?.ToString("0.00", CultureInfo.InvariantCulture);
+        static string? FmtDateNullable(DateOnly? d) => d?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        return new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["eatsProcessedFoodWeekly"] = FmtBoolNullable(f.EatsProcessedFoodWeekly),
+            ["threeServingsVegetablesDaily"] = FmtBoolNullable(f.ThreeServingsVegetablesDaily),
+            ["twoToThreeServingsFruitDaily"] = FmtBoolNullable(f.TwoToThreeServingsFruitDaily),
+            ["physicalActivityAtLeast150MinsWeekly"] = FmtBoolNullable(f.PhysicalActivityAtLeast150MinsWeekly),
+            ["diagnosedDiabetes"] = f.DiagnosedDiabetes,
+            ["hasPolyphagia"] = FmtBoolNullable(f.HasPolyphagia),
+            ["hasPolydipsia"] = FmtBoolNullable(f.HasPolydipsia),
+            ["hasPolyuria"] = FmtBoolNullable(f.HasPolyuria),
+            ["diabetesMedicationStatus"] = f.DiabetesMedicationStatus,
+            ["hasRaisedBloodGlucose"] = FmtBoolNullable(f.HasRaisedBloodGlucose),
+            ["fastingBloodSugarMgDl"] = FmtDecNullable(f.FastingBloodSugarMgDl),
+            ["fastingBloodSugarMmolL"] = FmtDecNullable(f.FastingBloodSugarMmolL),
+            ["fastingBloodSugarDate"] = FmtDateNullable(f.FastingBloodSugarDate),
+            ["hasChestPain"] = FmtBoolNullable(f.HasChestPain),
+            ["painInCenterOfChestOrLeftArm"] = FmtBoolNullable(f.PainInCenterOfChestOrLeftArm),
+            ["painWhenWalkingUphill"] = FmtBoolNullable(f.PainWhenWalkingUphill),
+            ["slowsDownWhenPainOccurs"] = FmtBoolNullable(f.SlowsDownWhenPainOccurs),
+            ["painRelievedWithin10Mins"] = FmtBoolNullable(f.PainRelievedWithin10Mins),
+            ["painRelievedByNitrates"] = FmtBoolNullable(f.PainRelievedByNitrates),
+            ["painRelievedWithin10MinsOrNitrates"] = FmtBoolNullable(f.PainRelievedWithin10MinsOrNitrates),
+            ["severeChestPainOver30Mins"] = FmtBoolNullable(f.SevereChestPainOver30Mins),
+            ["transientNeurologicalDeficits"] = FmtBoolNullable(f.TransientNeurologicalDeficits),
+            ["hasRaisedBloodLipids"] = FmtBoolNullable(f.HasRaisedBloodLipids),
+            ["totalCholesterolMgDl"] = FmtDecNullable(f.TotalCholesterolMgDl),
+            ["totalCholesterolDate"] = FmtDateNullable(f.TotalCholesterolDate),
+            ["hasHistoryAnginaHeartAttack"] = FmtBoolNullable(f.HasHistoryAnginaHeartAttack),
+            ["hasHistoryStrokeOrTia"] = FmtBoolNullable(f.HasHistoryStrokeOrTia),
+            ["urineKetonesPresent"] = FmtBoolNullable(f.UrineKetonesPresent),
+            ["urineKetonesValue"] = f.UrineKetonesValue,
+            ["urineKetonesDate"] = FmtDateNullable(f.UrineKetonesDate),
+            ["urineProteinPresent"] = FmtBoolNullable(f.UrineProteinPresent),
+            ["urineProteinValue"] = f.UrineProteinValue,
+            ["urineProteinDate"] = FmtDateNullable(f.UrineProteinDate),
+            ["riskBand"] = f.RiskBand,
+            ["cvdRiskLevelCode"] = f.CvdRiskLevelCode,
+            ["calculatedRiskScorePercent"] = FmtDecNullable(f.CalculatedRiskScorePercent)
+        };
+    }
 
     public static Dictionary<string, string?> BuildClinicVitalsCanonicalMap(
         int? systolicBp, int? diastolicBp, int? heartRateBpm, decimal? temperatureCelsius,
@@ -7787,6 +8366,21 @@ public sealed class Track1ClinicSyncEngine
     }
 
     private static string? GetStr(NpgsqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
+
+    private static bool? GetBoolNullable(NpgsqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetBoolean(i);
+
+    private static DateOnly? GetSafeDateOnly(NpgsqlDataReader r, int i)
+    {
+        if (r.IsDBNull(i)) return null;
+        var val = r.GetValue(i);
+        return val switch
+        {
+            DateOnly d => SyncTransforms.ToSafeDateOnly(d),
+            DateTime dt => SyncTransforms.ToSafeDateOnly(dt),
+            DateTimeOffset dto => SyncTransforms.ToSafeDateOnly(dto.UtcDateTime),
+            _ => null
+        };
+    }
 
     private static DateTimeOffset? GetUtc(NpgsqlDataReader r, int i)
     {

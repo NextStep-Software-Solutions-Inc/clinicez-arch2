@@ -38,8 +38,12 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         [
             new Track2PatientAccountConflictInspector(),
             new Track2PatientSocialHistoryConflictInspector(),
+            new Track2PatientObstetricProfileConflictInspector(),
+            new Track2PatientNcdQuestionnaireConflictInspector(),
             new Track1PatientConflictInspector(),
             new Track1PatientSocialHistoryConflictInspector(),
+            new Track1PatientReproductiveHistoryConflictInspector(),
+            new Track1NcdRiskAssessmentConflictInspector(),
             new Track1PatientVitalsConflictInspector()
         ];
 
@@ -506,5 +510,154 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         deletedV1Detail.V1RecordStatus.Should().Be(ConflictRecordStatus.SoftDeleted);
         deletedV1Detail.IsStale.Should().BeTrue();
         deletedV1Detail.StaleReasons.Should().Contain(r => r.Contains("soft-deleted", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GetConflictDetail_Track1ObGynAndNcd_AndTrack2Ncd_InspectLiveFieldDiffs()
+    {
+        var service = CreateService();
+        const int uid = 9346;
+        const int v1ClinicId = 101;
+        var v2ClinicId = Guid.Parse("77777777-8888-9999-aaaa-bbbbbbbbbbbb");
+
+        await Pg17TestFixture.ExecuteSqlAsync(_fx.V1ConnectionString, """
+            CREATE TABLE IF NOT EXISTS public."ObGyneHistory" (
+                id SERIAL PRIMARY KEY, "userId" INT NOT NULL, menarche INT, "lastMenstrualPeriod" DATE, "menopauseAge" INT, "menopauseStatus" TEXT,
+                "ageAtFirstSexualIntercourse" INT, "birthControlMethod" TEXT, "menstrualPeriodDuration" INT, "menstrualCycleInterval" INT, "numberOfPadsPerDay" INT,
+                gravidity INT, parity INT, "fullTerm" INT, premature INT, abortion INT, "livingChildren" INT, "typeOfDelivery" TEXT,
+                "hasPreEclampsia" BOOLEAN NOT NULL DEFAULT FALSE, "isFamilyPlanning" BOOLEAN NOT NULL DEFAULT FALSE,
+                "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "deletedAt" TIMESTAMPTZ
+            );
+            ALTER TABLE public."PatientNcdQuestionnaire"
+                ADD COLUMN IF NOT EXISTS q1 TEXT, ADD COLUMN IF NOT EXISTS q2 TEXT, ADD COLUMN IF NOT EXISTS q3 TEXT, ADD COLUMN IF NOT EXISTS q4 TEXT,
+                ADD COLUMN IF NOT EXISTS q5 TEXT, ADD COLUMN IF NOT EXISTS q6 TEXT, ADD COLUMN IF NOT EXISTS q7 TEXT, ADD COLUMN IF NOT EXISTS q8 TEXT,
+                ADD COLUMN IF NOT EXISTS q9 TEXT, ADD COLUMN IF NOT EXISTS q10 TEXT, ADD COLUMN IF NOT EXISTS q11 TEXT, ADD COLUMN IF NOT EXISTS q12 TEXT,
+                ADD COLUMN IF NOT EXISTS q13 TEXT, ADD COLUMN IF NOT EXISTS q14 TEXT, ADD COLUMN IF NOT EXISTS q15 TEXT, ADD COLUMN IF NOT EXISTS q16 TEXT,
+                ADD COLUMN IF NOT EXISTS q17 TEXT, ADD COLUMN IF NOT EXISTS q18 TEXT, ADD COLUMN IF NOT EXISTS q19 TEXT, ADD COLUMN IF NOT EXISTS q20 TEXT,
+                ADD COLUMN IF NOT EXISTS q21 TEXT, ADD COLUMN IF NOT EXISTS q22 TEXT, ADD COLUMN IF NOT EXISTS q23 TEXT, ADD COLUMN IF NOT EXISTS q24 TEXT,
+                ADD COLUMN IF NOT EXISTS "q19_Fbsmg" TEXT, ADD COLUMN IF NOT EXISTS "q19_Fbsmmol" TEXT, ADD COLUMN IF NOT EXISTS "q19_Fbsdate" TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS "q20_Choleval" TEXT, ADD COLUMN IF NOT EXISTS "q20_Choledate" TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS "q21_Ketonval" TEXT, ADD COLUMN IF NOT EXISTS "q21_Ketondate" TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS "q22_Proteinval" TEXT, ADD COLUMN IF NOT EXISTS "q22_Proteindate" TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(),
+                ADD COLUMN IF NOT EXISTS "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT now();
+
+            INSERT INTO public."ObGyneHistory" (
+                id, "userId", gravidity, parity, "fullTerm", premature, abortion, "livingChildren",
+                "typeOfDelivery", "hasPreEclampsia", "isFamilyPlanning", "birthControlMethod"
+            ) VALUES (9601, 9346, 1, 1, 1, 0, 0, 1, 'CESAREAN', true, true, 'Pill')
+            ON CONFLICT (id) DO UPDATE SET "birthControlMethod" = 'Pill', "hasPreEclampsia" = true;
+
+            INSERT INTO public."PatientNcdQuestionnaire" (
+                id, "patientId", q1, q2, q3, q4, q5, q17
+            ) VALUES (9701, 9346, 'N', 'Y', 'Y', 'Y', 'N', 'A')
+            ON CONFLICT (id) DO UPDATE SET q1 = 'N', q17 = 'A';
+            """);
+
+        var v2ClinicPatientId = DeterministicUuid.ClinicPatientId(v2ClinicId, uid);
+        var v2ReproId = DeterministicUuid.Create(DeterministicUuid.ClinicNamespace, $"clinic:{v2ClinicId:D}:v1_repro_user:{uid}");
+        var v2NcdId = DeterministicUuid.Create(DeterministicUuid.ClinicNamespace, $"clinic:{v2ClinicId:D}:v1_ncd_user:{uid}");
+        var v2PatientNcdId = DeterministicUuid.Create(DeterministicUuid.PatientNamespace, $"v1_ncd_user:{uid}");
+
+        await Pg17TestFixture.ExecuteSqlAsync(_fx.ClinicConnectionString, $"""
+            CREATE TABLE IF NOT EXISTS public."PatientReproductiveHistories" (
+                "Id" UUID PRIMARY KEY, "PatientId" UUID NOT NULL, "IsApplicable" BOOLEAN NOT NULL DEFAULT TRUE,
+                "MenarcheAge" INT, "LastMenstrualPeriod" DATE, "MenopauseAge" INT, "IsMenopausal" BOOLEAN NOT NULL DEFAULT FALSE,
+                "CoitarcheAge" INT, "ContraceptiveMethod" VARCHAR(100), "PeriodDurationDays" INT, "CycleIntervalDays" INT, "PadsPerDay" INT,
+                "Gravidity" INT NOT NULL DEFAULT 0, "Parity" INT NOT NULL DEFAULT 0, "TermBirths" INT NOT NULL DEFAULT 0,
+                "PretermBirths" INT NOT NULL DEFAULT 0, "Abortions" INT NOT NULL DEFAULT 0, "LivingChildren" INT NOT NULL DEFAULT 0,
+                "DeliveryType" VARCHAR(50), "HadPreEclampsiaHypertension" BOOLEAN NOT NULL DEFAULT FALSE,
+                "ReceivedFamilyPlanningCounseling" BOOLEAN NOT NULL DEFAULT FALSE,
+                "CreatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "UpdatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "IsDeleted" BOOLEAN NOT NULL DEFAULT FALSE
+            );
+            CREATE TABLE IF NOT EXISTS public."NcdRiskAssessments" (
+                "Id" UUID PRIMARY KEY, "PatientId" UUID NOT NULL,
+                "EatsProcessedFoodWeekly" BOOLEAN, "ThreeServingsVegetablesDaily" BOOLEAN, "TwoToThreeServingsFruitDaily" BOOLEAN, "PhysicalActivityAtLeast150MinsWeekly" BOOLEAN,
+                "DiagnosedDiabetes" VARCHAR(10), "HasPolyphagia" BOOLEAN, "HasPolydipsia" BOOLEAN, "HasPolyuria" BOOLEAN, "DiabetesMedicationStatus" VARCHAR(10),
+                "HasRaisedBloodGlucose" BOOLEAN, "FastingBloodSugarMgDl" NUMERIC(6,2), "FastingBloodSugarMmolL" NUMERIC(6,2), "FastingBloodSugarDate" DATE,
+                "HasChestPain" BOOLEAN, "PainInCenterOfChestOrLeftArm" BOOLEAN, "PainWhenWalkingUphill" BOOLEAN, "SlowsDownWhenPainOccurs" BOOLEAN,
+                "PainRelievedWithin10Mins" BOOLEAN, "PainRelievedByNitrates" BOOLEAN, "PainRelievedWithin10MinsOrNitrates" BOOLEAN,
+                "SevereChestPainOver30Mins" BOOLEAN, "TransientNeurologicalDeficits" BOOLEAN,
+                "HasRaisedBloodLipids" BOOLEAN, "TotalCholesterolMgDl" NUMERIC(6,2), "TotalCholesterolDate" DATE,
+                "HasHistoryAnginaHeartAttack" BOOLEAN, "HasHistoryStrokeOrTia" BOOLEAN,
+                "UrineKetonesPresent" BOOLEAN, "UrineKetonesValue" VARCHAR(50), "UrineKetonesDate" DATE,
+                "UrineProteinPresent" BOOLEAN, "UrineProteinValue" VARCHAR(50), "UrineProteinDate" DATE,
+                "RiskBand" VARCHAR(50) NOT NULL DEFAULT 'BandA', "CvdRiskLevelCode" VARCHAR(20), "CalculatedRiskScorePercent" NUMERIC(5,2),
+                "CreatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "UpdatedAt" TIMESTAMPTZ NOT NULL DEFAULT now(), "IsDeleted" BOOLEAN NOT NULL DEFAULT FALSE
+            );
+
+            INSERT INTO public."PatientReproductiveHistories" (
+                "Id","PatientId","IsApplicable","Gravidity","Parity","TermBirths","LivingChildren","DeliveryType","HadPreEclampsiaHypertension","ReceivedFamilyPlanningCounseling","ContraceptiveMethod"
+            ) VALUES (
+                '{v2ReproId}','{v2ClinicPatientId}',true,1,1,1,1,'Cesarean',true,true,'IUD'
+            ) ON CONFLICT ("Id") DO UPDATE SET "ContraceptiveMethod" = 'IUD';
+
+            INSERT INTO public."NcdRiskAssessments" (
+                "Id","PatientId","EatsProcessedFoodWeekly","ThreeServingsVegetablesDaily","TwoToThreeServingsFruitDaily","PhysicalActivityAtLeast150MinsWeekly",
+                "DiagnosedDiabetes","RiskBand","CvdRiskLevelCode","CalculatedRiskScorePercent"
+            ) VALUES (
+                '{v2NcdId}','{v2ClinicPatientId}',true,true,true,true,'N','BandB','B',15.00
+            ) ON CONFLICT ("Id") DO UPDATE SET "EatsProcessedFoodWeekly" = true, "RiskBand" = 'BandB', "CvdRiskLevelCode" = 'B';
+            """);
+
+        await Pg17TestFixture.ExecuteSqlAsync(_fx.PatientConnectionString, $"""
+            CREATE TABLE IF NOT EXISTS public.patient_ncd_questionnaires (
+                id UUID PRIMARY KEY, patient_id UUID NOT NULL,
+                qid1yn VARCHAR(5), qid2yn VARCHAR(5), qid3yn VARCHAR(5), qid4yn VARCHAR(5), qid5ynx VARCHAR(5),
+                qid6yn VARCHAR(5), qid7yn VARCHAR(5), qid8yn VARCHAR(5), qid9yn VARCHAR(5), qid10yn VARCHAR(5),
+                qid11yn VARCHAR(5), qid12yn VARCHAR(5), qid13yn VARCHAR(5), qid14yn VARCHAR(5), qid15yn VARCHAR(5),
+                qid16yn VARCHAR(5), qid17abcde VARCHAR(5), qid18yn VARCHAR(5),
+                qid19yn VARCHAR(5), qid19fbs_mgdl NUMERIC(6,2), qid19fbs_mmol NUMERIC(5,2), qid19fbs_date DATE,
+                qid20yn VARCHAR(5), qid20chole_val NUMERIC(6,2), qid20chole_date DATE,
+                qid21yn VARCHAR(5), qid21keton_val NUMERIC(5,2), qid21keton_date DATE,
+                qid22yn VARCHAR(5), qid22protein_val NUMERIC(5,2), qid22protein_date DATE,
+                qid23yn VARCHAR(5), qid24yn VARCHAR(5),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ, is_deleted BOOLEAN NOT NULL DEFAULT FALSE
+            );
+            INSERT INTO public.patient_ncd_questionnaires (id, patient_id, qid1yn, qid2yn, qid3yn, qid4yn, qid5ynx, qid17abcde)
+            VALUES ('{v2PatientNcdId}', '{DeterministicUuid.PatientAccountId(uid)}', 'Y', 'Y', 'Y', 'Y', 'N', 'B')
+            ON CONFLICT (id) DO UPDATE SET qid1yn = 'Y', qid17abcde = 'B';
+            """);
+
+        var t1Binding = await _fx.Ledger.CreateBindingAsync(new CreateBindingRequest(
+            SyncTrack.Track1Clinic, "Diff Issue346 Track1", v1ClinicId, null, "tnt-diff-346", v2ClinicId, SyncCohortMode.Scoped), "test");
+        var t2Binding = await _fx.Ledger.CreateBindingAsync(new CreateBindingRequest(
+            SyncTrack.Track2Patient, "Diff Issue346 Track2", v1ClinicId, null, "tnt-diff-346", v2ClinicId, SyncCohortMode.Scoped), "test");
+
+        var t1Run = await _fx.Ledger.StartRunAsync(t1Binding.Id, SyncRunMode.Incremental, 1, "test");
+        await _fx.Ledger.RecordConflictAsync(t1Binding.Id, t1Run, "PatientReproductiveHistory", "9601", v2ReproId, SyncConflictType.V2Modified, ["contraceptiveMethod"]);
+        await _fx.Ledger.RecordConflictAsync(t1Binding.Id, t1Run, "NcdRiskAssessment", "9701", v2NcdId, SyncConflictType.V2Modified, ["eatsProcessedFoodWeekly", "riskBand"]);
+        await _fx.Ledger.CompleteRunAsync(t1Run, new SyncRunSummary { Track = SyncTrack.Track1Clinic, Mode = SyncRunMode.Incremental });
+
+        var t2Run = await _fx.Ledger.StartRunAsync(t2Binding.Id, SyncRunMode.Incremental, 1, "test");
+        await _fx.Ledger.RecordConflictAsync(t2Binding.Id, t2Run, "PatientNcdQuestionnaire", "9701", v2PatientNcdId, SyncConflictType.V2Modified, ["qid1yn", "qid17abcde"]);
+        await _fx.Ledger.CompleteRunAsync(t2Run, new SyncRunSummary { Track = SyncTrack.Track2Patient, Mode = SyncRunMode.Incremental });
+
+        var (t1Conflicts, _) = await _fx.Ledger.ListConflictsAsync(t1Binding.Id, SyncConflictStatus.Open);
+        var (t2Conflicts, _) = await _fx.Ledger.ListConflictsAsync(t2Binding.Id, SyncConflictStatus.Open);
+
+        var reproDetail = await service.GetConflictDetailAsync(
+            t1Conflicts.Single(c => c.EntityType == "PatientReproductiveHistory").Id,
+            revealValues: false, reason: null, actor: "admin", mfaVerified: false, CancellationToken.None);
+        reproDetail.InspectorMode.Should().Be(ConflictInspectorMode.FieldDiff);
+        var contraField = reproDetail.Fields.Should().ContainSingle(f => f.FieldName == "contraceptiveMethod").Subject;
+        contraField.V1Preview.Should().Be("Oral Contraceptives");
+        contraField.V2Preview.Should().Be("IUD");
+
+        var t1NcdDetail = await service.GetConflictDetailAsync(
+            t1Conflicts.Single(c => c.EntityType == "NcdRiskAssessment").Id,
+            revealValues: false, reason: null, actor: "admin", mfaVerified: false, CancellationToken.None);
+        t1NcdDetail.InspectorMode.Should().Be(ConflictInspectorMode.FieldDiff);
+        var bandField = t1NcdDetail.Fields.Should().ContainSingle(f => f.FieldName == "riskBand").Subject;
+        bandField.V1Preview.Should().Be("BandA");
+        bandField.V2Preview.Should().Be("BandB");
+
+        var t2NcdDetail = await service.GetConflictDetailAsync(
+            t2Conflicts.Single(c => c.EntityType == "PatientNcdQuestionnaire").Id,
+            revealValues: false, reason: null, actor: "admin", mfaVerified: false, CancellationToken.None);
+        t2NcdDetail.InspectorMode.Should().Be(ConflictInspectorMode.FieldDiff);
+        var q1Field = t2NcdDetail.Fields.Should().ContainSingle(f => f.FieldName == "qid1yn").Subject;
+        q1Field.V1Preview.Should().Be("N");
+        q1Field.V2Preview.Should().Be("Y");
     }
 }

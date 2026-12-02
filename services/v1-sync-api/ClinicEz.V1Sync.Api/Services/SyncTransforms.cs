@@ -96,10 +96,15 @@ public static class SyncTransforms
     public static DateOnly? ToSafeDateOnly(DateTime? dt)
     {
         if (!dt.HasValue) return null;
-        var d = DateOnly.FromDateTime(dt.Value);
-        if (d.Year < 1900 || d > DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)))
+        return ToSafeDateOnly(DateOnly.FromDateTime(dt.Value));
+    }
+
+    public static DateOnly? ToSafeDateOnly(DateOnly? d)
+    {
+        if (!d.HasValue) return null;
+        if (d.Value.Year < 1900 || d.Value > DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)))
             return null;
-        return d;
+        return d.Value;
     }
 
     public static string MapClinicSex(string? v1Gender) => (v1Gender?.Trim().ToUpperInvariant()) switch
@@ -1214,5 +1219,193 @@ public static class SyncTransforms
         var v = Clean(value)?.ToUpperInvariant();
         if (v is null) return false;
         return v is "YES" or "Y" or "CURRENT" or "SMOKER" or "DRINKER" or "ACTIVE" or "OCCASIONAL" or "FORMER" or "TRUE";
+    }
+
+    public static bool? ParseYnBool(string? value)
+    {
+        var v = Clean(value)?.ToUpperInvariant();
+        return v switch
+        {
+            "Y" or "YES" or "TRUE" or "1" => true,
+            "N" or "NO" or "FALSE" or "0" => false,
+            _ => null
+        };
+    }
+
+    public static string? NormalizeNcdYn(string? value)
+    {
+        var v = Clean(value)?.ToUpperInvariant();
+        return v switch
+        {
+            "Y" or "YES" or "TRUE" or "1" => "Y",
+            "N" or "NO" or "FALSE" or "0" => "N",
+            _ => null
+        };
+    }
+
+    public static string? NormalizeNcdYnx(string? value)
+    {
+        var v = Clean(value)?.ToUpperInvariant();
+        return v switch
+        {
+            "Y" or "YES" or "TRUE" or "1" => "Y",
+            "N" or "NO" or "FALSE" or "0" => "N",
+            "X" or "DONT_KNOW" or "DON'T KNOW" or "DO NOT KNOW" or "UNKNOWN" => "X",
+            _ => null
+        };
+    }
+
+    public static string? NormalizeNcdRiskLevelCode(string? q17)
+    {
+        var v = Clean(q17)?.ToUpperInvariant();
+        if (v is null) return null;
+        return v switch
+        {
+            "A" or "BANDA" or "BAND A" => "A",
+            "B" or "BANDB" or "BAND B" => "B",
+            "C" or "BANDC" or "BAND C" => "C",
+            "D" or "BANDD" or "BAND D" => "D",
+            "E" or "BANDE" or "BAND E" => "E",
+            _ => null
+        };
+    }
+
+    public static (string RiskBand, string? CvdRiskLevelCode, decimal? CalculatedScorePercent) MapNcdRiskBand(
+        string? q17,
+        bool? severeChestPainOver30Mins,
+        bool? transientNeurologicalDeficits,
+        bool? hasHistoryAnginaHeartAttack,
+        bool? hasHistoryStrokeOrTia)
+    {
+        var code = NormalizeNcdRiskLevelCode(q17);
+        if (code is not null)
+        {
+            return code switch
+            {
+                "A" => ("BandA", "A", 5.00m),
+                "B" => ("BandB", "B", 15.00m),
+                "C" => ("BandC", "C", 25.00m),
+                "D" => ("BandD", "D", 35.00m),
+                "E" => ("BandE", "E", 45.00m),
+                _ => ("BandA", null, null)
+            };
+        }
+
+        if (hasHistoryAnginaHeartAttack == true || hasHistoryStrokeOrTia == true)
+        {
+            return ("BandE", "E", 40.00m);
+        }
+
+        if (severeChestPainOver30Mins == true || transientNeurologicalDeficits == true)
+        {
+            return ("BandD", "D", 34.00m);
+        }
+
+        return ("BandA", null, null);
+    }
+
+    public static decimal? ParseNcdDecimal(string? rawVal, decimal min = 0.01m, decimal max = 9999.99m)
+    {
+        var cleaned = Clean(rawVal);
+        if (cleaned is null) return null;
+        if (!decimal.TryParse(cleaned, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
+        {
+            var m = Regex.Match(cleaned, @"^\s*(\d+(?:\.\d+)?)\b", RegexOptions.CultureInvariant);
+            if (!m.Success || !decimal.TryParse(m.Groups[1].Value, NumberStyles.Number, CultureInfo.InvariantCulture, out parsed))
+            {
+                return null;
+            }
+        }
+
+        var rounded = Math.Round(parsed, 2, MidpointRounding.AwayFromZero);
+        return rounded >= min && rounded <= max ? rounded : null;
+    }
+
+    public static bool MapIsMenopausal(string? v1MenopauseStatus)
+    {
+        var v = Clean(v1MenopauseStatus)?.ToUpperInvariant();
+        if (v is null) return false;
+        return v is "POST" or "POSTMENOPAUSE" or "POST-MENOPAUSE" or "POST_MENOPAUSE"
+            or "POSTMENOPAUSAL" or "POST-MENOPAUSAL" or "MENOPAUSAL" or "MENOPAUSE"
+            or "YES" or "Y" or "TRUE";
+    }
+
+    public static string? MapDeliveryType(string? v1TypeOfDelivery)
+    {
+        var cleaned = Clean(v1TypeOfDelivery);
+        if (cleaned is null) return null;
+        var upper = Regex.Replace(cleaned.Replace('_', ' ').Replace('-', ' '), @"\s+", " ").ToUpperInvariant();
+
+        if (upper is "B" or "MIXED" or "BOTH" or "BOTH NORMAL AND CESAREAN"
+            || upper.Contains("BOTH", StringComparison.Ordinal))
+        {
+            return "Both Normal and Cesarean";
+        }
+
+        if (upper is "V" or "VAGINAL" or "VAGINAL DELIVERY" or "NSD" or "NSVD" or "NORMAL SPONTANEOUS VAGINAL"
+            || upper.Contains("SPONTANEOUS", StringComparison.Ordinal))
+        {
+            return "Normal Spontaneous Vaginal";
+        }
+
+        if (upper is "C" or "CS" or "CSD" or "CESAREAN" or "CAESAREAN" or "C SECTION" or "CESAREAN SECTION" or "CESAREAN DELIVERY"
+            || upper.Contains("CESAREAN", StringComparison.Ordinal)
+            || upper.Contains("CAESAREAN", StringComparison.Ordinal))
+        {
+            return "Cesarean";
+        }
+
+        if (upper.Contains("FORCEPS", StringComparison.Ordinal)
+            || upper.Contains("VACUUM", StringComparison.Ordinal)
+            || upper.Contains("ASSISTED", StringComparison.Ordinal))
+        {
+            return "Assisted Vaginal";
+        }
+
+        if (upper is "X" or "NONE" or "N/A" or "NA" or "NOTAPPLICABLE" or "NOT APPLICABLE" or "NULLIPAROUS"
+            || upper.Contains("NOT APPLICABLE", StringComparison.Ordinal))
+        {
+            return "NotApplicable";
+        }
+
+        return Clean(cleaned, 50);
+    }
+
+    public static string? MapContraceptiveMethod(string? v1BirthControlMethod)
+    {
+        var cleaned = Clean(v1BirthControlMethod);
+        if (cleaned is null) return null;
+        var lower = Regex.Replace(cleaned.Replace('_', ' ').Replace('-', ' '), @"\s+", " ").ToLowerInvariant();
+
+        if (lower is "none" or "no" or "no method" or "null" or "n/a" or "na")
+            return null;
+        if (lower == "pop" || lower.Contains("progestin", StringComparison.Ordinal) || lower.Contains("minipill", StringComparison.Ordinal))
+            return "Progestin-Only Pills";
+        if (lower.Contains("pill", StringComparison.Ordinal) || lower.Contains("oral", StringComparison.Ordinal) || lower is "cocp" or "coc")
+            return "Oral Contraceptives";
+        if (lower.Contains("depo", StringComparison.Ordinal) || lower.Contains("dmpa", StringComparison.Ordinal) || lower.Contains("inject", StringComparison.Ordinal))
+            return "Injectable Depo";
+        if (lower.Contains("hormonal", StringComparison.Ordinal) && lower.Contains("iud", StringComparison.Ordinal))
+            return "IUD Hormonal";
+        if (lower.Contains("iud", StringComparison.Ordinal) || lower.Contains("copper", StringComparison.Ordinal))
+            return "IUD";
+        if (lower.Contains("implant", StringComparison.Ordinal) || lower.Contains("subdermal", StringComparison.Ordinal) || lower.Contains("norplant", StringComparison.Ordinal) || lower.Contains("implanon", StringComparison.Ordinal))
+            return "Subdermal Implant";
+        if (lower.Contains("female condom", StringComparison.Ordinal))
+            return "Female Condom";
+        if (lower.Contains("condom", StringComparison.Ordinal) || lower.Contains("barrier", StringComparison.Ordinal))
+            return "Male Condom";
+        if (lower.Contains("btl", StringComparison.Ordinal) || lower.Contains("tubal", StringComparison.Ordinal) || lower.Contains("ligation", StringComparison.Ordinal))
+            return "Bilateral Tubal Ligation";
+        if (lower.Contains("vasectomy", StringComparison.Ordinal) || lower == "nsv")
+            return "Vasectomy";
+        if (lower == "lam" || lower.Contains("lactation", StringComparison.Ordinal))
+            return "Lactational Amenorrhea";
+        if (lower == "nfp" || lower.Contains("rhythm", StringComparison.Ordinal) || lower.Contains("natural", StringComparison.Ordinal) || lower.Contains("calendar", StringComparison.Ordinal))
+            return "Natural Family Planning";
+        if (lower is "other" or "others" or "other method")
+            return "Other";
+
+        return Clean(cleaned, 100);
     }
 }

@@ -211,6 +211,11 @@ describe('PhilHealth Reproductive Health Standards', () => {
       expect(normalizeDeliveryType('Not Applicable')).toBe('NotApplicable');
     });
 
+    it('maps Classic v1 MIXED delivery type to Both Normal and Cesarean', () => {
+      expect(normalizeDeliveryType('MIXED')).toBe('Both Normal and Cesarean');
+      expect(normalizeDeliveryType('mixed')).toBe('Both Normal and Cesarean');
+    });
+
     it('preserves custom clinical text', () => {
       expect(normalizeDeliveryType('Water Birth Delivery')).toBe('Water Birth Delivery');
     });

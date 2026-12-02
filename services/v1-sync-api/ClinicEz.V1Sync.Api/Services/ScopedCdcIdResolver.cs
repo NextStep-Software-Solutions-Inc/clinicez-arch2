@@ -684,6 +684,9 @@ public sealed class ScopedCdcIdResolver
             case "ObGyneHistory":
                 keys.Add(("PatientReproductiveHistory", id));
                 break;
+            case "PatientNcdQuestionnaire":
+                keys.Add(("NcdRiskAssessment", id));
+                break;
             case "SurgicalHistory":
                 keys.Add(("PatientSurgicalHistory", id));
                 break;
@@ -788,6 +791,9 @@ public sealed class ScopedCdcIdResolver
                 break;
             case "ObGyneHistory":
                 keys.Add(("PatientObstetricProfile", id));
+                break;
+            case "PatientNcdQuestionnaire":
+                keys.Add(("PatientNcdQuestionnaire", id));
                 break;
             case "SurgicalHistory":
                 keys.Add(("PatientSurgicalHistory", id));

@@ -612,6 +612,7 @@ public sealed class Track2PatientSyncEngine
                 case "PatientFamilyHistory":
                 case "PatientSocialHistory":
                 case "PatientObstetricProfile":
+                case "PatientNcdQuestionnaire":
                 case "PatientSurgicalHistory":
                 case "PatientDisability":
                 case "PatientImmunizationSelf":
@@ -740,6 +741,9 @@ public sealed class Track2PatientSyncEngine
         var hasMedDrugTable = await TableExistsAsync(v1, "MedicationDrug", ct);
         var hasVaccinationTable = await TableExistsAsync(v1, "UserVaccination", ct);
         var hasPatientImmunizationTable = !hasVaccinationTable && await TableExistsAsync(v1, "PatientImmunization", ct);
+        var hasNcdQuestionnaireTable = await TableExistsAsync(v1, "PatientNcdQuestionnaire", ct)
+            && await ColumnExistsAsync(v1, "PatientNcdQuestionnaire", "q1", ct);
+        var hasV2NcdTable = await TableExistsAsync(v2, "patient_ncd_questionnaires", ct);
 
         long v1Users = await ScalarInt64Async(v1, $"""
             SELECT COUNT(DISTINCT u.id) FROM public."User" u WHERE {userFilter}
@@ -792,6 +796,14 @@ public sealed class Track2PatientSyncEngine
             JOIN public."User" u ON u.id = og."userId"
             WHERE og."deletedAt" IS NULL AND {userFilter}
             """, scopeParams, ct);
+
+        long v1Ncd = hasNcdQuestionnaireTable && hasV2NcdTable
+            ? await ScalarInt64Async(v1, $"""
+                SELECT COUNT(DISTINCT ncd."patientId") FROM public."PatientNcdQuestionnaire" ncd
+                JOIN public."User" u ON u.id = ncd."patientId"
+                WHERE {Track1ClinicSyncEngine.V1NcdHasAnswerPredicate} AND {userFilter}
+                """, scopeParams, ct)
+            : 0;
 
         long v1Surgical = await ScalarInt64Async(v1, $"""
             SELECT COUNT(*) FROM public."SurgicalHistory" sh
@@ -892,6 +904,7 @@ public sealed class Track2PatientSyncEngine
         long v2FamHist = await CountV2GroupAAsync("patient_family_histories");
         long v2SocialHist = await CountV2GroupAAsync("patient_social_histories");
         long v2Obstetric = await CountV2GroupAAsync("patient_obstetric_profiles");
+        long v2Ncd = hasV2NcdTable ? await CountV2GroupAAsync("patient_ncd_questionnaires") : 0;
         long v2Surgical = await CountV2GroupAAsync("patient_surgical_histories");
         long v2Disabilities = await CountV2GroupAAsync("patient_disabilities");
         long v2ImmunSelf = await CountV2GroupAAsync("patient_immunizations_self");
@@ -913,6 +926,7 @@ public sealed class Track2PatientSyncEngine
             new("PatientFamilyHistories", v1FamHist, v2FamHist, MapCnt("PatientFamilyHistory"), v2FamHist >= v1FamHist),
             new("PatientSocialHistories", v1SocialHist, v2SocialHist, MapCnt("PatientSocialHistory"), v2SocialHist >= v1SocialHist),
             new("PatientObstetricProfiles", v1Obstetric, v2Obstetric, MapCnt("PatientObstetricProfile"), v2Obstetric >= v1Obstetric),
+            new("PatientNcdQuestionnaires", v1Ncd, v2Ncd, MapCnt("PatientNcdQuestionnaire"), v2Ncd >= v1Ncd),
             new("PatientSurgicalHistories", v1Surgical, v2Surgical, MapCnt("PatientSurgicalHistory"), v2Surgical >= v1Surgical),
             new("PatientDisabilities", v1Disabilities, v2Disabilities, MapCnt("PatientDisability"), v2Disabilities >= v1Disabilities),
             new("PatientImmunizationsSelf", v1ImmunSelf, v2ImmunSelf, MapCnt("PatientImmunizationSelf"), v2ImmunSelf >= v1ImmunSelf),
@@ -1874,6 +1888,10 @@ public sealed class Track2PatientSyncEngine
         var hasFolderActiveCols = RunSection("FileRecord") &&
                                   await ColumnExistsAsync(v1, "Folder", "deletedAt", ct) &&
                                   await ColumnExistsAsync(v1, "Folder", "isActive", ct);
+        var hasNcdQuestionnaireTable = RunSection("PatientNcdQuestionnaire")
+            && await TableExistsAsync(v1, "PatientNcdQuestionnaire", ct)
+            && await ColumnExistsAsync(v1, "PatientNcdQuestionnaire", "q1", ct)
+            && await TableExistsAsync(v2, "patient_ncd_questionnaires", ct);
 
         await foreach (var chunk in EnumerateBatchesAsync(cohortUserIds, ct))
         {
@@ -2480,7 +2498,7 @@ public sealed class Track2PatientSyncEngine
             if (RunSection("PatientObstetricProfile"))
             {
                 var existingObByPatient = await LoadExistingByPatientKeyAsync(
-                    v2, "SELECT patient_id, id FROM public.patient_obstetric_profiles WHERE patient_id = ANY(@pids) AND is_deleted = false", v2Pids, ct);
+                    v2, "SELECT patient_id, id FROM public.patient_obstetric_profiles WHERE patient_id = ANY(@pids)", v2Pids, ct);
 
                 var candidates = new List<ChildSyncCandidate>();
                 await using (var cmd = new NpgsqlCommand("""
@@ -2506,22 +2524,13 @@ public sealed class Track2PatientSyncEngine
                         var p = r.IsDBNull(3) ? (int?)null : r.GetInt32(3);
                         var a = r.IsDBNull(4) ? (int?)null : r.GetInt32(4);
                         var l = r.IsDBNull(5) ? (int?)null : r.GetInt32(5);
-                        DateOnly? lmp = r.IsDBNull(6) ? null : r.GetFieldValue<DateOnly>(6);
+                        DateOnly? lmp = GetSafeDateOnly(r, 6);
                         var cyc = r.IsDBNull(8) ? (int?)null : r.GetInt32(8);
                         var menarcheNote = r.IsDBNull(7) ? null : $"Menarche age: {r.GetInt32(7)}";
                         var cat = GetUtc(r, 9) ?? TruncateUtcNow();
                         var uat = GetUtc(r, 10) ?? cat;
 
-                        var canonical = new Dictionary<string, string?>(StringComparer.Ordinal)
-                        {
-                            ["gravida"] = g?.ToString(CultureInfo.InvariantCulture),
-                            ["para"] = p?.ToString(CultureInfo.InvariantCulture),
-                            ["abortus_count"] = a?.ToString(CultureInfo.InvariantCulture),
-                            ["living_children"] = l?.ToString(CultureInfo.InvariantCulture),
-                            ["last_menstrual_period"] = FmtDate(lmp),
-                            ["menstrual_cycle_length_days"] = cyc?.ToString(CultureInfo.InvariantCulture),
-                            ["notes"] = menarcheNote
-                        };
+                        var canonical = BuildPatientObstetricCanonicalMap(g, p, a, l, lmp, cyc, menarcheNote);
 
                         candidates.Add(new ChildSyncCandidate(v1Key, detId, adoptedId, canonical, targetId =>
                         {
@@ -2542,6 +2551,7 @@ public sealed class Track2PatientSyncEngine
                                     last_menstrual_period = EXCLUDED.last_menstrual_period,
                                     menstrual_cycle_length_days = EXCLUDED.menstrual_cycle_length_days,
                                     notes = EXCLUDED.notes,
+                                    is_deleted = false,
                                     updated_at = now(),
                                     updated_by = @actor
                                 """);
@@ -2568,16 +2578,175 @@ public sealed class Track2PatientSyncEngine
                         SELECT id, gravida, para, abortus_count, living_children, last_menstrual_period, menstrual_cycle_length_days, notes
                         FROM public.patient_obstetric_profiles
                         WHERE id = ANY(@ids) AND is_deleted = false
-                        """, tIds, r => new Dictionary<string, string?>(StringComparer.Ordinal)
+                        """, tIds, r => BuildPatientObstetricCanonicalMap(
+                            r.IsDBNull(1) ? null : r.GetInt32(1),
+                            r.IsDBNull(2) ? null : r.GetInt32(2),
+                            r.IsDBNull(3) ? null : r.GetInt32(3),
+                            r.IsDBNull(4) ? null : r.GetInt32(4),
+                            GetSafeDateOnly(r, 5),
+                            r.IsDBNull(6) ? null : r.GetInt32(6),
+                            GetStr(r, 7)), ct),
+                    isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct, shieldedInRun: shieldedInRun);
+            }
+
+            // 8b. patient_ncd_questionnaires (1:1 per patient_id — natural key adoption)
+            if (hasNcdQuestionnaireTable)
+            {
+                var existingNcdByPatient = await LoadExistingByPatientKeyAsync(
+                    v2, "SELECT patient_id, id FROM public.patient_ncd_questionnaires WHERE patient_id = ANY(@pids)", v2Pids, ct);
+
+                var candidates = new List<ChildSyncCandidate>();
+                await using (var cmd = new NpgsqlCommand($"""
+                    SELECT DISTINCT ON (ncd."patientId")
+                           ncd.id, ncd."patientId",
+                           ncd.q1, ncd.q2, ncd.q3, ncd.q4, ncd.q5, ncd.q6, ncd.q7, ncd.q8,
+                           ncd.q9, ncd.q10, ncd.q11, ncd.q12, ncd.q13, ncd.q14, ncd.q15, ncd.q16,
+                           ncd.q17, ncd.q18, ncd.q19, ncd.q20, ncd.q21, ncd.q22, ncd.q23, ncd.q24,
+                           ncd."q19_Fbsmg", ncd."q19_Fbsmmol", ncd."q19_Fbsdate",
+                           ncd."q20_Choleval", ncd."q20_Choledate",
+                           ncd."q21_Ketonval", ncd."q21_Ketondate",
+                           ncd."q22_Proteinval", ncd."q22_Proteindate",
+                           ncd."createdAt", ncd."updatedAt"
+                    FROM public."PatientNcdQuestionnaire" ncd
+                    WHERE ncd."patientId" = ANY(@ids)
+                      AND {Track1ClinicSyncEngine.V1NcdHasAnswerPredicate}
+                    ORDER BY ncd."patientId", ncd."updatedAt" DESC NULLS LAST, ncd.id DESC
+                    """, v1))
+                {
+                    cmd.Parameters.AddWithValue("ids", ids);
+                    await using var r = await cmd.ExecuteReaderAsync(ct);
+                    while (await r.ReadAsync(ct))
+                    {
+                        var v1Id = r.GetInt32(0);
+                        var v1Key = v1Id.ToString(CultureInfo.InvariantCulture);
+                        var uid = r.GetInt32(1);
+                        var pid = Pid(uid);
+                        var detId = DeterministicUuid.Create(DeterministicUuid.PatientNamespace, $"v1_ncd_user:{uid}");
+                        Guid? adoptedId = existingNcdByPatient.TryGetValue(pid, out var exId) ? exId : null;
+
+                        var mapped = MapV1NcdToPatientFields(
+                            q1: GetStr(r, 2), q2: GetStr(r, 3), q3: GetStr(r, 4), q4: GetStr(r, 5),
+                            q5: GetStr(r, 6), q6: GetStr(r, 7), q7: GetStr(r, 8), q8: GetStr(r, 9),
+                            q9: GetStr(r, 10), q10: GetStr(r, 11), q11: GetStr(r, 12), q12: GetStr(r, 13),
+                            q13: GetStr(r, 14), q14: GetStr(r, 15), q15: GetStr(r, 16), q16: GetStr(r, 17),
+                            q17: GetStr(r, 18), q18: GetStr(r, 19), q19: GetStr(r, 20), q20: GetStr(r, 21),
+                            q21: GetStr(r, 22), q22: GetStr(r, 23), q23: GetStr(r, 24), q24: GetStr(r, 25),
+                            q19FbsMg: GetStr(r, 26), q19FbsMmol: GetStr(r, 27), q19FbsDate: GetSafeDateOnly(r, 28),
+                            q20CholeVal: GetStr(r, 29), q20CholeDate: GetSafeDateOnly(r, 30),
+                            q21KetonVal: GetStr(r, 31), q21KetonDate: GetSafeDateOnly(r, 32),
+                            q22ProteinVal: GetStr(r, 33), q22ProteinDate: GetSafeDateOnly(r, 34));
+
+                        var cat = GetUtc(r, 35) ?? TruncateUtcNow();
+                        var uat = GetUtc(r, 36) ?? cat;
+
+                        var canonical = BuildPatientNcdCanonicalMap(mapped);
+
+                        candidates.Add(new ChildSyncCandidate(v1Key, detId, adoptedId, canonical, targetId =>
                         {
-                            ["gravida"] = r.IsDBNull(1) ? null : r.GetInt32(1).ToString(CultureInfo.InvariantCulture),
-                            ["para"] = r.IsDBNull(2) ? null : r.GetInt32(2).ToString(CultureInfo.InvariantCulture),
-                            ["abortus_count"] = r.IsDBNull(3) ? null : r.GetInt32(3).ToString(CultureInfo.InvariantCulture),
-                            ["living_children"] = r.IsDBNull(4) ? null : r.GetInt32(4).ToString(CultureInfo.InvariantCulture),
-                            ["last_menstrual_period"] = r.IsDBNull(5) ? null : FmtDate(r.GetFieldValue<DateOnly>(5)),
-                            ["menstrual_cycle_length_days"] = r.IsDBNull(6) ? null : r.GetInt32(6).ToString(CultureInfo.InvariantCulture),
-                            ["notes"] = GetStr(r, 7)
-                        }, ct),
+                            var c = new NpgsqlBatchCommand("""
+                                INSERT INTO public.patient_ncd_questionnaires (
+                                    id, patient_id,
+                                    qid1yn, qid2yn, qid3yn, qid4yn, qid5ynx, qid6yn, qid7yn, qid8yn,
+                                    qid9yn, qid10yn, qid11yn, qid12yn, qid13yn, qid14yn, qid15yn, qid16yn,
+                                    qid17abcde, qid18yn,
+                                    qid19yn, qid19fbs_mgdl, qid19fbs_mmol, qid19fbs_date,
+                                    qid20yn, qid20chole_val, qid20chole_date,
+                                    qid21yn, qid21keton_val, qid21keton_date,
+                                    qid22yn, qid22protein_val, qid22protein_date,
+                                    qid23yn, qid24yn,
+                                    synced_at, created_at, created_by, updated_at, updated_by, is_deleted
+                                ) VALUES (
+                                    @id, @pid,
+                                    @q1, @q2, @q3, @q4, @q5, @q6, @q7, @q8,
+                                    @q9, @q10, @q11, @q12, @q13, @q14, @q15, @q16,
+                                    @q17, @q18,
+                                    @q19, @fbsMg, @fbsMmol, @fbsDate,
+                                    @q20, @cholVal, @cholDate,
+                                    @q21, @ketVal, @ketDate,
+                                    @q22, @protVal, @protDate,
+                                    @q23, @q24,
+                                    now(), @cat, @actor, @uat, @actor, false
+                                ) ON CONFLICT (patient_id) DO UPDATE SET
+                                    qid1yn = EXCLUDED.qid1yn, qid2yn = EXCLUDED.qid2yn, qid3yn = EXCLUDED.qid3yn, qid4yn = EXCLUDED.qid4yn,
+                                    qid5ynx = EXCLUDED.qid5ynx, qid6yn = EXCLUDED.qid6yn, qid7yn = EXCLUDED.qid7yn, qid8yn = EXCLUDED.qid8yn,
+                                    qid9yn = EXCLUDED.qid9yn, qid10yn = EXCLUDED.qid10yn, qid11yn = EXCLUDED.qid11yn, qid12yn = EXCLUDED.qid12yn,
+                                    qid13yn = EXCLUDED.qid13yn, qid14yn = EXCLUDED.qid14yn, qid15yn = EXCLUDED.qid15yn, qid16yn = EXCLUDED.qid16yn,
+                                    qid17abcde = EXCLUDED.qid17abcde, qid18yn = EXCLUDED.qid18yn,
+                                    qid19yn = EXCLUDED.qid19yn, qid19fbs_mgdl = EXCLUDED.qid19fbs_mgdl, qid19fbs_mmol = EXCLUDED.qid19fbs_mmol, qid19fbs_date = EXCLUDED.qid19fbs_date,
+                                    qid20yn = EXCLUDED.qid20yn, qid20chole_val = EXCLUDED.qid20chole_val, qid20chole_date = EXCLUDED.qid20chole_date,
+                                    qid21yn = EXCLUDED.qid21yn, qid21keton_val = EXCLUDED.qid21keton_val, qid21keton_date = EXCLUDED.qid21keton_date,
+                                    qid22yn = EXCLUDED.qid22yn, qid22protein_val = EXCLUDED.qid22protein_val, qid22protein_date = EXCLUDED.qid22protein_date,
+                                    qid23yn = EXCLUDED.qid23yn, qid24yn = EXCLUDED.qid24yn,
+                                    synced_at = now(), is_deleted = false, updated_at = now(), updated_by = @actor
+                                """);
+                            c.Parameters.AddWithValue("id", targetId);
+                            c.Parameters.AddWithValue("pid", pid);
+                            c.Parameters.AddWithValue("q1", (object?)mapped.Qid1Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q2", (object?)mapped.Qid2Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q3", (object?)mapped.Qid3Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q4", (object?)mapped.Qid4Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q5", (object?)mapped.Qid5Ynx ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q6", (object?)mapped.Qid6Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q7", (object?)mapped.Qid7Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q8", (object?)mapped.Qid8Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q9", (object?)mapped.Qid9Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q10", (object?)mapped.Qid10Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q11", (object?)mapped.Qid11Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q12", (object?)mapped.Qid12Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q13", (object?)mapped.Qid13Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q14", (object?)mapped.Qid14Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q15", (object?)mapped.Qid15Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q16", (object?)mapped.Qid16Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q17", (object?)mapped.Qid17Abcde ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q18", (object?)mapped.Qid18Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q19", (object?)mapped.Qid19Yn ?? DBNull.Value);
+                            c.Parameters.Add(new NpgsqlParameter("fbsMg", NpgsqlDbType.Numeric) { Value = mapped.Qid19FbsMgdl.HasValue ? mapped.Qid19FbsMgdl.Value : DBNull.Value });
+                            c.Parameters.Add(new NpgsqlParameter("fbsMmol", NpgsqlDbType.Numeric) { Value = mapped.Qid19FbsMmol.HasValue ? mapped.Qid19FbsMmol.Value : DBNull.Value });
+                            c.Parameters.Add(new NpgsqlParameter("fbsDate", NpgsqlDbType.Date) { Value = mapped.Qid19FbsDate.HasValue ? mapped.Qid19FbsDate.Value : DBNull.Value });
+                            c.Parameters.AddWithValue("q20", (object?)mapped.Qid20Yn ?? DBNull.Value);
+                            c.Parameters.Add(new NpgsqlParameter("cholVal", NpgsqlDbType.Numeric) { Value = mapped.Qid20CholeVal.HasValue ? mapped.Qid20CholeVal.Value : DBNull.Value });
+                            c.Parameters.Add(new NpgsqlParameter("cholDate", NpgsqlDbType.Date) { Value = mapped.Qid20CholeDate.HasValue ? mapped.Qid20CholeDate.Value : DBNull.Value });
+                            c.Parameters.AddWithValue("q21", (object?)mapped.Qid21Yn ?? DBNull.Value);
+                            c.Parameters.Add(new NpgsqlParameter("ketVal", NpgsqlDbType.Numeric) { Value = mapped.Qid21KetonVal.HasValue ? mapped.Qid21KetonVal.Value : DBNull.Value });
+                            c.Parameters.Add(new NpgsqlParameter("ketDate", NpgsqlDbType.Date) { Value = mapped.Qid21KetonDate.HasValue ? mapped.Qid21KetonDate.Value : DBNull.Value });
+                            c.Parameters.AddWithValue("q22", (object?)mapped.Qid22Yn ?? DBNull.Value);
+                            c.Parameters.Add(new NpgsqlParameter("protVal", NpgsqlDbType.Numeric) { Value = mapped.Qid22ProteinVal.HasValue ? mapped.Qid22ProteinVal.Value : DBNull.Value });
+                            c.Parameters.Add(new NpgsqlParameter("protDate", NpgsqlDbType.Date) { Value = mapped.Qid22ProteinDate.HasValue ? mapped.Qid22ProteinDate.Value : DBNull.Value });
+                            c.Parameters.AddWithValue("q23", (object?)mapped.Qid23Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("q24", (object?)mapped.Qid24Yn ?? DBNull.Value);
+                            c.Parameters.AddWithValue("cat", cat);
+                            c.Parameters.AddWithValue("uat", uat);
+                            c.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
+                            return c;
+                        }));
+                    }
+                }
+
+                await ExecuteChildSyncBatchAsync(
+                    v2, binding, runId, "PatientNcdQuestionnaire", v2Pids, candidates,
+                    tIds => LoadStringMapRowsAsync(v2, """
+                        SELECT id,
+                               qid1yn, qid2yn, qid3yn, qid4yn, qid5ynx, qid6yn, qid7yn, qid8yn,
+                               qid9yn, qid10yn, qid11yn, qid12yn, qid13yn, qid14yn, qid15yn, qid16yn,
+                               qid17abcde, qid18yn,
+                               qid19yn, qid19fbs_mgdl, qid19fbs_mmol, qid19fbs_date,
+                               qid20yn, qid20chole_val, qid20chole_date,
+                               qid21yn, qid21keton_val, qid21keton_date,
+                               qid22yn, qid22protein_val, qid22protein_date,
+                               qid23yn, qid24yn
+                        FROM public.patient_ncd_questionnaires
+                        WHERE id = ANY(@ids) AND is_deleted = false
+                        """, tIds, r => BuildPatientNcdCanonicalMap(new MappedPatientNcdFields(
+                            Qid1Yn: GetStr(r, 1), Qid2Yn: GetStr(r, 2), Qid3Yn: GetStr(r, 3), Qid4Yn: GetStr(r, 4),
+                            Qid5Ynx: GetStr(r, 5), Qid6Yn: GetStr(r, 6), Qid7Yn: GetStr(r, 7), Qid8Yn: GetStr(r, 8),
+                            Qid9Yn: GetStr(r, 9), Qid10Yn: GetStr(r, 10), Qid11Yn: GetStr(r, 11), Qid12Yn: GetStr(r, 12),
+                            Qid13Yn: GetStr(r, 13), Qid14Yn: GetStr(r, 14), Qid15Yn: GetStr(r, 15), Qid16Yn: GetStr(r, 16),
+                            Qid17Abcde: GetStr(r, 17), Qid18Yn: GetStr(r, 18),
+                            Qid19Yn: GetStr(r, 19), Qid19FbsMgdl: GetDecNullable(r, 20), Qid19FbsMmol: GetDecNullable(r, 21), Qid19FbsDate: GetSafeDateOnly(r, 22),
+                            Qid20Yn: GetStr(r, 23), Qid20CholeVal: GetDecNullable(r, 24), Qid20CholeDate: GetSafeDateOnly(r, 25),
+                            Qid21Yn: GetStr(r, 26), Qid21KetonVal: GetDecNullable(r, 27), Qid21KetonDate: GetSafeDateOnly(r, 28),
+                            Qid22Yn: GetStr(r, 29), Qid22ProteinVal: GetDecNullable(r, 30), Qid22ProteinDate: GetSafeDateOnly(r, 31),
+                            Qid23Yn: GetStr(r, 32), Qid24Yn: GetStr(r, 33))), ct),
                     isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct, shieldedInRun: shieldedInRun);
             }
 
@@ -4754,6 +4923,10 @@ public sealed class Track2PatientSyncEngine
                 return int.TryParse(v1Id, out var ogId)
                     ? await QueryOptionalIntAsync(v1, """SELECT "userId" FROM public."ObGyneHistory" WHERE id = @id AND "deletedAt" IS NULL""", ogId, null, ct)
                     : null;
+            case "PatientNcdQuestionnaire":
+                if (!int.TryParse(v1Id, out var ncdId) || !await TableExistsAsync(v1, "PatientNcdQuestionnaire", ct))
+                    return null;
+                return await QueryOptionalIntAsync(v1, """SELECT "patientId" FROM public."PatientNcdQuestionnaire" WHERE id = @id""", ncdId, null, ct);
             case "PatientSurgicalHistory":
                 return int.TryParse(v1Id, out var surgId)
                     ? await QueryOptionalIntAsync(v1, """SELECT "userId" FROM public."SurgicalHistory" WHERE id = @id AND "deletedAt" IS NULL""", surgId, null, ct)
@@ -4891,6 +5064,118 @@ public sealed class Track2PatientSyncEngine
             ["is_sexually_active"] = isSexuallyActive.HasValue ? FmtBool(isSexuallyActive.Value) : null
         };
 
+    public static Dictionary<string, string?> BuildPatientObstetricCanonicalMap(
+        int? gravida, int? para, int? abortusCount, int? livingChildren,
+        DateOnly? lastMenstrualPeriod, int? menstrualCycleLengthDays, string? notes) =>
+        new(StringComparer.Ordinal)
+        {
+            ["gravida"] = gravida?.ToString(CultureInfo.InvariantCulture),
+            ["para"] = para?.ToString(CultureInfo.InvariantCulture),
+            ["abortus_count"] = abortusCount?.ToString(CultureInfo.InvariantCulture),
+            ["living_children"] = livingChildren?.ToString(CultureInfo.InvariantCulture),
+            ["last_menstrual_period"] = FmtDate(lastMenstrualPeriod),
+            ["menstrual_cycle_length_days"] = menstrualCycleLengthDays?.ToString(CultureInfo.InvariantCulture),
+            ["notes"] = notes
+        };
+
+    public sealed record MappedPatientNcdFields(
+        string? Qid1Yn, string? Qid2Yn, string? Qid3Yn, string? Qid4Yn, string? Qid5Ynx,
+        string? Qid6Yn, string? Qid7Yn, string? Qid8Yn, string? Qid9Yn, string? Qid10Yn,
+        string? Qid11Yn, string? Qid12Yn, string? Qid13Yn, string? Qid14Yn, string? Qid15Yn,
+        string? Qid16Yn, string? Qid17Abcde, string? Qid18Yn,
+        string? Qid19Yn, decimal? Qid19FbsMgdl, decimal? Qid19FbsMmol, DateOnly? Qid19FbsDate,
+        string? Qid20Yn, decimal? Qid20CholeVal, DateOnly? Qid20CholeDate,
+        string? Qid21Yn, decimal? Qid21KetonVal, DateOnly? Qid21KetonDate,
+        string? Qid22Yn, decimal? Qid22ProteinVal, DateOnly? Qid22ProteinDate,
+        string? Qid23Yn, string? Qid24Yn);
+
+    public static MappedPatientNcdFields MapV1NcdToPatientFields(
+        string? q1, string? q2, string? q3, string? q4, string? q5, string? q6, string? q7, string? q8,
+        string? q9, string? q10, string? q11, string? q12, string? q13, string? q14, string? q15, string? q16,
+        string? q17, string? q18, string? q19, string? q20, string? q21, string? q22, string? q23, string? q24,
+        string? q19FbsMg, string? q19FbsMmol, DateOnly? q19FbsDate,
+        string? q20CholeVal, DateOnly? q20CholeDate,
+        string? q21KetonVal, DateOnly? q21KetonDate,
+        string? q22ProteinVal, DateOnly? q22ProteinDate)
+    {
+        var fbsMg = SyncTransforms.ParseNcdDecimal(q19FbsMg, 0.01m, 9999.99m);
+        var fbsMmol = SyncTransforms.ParseNcdDecimal(q19FbsMmol, 0.01m, 999.99m)
+            ?? (fbsMg.HasValue ? SyncTransforms.ParseNcdDecimal(Math.Round(fbsMg.Value / 18.0182m, 2, MidpointRounding.AwayFromZero).ToString(CultureInfo.InvariantCulture), 0.01m, 999.99m) : null);
+
+        return new MappedPatientNcdFields(
+            Qid1Yn: SyncTransforms.NormalizeNcdYn(q1),
+            Qid2Yn: SyncTransforms.NormalizeNcdYn(q2),
+            Qid3Yn: SyncTransforms.NormalizeNcdYn(q3),
+            Qid4Yn: SyncTransforms.NormalizeNcdYn(q4),
+            Qid5Ynx: SyncTransforms.NormalizeNcdYnx(q5),
+            Qid6Yn: SyncTransforms.NormalizeNcdYn(q6),
+            Qid7Yn: SyncTransforms.NormalizeNcdYn(q7),
+            Qid8Yn: SyncTransforms.NormalizeNcdYn(q8),
+            Qid9Yn: SyncTransforms.NormalizeNcdYn(q9),
+            Qid10Yn: SyncTransforms.NormalizeNcdYn(q10),
+            Qid11Yn: SyncTransforms.NormalizeNcdYn(q11),
+            Qid12Yn: SyncTransforms.NormalizeNcdYn(q12),
+            Qid13Yn: SyncTransforms.NormalizeNcdYn(q13),
+            Qid14Yn: SyncTransforms.NormalizeNcdYn(q14),
+            Qid15Yn: SyncTransforms.NormalizeNcdYn(q15),
+            Qid16Yn: SyncTransforms.NormalizeNcdYn(q16),
+            Qid17Abcde: SyncTransforms.NormalizeNcdRiskLevelCode(q17),
+            Qid18Yn: SyncTransforms.NormalizeNcdYn(q18),
+            Qid19Yn: SyncTransforms.NormalizeNcdYn(q19),
+            Qid19FbsMgdl: fbsMg,
+            Qid19FbsMmol: fbsMmol,
+            Qid19FbsDate: SyncTransforms.ToSafeDateOnly(q19FbsDate),
+            Qid20Yn: SyncTransforms.NormalizeNcdYn(q20),
+            Qid20CholeVal: SyncTransforms.ParseNcdDecimal(q20CholeVal, 0.01m, 9999.99m),
+            Qid20CholeDate: SyncTransforms.ToSafeDateOnly(q20CholeDate),
+            Qid21Yn: SyncTransforms.NormalizeNcdYn(q21),
+            Qid21KetonVal: SyncTransforms.ParseNcdDecimal(q21KetonVal, 0.00m, 999.99m),
+            Qid21KetonDate: SyncTransforms.ToSafeDateOnly(q21KetonDate),
+            Qid22Yn: SyncTransforms.NormalizeNcdYn(q22),
+            Qid22ProteinVal: SyncTransforms.ParseNcdDecimal(q22ProteinVal, 0.00m, 999.99m),
+            Qid22ProteinDate: SyncTransforms.ToSafeDateOnly(q22ProteinDate),
+            Qid23Yn: SyncTransforms.NormalizeNcdYn(q23),
+            Qid24Yn: SyncTransforms.NormalizeNcdYn(q24));
+    }
+
+    public static Dictionary<string, string?> BuildPatientNcdCanonicalMap(MappedPatientNcdFields f) =>
+        new(StringComparer.Ordinal)
+        {
+            ["qid1yn"] = f.Qid1Yn,
+            ["qid2yn"] = f.Qid2Yn,
+            ["qid3yn"] = f.Qid3Yn,
+            ["qid4yn"] = f.Qid4Yn,
+            ["qid5ynx"] = f.Qid5Ynx,
+            ["qid6yn"] = f.Qid6Yn,
+            ["qid7yn"] = f.Qid7Yn,
+            ["qid8yn"] = f.Qid8Yn,
+            ["qid9yn"] = f.Qid9Yn,
+            ["qid10yn"] = f.Qid10Yn,
+            ["qid11yn"] = f.Qid11Yn,
+            ["qid12yn"] = f.Qid12Yn,
+            ["qid13yn"] = f.Qid13Yn,
+            ["qid14yn"] = f.Qid14Yn,
+            ["qid15yn"] = f.Qid15Yn,
+            ["qid16yn"] = f.Qid16Yn,
+            ["qid17abcde"] = f.Qid17Abcde,
+            ["qid18yn"] = f.Qid18Yn,
+            ["qid19yn"] = f.Qid19Yn,
+            ["qid19fbs_mgdl"] = FmtDec(f.Qid19FbsMgdl, 2),
+            ["qid19fbs_mmol"] = FmtDec(f.Qid19FbsMmol, 2),
+            ["qid19fbs_date"] = FmtDate(f.Qid19FbsDate),
+            ["qid20yn"] = f.Qid20Yn,
+            ["qid20chole_val"] = FmtDec(f.Qid20CholeVal, 2),
+            ["qid20chole_date"] = FmtDate(f.Qid20CholeDate),
+            ["qid21yn"] = f.Qid21Yn,
+            ["qid21keton_val"] = FmtDec(f.Qid21KetonVal, 2),
+            ["qid21keton_date"] = FmtDate(f.Qid21KetonDate),
+            ["qid22yn"] = f.Qid22Yn,
+            ["qid22protein_val"] = FmtDec(f.Qid22ProteinVal, 2),
+            ["qid22protein_date"] = FmtDate(f.Qid22ProteinDate),
+            ["qid23yn"] = f.Qid23Yn,
+            ["qid24yn"] = f.Qid24Yn
+        };
+
     private static string ComputeCanonicalHashWithoutKey(Dictionary<string, string?> fields, string keyToOmit)
     {
         var copy = new Dictionary<string, string?>(fields.Count, StringComparer.Ordinal);
@@ -4915,6 +5200,7 @@ public sealed class Track2PatientSyncEngine
         "PatientFamilyHistory" => "patient_family_histories",
         "PatientSocialHistory" => "patient_social_histories",
         "PatientObstetricProfile" => "patient_obstetric_profiles",
+        "PatientNcdQuestionnaire" => "patient_ncd_questionnaires",
         "PatientSurgicalHistory" => "patient_surgical_histories",
         "PatientDisability" => "patient_disabilities",
         "PatientImmunizationSelf" => "patient_immunizations_self",
@@ -5440,6 +5726,19 @@ public sealed class Track2PatientSyncEngine
     private static string FmtBool(bool b) => b ? "true" : "false";
 
     private static string? GetStr(NpgsqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
+
+    private static DateOnly? GetSafeDateOnly(NpgsqlDataReader r, int i)
+    {
+        if (r.IsDBNull(i)) return null;
+        var val = r.GetValue(i);
+        return val switch
+        {
+            DateOnly d => SyncTransforms.ToSafeDateOnly(d),
+            DateTime dt => SyncTransforms.ToSafeDateOnly(dt),
+            DateTimeOffset dto => SyncTransforms.ToSafeDateOnly(dto.UtcDateTime),
+            _ => null
+        };
+    }
 
     private static DateTimeOffset? GetUtc(NpgsqlDataReader r, int i)
     {

@@ -236,17 +236,44 @@ public static class V1SyncMappingGuideCatalog
                 Category: "Clinical History",
                 V1SourceTables: "public.\"ObGyneHistory\"",
                 V2TargetTable: "public.\"PatientReproductiveHistories\"",
-                Summary: "Migrates obstetric and gynecologic history metrics (menarche, LMP, GTPAL counts, pregnancy and delivery history).",
+                Summary: "Migrates obstetric and gynecologic history metrics (menarche, LMP, menopause, GTPAL counts, delivery type, pre-eclampsia, and family planning).",
                 Rules:
                 [
-                    "1 row per patient; preserves GTPAL counts, cycle metrics, and obstetric risk flags."
+                    "1 row per patient; preserves all GTPAL counts (Gravidity, Parity, TermBirths, PretermBirths, Abortions, LivingChildren), cycle metrics, pre-eclampsia flag, and family planning counseling/method.",
+                    "Normalizes menopauseStatus (POST -> IsMenopausal = true), typeOfDelivery (VAGINAL -> Normal Spontaneous Vaginal, CESAREAN -> Cesarean, MIXED -> Both Normal and Cesarean, NONE -> NotApplicable), and birthControlMethod (Pill/PILLS -> Oral Contraceptives, IUD, Injectable, Implant, Condoms, etc.).",
+                    "Legacy 5-key v1-sync rows not edited in v2 automatically upgrade to full 19-field parity on re-migration while protecting clinician-edited v2 rows."
                 ],
                 Columns:
                 [
                     Col("ObGyneHistory.userId", "Id, PatientId, IsApplicable", "1 row per patient"),
-                    Col("menarcheAge, lastMenstrualPeriod, menopauseAge, isMenopausal", "MenarcheAge, LastMenstrualPeriod, MenopauseAge, IsMenopausal", "Validated date & age values"),
-                    Col("gravidity, parity, termBirths, pretermBirths, abortions, livingChildren", "Gravidity, Parity, TermBirths, PretermBirths, Abortions, LivingChildren", "Direct integer mapping"),
-                    Col("deliveryType, contraceptiveMethod, periodDuration, cycleInterval", "DeliveryType, ContraceptiveMethod, PeriodDurationDays, CycleIntervalDays", "Trimmed / normalized")
+                    Col("menarche, lastMenstrualPeriod, menopauseAge, menopauseStatus, ageAtFirstSexualIntercourse", "MenarcheAge, LastMenstrualPeriod, MenopauseAge, IsMenopausal, CoitarcheAge", "Validated date & age values; POST -> IsMenopausal = true"),
+                    Col("gravidity, parity, fullTerm, premature, abortion, livingChildren", "Gravidity, Parity, TermBirths, PretermBirths, Abortions, LivingChildren", "Non-negative integer mapping for full GTPAL parity"),
+                    Col("typeOfDelivery, hasPreEclampsia, isFamilyPlanning, birthControlMethod", "DeliveryType, HadPreEclampsiaHypertension, ReceivedFamilyPlanningCounseling, ContraceptiveMethod", "Normalized to Clinic EZ v2 clinical option labels"),
+                    Col("menstrualPeriodDuration, menstrualCycleInterval, numberOfPadsPerDay", "PeriodDurationDays, CycleIntervalDays, PadsPerDay", "Direct menstrual history metrics")
+                ],
+                ConflictPolicy: "v2-Wins with Deletion Shield; automatic schema-evolution upgrade for untouched v1-synced rows."
+            ),
+            new(
+                Key: "NcdRiskAssessments",
+                DisplayName: "Cardiometabolic & NCD Risk Assessments",
+                Category: "Clinical History",
+                V1SourceTables: "public.\"PatientNcdQuestionnaire\"",
+                V2TargetTable: "public.\"NcdRiskAssessments\"",
+                Summary: "Migrates Classic PhilHealth NCD High Risk Assessment questionnaire responses (Q1-Q24), lab measurements, and cardiovascular risk level into Clinic EZ v2 Health Profiles.",
+                Rules:
+                [
+                    "1 latest answered assessment row per patient; empty placeholder rows with zero answered fields are skipped.",
+                    "Maps Q1-Q16 and Q18-Q24 Y/N/X answers cleanly into structured boolean/code columns (with Q13 -> PainRelievedByNitrates, Q14 -> PainRelievedWithin10Mins, and Q17 A-E -> RiskBand + CvdRiskLevelCode + CalculatedRiskScorePercent).",
+                    "Preserves FBS (mg/dL, mmol/L, date), Total Cholesterol (mg/dL, date), Urine Ketones, and Urine Protein values when positive or populated."
+                ],
+                Columns:
+                [
+                    Col("PatientNcdQuestionnaire.patientId", "Id, PatientId, AssessmentDate", "Deterministic UUIDv5 per (v2ClinicId, patientId); preserves latest v1 timestamp"),
+                    Col("q1, q2, q3, q4", "EatsProcessedFoodWeekly, ThreeServingsVegetablesDaily, TwoToThreeServingsFruitDaily, PhysicalActivityAtLeast150MinsWeekly", "Y/N -> true/false"),
+                    Col("q5, q6, q7, q8, q18", "DiagnosedDiabetes, HasPolyphagia, HasPolydipsia, HasPolyuria, DiabetesMedicationStatus", "Q5 normalized to Y/N/X; Q18 populated when Q5 = Y"),
+                    Col("q9..q16, q23, q24", "HasChestPain, PainInCenterOfChestOrLeftArm, PainWhenWalkingUphill, SlowsDownWhenPainOccurs, PainRelievedByNitrates, PainRelievedWithin10Mins, SevereChestPainOver30Mins, TransientNeurologicalDeficits, HasHistoryAnginaHeartAttack, HasHistoryStrokeOrTia", "Angina follow-ups gated by chest pain / exertion; Q13 & Q14 mapped cleanly"),
+                    Col("q19..q22 + q19_Fbs*, q20_Chole*, q21_Keton*, q22_Protein*", "HasRaisedBloodGlucose, FastingBloodSugar*, HasRaisedBloodLipids, TotalCholesterol*, UrineKetones*, UrineProtein*", "Lab flags, numeric values, and validated dates"),
+                    Col("q17", "RiskBand, CvdRiskLevelCode, CalculatedRiskScorePercent", "Maps A-E to BandA..BandE and WHO/ISH risk score percent")
                 ],
                 ConflictPolicy: "v2-Wins with Deletion Shield."
             ),
@@ -601,7 +628,7 @@ public static class V1SyncMappingGuideCatalog
         [
             "Strict Zero-Auth0 Rule: Legacy auth0|* IDs are converted to clerk_user_id = NULL so zero Auth0 strings ever enter v2. Active Clerk user_* IDs are preserved and matched to existing Clerk accounts.",
             "Cohort Scope: Supports Scoped mode (only patients belonging to the selected clinic/organization) or Global mode (all active v1 patient accounts).",
-            "Group A (15 tables) covers patient-owned profile & files (including PRIVATE files). Group B (9 tables) mirrors clinical records from bound clinics into the Patient App.",
+            "Group A (16 tables) covers patient-owned profile & files (including PRIVATE files). Group B (9 tables) mirrors clinical records from bound clinics into the Patient App.",
             "All snake_case string columns are trimmed and length-bounded cleanly to match Patient DB schemas."
         ],
         Entities:
@@ -781,6 +808,26 @@ public static class V1SyncMappingGuideCatalog
                     Col("ObGyneHistory.userId", "id, client_id, patient_id", "1 row per patient"),
                     Col("gravidity, parity, abortions, livingChildren", "gravida, para, abortus_count, living_children", "Direct integer mapping"),
                     Col("lastMenstrualPeriod, isPregnant, cycleInterval", "last_menstrual_period, is_pregnant, menstrual_cycle_length_days, has_dysmenorrhea", "Validated dates & metrics")
+                ],
+                ConflictPolicy: "v2-Wins with Deletion Shield."
+            ),
+            new(
+                Key: "PatientNcdQuestionnaires",
+                DisplayName: "NCD High Risk Questionnaires",
+                Category: "Personal Health Profile",
+                V1SourceTables: "public.\"PatientNcdQuestionnaire\"",
+                V2TargetTable: "public.patient_ncd_questionnaires",
+                Summary: "Migrates each patient's PhilHealth NCD High Risk Assessment questionnaire (Q1-Q24) and lab findings into the Patient App.",
+                Rules:
+                [
+                    "1 row per patient; skips empty questionnaire shells with no answered items.",
+                    "Normalizes Y/N, Y/N/X, and risk level A-E codes and bounds numeric lab results to Patient DB column precision."
+                ],
+                Columns:
+                [
+                    Col("PatientNcdQuestionnaire.patientId", "id, patient_id", "Deterministic UUIDv5; 1 row per patient with natural-key adoption"),
+                    Col("q1..q16, q17, q18, q23, q24", "qid1yn..qid16yn, qid17abcde, qid18yn, qid23yn, qid24yn", "Normalized PhilHealth Y/N/X and A-E codes"),
+                    Col("q19..q22 + q19_Fbs*, q20_Chole*, q21_Keton*, q22_Protein*", "qid19yn, qid19fbs_*, qid20yn, qid20chole_*, qid21yn, qid21keton_*, qid22yn, qid22protein_*", "Bounds-validated decimal lab values and dates")
                 ],
                 ConflictPolicy: "v2-Wins with Deletion Shield."
             ),
