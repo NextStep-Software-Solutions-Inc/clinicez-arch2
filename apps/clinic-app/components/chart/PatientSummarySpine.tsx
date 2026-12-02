@@ -4,6 +4,7 @@ import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Icon, Skeleton, Button } from '../ui';
 import { CollapsibleSection, RotatingChevron, ensureChartMotionStyles } from './chartMotion';
 import { collectOngoingMedications, formatOngoingMedicationLabel } from './ongoingMedications';
+import { selectLatestMeasuredVitals } from './vitalsSelector';
 import type { IconName } from '../ui/Icon';
 import type { BadgeVariant } from '../ui/Badge';
 import { formatLongAge } from '../../utils/age';
@@ -583,7 +584,7 @@ export default function PatientSummarySpine({
   const alertsStr = demoProp?.alerts || patient?.alerts || chartDemo?.alerts || '';
 
   // Latest Vitals
-  const latestVitals = vitalsProp || chart?.vitalsHistory?.[0] || null;
+  const latestVitals = vitalsProp || selectLatestMeasuredVitals(chart?.vitalsHistory);
   const rawVitals = latestVitals as any;
   const hrValue: number | undefined = latestVitals?.heartRateBpm ?? rawVitals?.heartRate;
   const rrValue: number | undefined = latestVitals?.respiratoryRateBreathsPerMin ?? rawVitals?.respiratoryRate;

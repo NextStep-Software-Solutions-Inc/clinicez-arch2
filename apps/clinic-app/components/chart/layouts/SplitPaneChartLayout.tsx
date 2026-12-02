@@ -19,6 +19,7 @@ import type { TabOption } from '../../ui/Tabs';
 import { useBreakpoint } from '../../../utils/useBreakpoint';
 import { formatCompressedLongAge } from '../../../utils/age';
 import { formatPhilHealthPin, formatBloodTypeLabel } from '../PatientSummarySpine';
+import { selectLatestMeasuredVitals } from '../vitalsSelector';
 import ChartLayoutSwitcher from '../ChartLayoutSwitcher';
 import ChartTabContentView from '../ChartTabContentView';
 import { PatientAvatar } from '../../patient/PatientAvatar';
@@ -100,7 +101,7 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
   const formattedPin = patient ? formatPhilHealthPin(patient.philHealthNumber) : null;
   const activeNavItem = navItems.find((item: NavItemMeta) => item.tab === activeTab);
   const allergies = patientChart?.allergies || [];
-  const latestVitals = patientChart?.vitalsHistory?.[0];
+  const latestVitals = selectLatestMeasuredVitals(patientChart?.vitalsHistory);
 
   return (
     <View

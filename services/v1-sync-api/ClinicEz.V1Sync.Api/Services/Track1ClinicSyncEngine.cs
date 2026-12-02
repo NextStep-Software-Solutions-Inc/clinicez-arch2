@@ -978,6 +978,11 @@ public sealed class Track1ClinicSyncEngine
             JOIN public."User" u ON u.id = ar."userId"
             WHERE pa."clinicId" = @cid
               AND {activeCohortUserFilter}
+              AND (
+                  NULLIF(BTRIM(pa.assessment), '') IS NOT NULL
+                  OR NULLIF(BTRIM(pa."homeInstructions"), '') IS NOT NULL
+                  OR NULLIF(BTRIM(pa.remarks), '') IS NOT NULL
+              )
               AND NOT EXISTS (
                   SELECT 1 FROM public."VitalSign" vs
                   JOIN public."ConsultationTicket" ct ON ct.id = vs."consultationTicketId"
@@ -996,22 +1001,26 @@ public sealed class Track1ClinicSyncEngine
             """, cidParams, ct);
 
         long v1RxItems = await ScalarInt64Async(v1, $"""
-            SELECT COUNT(*) FROM public."Medicine" m
+            SELECT COUNT(DISTINCT m.id) FROM public."Medicine" m
             JOIN public."Prescription" p ON p.id = m."prescriptionId"
-            JOIN public."ClinicPatient" cp ON cp.id = p."patientId"
-            JOIN public."User" u ON u.id = cp."patientId"
             JOIN public."ConsultationTicket" ct ON ct.id = p."consultationTicketId" AND ct."isActive" = true AND ct."clinicId" = @cid
+            LEFT JOIN public."ClinicPatient" cp ON cp.id = p."patientId"
+            LEFT JOIN public."ClinicPatient" cp2 ON cp2."patientId" = p."patientId" AND cp2."clinicId" = @cid
+            LEFT JOIN public."AppointmentRequester" ar ON ar."appointmentId" = ct."appointmentId"
+            JOIN public."User" u ON u.id = COALESCE(cp."patientId", cp2."patientId", ar."userId")
             WHERE p."clinicId" = @cid AND p."isActive" = true AND m."deletedAt" IS NULL AND m."isActive" = true
               AND {activeCohortUserFilter}
             """, cidParams, ct);
 
         long v1DispLogs = await ScalarInt64Async(v1, $"""
-            SELECT COUNT(*) FROM public."MedicineDispenseRecord" md
+            SELECT COUNT(DISTINCT md.id) FROM public."MedicineDispenseRecord" md
             JOIN public."Medicine" m ON m.id = md."medicineId"
             JOIN public."Prescription" p ON p.id = m."prescriptionId"
-            JOIN public."ClinicPatient" cp ON cp.id = p."patientId"
-            JOIN public."User" u ON u.id = cp."patientId"
             JOIN public."ConsultationTicket" ct ON ct.id = p."consultationTicketId" AND ct."isActive" = true AND ct."clinicId" = @cid
+            LEFT JOIN public."ClinicPatient" cp ON cp.id = p."patientId"
+            LEFT JOIN public."ClinicPatient" cp2 ON cp2."patientId" = p."patientId" AND cp2."clinicId" = @cid
+            LEFT JOIN public."AppointmentRequester" ar ON ar."appointmentId" = ct."appointmentId"
+            JOIN public."User" u ON u.id = COALESCE(cp."patientId", cp2."patientId", ar."userId")
             WHERE md."isDispensed" = true
               AND p."clinicId" = @cid AND p."isActive" = true AND m."deletedAt" IS NULL AND m."isActive" = true
               AND {activeCohortUserFilter}
@@ -4787,7 +4796,7 @@ public sealed class Track1ClinicSyncEngine
                     var uat = GetUtc(r, 24) ?? recAt;
 
                     var canonical = BuildClinicVitalsCanonicalMap(
-                        sbp, dbp, hr, temp, spo2, ht, wt, bmi, notes);
+                        sbp, dbp, hr, temp, spo2, ht, wt, bmi, notes, rr);
 
                     vitalsCandidates.Add(new ChildSyncCandidate(v1Key, v2Id, null, canonical, targetId =>
                     {
@@ -4809,11 +4818,27 @@ public sealed class Track1ClinicSyncEngine
                                 @waist,false,@ros,
                                 @cat,@actor,@uat,@actor,false,@tid,@cid
                             ) ON CONFLICT ("Id") DO UPDATE SET
+                                "QueueItemId"=COALESCE(EXCLUDED."QueueItemId", public."PatientVitals"."QueueItemId"),
+                                "ConsultationEncounterId"=COALESCE(EXCLUDED."ConsultationEncounterId", public."PatientVitals"."ConsultationEncounterId"),
+                                "RecordedAt"=EXCLUDED."RecordedAt",
                                 "SystolicBp"=EXCLUDED."SystolicBp","DiastolicBp"=EXCLUDED."DiastolicBp",
                                 "HeartRateBpm"=EXCLUDED."HeartRateBpm","TemperatureCelsius"=EXCLUDED."TemperatureCelsius",
+                                "RespiratoryRateBreathsPerMin"=EXCLUDED."RespiratoryRateBreathsPerMin",
                                 "OxygenSaturationPercent"=EXCLUDED."OxygenSaturationPercent",
                                 "HeightCm"=EXCLUDED."HeightCm","WeightKg"=EXCLUDED."WeightKg","Bmi"=EXCLUDED."Bmi",
-                                "Notes"=EXCLUDED."Notes","UpdatedAt"=now(),"UpdatedBy"=@actor
+                                "Notes"=EXCLUDED."Notes",
+                                "HeadCircumferenceCm"=EXCLUDED."HeadCircumferenceCm",
+                                "HipCircumferenceCm"=EXCLUDED."HipCircumferenceCm",
+                                "BodyLengthCm"=EXCLUDED."BodyLengthCm",
+                                "LimbsCircumferenceCm"=EXCLUDED."LimbsCircumferenceCm",
+                                "MidUpperArmCircumferenceCm"=EXCLUDED."MidUpperArmCircumferenceCm",
+                                "SkinfoldThicknessMm"=EXCLUDED."SkinfoldThicknessMm",
+                                "VisualAcuityLeft"=EXCLUDED."VisualAcuityLeft",
+                                "VisualAcuityRight"=EXCLUDED."VisualAcuityRight",
+                                "WaistCircumferenceCm"=EXCLUDED."WaistCircumferenceCm",
+                                "RosCategory"=COALESCE(EXCLUDED."RosCategory", public."PatientVitals"."RosCategory"),
+                                "TenantId"=EXCLUDED."TenantId",
+                                "UpdatedAt"=now(),"UpdatedBy"=@actor
                             """);
                         vCmd.Parameters.AddWithValue("id", targetId);
                         vCmd.Parameters.AddWithValue("qid", (object?)v2QueueId ?? DBNull.Value);
@@ -4854,7 +4879,7 @@ public sealed class Track1ClinicSyncEngine
                 v2, binding, runId, "PatientVitals", v2Pids, vitalsCandidates,
                 targetIds => LoadStringMapRowsAsync(v2, """
                     SELECT "Id","SystolicBp","DiastolicBp","HeartRateBpm","TemperatureCelsius","OxygenSaturationPercent",
-                           "HeightCm","WeightKg","Bmi","Notes"
+                           "HeightCm","WeightKg","Bmi","Notes","RespiratoryRateBreathsPerMin"
                     FROM public."PatientVitals"
                     WHERE "Id" = ANY(@ids) AND "IsDeleted" = false
                     """, targetIds, r => BuildClinicVitalsCanonicalMap(
@@ -4866,7 +4891,8 @@ public sealed class Track1ClinicSyncEngine
                         r.IsDBNull(6) ? null : r.GetDecimal(6),
                         r.IsDBNull(7) ? null : r.GetDecimal(7),
                         r.IsDBNull(8) ? null : r.GetDecimal(8),
-                        GetStr(r, 9)), ct),
+                        GetStr(r, 9),
+                        r.IsDBNull(10) ? null : r.GetInt32(10)), ct),
                 isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct, skipChildDeletionShield: true);
 
             // 6d. PatientVitals: Part 2 -> PreAssessmentNote bridge (aggregated deterministically per appointmentId)
@@ -4918,6 +4944,19 @@ public sealed class Track1ClinicSyncEngine
             foreach (var apptId in orderedApptIds)
             {
                 var group = rawPreAssessGroups[apptId];
+                var noteParts = group.Select(x => x.Assessment).Where(x => x is not null).Cast<string>().ToList();
+                var homeParts = group.Select(x => x.HomeInst).Where(x => x is not null).Cast<string>().ToList();
+                var remParts = group.Select(x => x.Remarks).Where(x => x is not null).Cast<string>().ToList();
+                var paNotes = noteParts.Count > 0 ? string.Join("\n\n", noteParts) : null;
+                var homeInst = homeParts.Count > 0 ? string.Join("\n\n", homeParts) : null;
+                var paRem = remParts.Count > 0 ? string.Join("\n\n", remParts) : null;
+
+                // Never emit an all-blank PreAssessmentNote stub row into PatientVitals, which would shadow standalone vitals.
+                if (paNotes is null && homeInst is null && paRem is null)
+                {
+                    continue;
+                }
+
                 var primary = group[0];
                 var paId = primary.PaId;
                 var v1Key = $"preassess:{paId}";
@@ -4941,12 +4980,6 @@ public sealed class Track1ClinicSyncEngine
                     }
                 }
 
-                var noteParts = group.Select(x => x.Assessment).Where(x => x is not null).Cast<string>().ToList();
-                var homeParts = group.Select(x => x.HomeInst).Where(x => x is not null).Cast<string>().ToList();
-                var remParts = group.Select(x => x.Remarks).Where(x => x is not null).Cast<string>().ToList();
-                var paNotes = noteParts.Count > 0 ? string.Join("\n\n", noteParts) : null;
-                var homeInst = homeParts.Count > 0 ? string.Join("\n\n", homeParts) : null;
-                var paRem = remParts.Count > 0 ? string.Join("\n\n", remParts) : null;
                 var recAt = group.Min(x => x.CreatedAt);
                 var uat = group.Max(x => x.UpdatedAt);
                 var ticketId = group.Select(x => x.TicketId).FirstOrDefault(x => x.HasValue);
@@ -4980,7 +5013,8 @@ public sealed class Track1ClinicSyncEngine
                             "PreAssessmentNotes"=EXCLUDED."PreAssessmentNotes",
                             "PreAssessmentRemarks"=EXCLUDED."PreAssessmentRemarks",
                             "HomeInstructions"=EXCLUDED."HomeInstructions",
-                            "RosCategory"=EXCLUDED."RosCategory","UpdatedAt"=now(),"UpdatedBy"=@actor
+                            "RosCategory"=EXCLUDED."RosCategory",
+                            "TenantId"=EXCLUDED."TenantId","UpdatedAt"=now(),"UpdatedBy"=@actor
                         """);
                     pCmd.Parameters.AddWithValue("id", targetId);
                     pCmd.Parameters.AddWithValue("qid", (object?)v2QueueId ?? DBNull.Value);
@@ -5181,13 +5215,20 @@ public sealed class Track1ClinicSyncEngine
         var v2TenantId = binding.V2TenantId!;
         bool RunSection(string et) => targetEntityTypeFilter is null || string.Equals(targetEntityTypeFilter, et, StringComparison.OrdinalIgnoreCase);
 
+        var hasRxSecurityCode = await ColumnExistsAsync(v2, "Prescriptions", "UniquePrescriptionSecurityCode", ct);
+        var hasConsultRxNumber = await ColumnExistsAsync(v2, "Consultations", "PrescriptionNumber", ct);
+        var hasConsultRxDispensedAt = await ColumnExistsAsync(v2, "Consultations", "RxDispensedAt", ct);
+        var hasConsultPortalAttestedAt = await ColumnExistsAsync(v2, "Consultations", "PortalAttestedAt", ct);
+
         await foreach (var chunk in EnumerateBatchesAsync(cohortUserIds, ct))
         {
             var ids = chunk.ToArray();
             var v2Pids = ids.Select(uid => DeterministicUuid.ClinicPatientId(v2ClinicId, uid)).ToArray();
 
             const string sql = """
-                SELECT m.id, p.id AS rx_id, p."consultationTicketId", cp."patientId", p."hpId", p."serialNumber", p.remarks AS rx_remarks,
+                SELECT m.id, p.id AS rx_id, p."consultationTicketId",
+                       COALESCE(cp."patientId", cp2."patientId", ar."userId") AS resolved_uid,
+                       p."hpId", p."serialNumber", p.remarks AS rx_remarks,
                        m.name, m."genericName", m."brandName", m.dosage, m.frequency, m.unit, m.notes, m.duration, m.qty,
                        m."createdAt", m."updatedAt",
                        md.id AS disp_id, md."isDispensed", md."dateDispensed", md."dispensingPersonnel",
@@ -5195,19 +5236,33 @@ public sealed class Track1ClinicSyncEngine
                        ct."systemId"
                 FROM public."Medicine" m
                 JOIN public."Prescription" p ON p.id = m."prescriptionId"
-                JOIN public."ClinicPatient" cp ON cp.id = p."patientId"
                 JOIN public."ConsultationTicket" ct ON ct.id = p."consultationTicketId" AND ct."isActive" = true AND ct."clinicId" = @cid
+                LEFT JOIN public."ClinicPatient" cp ON cp.id = p."patientId"
+                LEFT JOIN public."ClinicPatient" cp2 ON cp2."patientId" = p."patientId" AND cp2."clinicId" = @cid
+                LEFT JOIN public."AppointmentRequester" ar ON ar."appointmentId" = ct."appointmentId"
                 LEFT JOIN public."MedicineDispenseRecord" md ON md."medicineId" = m.id
                 LEFT JOIN public."MedicinePhilHealthData" mp ON mp."medicineId" = m.id
                 WHERE p."clinicId" = @cid AND p."isActive" = true AND m."deletedAt" IS NULL AND m."isActive" = true
-                  AND cp."patientId" = ANY(@ids)
-                ORDER BY m.id ASC
+                  AND COALESCE(cp."patientId", cp2."patientId", ar."userId") = ANY(@ids)
+                ORDER BY p.id ASC, m.id ASC, md.id ASC
                 """;
 
             var rxCandidates = new List<ChildSyncCandidate>();
             var dispCandidates = new List<ChildSyncCandidate>();
             var rxActiveForShield = new HashSet<string>(StringComparer.Ordinal);
             var dispActiveForShield = new HashSet<string>(StringComparer.Ordinal);
+            var seenDispIds = new HashSet<int>();
+            var medToConsult = new Dictionary<Guid, Guid>();
+            var consultRxSerials = new Dictionary<Guid, List<(int RxId, string Serial)>>();
+            var consultDispMeta = new Dictionary<Guid, (bool AnyDispensed, DateTimeOffset? LatestDispensedAt)>();
+
+            var medRowsById = new Dictionary<int, (
+                int MedId, int RxId, int TicketId, int Uid, int? HpId, string? SerialNumber,
+                string GenericName, string? BrandName, string Dosage, string Unit, string Freq, string? Notes, string Sig,
+                int Qty, int? DurDays, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
+                bool IsDispensed, DateTimeOffset? DispAt, string? DispBy,
+                string? DrugCode, string Route, decimal? UPrice, decimal? TCost, string? PhCat, string? RosCat)>();
+            var orderedMedIds = new List<int>();
 
             await using (var cmd = new NpgsqlCommand(sql, v1))
             {
@@ -5217,17 +5272,17 @@ public sealed class Track1ClinicSyncEngine
                 while (await r.ReadAsync(ct))
                 {
                     var medId = r.GetInt32(0);
-                    if (r.IsDBNull(2)) continue;
+                    var rxId = r.GetInt32(1);
+                    if (r.IsDBNull(2) || r.IsDBNull(3)) continue;
                     var ticketId = r.GetInt32(2);
                     var uid = r.GetInt32(3);
-                    var v1RxId = medId.ToString(CultureInfo.InvariantCulture);
-                    rxActiveForShield.Add(v1RxId);
 
                     var v2RxId = DeterministicUuid.SharedPrescriptionId(v2ClinicId, medId);
                     var v2ConsultId = DeterministicUuid.SharedConsultationId(v2ClinicId, ticketId);
                     var v2Pid = DeterministicUuid.ClinicPatientId(v2ClinicId, uid);
                     var pname = patientNames.TryGetValue(uid, out var n) ? n : "Patient";
 
+                    var serialNumber = SyncTransforms.Clean(GetStr(r, 5), 100);
                     var genericName = SyncTransforms.CleanRequired(GetStr(r, 8) ?? GetStr(r, 7), "Medication", 150);
                     var brandName = SyncTransforms.Clean(GetStr(r, 9), 150);
                     var dosage = SyncTransforms.CleanRequired(GetStr(r, 10), "As directed", 50);
@@ -5253,100 +5308,61 @@ public sealed class Track1ClinicSyncEngine
                     var tcost = GetDecNullable(r, 25);
                     var phCat = SyncTransforms.Clean(GetStr(r, 26), 50);
                     var hpId = r.IsDBNull(4) ? (int?)null : r.GetInt32(4);
-                    var doc = hpId.HasValue && clinicians.TryGetValue(hpId.Value, out var c) ? c : new ClinicianSnapshot("Clinic Physician", null, null);
                     var sysId = r.IsDBNull(27) ? (int?)null : r.GetInt32(27);
                     var rosCat = sysId.HasValue && systems.TryGetValue(sysId.Value, out var sn) ? SyncTransforms.MapRosCategory(sn) : null;
-                    var dispDateOnly = isDispensed && dispAt.HasValue ? DateOnly.FromDateTime(dispAt.Value.ToOffset(ManilaOffset).DateTime) : (DateOnly?)null;
-                    var dispAtTs = isDispensed ? (dispAt ?? createdAt) : (DateTimeOffset?)null;
-                    var dispQtyVal = isDispensed ? qty : (int?)null;
 
-                    if (RunSection("Prescription"))
+                    if (!medRowsById.TryGetValue(medId, out var existingMed))
                     {
-                        var rxCanonical = new Dictionary<string, string?>(StringComparer.Ordinal)
+                        orderedMedIds.Add(medId);
+                        medRowsById[medId] = (
+                            medId, rxId, ticketId, uid, hpId, serialNumber,
+                            genericName, brandName, dosage, unit, freq, notes, sig,
+                            qty, durDays, createdAt, updatedAt,
+                            isDispensed, isDispensed ? dispAt : null, isDispensed ? dispBy : null,
+                            drugCode, route, uprice, tcost, phCat, rosCat);
+                    }
+                    else if (isDispensed)
+                    {
+                        var mergedDispAt = existingMed.DispAt;
+                        if (dispAt.HasValue && (!mergedDispAt.HasValue || dispAt.Value > mergedDispAt.Value))
+                            mergedDispAt = dispAt;
+                        var mergedDispBy = dispBy ?? existingMed.DispBy;
+                        medRowsById[medId] = existingMed with
                         {
-                            ["genericName"] = genericName,
-                            ["brandName"] = brandName,
-                            ["dosage"] = dosage,
-                            ["sig"] = sig,
-                            ["quantity"] = qty.ToString(CultureInfo.InvariantCulture),
-                            ["durationDays"] = durDays?.ToString(CultureInfo.InvariantCulture),
-                            ["remarks"] = notes,
-                            ["philHealthDrugCode"] = drugCode,
-                            ["isDispensed"] = isDispensed ? "true" : "false",
-                            ["dispensedQuantity"] = dispQtyVal?.ToString(CultureInfo.InvariantCulture),
-                            ["dispensedDate"] = dispDateOnly?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                            ["dispensingPersonnel"] = dispBy,
-                            ["isClinicDispensed"] = isDispensed ? "true" : "false"
+                            IsDispensed = true,
+                            DispAt = mergedDispAt,
+                            DispBy = mergedDispBy
                         };
-
-                        rxCandidates.Add(new ChildSyncCandidate(v1RxId, v2RxId, null, rxCanonical, targetId =>
-                        {
-                            var pCmd = new NpgsqlBatchCommand("""
-                                INSERT INTO public."Prescriptions" (
-                                    "Id","ConsultationEncounterId","GenericName","BrandName","Dosage","Form","Sig",
-                                    "Quantity","DurationDays","Refills","DoseQuantity","IsDangerousDrug","Remarks","PhilHealthDrugCode",
-                                    "Route","DoseUnit","Frequency","UnitPrice","TotalCost","PhilHealthCategory",
-                                    "PrescriptionDate","PrescribingPhysicianName","PrescribingPhysicianPrcNo",
-                                    "IsDispensed","DispensedQuantity","DispensedDate","DispensingPersonnel",
-                                    "IsGamotCovered","IsClinicDispensed","ClinicDispensedAt","ClinicDispensedBy","ClinicDispensedQuantity",
-                                    "RosCategory","CreatedAt","CreatedBy","UpdatedAt","UpdatedBy","IsDeleted","TenantId","ClinicId"
-                                ) VALUES (
-                                    @id,@cidEnc,@gen,@brand,@dos,@form,@sig,
-                                    @qty,@dur,0,0,false,@rem,@drugCode,
-                                    @route,@unit,@freq,@uprice,@tcost,@phCat,
-                                    @rxDate,@docName,@docPrc,
-                                    @isDisp,@dQty,@dDate,@dBy,
-                                    false,@isDisp,@dAt,@cDispBy,@cDispQty,
-                                    @ros,@cat,@actor,@uat,@actor,false,@tid,@cid
-                                ) ON CONFLICT ("Id") DO UPDATE SET
-                                    "GenericName"=EXCLUDED."GenericName","BrandName"=EXCLUDED."BrandName",
-                                    "Dosage"=EXCLUDED."Dosage","Sig"=EXCLUDED."Sig",
-                                    "Quantity"=EXCLUDED."Quantity","DurationDays"=EXCLUDED."DurationDays",
-                                    "Remarks"=EXCLUDED."Remarks","PhilHealthDrugCode"=EXCLUDED."PhilHealthDrugCode",
-                                    "IsDispensed"=EXCLUDED."IsDispensed","DispensedDate"=EXCLUDED."DispensedDate",
-                                    "DispensingPersonnel"=EXCLUDED."DispensingPersonnel","DispensedQuantity"=EXCLUDED."DispensedQuantity",
-                                    "IsClinicDispensed"=EXCLUDED."IsClinicDispensed","ClinicDispensedAt"=EXCLUDED."ClinicDispensedAt",
-                                    "ClinicDispensedBy"=EXCLUDED."ClinicDispensedBy","ClinicDispensedQuantity"=EXCLUDED."ClinicDispensedQuantity",
-                                    "UpdatedAt"=now(),"UpdatedBy"=@actor
-                                """);
-                            pCmd.Parameters.AddWithValue("id", targetId);
-                            pCmd.Parameters.AddWithValue("cidEnc", v2ConsultId);
-                            pCmd.Parameters.AddWithValue("gen", genericName);
-                            pCmd.Parameters.AddWithValue("brand", (object?)brandName ?? DBNull.Value);
-                            pCmd.Parameters.AddWithValue("dos", dosage);
-                            pCmd.Parameters.AddWithValue("form", unit);
-                            pCmd.Parameters.AddWithValue("sig", sig);
-                            pCmd.Parameters.AddWithValue("qty", qty);
-                            pCmd.Parameters.AddWithValue("dur", (object?)durDays ?? DBNull.Value);
-                            pCmd.Parameters.AddWithValue("rem", (object?)notes ?? DBNull.Value);
-                            pCmd.Parameters.AddWithValue("drugCode", (object?)drugCode ?? DBNull.Value);
-                            pCmd.Parameters.AddWithValue("route", route);
-                            pCmd.Parameters.AddWithValue("unit", unit);
-                            pCmd.Parameters.AddWithValue("freq", freq);
-                            pCmd.Parameters.AddWithValue("uprice", (object?)uprice ?? DBNull.Value);
-                            pCmd.Parameters.AddWithValue("tcost", (object?)tcost ?? DBNull.Value);
-                            pCmd.Parameters.AddWithValue("phCat", (object?)phCat ?? DBNull.Value);
-                            pCmd.Parameters.Add(new NpgsqlParameter("rxDate", NpgsqlDbType.Date) { Value = DateOnly.FromDateTime(createdAt.ToOffset(ManilaOffset).DateTime) });
-                            pCmd.Parameters.AddWithValue("docName", doc.Name);
-                            pCmd.Parameters.AddWithValue("docPrc", (object?)doc.PrcLicense ?? DBNull.Value);
-                            pCmd.Parameters.AddWithValue("isDisp", isDispensed);
-                            pCmd.Parameters.Add(new NpgsqlParameter("dQty", NpgsqlDbType.Integer) { Value = (object?)dispQtyVal ?? DBNull.Value });
-                            pCmd.Parameters.Add(new NpgsqlParameter("dDate", NpgsqlDbType.Date) { Value = (object?)dispDateOnly ?? DBNull.Value });
-                            pCmd.Parameters.Add(new NpgsqlParameter("dAt", NpgsqlDbType.TimestampTz) { Value = (object?)dispAtTs ?? DBNull.Value });
-                            pCmd.Parameters.Add(new NpgsqlParameter("dBy", NpgsqlDbType.Text) { Value = (object?)dispBy ?? DBNull.Value });
-                            pCmd.Parameters.Add(new NpgsqlParameter("cDispBy", NpgsqlDbType.Varchar) { Value = (object?)dispBy ?? DBNull.Value });
-                            pCmd.Parameters.Add(new NpgsqlParameter("cDispQty", NpgsqlDbType.Integer) { Value = (object?)dispQtyVal ?? DBNull.Value });
-                            pCmd.Parameters.AddWithValue("ros", (object?)rosCat ?? DBNull.Value);
-                            pCmd.Parameters.AddWithValue("cat", createdAt);
-                            pCmd.Parameters.AddWithValue("uat", updatedAt);
-                            pCmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
-                            pCmd.Parameters.AddWithValue("tid", v2TenantId);
-                            pCmd.Parameters.AddWithValue("cid", v2ClinicId);
-                            return pCmd;
-                        }));
                     }
 
-                    if (RunSection("ClinicDispensingLog") && dispId.HasValue && isDispensed && consultToQueue.TryGetValue(ticketId, out var qId))
+                    if (!string.IsNullOrWhiteSpace(serialNumber))
+                    {
+                        if (!consultRxSerials.TryGetValue(v2ConsultId, out var serialList))
+                        {
+                            serialList = new List<(int, string)>();
+                            consultRxSerials[v2ConsultId] = serialList;
+                        }
+                        if (!serialList.Any(s => string.Equals(s.Serial, serialNumber, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            serialList.Add((rxId, serialNumber));
+                        }
+                    }
+
+                    if (!consultDispMeta.TryGetValue(v2ConsultId, out var curDispMeta))
+                    {
+                        curDispMeta = (false, null);
+                    }
+                    if (isDispensed)
+                    {
+                        var effectiveDispAt = dispAt ?? createdAt;
+                        var latest = curDispMeta.LatestDispensedAt.HasValue && curDispMeta.LatestDispensedAt.Value >= effectiveDispAt
+                            ? curDispMeta.LatestDispensedAt
+                            : effectiveDispAt;
+                        curDispMeta = (true, latest);
+                    }
+                    consultDispMeta[v2ConsultId] = curDispMeta;
+
+                    if (RunSection("ClinicDispensingLog") && dispId.HasValue && isDispensed && seenDispIds.Add(dispId.Value) && consultToQueue.TryGetValue(ticketId, out var qId))
                     {
                         var v1DispId = dispId.Value.ToString(CultureInfo.InvariantCulture);
                         dispActiveForShield.Add(v1DispId);
@@ -5381,6 +5397,7 @@ public sealed class Track1ClinicSyncEngine
                                     "Source"='DoctorConsultation',"ItemCategory"='Medicine',
                                     "QuantityDispensed"=EXCLUDED."QuantityDispensed","DispensedAt"=EXCLUDED."DispensedAt",
                                     "DispensedByStaffName"=EXCLUDED."DispensedByStaffName",
+                                    "TenantId"=EXCLUDED."TenantId",
                                     "UpdatedAt"=now(),"UpdatedBy"=@actor
                                 """);
                             dCmd.Parameters.AddWithValue("id", targetId);
@@ -5408,32 +5425,242 @@ public sealed class Track1ClinicSyncEngine
                 }
             }
 
+            foreach (var medId in orderedMedIds)
+            {
+                var row = medRowsById[medId];
+                var v1RxId = row.MedId.ToString(CultureInfo.InvariantCulture);
+                rxActiveForShield.Add(v1RxId);
+                var v2RxId = DeterministicUuid.SharedPrescriptionId(v2ClinicId, row.MedId);
+                var v2ConsultId = DeterministicUuid.SharedConsultationId(v2ClinicId, row.TicketId);
+                medToConsult[v2RxId] = v2ConsultId;
+
+                if (!RunSection("Prescription")) continue;
+
+                var doc = row.HpId.HasValue && clinicians.TryGetValue(row.HpId.Value, out var c) ? c : new ClinicianSnapshot("Clinic Physician", null, null);
+                var dispDateOnly = row.IsDispensed && row.DispAt.HasValue ? DateOnly.FromDateTime(row.DispAt.Value.ToOffset(ManilaOffset).DateTime) : (DateOnly?)null;
+                var dispAtTs = row.IsDispensed ? (row.DispAt ?? row.CreatedAt) : (DateTimeOffset?)null;
+                var dispQtyVal = row.IsDispensed ? row.Qty : (int?)null;
+
+                var rxCanonical = new Dictionary<string, string?>(StringComparer.Ordinal)
+                {
+                    ["genericName"] = row.GenericName,
+                    ["brandName"] = row.BrandName,
+                    ["dosage"] = row.Dosage,
+                    ["sig"] = row.Sig,
+                    ["quantity"] = row.Qty.ToString(CultureInfo.InvariantCulture),
+                    ["durationDays"] = row.DurDays?.ToString(CultureInfo.InvariantCulture),
+                    ["remarks"] = row.Notes,
+                    ["philHealthDrugCode"] = row.DrugCode,
+                    ["isDispensed"] = row.IsDispensed ? "true" : "false",
+                    ["dispensedQuantity"] = dispQtyVal?.ToString(CultureInfo.InvariantCulture),
+                    ["dispensedDate"] = dispDateOnly?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    ["dispensingPersonnel"] = row.DispBy,
+                    ["isClinicDispensed"] = row.IsDispensed ? "true" : "false"
+                };
+                if (hasRxSecurityCode)
+                {
+                    rxCanonical["uniquePrescriptionSecurityCode"] = row.SerialNumber;
+                }
+
+                var secColInsert = hasRxSecurityCode ? ",\"UniquePrescriptionSecurityCode\"" : string.Empty;
+                var secColVal = hasRxSecurityCode ? ",@secCode" : string.Empty;
+                var secColUpdate = hasRxSecurityCode ? "\"UniquePrescriptionSecurityCode\"=EXCLUDED.\"UniquePrescriptionSecurityCode\"," : string.Empty;
+
+                rxCandidates.Add(new ChildSyncCandidate(v1RxId, v2RxId, null, rxCanonical, targetId =>
+                {
+                    var pCmd = new NpgsqlBatchCommand($"""
+                        INSERT INTO public."Prescriptions" (
+                            "Id","ConsultationEncounterId","GenericName","BrandName","Dosage","Form","Sig",
+                            "Quantity","DurationDays","Refills","DoseQuantity","IsDangerousDrug","Remarks","PhilHealthDrugCode",
+                            "Route","DoseUnit","Frequency","UnitPrice","TotalCost","PhilHealthCategory",
+                            "PrescriptionDate","PrescribingPhysicianName","PrescribingPhysicianPrcNo",
+                            "IsDispensed","DispensedQuantity","DispensedDate","DispensingPersonnel",
+                            "IsGamotCovered","IsClinicDispensed","ClinicDispensedAt","ClinicDispensedBy","ClinicDispensedQuantity",
+                            "RosCategory"{secColInsert},"CreatedAt","CreatedBy","UpdatedAt","UpdatedBy","IsDeleted","TenantId","ClinicId"
+                        ) VALUES (
+                            @id,@cidEnc,@gen,@brand,@dos,@form,@sig,
+                            @qty,@dur,0,0,false,@rem,@drugCode,
+                            @route,@unit,@freq,@uprice,@tcost,@phCat,
+                            @rxDate,@docName,@docPrc,
+                            @isDisp,@dQty,@dDate,@dBy,
+                            false,@isDisp,@dAt,@cDispBy,@cDispQty,
+                            @ros{secColVal},@cat,@actor,@uat,@actor,false,@tid,@cid
+                        ) ON CONFLICT ("Id") DO UPDATE SET
+                            "GenericName"=EXCLUDED."GenericName","BrandName"=EXCLUDED."BrandName",
+                            "Dosage"=EXCLUDED."Dosage","Sig"=EXCLUDED."Sig",
+                            "Quantity"=EXCLUDED."Quantity","DurationDays"=EXCLUDED."DurationDays",
+                            "Remarks"=EXCLUDED."Remarks","PhilHealthDrugCode"=EXCLUDED."PhilHealthDrugCode",
+                            "IsDispensed"=EXCLUDED."IsDispensed","DispensedDate"=EXCLUDED."DispensedDate",
+                            "DispensingPersonnel"=EXCLUDED."DispensingPersonnel","DispensedQuantity"=EXCLUDED."DispensedQuantity",
+                            "IsClinicDispensed"=EXCLUDED."IsClinicDispensed","ClinicDispensedAt"=EXCLUDED."ClinicDispensedAt",
+                            "ClinicDispensedBy"=EXCLUDED."ClinicDispensedBy","ClinicDispensedQuantity"=EXCLUDED."ClinicDispensedQuantity",
+                            {secColUpdate}"TenantId"=EXCLUDED."TenantId",
+                            "UpdatedAt"=now(),"UpdatedBy"=@actor
+                        """);
+                    pCmd.Parameters.AddWithValue("id", targetId);
+                    pCmd.Parameters.AddWithValue("cidEnc", v2ConsultId);
+                    pCmd.Parameters.AddWithValue("gen", row.GenericName);
+                    pCmd.Parameters.AddWithValue("brand", (object?)row.BrandName ?? DBNull.Value);
+                    pCmd.Parameters.AddWithValue("dos", row.Dosage);
+                    pCmd.Parameters.AddWithValue("form", row.Unit);
+                    pCmd.Parameters.AddWithValue("sig", row.Sig);
+                    pCmd.Parameters.AddWithValue("qty", row.Qty);
+                    pCmd.Parameters.AddWithValue("dur", (object?)row.DurDays ?? DBNull.Value);
+                    pCmd.Parameters.AddWithValue("rem", (object?)row.Notes ?? DBNull.Value);
+                    pCmd.Parameters.AddWithValue("drugCode", (object?)row.DrugCode ?? DBNull.Value);
+                    pCmd.Parameters.AddWithValue("route", row.Route);
+                    pCmd.Parameters.AddWithValue("unit", row.Unit);
+                    pCmd.Parameters.AddWithValue("freq", row.Freq);
+                    pCmd.Parameters.AddWithValue("uprice", (object?)row.UPrice ?? DBNull.Value);
+                    pCmd.Parameters.AddWithValue("tcost", (object?)row.TCost ?? DBNull.Value);
+                    pCmd.Parameters.AddWithValue("phCat", (object?)row.PhCat ?? DBNull.Value);
+                    pCmd.Parameters.Add(new NpgsqlParameter("rxDate", NpgsqlDbType.Date) { Value = DateOnly.FromDateTime(row.CreatedAt.ToOffset(ManilaOffset).DateTime) });
+                    pCmd.Parameters.AddWithValue("docName", doc.Name);
+                    pCmd.Parameters.AddWithValue("docPrc", (object?)doc.PrcLicense ?? DBNull.Value);
+                    pCmd.Parameters.AddWithValue("isDisp", row.IsDispensed);
+                    pCmd.Parameters.Add(new NpgsqlParameter("dQty", NpgsqlDbType.Integer) { Value = (object?)dispQtyVal ?? DBNull.Value });
+                    pCmd.Parameters.Add(new NpgsqlParameter("dDate", NpgsqlDbType.Date) { Value = (object?)dispDateOnly ?? DBNull.Value });
+                    pCmd.Parameters.Add(new NpgsqlParameter("dAt", NpgsqlDbType.TimestampTz) { Value = (object?)dispAtTs ?? DBNull.Value });
+                    pCmd.Parameters.Add(new NpgsqlParameter("dBy", NpgsqlDbType.Text) { Value = (object?)row.DispBy ?? DBNull.Value });
+                    pCmd.Parameters.Add(new NpgsqlParameter("cDispBy", NpgsqlDbType.Varchar) { Value = (object?)row.DispBy ?? DBNull.Value });
+                    pCmd.Parameters.Add(new NpgsqlParameter("cDispQty", NpgsqlDbType.Integer) { Value = (object?)dispQtyVal ?? DBNull.Value });
+                    pCmd.Parameters.AddWithValue("ros", (object?)row.RosCat ?? DBNull.Value);
+                    if (hasRxSecurityCode)
+                    {
+                        pCmd.Parameters.AddWithValue("secCode", (object?)row.SerialNumber ?? DBNull.Value);
+                    }
+                    pCmd.Parameters.AddWithValue("cat", row.CreatedAt);
+                    pCmd.Parameters.AddWithValue("uat", row.UpdatedAt);
+                    pCmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
+                    pCmd.Parameters.AddWithValue("tid", v2TenantId);
+                    pCmd.Parameters.AddWithValue("cid", v2ClinicId);
+                    return pCmd;
+                }));
+            }
+
             if (RunSection("Prescription"))
             {
-                await ExecuteChildSyncBatchAsync(
+                var secSelect = hasRxSecurityCode ? ",\"UniquePrescriptionSecurityCode\"" : string.Empty;
+                var rxOutcome = await ExecuteChildSyncBatchAsync(
                     v2, binding, runId, "Prescription", v2Pids, rxCandidates,
-                    targetIds => LoadStringMapRowsAsync(v2, """
+                    targetIds => LoadStringMapRowsAsync(v2, $"""
                         SELECT "Id","GenericName","BrandName","Dosage","Sig","Quantity","DurationDays",
-                               "Remarks","PhilHealthDrugCode","IsDispensed","DispensedQuantity","DispensedDate","DispensingPersonnel","IsClinicDispensed"
+                               "Remarks","PhilHealthDrugCode","IsDispensed","DispensedQuantity","DispensedDate","DispensingPersonnel","IsClinicDispensed"{secSelect}
                         FROM public."Prescriptions"
                         WHERE "Id" = ANY(@ids) AND "IsDeleted" = false
-                        """, targetIds, r => new Dictionary<string, string?>(StringComparer.Ordinal)
+                        """, targetIds, r =>
                         {
-                            ["genericName"] = GetStr(r, 1),
-                            ["brandName"] = GetStr(r, 2),
-                            ["dosage"] = GetStr(r, 3),
-                            ["sig"] = GetStr(r, 4),
-                            ["quantity"] = r.GetInt32(5).ToString(CultureInfo.InvariantCulture),
-                            ["durationDays"] = r.IsDBNull(6) ? null : r.GetInt32(6).ToString(CultureInfo.InvariantCulture),
-                            ["remarks"] = GetStr(r, 7),
-                            ["philHealthDrugCode"] = GetStr(r, 8),
-                            ["isDispensed"] = r.GetBoolean(9) ? "true" : "false",
-                            ["dispensedQuantity"] = r.IsDBNull(10) ? null : r.GetInt32(10).ToString(CultureInfo.InvariantCulture),
-                            ["dispensedDate"] = r.IsDBNull(11) ? null : r.GetFieldValue<DateOnly>(11).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                            ["dispensingPersonnel"] = GetStr(r, 12),
-                            ["isClinicDispensed"] = r.GetBoolean(13) ? "true" : "false"
+                            var map = new Dictionary<string, string?>(StringComparer.Ordinal)
+                            {
+                                ["genericName"] = GetStr(r, 1),
+                                ["brandName"] = GetStr(r, 2),
+                                ["dosage"] = GetStr(r, 3),
+                                ["sig"] = GetStr(r, 4),
+                                ["quantity"] = r.GetInt32(5).ToString(CultureInfo.InvariantCulture),
+                                ["durationDays"] = r.IsDBNull(6) ? null : r.GetInt32(6).ToString(CultureInfo.InvariantCulture),
+                                ["remarks"] = GetStr(r, 7),
+                                ["philHealthDrugCode"] = GetStr(r, 8),
+                                ["isDispensed"] = r.GetBoolean(9) ? "true" : "false",
+                                ["dispensedQuantity"] = r.IsDBNull(10) ? null : r.GetInt32(10).ToString(CultureInfo.InvariantCulture),
+                                ["dispensedDate"] = r.IsDBNull(11) ? null : r.GetFieldValue<DateOnly>(11).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                                ["dispensingPersonnel"] = GetStr(r, 12),
+                                ["isClinicDispensed"] = r.GetBoolean(13) ? "true" : "false"
+                            };
+                            if (hasRxSecurityCode)
+                            {
+                                map["uniquePrescriptionSecurityCode"] = GetStr(r, 14);
+                            }
+                            return map;
                         }, ct),
                     isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct, rxActiveForShield);
+
+                if (!isDryRun && consultDispMeta.Count > 0)
+                {
+                    var writtenConsultIds = new HashSet<Guid>();
+                    foreach (var writtenRxId in rxOutcome.WrittenTargetIds)
+                    {
+                        if (medToConsult.TryGetValue(writtenRxId, out var cId))
+                        {
+                            writtenConsultIds.Add(cId);
+                        }
+                    }
+
+                    var consultIdsToInspect = consultDispMeta.Keys.ToArray();
+                    var existingConsultRx = new Dictionary<Guid, (string? RxNo, string? DispStatus)>();
+                    var consultRxSelect = hasConsultRxNumber
+                        ? """SELECT "Id", "PrescriptionNumber", "RxDispenseStatus" FROM public."Consultations" WHERE "Id" = ANY(@ids) AND "IsDeleted" = false"""
+                        : """SELECT "Id", NULL::text, "RxDispenseStatus" FROM public."Consultations" WHERE "Id" = ANY(@ids) AND "IsDeleted" = false""";
+                    await using (var qCmd = new NpgsqlCommand(consultRxSelect, v2))
+                    {
+                        qCmd.Parameters.AddWithValue("ids", consultIdsToInspect);
+                        await using var qr = await qCmd.ExecuteReaderAsync(ct);
+                        while (await qr.ReadAsync(ct))
+                        {
+                            existingConsultRx[qr.GetGuid(0)] = (GetStr(qr, 1), GetStr(qr, 2));
+                        }
+                    }
+
+                    var consultMetaBatch = new NpgsqlBatch(v2);
+                    var updatedConsultIds = new List<Guid>();
+                    foreach (var (v2ConsultId, dispMeta) in consultDispMeta)
+                    {
+                        if (!existingConsultRx.TryGetValue(v2ConsultId, out var existing)) continue;
+
+                        var primarySerial = consultRxSerials.TryGetValue(v2ConsultId, out var sList) && sList.Count > 0
+                            ? sList.OrderBy(s => s.RxId).First().Serial
+                            : null;
+
+                        var needsRxNoUpdate = hasConsultRxNumber &&
+                            !string.IsNullOrWhiteSpace(primarySerial) &&
+                            !string.Equals(existing.RxNo, primarySerial, StringComparison.OrdinalIgnoreCase) &&
+                            (string.IsNullOrWhiteSpace(existing.RxNo) ||
+                             existing.RxNo.StartsWith("RX-", StringComparison.OrdinalIgnoreCase) ||
+                             forceV1OnConflict ||
+                             IsForceRemigrate);
+
+                        var needsDispUpgrade = dispMeta.AnyDispensed &&
+                            string.Equals(existing.DispStatus, "Issued", StringComparison.OrdinalIgnoreCase);
+
+                        var rxRowsWritten = writtenConsultIds.Contains(v2ConsultId);
+
+                        if (!needsRxNoUpdate && !needsDispUpgrade && !rxRowsWritten) continue;
+
+                        var setClauses = new List<string>();
+                        if (needsRxNoUpdate) setClauses.Add("\"PrescriptionNumber\"=@rxNo");
+                        if (needsDispUpgrade)
+                        {
+                            setClauses.Add("\"RxDispenseStatus\"='DispensedExternally'");
+                            if (hasConsultRxDispensedAt && dispMeta.LatestDispensedAt.HasValue)
+                            {
+                                setClauses.Add("\"RxDispensedAt\"=COALESCE(\"RxDispensedAt\", @dispAt)");
+                            }
+                        }
+                        if (hasConsultPortalAttestedAt) setClauses.Add("\"PortalAttestedAt\"=NULL");
+
+                        if (setClauses.Count == 0) continue;
+
+                        var uCmd = new NpgsqlBatchCommand($"""
+                            UPDATE public."Consultations"
+                            SET {string.Join(", ", setClauses)}, "UpdatedAt"=now(), "UpdatedBy"=@actor
+                            WHERE "Id"=@cidEnc AND "IsDeleted"=false
+                            """);
+                        uCmd.Parameters.AddWithValue("cidEnc", v2ConsultId);
+                        uCmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
+                        if (needsRxNoUpdate) uCmd.Parameters.AddWithValue("rxNo", primarySerial!);
+                        if (needsDispUpgrade && hasConsultRxDispensedAt && dispMeta.LatestDispensedAt.HasValue)
+                        {
+                            uCmd.Parameters.Add(new NpgsqlParameter("dispAt", NpgsqlDbType.TimestampTz) { Value = dispMeta.LatestDispensedAt.Value });
+                        }
+                        consultMetaBatch.BatchCommands.Add(uCmd);
+                        updatedConsultIds.Add(v2ConsultId);
+                    }
+
+                    if (consultMetaBatch.BatchCommands.Count > 0)
+                    {
+                        await consultMetaBatch.ExecuteNonQueryAsync(ct);
+                        await ClearStalePendingAttestationOutboxAsync(v2, updatedConsultIds, ct);
+                    }
+                }
             }
 
             if (RunSection("ClinicDispensingLog"))
@@ -7053,11 +7280,11 @@ public sealed class Track1ClinicSyncEngine
                 return null;
             case "Prescription":
                 return int.TryParse(v1Id, out var medId)
-                    ? await QueryOptionalIntAsync(v1, """SELECT cp."patientId" FROM public."Medicine" m JOIN public."Prescription" p ON p.id = m."prescriptionId" JOIN public."ClinicPatient" cp ON cp.id = p."patientId" JOIN public."ConsultationTicket" t ON t.id = p."consultationTicketId" AND t."isActive" = true AND t."clinicId" = @cid WHERE m.id = @id AND p."clinicId" = @cid AND p."isActive" = true AND m."deletedAt" IS NULL AND m."isActive" = true""", medId, cid, ct)
+                    ? await QueryOptionalIntAsync(v1, """SELECT COALESCE(cp."patientId", cp2."patientId", ar."userId") FROM public."Medicine" m JOIN public."Prescription" p ON p.id = m."prescriptionId" JOIN public."ConsultationTicket" t ON t.id = p."consultationTicketId" AND t."isActive" = true AND t."clinicId" = @cid LEFT JOIN public."ClinicPatient" cp ON cp.id = p."patientId" LEFT JOIN public."ClinicPatient" cp2 ON cp2."patientId" = p."patientId" AND cp2."clinicId" = @cid LEFT JOIN public."AppointmentRequester" ar ON ar."appointmentId" = t."appointmentId" WHERE m.id = @id AND p."clinicId" = @cid AND p."isActive" = true AND m."deletedAt" IS NULL AND m."isActive" = true LIMIT 1""", medId, cid, ct)
                     : null;
             case "ClinicDispensingLog":
                 return int.TryParse(v1Id, out var dispId)
-                    ? await QueryOptionalIntAsync(v1, """SELECT cp."patientId" FROM public."MedicineDispenseRecord" md JOIN public."Medicine" m ON m.id = md."medicineId" JOIN public."Prescription" p ON p.id = m."prescriptionId" JOIN public."ClinicPatient" cp ON cp.id = p."patientId" JOIN public."ConsultationTicket" t ON t.id = p."consultationTicketId" AND t."isActive" = true AND t."clinicId" = @cid WHERE md.id = @id AND md."isDispensed" = true AND p."clinicId" = @cid AND p."isActive" = true AND m."deletedAt" IS NULL AND m."isActive" = true""", dispId, cid, ct)
+                    ? await QueryOptionalIntAsync(v1, """SELECT COALESCE(cp."patientId", cp2."patientId", ar."userId") FROM public."MedicineDispenseRecord" md JOIN public."Medicine" m ON m.id = md."medicineId" JOIN public."Prescription" p ON p.id = m."prescriptionId" JOIN public."ConsultationTicket" t ON t.id = p."consultationTicketId" AND t."isActive" = true AND t."clinicId" = @cid LEFT JOIN public."ClinicPatient" cp ON cp.id = p."patientId" LEFT JOIN public."ClinicPatient" cp2 ON cp2."patientId" = p."patientId" AND cp2."clinicId" = @cid LEFT JOIN public."AppointmentRequester" ar ON ar."appointmentId" = t."appointmentId" WHERE md.id = @id AND md."isDispensed" = true AND p."clinicId" = @cid AND p."isActive" = true AND m."deletedAt" IS NULL AND m."isActive" = true LIMIT 1""", dispId, cid, ct)
                     : null;
             case "LabOrder":
                 if (v1Id.StartsWith("lab:", StringComparison.Ordinal) && int.TryParse(v1Id[4..], out var labId))
@@ -7280,12 +7507,13 @@ public sealed class Track1ClinicSyncEngine
     public static Dictionary<string, string?> BuildClinicVitalsCanonicalMap(
         int? systolicBp, int? diastolicBp, int? heartRateBpm, decimal? temperatureCelsius,
         decimal? oxygenSaturationPercent, decimal? heightCm, decimal? weightKg, decimal? bmi,
-        string? notes) =>
+        string? notes, int? respiratoryRateBreathsPerMin = null) =>
         new(StringComparer.Ordinal)
         {
             ["systolicBp"] = systolicBp?.ToString(CultureInfo.InvariantCulture),
             ["diastolicBp"] = diastolicBp?.ToString(CultureInfo.InvariantCulture),
             ["heartRateBpm"] = heartRateBpm?.ToString(CultureInfo.InvariantCulture),
+            ["respiratoryRateBreathsPerMin"] = respiratoryRateBreathsPerMin?.ToString(CultureInfo.InvariantCulture),
             ["temperatureCelsius"] = temperatureCelsius?.ToString("0.00", CultureInfo.InvariantCulture),
             ["oxygenSaturationPercent"] = oxygenSaturationPercent?.ToString("0.00", CultureInfo.InvariantCulture),
             ["heightCm"] = heightCm?.ToString("0.00", CultureInfo.InvariantCulture),

@@ -132,7 +132,7 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
             throw new BadRequestException("PatientId is required to query patient chart.");
         }
 
-        // Consultations (exclude unsigned draft encounters from the official patient chart; only signed encounters are returned)
+        // Consultations (official chart keeps signed encounters in Consultations / TotalVisits)
         var consultations = await _consultationRepo.Query(c => c.PatientId == request.PatientId && c.IsSigned)
             .Include(c => c.Diagnoses)
             .Include(c => c.Prescriptions)
@@ -149,9 +149,26 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
             .OrderByDescending(c => c.EncounterDate)
             .ToListAsync(cancellationToken);
 
-        // Vitals
+        // Unsigned / In-Progress Draft Consultations (surfaced under Option A Drafts filter without altering TotalVisits)
+        var draftConsultations = await _consultationRepo.Query(c => c.PatientId == request.PatientId && !c.IsSigned)
+            .Include(c => c.Diagnoses)
+            .Include(c => c.Prescriptions)
+            .OrderByDescending(c => c.EncounterDate)
+            .ToListAsync(cancellationToken);
+
+        // Vitals (prioritize records containing actual numeric vital measurements over note-only PreAssessment stubs)
         var vitals = await _triageRepo.Query(v => v.PatientId == request.PatientId)
-            .OrderByDescending(v => v.RecordedAt)
+            .OrderByDescending(v =>
+                v.SystolicBp.HasValue ||
+                v.DiastolicBp.HasValue ||
+                v.HeartRateBpm.HasValue ||
+                v.TemperatureCelsius.HasValue ||
+                v.RespiratoryRateBreathsPerMin.HasValue ||
+                v.OxygenSaturationPercent.HasValue ||
+                v.HeightCm.HasValue ||
+                v.WeightKg.HasValue ||
+                v.Bmi.HasValue)
+            .ThenByDescending(v => v.RecordedAt)
             .ToListAsync(cancellationToken);
 
         // Procedures
@@ -1144,6 +1161,11 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
         var personalMedNotes = patient != null ? GetCustomFieldString(patient, "personal_medical_history_notes") : null;
         var familyMedNotes = patient != null ? GetCustomFieldString(patient, "family_medical_history_notes") : null;
 
+        var draftConsultationDtos = draftConsultations.Select(c =>
+            ConsultationPlanManagementMapper.ToDto(
+                c,
+                tenantIdOverride: c.TenantId ?? _clinicContext.TenantId)).ToList();
+
         return new PatientChartDto(
             request.PatientId,
             patientName,
@@ -1181,7 +1203,8 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
             Guardians: patient != null ? Commands.RegisterClinicPatientCommandHandler.MapGuardians(patient.Guardians) : null,
             HealthScreenings: healthScreeningDtos,
             HomeMedications: homeMedicationDtos,
-            SharedPrescriptions: sharedPrescriptionDtos
+            SharedPrescriptions: sharedPrescriptionDtos,
+            DraftConsultations: draftConsultationDtos
         );
     }
 

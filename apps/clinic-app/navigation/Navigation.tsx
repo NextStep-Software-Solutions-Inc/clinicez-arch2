@@ -175,6 +175,7 @@ const Tab = createBottomTabNavigator({
           chartTab: String,
           queueView: String,
           station: String,
+          consultationId: String,
           forceSeparateVisit: parseBooleanRouteParam,
         },
       },

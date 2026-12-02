@@ -294,8 +294,8 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
         foreach (var rx in dispensedPrescriptions)
         {
             rx.IsClinicDispensed = true;
-            rx.ClinicDispensedAt = signedAt;
-            rx.ClinicDispensedBy = encounter.DoctorName;
+            rx.ClinicDispensedAt ??= signedAt;
+            rx.ClinicDispensedBy ??= encounter.DoctorName;
             rx.RosCategory ??= defaultRos;
 
             if (dispensingLogRepo != null && encounter.QueueItemId.HasValue)
@@ -343,9 +343,18 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
 
         if (encounter.Prescriptions.Any())
         {
-            encounter.PrescriptionNumber ??= $"RX-{encounter.EncounterDate:yyyyMMdd}-{encounter.Id.ToString("N")[..6].ToUpper()}";
+            var existingSerial = encounter.Prescriptions
+                .Select(p => p.UniquePrescriptionSecurityCode?.Trim())
+                .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+            encounter.PrescriptionNumber ??= existingSerial ?? $"RX-{encounter.EncounterDate:yyyyMMdd}-{encounter.Id.ToString("N")[..6].ToUpper()}";
             encounter.RxPublicVerificationToken ??= $"{encounter.ClinicId:N}.{Guid.NewGuid():N}";
-            encounter.RxDispenseStatus = PrescriptionDispenseStatus.Issued;
+            if (encounter.RxDispenseStatus is not (
+                PrescriptionDispenseStatus.DispensedAtPartnerPharmacy or
+                PrescriptionDispenseStatus.DispensedExternally or
+                PrescriptionDispenseStatus.SentToPartnerPharmacy))
+            {
+                encounter.RxDispenseStatus = PrescriptionDispenseStatus.Issued;
+            }
         }
 
         _consultationRepository.Update(encounter);

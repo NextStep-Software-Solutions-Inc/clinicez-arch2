@@ -17,6 +17,7 @@ import {
   Button,
   Chip,
   Input,
+  SearchBar,
   MarkdownEditor,
   MarkdownText,
   Card,
@@ -54,6 +55,8 @@ import {
   pushChartTabHistory,
   popChartTabHistory,
 } from '../../components/chart';
+import { filterPastDraftConsultations } from '../../components/chart/encountersTimelineModel';
+import { hasMeasuredVitals, selectLatestMeasuredVitals } from '../../components/chart/vitalsSelector';
 import type {
   DentalToothRecord,
   VisitWorkflowMode,
@@ -414,7 +417,7 @@ export {
 export default function ConsultationsScreen() {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
-  const { facilityName, accreditationNumber, taxIdentificationNumber, letterhead, rooms = [], settings } = useClinic();
+  const { facilityName, accreditationNumber, taxIdentificationNumber, letterhead, rooms = [], settings, dateFormat, timeZoneId } = useClinic();
   const allowChipLevelCalling = Boolean(settings?.enableChipLevelQueueCalling);
   const { current, staff, reload: reloadStaff } = useStaff();
   const { user: authUser, can } = useAuth();
@@ -547,11 +550,12 @@ export default function ConsultationsScreen() {
   const soaReviewItems = chargeSlipItems;
 
   // Multi-Provider Queue Room / Station & Status Filter States (Persistent per staff)
+  type ConsultationQueueTab = QueueView | 'PastDrafts';
   const staffKey = current?.id ? `clinicez:consultations:${current.id}` : 'clinicez:consultations:default';
 
-  const [queueViewFilter, setQueueViewFilter] = usePersistedTab<QueueView>({
+  const [queueViewFilter, setQueueViewFilter] = usePersistedTab<ConsultationQueueTab>({
     storageKey: `${staffKey}:queueView`,
-    allowedValues: ['WaitingForDoctor', 'MyRoom', 'PendingProcedure', 'Completed', 'All'],
+    allowedValues: ['WaitingForDoctor', 'MyRoom', 'PendingProcedure', 'Completed', 'All', 'PastDrafts'],
     defaultValue: 'WaitingForDoctor',
     routeParam: (route?.params as any)?.queueView,
     queryParam: 'queueView',
@@ -559,6 +563,18 @@ export default function ConsultationsScreen() {
     pathnameMatcher: (p) => (p || '').includes('consultations'),
     navigation,
   });
+  const [pastDrafts, setPastDrafts] = useState<ConsultationRecord[]>([]);
+  const [pastDraftsLoading, setPastDraftsLoading] = useState(false);
+  const [pastDraftsError, setPastDraftsError] = useState<string | null>(null);
+  const [pastDraftsSearch, setPastDraftsSearch] = useState('');
+  const [pastDraftsOnlyMine, setPastDraftsOnlyMine] = useState(false);
+  const resumedConsultationIdRef = useRef<string | null>(null);
+  const [resumedHistoricalDraft, setResumedHistoricalDraft] = useState<{
+    consultationId: string;
+    encounterDate: string;
+    doctorName: string;
+    patientName: string;
+  } | null>(null);
   const [selectedStationFilter, setSelectedStationFilter] = usePersistedTab<string>({
     storageKey: `${staffKey}:station`,
     defaultValue: 'ALL',
@@ -570,9 +586,12 @@ export default function ConsultationsScreen() {
   });
   const didApplyStaffRoomDefaults = useRef(false);
 
+  const effectiveQueueViewForStations: QueueView =
+    queueViewFilter === 'PastDrafts' ? 'All' : queueViewFilter;
+
   const { visibleRooms, allPillLabel } = useMemo(
-    () => computeScopedStations(activeRooms, current, queueViewFilter),
-    [activeRooms, current, queueViewFilter],
+    () => computeScopedStations(activeRooms, current, effectiveQueueViewForStations),
+    [activeRooms, current, effectiveQueueViewForStations],
   );
 
   useEffect(() => {
@@ -582,7 +601,14 @@ export default function ConsultationsScreen() {
     const savedView = getDeviceItem(`${staffStorageKey}:queueView`);
     const savedStation = getDeviceItem(`${staffStorageKey}:station`);
 
-    if (savedView === 'WaitingForDoctor' || savedView === 'MyRoom' || savedView === 'PendingProcedure' || savedView === 'Completed' || savedView === 'All') {
+    if (
+      savedView === 'WaitingForDoctor' ||
+      savedView === 'MyRoom' ||
+      savedView === 'PendingProcedure' ||
+      savedView === 'Completed' ||
+      savedView === 'All' ||
+      savedView === 'PastDrafts'
+    ) {
       setQueueViewFilter(savedView);
     } else {
       const assignedIds = current.assignedRoomIds ?? (current.assignedRoomId ? [current.assignedRoomId] : []);
@@ -608,19 +634,21 @@ export default function ConsultationsScreen() {
   }, [current, activeRooms]);
 
   const handleQueueViewFilterChange = (v: string) => {
-    const newView = v as QueueView;
+    const newView = v as ConsultationQueueTab;
     setQueueViewFilter(newView);
     if (current?.id) {
       setDeviceItem(`clinicez:consultations:${current.id}:queueView`, newView);
     }
-    const nextScope = computeScopedStations(activeRooms, current, newView);
-    if (
-      selectedStationFilter !== 'ALL' &&
-      !nextScope.visibleRooms.some((r) => r.name === selectedStationFilter)
-    ) {
-      setSelectedStationFilter('ALL');
-      if (current?.id) {
-        setDeviceItem(`clinicez:consultations:${current.id}:station`, 'ALL');
+    if (newView !== 'PastDrafts') {
+      const nextScope = computeScopedStations(activeRooms, current, newView);
+      if (
+        selectedStationFilter !== 'ALL' &&
+        !nextScope.visibleRooms.some((r) => r.name === selectedStationFilter)
+      ) {
+        setSelectedStationFilter('ALL');
+        if (current?.id) {
+          setDeviceItem(`clinicez:consultations:${current.id}:station`, 'ALL');
+        }
       }
     }
   };
@@ -664,7 +692,11 @@ export default function ConsultationsScreen() {
   const sectionOffsets = useRef<Record<string, number>>({});
   const soapPaneOffsetY = useRef<number>(0);
 
-  const latestDisplayedVitals = vitals ?? patientChart?.vitalsHistory?.[0] ?? null;
+  const latestDisplayedVitals =
+    (vitals && hasMeasuredVitals(vitals) ? vitals : null) ??
+    selectLatestMeasuredVitals(patientChart?.vitalsHistory) ??
+    vitals ??
+    null;
 
   const latestVitalsRecordedMeta = useMemo(() => {
     if (!latestDisplayedVitals) return null;
@@ -2032,7 +2064,35 @@ export default function ConsultationsScreen() {
     setPreviewDocModal(true);
   };
 
+  const loadPastDrafts = useCallback(async () => {
+    setPastDraftsLoading(true);
+    const [rows, err] = await clinicService.getConsultations(undefined, undefined, false);
+    if (err || !rows) {
+      setPastDraftsError(err?.message || 'Unable to load past in-progress consultations.');
+    } else {
+      setPastDrafts(rows);
+      setPastDraftsError(null);
+    }
+    setPastDraftsLoading(false);
+  }, []);
+
+  const displayedPastDrafts = useMemo(
+    () =>
+      filterPastDraftConsultations(pastDrafts, {
+        todayDateStr: getManilaTodayStr(),
+        formatDateYmd: (iso) => formatClinicDate(iso, { dateFormat: 'yyyy-MM-dd', fallback: '' }),
+        onlyDoctorId: pastDraftsOnlyMine ? signer?.id ?? null : null,
+        searchQuery: pastDraftsSearch,
+        maxItems: 50,
+      }),
+    [pastDrafts, pastDraftsOnlyMine, signer?.id, pastDraftsSearch],
+  );
+
   const loadQueue = useCallback(async () => {
+    if (queueViewFilter === 'PastDrafts') {
+      await loadPastDrafts();
+      return;
+    }
     setQueueLoading(true);
     const doctorId = signer?.id;
     const selectedRoomObj =
@@ -2061,7 +2121,7 @@ export default function ConsultationsScreen() {
       setQueueError(null);
     }
     setQueueLoading(false);
-  }, [signer?.id, current, queueViewFilter, selectedStationFilter, activeRooms]);
+  }, [signer?.id, current, queueViewFilter, selectedStationFilter, activeRooms, loadPastDrafts]);
 
   useEffect(() => {
     loadQueue();
@@ -2072,8 +2132,9 @@ export default function ConsultationsScreen() {
     activePatientId.current = p.id;
     needsBaselineCaptureRef.current = true;
     setContextLoading(true);
+    const skipDirectTriage = p.id.startsWith('ephemeral-') || p.id.startsWith('draft-');
     const [triageRes, recordRes, labRes, chartRes, dentalRes, consultationsRes] = await Promise.all([
-      p.id.startsWith('ephemeral-') ? Promise.resolve([null, { status: 404, message: '' }] as const) : clinicService.getTriage(p.id),
+      skipDirectTriage ? Promise.resolve([null, { status: 404, message: '' }] as const) : clinicService.getTriage(p.id),
       clinicService.getPatientById(p.patientId),
       clinicService.getLabOrders(p.patientId),
       clinicService.getPatientChart(p.patientId),
@@ -2088,10 +2149,12 @@ export default function ConsultationsScreen() {
     const candidateEncounters =
       Array.isArray(patientConsultations) && patientConsultations.length > 0
         ? patientConsultations
-        : chartData?.consultations ?? [];
+        : [...(chartData?.consultations ?? []), ...(chartData?.draftConsultations ?? [])];
     const todayStr = getManilaTodayStr();
     const isStandardEphemeral = p.id === `ephemeral-${p.patientId}`;
+    const explicitResumedId = resumedConsultationIdRef.current;
     const serverMatchedEncounter =
+      (explicitResumedId ? candidateEncounters.find((c) => c.id === explicitResumedId) : undefined) ??
       candidateEncounters.find((c) => c.queueItemId === p.id) ??
       (isStandardEphemeral
         ? candidateEncounters.find(
@@ -3012,8 +3075,16 @@ export default function ConsultationsScreen() {
     setIssuedReferral(null);
   };
 
-  const handleSelectPatient = (p: PatientQueueItem, explicitTab?: ChartReviewTab) => {
-    if (p.id === selectedPatient?.id && !explicitTab) return;
+  const handleSelectPatient = (
+    p: PatientQueueItem,
+    explicitTab?: ChartReviewTab,
+    options?: { preserveResumedDraft?: boolean },
+  ) => {
+    if (p.id === selectedPatient?.id && !explicitTab && !options?.preserveResumedDraft) return;
+    if (!options?.preserveResumedDraft) {
+      resumedConsultationIdRef.current = null;
+      setResumedHistoricalDraft(null);
+    }
     if (autoSaveTimerRef.current) {
       clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
@@ -3036,9 +3107,45 @@ export default function ConsultationsScreen() {
     loadPatientContext(p);
   };
 
+  const handleOpenHistoricalDraft = (draft: ConsultationRecord, explicitTab?: ChartReviewTab) => {
+    const encounterDateYmd = formatClinicDate(draft.encounterDate, {
+      dateFormat: 'yyyy-MM-dd',
+      fallback: getManilaTodayStr(),
+    });
+    const historicalVisit: PatientQueueItem = {
+      id: draft.queueItemId || `draft-${draft.id}`,
+      tenantId: draft.tenantId || settings?.tenantId || '',
+      clinicId: draft.clinicId || settings?.clinicId || '',
+      queueNumber: 'DRAFT',
+      sequenceNumber: 0,
+      queueDate: encounterDateYmd,
+      patientId: draft.patientId,
+      patientName: draft.patientName || patientRecord?.fullName || 'Patient',
+      doctorId: draft.doctorId,
+      doctorName: draft.doctorName,
+      priority: 'Routine',
+      status: 'InConsultation',
+      checkInTime: draft.encounterDate,
+      hasVitals: false,
+      visitType: 'RoutineCheckup',
+      visitWorkflowMode: draft.isYakapEligible ? 'YakapAvailment' : 'Regular',
+      chiefComplaint: draft.subjective?.trim() || 'In-Progress Consultation Draft',
+      isDirectVisit: true,
+    };
+    resumedConsultationIdRef.current = draft.id;
+    setResumedHistoricalDraft({
+      consultationId: draft.id,
+      encounterDate: draft.encounterDate,
+      doctorName: draft.doctorName || 'Clinic Physician',
+      patientName: historicalVisit.patientName,
+    });
+    handleSelectPatient(historicalVisit, explicitTab, { preserveResumedDraft: true });
+  };
+
   useEffect(() => {
     const params = route.params as
       | {
+          consultationId?: string;
           queueId?: string;
           queueItemId?: string;
           patientId?: string;
@@ -3048,10 +3155,27 @@ export default function ConsultationsScreen() {
           initialChartTab?: ChartReviewTab;
         }
       | undefined;
+    const targetConsultationId = params?.consultationId;
     const targetQueueId = params?.queueId ?? params?.queueItemId;
     const forceSeparate = parseBooleanRouteParam(params?.forceSeparateVisit);
-    const key = `${targetQueueId ?? ''}|${params?.patientId ?? ''}|${forceSeparate ? 'sep' : 'std'}|${params?.directVisitMode ?? ''}`;
-    if (key === '|||' || (!targetQueueId && !params?.patientId) || appliedRouteKey.current === key) return;
+    const key = `${targetConsultationId ?? ''}|${targetQueueId ?? ''}|${params?.patientId ?? ''}|${forceSeparate ? 'sep' : 'std'}|${params?.directVisitMode ?? ''}`;
+    if (key === '||||' || (!targetConsultationId && !targetQueueId && !params?.patientId) || appliedRouteKey.current === key) return;
+
+    if (targetConsultationId) {
+      appliedRouteKey.current = key;
+      (async () => {
+        const [draftRecord] = await clinicService.getConsultation(targetConsultationId);
+        if (draftRecord) {
+          if (params?.directVisitMode === 'yakap') {
+            setPhilHealthAtc('WALKEDIN');
+          }
+          handleOpenHistoricalDraft(draftRecord, params?.initialChartTab);
+          return;
+        }
+        notify.error('Unable to locate the requested in-progress consultation draft.');
+      })();
+      return;
+    }
 
     const terminalStatuses: QueueStatus[] = [
       'Completed',
@@ -4155,8 +4279,15 @@ export default function ConsultationsScreen() {
       }
     }
 
-    // Complete queue item
-    await clinicService.completeQueueItem(activeVisit.id);
+    // Complete queue item (skip synthetic draft/ephemeral ids without a backing queue ticket)
+    if (!activeVisit.id.startsWith('draft-') && !activeVisit.id.startsWith('ephemeral-')) {
+      await clinicService.completeQueueItem(activeVisit.id);
+    }
+    resumedConsultationIdRef.current = null;
+    setResumedHistoricalDraft(null);
+    if (queueViewFilter === 'PastDrafts' || pastDrafts.length > 0) {
+      void loadPastDrafts();
+    }
     clearLocalConsultationDraft({
       clinicId: activeVisit.clinicId || settings?.clinicId || null,
       visitId: activeVisit.id,
@@ -4249,10 +4380,15 @@ export default function ConsultationsScreen() {
               });
             }
             const currentPatient = selectedPatient;
+            resumedConsultationIdRef.current = null;
+            setResumedHistoricalDraft(null);
             resetEncounter(currentPatient);
             await Promise.all([
               loadPatientContext(currentPatient).catch(() => {}),
               loadQueue().catch(() => {}),
+              queueViewFilter === 'PastDrafts' || pastDrafts.length > 0
+                ? loadPastDrafts().catch(() => {})
+                : Promise.resolve(),
             ]);
             setIsAbandoningDraft(false);
             notify.info('Unsigned consultation draft discarded with zero orphan records.');
@@ -5480,8 +5616,10 @@ export default function ConsultationsScreen() {
           patient={patientRecord}
           patientId={selectedPatient?.patientId}
           consultations={patientChart?.consultations || []}
+          draftConsultations={patientChart?.draftConsultations || []}
           onViewPrescriptionSlip={handleViewChartPrescriptionSlip}
           onOpenExternalDispense={handleOpenChartExternalDispense}
+          onResumeDraftConsultation={(draft) => handleOpenHistoricalDraft(draft)}
           onRefreshChart={refreshPatientChart}
         />
       )}
@@ -7334,34 +7472,128 @@ export default function ConsultationsScreen() {
                 { value: 'PendingProcedure', label: 'Pending Procedure' },
                 { value: 'Completed', label: 'Completed' },
                 { value: 'All', label: 'All Queue' },
+                { value: 'PastDrafts', label: 'Past Drafts' },
               ]}
             />
             <View style={styles.queueHeaderActions}>
-              <Button
-                title={
-                  nextEligiblePatient
-                    ? (isDesktopWorkstation ? `Call next (${nextEligiblePatient.queueNumber})` : `Call ${nextEligiblePatient.queueNumber}`)
-                    : (isDesktopWorkstation ? 'Call next patient' : 'Call next')
-                }
-                icon="bell"
-                variant="primary"
-                size="sm"
-                disabled={!nextEligiblePatient || isCallingNext}
-                loading={isCallingNext}
-                onPress={() => handleOpenCallModal()}
-              />
+              {queueViewFilter !== 'PastDrafts' ? (
+                <Button
+                  title={
+                    nextEligiblePatient
+                      ? (isDesktopWorkstation ? `Call next (${nextEligiblePatient.queueNumber})` : `Call ${nextEligiblePatient.queueNumber}`)
+                      : (isDesktopWorkstation ? 'Call next patient' : 'Call next')
+                  }
+                  icon="bell"
+                  variant="primary"
+                  size="sm"
+                  disabled={!nextEligiblePatient || isCallingNext}
+                  loading={isCallingNext}
+                  onPress={() => handleOpenCallModal()}
+                />
+              ) : null}
               <Button
                 icon="refresh"
                 iconOnly
-                accessibilityLabel="Refresh queue"
+                accessibilityLabel={queueViewFilter === 'PastDrafts' ? 'Refresh past drafts' : 'Refresh queue'}
                 variant="ghost"
                 size="sm"
-                loading={queueLoading}
+                loading={queueViewFilter === 'PastDrafts' ? pastDraftsLoading : queueLoading}
                 onPress={loadQueue}
               />
             </View>
           </View>
 
+          {queueViewFilter === 'PastDrafts' ? (
+            <View style={styles.pastDraftsSection} testID="consultations-past-drafts-panel">
+              <View style={styles.pastDraftsControlsRow}>
+                <View style={styles.pastDraftsSearchWrap}>
+                  <SearchBar
+                    value={pastDraftsSearch}
+                    onChangeText={setPastDraftsSearch}
+                    onClear={() => setPastDraftsSearch('')}
+                    placeholder="Search past drafts by patient, complaint, doctor, Rx #..."
+                    accessibilityLabel="Search past in-progress consultations"
+                    size="sm"
+                  />
+                </View>
+                <View style={styles.pastDraftsScopeChips}>
+                  <Chip
+                    label="All Clinic"
+                    selected={!pastDraftsOnlyMine}
+                    tone="primary"
+                    size="sm"
+                    onPress={() => setPastDraftsOnlyMine(false)}
+                  />
+                  <Chip
+                    label="My Drafts"
+                    selected={pastDraftsOnlyMine}
+                    tone="primary"
+                    size="sm"
+                    onPress={() => setPastDraftsOnlyMine(true)}
+                  />
+                </View>
+              </View>
+
+              {pastDraftsLoading && displayedPastDrafts.length === 0 ? (
+                <SkeletonList rows={2} rowHeight={theme.sizes.controlMd} />
+              ) : pastDraftsError ? (
+                <ErrorState
+                  title="Unable to load past drafts"
+                  message={pastDraftsError}
+                  onRetry={loadPastDrafts}
+                />
+              ) : displayedPastDrafts.length === 0 ? (
+                <EmptyState
+                  icon="consultations"
+                  title="No past in-progress drafts"
+                  description={
+                    pastDraftsSearch.trim()
+                      ? `No prior-date unsigned consultations matched "${pastDraftsSearch.trim()}".`
+                      : 'All historical consultations from prior dates have been finalized.'
+                  }
+                />
+              ) : (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.patientRow}>
+                  {displayedPastDrafts.map((draft) => {
+                    const isSelectedDraft =
+                      resumedHistoricalDraft?.consultationId === draft.id ||
+                      signedConsultationId === draft.id;
+                    const draftDateLabel = formatClinicDate(draft.encounterDate, {
+                      dateFormat,
+                      timeZoneId,
+                    });
+                    const rxCount = (draft.prescriptions || []).length;
+                    return (
+                      <Pressable
+                        key={draft.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Resume draft for ${draft.patientName} from ${draftDateLabel}`}
+                        testID={`past-draft-chip-${draft.id}`}
+                        onPress={() => handleOpenHistoricalDraft(draft)}
+                        style={[
+                          styles.queuePatientChip,
+                          isSelectedDraft && styles.queuePatientChipSelected,
+                        ]}
+                      >
+                        <View style={styles.pastDraftChipMeta}>
+                          <ThemedText variant="smallBold" color={theme.colors.text} numberOfLines={1}>
+                            {draft.patientName || 'Patient'}
+                          </ThemedText>
+                          <ThemedText variant="caption" color={theme.colors.textSecondary} numberOfLines={1}>
+                            {draftDateLabel}
+                            {draft.doctorName ? ` · ${draft.doctorName}` : ''}
+                            {rxCount > 0 ? ` · ${rxCount} Rx` : ''}
+                          </ThemedText>
+                        </View>
+                        <Badge label="In Progress" variant="warning" size="xs" />
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              )}
+            </View>
+          ) : (
+          <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stationFilterScroll}>
             <Chip
               label={allPillLabel}
@@ -7504,9 +7736,11 @@ export default function ConsultationsScreen() {
               })}
             </ScrollView>
           )}
+          </>
+          )}
         </View>
 
-        {!selectedPatient && patients.length > 0 ? (
+        {!selectedPatient && patients.length > 0 && queueViewFilter !== 'PastDrafts' ? (
           <EmptyState
             icon="consultations"
             title="Select a patient"
@@ -7516,6 +7750,22 @@ export default function ConsultationsScreen() {
 
         {selectedPatient ? (
           <>
+            {resumedHistoricalDraft && !isSigned ? (
+              <View style={styles.historicalDraftBanner} testID="historical-draft-banner">
+                <Icon name="clock" size={theme.sizes.iconSm} color={theme.colors.warningText} />
+                <View style={{ flex: 1 }}>
+                  <ThemedText variant="smallBold" color={theme.colors.warningText}>
+                    Resuming historical in-progress consultation from{' '}
+                    {formatClinicDate(resumedHistoricalDraft.encounterDate, { dateFormat, timeZoneId })}
+                  </ThemedText>
+                  <ThemedText variant="caption" color={theme.colors.warningText}>
+                    Originally started by {resumedHistoricalDraft.doctorName}. Review clinical notes &amp; prescriptions, then click Sign to finalize or Discard Draft if obsolete.
+                  </ThemedText>
+                </View>
+                <Badge label="Historical Draft" variant="warning" size="sm" />
+              </View>
+            ) : null}
+
             {/* Selected patient (PatientSummarySpine Workstation Header) */}
             <View
               onLayout={(e) => {
@@ -10013,5 +10263,40 @@ const styles = StyleSheet.create({
   preSignDraftStatusError: {
     backgroundColor: theme.colors.emergencySubtle,
     borderColor: theme.colors.emergencyBorder,
+  },
+  pastDraftsSection: {
+    gap: theme.spacing.sm,
+  },
+  pastDraftsControlsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+  },
+  pastDraftsSearchWrap: {
+    flex: 1,
+    minWidth: 220,
+  },
+  pastDraftsScopeChips: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  pastDraftChipMeta: {
+    maxWidth: 220,
+    gap: 2,
+  },
+  historicalDraftBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.warningBg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.warningBorder,
+    marginBottom: theme.spacing.sm,
   },
 });

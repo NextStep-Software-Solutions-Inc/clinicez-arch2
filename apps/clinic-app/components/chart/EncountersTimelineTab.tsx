@@ -5,6 +5,12 @@ import { ThemedText, Badge, Chip, SearchBar, Tabs, Icon, EmptyState, ErrorState,
 import MarkdownText from '../ui/MarkdownText';
 import { stripMarkdown, stripMarkdownSingleLine } from '../../utils/markdown';
 import { CollapsibleSection, RotatingChevron } from './chartMotion';
+import {
+  collectTimelineDoctors,
+  filterConsultationsForTimeline,
+  partitionConsultationsByStatus,
+  type EncounterStatusFilter,
+} from './encountersTimelineModel';
 import { useClinic } from '../../context/ClinicContext';
 import { useIsolatedActionState } from '../../hooks/useIsolatedActionState';
 import ClinicRecordingPlayerModal from '../teleconsult/ClinicRecordingPlayerModal';
@@ -27,11 +33,13 @@ export interface EncountersTimelineTabProps {
   patient?: ClinicPatient | null;
   patientId?: string;
   consultations: ConsultationRecord[];
+  draftConsultations?: ConsultationRecord[];
   healthScreenings?: HealthScreeningRecord[];
   vitalsHistory?: TriageVitals[];
   latestNcdAssessment?: NcdRiskAssessment | null;
   onViewPrescriptionSlip?: (consultation: ConsultationRecord) => void | Promise<void>;
   onOpenExternalDispense?: (consultation: ConsultationRecord) => void;
+  onResumeDraftConsultation?: (consultation: ConsultationRecord) => void;
   onRefreshChart?: () => void;
 }
 
@@ -139,15 +147,18 @@ export default function EncountersTimelineTab({
   patient,
   patientId,
   consultations = [],
+  draftConsultations = [],
   healthScreenings,
   vitalsHistory = [],
   latestNcdAssessment = null,
   onViewPrescriptionSlip,
   onOpenExternalDispense,
+  onResumeDraftConsultation,
   onRefreshChart,
 }: EncountersTimelineTabProps) {
   const { dateFormat, timeFormat, timeZoneId } = useClinic();
   const { isBusy, runAction } = useIsolatedActionState();
+  const [statusFilter, setStatusFilter] = useState<EncounterStatusFilter>('SIGNED');
   const [selectedDoctorFilter, setSelectedDoctorFilter] = useState<string>('ALL');
   const [encounterTypeFilter, setEncounterTypeFilter] = useState<'ALL' | 'YAKAP' | 'STANDARD'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -237,9 +248,9 @@ export default function EncountersTimelineTab({
     };
   }, [healthScreenings, effectivePatientId]);
 
-  const signedConsultations = useMemo(
-    () => consultations.filter((c) => c.isSigned !== false),
-    [consultations],
+  const { signed: signedConsultations, drafts: draftConsultationsList } = useMemo(
+    () => partitionConsultationsByStatus(consultations, draftConsultations),
+    [consultations, draftConsultations],
   );
 
   const activeScreenings = useMemo(
@@ -286,21 +297,11 @@ export default function EncountersTimelineTab({
     );
   };
 
-  // Extract unique doctors across consultations and screenings
-  const doctorsList = useMemo(() => {
-    const map = new Map<string, string>();
-    signedConsultations.forEach((c) => {
-      if (c.doctorId && c.doctorName) {
-        map.set(c.doctorId, c.doctorName);
-      }
-    });
-    activeScreenings.forEach((hs) => {
-      if (hs.examinedByDoctorId && hs.examinedByDoctorName) {
-        map.set(hs.examinedByDoctorId, hs.examinedByDoctorName);
-      }
-    });
-    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [signedConsultations, activeScreenings]);
+  // Extract unique doctors across signed consultations, drafts, and screenings
+  const doctorsList = useMemo(
+    () => collectTimelineDoctors(signedConsultations, draftConsultationsList, activeScreenings),
+    [signedConsultations, draftConsultationsList, activeScreenings],
+  );
 
   // Build chronologically sorted and filtered timeline entries
   const filteredEntries = useMemo<TimelineEntry[]>(() => {
@@ -312,27 +313,17 @@ export default function EncountersTimelineTab({
       return stripMarkdown(value).toLowerCase().includes(q);
     };
 
-    for (const c of signedConsultations) {
-      if (selectedDoctorFilter !== 'ALL' && c.doctorId !== selectedDoctorFilter) continue;
-      if (encounterTypeFilter === 'YAKAP' && !c.isYakapEligible) continue;
-      if (encounterTypeFilter === 'STANDARD' && c.isYakapEligible) continue;
-      if (q) {
-        const matchesDiag = (c.diagnoses || []).some(
-          (d) => d.icd10Code?.toLowerCase().includes(q) || d.description?.toLowerCase().includes(q)
-        );
-        const matchesDoctor = c.doctorName?.toLowerCase().includes(q);
-        const matchesNotes =
-          matchesMarkdownField(c.subjective) ||
-          matchesMarkdownField(c.objective) ||
-          matchesMarkdownField(c.assessment) ||
-          matchesMarkdownField(c.plan) ||
-          matchesMarkdownField(c.homeInstructions);
-        const matchesCase =
-          c.hciCaseNo?.toLowerCase().includes(q) ||
-          c.hciTransNo?.toLowerCase().includes(q) ||
-          c.soapTransNo?.toLowerCase().includes(q);
-        if (!matchesDiag && !matchesDoctor && !matchesNotes && !matchesCase) continue;
-      }
+    const matchingConsultations = filterConsultationsForTimeline({
+      signedConsultations,
+      draftConsultations: draftConsultationsList,
+      statusFilter,
+      encounterTypeFilter,
+      selectedDoctorFilter,
+      searchQuery,
+      stripText: stripMarkdown,
+    });
+
+    for (const c of matchingConsultations) {
       entries.push({
         kind: 'consultation',
         id: c.id,
@@ -341,40 +332,57 @@ export default function EncountersTimelineTab({
       });
     }
 
-    for (const hs of activeScreenings) {
-      const isYakapScreening = hs.workflowMode === 'YakapAvailment' || hs.screeningType === 'YakapFpe';
-      if (selectedDoctorFilter !== 'ALL' && hs.examinedByDoctorId !== selectedDoctorFilter) continue;
-      if (encounterTypeFilter === 'YAKAP' && !isYakapScreening) continue;
-      if (encounterTypeFilter === 'STANDARD' && isYakapScreening) continue;
-      if (q) {
-        const typeLabel = getScreeningTypeBadgeLabel(hs.screeningType).toLowerCase();
-        const dispLabel = getScreeningDispositionBadge(hs.status, hs.disposition).label.toLowerCase();
-        const matchesScreening =
-          typeLabel.includes(q) ||
-          dispLabel.includes(q) ||
-          matchesMarkdownField(hs.clinicalImpression) ||
-          matchesMarkdownField(hs.preventiveCounselingNotes) ||
-          matchesMarkdownField(hs.nurseScreeningNotes) ||
-          hs.screenedByNurseName?.toLowerCase().includes(q) ||
-          hs.examinedByDoctorName?.toLowerCase().includes(q) ||
-          hs.profilingTransNo?.toLowerCase().includes(q) ||
-          hs.philHealthAtc?.toLowerCase().includes(q) ||
-          hs.queueNumber?.toLowerCase().includes(q);
-        if (!matchesScreening) continue;
+    if (statusFilter !== 'DRAFTS') {
+      for (const hs of activeScreenings) {
+        const isYakapScreening = hs.workflowMode === 'YakapAvailment' || hs.screeningType === 'YakapFpe';
+        if (selectedDoctorFilter !== 'ALL' && hs.examinedByDoctorId !== selectedDoctorFilter) continue;
+        if (encounterTypeFilter === 'YAKAP' && !isYakapScreening) continue;
+        if (encounterTypeFilter === 'STANDARD' && isYakapScreening) continue;
+        if (q) {
+          const typeLabel = getScreeningTypeBadgeLabel(hs.screeningType).toLowerCase();
+          const dispLabel = getScreeningDispositionBadge(hs.status, hs.disposition).label.toLowerCase();
+          const matchesScreening =
+            typeLabel.includes(q) ||
+            dispLabel.includes(q) ||
+            matchesMarkdownField(hs.clinicalImpression) ||
+            matchesMarkdownField(hs.preventiveCounselingNotes) ||
+            matchesMarkdownField(hs.nurseScreeningNotes) ||
+            hs.screenedByNurseName?.toLowerCase().includes(q) ||
+            hs.examinedByDoctorName?.toLowerCase().includes(q) ||
+            hs.profilingTransNo?.toLowerCase().includes(q) ||
+            hs.philHealthAtc?.toLowerCase().includes(q) ||
+            hs.queueNumber?.toLowerCase().includes(q);
+          if (!matchesScreening) continue;
+        }
+        entries.push({
+          kind: 'screening',
+          id: `hs-${hs.id}`,
+          sortTs: new Date(hs.completedAtUtc || hs.screeningDateUtc).getTime() || 0,
+          data: hs,
+        });
       }
-      entries.push({
-        kind: 'screening',
-        id: `hs-${hs.id}`,
-        sortTs: new Date(hs.completedAtUtc || hs.screeningDateUtc).getTime() || 0,
-        data: hs,
-      });
     }
 
     entries.sort((a, b) => b.sortTs - a.sortTs);
     return entries;
-  }, [signedConsultations, activeScreenings, selectedDoctorFilter, encounterTypeFilter, searchQuery]);
+  }, [signedConsultations, draftConsultationsList, activeScreenings, statusFilter, selectedDoctorFilter, encounterTypeFilter, searchQuery]);
 
-  const totalEpisodesCount = signedConsultations.length + activeScreenings.length;
+  const totalEpisodesCount =
+    (statusFilter === 'DRAFTS'
+      ? draftConsultationsList.length
+      : statusFilter === 'ALL'
+        ? signedConsultations.length + draftConsultationsList.length + activeScreenings.length
+        : signedConsultations.length + activeScreenings.length);
+
+  const handleOpenDraftsFilter = () => {
+    setStatusFilter('DRAFTS');
+    if (draftConsultationsList.length > 0) {
+      setExpandedEncounterIds((prev) => ({
+        ...prev,
+        [draftConsultationsList[0].id]: true,
+      }));
+    }
+  };
 
   const toggleExpand = (id: string) => {
     setExpandedEncounterIds((prev) => ({
@@ -397,6 +405,33 @@ export default function EncountersTimelineTab({
           accessibilityLabel="Search encounters by diagnosis, notes, doctor, or case number"
           size="sm"
         />
+
+        <View style={styles.filtersRow}>
+          {/* Encounter Status Filter Chips (Signed default | In Progress Drafts | All) */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterPillsRow}>
+            <Chip
+              label={`Signed (${signedConsultations.length})`}
+              selected={statusFilter === 'SIGNED'}
+              tone="primary"
+              size="sm"
+              onPress={() => setStatusFilter('SIGNED')}
+            />
+            <Chip
+              label={`In Progress (${draftConsultationsList.length})`}
+              selected={statusFilter === 'DRAFTS'}
+              tone={draftConsultationsList.length > 0 ? 'warning' : 'neutral'}
+              size="sm"
+              onPress={handleOpenDraftsFilter}
+            />
+            <Chip
+              label={`All (${signedConsultations.length + draftConsultationsList.length})`}
+              selected={statusFilter === 'ALL'}
+              tone="primary"
+              size="sm"
+              onPress={() => setStatusFilter('ALL')}
+            />
+          </ScrollView>
+        </View>
 
         <View style={styles.filtersRow}>
           {/* Encounter Type Segmented Tabs */}
@@ -435,6 +470,26 @@ export default function EncountersTimelineTab({
             ))}
           </ScrollView>
         </View>
+
+        {statusFilter === 'SIGNED' && draftConsultationsList.length > 0 ? (
+          <View style={styles.draftNoticeStrip} testID="encounters-in-progress-notice">
+            <View style={styles.draftNoticeLeft}>
+              <Icon name="clock" size={theme.sizes.iconSm} color={theme.colors.warningText} />
+              <ThemedText variant="captionBold" color={theme.colors.warningText} style={{ flex: 1 }}>
+                {draftConsultationsList.length}{' '}
+                {draftConsultationsList.length === 1
+                  ? 'in-progress consultation has not been signed yet.'
+                  : 'in-progress consultations have not been signed yet.'}
+              </ThemedText>
+            </View>
+            <Button
+              variant="outline"
+              size="xs"
+              title="View In Progress"
+              onPress={handleOpenDraftsFilter}
+            />
+          </View>
+        ) : null}
       </View>
 
       {/* ========================================================================= */}
@@ -636,7 +691,7 @@ export default function EncountersTimelineTab({
                         {enc.isSigned ? (
                           <Badge label="Signed" variant="success" size="sm" icon="checkCircle" />
                         ) : (
-                          <Badge label="Draft" variant="warning" size="sm" />
+                          <Badge label="In Progress" variant="warning" size="sm" />
                         )}
                         <RotatingChevron
                           rotated={isExpanded}
@@ -806,34 +861,53 @@ export default function EncountersTimelineTab({
                             <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
                               Prescribed Medications ({enc.prescriptions.length})
                             </ThemedText>
-                            {enc.prescriptions.map((rx) => (
-                              <View key={rx.id || rx.genericName} style={styles.rxRow}>
-                                <Icon name="pill" size={14} color={theme.colors.routineText} />
-                                <View style={{ flex: 1 }}>
-                                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                                    {rx.genericName} {rx.dosage || ''} ({rx.form || ''})
-                                  </ThemedText>
-                                  <ThemedText variant="small" color={theme.colors.textSecondary}>
-                                    Qty: {rx.quantity} • Sig: {rx.sig}
-                                  </ThemedText>
+                            {enc.prescriptions.map((rx) => {
+                              const serialBadge = rx.uniquePrescriptionSecurityCode?.trim();
+                              const isLegacyDispensed = Boolean(rx.isDispensed);
+                              return (
+                                <View key={rx.id || rx.genericName} style={styles.rxRow}>
+                                  <Icon name="pill" size={14} color={theme.colors.routineText} />
+                                  <View style={{ flex: 1 }}>
+                                    <ThemedText variant="bodyBold" color={theme.colors.text}>
+                                      {rx.genericName} {rx.dosage || ''} ({rx.form || ''})
+                                    </ThemedText>
+                                    <ThemedText variant="small" color={theme.colors.textSecondary}>
+                                      Qty: {rx.quantity} • Sig: {rx.sig}
+                                    </ThemedText>
+                                  </View>
+                                  <View style={styles.rxBadgesWrap}>
+                                    {serialBadge ? (
+                                      <Badge label={`#${serialBadge}`} variant="info" size="xs" />
+                                    ) : null}
+                                    {enc.isSigned && rx.isClinicDispensed && rx.clinicDispensedQuantity ? (() => {
+                                      const dispensedQty = Math.min(rx.quantity, Math.max(0, rx.clinicDispensedQuantity));
+                                      const remainingQty = Math.max(0, rx.quantity - dispensedQty);
+                                      return (
+                                        <Badge
+                                          label={
+                                            remainingQty > 0
+                                              ? `Clinic stock: ${dispensedQty}/${rx.quantity} (${remainingQty} ext.)`
+                                              : `Clinic stock: all ${rx.quantity} pcs`
+                                          }
+                                          variant="routine"
+                                          size="xs"
+                                        />
+                                      );
+                                    })() : isLegacyDispensed ? (
+                                      <Badge
+                                        label={
+                                          rx.dispensedAt
+                                            ? `Dispensed ${formatClinicDate(rx.dispensedAt, { dateFormat, timeZoneId })}`
+                                            : 'Dispensed'
+                                        }
+                                        variant="success"
+                                        size="xs"
+                                      />
+                                    ) : null}
+                                  </View>
                                 </View>
-                                {enc.isSigned && rx.isClinicDispensed && rx.clinicDispensedQuantity ? (() => {
-                                  const dispensedQty = Math.min(rx.quantity, Math.max(0, rx.clinicDispensedQuantity));
-                                  const remainingQty = Math.max(0, rx.quantity - dispensedQty);
-                                  return (
-                                    <Badge
-                                      label={
-                                        remainingQty > 0
-                                          ? `Clinic stock: ${dispensedQty}/${rx.quantity} (${remainingQty} ext.)`
-                                          : `Clinic stock: all ${rx.quantity} pcs`
-                                      }
-                                      variant="routine"
-                                      size="xs"
-                                    />
-                                  );
-                                })() : null}
-                              </View>
-                            ))}
+                              );
+                            })}
                           </View>
                         ) : null}
 
@@ -894,12 +968,13 @@ export default function EncountersTimelineTab({
                         {/* Action Bar */}
                         {(() => {
                           const hasPrescriptions = (enc.prescriptions || []).length > 0;
+                          const hasDispensedPrescriptions = (enc.prescriptions || []).some((rx) => Boolean(rx.isDispensed));
                           const showSignedActions =
                             enc.isSigned &&
                             hasPrescriptions &&
                             Boolean(onViewPrescriptionSlip || onOpenExternalDispense);
-                          const showDraftRxBadge = !enc.isSigned && hasPrescriptions;
-                          if (!showSignedActions && !showDraftRxBadge) {
+                          const showDraftActions = !enc.isSigned && (Boolean(onResumeDraftConsultation) || hasPrescriptions);
+                          if (!showSignedActions && !showDraftActions) {
                             return null;
                           }
                           return (
@@ -931,11 +1006,29 @@ export default function EncountersTimelineTab({
                                   ) : null}
                                 </>
                               ) : (
-                                <Badge
-                                  label="Draft — Sign encounter to validate Rx"
-                                  variant="warning"
-                                  size="sm"
-                                />
+                                <>
+                                  {onResumeDraftConsultation ? (
+                                    <Button
+                                      variant="primary"
+                                      size="xs"
+                                      icon="consultations"
+                                      title="Resume & Finalize"
+                                      testID={`btn-resume-draft-${enc.id}`}
+                                      onPress={() => onResumeDraftConsultation(enc)}
+                                    />
+                                  ) : null}
+                                  <Badge
+                                    label={
+                                      hasDispensedPrescriptions
+                                        ? 'In Progress — Sign encounter to finalize & issue v2 E-Rx slip'
+                                        : hasPrescriptions
+                                          ? 'Draft — Sign encounter to validate Rx'
+                                          : 'In Progress — Sign encounter to finalize'
+                                    }
+                                    variant="warning"
+                                    size="sm"
+                                  />
+                                </>
                               )}
                             </View>
                           );
@@ -1149,11 +1242,15 @@ export default function EncountersTimelineTab({
       ) : filteredRecordings.length === 0 ? (
         <EmptyState
           icon="consultations"
-          title="No encounters found"
+          title={statusFilter === 'DRAFTS' ? 'No in-progress drafts' : 'No encounters found'}
           description={
             searchQuery
               ? `No encounter or health screening records matched the filter "${searchQuery}".`
-              : 'Zero longitudinal SOAP encounter records documented for this patient.'
+              : statusFilter === 'DRAFTS'
+                ? 'All clinical consultations for this patient have been finalized and signed.'
+                : draftConsultationsList.length > 0
+                  ? `No signed consultations yet, but ${draftConsultationsList.length} in-progress draft(s) are available under the In Progress filter.`
+                  : 'Zero longitudinal SOAP encounter records documented for this patient.'
           }
         />
       ) : null}
@@ -1466,5 +1563,31 @@ const styles = StyleSheet.create({
   touchableMinSize: {
     minHeight: theme.sizes.touchTarget,
     minWidth: theme.sizes.touchTarget,
+  },
+  draftNoticeStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: theme.spacing.xs,
+    borderRadius: theme.radii.sm,
+    backgroundColor: theme.colors.warningBg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.warningBorder,
+  },
+  draftNoticeLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flex: 1,
+    minWidth: 200,
+  },
+  rxBadgesWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
   },
 });
