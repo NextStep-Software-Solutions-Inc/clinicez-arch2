@@ -278,6 +278,9 @@ ASPNETCORE_ENVIRONMENT=Development
 ASPNETCORE_URLS=http://+:8080
 ConnectionStrings__DefaultConnection=Host=${PG_CONTAINER};Port=5432;Database=CLINICEZ_COMMS_DB;Username=${PG_USER};Password=${PG_PASS}
 DbSchema=comms
+ClinicEncryption__MasterSecret=${clinic_enc}
+Storage__Provider=Local
+Storage__EnableLocalFallback=true
 Storage__BasePath=/tmp/clinicez-comms-storage
 Messaging__Transport=Hub
 Messaging__HubUrl=http://${HUB_CONTAINER}:8080

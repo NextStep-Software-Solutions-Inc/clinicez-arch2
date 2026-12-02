@@ -145,9 +145,12 @@ public sealed class SendMessageCommandHandler : IRequestHandler<SendMessageComma
             {
                 var attEntity = await _db.MessageAttachments
                     .FirstOrDefaultAsync(a =>
-                        (attRef.AttachmentId.HasValue && a.Id == attRef.AttachmentId.Value) ||
-                        a.StoragePath == attRef.FileKey ||
-                        a.Id.ToString() == attRef.FileKey, ct);
+                        a.TenantId == request.TenantId &&
+                        a.FacilityId == request.FacilityId &&
+                        a.MessageId == null &&
+                        ((attRef.AttachmentId.HasValue && a.Id == attRef.AttachmentId.Value) ||
+                         a.StoragePath == attRef.FileKey ||
+                         a.Id.ToString() == attRef.FileKey), ct);
                 if (attEntity != null)
                 {
                     attEntity.MessageId = message.Id;

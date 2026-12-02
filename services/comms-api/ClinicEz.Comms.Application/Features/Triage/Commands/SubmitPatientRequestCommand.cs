@@ -38,11 +38,19 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
 {
     private readonly ICommsDbContext _db;
     private readonly ICommsRealtimeNotifier _notifier;
+    private readonly ICommsStorageService? _storage;
+    private readonly IAttachmentCryptoService? _crypto;
 
-    public SubmitPatientRequestCommandHandler(ICommsDbContext db, ICommsRealtimeNotifier notifier)
+    public SubmitPatientRequestCommandHandler(
+        ICommsDbContext db,
+        ICommsRealtimeNotifier notifier,
+        ICommsStorageService? storage = null,
+        IAttachmentCryptoService? crypto = null)
     {
         _db = db;
         _notifier = notifier;
+        _storage = storage;
+        _crypto = crypto;
     }
 
     public async Task<SubmitPatientRequestResult> Handle(SubmitPatientRequestCommand request, CancellationToken ct)
@@ -213,14 +221,32 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
         {
             foreach (var att in request.Attachments)
             {
-                message.Attachments.Add(new MessageAttachment
+                var existingAtt = await _db.MessageAttachments
+                    .FirstOrDefaultAsync(a =>
+                        a.TenantId == request.TenantId &&
+                        a.FacilityId == request.FacilityId &&
+                        a.MessageId == null &&
+                        ((att.AttachmentId.HasValue && a.Id == att.AttachmentId.Value) ||
+                         a.StoragePath == att.FileKey ||
+                         a.Id.ToString() == att.FileKey), ct);
+
+                if (existingAtt != null)
+                {
+                    existingAtt.MessageId = message.Id;
+                    message.Attachments.Add(existingAtt);
+                    continue;
+                }
+
+                var safeFileName = CommsAttachmentTransferHelper.SanitizeInboundFileName(att.FileName, maxLength: 120);
+                var originalFileName = CommsAttachmentTransferHelper.SanitizeInboundFileName(att.FileName, maxLength: 255);
+                var attEntity = new MessageAttachment
                 {
                     Id = Guid.NewGuid(),
                     TenantId = request.TenantId,
                     FacilityId = request.FacilityId,
                     MessageId = message.Id,
-                    OriginalFileName = att.FileName,
-                    SafeFileName = att.FileName,
+                    OriginalFileName = originalFileName,
+                    SafeFileName = safeFileName,
                     ContentType = att.ContentType,
                     OriginalSizeBytes = att.SizeBytes,
                     SanitizedSizeBytes = att.SizeBytes,
@@ -228,7 +254,17 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
                     SHA256Checksum = att.HashSha256 ?? string.Empty,
                     Status = AttachmentStatus.Clean,
                     CreatedAtUtc = now
-                });
+                };
+
+                await CommsAttachmentTransferHelper.TryMaterializeFromStagedChunksAsync(
+                    attEntity,
+                    att.FileKey,
+                    maxProbeChunks: 8,
+                    _storage,
+                    _crypto,
+                    ct);
+
+                message.Attachments.Add(attEntity);
             }
         }
 

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -11,11 +12,116 @@ using ClinicEz.Comms.Domain.Enums;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Contracts;
+using ClinicEz.Shared.Security;
 
 namespace ClinicEz.Comms.Application.Common.Helpers;
 
 public static class CommsAttachmentTransferHelper
 {
+    /// <summary>
+    /// Encrypts a single inbound staging chunk under the designated tenant and clinic's CMK,
+    /// binds <paramref name="attachmentKey"/> and <paramref name="chunkIndex"/> inside the AEAD payload,
+    /// frames it in a <see cref="SealedChunkEnvelope"/>, and stores it strictly within that clinic's partition.
+    /// </summary>
+    public static async Task SealAndSaveChunkAsync(
+        ICommsStorageService storage,
+        IAttachmentCryptoService crypto,
+        string tenantId,
+        string facilityId,
+        string attachmentKey,
+        int chunkIndex,
+        byte[] plaintextChunk,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(storage);
+        ArgumentNullException.ThrowIfNull(crypto);
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(facilityId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(attachmentKey);
+        ArgumentNullException.ThrowIfNull(plaintextChunk);
+
+        var innerPayload = SealedChunkEnvelope.BuildInnerPayload(attachmentKey, chunkIndex, plaintextChunk);
+        var encrypted = await crypto.EncryptAsync(innerPayload, tenantId, facilityId, ct);
+        var sealedBytes = SealedChunkEnvelope.Pack(
+            encrypted.Metadata.Algorithm,
+            encrypted.Metadata.KeyId,
+            encrypted.Metadata.IvBase64,
+            encrypted.Metadata.TagBase64,
+            encrypted.Metadata.WrappedKeyJson,
+            encrypted.Ciphertext);
+
+        await storage.SaveChunkAsync(tenantId, facilityId, attachmentKey, chunkIndex, sealedBytes, ct);
+    }
+
+    /// <summary>
+    /// Reads, unseals, decrypts, and verifies all <paramref name="totalChunks"/> staged chunks for the
+    /// designated tenant and clinic, reassembling the plaintext in memory. Returns null if any chunk is
+    /// missing, corrupted, belongs to a different attachment/clinic/index, or fails AEAD authentication.
+    /// </summary>
+    public static async Task<byte[]?> TryReadAndDecryptChunksAsync(
+        ICommsStorageService storage,
+        IAttachmentCryptoService crypto,
+        string tenantId,
+        string facilityId,
+        string attachmentKey,
+        int totalChunks,
+        CancellationToken ct,
+        int? inMemoryChunkIndex = null,
+        byte[]? inMemoryPlaintext = null)
+    {
+        if (totalChunks <= 0)
+        {
+            return null;
+        }
+
+        using var assembled = new MemoryStream();
+        for (var i = 0; i < totalChunks; i++)
+        {
+            if (inMemoryChunkIndex == i && inMemoryPlaintext != null)
+            {
+                await assembled.WriteAsync(inMemoryPlaintext, ct);
+                continue;
+            }
+
+            var sealedChunk = await storage.ReadChunkAsync(tenantId, facilityId, attachmentKey, i, ct);
+            if (sealedChunk == null || sealedChunk.Length == 0)
+            {
+                return null;
+            }
+
+            if (!SealedChunkEnvelope.TryUnseal(sealedChunk, out var parts))
+            {
+                return null;
+            }
+
+            byte[] innerPayload;
+            try
+            {
+                var metadata = new AttachmentCryptoMetadata(
+                    Algorithm: parts.Algorithm,
+                    KeyId: parts.KeyId ?? string.Empty,
+                    IvBase64: parts.IvBase64,
+                    TagBase64: parts.TagBase64,
+                    WrappedKeyJson: parts.WrappedKeyJson);
+
+                innerPayload = await crypto.DecryptAsync(parts.Ciphertext, metadata, tenantId, facilityId, ct);
+            }
+            catch (CryptographicException)
+            {
+                return null;
+            }
+
+            if (!SealedChunkEnvelope.TryExtractInnerPayload(innerPayload, attachmentKey, i, out var chunkPlaintext))
+            {
+                return null;
+            }
+
+            await assembled.WriteAsync(chunkPlaintext, ct);
+        }
+
+        return assembled.ToArray();
+    }
+
     public static async Task<bool> TryMaterializeFromStagedChunksAsync(
         MessageAttachment attachment,
         string attachmentKey,
@@ -24,15 +130,60 @@ public static class CommsAttachmentTransferHelper
         IAttachmentCryptoService? crypto,
         CancellationToken ct)
     {
-        if (storage == null || crypto == null || string.IsNullOrWhiteSpace(attachmentKey))
+        if (storage == null ||
+            crypto == null ||
+            string.IsNullOrWhiteSpace(attachmentKey) ||
+            string.IsNullOrWhiteSpace(attachment.TenantId) ||
+            string.IsNullOrWhiteSpace(attachment.FacilityId))
+        {
+            return false;
+        }
+
+        var stagedIndices = await storage.ListChunkIndicesAsync(
+            attachment.TenantId,
+            attachment.FacilityId,
+            attachmentKey,
+            ct);
+
+        if (stagedIndices.Count == 0)
+        {
+            return false;
+        }
+
+        var maxContiguous = 0;
+        foreach (var idx in stagedIndices)
+        {
+            if (idx == maxContiguous)
+            {
+                maxContiguous++;
+                if (maxProbeChunks > 0 && maxContiguous >= maxProbeChunks)
+                {
+                    break;
+                }
+            }
+            else if (idx > maxContiguous)
+            {
+                break;
+            }
+        }
+
+        if (maxContiguous == 0)
         {
             return false;
         }
 
         // Probe descending so multi-chunk staged files assemble completely before single-chunk subsets.
-        for (var totalChunks = maxProbeChunks; totalChunks >= 1; totalChunks--)
+        for (var totalChunks = maxContiguous; totalChunks >= 1; totalChunks--)
         {
-            var assembled = await storage.TryAssembleChunksAsync(attachmentKey, totalChunks, ct);
+            var assembled = await TryReadAndDecryptChunksAsync(
+                storage,
+                crypto,
+                attachment.TenantId,
+                attachment.FacilityId,
+                attachmentKey,
+                totalChunks,
+                ct);
+
             if (assembled == null)
             {
                 continue;
@@ -52,7 +203,7 @@ public static class CommsAttachmentTransferHelper
             }
 
             await EncryptAndSaveAsync(attachment, assembled, actualHash, storage, crypto, ct);
-            await storage.DeleteChunksAsync(attachmentKey, totalChunks, ct);
+            await storage.DeleteChunksAsync(attachment.TenantId, attachment.FacilityId, attachmentKey, totalChunks, ct);
             return true;
         }
 

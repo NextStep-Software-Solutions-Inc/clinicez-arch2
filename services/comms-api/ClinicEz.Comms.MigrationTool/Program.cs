@@ -210,7 +210,7 @@ public class Program
 
         var trustedKey = await ResolveKeyAsync(args.GetValueOrDefault("--trusted-signer-key"), "COMMS_MIGRATION_TRUSTED_SIGNER_KEY");
 
-        var verifyService = new MigrationVerifyService(new AttachmentCryptoService(new ConfigurationBuilder().Build()));
+        var verifyService = new MigrationVerifyService(AttachmentCryptoService.CreateForBundleVerificationOnly());
         var report = await verifyService.VerifyAsync(bundle, passphrase, trustedKey);
 
         if (!report.IsValid)
@@ -243,7 +243,8 @@ public class Program
     {
         var services = new ServiceCollection();
 
-        var configBuilder = new ConfigurationBuilder();
+        var configBuilder = new ConfigurationBuilder()
+            .AddEnvironmentVariables();
         var initialData = new Dictionary<string, string?>();
 
         if (!string.IsNullOrWhiteSpace(connection))
@@ -251,7 +252,10 @@ public class Program
         if (!string.IsNullOrWhiteSpace(storagePath))
             initialData["Storage:BasePath"] = storagePath;
         if (!string.IsNullOrWhiteSpace(cellKey))
+        {
+            initialData["ClinicEncryption:MasterSecret"] = cellKey;
             initialData["Storage:MasterSecret"] = cellKey;
+        }
 
         configBuilder.AddInMemoryCollection(initialData);
         var configuration = configBuilder.Build();
@@ -267,6 +271,7 @@ public class Program
 
         services.AddScoped<ICommsDbContext>(sp => sp.GetRequiredService<CommsDbContext>());
         services.AddSingleton<ITenantMigrationGate, TenantMigrationGate>();
+        services.AddSingleton(sp => CommsEncryptionKeyRing.FromConfiguration(sp.GetRequiredService<IConfiguration>()));
         services.AddScoped<ICommsStorageService, LocalCommsStorageService>();
         services.AddScoped<IAttachmentCryptoService, AttachmentCryptoService>();
         services.AddScoped<IOutboxDrainService, OutboxDrainService>();

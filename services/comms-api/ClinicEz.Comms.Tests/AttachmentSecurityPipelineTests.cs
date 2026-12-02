@@ -171,8 +171,9 @@ public class AttachmentSecurityPipelineTests
         var pipeline = new AttachmentPipeline();
         var inMemoryConfig = new ConfigurationBuilder().AddInMemoryCollection().Build();
         var storage = new LocalCommsStorageService(inMemoryConfig);
+        var crypto = new ClinicEz.Comms.Infrastructure.Services.AttachmentCryptoService("pipeline-test-master-secret-at-least-32-chars!");
 
-        var handler = new UploadAttachmentCommandHandler(db, pipeline, storage);
+        var handler = new UploadAttachmentCommandHandler(db, pipeline, storage, crypto);
 
         // Build small clean JPEG
         using var ms = new MemoryStream();
@@ -210,8 +211,9 @@ public class AttachmentSecurityPipelineTests
         var pipeline = new AttachmentPipeline();
         var inMemoryConfig = new ConfigurationBuilder().AddInMemoryCollection().Build();
         var storage = new LocalCommsStorageService(inMemoryConfig);
+        var crypto = new ClinicEz.Comms.Infrastructure.Services.AttachmentCryptoService("pipeline-test-master-secret-at-least-32-chars!");
 
-        var handler = new UploadAttachmentCommandHandler(db, pipeline, storage);
+        var handler = new UploadAttachmentCommandHandler(db, pipeline, storage, crypto);
 
         var maliciousPdf = "%PDF-1.7\n<< /JS (alert(1)) >>\n%%EOF";
         using var ms = new MemoryStream(Encoding.ASCII.GetBytes(maliciousPdf));
@@ -289,7 +291,8 @@ public class AttachmentSecurityPipelineTests
         var pipeline = new AttachmentPipeline();
         var inMemoryConfig = new ConfigurationBuilder().AddInMemoryCollection().Build();
         var storage = new LocalCommsStorageService(inMemoryConfig);
-        var handler = new UploadAttachmentCommandHandler(db, pipeline, storage);
+        var crypto = new ClinicEz.Comms.Infrastructure.Services.AttachmentCryptoService("pipeline-test-master-secret-at-least-32-chars!");
+        var handler = new UploadAttachmentCommandHandler(db, pipeline, storage, crypto);
 
         // Clean PDF uploaded under "image" category MUST be rejected server-side
         var cleanPdf = "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF";
@@ -355,7 +358,8 @@ public class AttachmentSecurityPipelineTests
         var pipeline = new AttachmentPipeline();
         var inMemoryConfig = new ConfigurationBuilder().AddInMemoryCollection().Build();
         var storage = new LocalCommsStorageService(inMemoryConfig);
-        var handler = new UploadAttachmentCommandHandler(db, pipeline, storage);
+        var crypto = new ClinicEz.Comms.Infrastructure.Services.AttachmentCryptoService("pipeline-test-master-secret-at-least-32-chars!");
+        var handler = new UploadAttachmentCommandHandler(db, pipeline, storage, crypto);
 
         // Image > 5 MB must be rejected server-side
         using (var ms = new MemoryStream([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
@@ -539,6 +543,10 @@ public class AttachmentSecurityPipelineTests
         var cleanId = Guid.NewGuid();
         var quarantinedId = Guid.NewGuid();
         var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02 };
+        var crypto = new ClinicEz.Comms.Infrastructure.Services.AttachmentCryptoService("pipeline-viewlink-test-master-secret-32chars!");
+        var encrypted = await crypto.EncryptAsync(pngBytes, "tenant-1", "facility-1");
+        var cleanStoragePath = $"tenants/tenant-1/clinics/facility-1/comms/attachments/2026/12/{cleanId:N}.cez";
+        var quarantinedStoragePath = $"tenants/tenant-1/clinics/facility-1/comms/attachments/2026/12/{quarantinedId:N}.cez";
 
         db.MessageAttachments.Add(new ClinicEz.Comms.Domain.Entities.MessageAttachment
         {
@@ -549,7 +557,12 @@ public class AttachmentSecurityPipelineTests
             ContentType = "image/png",
             OriginalSizeBytes = pngBytes.Length,
             SanitizedSizeBytes = pngBytes.Length,
-            StoragePath = "attachments/yakap.png",
+            StoragePath = cleanStoragePath,
+            EncryptionAlgorithm = encrypted.Metadata.Algorithm,
+            EncryptionKeyId = encrypted.Metadata.KeyId,
+            EncryptionIvBase64 = encrypted.Metadata.IvBase64,
+            EncryptionTagBase64 = encrypted.Metadata.TagBase64,
+            WrappedKeyJson = encrypted.Metadata.WrappedKeyJson,
             Status = ClinicEz.Comms.Domain.Enums.AttachmentStatus.Clean
         });
         db.MessageAttachments.Add(new ClinicEz.Comms.Domain.Entities.MessageAttachment
@@ -561,27 +574,27 @@ public class AttachmentSecurityPipelineTests
             ContentType = "application/pdf",
             OriginalSizeBytes = 10,
             SanitizedSizeBytes = 10,
-            StoragePath = "attachments/bad.pdf",
+            StoragePath = quarantinedStoragePath,
             Status = ClinicEz.Comms.Domain.Enums.AttachmentStatus.Quarantined
         });
         await db.SaveChangesAsync();
 
         var storageMock = new Moq.Mock<ClinicEz.Comms.Application.Common.Interfaces.ICommsStorageService>();
-        storageMock.Setup(s => s.ReadEncryptedAttachmentAsync("attachments/yakap.png", Moq.It.IsAny<CancellationToken>()))
-            .Returns(Task.FromResult<byte[]?>(pngBytes));
-        var cryptoMock = new Moq.Mock<ClinicEz.Comms.Application.Common.Interfaces.IAttachmentCryptoService>();
+        storageMock.Setup(s => s.ReadEncryptedAttachmentAsync(cleanStoragePath, Moq.It.IsAny<CancellationToken>()))
+            .Returns(Task.FromResult<byte[]?>(encrypted.Ciphertext));
         var mediatorMock = new Moq.Mock<MediatR.IMediator>();
 
         var controller = new ClinicEz.Comms.Api.Controllers.AttachmentsController(
             mediatorMock.Object,
             db,
             storageMock.Object,
-            cryptoMock.Object);
+            crypto);
 
         var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
         httpContext.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(new[]
         {
             new System.Security.Claims.Claim("tenant_id", "tenant-1"),
+            new System.Security.Claims.Claim("facility_id", "facility-1"),
             new System.Security.Claims.Claim("sub", "staff-user-1")
         }, "TestAuth"));
         controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = httpContext };
@@ -606,28 +619,30 @@ public class AttachmentSecurityPipelineTests
 
         var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri("http://test" + viewUrl).Query);
         var t = query["t"].ToString();
+        var f = query["f"].ToString();
         var u = query["u"].ToString();
         var exp = long.Parse(query["exp"].ToString());
         var sig = query["sig"].ToString();
+        Assert.Equal("facility-1", f);
 
         // 2. Opening the copied URL WITHOUT the active browser session cookie is strictly rejected (401)
         var unsharedCtx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
         controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = unsharedCtx };
-        var noCookieResult = await controller.ViewInline(cleanId, t, u, exp, sig, CancellationToken.None);
+        var noCookieResult = await controller.ViewInline(cleanId, t, f, u, exp, sig, CancellationToken.None);
         Assert.IsType<Microsoft.AspNetCore.Mvc.UnauthorizedObjectResult>(noCookieResult);
 
         // 3. Opening the copied URL from a DIFFERENT session cookie is strictly rejected (401)
         var otherSessCtx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
         otherSessCtx.Request.Headers["Cookie"] = $"{ClinicEz.Comms.Api.Controllers.AttachmentsController.ViewSessionCookieName}=different-session-token-12345678901234567890";
         controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = otherSessCtx };
-        var wrongCookieResult = await controller.ViewInline(cleanId, t, u, exp, sig, CancellationToken.None);
+        var wrongCookieResult = await controller.ViewInline(cleanId, t, f, u, exp, sig, CancellationToken.None);
         Assert.IsType<Microsoft.AspNetCore.Mvc.UnauthorizedObjectResult>(wrongCookieResult);
 
         // 4. Opening within the SAME active browser session succeeds with inline + no-store + noindex headers
         var activeSessCtx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
         activeSessCtx.Request.Headers["Cookie"] = $"{ClinicEz.Comms.Api.Controllers.AttachmentsController.ViewSessionCookieName}={mintedCookie}";
         controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = activeSessCtx };
-        var viewResult = await controller.ViewInline(cleanId, t, u, exp, sig, CancellationToken.None);
+        var viewResult = await controller.ViewInline(cleanId, t, f, u, exp, sig, CancellationToken.None);
         var fileResult = Assert.IsType<Microsoft.AspNetCore.Mvc.FileContentResult>(viewResult);
         Assert.Equal("image/png", fileResult.ContentType);
         Assert.Equal(pngBytes, fileResult.FileContents);
@@ -636,17 +651,19 @@ public class AttachmentSecurityPipelineTests
         Assert.Equal("noindex, nofollow", activeSessCtx.Response.Headers["X-Robots-Tag"].ToString());
 
         // 5. Tampered signature rejected with 401
-        var badSig = await controller.ViewInline(cleanId, t, u, exp, sig + "x", CancellationToken.None);
+        var badSig = await controller.ViewInline(cleanId, t, f, u, exp, sig + "x", CancellationToken.None);
         Assert.IsType<Microsoft.AspNetCore.Mvc.UnauthorizedObjectResult>(badSig);
 
-        // 6. Cross-tenant or cross-user query rejected with 401
-        var crossTenant = await controller.ViewInline(cleanId, "tenant-other", u, exp, sig, CancellationToken.None);
+        // 6. Cross-tenant, cross-clinic, or cross-user query rejected with 401
+        var crossTenant = await controller.ViewInline(cleanId, "tenant-other", f, u, exp, sig, CancellationToken.None);
         Assert.IsType<Microsoft.AspNetCore.Mvc.UnauthorizedObjectResult>(crossTenant);
-        var crossUser = await controller.ViewInline(cleanId, t, "staff-user-other", exp, sig, CancellationToken.None);
+        var crossClinic = await controller.ViewInline(cleanId, t, "facility-other", u, exp, sig, CancellationToken.None);
+        Assert.IsType<Microsoft.AspNetCore.Mvc.UnauthorizedObjectResult>(crossClinic);
+        var crossUser = await controller.ViewInline(cleanId, t, f, "staff-user-other", exp, sig, CancellationToken.None);
         Assert.IsType<Microsoft.AspNetCore.Mvc.UnauthorizedObjectResult>(crossUser);
 
         // 7. Expired timestamp rejected with 401
-        var expired = await controller.ViewInline(cleanId, t, u, DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeSeconds(), sig, CancellationToken.None);
+        var expired = await controller.ViewInline(cleanId, t, f, u, DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeSeconds(), sig, CancellationToken.None);
         Assert.IsType<Microsoft.AspNetCore.Mvc.UnauthorizedObjectResult>(expired);
 
         // 8. Quarantined attachment rejected with 403 on CreateViewLink

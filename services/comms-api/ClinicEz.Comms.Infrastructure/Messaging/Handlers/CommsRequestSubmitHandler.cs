@@ -57,6 +57,15 @@ public sealed class CommsRequestSubmitHandler : IInteropHandler<CommsRequestSubm
             return;
         }
 
+        if (!string.Equals(context.To.TenantId, message.TenantId, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(context.To.FacilityId, message.FacilityId, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning(
+                "[CommsRequestSubmitHandler] Dropping {MessageId}: envelope target {To} does not match payload {TenantId}/{FacilityId}.",
+                context.MessageId, context.To.Address, message.TenantId, message.FacilityId);
+            return;
+        }
+
         if (message.PatientId == Guid.Empty || message.RequestId == Guid.Empty || message.IsEmergencyConfirmed)
         {
             _logger.LogWarning(

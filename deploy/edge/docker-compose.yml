@@ -106,8 +106,9 @@ services:
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups
       - ./backup/backup.sh:/backup/backup.sh:ro
-      # File state, read-only: encrypted clinical records and the JWT signing keys.
+      # File state, read-only: encrypted clinical records, encrypted comms attachments, and the JWT signing keys.
       - clinic-records:/data/clinic-records:ro
+      - comms-storage:/data/comms-storage:ro
       - clinic-api-keys:/data/keys/clinic-api:ro
       - billing-api-keys:/data/keys/billing-api:ro
       - laboratory-api-keys:/data/keys/laboratory-api:ro
@@ -180,7 +181,7 @@ services:
       Facility__BaseDomain: ${BASE_DOMAIN:-clinic.local}
       Jwt__SigningKey: ${BILLING_JWT_SIGNING_KEY:?BILLING_JWT_SIGNING_KEY must be set (run the installer)}
       Jwt__KeyDirectory: /app/keys
-  MediatR__LicenseKey: ${MEDIATR_LICENSE_KEY:-}
+      MediatR__LicenseKey: ${MEDIATR_LICENSE_KEY:-}
     volumes:
       - billing-api-keys:/app/keys
     healthcheck: *api-healthcheck
@@ -315,8 +316,28 @@ services:
       Messaging__ClientSecret: ${COMMS_HUB_CLIENT_SECRET:-}
       Messaging__SigningKey: ${COMMS_HUB_SIGNING_KEY:-}
       Jwt__SigningKey: ${COMMS_JWT_SIGNING_KEY:-}
+      # Storage Provider: Local disk (default for edge), S3 (on-premise MinIO/Ceph), or R2.
+      Storage__Provider: ${STORAGE_PROVIDER:-Local}
+      Storage__BasePath: /app/Storage/Comms
+      Storage__EnableLocalFallback: ${STORAGE_ENABLE_LOCAL_FALLBACK:-true}
+      S3__ServiceUrl: ${S3_SERVICE_URL:-}
+      S3__BucketName: ${S3_BUCKET_NAME:-${R2_BUCKET_NAME:-}}
+      S3__AccessKeyId: ${S3_ACCESS_KEY_ID:-${R2_ACCESS_KEY_ID:-}}
+      S3__SecretAccessKey: ${S3_SECRET_ACCESS_KEY:-${R2_SECRET_ACCESS_KEY:-}}
+      S3__Region: ${S3_REGION:-auto}
+      S3__ForcePathStyle: ${S3_FORCE_PATH_STYLE:-true}
+      R2__AccountId: ${R2_ACCOUNT_ID:-}
+      R2__BucketName: ${R2_BUCKET_NAME:-}
+      R2__AccessKeyId: ${R2_ACCESS_KEY_ID:-}
+      R2__SecretAccessKey: ${R2_SECRET_ACCESS_KEY:-}
+      R2__PublicUrl: ${R2_PUBLIC_URL:-}
+      # Shares the same master secret as clinic-api so messaging attachments use identical per-tenant + per-clinic CMK encryption.
+      ClinicEncryption__MasterSecret: ${CLINIC_ENCRYPTION_MASTER_SECRET:?CLINIC_ENCRYPTION_MASTER_SECRET must be set}
+      ClinicEncryption__PreviousMasterSecrets__0: ${CLINIC_ENCRYPTION_PREVIOUS_MASTER_SECRET_0:-}
+      ClinicEncryption__PreviousMasterSecrets__1: ${CLINIC_ENCRYPTION_PREVIOUS_MASTER_SECRET_1:-}
     volumes:
       - comms-api-keys:/app/keys
+      - comms-storage:/app/Storage
     healthcheck: *api-healthcheck
 
   # ---------------------------------------------------------------- web apps (nginx, same-origin /api proxy)
@@ -374,3 +395,4 @@ volumes:
   pharmacy-api-keys:
   organization-api-keys:
   comms-api-keys:
+  comms-storage:
