@@ -1158,6 +1158,12 @@ export default function ConsultationsScreen() {
   const [signedConsultationId, setSignedConsultationId] = useState<string | null>(null);
   const [prescriptionSlip, setPrescriptionSlip] = useState<PrescriptionSlipData | null>(null);
   const [prescriptionSlipModalVisible, setPrescriptionSlipModalVisible] = useState(false);
+  const [chartRxSlip, setChartRxSlip] = useState<PrescriptionSlipData | null>(null);
+  const [chartRxSlipModalVisible, setChartRxSlipModalVisible] = useState(false);
+  const [chartExternalDispenseTarget, setChartExternalDispenseTarget] = useState<{
+    consultationId: string;
+    prescriptionNumber?: string;
+  } | null>(null);
 
   // Implicit Background Consultation Draft Persistence States & Refs
   const [draftSaveStatus, setDraftSaveStatus] = useState<DraftSaveStatus>('idle');
@@ -1211,6 +1217,7 @@ export default function ConsultationsScreen() {
       const [slip, slipErr] = await clinicService.getPrescriptionSlip(signedConsultationId);
       setLoadingSlip(false);
       if (slip) {
+        setChartRxSlipModalVisible(false);
         setPrescriptionSlip(slip);
         setPrescriptionSlipModalVisible(true);
       } else {
@@ -1266,6 +1273,7 @@ export default function ConsultationsScreen() {
       qrPayload: '',
       dispenseStatus: 'Draft',
     };
+    setChartRxSlipModalVisible(false);
     setPrescriptionSlip(draftSlip);
     setPrescriptionSlipModalVisible(true);
   };
@@ -2790,6 +2798,9 @@ export default function ConsultationsScreen() {
     setIssuedReferral(null);
     setSignedConsultationId(null);
     setPrescriptionSlip(null);
+    setChartRxSlip(null);
+    setChartRxSlipModalVisible(false);
+    setChartExternalDispenseTarget(null);
     setShowAddRx(false);
     setIcdQuery('');
     setIcdResults([]);
@@ -2994,6 +3005,9 @@ export default function ConsultationsScreen() {
     setRefDiagnosis('');
     setRefValidationAttempted(false);
     setPrescriptionSlip(null);
+    setChartRxSlip(null);
+    setChartRxSlipModalVisible(false);
+    setChartExternalDispenseTarget(null);
     setIssuedMedCert(null);
     setIssuedReferral(null);
   };
@@ -5318,6 +5332,59 @@ export default function ConsultationsScreen() {
     setOrderSearchModalVisible(true);
   };
 
+  const handleViewChartPrescriptionSlip = async (consultation: ConsultationRecord) => {
+    const [slip, slipErr] = await clinicService.getPrescriptionSlip(consultation.id);
+    if (slip) {
+      setPrescriptionSlipModalVisible(false);
+      setChartRxSlip(slip);
+      setChartRxSlipModalVisible(true);
+    } else {
+      notify.error(slipErr?.message || 'Unable to load the prescription slip.');
+    }
+  };
+
+  const handleOpenChartExternalDispense = (consultation: ConsultationRecord) => {
+    setExternalDispenseModalVisible(false);
+    setChartExternalDispenseTarget({
+      consultationId: consultation.id,
+      prescriptionNumber: consultation.prescriptionNumber,
+    });
+  };
+
+  const handleExternalDispenseSuccess = (updatedSlip: PrescriptionSlipData) => {
+    if (updatedSlip.consultationId === signedConsultationId || !chartExternalDispenseTarget) {
+      setPrescriptionSlip(updatedSlip);
+    }
+    if (chartRxSlip?.consultationId === updatedSlip.consultationId) {
+      setChartRxSlip(updatedSlip);
+    }
+    setPatientChart((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        consultations: prev.consultations.map((c) =>
+          c.id === updatedSlip.consultationId
+            ? {
+                ...c,
+                rxDispenseStatus: 'DispensedExternally' as const,
+                rxDispensedPharmacyName: updatedSlip.dispensedPharmacyName,
+                rxDispensedPharmacistName: updatedSlip.dispensedPharmacistName,
+                rxDispensedPharmacistPrc: updatedSlip.dispensedPharmacistPrc,
+                rxDispensedReceiptNumber: updatedSlip.dispensedReceiptNumber,
+                rxDispensedAt: updatedSlip.dispensedAt,
+                rxDispenseNotes: updatedSlip.dispenseNotes,
+              }
+            : c,
+        ),
+      };
+    });
+    setBanner({
+      text: `External dispensing by ${updatedSlip.dispensedPharmacyName} recorded successfully.`,
+      isError: false,
+    });
+    void refreshPatientChart();
+  };
+
   const renderLongitudinalChartContent = () => (
     <View style={styles.longitudinalChartContainer}>
       <Card>
@@ -5413,6 +5480,8 @@ export default function ConsultationsScreen() {
           patient={patientRecord}
           patientId={selectedPatient?.patientId}
           consultations={patientChart?.consultations || []}
+          onViewPrescriptionSlip={handleViewChartPrescriptionSlip}
+          onOpenExternalDispense={handleOpenChartExternalDispense}
           onRefreshChart={refreshPatientChart}
         />
       )}
@@ -8221,36 +8290,66 @@ export default function ConsultationsScreen() {
           </View>
         </Modal>
 
-        {/* Electronic prescription slip modal */}
-        <PrescriptionSlipModal
-          visible={prescriptionSlipModalVisible}
-          onClose={() => setPrescriptionSlipModalVisible(false)}
-          slip={prescriptionSlip}
-          attendingDoctor={signerStaff}
-          onOpenExternalDispense={() => {
-            if (!signedConsultationId) {
-              notify.info('Sign the encounter before recording an external dispense.');
-              return;
-            }
-            setPrescriptionSlipModalVisible(false);
-            setExternalDispenseModalVisible(true);
-          }}
-        />
+        {/* Electronic prescription slip & external dispense modals (active encounter or chart encounter) */}
+        {(() => {
+          const isChartSlipActive = chartRxSlipModalVisible && Boolean(chartRxSlip);
+          const activeSlipModalVisible = prescriptionSlipModalVisible || isChartSlipActive;
+          const activeSlipModalData = isChartSlipActive ? chartRxSlip : prescriptionSlip;
+          const resolvedExternalDispenseTarget =
+            chartExternalDispenseTarget ??
+            (externalDispenseModalVisible && signedConsultationId
+              ? {
+                  consultationId: signedConsultationId,
+                  prescriptionNumber: prescriptionSlip?.prescriptionNumber,
+                }
+              : null);
 
-        {/* Record external dispense modal */}
-        <RecordExternalDispenseModal
-          visible={externalDispenseModalVisible && Boolean(signedConsultationId)}
-          onClose={() => setExternalDispenseModalVisible(false)}
-          consultationId={signedConsultationId ?? ''}
-          prescriptionNumber={prescriptionSlip?.prescriptionNumber}
-          onSuccess={(updated) => {
-            setPrescriptionSlip(updated);
-            setBanner({
-              text: `External dispensing by ${updated.dispensedPharmacyName} recorded successfully.`,
-              isError: false,
-            });
-          }}
-        />
+          return (
+            <>
+              <PrescriptionSlipModal
+                visible={activeSlipModalVisible}
+                onClose={() => {
+                  setPrescriptionSlipModalVisible(false);
+                  setChartRxSlipModalVisible(false);
+                }}
+                slip={activeSlipModalData}
+                attendingDoctor={isChartSlipActive ? undefined : signerStaff}
+                onOpenExternalDispense={() => {
+                  if (isChartSlipActive) {
+                    if (!chartRxSlip?.consultationId) {
+                      notify.info('Sign the encounter before recording an external dispense.');
+                      return;
+                    }
+                    setChartRxSlipModalVisible(false);
+                    setChartExternalDispenseTarget({
+                      consultationId: chartRxSlip.consultationId,
+                      prescriptionNumber: chartRxSlip.prescriptionNumber,
+                    });
+                    return;
+                  }
+                  if (!signedConsultationId) {
+                    notify.info('Sign the encounter before recording an external dispense.');
+                    return;
+                  }
+                  setPrescriptionSlipModalVisible(false);
+                  setChartExternalDispenseTarget(null);
+                  setExternalDispenseModalVisible(true);
+                }}
+              />
+
+              <RecordExternalDispenseModal
+                visible={Boolean(resolvedExternalDispenseTarget)}
+                onClose={() => {
+                  setExternalDispenseModalVisible(false);
+                  setChartExternalDispenseTarget(null);
+                }}
+                consultationId={resolvedExternalDispenseTarget?.consultationId ?? ''}
+                prescriptionNumber={resolvedExternalDispenseTarget?.prescriptionNumber}
+                onSuccess={handleExternalDispenseSuccess}
+              />
+            </>
+          );
+        })()}
 
         {/* Critical value readback modal */}
         <Modal

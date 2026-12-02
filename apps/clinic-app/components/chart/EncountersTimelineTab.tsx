@@ -1,11 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { View, StyleSheet, ScrollView, Pressable, Platform } from 'react-native';
 import { theme } from '../../constants/theme';
-import { ThemedText, Badge, Chip, SearchBar, Tabs, Icon, EmptyState, ErrorState, SkeletonList, Button, type BadgeVariant } from '../ui';
+import { ThemedText, Badge, Chip, SearchBar, Tabs, Icon, EmptyState, ErrorState, SkeletonList, Button, type BadgeVariant, type IconName } from '../ui';
 import MarkdownText from '../ui/MarkdownText';
 import { stripMarkdown, stripMarkdownSingleLine } from '../../utils/markdown';
 import { CollapsibleSection, RotatingChevron } from './chartMotion';
 import { useClinic } from '../../context/ClinicContext';
+import { useIsolatedActionState } from '../../hooks/useIsolatedActionState';
 import ClinicRecordingPlayerModal from '../teleconsult/ClinicRecordingPlayerModal';
 import {
   clinicService,
@@ -29,9 +30,51 @@ export interface EncountersTimelineTabProps {
   healthScreenings?: HealthScreeningRecord[];
   vitalsHistory?: TriageVitals[];
   latestNcdAssessment?: NcdRiskAssessment | null;
-  onViewPrescriptionSlip?: (consultation: ConsultationRecord) => void;
+  onViewPrescriptionSlip?: (consultation: ConsultationRecord) => void | Promise<void>;
   onOpenExternalDispense?: (consultation: ConsultationRecord) => void;
   onRefreshChart?: () => void;
+}
+
+interface TimelineRailColumnProps {
+  isFirst: boolean;
+  isLast: boolean;
+  isExpanded: boolean;
+  isYakap?: boolean;
+  isScreening?: boolean;
+  iconName: IconName;
+}
+
+function TimelineRailColumn({
+  isFirst,
+  isLast,
+  isExpanded,
+  isYakap = false,
+  isScreening = false,
+  iconName,
+}: TimelineRailColumnProps) {
+  const iconColor =
+    isYakap || isExpanded
+      ? theme.colors.primaryDark
+      : isScreening
+        ? theme.colors.infoText
+        : theme.colors.textSecondary;
+
+  return (
+    <View style={styles.railColumn}>
+      {isFirst ? <View style={styles.railTopSpacer} /> : <View style={styles.railLineTop} />}
+      <View
+        style={[
+          styles.nodeCircle,
+          isScreening && !isYakap && styles.nodeCircle_screening,
+          isYakap && styles.nodeCircle_yakap,
+          isExpanded && styles.nodeCircle_active,
+        ]}
+      >
+        <Icon name={iconName} size={14} color={iconColor} />
+      </View>
+      {!isLast ? <View style={styles.railLineBottom} /> : null}
+    </View>
+  );
 }
 
 type TimelineEntry =
@@ -104,6 +147,7 @@ export default function EncountersTimelineTab({
   onRefreshChart,
 }: EncountersTimelineTabProps) {
   const { dateFormat, timeFormat, timeZoneId } = useClinic();
+  const { isBusy, runAction } = useIsolatedActionState();
   const [selectedDoctorFilter, setSelectedDoctorFilter] = useState<string>('ALL');
   const [encounterTypeFilter, setEncounterTypeFilter] = useState<'ALL' | 'YAKAP' | 'STANDARD'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -493,6 +537,8 @@ export default function EncountersTimelineTab({
       ) : filteredEntries.length > 0 ? (
         <View style={styles.timelineList}>
           {filteredEntries.map((entry, idx) => {
+            const isFirst = idx === 0;
+            const isLast = idx === filteredEntries.length - 1;
             if (entry.kind === 'consultation') {
               const enc = entry.data;
               const isExpanded = Boolean(expandedEncounterIds[enc.id]);
@@ -502,20 +548,17 @@ export default function EncountersTimelineTab({
 
               return (
                 <View key={enc.id} style={styles.timelineItem}>
-                  {/* Node Rail */}
-                  <View style={styles.railColumn}>
-                    <View style={[styles.nodeCircle, enc.isYakapEligible && styles.nodeCircle_yakap]}>
-                      <Icon
-                        name={enc.isYakapEligible ? 'yakap' : 'consultations'}
-                        size={12}
-                        color={enc.isYakapEligible ? theme.colors.primaryDark : theme.colors.textSecondary}
-                      />
-                    </View>
-                    {idx < filteredEntries.length - 1 ? <View style={styles.railLine} /> : null}
-                  </View>
+                  <TimelineRailColumn
+                    isFirst={isFirst}
+                    isLast={isLast}
+                    isExpanded={isExpanded}
+                    isYakap={Boolean(enc.isYakapEligible)}
+                    iconName={enc.isYakapEligible ? 'yakap' : 'consultations'}
+                  />
 
                   {/* Encounter Card */}
-                  <View style={styles.encounterCard}>
+                  <View style={[styles.cardSlot, !isLast && styles.cardSlotSpacing]}>
+                    <View style={styles.encounterCard}>
                     <Pressable onPress={() => toggleExpand(enc.id)} style={styles.cardHeader}>
                       <View style={styles.cardHeaderLeft}>
                         <View style={styles.dateAndDoctorRow}>
@@ -849,36 +892,54 @@ export default function EncountersTimelineTab({
                         )}
 
                         {/* Action Bar */}
-                        <View style={styles.actionBar}>
-                          {enc.isSigned ? (
-                            <>
-                              {onViewPrescriptionSlip ? (
-                                <Button
-                                  variant="secondary"
-                                  size="xs"
-                                  icon="file"
-                                  title="View E-Rx Slip"
-                                  onPress={() => onViewPrescriptionSlip(enc)}
+                        {(() => {
+                          const hasPrescriptions = (enc.prescriptions || []).length > 0;
+                          const showSignedActions =
+                            enc.isSigned &&
+                            hasPrescriptions &&
+                            Boolean(onViewPrescriptionSlip || onOpenExternalDispense);
+                          const showDraftRxBadge = !enc.isSigned && hasPrescriptions;
+                          if (!showSignedActions && !showDraftRxBadge) {
+                            return null;
+                          }
+                          return (
+                            <View style={styles.actionBar}>
+                              {showSignedActions ? (
+                                <>
+                                  {onViewPrescriptionSlip ? (
+                                    <Button
+                                      variant="secondary"
+                                      size="xs"
+                                      icon="file"
+                                      title="View E-Rx Slip"
+                                      loading={isBusy(`rx-slip-${enc.id}`)}
+                                      onPress={() =>
+                                        void runAction(`rx-slip-${enc.id}`, () =>
+                                          Promise.resolve(onViewPrescriptionSlip(enc))
+                                        )
+                                      }
+                                    />
+                                  ) : null}
+                                  {onOpenExternalDispense ? (
+                                    <Button
+                                      variant="secondary"
+                                      size="xs"
+                                      icon="pill"
+                                      title="Log External Dispense"
+                                      onPress={() => onOpenExternalDispense(enc)}
+                                    />
+                                  ) : null}
+                                </>
+                              ) : (
+                                <Badge
+                                  label="Draft — Sign encounter to validate Rx"
+                                  variant="warning"
+                                  size="sm"
                                 />
-                              ) : null}
-                              {onOpenExternalDispense ? (
-                                <Button
-                                  variant="secondary"
-                                  size="xs"
-                                  icon="pill"
-                                  title="Log External Dispense"
-                                  onPress={() => onOpenExternalDispense(enc)}
-                                />
-                              ) : null}
-                            </>
-                          ) : (enc.prescriptions || []).length > 0 ? (
-                            <Badge
-                              label="Draft — Sign encounter to validate Rx"
-                              variant="warning"
-                              size="sm"
-                            />
-                          ) : null}
-                        </View>
+                              )}
+                            </View>
+                          );
+                        })()}
 
                         {/* Doctor Credential Snapshot Footer */}
                         <View style={styles.signingFooter}>
@@ -929,6 +990,7 @@ export default function EncountersTimelineTab({
                         })()}
                       </View>
                     </CollapsibleSection>
+                    </View>
                   </View>
                 </View>
               );
@@ -957,18 +1019,17 @@ export default function EncountersTimelineTab({
 
             return (
               <View key={entry.id} style={styles.timelineItem} testID={`timeline-screening-card-${hs.id}`}>
-                <View style={styles.railColumn}>
-                  <View style={[styles.nodeCircle, isYakapScreening && styles.nodeCircle_yakap]}>
-                    <Icon
-                      name="heartPulse"
-                      size={12}
-                      color={isYakapScreening ? theme.colors.primaryDark : theme.colors.infoText}
-                    />
-                  </View>
-                  {idx < filteredEntries.length - 1 ? <View style={styles.railLine} /> : null}
-                </View>
+                <TimelineRailColumn
+                  isFirst={isFirst}
+                  isLast={isLast}
+                  isExpanded={isExpanded}
+                  isYakap={isYakapScreening}
+                  isScreening
+                  iconName="heartPulse"
+                />
 
-                <View style={styles.encounterCard}>
+                <View style={[styles.cardSlot, !isLast && styles.cardSlotSpacing]}>
+                  <View style={styles.encounterCard}>
                   <Pressable onPress={() => toggleExpand(entry.id)} style={styles.cardHeader}>
                     <View style={styles.cardHeaderLeft}>
                       <View style={styles.dateAndDoctorRow}>
@@ -1079,6 +1140,7 @@ export default function EncountersTimelineTab({
                       </View>
                     </View>
                   </CollapsibleSection>
+                  </View>
                 </View>
               </View>
             );
@@ -1140,42 +1202,59 @@ const styles = StyleSheet.create({
     gap: theme.spacing.xs,
     paddingVertical: 2,
   },
-  timelineList: {
-    gap: theme.spacing.md,
-  },
+  timelineList: {},
   timelineItem: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'stretch',
     gap: theme.spacing.sm,
+  },
+  cardSlot: {
+    flex: 1,
+    minWidth: 0,
+  },
+  cardSlotSpacing: {
+    paddingBottom: theme.spacing.md,
   },
   railColumn: {
     alignItems: 'center',
-    width: 24,
-    paddingTop: 6,
+    width: 28,
+  },
+  railTopSpacer: {
+    height: 7,
+  },
+  railLineTop: {
+    width: 3,
+    height: 7,
+    backgroundColor: theme.colors.textLight,
+  },
+  railLineBottom: {
+    width: 3,
+    flex: 1,
+    backgroundColor: theme.colors.textLight,
   },
   nodeCircle: {
-    width: 22,
-    height: 22,
+    width: 28,
+    height: 28,
     borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1.5,
+    borderColor: theme.colors.textLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  nodeCircle_screening: {
+    backgroundColor: theme.colors.infoBg,
+    borderColor: theme.colors.infoBorder,
+  },
   nodeCircle_yakap: {
     backgroundColor: theme.colors.primarySubtle,
-    borderColor: theme.colors.primaryBorder,
+    borderColor: theme.colors.primary,
   },
-  railLine: {
-    width: 2,
-    flex: 1,
-    backgroundColor: theme.colors.borderLight,
-    marginTop: 4,
-    minHeight: 40,
+  nodeCircle_active: {
+    backgroundColor: theme.colors.primarySubtle,
+    borderColor: theme.colors.primary,
   },
   encounterCard: {
-    flex: 1,
     backgroundColor: theme.colors.surface,
     borderColor: theme.colors.border,
     borderWidth: 1,

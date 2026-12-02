@@ -93,7 +93,7 @@ describe('Consultation Chart Refresh & Encounter Isolation Suite', () => {
       expect(match![0]).not.toContain('loadPatientContext');
     });
 
-    test('1.5 ExecutiveSummaryTab and EncountersTimelineTab receive refreshPatientChart', () => {
+    test('1.5 ExecutiveSummaryTab and EncountersTimelineTab receive refreshPatientChart and E-Rx chart callbacks', () => {
       const execMatch = code.match(/<ExecutiveSummaryTab[\s\S]*?\/>/);
       expect(execMatch).not.toBeNull();
       expect(execMatch![0]).toContain('onRefreshChart={refreshPatientChart}');
@@ -101,6 +101,15 @@ describe('Consultation Chart Refresh & Encounter Isolation Suite', () => {
       const encMatch = code.match(/<EncountersTimelineTab[\s\S]*?\/>/);
       expect(encMatch).not.toBeNull();
       expect(encMatch![0]).toContain('onRefreshChart={refreshPatientChart}');
+      expect(encMatch![0]).toContain('onViewPrescriptionSlip={handleViewChartPrescriptionSlip}');
+      expect(encMatch![0]).toContain('onOpenExternalDispense={handleOpenChartExternalDispense}');
+    });
+
+    test('1.9 Chart E-Rx slip and external dispense target historical consultation IDs independently of active signedConsultationId', () => {
+      expect(code).toContain('const [chartRxSlip, setChartRxSlip] = useState');
+      expect(code).toContain('const [chartExternalDispenseTarget, setChartExternalDispenseTarget] = useState');
+      expect(code).toContain('attendingDoctor={isChartSlipActive ? undefined : signerStaff}');
+      expect(code).toContain('consultationId={resolvedExternalDispenseTarget?.consultationId ?? \'\'}');
     });
 
     test('1.6 DiagnosticLabTab receives refreshDiagnosticsTab', () => {
