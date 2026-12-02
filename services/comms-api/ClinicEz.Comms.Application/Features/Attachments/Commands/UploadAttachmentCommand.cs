@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Comms.Application.Common.Interfaces;
@@ -30,18 +29,18 @@ public sealed class UploadAttachmentCommandHandler : IRequestHandler<UploadAttac
     private readonly ICommsDbContext _db;
     private readonly IAttachmentPipeline _pipeline;
     private readonly ICommsStorageService _storage;
-    private readonly IAttachmentCryptoService? _crypto;
+    private readonly IAttachmentCryptoService _crypto;
 
     public UploadAttachmentCommandHandler(
         ICommsDbContext db,
         IAttachmentPipeline pipeline,
         ICommsStorageService storage,
-        IAttachmentCryptoService? crypto = null)
+        IAttachmentCryptoService crypto)
     {
-        _db = db;
-        _pipeline = pipeline;
-        _storage = storage;
-        _crypto = crypto;
+        _db = db ?? throw new ArgumentNullException(nameof(db));
+        _pipeline = pipeline ?? throw new ArgumentNullException(nameof(pipeline));
+        _storage = storage ?? throw new ArgumentNullException(nameof(storage));
+        _crypto = crypto ?? throw new ArgumentNullException(nameof(crypto));
     }
 
     public static long ResolveMaxSizeBytes(string? category, string? contentType)
@@ -59,6 +58,11 @@ public sealed class UploadAttachmentCommandHandler : IRequestHandler<UploadAttac
 
     public async Task<CommsAttachmentDto> Handle(UploadAttachmentCommand request, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(request.TenantId) || string.IsNullOrWhiteSpace(request.FacilityId))
+        {
+            throw new ValidationException("Tenant and clinic (facility) context are required to upload attachments.");
+        }
+
         var effectiveLength = request.ContentStream.CanSeek
             ? Math.Max(request.FileSizeBytes, request.ContentStream.Length)
             : request.FileSizeBytes;
@@ -152,8 +156,8 @@ public sealed class UploadAttachmentCommandHandler : IRequestHandler<UploadAttac
         var attachment = new MessageAttachment
         {
             Id = attachmentId,
-            TenantId = request.TenantId,
-            FacilityId = request.FacilityId,
+            TenantId = request.TenantId.Trim(),
+            FacilityId = request.FacilityId.Trim(),
             OriginalFileName = request.FileName,
             SafeFileName = processResult.SafeFileName,
             ContentType = processResult.ContentType,
@@ -175,53 +179,25 @@ public sealed class UploadAttachmentCommandHandler : IRequestHandler<UploadAttac
         {
             attachment.Status = AttachmentStatus.Clean;
 
-            if (_crypto != null)
-            {
-                var encrypted = await _crypto.EncryptAsync(
-                    processResult.SanitizedBytes,
-                    request.TenantId,
-                    request.FacilityId,
-                    ct);
-                var storagePath = await _storage.SaveEncryptedAttachmentAsync(
-                    request.TenantId,
-                    request.FacilityId,
-                    attachmentId,
-                    encrypted.Ciphertext,
-                    ct);
+            var encrypted = await _crypto.EncryptAsync(
+                processResult.SanitizedBytes,
+                attachment.TenantId,
+                attachment.FacilityId,
+                ct);
 
-                attachment.StoragePath = storagePath;
-                attachment.EncryptionAlgorithm = encrypted.Metadata.Algorithm;
-                attachment.EncryptionKeyId = encrypted.Metadata.KeyId;
-                attachment.EncryptionIvBase64 = encrypted.Metadata.IvBase64;
-                attachment.EncryptionTagBase64 = encrypted.Metadata.TagBase64;
-                attachment.WrappedKeyJson = encrypted.Metadata.WrappedKeyJson;
-            }
-            else
-            {
-                // Generate ephemeral DEK and encrypt with AES-256-GCM
-                var dek = RandomNumberGenerator.GetBytes(32);
-                var iv = RandomNumberGenerator.GetBytes(12);
-                var ciphertext = new byte[processResult.SanitizedBytes.Length];
-                var tag = new byte[16];
+            var storagePath = await _storage.SaveEncryptedAttachmentAsync(
+                attachment.TenantId,
+                attachment.FacilityId,
+                attachmentId,
+                encrypted.Ciphertext,
+                ct);
 
-                using (var aesGcm = new AesGcm(dek, 16))
-                {
-                    aesGcm.Encrypt(iv, processResult.SanitizedBytes, ciphertext, tag);
-                }
-
-                // Save encrypted ciphertext
-                var storagePath = await _storage.SaveEncryptedAttachmentAsync(
-                    request.TenantId,
-                    request.FacilityId,
-                    attachmentId,
-                    ciphertext,
-                    ct);
-
-                attachment.StoragePath = storagePath;
-                attachment.EncryptionIvBase64 = Convert.ToBase64String(iv);
-                attachment.EncryptionTagBase64 = Convert.ToBase64String(tag);
-                attachment.WrappedKeyJson = Convert.ToBase64String(dek); // Mock wrap for test/local
-            }
+            attachment.StoragePath = storagePath;
+            attachment.EncryptionAlgorithm = encrypted.Metadata.Algorithm;
+            attachment.EncryptionKeyId = encrypted.Metadata.KeyId;
+            attachment.EncryptionIvBase64 = encrypted.Metadata.IvBase64;
+            attachment.EncryptionTagBase64 = encrypted.Metadata.TagBase64;
+            attachment.WrappedKeyJson = encrypted.Metadata.WrappedKeyJson;
         }
 
         _db.MessageAttachments.Add(attachment);

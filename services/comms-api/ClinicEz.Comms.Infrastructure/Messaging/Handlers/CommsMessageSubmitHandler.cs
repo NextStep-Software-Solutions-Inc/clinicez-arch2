@@ -57,6 +57,15 @@ public sealed class CommsMessageSubmitHandler : IInteropHandler<CommsMessageSubm
             return;
         }
 
+        if (!string.Equals(context.To.TenantId, message.TenantId, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(context.To.FacilityId, message.FacilityId, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning(
+                "[CommsMessageSubmitHandler] Dropping {MessageId}: envelope target {To} does not match payload {TenantId}/{FacilityId}.",
+                context.MessageId, context.To.Address, message.TenantId, message.FacilityId);
+            return;
+        }
+
         var duplicate = await _db.Messages
             .IgnoreQueryFilters()
             .AnyAsync(m => m.ConversationId == message.ConversationId && m.ClientMessageId == message.ClientMessageId, ct);
@@ -72,7 +81,9 @@ public sealed class CommsMessageSubmitHandler : IInteropHandler<CommsMessageSubm
         var conversation = await _db.Conversations
             .IgnoreQueryFilters()
             .Include(c => c.Participants)
-            .FirstOrDefaultAsync(c => c.Id == message.ConversationId && c.TenantId == message.TenantId, ct);
+            .FirstOrDefaultAsync(c => c.Id == message.ConversationId
+                                   && c.TenantId == message.TenantId
+                                   && c.FacilityId == message.FacilityId, ct);
 
         if (conversation == null)
         {

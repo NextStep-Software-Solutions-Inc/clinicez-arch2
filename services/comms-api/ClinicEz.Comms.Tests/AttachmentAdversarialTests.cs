@@ -6,9 +6,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Comms.Application.Common.Interfaces;
 using ClinicEz.Comms.Application.Features.Attachments.Commands;
 using ClinicEz.Comms.Domain.Enums;
 using ClinicEz.Comms.Infrastructure.Security;
+using ClinicEz.Comms.Infrastructure.Services;
 using ClinicEz.Comms.Infrastructure.Storage;
 using ClinicEz.Comms.Tests.Support;
 using Microsoft.Extensions.Configuration;
@@ -502,8 +504,9 @@ public class AttachmentAdversarialTests
             .AddInMemoryCollection(new[] { new System.Collections.Generic.KeyValuePair<string, string?>("Storage:BasePath", tempStorageDir) })
             .Build();
         var storage = new LocalCommsStorageService(inMemoryConfig);
+        var crypto = new AttachmentCryptoService("adversarial-test-master-secret-at-least-32-chars!");
 
-        var handler = new UploadAttachmentCommandHandler(db, pipeline, storage);
+        var handler = new UploadAttachmentCommandHandler(db, pipeline, storage, crypto);
 
         try
         {
@@ -528,26 +531,27 @@ public class AttachmentAdversarialTests
 
             Assert.Equal(AttachmentStatus.Clean, result.Status);
             Assert.NotEmpty(result.FileKey);
+            Assert.StartsWith("tenants/tenant-alpha/clinics/facility-bravo/comms/attachments/", result.FileKey);
+            Assert.EndsWith(".cez", result.FileKey);
 
             var saved = await db.MessageAttachments.FindAsync(result.AttachmentId);
             Assert.NotNull(saved);
             Assert.Equal("tenant-alpha", saved.TenantId);
             Assert.Equal("facility-bravo", saved.FacilityId);
+            Assert.StartsWith("{", saved.WrappedKeyJson.Trim());
 
             // Read raw ciphertext from disk
             var rawCiphertext = await storage.ReadEncryptedAttachmentAsync(saved.StoragePath);
             Assert.NotNull(rawCiphertext);
 
-            // Decrypt with AES-256-GCM using entity IV, Tag, and WrappedKey
-            var iv = Convert.FromBase64String(saved.EncryptionIvBase64);
-            var tag = Convert.FromBase64String(saved.EncryptionTagBase64);
-            var dek = Convert.FromBase64String(saved.WrappedKeyJson);
-
-            var decryptedBytes = new byte[rawCiphertext.Length];
-            using (var aesGcm = new AesGcm(dek, 16))
-            {
-                aesGcm.Decrypt(iv, rawCiphertext, tag, decryptedBytes);
-            }
+            // Decrypt via AttachmentCryptoService using the clinic CMK envelope metadata
+            var metadata = new AttachmentCryptoMetadata(
+                saved.EncryptionAlgorithm,
+                saved.EncryptionKeyId,
+                saved.EncryptionIvBase64,
+                saved.EncryptionTagBase64,
+                saved.WrappedKeyJson);
+            var decryptedBytes = await crypto.DecryptAsync(rawCiphertext, metadata, saved.TenantId, saved.FacilityId);
 
             // Verify decrypted bytes match SOI and EOI
             Assert.Equal(0xFF, decryptedBytes[0]);

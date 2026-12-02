@@ -312,7 +312,10 @@ public class Issue278MessagingFixesTests : IDisposable
             HttpContext = new DefaultHttpContext
             {
                 User = new ClaimsPrincipal(new ClaimsIdentity(
-                    [new Claim("tenant_id", TenantId)],
+                    [
+                        new Claim("tenant_id", TenantId),
+                        new Claim("facility_id", FacilityId)
+                    ],
                     "TestAuth"))
             }
         };

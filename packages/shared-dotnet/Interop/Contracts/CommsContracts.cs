@@ -412,7 +412,13 @@ public sealed record CommsAttachmentFiledPayload(
     string FiledByStaffName,
     DateTime FiledAtUtc,
     string? Notes,
-    int Version);
+    int Version,
+    string? EncryptionAlgorithm = null,
+    string? EncryptionKeyId = null,
+    string? EncryptionIvBase64 = null,
+    string? EncryptionTagBase64 = null,
+    string? WrappedKeyJson = null,
+    long? EncryptedSizeBytes = null);
 
 /// <summary>Canonical document structure for public conversation transcript export.</summary>
 public sealed record PatientCommunicationTranscriptDocument(

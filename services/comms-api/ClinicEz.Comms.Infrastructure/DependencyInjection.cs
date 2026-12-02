@@ -1,8 +1,10 @@
+using System;
 using ClinicEz.Comms.Application.Common.Interfaces;
 using ClinicEz.Comms.Infrastructure.Authentication;
 using ClinicEz.Comms.Infrastructure.BackgroundServices;
 using ClinicEz.Comms.Infrastructure.Hubs;
 using ClinicEz.Comms.Infrastructure.Messaging.Handlers;
+using ClinicEz.Comms.Infrastructure.Options;
 using ClinicEz.Comms.Infrastructure.Persistence;
 using ClinicEz.Comms.Infrastructure.Realtime;
 using ClinicEz.Comms.Infrastructure.Security;
@@ -15,6 +17,7 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace ClinicEz.Comms.Infrastructure;
 
@@ -40,13 +43,51 @@ public static class DependencyInjection
         services.AddScoped<ICommsDbContext>(sp => sp.GetRequiredService<CommsDbContext>());
         services.AddScoped<IInteropDbContext>(sp => sp.GetRequiredService<CommsDbContext>());
 
+        // Read eagerly: a missing or too-short ClinicEncryption:MasterSecret stops the service from starting,
+        // matching clinic-api's fail-closed key-ring policy.
+        services.AddSingleton(CommsEncryptionKeyRing.FromConfiguration(configuration));
+        services.AddSingleton<IAttachmentCryptoService, AttachmentCryptoService>();
+
+        // Storage Provider Configuration: Local disk, Cloudflare R2, or Private S3 Server (MinIO/Ceph/Wasabi),
+        // matching clinic-api's storage provider architecture.
+        services.Configure<StorageOptions>(configuration.GetSection(StorageOptions.SectionName));
+        services.Configure<S3Options>(configuration.GetSection(S3Options.SectionName));
+        services.Configure<R2Options>(configuration.GetSection(R2Options.SectionName));
+
+        var storageProvider = configuration["Storage:Provider"]?.Trim();
+        var isS3 = string.Equals(storageProvider, "S3", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(storageProvider, "R2", StringComparison.OrdinalIgnoreCase);
+
+        if (isS3)
+        {
+            var enableFallback = configuration.GetValue("Storage:EnableLocalFallback", true);
+            if (enableFallback)
+            {
+                services.AddSingleton<S3CommsStorageService>();
+                services.AddSingleton<LocalCommsStorageService>();
+                services.AddSingleton<ICommsStorageService>(sp =>
+                {
+                    var s3 = sp.GetRequiredService<S3CommsStorageService>();
+                    var local = sp.GetRequiredService<LocalCommsStorageService>();
+                    var logger = sp.GetRequiredService<ILogger<FallbackCommsStorageService>>();
+                    return new FallbackCommsStorageService(s3, local, logger);
+                });
+            }
+            else
+            {
+                services.AddSingleton<ICommsStorageService, S3CommsStorageService>();
+            }
+        }
+        else
+        {
+            services.AddSingleton<ICommsStorageService, LocalCommsStorageService>();
+        }
+
         services.AddScoped<IAttachmentPipeline, AttachmentPipeline>();
-        services.AddScoped<ICommsStorageService, LocalCommsStorageService>();
         services.AddScoped<ICommsRealtimeNotifier, CommsRealtimeNotifier>();
         services.AddScoped<ITranscriptSerializer, TranscriptSerializer>();
         services.AddSingleton<ITenantMigrationGate, TenantMigrationGate>();
         services.AddScoped<IOutboxDrainService, OutboxDrainService>();
-        services.AddScoped<IAttachmentCryptoService, AttachmentCryptoService>();
 
         services.AddHostedService<DeliveryRetentionSweeper>();
 

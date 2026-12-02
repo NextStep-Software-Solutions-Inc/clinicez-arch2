@@ -48,6 +48,11 @@ public sealed class CommsAttachmentFiledHandler : IInteropHandler<CommsAttachmen
 
         var resolvedPatientId = patient?.Id ?? message.PatientId;
 
+        var hasEnvelopeMetadata =
+            !string.IsNullOrWhiteSpace(message.EncryptionIvBase64) &&
+            !string.IsNullOrWhiteSpace(message.EncryptionTagBase64) &&
+            !string.IsNullOrWhiteSpace(message.WrappedKeyJson);
+
         var attachment = new RecordAttachment
         {
             TenantId = message.TenantId,
@@ -66,7 +71,15 @@ public sealed class CommsAttachmentFiledHandler : IInteropHandler<CommsAttachmen
             UploadedByStaffName = message.FiledByStaffName,
             VerificationStatus = "Verified",
             VerifiedAt = DateTime.UtcNow,
-            EncryptedHash = message.SHA256Checksum
+            EncryptedHash = message.SHA256Checksum,
+            EncryptionAlgorithm = hasEnvelopeMetadata
+                ? (string.IsNullOrWhiteSpace(message.EncryptionAlgorithm) ? "AES-256-GCM" : message.EncryptionAlgorithm)
+                : "AES-256-GCM",
+            EncryptionKeyId = hasEnvelopeMetadata ? message.EncryptionKeyId : null,
+            EncryptionIvBase64 = hasEnvelopeMetadata ? message.EncryptionIvBase64 : null,
+            EncryptionTagBase64 = hasEnvelopeMetadata ? message.EncryptionTagBase64 : null,
+            WrappedKeyJson = hasEnvelopeMetadata ? message.WrappedKeyJson : null,
+            EncryptedSizeBytes = hasEnvelopeMetadata ? (message.EncryptedSizeBytes ?? message.FileSizeBytes) : null
         };
 
         _db.RecordAttachments.Add(attachment);
