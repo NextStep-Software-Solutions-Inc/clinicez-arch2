@@ -1,5 +1,7 @@
 // token-guard:ignore-file
 import { describe, expect, test, mock } from 'bun:test';
+import fs from 'fs';
+import path from 'path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -300,9 +302,17 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
     expect(markup).toContain('Queue Patient');
     expect(markup).toContain('aria-label="More actions for Ambray, Cassandra"');
 
-    // Desktop 2-column constraint style applied so orphan cards do not stretch 100%
-    expect(markup).toContain('&quot;maxWidth&quot;:&quot;49%&quot;');
-    expect(markup).toContain('&quot;flexBasis&quot;:&quot;48.8%&quot;');
+    // Desktop 2-column flex sizing matches cardRowDesktop gap and cardRowPlaceholder for even spacing
+    expect(markup).toContain('{&quot;flex&quot;:1,&quot;minWidth&quot;:0,&quot;justifyContent&quot;:&quot;space-between&quot;}');
+    expect(markup).not.toContain('48.8%');
+    expect(markup).not.toContain('49%');
+
+    const screenSrc = fs
+      .readFileSync(path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'), 'utf8')
+      .replace(/\r\n/g, '\n');
+    expect(screenSrc).toContain('cardRowPlaceholder: {\n    flex: 1,\n    minWidth: 0,\n  }');
+    expect(screenSrc).toContain('patientSkeletonCardDesktop: {\n    flex: 1,\n    minWidth: 0,\n  }');
+    expect(screenSrc).toContain('cardRowDesktop: {\n    flexDirection: \'row\',\n    alignItems: \'stretch\',\n    gap: theme.spacing.lg,\n    width: \'100%\',\n    marginBottom: theme.spacing.lg,\n  }');
   });
 
   test('5.1 Mobile / single-row patient card has no fixed or minimum height (no flexBasis: 420 or minHeight)', () => {
@@ -1567,10 +1577,9 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
     const path = await import('path');
     const { default: SegmentedControl } = await import('../components/ui/SegmentedControl');
 
-    const screenSrc = fs.readFileSync(
-      path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'),
-      'utf8'
-    );
+    const screenSrc = fs
+      .readFileSync(path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'), 'utf8')
+      .replace(/\r\n/g, '\n');
     const segmentedSrc = fs.readFileSync(
       path.resolve(__dirname, '../components/ui/SegmentedControl.tsx'),
       'utf8'
@@ -1619,10 +1628,9 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
     const fs = await import('fs');
     const path = await import('path');
 
-    const screenSrc = fs.readFileSync(
-      path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'),
-      'utf8'
-    );
+    const screenSrc = fs
+      .readFileSync(path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'), 'utf8')
+      .replace(/\r\n/g, '\n');
     const serviceSrc = fs.readFileSync(
       path.resolve(__dirname, '../services/clinicService.ts'),
       'utf8'
@@ -1637,10 +1645,9 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
     const fs = await import('fs');
     const path = await import('path');
 
-    const screenSrc = fs.readFileSync(
-      path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'),
-      'utf8'
-    );
+    const screenSrc = fs
+      .readFileSync(path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'), 'utf8')
+      .replace(/\r\n/g, '\n');
 
     // ResponsiveLayout header actions should only contain Register patient, not Scan QR
     expect(screenSrc).not.toMatch(/actions=\{\[\s*\.\.\.\(canImportPatient/);
@@ -1656,10 +1663,9 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
     const fs = await import('fs');
     const path = await import('path');
 
-    const screenSrc = fs.readFileSync(
-      path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'),
-      'utf8'
-    );
+    const screenSrc = fs
+      .readFileSync(path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'), 'utf8')
+      .replace(/\r\n/g, '\n');
 
     expect(screenSrc).toContain("label: 'New Patient'");
     expect(screenSrc).toContain("shortLabel: 'New Patient'");
@@ -1982,10 +1988,9 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
     expect(compactRow).toContain('aria-label="More actions for Ambray, Cassandra"');
 
     // 3. Patients.screen.tsx applies compactTableActions strictly to Table/List view
-    const screenSrc = fs.readFileSync(
-      path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'),
-      'utf8'
-    );
+    const screenSrc = fs
+      .readFileSync(path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'), 'utf8')
+      .replace(/\r\n/g, '\n');
     expect(TABLE_INLINE_ACTIONS_MIN_WIDTH).toBeGreaterThanOrEqual(1500);
     expect(screenSrc).toContain('const compactTableActions = width < TABLE_INLINE_ACTIONS_MIN_WIDTH;');
     expect(screenSrc).toContain('<PatientDirectoryTableHeader compactActions={compactTableActions} />');

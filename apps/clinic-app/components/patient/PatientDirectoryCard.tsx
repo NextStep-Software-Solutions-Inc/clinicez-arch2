@@ -653,7 +653,7 @@ function PatientDirectoryCard({
     <Card
       style={[
         styles.patientCard,
-        isDesktopGrid && styles.patientCardDesktopGrid,
+        isDesktopGrid ? styles.patientCardDesktopGrid : styles.patientCardFullWidth,
         style,
       ]}
     >
@@ -834,16 +834,15 @@ function PatientDirectoryCard({
 
 const styles = StyleSheet.create({
   patientCard: {
-    width: '100%',
     padding: theme.spacing.lg,
     gap: theme.spacing.md,
   },
+  patientCardFullWidth: {
+    width: '100%',
+  },
   patientCardDesktopGrid: {
-    flexGrow: 0,
-    flexShrink: 0,
-    flexBasis: '48.8%',
-    width: '48.8%',
-    maxWidth: '49%',
+    flex: 1,
+    minWidth: 0,
     justifyContent: 'space-between',
   },
   cardBody: {

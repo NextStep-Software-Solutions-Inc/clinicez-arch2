@@ -3564,8 +3564,8 @@ const styles = StyleSheet.create({
     gap: theme.spacing.md,
   },
   patientSkeletonCardDesktop: {
-    flexBasis: '48.8%',
-    maxWidth: '49.2%',
+    flex: 1,
+    minWidth: 0,
   },
   patientSkeletonHeader: {
     flexDirection: 'row',
@@ -3751,7 +3751,6 @@ const styles = StyleSheet.create({
   cardRowDesktop: {
     flexDirection: 'row',
     alignItems: 'stretch',
-    justifyContent: 'space-between',
     gap: theme.spacing.lg,
     width: '100%',
     marginBottom: theme.spacing.lg,
@@ -3762,9 +3761,8 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.lg,
   },
   cardRowPlaceholder: {
-    flexBasis: '48.8%',
-    width: '48.8%',
-    maxWidth: '49%',
+    flex: 1,
+    minWidth: 0,
   },
   tableCard: {
     padding: 0,
