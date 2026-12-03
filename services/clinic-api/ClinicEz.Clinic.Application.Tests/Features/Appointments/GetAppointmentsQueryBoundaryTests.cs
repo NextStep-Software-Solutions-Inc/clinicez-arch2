@@ -323,4 +323,78 @@ public class GetAppointmentsQueryBoundaryTests
         results.Should().HaveCount(3);
         results.Select(r => r.PatientName).Should().BeEquivalentTo(new[] { "TargetStart", "TargetMid", "TargetEnd" });
     }
+
+    [Fact]
+    public async Task Handle_PopulatesPatientHasDateOfBirth_WithoutDroppingAppointmentsForMissingOrDeletedPatients()
+    {
+        using var db = MessagingTestKit.CreateDbContext(_clinicContext);
+        var apptRepo = new Repository<Appointment>(db, _sieveProcessor);
+        var patientRepo = new Repository<Patient>(db, _sieveProcessor);
+        var listHandler = new GetAppointmentsQueryHandler(apptRepo, _clinicContext, patientRepo);
+        var byIdHandler = new GetAppointmentByIdQueryHandler(apptRepo, _clinicContext, patientRepo);
+
+        var patientWithDob = new Patient
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = "test-tenant",
+            PatientCode = "PAT-2026-0001",
+            FirstName = "Ana",
+            LastName = "Cruz",
+            ContactNumber = "09171234567",
+            DateOfBirth = new DateOnly(1990, 5, 10),
+        };
+        var patientWithoutDob = new Patient
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = "test-tenant",
+            PatientCode = "PAT-2026-0002",
+            FirstName = "Ben",
+            LastName = "Reyes",
+            ContactNumber = "09171234568",
+            DateOfBirth = null,
+        };
+        var softDeletedPatient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = "test-tenant",
+            PatientCode = "PAT-2026-0003",
+            FirstName = "Cara",
+            LastName = "Santos",
+            ContactNumber = "09171234569",
+            DateOfBirth = new DateOnly(1985, 1, 1),
+            IsDeleted = true,
+        };
+        db.Patients.AddRange(patientWithDob, patientWithoutDob, softDeletedPatient);
+
+        var scheduled = new DateTime(2026, 12, 5, 9, 0, 0, DateTimeKind.Utc);
+        var apptWithDob = CreateAppointment(_doctorId1, scheduled, patientName: "WithDob");
+        apptWithDob.PatientId = patientWithDob.Id;
+
+        var apptWithoutDob = CreateAppointment(_doctorId1, scheduled.AddMinutes(30), patientName: "WithoutDob");
+        apptWithoutDob.PatientId = patientWithoutDob.Id;
+
+        var apptDeletedPatient = CreateAppointment(_doctorId1, scheduled.AddMinutes(60), patientName: "DeletedPatient");
+        apptDeletedPatient.PatientId = softDeletedPatient.Id;
+
+        var apptMissingPatient = CreateAppointment(_doctorId1, scheduled.AddMinutes(90), patientName: "MissingPatient");
+
+        db.Appointments.AddRange(apptWithDob, apptWithoutDob, apptDeletedPatient, apptMissingPatient);
+        await db.SaveChangesAsync();
+
+        var results = await listHandler.Handle(new GetAppointmentsQuery(Date: new DateOnly(2026, 12, 5)), CancellationToken.None);
+
+        results.Should().HaveCount(4);
+        results.Single(r => r.PatientName == "WithDob").PatientHasDateOfBirth.Should().BeTrue();
+        results.Single(r => r.PatientName == "WithoutDob").PatientHasDateOfBirth.Should().BeFalse();
+        results.Single(r => r.PatientName == "DeletedPatient").PatientHasDateOfBirth.Should().BeNull();
+        results.Single(r => r.PatientName == "MissingPatient").PatientHasDateOfBirth.Should().BeNull();
+
+        (await byIdHandler.Handle(new GetAppointmentByIdQuery(apptWithDob.Id), CancellationToken.None)).PatientHasDateOfBirth.Should().BeTrue();
+        (await byIdHandler.Handle(new GetAppointmentByIdQuery(apptWithoutDob.Id), CancellationToken.None)).PatientHasDateOfBirth.Should().BeFalse();
+        (await byIdHandler.Handle(new GetAppointmentByIdQuery(apptDeletedPatient.Id), CancellationToken.None)).PatientHasDateOfBirth.Should().BeNull();
+        (await byIdHandler.Handle(new GetAppointmentByIdQuery(apptMissingPatient.Id), CancellationToken.None)).PatientHasDateOfBirth.Should().BeNull();
+    }
 }

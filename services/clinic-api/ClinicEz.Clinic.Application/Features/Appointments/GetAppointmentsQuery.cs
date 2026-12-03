@@ -57,7 +57,7 @@ public sealed record AppointmentDto(
     DateTime? StaffOverdueNotifiedAt = null,
     bool? PatientHasDateOfBirth = null)
 {
-    public static AppointmentDto From(Appointment a) => new(
+    public static AppointmentDto From(Appointment a, bool? patientHasDateOfBirth = null) => new(
         a.Id,
         a.TenantId,
         a.ClinicId,
@@ -97,7 +97,7 @@ public sealed record AppointmentDto(
         a.UpdatedBy,
         a.StaffPreSlotNotifiedAt,
         a.StaffOverdueNotifiedAt,
-        a.Patient != null ? a.Patient.DateOfBirth.HasValue : (bool?)null);
+        patientHasDateOfBirth ?? (a.Patient != null ? a.Patient.DateOfBirth.HasValue : (bool?)null));
 
     private static IReadOnlyList<ShareItemDto> ParseItems(string? json) =>
         string.IsNullOrWhiteSpace(json)
@@ -116,19 +116,24 @@ public sealed class GetAppointmentsQueryHandler : IRequestHandler<GetAppointment
 {
     private readonly IRepository<Appointment> _appointmentRepository;
     private readonly IClinicContext _clinicContext;
+    private readonly IRepository<Patient>? _patientRepository;
 
     public GetAppointmentsQueryHandler(
         IRepository<Appointment> appointmentRepository,
-        IClinicContext clinicContext)
+        IClinicContext clinicContext,
+        IRepository<Patient>? patientRepository = null)
     {
         _appointmentRepository = appointmentRepository;
         _clinicContext = clinicContext;
+        _patientRepository = patientRepository;
     }
 
     public async Task<IReadOnlyList<AppointmentDto>> Handle(GetAppointmentsQuery request, CancellationToken cancellationToken)
     {
+        // Do not .Include(a => a.Patient): Appointment.Patient is inferred as required (non-nullable PatientId),
+        // which combined with Patient's global query filter would drop appointments whose Patient is soft-deleted or absent.
         var query = _appointmentRepository.Query(a => a.ClinicId == _clinicContext.ClinicId)
-            .Include(a => a.Patient)
+            .AsNoTracking()
             .AsQueryable();
 
         if (request.StartDate.HasValue || request.EndDate.HasValue)
@@ -171,6 +176,19 @@ public sealed class GetAppointmentsQueryHandler : IRequestHandler<GetAppointment
             .OrderBy(a => a.ScheduledAt)
             .ToListAsync(cancellationToken);
 
-        return list.Select(AppointmentDto.From).ToList();
+        Dictionary<Guid, bool>? patientHasDob = null;
+        if (_patientRepository is not null && list.Count > 0)
+        {
+            var patientIds = list.Select(a => a.PatientId).Distinct().ToList();
+            var dobRows = await _patientRepository.Query(p => patientIds.Contains(p.Id))
+                .Select(p => new { p.Id, HasDob = p.DateOfBirth.HasValue })
+                .ToListAsync(cancellationToken);
+            patientHasDob = dobRows.ToDictionary(x => x.Id, x => x.HasDob);
+        }
+
+        return list.Select(a => AppointmentDto.From(
+            a,
+            patientHasDob is not null && patientHasDob.TryGetValue(a.PatientId, out var hasDob) ? hasDob : (bool?)null))
+            .ToList();
     }
 }
