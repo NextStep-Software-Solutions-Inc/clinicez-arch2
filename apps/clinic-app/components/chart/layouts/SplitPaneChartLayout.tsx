@@ -19,7 +19,7 @@ import type { TabOption } from '../../ui/Tabs';
 import { useBreakpoint } from '../../../utils/useBreakpoint';
 import { formatCompressedLongAge } from '../../../utils/age';
 import { formatPhilHealthPin, formatBloodTypeLabel } from '../PatientSummarySpine';
-import { selectLatestMeasuredVitals } from '../vitalsSelector';
+import { selectLatestMeasuredVitals, formatVitalsRecordedTimestamp } from '../vitalsSelector';
 import ChartLayoutSwitcher from '../ChartLayoutSwitcher';
 import ChartTabContentView from '../ChartTabContentView';
 import { PatientAvatar } from '../../patient/PatientAvatar';
@@ -104,6 +104,7 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
   const activeNavItem = navItems.find((item: NavItemMeta) => item.tab === activeTab);
   const allergies = patientChart?.allergies || [];
   const latestVitals = selectLatestMeasuredVitals(patientChart?.vitalsHistory);
+  const latestVitalsTimestampLabel = formatVitalsRecordedTimestamp(latestVitals?.recordedAt);
 
   return (
     <View
@@ -268,33 +269,47 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                     <Icon name="arrowRight" size={12} color={theme.colors.primaryDark} />
                   </View>
                 </View>
-                <View style={styles.vitalsBox}>
-                  <View style={styles.vitalMetric}>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>BP</ThemedText>
-                    <ThemedText variant="smallBold" color={theme.colors.text}>
-                      {latestVitals.systolicBp && latestVitals.diastolicBp
-                        ? `${latestVitals.systolicBp}/${latestVitals.diastolicBp}`
-                        : '—'}
-                    </ThemedText>
+                <View style={styles.vitalsBoxWrapper}>
+                  <View style={styles.vitalsBoxRow}>
+                    <View style={styles.vitalMetric}>
+                      <ThemedText variant="caption" color={theme.colors.textSecondary}>BP</ThemedText>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>
+                        {latestVitals.systolicBp && latestVitals.diastolicBp
+                          ? `${latestVitals.systolicBp}/${latestVitals.diastolicBp}`
+                          : '—'}
+                      </ThemedText>
+                    </View>
+                    <View style={styles.vitalMetric}>
+                      <ThemedText variant="caption" color={theme.colors.textSecondary}>HR</ThemedText>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>
+                        {latestVitals.heartRateBpm ? `${latestVitals.heartRateBpm} bpm` : '—'}
+                      </ThemedText>
+                    </View>
+                    <View style={styles.vitalMetric}>
+                      <ThemedText variant="caption" color={theme.colors.textSecondary}>Temp</ThemedText>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>
+                        {latestVitals.temperatureCelsius ? `${latestVitals.temperatureCelsius}°C` : '—'}
+                      </ThemedText>
+                    </View>
+                    <View style={styles.vitalMetric}>
+                      <ThemedText variant="caption" color={theme.colors.textSecondary}>SpO2</ThemedText>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>
+                        {latestVitals.oxygenSaturationPercent ? `${latestVitals.oxygenSaturationPercent}%` : '—'}
+                      </ThemedText>
+                    </View>
                   </View>
-                  <View style={styles.vitalMetric}>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>HR</ThemedText>
-                    <ThemedText variant="smallBold" color={theme.colors.text}>
-                      {latestVitals.heartRateBpm ? `${latestVitals.heartRateBpm} bpm` : '—'}
+                  {latestVitalsTimestampLabel ? (
+                    <ThemedText
+                      variant="caption"
+                      color={theme.colors.textMuted}
+                      numberOfLines={1}
+                      style={styles.vitalsTimestamp}
+                      testID="split-pane-latest-vitals-timestamp"
+                    >
+                      {latestVitalsTimestampLabel}
+                      {latestVitals.recordedByNurseName ? ` by ${latestVitals.recordedByNurseName}` : ''}
                     </ThemedText>
-                  </View>
-                  <View style={styles.vitalMetric}>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>Temp</ThemedText>
-                    <ThemedText variant="smallBold" color={theme.colors.text}>
-                      {latestVitals.temperatureCelsius ? `${latestVitals.temperatureCelsius}°C` : '—'}
-                    </ThemedText>
-                  </View>
-                  <View style={styles.vitalMetric}>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>SpO2</ThemedText>
-                    <ThemedText variant="smallBold" color={theme.colors.text}>
-                      {latestVitals.oxygenSaturationPercent ? `${latestVitals.oxygenSaturationPercent}%` : '—'}
-                    </ThemedText>
-                  </View>
+                  ) : null}
                 </View>
               </Pressable>
             ) : null}
@@ -600,15 +615,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 2,
   },
-  vitalsBox: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  vitalsBoxWrapper: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radii.md,
     borderWidth: 1,
     borderColor: theme.colors.borderLight,
     padding: theme.spacing.sm,
+    gap: theme.spacing.xs,
     ...theme.shadows.sm,
+  },
+  vitalsBoxRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  vitalsTimestamp: {
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.borderLight,
+    paddingTop: theme.spacing.xs,
+    textAlign: 'center',
   },
   vitalMetric: {
     alignItems: 'center',
@@ -677,6 +701,8 @@ const styles = StyleSheet.create({
   },
   canvasContainer: {
     flex: 1,
+    minHeight: 0,
+    minWidth: 0,
     display: 'flex',
     flexDirection: 'column',
     backgroundColor: theme.colors.background,

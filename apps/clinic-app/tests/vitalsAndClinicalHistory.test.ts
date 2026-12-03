@@ -192,7 +192,10 @@ const {
   evaluateRespiratoryRate,
   evaluateTemperature,
   evaluateOxygenSat,
+  formatVitalsRecordedTimestamp,
 } = await import('../components/chart');
+const { clinicService } = await import('../services/clinicService');
+const { default: NursePreAssessmentCard } = await import('../components/consultation/NursePreAssessmentCard');
 const { default: ChartTabContentView } = await import('../components/chart/ChartTabContentView');
 const { default: EditVitalsModal } = await import('../components/consultation/EditVitalsModal');
 
@@ -1799,5 +1802,195 @@ describe('Milestone M3 Clinic App — Vitals & Clinical History Suite', () => {
       const expectedCy = 24 + 258 - ((val - whrOMin) / (whrOMax - whrOMin)) * 258;
       expect(whrCys[idx]).toBeCloseTo(expectedCy, 1);
     });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 7. Regression Tests: Vitals Vertical Scroll, Server-Side PDF & Triage Date
+  // ---------------------------------------------------------------------------
+
+  test('7.1 VitalsHistoryTab renders a vertical ScrollView across active, loading, and error states and inside all PatientChartModal layouts', () => {
+    const activeHtml = renderToStaticMarkup(
+      React.createElement(VitalsHistoryTab, {
+        patient: mockPatient,
+        patientId: mockPatient.id,
+        patientChart: richPatientChart,
+      })
+    );
+    expect(activeHtml).toContain('data-component="ScrollView"');
+    expect(activeHtml).toContain('data-testid="vitals-history-scroll-view"');
+
+    const loadingHtml = renderToStaticMarkup(
+      React.createElement(VitalsHistoryTab, {
+        patient: mockPatient,
+        loading: true,
+      })
+    );
+    expect(loadingHtml).toContain('data-component="ScrollView"');
+
+    const errorHtml = renderToStaticMarkup(
+      React.createElement(VitalsHistoryTab, {
+        patient: mockPatient,
+        error: 'Network timeout',
+      })
+    );
+    expect(errorHtml).toContain('data-component="ScrollView"');
+
+    for (const preferredLayout of ['modal', 'drawer', 'split'] as const) {
+      const modalHtml = renderToStaticMarkup(
+        React.createElement(PatientChartModal, {
+          visible: true,
+          patient: mockPatient,
+          patientChart: richPatientChart,
+          initialTab: 'vitals',
+          preferredLayout,
+          onClose: () => {},
+        })
+      );
+      expect(modalHtml).toContain('data-testid="vitals-history-scroll-view"');
+    }
+  });
+
+  test('7.2 Print PDF and Summary PDF use server-side PDF endpoint in both PatientChartModal and Consultations workspace', () => {
+    const flowsheetUrl = clinicService.getPatientVitalsPdfUrl('pat-vitals-001', {
+      mode: 'vitals_flowsheet',
+      range: '30d',
+      includeTriageClinic: true,
+      includeBpLogs: false,
+      includePeriProcedural: false,
+    });
+    expect(flowsheetUrl).toContain('/patients/pat-vitals-001/vitals/pdf');
+    expect(flowsheetUrl).toContain('mode=vitals_flowsheet');
+    expect(flowsheetUrl).toContain('range=30d');
+    expect(flowsheetUrl).toContain('includeTriageClinic=true');
+    expect(flowsheetUrl).toContain('includeBpLogs=false');
+    expect(flowsheetUrl).toContain('includePeriProcedural=false');
+
+    const summaryUrl = clinicService.getPatientVitalsPdfUrl('pat-vitals-001', {
+      mode: 'comprehensive_summary',
+      range: 'all',
+      includePeriProcedural: true,
+    });
+    expect(summaryUrl).toContain('/patients/pat-vitals-001/vitals/pdf');
+    expect(summaryUrl).toContain('mode=comprehensive_summary');
+    expect(summaryUrl).toContain('includePeriProcedural=true');
+
+    const clinicAppRoot = path.resolve(import.meta.dir, '..');
+    const vitalsTabSrc = fs.readFileSync(
+      path.join(clinicAppRoot, 'components/chart/vitals/VitalsHistoryTab.tsx'),
+      'utf8'
+    );
+    expect(vitalsTabSrc).toContain('clinicService.getPatientVitalsPdfUrl');
+    expect(vitalsTabSrc).toContain("openDocument(url, 'application/pdf', fileName)");
+    expect(vitalsTabSrc).not.toContain('printVitalsFlowsheetPdf(');
+
+    const chartTabContentSrc = fs.readFileSync(
+      path.join(clinicAppRoot, 'components/chart/ChartTabContentView.tsx'),
+      'utf8'
+    );
+    expect(chartTabContentSrc).toContain('patientId={patient?.id}');
+
+    const consultationsSrc = fs.readFileSync(
+      path.join(clinicAppRoot, 'navigation/screens/Consultations.screen.tsx'),
+      'utf8'
+    );
+    expect(consultationsSrc).toContain('patientId={selectedPatient?.patientId || patientRecord?.id}');
+  });
+
+  test('7.3 Latest Triage Vitals shows time-only for today and includes date when older than today in both PatientChartModal and Consultation workspace', () => {
+    const refNow = new Date('2026-12-03T05:42:00Z'); // Dec 3, 2026 01:42 PM Asia/Manila
+
+    // Same calendar day in Asia/Manila -> time only
+    const sameDayFormatted = formatVitalsRecordedTimestamp('2026-12-03T01:31:00Z', {
+      now: refNow,
+      timeZoneId: 'Asia/Manila',
+      dateFormat: 'MMM d, yyyy',
+      timeFormat: '12h',
+    });
+    expect(sameDayFormatted).toBe('09:31 AM');
+
+    // Yesterday in Asia/Manila -> date + time
+    const yesterdayFormatted = formatVitalsRecordedTimestamp('2026-12-02T01:31:00Z', {
+      now: refNow,
+      timeZoneId: 'Asia/Manila',
+      dateFormat: 'MMM d, yyyy',
+      timeFormat: '12h',
+    });
+    expect(yesterdayFormatted).toBe('Dec 2, 2026 • 09:31 AM');
+
+    // Multiple days old -> date + time
+    const olderFormatted = formatVitalsRecordedTimestamp('2026-11-28T06:15:00Z', {
+      now: refNow,
+      timeZoneId: 'Asia/Manila',
+      dateFormat: 'MMM d, yyyy',
+      timeFormat: '12h',
+    });
+    expect(olderFormatted).toBe('Nov 28, 2026 • 02:15 PM');
+
+    // Date-only string -> date only without fabricated clock time
+    const dateOnly = formatVitalsRecordedTimestamp('2026-11-28', {
+      now: refNow,
+      timeZoneId: 'Asia/Manila',
+      dateFormat: 'MMM d, yyyy',
+    });
+    expect(dateOnly).toBe('Nov 28, 2026');
+
+    // Invalid timestamp -> null
+    expect(formatVitalsRecordedTimestamp('not-a-date')).toBeNull();
+
+    // Render PatientSummarySpine (shared by PatientChartModal & Consultation workspace) with a multi-day-old vitals reading
+    const oldVitals: TriageVitals = {
+      ...triageVitals2,
+      recordedAt: '2025-05-14T01:31:00Z', // Always older than today
+      recordedByNurseName: 'Justine Mae Tabasan',
+    };
+    const spineHtml = renderToStaticMarkup(
+      React.createElement(PatientSummarySpine, {
+        variant: 'workstation',
+        patient: mockPatient,
+        chart: { ...richPatientChart, vitalsHistory: [oldVitals] },
+        vitals: oldVitals,
+      })
+    );
+    expect(spineHtml).toContain('May 14, 2025');
+    expect(spineHtml).toContain('09:31 AM');
+    expect(spineHtml).toContain('Justine Mae Tabasan');
+
+    // Render SplitPaneChartLayout (PatientChartModal split view) with older vitals
+    const splitHtml = renderToStaticMarkup(
+      React.createElement(SplitPaneChartLayout, {
+        patient: mockPatient,
+        patientChart: { ...richPatientChart, vitalsHistory: [oldVitals] },
+        activeTab: 'vitals',
+        onTabChange: () => {},
+        onClose: () => {},
+        onEditDemographics: () => {},
+        currentLayout: 'split',
+        onSwitchLayout: () => {},
+      })
+    );
+    expect(splitHtml).toContain('data-testid="split-pane-latest-vitals-timestamp"');
+    expect(splitHtml).toContain('May 14, 2025');
+
+    // Render NursePreAssessmentCard (Consultation workspace) with older vitals
+    const preAssessHtml = renderToStaticMarkup(
+      React.createElement(NursePreAssessmentCard, {
+        vitals: {
+          ...oldVitals,
+          preAssessmentNotes: 'Patient reports intermittent dizziness.',
+          triageAcuityReason: 'Urgent',
+        },
+      })
+    );
+    expect(preAssessHtml).toContain('May 14, 2025');
+    expect(preAssessHtml).toContain('09:31 AM');
+
+    // Consultation workspace passes latestDisplayedVitals to PatientSummarySpine and uses formatVitalsRecordedTimestamp
+    const clinicAppRoot = path.resolve(import.meta.dir, '..');
+    const consultationsSrc = fs.readFileSync(
+      path.join(clinicAppRoot, 'navigation/screens/Consultations.screen.tsx'),
+      'utf8'
+    );
+    expect(consultationsSrc).toContain('formatVitalsRecordedTimestamp(latestDisplayedVitals.recordedAt)');
+    expect(consultationsSrc).toContain('vitals={latestDisplayedVitals}');
   });
 });

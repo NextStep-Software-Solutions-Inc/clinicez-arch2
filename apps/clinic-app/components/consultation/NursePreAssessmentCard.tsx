@@ -6,6 +6,7 @@ import MarkdownText from '../ui/MarkdownText';
 import Badge from '../ui/Badge';
 import { theme } from '../../constants/theme';
 import type { TriageVitals } from '../../services/clinicService';
+import { formatVitalsRecordedTimestamp } from '../chart/vitalsSelector';
 
 export interface NursePreAssessmentCardProps {
   vitals: TriageVitals | null | undefined;
@@ -13,10 +14,7 @@ export interface NursePreAssessmentCardProps {
 }
 
 function formatRecordedTime(iso?: string | null): string | null {
-  if (!iso) return null;
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return formatVitalsRecordedTimestamp(iso);
 }
 
 export default function NursePreAssessmentCard({

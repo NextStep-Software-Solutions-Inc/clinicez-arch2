@@ -11,7 +11,12 @@ import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Icon, Skeleton, Button } from '../ui';
 import { CollapsibleSection, RotatingChevron, ensureChartMotionStyles } from './chartMotion';
 import { collectOngoingMedications, formatOngoingMedicationLabel } from './ongoingMedications';
-import { selectLatestMeasuredVitals, resolveVitalMetrics } from './vitalsSelector';
+import {
+  selectLatestMeasuredVitals,
+  resolveVitalMetrics,
+  formatVitalsRecordedTimestamp,
+} from './vitalsSelector';
+export { formatVitalsRecordedTimestamp };
 import type { IconName } from '../ui/Icon';
 import type { BadgeVariant } from '../ui/Badge';
 import { formatLongAge } from '../../utils/age';
@@ -798,6 +803,8 @@ export default function PatientSummarySpine({
     </>
   );
 
+  const latestVitalsTimestampLabel = formatVitalsRecordedTimestamp(latestVitals?.recordedAt);
+
   return (
     <View style={[styles.spineContainer, hideIdentityHeader && styles.spineContainerEmbedded]}>
       {hideIdentityHeader ? (
@@ -1000,10 +1007,17 @@ export default function PatientSummarySpine({
                 </ThemedText>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm }}>
-                {latestVitals?.recordedAt ? (
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    {new Date(latestVitals.recordedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    {latestVitals.recordedByNurseName ? ` by ${latestVitals.recordedByNurseName}` : ''}
+                {latestVitalsTimestampLabel || latestVitals?.recordedByNurseName ? (
+                  <ThemedText
+                    variant="caption"
+                    color={theme.colors.textMuted}
+                    testID="latest-triage-vitals-timestamp"
+                  >
+                    {latestVitalsTimestampLabel && latestVitals?.recordedByNurseName
+                      ? `${latestVitalsTimestampLabel} by ${latestVitals.recordedByNurseName}`
+                      : latestVitalsTimestampLabel
+                        ? latestVitalsTimestampLabel
+                        : `Recorded by ${latestVitals?.recordedByNurseName}`}
                   </ThemedText>
                 ) : null}
                 {onPressViewVitalsHistory ? (

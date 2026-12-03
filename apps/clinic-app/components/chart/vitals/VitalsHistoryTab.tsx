@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import {
   buildNcdRiskTrajectory,
-  derivePhysicalExamInsights,
   extractAdolescentHeadsssHistory,
   extractObGyneAntenatalSeries,
   extractPediatricMilestonesHistory,
@@ -17,9 +16,11 @@ import {
 } from '@shared/safe';
 import { theme } from '../../../constants/theme';
 import { useIsolatedActionState } from '../../../hooks/useIsolatedActionState';
-import type { ClinicPatient, PatientChart } from '../../../services/clinicService';
+import { clinicService, type ClinicPatient, type PatientChart } from '../../../services/clinicService';
+import { openDocument } from '../../../services/documentOpener';
 import { calculateChronologicalAge } from '../../../utils/age';
-import { printVitalsFlowsheetPdf, type PrintLetterhead } from '../../../utils/printHelper';
+import { notify } from '../../../utils/feedback';
+import type { PrintLetterhead } from '../../../utils/printHelper';
 import {
   Button,
   Chip,
@@ -47,6 +48,7 @@ export type VitalsPresentationView = 'overview' | 'trends' | 'flowsheet' | 'rang
 
 export interface VitalsHistoryTabProps {
   patient?: ClinicPatient | null;
+  patientId?: string;
   patientChart?: PatientChart | null;
   loading?: boolean;
   error?: string | null;
@@ -69,6 +71,7 @@ const TIME_RANGE_OPTIONS: ReadonlyArray<{ value: VitalTimeRange; label: string }
 
 export default function VitalsHistoryTab({
   patient,
+  patientId,
   patientChart,
   loading = false,
   error = null,
@@ -76,7 +79,7 @@ export default function VitalsHistoryTab({
   initialSection = 'vitals',
   onSectionChange,
   onPressRecordVitals,
-  letterhead,
+  letterhead: _letterhead,
   ageYears: ageYearsProp,
   sex: sexProp,
 }: VitalsHistoryTabProps) {
@@ -234,39 +237,52 @@ export default function VitalsHistoryTab({
     [sourceFilteredReadings, resolvedAgeYears, resolvedSex, includePeriProcedural]
   );
 
+  const resolvedPatientId = patientId || patient?.id || patientChart?.patientId;
+
   const handlePrintPdf = async (mode: 'vitals_flowsheet' | 'comprehensive_summary') => {
+    if (!resolvedPatientId) {
+      notify.error('Unable to generate PDF', {
+        description: 'Patient record ID is missing.',
+      });
+      return;
+    }
     const actionKey =
       mode === 'comprehensive_summary' ? 'print-comprehensive-pdf' : 'print-vitals-pdf';
     await runAction(actionKey, async () => {
-      const rangeLabel =
-        TIME_RANGE_OPTIONS.find((t) => t.value === timeRange)?.label ?? 'All';
-      await printVitalsFlowsheetPdf(
-        {
-          mode,
-          patientName: patient?.fullName || patientChart?.patientName || 'Patient',
-          patientCode: patient?.patientCode ?? null,
-          patientAge: resolvedAgeYears ?? null,
-          patientSex: resolvedSex ?? null,
-          ageYears: resolvedAgeYears,
-          timeRangeLabel: rangeLabel,
-          includePeriProcedural,
-          readings: sourceFilteredReadings,
-          insights: vitalsInsights,
-          physicalExams: mode === 'comprehensive_summary' ? normalizedExams : undefined,
-          physicalExamInsights:
-            mode === 'comprehensive_summary'
-              ? derivePhysicalExamInsights(normalizedExams)
-              : undefined,
-        },
-        letterhead
-      );
+      const url = clinicService.getPatientVitalsPdfUrl(resolvedPatientId, {
+        mode,
+        range: timeRange,
+        includeTriageClinic: showTriageClinic,
+        includeBpLogs: showBpLogs,
+        includePeriProcedural,
+      });
+      const safeCode = (
+        patient?.patientCode ||
+        patientChart?.demographics?.patientCode ||
+        resolvedPatientId
+      ).replace(/[^a-zA-Z0-9_-]/g, '');
+      const fileName =
+        mode === 'comprehensive_summary'
+          ? `VitalsSummary-${safeCode}.pdf`
+          : `VitalsFlowsheet-${safeCode}.pdf`;
+      const opened = await openDocument(url, 'application/pdf', fileName);
+      if (!opened) {
+        notify.error('Could not generate PDF', {
+          description: 'The server could not generate or open the vitals PDF file. Please try again.',
+        });
+      }
     });
   };
 
   // State 1: Loading
   if (loading) {
     return (
-      <View style={styles.container}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.contentContainer}
+        nestedScrollEnabled
+        showsVerticalScrollIndicator
+      >
         <Skeleton width="65%" height={theme.sizes.controlMd} radius={theme.radii.md} />
         <View style={styles.skeletonGrid}>
           <Skeleton width="31%" height={120} radius={theme.radii.md} />
@@ -274,88 +290,108 @@ export default function VitalsHistoryTab({
           <Skeleton width="31%" height={120} radius={theme.radii.md} />
         </View>
         <SkeletonList rows={4} rowHeight={64} />
-      </View>
+      </ScrollView>
     );
   }
 
   // State 2: Error
   if (error) {
     return (
-      <ErrorState
-        title="Unable to Load Vitals & Exams"
-        message={error}
-        onRetry={onRetry}
-        retryLabel="Retry"
-      />
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.contentContainer}
+        nestedScrollEnabled
+        showsVerticalScrollIndicator
+      >
+        <ErrorState
+          title="Unable to Load Vitals & Exams"
+          message={error}
+          onRetry={onRetry}
+          retryLabel="Retry"
+        />
+      </ScrollView>
     );
   }
 
   // State 3/4: Active
   return (
-    <View style={styles.container}>
-      {/* Domain Sub-Section Navigation */}
-      <View style={styles.domainHeader}>
-        <Tabs<VitalsHistorySection>
-          variant="underline"
-          size="md"
-          value={effectiveSection}
-          onChange={handleSectionChange}
-          options={sectionOptions}
-          accessibilityLabel="Vitals and clinical history domains"
-        />
-      </View>
+    <>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.contentContainer}
+        nestedScrollEnabled
+        showsVerticalScrollIndicator
+        testID="vitals-history-scroll-view"
+      >
+        {/* Domain Sub-Section Navigation */}
+        <View style={styles.domainHeader}>
+          <Tabs<VitalsHistorySection>
+            variant="underline"
+            size="md"
+            value={effectiveSection}
+            onChange={handleSectionChange}
+            options={sectionOptions}
+            accessibilityLabel="Vitals and clinical history domains"
+          />
+        </View>
 
-      {effectiveSection === 'vitals' ? (
-        <View style={styles.sectionBody}>
-          {/* Vitals Toolbar */}
-          <View style={styles.toolbarCard}>
-            <View style={styles.toolbarRow}>
-              <Tabs<VitalsPresentationView>
-                variant="segmented"
-                size="sm"
-                value={presentationView}
-                onChange={setPresentationView}
-                options={[
-                  { value: 'overview', label: 'Overview', icon: 'grid' },
-                  { value: 'trends', label: 'Trends', icon: 'chart' },
-                  { value: 'flowsheet', label: 'Flowsheet', icon: 'table' },
-                  { value: 'ranges', label: 'Ranges', icon: 'sliders' },
-                  { value: 'timeline', label: 'Timeline', icon: 'clock' },
-                ]}
-              />
-
-              <View style={styles.actionsRow}>
-                {onPressRecordVitals ? (
-                  <Button
-                    title="Record Vitals"
-                    variant="primary"
-                    size="sm"
-                    icon="plus"
-                    onPress={onPressRecordVitals}
-                  />
-                ) : null}
-                <Button
-                  title={isBusy('print-vitals-pdf') ? 'Preparing...' : 'Print PDF'}
-                  variant="secondary"
+        {effectiveSection === 'vitals' ? (
+          <View style={styles.sectionBody}>
+            {/* Vitals Toolbar */}
+            <View style={styles.toolbarCard}>
+              <View style={styles.toolbarRow}>
+                <Tabs<VitalsPresentationView>
+                  variant="segmented"
                   size="sm"
-                  icon="printer"
-                  loading={isBusy('print-vitals-pdf')}
-                  disabled={isBusy('print-vitals-pdf') || sourceFilteredReadings.length === 0}
-                  onPress={() => handlePrintPdf('vitals_flowsheet')}
+                  value={presentationView}
+                  onChange={setPresentationView}
+                  options={[
+                    { value: 'overview', label: 'Overview', icon: 'grid' },
+                    { value: 'trends', label: 'Trends', icon: 'chart' },
+                    { value: 'flowsheet', label: 'Flowsheet', icon: 'table' },
+                    { value: 'ranges', label: 'Ranges', icon: 'sliders' },
+                    { value: 'timeline', label: 'Timeline', icon: 'clock' },
+                  ]}
                 />
-                {normalizedExams.length > 0 ? (
+
+                <View style={styles.actionsRow}>
+                  {onPressRecordVitals ? (
+                    <Button
+                      title="Record Vitals"
+                      variant="primary"
+                      size="sm"
+                      icon="plus"
+                      onPress={onPressRecordVitals}
+                    />
+                  ) : null}
                   <Button
-                    title={isBusy('print-comprehensive-pdf') ? 'Preparing...' : 'Summary PDF'}
-                    variant="ghost"
+                    title={isBusy('print-vitals-pdf') ? 'Preparing...' : 'Print PDF'}
+                    variant="secondary"
                     size="sm"
-                    icon="fileOutput"
-                    loading={isBusy('print-comprehensive-pdf')}
-                    disabled={isBusy('print-comprehensive-pdf')}
-                    onPress={() => handlePrintPdf('comprehensive_summary')}
+                    icon="printer"
+                    testID="vitals-print-pdf-btn"
+                    loading={isBusy('print-vitals-pdf')}
+                    disabled={
+                      isBusy('print-vitals-pdf') ||
+                      !resolvedPatientId ||
+                      sourceFilteredReadings.length === 0
+                    }
+                    onPress={() => handlePrintPdf('vitals_flowsheet')}
                   />
-                ) : null}
+                  {normalizedExams.length > 0 ? (
+                    <Button
+                      title={isBusy('print-comprehensive-pdf') ? 'Preparing...' : 'Summary PDF'}
+                      variant="ghost"
+                      size="sm"
+                      icon="fileOutput"
+                      testID="vitals-summary-pdf-btn"
+                      loading={isBusy('print-comprehensive-pdf')}
+                      disabled={isBusy('print-comprehensive-pdf') || !resolvedPatientId}
+                      onPress={() => handlePrintPdf('comprehensive_summary')}
+                    />
+                  ) : null}
+                </View>
               </View>
-            </View>
 
             <View style={styles.filtersRow}>
               <View style={styles.filterGroup}>
@@ -495,6 +531,7 @@ export default function VitalsHistoryTab({
       {effectiveSection === 'specialty' ? (
         <SpecialtyHistoryView consultations={consultations} />
       ) : null}
+      </ScrollView>
 
       <VitalReadingDetailDrawer
         visible={Boolean(inspectedReading)}
@@ -502,13 +539,18 @@ export default function VitalsHistoryTab({
         ageYears={resolvedAgeYears}
         onClose={() => setInspectedReading(null)}
       />
-    </View>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
+    flex: 1,
+    minHeight: 0,
+  },
+  contentContainer: {
     gap: theme.spacing.md,
+    paddingBottom: theme.spacing.lg,
   },
   skeletonGrid: {
     flexDirection: 'row',

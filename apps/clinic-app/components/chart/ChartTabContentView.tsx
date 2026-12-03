@@ -84,6 +84,7 @@ export default function ChartTabContentView(props: ChartLayoutProps) {
       {activeTab === 'vitals' && (
         <VitalsHistoryTab
           patient={patient}
+          patientId={patient?.id}
           patientChart={patientChart}
           loading={loadingChart}
           error={chartError}

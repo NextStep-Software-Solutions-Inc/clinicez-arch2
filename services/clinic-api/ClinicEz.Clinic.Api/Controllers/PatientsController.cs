@@ -1,16 +1,22 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Authorization;
+using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Allergies.Dtos;
 using ClinicEz.Clinic.Application.Features.Patients.Commands;
 using ClinicEz.Clinic.Application.Features.Patients.DTOs;
 using ClinicEz.Clinic.Application.Features.Patients.Queries;
 using ClinicEz.Clinic.Domain.Constants;
+using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace ClinicEz.Clinic.Api.Controllers;
 
@@ -19,10 +25,48 @@ namespace ClinicEz.Clinic.Api.Controllers;
 public sealed class PatientsController : ControllerBase
 {
     private readonly ISender _sender;
+    private readonly IClinicDocumentPdfService? _pdfService;
+    private readonly IRepository<FacilitySettings>? _settingsRepo;
+    private readonly IRepository<StaffMember>? _staffRepo;
+    private readonly IClinicContext? _clinicContext;
 
-    public PatientsController(ISender sender)
+    public PatientsController(
+        ISender sender,
+        IClinicDocumentPdfService? pdfService = null,
+        IRepository<FacilitySettings>? settingsRepo = null,
+        IRepository<StaffMember>? staffRepo = null,
+        IClinicContext? clinicContext = null)
     {
         _sender = sender;
+        _pdfService = pdfService;
+        _settingsRepo = settingsRepo;
+        _staffRepo = staffRepo;
+        _clinicContext = clinicContext;
+    }
+
+    private async Task<string> ResolvePreparedByNameAsync(CancellationToken ct)
+    {
+        if (_clinicContext?.StaffId is { } staffId && staffId != Guid.Empty && _staffRepo != null)
+        {
+            var staff = await _staffRepo.Query()
+                .Where(s => s.Id == staffId)
+                .Select(s => new { s.Title, s.FirstName, s.LastName })
+                .FirstOrDefaultAsync(ct);
+
+            if (staff != null)
+            {
+                var full = $"{staff.Title} {staff.FirstName} {staff.LastName}".Trim();
+                if (!string.IsNullOrWhiteSpace(full)) return full;
+            }
+        }
+
+        var claimName = User?.FindFirst("name")?.Value ?? _clinicContext?.StaffName ?? User?.Identity?.Name;
+        if (!string.IsNullOrWhiteSpace(claimName) && !Guid.TryParse(claimName, out _))
+        {
+            return claimName;
+        }
+
+        return "Clinic Staff";
     }
 
     [HttpGet]
@@ -257,6 +301,50 @@ public sealed class PatientsController : ControllerBase
     {
         var result = await _sender.Send(new GetPatientChartQuery(id), ct);
         return Ok(ApiResponse<PatientChartDto>.Success(result));
+    }
+
+    [HttpGet("{id:guid}/vitals/pdf")]
+    [HasPermission(ClinicPermissions.ConsultationsRead)]
+    public async Task<IActionResult> DownloadVitalsFlowsheetPdf(
+        Guid id,
+        [FromQuery] string mode = "vitals_flowsheet",
+        [FromQuery] string range = "all",
+        [FromQuery] bool includeTriageClinic = true,
+        [FromQuery] bool includeBpLogs = true,
+        [FromQuery] bool includePeriProcedural = false,
+        CancellationToken ct = default)
+    {
+        if (_pdfService == null)
+        {
+            return StatusCode(503, "Document generation service is unavailable.");
+        }
+
+        var chart = await _sender.Send(new GetPatientChartQuery(id), ct);
+        var settings = (_settingsRepo != null ? await _settingsRepo.Query().FirstOrDefaultAsync(ct) : null) ?? new FacilitySettings
+        {
+            TenantId = _clinicContext?.TenantId ?? "default",
+            ClinicId = _clinicContext?.ClinicId ?? Guid.Empty,
+            ClinicName = "Clinic EZ Partner Medical Clinic"
+        };
+
+        var preparedBy = await ResolvePreparedByNameAsync(ct);
+        var pdfOptions = new VitalsFlowsheetPdfOptions(
+            Mode: mode,
+            Range: range,
+            IncludeTriageClinic: includeTriageClinic,
+            IncludeBpLogs: includeBpLogs,
+            IncludePeriProcedural: includePeriProcedural);
+
+        var pdfBytes = _pdfService.GenerateVitalsFlowsheetPdf(chart, settings, pdfOptions, preparedBy);
+        var rawToken = !string.IsNullOrWhiteSpace(chart.Demographics?.PatientCode)
+            ? chart.Demographics!.PatientCode!
+            : id.ToString("N")[..8];
+        var safeToken = Regex.Replace(rawToken, @"[^a-zA-Z0-9_-]", "");
+        if (string.IsNullOrWhiteSpace(safeToken)) safeToken = id.ToString("N")[..8];
+
+        var prefix = pdfOptions.IsComprehensiveSummary ? "VitalsSummary" : "VitalsFlowsheet";
+        var fileName = $"{prefix}-{safeToken}-{DateTime.UtcNow:yyyyMMdd}.pdf";
+        return File(pdfBytes, "application/pdf", fileName);
     }
 
     [HttpPost("bulk")]

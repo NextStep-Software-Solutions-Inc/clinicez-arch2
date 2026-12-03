@@ -5671,6 +5671,32 @@ export const clinicService = {
     return clinicApiUrl(`/documents/referrals/${id}/pdf${qs}`);
   },
 
+  getPatientVitalsPdfUrl(
+    patientId: string,
+    options?: {
+      mode?: 'vitals_flowsheet' | 'comprehensive_summary';
+      range?: '7d' | '30d' | '90d' | '1y' | 'all';
+      includeTriageClinic?: boolean;
+      includeBpLogs?: boolean;
+      includePeriProcedural?: boolean;
+    }
+  ): string {
+    const params = new URLSearchParams();
+    if (options?.mode) params.set('mode', options.mode);
+    if (options?.range) params.set('range', options.range);
+    if (options?.includeTriageClinic !== undefined) {
+      params.set('includeTriageClinic', String(options.includeTriageClinic));
+    }
+    if (options?.includeBpLogs !== undefined) {
+      params.set('includeBpLogs', String(options.includeBpLogs));
+    }
+    if (options?.includePeriProcedural !== undefined) {
+      params.set('includePeriProcedural', String(options.includePeriProcedural));
+    }
+    const qs = params.toString();
+    return clinicApiUrl(`/patients/${encodeURIComponent(patientId)}/vitals/pdf${qs ? `?${qs}` : ''}`);
+  },
+
 
   // Records & Attachments
   async uploadRecordAttachment(payload: {

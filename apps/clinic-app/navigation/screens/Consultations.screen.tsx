@@ -58,7 +58,11 @@ import {
   type VitalsHistorySection,
 } from '../../components/chart';
 import { filterPastDraftConsultations } from '../../components/chart/encountersTimelineModel';
-import { hasMeasuredVitals, selectLatestMeasuredVitals } from '../../components/chart/vitalsSelector';
+import {
+  formatVitalsRecordedTimestamp,
+  hasMeasuredVitals,
+  selectLatestMeasuredVitals,
+} from '../../components/chart/vitalsSelector';
 import type {
   DentalToothRecord,
   VisitWorkflowMode,
@@ -744,20 +748,7 @@ export default function ConsultationsScreen() {
       matchedHistoryEntry?.recordedByNurseName?.trim() ||
       (matchedStaff ? formatStaffName(matchedStaff) : null);
 
-    let whenLabel: string | null = null;
-    if (latestDisplayedVitals.recordedAt) {
-      const recordedYmd = formatClinicDate(latestDisplayedVitals.recordedAt, {
-        dateFormat: 'yyyy-MM-dd',
-        fallback: '',
-      });
-      const timeStr = formatClinicTime(latestDisplayedVitals.recordedAt, { fallback: '' });
-      if (recordedYmd && recordedYmd !== getManilaTodayStr()) {
-        const dateStr = formatClinicDate(latestDisplayedVitals.recordedAt, { fallback: '' });
-        whenLabel = dateStr && timeStr ? `${dateStr} • ${timeStr}` : dateStr || timeStr || null;
-      } else if (timeStr) {
-        whenLabel = timeStr;
-      }
-    }
+    const whenLabel = formatVitalsRecordedTimestamp(latestDisplayedVitals.recordedAt);
 
     if (whenLabel && recorderName) {
       return `${whenLabel} by ${recorderName}`;
@@ -5666,6 +5657,7 @@ export default function ConsultationsScreen() {
       {activeChartTab === 'vitals' && (
         <VitalsHistoryTab
           patient={patientRecord}
+          patientId={selectedPatient?.patientId || patientRecord?.id}
           patientChart={patientChart}
           loading={contextLoading}
           error={recordError}
@@ -7860,7 +7852,7 @@ export default function ConsultationsScreen() {
                   createdAt: '',
                 }}
                 chart={patientChart}
-                vitals={vitals}
+                vitals={latestDisplayedVitals}
                 problems={activeSpineProblems}
                 activePrescriptions={activeSpinePrescriptions}
                 queueTicket={selectedPatient.queueNumber}
@@ -10012,6 +10004,7 @@ const styles = StyleSheet.create({
   longitudinalChartContainer: {
     gap: theme.spacing.md,
     width: '100%',
+    minWidth: 0,
   },
   credentialBadgesRow: {
     flexDirection: 'row',

@@ -5,6 +5,8 @@ using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Billing.DTOs;
 using ClinicEz.Clinic.Application.Features.LabOrders.Queries;
+using ClinicEz.Clinic.Application.Features.Patients.DTOs;
+using ClinicEz.Clinic.Application.Features.Patients.Helpers;
 using ClinicEz.Clinic.Application.Features.Prescriptions.DTOs;
 using ClinicEz.Clinic.Application.Features.Reports.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
@@ -2936,6 +2938,513 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         });
 
         return doc.GeneratePdf();
+    }
+
+    public byte[] GenerateVitalsFlowsheetPdf(
+        PatientChartDto chart,
+        FacilitySettings settings,
+        VitalsFlowsheetPdfOptions? options = null,
+        string? preparedByName = null)
+    {
+        var config = MapToReportTenantConfig(settings);
+        var primaryColor = config.GetSafePrimaryColorHex();
+
+        var issuedAt = DateTime.UtcNow;
+        var model = VitalsFlowsheetReportBuilder.Build(chart, options, issuedAt);
+        var isComprehensive = model.Options.IsComprehensiveSummary;
+        var docTitle = isComprehensive
+            ? "COMPREHENSIVE VITALS & PHYSICAL EXAM SUMMARY"
+            : "CLINICAL VITALS FLOWSHEET";
+
+        var docCodePrefix = isComprehensive ? "VPE" : "VFL";
+        var docNumber = $"{docCodePrefix}-{(string.IsNullOrWhiteSpace(model.PatientCode) ? chart.PatientId.ToString("N")[..8].ToUpperInvariant() : model.PatientCode)}-{issuedAt:yyyyMMdd}";
+        var (preparedBy, preparedTitle, approverName, approverTitle) = ResolveReportSignatories(
+            settings,
+            "VitalsFlowsheet",
+            "Attending Physician / Clinician",
+            "Medical Records / Nursing Verification",
+            preparedByName);
+
+        var canonicalTenantId = DocumentAttestationPayloadBuilder.ResolveCanonicalTenantId(settings.TenantId, settings);
+        var digest = _securityService.ComputeDocumentDigest(
+            canonicalTenantId,
+            isComprehensive ? "VITALS-PE-SUMMARY" : "VITALS-FLOWSHEET",
+            docNumber,
+            chart.PatientId,
+            preparedBy,
+            issuedAt);
+
+        var verifyUrl = _securityService.GenerateVerificationUrl(
+            _verificationBaseUrl,
+            isComprehensive ? "vitals-summary" : "vitals-flowsheet",
+            docNumber,
+            digest);
+
+        var qrBytes = _qrCodeService.GenerateQrCodePng(verifyUrl, 4);
+
+        var generatedDisplay = ClinicTimeZoneResolver.FormatDateTime(
+            issuedAt,
+            config.TimeZoneId,
+            config.DateFormat,
+            config.TimeFormat);
+
+        var doc = Document.Create(container =>
+        {
+            container.Page(page =>
+            {
+                var pageSize = config.PaperSize switch
+                {
+                    DocumentPaperSize.A4 => PageSizes.A4,
+                    DocumentPaperSize.A5 => PageSizes.A5,
+                    _ => PageSizes.Letter
+                };
+                page.Size(pageSize.Landscape());
+
+                page.Margin(config.PageMarginMm, Unit.Millimetre);
+                page.DefaultTextStyle(x => x.FontFamily("Geist").FontSize(7.5f).FontColor("#1F2937"));
+
+                page.Header().Component(new TenantLetterheadComponent(config));
+
+                page.Content().PaddingTop(4).Column(col =>
+                {
+                    var periStatsLabel = model.Options.IncludePeriProcedural
+                        ? "Included"
+                        : "Excluded (Baseline Only)";
+                    ComposeReportBanner(
+                        col,
+                        docTitle,
+                        primaryColor,
+                        $"Window: {model.Options.RangeLabel} • Peri-Procedural in Stats: {periStatsLabel} • Generated: {generatedDisplay} • Prepared By: {preparedBy}");
+
+                    // Patient Demographics Strip
+                    col.Item().PaddingTop(5).Row(row =>
+                    {
+                        var patientSub = !string.IsNullOrWhiteSpace(model.PhilHealthNumber)
+                            ? $"PIN: {model.PhilHealthNumber}"
+                            : (!string.IsNullOrWhiteSpace(model.BloodType) ? $"Blood Type: {model.BloodType}" : null);
+                        ComposeKpiCell(row, "PATIENT NAME", model.PatientName, patientSub);
+                        ComposeKpiCell(row, "PATIENT CODE", string.IsNullOrWhiteSpace(model.PatientCode) ? "—" : model.PatientCode!,
+                            !string.IsNullOrWhiteSpace(model.BloodType) && !string.IsNullOrWhiteSpace(model.PhilHealthNumber)
+                                ? $"Blood Type: {model.BloodType}"
+                                : null);
+                        ComposeKpiCell(row, "AGE / SEX", $"{model.AgeDisplay} / {model.SexDisplay}");
+                        var readingsDisplay = isComprehensive
+                            ? $"{model.Readings.Count} ({model.PhysicalExams.Count} PE)"
+                            : model.Readings.Count.ToString();
+                        ComposeKpiCell(row, "TOTAL READINGS", readingsDisplay, $"Filter: {model.Options.RangeLabel}");
+                    });
+
+                    // Automated Clinical Insights
+                    if (model.Insights.Count > 0)
+                    {
+                        ComposeSectionTitle(col, "AUTOMATED CLINICAL INSIGHTS", primaryColor);
+                        col.Item().Column(insCol =>
+                        {
+                            insCol.Spacing(4);
+                            for (var i = 0; i < model.Insights.Count; i += 2)
+                            {
+                                var left = model.Insights[i];
+                                var right = (i + 1 < model.Insights.Count) ? model.Insights[i + 1] : null;
+                                insCol.Item().ShowEntire().Row(r =>
+                                {
+                                    r.Spacing(6);
+                                    ComposeVitalInsightCard(r.RelativeItem(), left.Severity, left.Title, left.Description);
+                                    if (right != null)
+                                    {
+                                        ComposeVitalInsightCard(r.RelativeItem(), right.Severity, right.Title, right.Description);
+                                    }
+                                    else
+                                    {
+                                        r.RelativeItem();
+                                    }
+                                });
+                            }
+                        });
+                    }
+
+                    // Chronological Vitals Flowsheet Table
+                    ComposeSectionTitle(col, "CHRONOLOGICAL VITALS FLOWSHEET", primaryColor);
+                    col.Item().Table(table =>
+                    {
+                        table.ColumnsDefinition(columns =>
+                        {
+                            columns.RelativeColumn(1.55f); // 1. Date & Source
+                            columns.RelativeColumn(1.35f); // 2. BP / MAP & PP
+                            columns.RelativeColumn(0.8f);  // 3. HR
+                            columns.RelativeColumn(0.8f);  // 4. RR
+                            columns.RelativeColumn(0.75f); // 5. SpO2
+                            columns.RelativeColumn(0.85f); // 6. Temp
+                            columns.RelativeColumn(0.95f); // 7. Glucose
+                            columns.RelativeColumn(1.2f);  // 8. Wt / Ht / BMI
+                            columns.RelativeColumn(0.65f); // 9. Pain
+                            columns.RelativeColumn(1.25f); // 10. Visual Acuity
+                            columns.RelativeColumn(1.65f); // 11. Attribution & Notes
+                        });
+
+                        table.Header(h =>
+                        {
+                            TableHeaderCell(h.Cell(), "DATE & SOURCE");
+                            TableHeaderCell(h.Cell(), "BP (mmHg) / MAP & PP");
+                            TableHeaderCell(h.Cell(), "HR");
+                            TableHeaderCell(h.Cell(), "RR");
+                            TableHeaderCell(h.Cell(), "SpO2");
+                            TableHeaderCell(h.Cell(), "TEMP");
+                            TableHeaderCell(h.Cell(), "GLUCOSE");
+                            TableHeaderCell(h.Cell(), "WT / HT / BMI");
+                            TableHeaderCell(h.Cell(), "PAIN");
+                            TableHeaderCell(h.Cell(), "VISUAL ACUITY");
+                            TableHeaderCell(h.Cell(), "ATTRIBUTION & NOTES");
+                        });
+
+                        if (model.Readings.Count == 0)
+                        {
+                            table.Cell().ColumnSpan(11).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(12).AlignCenter()
+                                .Text("No vital sign readings recorded in the selected filter window.")
+                                .Italic().FontSize(8f).FontColor("#6B7280");
+                        }
+                        else
+                        {
+                            int rowIdx = 0;
+                            foreach (var r in model.Readings)
+                            {
+                                var stripeBg = (rowIdx++ % 2 == 1) ? "#F8FAFC" : "#FFFFFF";
+                                IContainer BaseCell(IContainer c, string? overrideBg = null) => c
+                                    .Background(overrideBg ?? stripeBg)
+                                    .BorderBottom(0.5f)
+                                    .BorderColor("#E2E8F0")
+                                    .PaddingVertical(3f)
+                                    .PaddingHorizontal(3.5f);
+
+                                var recordedFormatted = ClinicTimeZoneResolver.FormatDateTime(
+                                    r.RecordedAtUtc,
+                                    config.TimeZoneId,
+                                    config.DateFormat,
+                                    config.TimeFormat);
+
+                                // 1. Date & Source
+                                BaseCell(table.Cell()).Column(c =>
+                                {
+                                    c.Item().Text(recordedFormatted).FontSize(6.5f).Bold().FontColor("#0F172A");
+                                    var srcColor = r.IsPeriProcedural ? "#A16207" : primaryColor;
+                                    c.Item().PaddingTop(1).Text(r.SourceLabel).FontSize(6f).SemiBold().FontColor(srcColor);
+                                    if (!string.IsNullOrWhiteSpace(r.ProcedureName))
+                                    {
+                                        c.Item().Text(r.ProcedureName).FontSize(5.5f).FontColor("#64748B");
+                                    }
+                                });
+
+                                // 2. BP / MAP & PP
+                                var (bpBg, _, bpFg) = ResolveVitalSeverityPalette(r.BpEval.IsAbnormal ? r.BpEval.Level : null);
+                                BaseCell(table.Cell(), r.BpEval.IsAbnormal ? bpBg : null).Column(c =>
+                                {
+                                    var bpText = (r.SystolicBp.HasValue && r.DiastolicBp.HasValue)
+                                        ? $"{r.SystolicBp}/{r.DiastolicBp}"
+                                        : "—";
+                                    c.Item().Text(bpText).FontSize(7f).Bold().FontColor(r.BpEval.IsAbnormal ? bpFg : "#0F172A");
+                                    if (r.BpEval.IsAbnormal)
+                                    {
+                                        c.Item().Text(r.BpEval.Label).FontSize(5.5f).Bold().FontColor(bpFg);
+                                    }
+                                    if (r.MeanArterialPressure.HasValue || r.PulsePressure.HasValue)
+                                    {
+                                        c.Item().Text($"MAP {r.MeanArterialPressure?.ToString() ?? "—"} / PP {r.PulsePressure?.ToString() ?? "—"}")
+                                            .FontSize(5.5f).FontColor("#64748B");
+                                    }
+                                });
+
+                                // 3. HR
+                                ComposeVitalMetricCell(
+                                    table.Cell(),
+                                    r.HeartRateBpm.HasValue ? $"{r.HeartRateBpm} bpm" : "—",
+                                    r.HrEval,
+                                    stripeBg);
+
+                                // 4. RR
+                                ComposeVitalMetricCell(
+                                    table.Cell(),
+                                    r.RespiratoryRateBreathsPerMin.HasValue ? $"{r.RespiratoryRateBreathsPerMin} cpm" : "—",
+                                    r.RrEval,
+                                    stripeBg);
+
+                                // 5. SpO2
+                                ComposeVitalMetricCell(
+                                    table.Cell(),
+                                    r.OxygenSaturationPercent.HasValue ? $"{r.OxygenSaturationPercent:0.#}%" : "—",
+                                    r.Spo2Eval,
+                                    stripeBg);
+
+                                // 6. Temp
+                                ComposeVitalMetricCell(
+                                    table.Cell(),
+                                    r.TemperatureCelsius.HasValue ? $"{r.TemperatureCelsius:0.0} °C" : "—",
+                                    r.TempEval,
+                                    stripeBg);
+
+                                // 7. Glucose
+                                ComposeVitalMetricCell(
+                                    table.Cell(),
+                                    r.BloodGlucoseMgDl.HasValue ? $"{r.BloodGlucoseMgDl:0.#} mg/dL" : "—",
+                                    r.GlucoseEval,
+                                    stripeBg);
+
+                                // 8. Wt / Ht / BMI
+                                var (bmiBg, _, bmiFg) = ResolveVitalSeverityPalette(r.BmiEval.IsAbnormal ? r.BmiEval.Level : null);
+                                BaseCell(table.Cell(), r.BmiEval.IsAbnormal ? bmiBg : null).Column(c =>
+                                {
+                                    var wtStr = r.WeightKg.HasValue ? $"{r.WeightKg:0.#} kg" : "—";
+                                    var htStr = r.HeightCm.HasValue ? $" / {r.HeightCm:0.#} cm" : "";
+                                    c.Item().Text($"{wtStr}{htStr}").FontSize(6.5f).FontColor("#0F172A");
+                                    if (r.Bmi.HasValue)
+                                    {
+                                        c.Item().Text($"BMI {r.Bmi:0.0}").FontSize(6f).SemiBold()
+                                            .FontColor(r.BmiEval.IsAbnormal ? bmiFg : "#475569");
+                                    }
+                                    if (r.BmiEval.IsAbnormal)
+                                    {
+                                        c.Item().Text(r.BmiEval.Label).FontSize(5.5f).Bold().FontColor(bmiFg);
+                                    }
+                                });
+
+                                // 9. Pain
+                                ComposeVitalMetricCell(
+                                    table.Cell(),
+                                    r.PainScore.HasValue ? $"{r.PainScore}/10" : "—",
+                                    r.PainEval,
+                                    stripeBg);
+
+                                // 10. Visual Acuity
+                                BaseCell(table.Cell()).Text(r.VisualAcuitySummary)
+                                    .FontSize(6f).FontColor("#334155");
+
+                                // 11. Attribution & Notes
+                                BaseCell(table.Cell()).Column(c =>
+                                {
+                                    if (!string.IsNullOrWhiteSpace(r.RecordedBy))
+                                    {
+                                        c.Item().Text(r.RecordedBy).FontSize(6.5f).Bold().FontColor("#0F172A");
+                                    }
+                                    var cleanCc = MarkdownTextHelper.ToSingleLinePlainTextOrNull(r.ChiefComplaint);
+                                    if (!string.IsNullOrWhiteSpace(cleanCc))
+                                    {
+                                        c.Item().Text($"CC: {cleanCc}").FontSize(6f).FontColor("#334155");
+                                    }
+                                    var cleanNotes = MarkdownTextHelper.ToSingleLinePlainTextOrNull(r.Notes);
+                                    if (!string.IsNullOrWhiteSpace(cleanNotes))
+                                    {
+                                        c.Item().Text(cleanNotes).FontSize(5.5f).FontColor("#64748B");
+                                    }
+                                    if (string.IsNullOrWhiteSpace(r.RecordedBy) &&
+                                        string.IsNullOrWhiteSpace(cleanCc) &&
+                                        string.IsNullOrWhiteSpace(cleanNotes))
+                                    {
+                                        c.Item().Text("—").FontSize(6f).FontColor("#94A3B8");
+                                    }
+                                });
+                            }
+                        }
+                    });
+
+                    // Comprehensive Mode: Physical Examination Longitudinal Summary
+                    if (isComprehensive)
+                    {
+                        if (model.Readings.Count > 0)
+                        {
+                            col.Item().PageBreak();
+                        }
+
+                        ComposeSectionTitle(col, "PHYSICAL EXAMINATION LONGITUDINAL SUMMARY", primaryColor);
+
+                        if (model.PhysicalExamInsights.Count > 0)
+                        {
+                            col.Item().PaddingBottom(4).Column(peInsCol =>
+                            {
+                                peInsCol.Spacing(4);
+                                for (var i = 0; i < model.PhysicalExamInsights.Count; i += 2)
+                                {
+                                    var left = model.PhysicalExamInsights[i];
+                                    var right = (i + 1 < model.PhysicalExamInsights.Count) ? model.PhysicalExamInsights[i + 1] : null;
+                                    peInsCol.Item().ShowEntire().Row(r =>
+                                    {
+                                        r.Spacing(6);
+                                        var leftSev = left.Kind is "persistent" or "new" ? "warning" : "routine";
+                                        ComposeVitalInsightCard(r.RelativeItem(), leftSev, $"{left.Kind.ToUpperInvariant()}: {left.Title}", left.Description);
+                                        if (right != null)
+                                        {
+                                            var rightSev = right.Kind is "persistent" or "new" ? "warning" : "routine";
+                                            ComposeVitalInsightCard(r.RelativeItem(), rightSev, $"{right.Kind.ToUpperInvariant()}: {right.Title}", right.Description);
+                                        }
+                                        else
+                                        {
+                                            r.RelativeItem();
+                                        }
+                                    });
+                                }
+                            });
+                        }
+
+                        col.Item().Table(peTable =>
+                        {
+                            peTable.ColumnsDefinition(columns =>
+                            {
+                                columns.ConstantColumn(72);    // Exam Date
+                                columns.RelativeColumn(1.25f); // Examiner / Source
+                                columns.RelativeColumn(1.45f); // General Survey
+                                columns.ConstantColumn(52);    // Abnormal
+                                columns.RelativeColumn(4.2f);  // Organ-System Findings
+                            });
+
+                            peTable.Header(h =>
+                            {
+                                TableHeaderCell(h.Cell(), "EXAM DATE");
+                                TableHeaderCell(h.Cell(), "EXAMINER / SOURCE");
+                                TableHeaderCell(h.Cell(), "GENERAL SURVEY");
+                                TableHeaderCell(h.Cell(), "ABNORMAL", alignRight: true);
+                                TableHeaderCell(h.Cell(), "ORGAN-SYSTEM FINDINGS");
+                            });
+
+                            if (model.PhysicalExams.Count == 0)
+                            {
+                                peTable.Cell().ColumnSpan(5).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(12).AlignCenter()
+                                    .Text("No physical examination records documented.")
+                                    .Italic().FontSize(8f).FontColor("#6B7280");
+                            }
+                            else
+                            {
+                                int peIdx = 0;
+                                foreach (var ex in model.PhysicalExams)
+                                {
+                                    var peBg = (peIdx++ % 2 == 1) ? "#F8FAFC" : "#FFFFFF";
+                                    IContainer PeCell(IContainer c) => c
+                                        .Background(peBg)
+                                        .BorderBottom(0.5f)
+                                        .BorderColor("#E2E8F0")
+                                        .PaddingVertical(3.5f)
+                                        .PaddingHorizontal(4f);
+
+                                    var tz = ClinicTimeZoneResolver.ResolveTimeZone(config.TimeZoneId);
+                                    var localExamDate = TimeZoneInfo.ConvertTimeFromUtc(ex.ExamDateUtc, tz);
+                                    var examDateStr = ClinicTimeZoneResolver.FormatDate(localExamDate, config.DateFormat);
+
+                                    PeCell(peTable.Cell()).Text(examDateStr).FontSize(6.5f).Bold().FontColor("#0F172A");
+
+                                    PeCell(peTable.Cell()).Column(c =>
+                                    {
+                                        c.Item().Text(ex.ExaminerName).FontSize(6.5f).SemiBold().FontColor("#0F172A");
+                                        c.Item().Text(ex.SourceLabel).FontSize(5.5f).FontColor("#64748B");
+                                    });
+
+                                    PeCell(peTable.Cell()).Column(c =>
+                                    {
+                                        c.Item().Text(ex.GeneralSurveyLabel)
+                                            .FontSize(6.5f)
+                                            .SemiBold()
+                                            .FontColor(ex.GeneralSurveyIsNormal ? "#0F766E" : "#A16207");
+                                        var cleanRem = MarkdownTextHelper.ToSingleLinePlainTextOrNull(ex.GeneralSurveyRemarks);
+                                        if (!string.IsNullOrWhiteSpace(cleanRem))
+                                        {
+                                            c.Item().Text(cleanRem).FontSize(5.5f).FontColor("#64748B");
+                                        }
+                                    });
+
+                                    PeCell(peTable.Cell()).AlignRight().Text(ex.AbnormalCount.ToString())
+                                        .FontSize(7f)
+                                        .Bold()
+                                        .FontColor(ex.AbnormalCount > 0 ? "#B45309" : "#0F766E");
+
+                                    PeCell(peTable.Cell()).Column(c =>
+                                    {
+                                        if (ex.Systems.Count == 0)
+                                        {
+                                            c.Item().Text("No organ systems documented").FontSize(6f).Italic().FontColor("#64748B");
+                                        }
+                                        else
+                                        {
+                                            c.Item().Text(t =>
+                                            {
+                                                t.DefaultTextStyle(s => s.FontSize(6.5f).LineHeight(1.3f));
+                                                for (var sIdx = 0; sIdx < ex.Systems.Count; sIdx++)
+                                                {
+                                                    var sys = ex.Systems[sIdx];
+                                                    if (sIdx > 0) t.Span("  •  ").FontColor("#94A3B8");
+                                                    var color = sys.IsNormal ? "#1F2937" : "#B45309";
+                                                    t.Span($"{sys.Label}: ").Bold().FontColor(color);
+                                                    t.Span(sys.Summary).FontColor(sys.IsNormal ? "#334155" : "#92400E");
+                                                }
+                                            });
+                                        }
+                                    });
+                                }
+                            }
+                        });
+                    }
+
+                    // Compliance Note
+                    col.Item().PaddingTop(6)
+                        .Text("CONFIDENTIAL CLINICAL RECORD — This longitudinal vitals and clinical examination record is generated directly from the verified Clinic EZ Electronic Health Record for clinical review, chart filing, and referral handoff.")
+                        .FontSize(6.5f).Italic().FontColor("#64748B");
+
+                    // Sign-off Block
+                    ComposeSignOffBlock(col, preparedBy, preparedTitle, approverName, approverTitle);
+                });
+
+                page.Footer().Component(new DocumentFooterComponent(config, qrBytes, digest));
+            });
+        });
+
+        return doc.GeneratePdf();
+    }
+
+    private static (string Bg, string Border, string Fg) ResolveVitalSeverityPalette(string? severity) =>
+        (severity?.ToLowerInvariant()) switch
+        {
+            "emergency" => ("#FEF2F2", "#FECACA", "#B91C1C"),
+            "urgent" => ("#FFF7ED", "#FED7AA", "#C2410C"),
+            "warning" => ("#FEFCE8", "#FDE68A", "#A16207"),
+            "routine" => ("#F0FDFA", "#99F6E4", "#0F766E"),
+            _ => ("#EFF6FF", "#BFDBFE", "#1D4ED8")
+        };
+
+    private static void ComposeVitalInsightCard(IContainer container, string severity, string title, string description)
+    {
+        var (bg, border, fg) = ResolveVitalSeverityPalette(severity);
+        container
+            .Border(0.75f)
+            .BorderColor(border)
+            .Background(bg)
+            .PaddingVertical(4f)
+            .PaddingHorizontal(6f)
+            .Column(c =>
+            {
+                c.Item().Text(t =>
+                {
+                    t.Span($"[{severity.ToUpperInvariant()}] ").FontSize(6.5f).Bold().FontColor(fg);
+                    t.Span(title).FontSize(7f).Bold().FontColor("#0F172A");
+                });
+                c.Item().PaddingTop(1).Text(description).FontSize(6.5f).FontColor("#334155");
+            });
+    }
+
+    private static void ComposeVitalMetricCell(
+        IContainer cell,
+        string valueText,
+        VitalEvaluationSummary eval,
+        string stripeBg)
+    {
+        var (bg, _, fg) = ResolveVitalSeverityPalette(eval.IsAbnormal ? eval.Level : null);
+        cell
+            .Background(eval.IsAbnormal ? bg : stripeBg)
+            .BorderBottom(0.5f)
+            .BorderColor("#E2E8F0")
+            .PaddingVertical(3f)
+            .PaddingHorizontal(3.5f)
+            .Column(c =>
+            {
+                c.Item().Text(valueText).FontSize(7f).Bold().FontColor(eval.IsAbnormal ? fg : "#0F172A");
+                if (eval.IsAbnormal)
+                {
+                    c.Item().Text(eval.Label).FontSize(5.5f).Bold().FontColor(fg);
+                }
+            });
     }
 
     // ==========================================

@@ -1,4 +1,9 @@
-import type { TriageVitals } from '../../services/clinicService';
+import {
+  formatClinicDate,
+  formatClinicTime,
+  getClinicTodayStr,
+  type TriageVitals,
+} from '../../services/clinicService';
 
 export interface ResolvedVitalMetrics {
   systolicBp?: number;
@@ -98,4 +103,95 @@ export function selectLatestMeasuredVitals(
   if (!vitalsHistory || vitalsHistory.length === 0) return null;
   const measured = vitalsHistory.find((entry) => hasMeasuredVitals(entry));
   return measured ?? vitalsHistory[0] ?? null;
+}
+
+export interface FormatVitalsTimestampOptions {
+  now?: Date;
+  dateFormat?: string;
+  timeFormat?: string;
+  timeZoneId?: string;
+  separator?: string;
+}
+
+/**
+ * Formats a triage vitals `recordedAt` timestamp for display in Latest Triage Vitals headers.
+ * - Same clinic calendar day: time only (e.g. `09:31 AM`).
+ * - Previous/other calendar day (> today in clinic timezone): date + time (e.g. `Dec 1, 2026 • 09:31 AM`).
+ * - Pure date string (`YYYY-MM-DD`): formatted date without synthesizing a clock time.
+ */
+export function formatVitalsRecordedTimestamp(
+  recordedAt?: string | Date | number | null,
+  options?: FormatVitalsTimestampOptions,
+): string | null {
+  if (recordedAt === null || recordedAt === undefined || recordedAt === '') {
+    return null;
+  }
+
+  const timeZoneId = options?.timeZoneId;
+  const dateFormat = options?.dateFormat;
+  const timeFormat = options?.timeFormat;
+  const separator = options?.separator ?? ' • ';
+
+  const hasClinicFormatters =
+    typeof formatClinicDate === 'function' &&
+    typeof formatClinicTime === 'function' &&
+    typeof getClinicTodayStr === 'function';
+
+  if (typeof recordedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(recordedAt.trim())) {
+    if (hasClinicFormatters) {
+      const formatted = formatClinicDate(recordedAt.trim(), {
+        dateFormat,
+        timeZoneId,
+        fallback: '',
+      });
+      return formatted || null;
+    }
+    return recordedAt.trim();
+  }
+
+  const parsed = recordedAt instanceof Date ? recordedAt : new Date(recordedAt);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+
+  if (hasClinicFormatters) {
+    const recordedYmd = formatClinicDate(parsed, {
+      dateFormat: 'yyyy-MM-dd',
+      timeZoneId,
+      fallback: '',
+    });
+    const todayYmd = getClinicTodayStr(options?.now ?? new Date(), timeZoneId);
+    const timeStr = formatClinicTime(parsed, {
+      timeFormat,
+      timeZoneId,
+      fallback: '',
+    });
+
+    if (recordedYmd && todayYmd && recordedYmd !== todayYmd) {
+      const dateStr = formatClinicDate(parsed, {
+        dateFormat,
+        timeZoneId,
+        fallback: '',
+      });
+      if (dateStr && timeStr) return `${dateStr}${separator}${timeStr}`;
+      return dateStr || timeStr || null;
+    }
+
+    return timeStr || null;
+  }
+
+  // Fallback only if clinicService date helpers are partially mocked in isolated tests
+  const now = options?.now ?? new Date();
+  const sameDay =
+    parsed.getFullYear() === now.getFullYear() &&
+    parsed.getMonth() === now.getMonth() &&
+    parsed.getDate() === now.getDate();
+  const timeStr = parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (sameDay) return timeStr;
+  const dateStr = parsed.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  return `${dateStr}${separator}${timeStr}`;
 }

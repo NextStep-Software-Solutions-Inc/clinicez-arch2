@@ -8,6 +8,7 @@ export {
   evaluateZScoreCategory,
   formatPhilHealthPin,
   formatBloodTypeLabel,
+  formatVitalsRecordedTimestamp,
   reconcileChartWithPatient,
 } from './PatientSummarySpine';
 export type { PatientSummarySpineProps, VitalsThresholdResult, UrgencyLevel } from './PatientSummarySpine';
