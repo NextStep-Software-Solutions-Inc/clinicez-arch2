@@ -1,15 +1,17 @@
-import React, { useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, StyleSheet, Platform } from 'react-native';
 import { theme } from '../../../constants/theme';
+import { ensureChartMotionStyles } from '../chartMotion';
 import {
   ThemedText,
   Badge,
-  SegmentedControl,
   Button,
 } from '../../ui';
+import Tabs from '../../ui/Tabs';
 import { useBreakpoint } from '../../../utils/useBreakpoint';
 import { formatLongAge } from '../../../utils/age';
 import PatientSummarySpine, { formatBloodTypeLabel } from '../PatientSummarySpine';
+import { selectLatestMeasuredVitals } from '../vitalsSelector';
 import ChartLayoutSwitcher from '../ChartLayoutSwitcher';
 import ChartTabContentView from '../ChartTabContentView';
 import { CHART_TABS, type ChartLayoutProps } from '../types';
@@ -32,42 +34,72 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
   const { isCompact } = useBreakpoint();
   const isFullScreen = isMaximized || isCompact;
 
+  useEffect(() => {
+    ensureChartMotionStyles();
+  }, []);
+
   return (
-    <View style={[styles.overlay, isFullScreen && styles.overlayFullScreen]}>
+    <View
+      style={[styles.overlay, isFullScreen && styles.overlayFullScreen]}
+      {...(Platform.OS === 'web'
+        ? ({ dataSet: { chartOverlayEnter: 'true' } } as Record<string, unknown>)
+        : null)}
+    >
       <View
         style={[styles.modalCard, isFullScreen && styles.modalCardFullScreen]}
         aria-modal={true}
         accessibilityLabel={`Medical Chart for ${patient?.fullName || 'Patient'}`}
+        {...(Platform.OS === 'web'
+          ? ({ dataSet: { chartModalEnter: 'true' } } as Record<string, unknown>)
+          : null)}
       >
         {/* ========================================================================= */}
         {/* WORKSTATION MODAL HEADER BAR                                              */}
         {/* ========================================================================= */}
-        <View style={styles.header}>
+        <View style={[styles.header, isCompact && styles.headerCompact]}>
           <View style={styles.headerTitleContainer}>
-            <View style={styles.titleRow}>
-              <ThemedText variant="title">Patient Chart</ThemedText>
-              {patient?.fullName ? (
-                <ThemedText variant="bodyBold" color={theme.colors.primaryDark}>
+            {patient?.fullName ? (
+              <>
+                <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.headerEyebrow}>
+                  Patient Chart
+                </ThemedText>
+                <ThemedText
+                  variant={isCompact ? 'title' : 'h2'}
+                  color={theme.colors.text}
+                  numberOfLines={1}
+                  style={styles.patientHeadline}
+                >
                   {patient.fullName}
                 </ThemedText>
-              ) : null}
-            </View>
+              </>
+            ) : (
+              <ThemedText variant={isCompact ? 'title' : 'h2'} color={theme.colors.text}>
+                Patient Chart
+              </ThemedText>
+            )}
 
             {patient ? (
-              <View style={styles.headerMetaRow}>
-                <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                  Code: <ThemedText variant="caption" color={theme.colors.text}>{patient.patientCode || '—'}</ThemedText>
+              <View style={[styles.headerMetaRow, isCompact && styles.headerMetaRowCompact]}>
+                <ThemedText variant="small" color={theme.colors.textSecondary}>
+                  Code:{' '}
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    {patient.patientCode || '—'}
+                  </ThemedText>
                 </ThemedText>
-                <ThemedText variant="caption" color={theme.colors.borderDark}>•</ThemedText>
-                <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                {!isCompact ? (
+                  <ThemedText variant="small" color={theme.colors.borderDark}>•</ThemedText>
+                ) : null}
+                <ThemedText variant="small" color={theme.colors.textSecondary}>
                   {patient.dateOfBirth
                     ? `${formatLongAge(patient.dateOfBirth)}, ${patient.sex}`
                     : `${patient.age ? `${patient.age} yrs, ` : ''}${patient.sex}`}
                 </ThemedText>
                 {patient.dateOfBirth ? (
                   <>
-                    <ThemedText variant="caption" color={theme.colors.borderDark}>•</ThemedText>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                    {!isCompact ? (
+                      <ThemedText variant="small" color={theme.colors.borderDark}>•</ThemedText>
+                    ) : null}
+                    <ThemedText variant="small" color={theme.colors.textSecondary}>
                       DOB: {patient.dateOfBirth}
                     </ThemedText>
                   </>
@@ -77,8 +109,8 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
                 ) : (
                   <Badge label="Unverified" variant="warning" size="sm" icon="alert" />
                 )}
-                {formatBloodTypeLabel(patient.bloodType) ? (
-                  <Badge label={formatBloodTypeLabel(patient.bloodType)!} variant="neutral" size="sm" icon="droplet" />
+                {formatBloodTypeLabel(patient.bloodType || patientChart?.demographics?.bloodType) ? (
+                  <Badge label={formatBloodTypeLabel(patient.bloodType || patientChart?.demographics?.bloodType)!} variant="neutral" size="sm" icon="droplet" />
                 ) : null}
               </View>
             ) : null}
@@ -86,26 +118,30 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
 
           {/* Header Action Controls */}
           <View style={styles.headerActions}>
-            <ChartLayoutSwitcher
-              currentLayout={currentLayout}
-              onSwitchLayout={onSwitchLayout}
-            />
+            {!isCompact ? (
+              <ChartLayoutSwitcher
+                currentLayout={currentLayout}
+                onSwitchLayout={onSwitchLayout}
+              />
+            ) : null}
 
             <Button
-              variant="subtle"
+              variant="ghost"
               size="sm"
               icon="edit"
               iconOnly
+              tooltip="Edit demographics"
               accessibilityLabel="Edit Demographics"
               onPress={onEditDemographics}
             />
 
             {onRefreshChart ? (
               <Button
-                variant="subtle"
+                variant="ghost"
                 size="sm"
                 icon="refresh"
                 iconOnly
+                tooltip="Refresh chart"
                 accessibilityLabel="Refresh patient chart"
                 loading={loadingChart}
                 disabled={loadingChart}
@@ -115,20 +151,22 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
 
             {!isCompact ? (
               <Button
-                variant="subtle"
+                variant="ghost"
                 size="sm"
                 icon={isMaximized ? 'minimize' : 'maximize'}
                 iconOnly
+                tooltip={isMaximized ? 'Restore window' : 'Maximize window'}
                 accessibilityLabel={isMaximized ? 'Restore chart window' : 'Maximize chart window'}
                 onPress={() => setIsMaximized(!isMaximized)}
               />
             ) : null}
 
             <Button
-              variant="subtle"
+              variant="ghost"
               size="sm"
               icon="close"
               iconOnly
+              tooltip="Close chart"
               accessibilityLabel="Close medical chart"
               onPress={onClose}
             />
@@ -136,30 +174,42 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
         </View>
 
         {/* ========================================================================= */}
-        {/* PATIENT SUMMARY SPINE (GLANCEABLE 6-ZONE HEADER)                          */}
+        {/* PATIENT CLINICAL SNAPSHOT SPINE (DEDUPLICATED FROM HEADER)                */}
         {/* ========================================================================= */}
         {patient ? (
-          <View style={styles.spineWrapper}>
+          <View style={[styles.spineWrapper, isCompact && styles.spineWrapperCompact]}>
             <PatientSummarySpine
               patient={patient}
               chart={patientChart}
-              vitals={patientChart?.vitalsHistory?.[0]}
+              vitals={selectLatestMeasuredVitals(patientChart?.vitalsHistory)}
               loading={loadingChart}
-              onPressRefresh={onRefreshChart}
+              hideIdentityHeader
+              defaultCollapsed={isCompact || activeTab === 'summary' || activeTab === 'dental'}
+              onPressRecordVitals={props.onPressRecordVitals}
+              onPressViewVitalsHistory={() =>
+                props.onNavigateToVitalsSection
+                  ? props.onNavigateToVitalsSection('vitals')
+                  : onTabChange('vitals')
+              }
             />
           </View>
         ) : null}
 
         {/* ========================================================================= */}
-        {/* TAB NAVIGATION BAR                                                        */}
+        {/* TAB NAVIGATION BAR (CANONICAL UNDERLINE TABS)                             */}
         {/* ========================================================================= */}
-        <View style={styles.tabBarContainer}>
+        <View style={[styles.tabBarContainer, isCompact && styles.tabBarCompact]}>
           {props.canGoBackTab && props.onBackTab ? (
             <Button
-              variant="subtle"
+              variant="ghost"
               size="sm"
               icon="arrowLeft"
               iconOnly
+              tooltip={
+                props.previousTabLabel
+                  ? `Back to ${props.previousTabLabel}`
+                  : 'Back to previous section'
+              }
               accessibilityLabel={
                 props.previousTabLabel
                   ? `Back to ${props.previousTabLabel}`
@@ -169,7 +219,12 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
             />
           ) : null}
           <View style={styles.tabBarScrollWrap}>
-            <SegmentedControl
+            <Tabs
+              variant="underline"
+              size="md"
+              autoRevealActive
+              edgeFade
+              constantLabelWeight
               options={props.availableTabs || CHART_TABS}
               value={activeTab}
               onChange={onTabChange}
@@ -180,7 +235,7 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
         {/* ========================================================================= */}
         {/* MAIN VIEWPORT: ACTIVE TAB CONTENT                                         */}
         {/* ========================================================================= */}
-        <View style={styles.viewport}>
+        <View style={[styles.viewport, isCompact && styles.viewportCompact]}>
           <ChartTabContentView {...props} />
         </View>
       </View>
@@ -204,9 +259,9 @@ const styles = StyleSheet.create({
     maxWidth: 1400,
     height: '92%',
     backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.xl,
+    borderRadius: theme.radii.lg,
     overflow: 'hidden',
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     display: 'flex',
     flexDirection: 'column',
@@ -225,19 +280,26 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.xl,
     paddingVertical: theme.spacing.md,
-    borderBottomWidth: 1,
+    borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.borderLight,
-    backgroundColor: theme.colors.surfaceSubtle,
+    backgroundColor: theme.colors.surface,
+  },
+  headerCompact: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    alignItems: 'flex-start',
   },
   headerTitleContainer: {
     flex: 1,
-    marginRight: theme.spacing.md,
+    minWidth: 0,
+    marginRight: theme.spacing.sm,
   },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    flexWrap: 'wrap',
+  headerEyebrow: {
+    letterSpacing: 0.3,
+    marginBottom: 1,
+  },
+  patientHeadline: {
+    fontWeight: '700',
   },
   headerMetaRow: {
     flexDirection: 'row',
@@ -246,28 +308,36 @@ const styles = StyleSheet.create({
     marginTop: theme.spacing.xs,
     flexWrap: 'wrap',
   },
+  headerMetaRowCompact: {
+    columnGap: theme.spacing.sm,
+    rowGap: 3,
+  },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.xs,
+    flexShrink: 0,
   },
   spineWrapper: {
     paddingHorizontal: theme.spacing.xl,
-    paddingTop: theme.spacing.sm,
-    paddingBottom: theme.spacing.xs,
-    borderBottomWidth: 1,
+    paddingVertical: theme.spacing.sm,
+    borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.borderLight,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.surfaceMuted,
+  },
+  spineWrapperCompact: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.xs + 2,
   },
   tabBarContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
     paddingHorizontal: theme.spacing.xl,
-    paddingVertical: theme.spacing.xs,
-    borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.borderLight,
-    backgroundColor: theme.colors.surfaceSubtle,
+    backgroundColor: theme.colors.surface,
+  },
+  tabBarCompact: {
+    paddingHorizontal: theme.spacing.md,
   },
   tabBarScrollWrap: {
     flex: 1,
@@ -278,6 +348,10 @@ const styles = StyleSheet.create({
     minHeight: 0,
     paddingHorizontal: theme.spacing.xl,
     paddingVertical: theme.spacing.md,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.background,
+  },
+  viewportCompact: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
   },
 });

@@ -27,7 +27,10 @@ import ShareImportScreen from './screens/ShareImport.screen';
 import AuditScreen from './screens/Audit.screen';
 import { parseBooleanRouteParam } from '../components/consultation';
 import ClinicChatDrawerHost from '../components/comms/ClinicChatDrawerHost';
+import ClinicNotificationCenterModal from '../components/notifications/ClinicNotificationCenterModal';
 import TeleconsultWaitingRoomModal from '../components/teleconsult/TeleconsultWaitingRoomModal';
+import { ClinicNotificationsProvider } from '../context/ClinicNotificationsContext';
+import { useClinicNotifications } from '../hooks/useClinicNotifications';
 
 /**
  * Bottom tab bar for phones only. Workstation widths use the sidebar instead.
@@ -50,6 +53,36 @@ const navStyles = StyleSheet.create({
   },
 });
 
+function ClinicNotificationDrawerHost() {
+  const {
+    notifications,
+    unreadCount,
+    loading,
+    refreshing,
+    error,
+    isDrawerOpen,
+    closeDrawer,
+    markAsRead,
+    markAllAsRead,
+    refresh,
+  } = useClinicNotifications();
+
+  return (
+    <ClinicNotificationCenterModal
+      visible={isDrawerOpen}
+      onClose={closeDrawer}
+      notifications={notifications}
+      unreadCount={unreadCount}
+      loading={loading}
+      refreshing={refreshing}
+      error={error}
+      onMarkRead={markAsRead}
+      onMarkAllRead={markAllAsRead}
+      onRefresh={refresh}
+    />
+  );
+}
+
 function NavigatorOverlays({ children }: { children: React.ReactNode }) {
   const navigation = useNavigation<any>();
   const handleNavigateToChart = React.useCallback(
@@ -66,6 +99,7 @@ function NavigatorOverlays({ children }: { children: React.ReactNode }) {
     <View style={navStyles.navigatorRoot}>
       {children}
       <ClinicChatDrawerHost />
+      <ClinicNotificationDrawerHost />
       <TeleconsultWaitingRoomModal onNavigateToChart={handleNavigateToChart} />
     </View>
   );
@@ -75,7 +109,9 @@ const Tab = createBottomTabNavigator({
   implementation: 'custom',
   tabBar: (props: BottomTabBarProps) => <ResponsiveTabBar {...props} />,
   layout: ({ children }: { children: React.ReactNode }) => (
-    <NavigatorOverlays>{children}</NavigatorOverlays>
+    <ClinicNotificationsProvider>
+      <NavigatorOverlays>{children}</NavigatorOverlays>
+    </ClinicNotificationsProvider>
   ),
   screenOptions: {
     headerShown: false,
@@ -139,6 +175,7 @@ const Tab = createBottomTabNavigator({
           chartTab: String,
           queueView: String,
           station: String,
+          consultationId: String,
           forceSeparateVisit: parseBooleanRouteParam,
         },
       },
@@ -186,6 +223,8 @@ const Tab = createBottomTabNavigator({
         parse: {
           state: String,
           scope: String,
+          orderId: String,
+          patientId: String,
         },
       },
       options: {
@@ -198,8 +237,8 @@ const Tab = createBottomTabNavigator({
       screen: ShareImportScreen,
       linking: 'scan-patient',
       options: {
-        title: 'Scan patient QR',
-        tabBarLabel: 'Scan QR',
+        title: 'Import Patient',
+        tabBarLabel: 'Import',
         tabBarIcon: tabIcon('scan'),
       },
     },

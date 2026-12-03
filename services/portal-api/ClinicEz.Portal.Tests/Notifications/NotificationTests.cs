@@ -215,6 +215,45 @@ public class NotificationEmailRequestedHandlerTests : IDisposable
         Assert.Equal("vera@example.com", mail.ReplyTo);
         Assert.Contains("Hello<br />there", mail.HtmlBody);
     }
+
+    [Fact]
+    public async Task PatientPlaneSender_AppointmentBookingConfirmation_IsTrustedAndDelivered()
+    {
+        var payload = new NotificationEmailRequestedPayload
+        {
+            To = "justinemae.tabasan@nextstep-software.com",
+            Subject = "Appointment Confirmed (#EZ-A21EAB7) — Nextstep OPD",
+            TemplateKey = EmailTemplateKeys.AppointmentBookingConfirmation,
+            FromFacilityName = "Nextstep OPD",
+            Model = new Dictionary<string, string>
+            {
+                ["patientName"] = "Justine Mae Tabasan",
+                ["bookingReference"] = "EZ-A21EAB7",
+                ["clinicName"] = "Nextstep OPD",
+                ["clinicAddress"] = "Makati City",
+                ["doctorName"] = "Dr. Maria Santos",
+                ["scheduledDate"] = "December 5, 2026",
+                ["scheduledTime"] = "10:30 AM PHT",
+                ["consultationMode"] = "In-Person Visit",
+                ["reason"] = "General Consultation",
+                ["appointmentsUrl"] = "https://my.dev.clinicez.net/appointments"
+            }
+        };
+
+        await Handler().HandleAsync(payload, From(Party.PatientPlane), CancellationToken.None);
+
+        var mail = Assert.Single(_sender.Sent);
+        Assert.Equal("justinemae.tabasan@nextstep-software.com", mail.To);
+        Assert.Equal("Nextstep OPD", mail.FromDisplayName);
+        Assert.Contains("#EZ-A21EAB7", mail.HtmlBody);
+        Assert.Contains("Nextstep OPD", mail.HtmlBody);
+        Assert.Contains("Dr. Maria Santos", mail.HtmlBody);
+        Assert.Contains("December 5, 2026", mail.HtmlBody);
+        Assert.Contains("10:30 AM PHT", mail.HtmlBody);
+        Assert.Contains("https://my.dev.clinicez.net/appointments", mail.HtmlBody);
+        Assert.Contains("https://my.dev.clinicez.net/appointments", mail.TextBody);
+        Assert.Contains("#EZ-A21EAB7", mail.TextBody);
+    }
 }
 
 public class EmailTemplateRendererTests
@@ -298,6 +337,70 @@ public class EmailTemplateRendererTests
 
         Assert.Contains("Maria Clara", mail.Text);
         Assert.Contains("https://portal.clinicez.ph/claim?token=sample.token", mail.Text);
+    }
+
+    [Fact]
+    public void AppointmentBookingConfirmation_RendersRequiredAndOptionalDetailsWithEscaping()
+    {
+        var model = new Dictionary<string, string>
+        {
+            ["patientName"] = "Juan <script>alert(1)</script>",
+            ["bookingReference"] = "#EZ-A21EAB7",
+            ["clinicName"] = "Nextstep OPD",
+            ["clinicAddress"] = "{{doctorName}} Ave",
+            ["doctorName"] = "Dr. Maria Santos",
+            ["scheduledDate"] = "December 5, 2026",
+            ["scheduledTime"] = "2:00 PM PHT",
+            ["consultationMode"] = "Telehealth Video",
+            ["reason"] = "Follow-up & Review",
+            ["appointmentsUrl"] = "https://my.dev.clinicez.net/appointments"
+        };
+
+        var mail = _renderer.Render(EmailTemplateKeys.AppointmentBookingConfirmation, "Appointment Confirmed", model);
+
+        Assert.Contains("#EZ-A21EAB7", mail.Html);
+        Assert.DoesNotContain("##EZ-A21EAB7", mail.Html);
+        Assert.DoesNotContain("<script>", mail.Html);
+        Assert.Contains("&lt;script&gt;", mail.Html);
+        Assert.Contains("{{doctorName}} Ave", mail.Html);
+        Assert.Contains("Dr. Maria Santos", mail.Html);
+        Assert.Contains("Telehealth Video", mail.Html);
+        Assert.Contains("Follow-up &amp; Review", mail.Html);
+        Assert.Contains("View in My Appointments", mail.Html);
+        Assert.Contains("href=\"https://my.dev.clinicez.net/appointments\"", mail.Html);
+        Assert.Contains(">https://my.dev.clinicez.net/appointments</a>", mail.Html);
+        Assert.Contains("#EZ-A21EAB7", mail.Text);
+        Assert.Contains("Dr. Maria Santos", mail.Text);
+        Assert.Contains("https://my.dev.clinicez.net/appointments", mail.Text);
+    }
+
+    [Fact]
+    public void AppointmentBookingConfirmation_OmitsOptionalBlocksWhenAbsentAndRejectsInvalidUrl()
+    {
+        var minimal = new Dictionary<string, string>
+        {
+            ["patientName"] = "Maria Clara",
+            ["bookingReference"] = "EZ-1234567",
+            ["clinicName"] = "City Health",
+            ["scheduledDate"] = "December 6, 2026",
+            ["scheduledTime"] = "9:00 AM PHT"
+        };
+
+        var mail = _renderer.Render(EmailTemplateKeys.AppointmentBookingConfirmation, "Appointment Confirmed", minimal);
+        Assert.Contains("To be assigned", mail.Html);
+        Assert.Contains("In-Person Visit", mail.Html);
+        Assert.DoesNotContain("Location:", mail.Html);
+        Assert.DoesNotContain("Reason for Visit:", mail.Html);
+        Assert.DoesNotContain("View in My Appointments", mail.Html);
+
+        minimal["appointmentsUrl"] = "javascript:alert(1)";
+        Assert.Throws<EmailTemplateException>(() =>
+            _renderer.Render(EmailTemplateKeys.AppointmentBookingConfirmation, "Appointment Confirmed", minimal));
+
+        minimal.Remove("appointmentsUrl");
+        minimal["bookingReference"] = "###";
+        Assert.Throws<EmailTemplateException>(() =>
+            _renderer.Render(EmailTemplateKeys.AppointmentBookingConfirmation, "Appointment Confirmed", minimal));
     }
 
     [Fact]

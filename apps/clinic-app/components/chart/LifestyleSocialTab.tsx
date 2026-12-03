@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { View, StyleSheet, ScrollView } from 'react-native';
 import { theme } from '@constants/theme';
 import {
   ThemedText,
@@ -12,6 +12,8 @@ import {
   ValidatedDateInput,
   validateDateString,
 } from '@ui';
+import Tabs, { type TabOption } from '../ui/Tabs';
+import Chip from '../ui/Chip';
 import { useClinic } from '../../context/ClinicContext';
 import { useAuth, usePermission } from '../../context/AuthContext';
 import { PERMISSIONS } from '../../constants/permissions';
@@ -23,6 +25,12 @@ import {
   UpdatePatientSocialHistoryPayload,
 } from '../../services/clinicService';
 import { useEhrOptions } from '../../hooks/useEhrOptions';
+import {
+  extractStoredPackYearsFallback,
+  normalizeSmokingStatus,
+  resolveSmokingPackYears,
+  type SubstanceTriState,
+} from '../../utils/socialHistorySmoking';
 
 interface LifestyleSocialTabProps {
   patient: ClinicPatient;
@@ -32,6 +40,24 @@ interface LifestyleSocialTabProps {
 }
 
 type AutoSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+type YesNoChoice = 'no' | 'yes';
+
+const SMOKING_STATUS_OPTIONS: ReadonlyArray<TabOption<SubstanceTriState>> = [
+  { value: 'never', label: 'Non-Smoker' },
+  { value: 'current', label: 'Current Smoker' },
+  { value: 'quit', label: 'Former Smoker (Quit)' },
+];
+
+const ALCOHOL_STATUS_OPTIONS: ReadonlyArray<TabOption<SubstanceTriState>> = [
+  { value: 'never', label: 'Non-Drinker' },
+  { value: 'current', label: 'Current Drinker' },
+  { value: 'quit', label: 'Former Drinker (Quit)' },
+];
+
+const YES_NO_OPTIONS: ReadonlyArray<TabOption<YesNoChoice>> = [
+  { value: 'no', label: 'No' },
+  { value: 'yes', label: 'Yes' },
+];
 
 export function isPhysicalActivityOptionSelected(currentVal: string, optLabel: string): boolean {
   const cleanCur = currentVal.trim().toLowerCase();
@@ -87,10 +113,22 @@ export default function LifestyleSocialTab({
   const alcoholFrequencyOptions = dynamicAlcoholOptions.map((o) => o.label);
 
   // Smoking Fields (Tri-state: 'never' | 'current' | 'quit')
-  const [smokingStatus, setSmokingStatus] = useState<'never' | 'current' | 'quit'>('never');
-  const [packsPerDay, setPacksPerDay] = useState('');
-  const [yearsSmoking, setYearsSmoking] = useState('');
-  const [smokingStoppedDate, setSmokingStoppedDate] = useState('');
+  const [smokingStatus, setSmokingStatus] = useState<SubstanceTriState>(() =>
+    normalizeSmokingStatus(initialSocialHistory)
+  );
+  const [packsPerDay, setPacksPerDay] = useState(() =>
+    initialSocialHistory?.packsPerDay != null ? String(initialSocialHistory.packsPerDay) : ''
+  );
+  const [yearsSmoking, setYearsSmoking] = useState(() =>
+    initialSocialHistory?.yearsSmoking != null ? String(initialSocialHistory.yearsSmoking) : ''
+  );
+  const [storedPackYears, setStoredPackYears] = useState<number | null>(() => {
+    const initialStatus = normalizeSmokingStatus(initialSocialHistory);
+    return initialStatus === 'never' ? null : extractStoredPackYearsFallback(initialSocialHistory);
+  });
+  const [smokingStoppedDate, setSmokingStoppedDate] = useState(() =>
+    initialSocialHistory?.smokingStoppedDate ? initialSocialHistory.smokingStoppedDate.split('T')[0] : ''
+  );
 
   // Alcohol Fields (Tri-state: 'never' | 'current' | 'quit')
   const [alcoholStatus, setAlcoholStatus] = useState<'never' | 'current' | 'quit'>('never');
@@ -112,15 +150,19 @@ export default function LifestyleSocialTab({
   const [selectedDietaryHabits, setSelectedDietaryHabits] = useState<string[]>([]);
   const [remarks, setRemarks] = useState('');
 
-  // Dynamic Pack-Years calculation: packsPerDay * yearsSmoking
-  const calcPacks = parseFloat(packsPerDay) || 0;
-  const calcYears = parseFloat(yearsSmoking) || 0;
-  const packYears = calcPacks > 0 && calcYears > 0 ? (calcPacks * calcYears).toFixed(1) : '0';
+  // Dynamic Pack-Years resolution: packsPerDay * yearsSmoking, with stored/imported fallback
+  const resolvedPackYears = resolveSmokingPackYears({
+    smokingStatus,
+    packsPerDay,
+    yearsSmoking,
+    storedPackYears,
+  });
 
   const formSnapshotRef = useRef({
     smokingStatus,
     packsPerDay,
     yearsSmoking,
+    storedPackYears,
     smokingStoppedDate,
     alcoholStatus,
     alcoholDrinksPerWeek,
@@ -139,6 +181,7 @@ export default function LifestyleSocialTab({
     smokingStatus,
     packsPerDay,
     yearsSmoking,
+    storedPackYears,
     smokingStoppedDate,
     alcoholStatus,
     alcoholDrinksPerWeek,
@@ -166,18 +209,11 @@ export default function LifestyleSocialTab({
   );
 
   const populateForm = (data: PatientSocialHistory) => {
-    let smk: 'never' | 'current' | 'quit' = 'never';
-    const statusVal = data.smokingStatus?.toLowerCase();
-    if (statusVal === 'current' || statusVal === 'y') {
-      smk = 'current';
-    } else if (statusVal === 'quit' || statusVal === 'former' || statusVal === 'x' || data.smokingStoppedDate) {
-      smk = 'quit';
-    } else if (data.isSmoker) {
-      smk = 'current';
-    }
+    const smk = normalizeSmokingStatus(data);
     setSmokingStatus(smk);
     setPacksPerDay(data.packsPerDay != null ? String(data.packsPerDay) : '');
     setYearsSmoking(data.yearsSmoking != null ? String(data.yearsSmoking) : '');
+    setStoredPackYears(smk === 'never' ? null : extractStoredPackYearsFallback(data));
     setSmokingStoppedDate(data.smokingStoppedDate ? data.smokingStoppedDate.split('T')[0] : '');
 
     let alc: 'never' | 'current' | 'quit' = 'never';
@@ -277,6 +313,11 @@ export default function LifestyleSocialTab({
     if (initialSocialHistory) {
       populateForm(initialSocialHistory);
     } else {
+      setSmokingStatus('never');
+      setPacksPerDay('');
+      setYearsSmoking('');
+      setStoredPackYears(null);
+      setSmokingStoppedDate('');
       fetchSocialHistory();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -315,7 +356,12 @@ export default function LifestyleSocialTab({
 
     const snapPacks = parseFloat(snap.packsPerDay) || 0;
     const snapYears = parseFloat(snap.yearsSmoking) || 0;
-    const snapPackYears = snapPacks > 0 && snapYears > 0 ? parseFloat((snapPacks * snapYears).toFixed(1)) : 0;
+    const snapResolvedPackYears = resolveSmokingPackYears({
+      smokingStatus: snap.smokingStatus,
+      packsPerDay: snap.packsPerDay,
+      yearsSmoking: snap.yearsSmoking,
+      storedPackYears: snap.storedPackYears,
+    });
     const isSmoker = snap.smokingStatus === 'current';
     const isAlcoholDrinker = snap.alcoholStatus === 'current';
 
@@ -334,10 +380,7 @@ export default function LifestyleSocialTab({
         (snap.smokingStatus === 'current' || snap.smokingStatus === 'quit') && snapYears > 0
           ? Math.round(snapYears)
           : undefined,
-      smokingPackYears:
-        (snap.smokingStatus === 'current' || snap.smokingStatus === 'quit') && snapPackYears > 0
-          ? snapPackYears
-          : undefined,
+      smokingPackYears: snapResolvedPackYears.value,
       smokingStoppedDate:
         snap.smokingStatus === 'quit' && trimmedStopDate ? trimmedStopDate : undefined,
 
@@ -409,6 +452,9 @@ export default function LifestyleSocialTab({
           savingEditVersion
         );
         const savedIso = updated?.updatedAt || new Date().toISOString();
+        if (snap.smokingStatus === 'never' || (snapPacks > 0 && snapYears > 0)) {
+          setStoredPackYears(null);
+        }
         setLastSavedAt(savedIso);
         setAutoSaveStatus('saved');
         onRefreshChartRef.current?.();
@@ -557,7 +603,7 @@ export default function LifestyleSocialTab({
 
       {isPediatric && (
         <View style={styles.pediatricBanner}>
-          <Icon name="info" size={theme.sizes.iconMd} color={theme.colors.infoText} />
+          <Icon name="baby" size={theme.sizes.iconMd} color={theme.colors.infoText} />
           <View style={{ flex: 1 }}>
             <ThemedText variant="bodyBold" color={theme.colors.infoText}>
               Pediatric Patient Protocol ({patient.age} years)
@@ -572,7 +618,10 @@ export default function LifestyleSocialTab({
       {/* SECTION 1: Tobacco & Smoking */}
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
-          <ThemedText variant="h3">Tobacco & Smoking History</ThemedText>
+          <View style={styles.iconTitleRow}>
+            <Icon name="cigarette" size={theme.sizes.iconMd} color={theme.colors.primary} />
+            <ThemedText variant="h3">Tobacco & Smoking History</ThemedText>
+          </View>
           <Badge
             label={smokingStatus === 'current' ? 'Current Smoker' : smokingStatus === 'quit' ? 'Former Smoker (Quit)' : 'Non-Smoker'}
             variant={smokingStatus === 'current' ? 'warning' : 'outline'}
@@ -583,47 +632,26 @@ export default function LifestyleSocialTab({
           <ThemedText variant="bodyBold" color={theme.colors.text}>
             Tobacco Smoking Status
           </ThemedText>
-          <View style={styles.segmentedRow}>
-            <Pressable
-              style={[styles.segmentBtn, smokingStatus === 'never' && styles.segmentBtnActive]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setSmokingStatus('never');
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={smokingStatus === 'never' ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Non-Smoker
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              style={[styles.segmentBtn, smokingStatus === 'current' && styles.segmentBtnActiveWarning]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setSmokingStatus('current');
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={smokingStatus === 'current' ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Current Smoker
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              style={[styles.segmentBtn, smokingStatus === 'quit' && styles.segmentBtnActiveQuit]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setSmokingStatus('quit');
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={smokingStatus === 'quit' ? theme.colors.primaryDark : theme.colors.textSecondary}>
-                Former Smoker (Quit)
-              </ThemedText>
-            </Pressable>
-          </View>
+          <Tabs<SubstanceTriState>
+            variant="segmented"
+            size="sm"
+            fullWidth
+            disabled={!canWritePatients}
+            options={SMOKING_STATUS_OPTIONS}
+            value={smokingStatus}
+            accessibilityLabel="Tobacco smoking status"
+            onChange={(next) => {
+              if (!canWritePatients) return;
+              setSmokingStatus(next);
+              if (next === 'never') {
+                setPacksPerDay('');
+                setYearsSmoking('');
+                setStoredPackYears(null);
+                setSmokingStoppedDate('');
+              }
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {smokingStatus === 'current' && (
@@ -658,10 +686,28 @@ export default function LifestyleSocialTab({
             </View>
 
             <View style={styles.packYearsCallout}>
-              <Icon name="activity" size={theme.sizes.iconSm} color={theme.colors.primary} />
-              <ThemedText variant="smallBold" color={theme.colors.primary}>
-                Calculated Smoking Pack-Years: {packYears} pack-years
+              <Icon name="cigarette" size={theme.sizes.iconSm} color={theme.colors.primary} />
+              <ThemedText
+                variant="smallBold"
+                color={theme.colors.primary}
+                style={styles.packYearsCalloutText}
+              >
+                {resolvedPackYears.source === 'recorded'
+                  ? `Recorded Smoking Pack-Years: ${resolvedPackYears.displayText} pack-years (imported / direct)`
+                  : `Calculated Smoking Pack-Years: ${resolvedPackYears.displayText} pack-years`}
               </ThemedText>
+              {resolvedPackYears.source === 'recorded' && canWritePatients ? (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  title="Clear"
+                  accessibilityLabel="Clear recorded smoking pack-years"
+                  onPress={() => {
+                    setStoredPackYears(null);
+                    markUserEdited('discrete');
+                  }}
+                />
+              ) : null}
             </View>
           </View>
         )}
@@ -708,12 +754,30 @@ export default function LifestyleSocialTab({
                 />
               </View>
             </View>
-            {calcPacks > 0 && calcYears > 0 && (
+            {resolvedPackYears.source !== 'none' && (
               <View style={styles.packYearsCallout}>
-                <Icon name="activity" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                <ThemedText variant="smallBold" color={theme.colors.primary}>
-                  Calculated Cumulative Pack-Years: {packYears} pack-years
+                <Icon name="cigarette" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                <ThemedText
+                  variant="smallBold"
+                  color={theme.colors.primary}
+                  style={styles.packYearsCalloutText}
+                >
+                  {resolvedPackYears.source === 'recorded'
+                    ? `Recorded Cumulative Pack-Years: ${resolvedPackYears.displayText} pack-years (imported / direct)`
+                    : `Calculated Cumulative Pack-Years: ${resolvedPackYears.displayText} pack-years`}
                 </ThemedText>
+                {resolvedPackYears.source === 'recorded' && canWritePatients ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    title="Clear"
+                    accessibilityLabel="Clear recorded smoking pack-years"
+                    onPress={() => {
+                      setStoredPackYears(null);
+                      markUserEdited('discrete');
+                    }}
+                  />
+                ) : null}
               </View>
             )}
           </View>
@@ -723,7 +787,10 @@ export default function LifestyleSocialTab({
       {/* SECTION 2: Alcohol Consumption */}
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
-          <ThemedText variant="h3">Alcohol Consumption</ThemedText>
+          <View style={styles.iconTitleRow}>
+            <Icon name="wine" size={theme.sizes.iconMd} color={theme.colors.primary} />
+            <ThemedText variant="h3">Alcohol Consumption</ThemedText>
+          </View>
           <Badge
             label={alcoholStatus === 'current' ? 'Current Drinker' : alcoholStatus === 'quit' ? 'Former Drinker (Quit)' : 'Non-Drinker'}
             variant={alcoholStatus === 'current' ? 'warning' : 'outline'}
@@ -734,47 +801,20 @@ export default function LifestyleSocialTab({
           <ThemedText variant="bodyBold" color={theme.colors.text}>
             Alcohol Intake Status
           </ThemedText>
-          <View style={styles.segmentedRow}>
-            <Pressable
-              style={[styles.segmentBtn, alcoholStatus === 'never' && styles.segmentBtnActive]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setAlcoholStatus('never');
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={alcoholStatus === 'never' ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Non-Drinker
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              style={[styles.segmentBtn, alcoholStatus === 'current' && styles.segmentBtnActiveWarning]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setAlcoholStatus('current');
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={alcoholStatus === 'current' ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Current Drinker
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              style={[styles.segmentBtn, alcoholStatus === 'quit' && styles.segmentBtnActiveQuit]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setAlcoholStatus('quit');
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={alcoholStatus === 'quit' ? theme.colors.primaryDark : theme.colors.textSecondary}>
-                Former Drinker (Quit)
-              </ThemedText>
-            </Pressable>
-          </View>
+          <Tabs<SubstanceTriState>
+            variant="segmented"
+            size="sm"
+            fullWidth
+            disabled={!canWritePatients}
+            options={ALCOHOL_STATUS_OPTIONS}
+            value={alcoholStatus}
+            accessibilityLabel="Alcohol intake status"
+            onChange={(next) => {
+              if (!canWritePatients) return;
+              setAlcoholStatus(next);
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {alcoholStatus === 'current' && (
@@ -809,27 +849,26 @@ export default function LifestyleSocialTab({
             </View>
 
             <View style={styles.fieldBlock}>
-              <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+              <ThemedText variant="bodyBold" color={theme.colors.text}>
                 Drinking Frequency / Beverage Type
               </ThemedText>
               <View style={styles.chipsWrap}>
                 {alcoholFrequencyOptions.map((freq) => {
                   const active = alcoholFrequency === freq;
                   return (
-                    <Pressable
+                    <Chip
                       key={freq}
-                      style={[styles.chip, active && styles.chipActive]}
+                      label={freq}
+                      selected={active}
+                      tone="primary"
+                      size="sm"
                       disabled={!canWritePatients}
                       onPress={() => {
                         if (!canWritePatients) return;
                         setAlcoholFrequency(freq);
                         markUserEdited('discrete');
                       }}
-                    >
-                      <ThemedText variant={active ? 'smallBold' : 'small'} color={active ? theme.colors.primary : theme.colors.textSecondary}>
-                        {freq}
-                      </ThemedText>
-                    </Pressable>
+                    />
                   );
                 })}
               </View>
@@ -852,7 +891,14 @@ export default function LifestyleSocialTab({
       {/* SECTION 3: Illicit Substance Use */}
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
-          <ThemedText variant="h3">Illicit Substance Use</ThemedText>
+          <View style={styles.iconTitleRow}>
+            <Icon
+              name="shieldAlert"
+              size={theme.sizes.iconMd}
+              color={usesIllicitDrugs ? theme.colors.emergencyText : theme.colors.primary}
+            />
+            <ThemedText variant="h3">Illicit Substance Use</ThemedText>
+          </View>
           <Badge
             label={usesIllicitDrugs ? 'Positive History' : 'Negative'}
             variant={usesIllicitDrugs ? 'emergency' : 'outline'}
@@ -863,34 +909,19 @@ export default function LifestyleSocialTab({
           <ThemedText variant="bodyBold" color={theme.colors.text}>
             History of illicit substance or narcotic use?
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              style={[styles.toggleBtn, !usesIllicitDrugs && styles.toggleBtnActive]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setUsesIllicitDrugs(false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={!usesIllicitDrugs ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              style={[styles.toggleBtn, usesIllicitDrugs && styles.toggleBtnActiveEmergency]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setUsesIllicitDrugs(true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={usesIllicitDrugs ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <Tabs<YesNoChoice>
+            variant="segmented"
+            size="sm"
+            disabled={!canWritePatients}
+            options={YES_NO_OPTIONS}
+            value={usesIllicitDrugs ? 'yes' : 'no'}
+            accessibilityLabel="History of illicit substance or narcotic use"
+            onChange={(next) => {
+              if (!canWritePatients) return;
+              setUsesIllicitDrugs(next === 'yes');
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {usesIllicitDrugs && (
@@ -922,7 +953,10 @@ export default function LifestyleSocialTab({
       {/* SECTION 4: Sexual Activity & Reproductive Social History */}
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
-          <ThemedText variant="h3">Sexual Activity</ThemedText>
+          <View style={styles.iconTitleRow}>
+            <Icon name="heartHandshake" size={theme.sizes.iconMd} color={theme.colors.primary} />
+            <ThemedText variant="h3">Sexual Activity</ThemedText>
+          </View>
           <Badge
             label={isSexuallyActive ? 'Sexually Active' : 'Not Active'}
             variant={isSexuallyActive ? 'primary' : 'outline'}
@@ -933,34 +967,19 @@ export default function LifestyleSocialTab({
           <ThemedText variant="bodyBold" color={theme.colors.text}>
             Is the patient sexually active?
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              style={[styles.toggleBtn, !isSexuallyActive && styles.toggleBtnActive]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setIsSexuallyActive(false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={!isSexuallyActive ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              style={[styles.toggleBtn, isSexuallyActive && styles.toggleBtnActivePrimary]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setIsSexuallyActive(true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={isSexuallyActive ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <Tabs<YesNoChoice>
+            variant="segmented"
+            size="sm"
+            disabled={!canWritePatients}
+            options={YES_NO_OPTIONS}
+            value={isSexuallyActive ? 'yes' : 'no'}
+            accessibilityLabel="Is the patient sexually active"
+            onChange={(next) => {
+              if (!canWritePatients) return;
+              setIsSexuallyActive(next === 'yes');
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {isSexuallyActive && (
@@ -982,7 +1001,10 @@ export default function LifestyleSocialTab({
 
       {/* SECTION 5: Standardized Physical Activity & Nutrition */}
       <View style={styles.sectionCard}>
-        <ThemedText variant="h3">Physical Activity & Nutrition</ThemedText>
+        <View style={styles.iconTitleRow}>
+          <Icon name="dumbbell" size={theme.sizes.iconMd} color={theme.colors.primary} />
+          <ThemedText variant="h3">Physical Activity & Nutrition</ThemedText>
+        </View>
 
         <View style={styles.fieldBlock}>
           <ThemedText variant="bodyBold" color={theme.colors.text}>
@@ -996,28 +1018,20 @@ export default function LifestyleSocialTab({
               {activityOptions.map((opt) => {
                 const active = isPhysicalActivityOptionSelected(physicalActivityFrequency, opt);
                 return (
-                  <Pressable
+                  <Chip
                     key={opt}
-                    style={[styles.chip, active && styles.chipActive]}
+                    label={opt}
+                    selected={active}
+                    icon={active ? 'check' : 'plus'}
+                    tone="primary"
+                    size="sm"
                     disabled={!canWritePatients}
                     onPress={() => {
                       if (!canWritePatients) return;
                       setPhysicalActivityFrequency(active ? '' : opt);
                       markUserEdited('discrete');
                     }}
-                  >
-                    <Icon
-                      name={active ? 'check' : 'plus'}
-                      size={theme.sizes.iconSm}
-                      color={active ? theme.colors.primary : theme.colors.textMuted}
-                    />
-                    <ThemedText
-                      variant={active ? 'smallBold' : 'small'}
-                      color={active ? theme.colors.primary : theme.colors.textSecondary}
-                    >
-                      {opt}
-                    </ThemedText>
-                  </Pressable>
+                  />
                 );
               })}
             </View>
@@ -1049,24 +1063,16 @@ export default function LifestyleSocialTab({
             {dietaryOptions.map((opt) => {
               const active = selectedDietaryHabits.includes(opt);
               return (
-                <Pressable
+                <Chip
                   key={opt}
-                  style={[styles.chip, active && styles.chipActive]}
+                  label={opt}
+                  selected={active}
+                  icon={active ? 'check' : 'plus'}
+                  tone="primary"
+                  size="sm"
                   disabled={!canWritePatients}
                   onPress={() => toggleDietaryHabit(opt)}
-                >
-                  <Icon
-                    name={active ? 'check' : 'plus'}
-                    size={theme.sizes.iconSm}
-                    color={active ? theme.colors.primary : theme.colors.textMuted}
-                  />
-                  <ThemedText
-                    variant={active ? 'smallBold' : 'small'}
-                    color={active ? theme.colors.primary : theme.colors.textSecondary}
-                  >
-                    {opt}
-                  </ThemedText>
-                </Pressable>
+                />
               );
             })}
           </View>
@@ -1161,7 +1167,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
     marginBottom: theme.spacing.xs,
+  },
+  iconTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    gap: theme.spacing.xs,
   },
   fieldBlock: {
     gap: theme.spacing.xs,
@@ -1173,75 +1190,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.sm,
     paddingVertical: theme.spacing.xs,
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderRadius: theme.radii.md,
-    padding: theme.spacing.xs,
-    gap: theme.spacing.xs,
-  },
-  toggleBtn: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.sm,
-  },
-  toggleBtnActive: {
-    backgroundColor: theme.colors.primary,
-  },
-  toggleBtnActivePrimary: {
-    backgroundColor: theme.colors.primary,
-  },
-  toggleBtnActiveEmergency: {
-    backgroundColor: theme.colors.emergency,
-  },
-  segmentedRow: {
-    flexDirection: 'row',
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderRadius: theme.radii.md,
-    padding: theme.spacing.xs,
-    gap: theme.spacing.xs,
-  },
-  segmentBtn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.xs,
-    borderRadius: theme.radii.sm,
-  },
-  segmentBtnActive: {
-    backgroundColor: theme.colors.primary,
-  },
-  segmentBtnActiveWarning: {
-    backgroundColor: theme.colors.warning,
-  },
-  segmentBtnActiveQuit: {
-    backgroundColor: theme.colors.primaryLight,
-    borderWidth: 1,
-    borderColor: theme.colors.primary,
   },
   chipsWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
     marginTop: theme.spacing.xs,
-  },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface,
-  },
-  chipActive: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primaryLight,
   },
   conditionalForm: {
     gap: theme.spacing.sm,
@@ -1266,6 +1222,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: theme.radii.md,
     padding: theme.spacing.sm,
+  },
+  packYearsCalloutText: {
+    flex: 1,
   },
   statusCallout: {
     flexDirection: 'row',

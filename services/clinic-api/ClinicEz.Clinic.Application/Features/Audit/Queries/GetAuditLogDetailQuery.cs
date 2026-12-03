@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Features.Audit.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Interfaces;
@@ -51,7 +52,7 @@ public sealed class GetAuditLogDetailQueryHandler : IRequestHandler<GetAuditLogD
             PatientNameMasked: entry.PatientNameMasked,
             PatientPinMasked: entry.PatientPinMasked,
             Outcome: entry.Outcome,
-            Description: entry.Description,
+            Description: AuditRequestMetadataRegistry.SanitizeDescription(entry.Description, entry.PatientNameMasked),
             MetadataJson: entry.MetadataJson ?? "{}",
             ProseChecksums: checksums,
             CreatedAt: entry.CreatedAt);

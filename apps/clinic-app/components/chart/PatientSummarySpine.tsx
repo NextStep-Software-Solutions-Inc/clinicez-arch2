@@ -1,18 +1,33 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, Pressable, Platform } from 'react-native';
+import {
+  evaluateBloodPressure as sharedEvaluateBloodPressure,
+  evaluateHeartRate as sharedEvaluateHeartRate,
+  evaluateRespiratoryRate as sharedEvaluateRespiratoryRate,
+  evaluateTemperature as sharedEvaluateTemperature,
+  evaluateOxygenSat as sharedEvaluateOxygenSat,
+} from '@shared/safe';
 import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Icon, Skeleton, Button } from '../ui';
+import { CollapsibleSection, RotatingChevron, ensureChartMotionStyles } from './chartMotion';
+import { collectOngoingMedications, formatOngoingMedicationLabel } from './ongoingMedications';
+import {
+  selectLatestMeasuredVitals,
+  resolveVitalMetrics,
+} from './vitalsSelector';
 import type { IconName } from '../ui/Icon';
 import type { BadgeVariant } from '../ui/Badge';
 import { formatLongAge } from '../../utils/age';
-import type {
-  ClinicPatient,
-  PatientChart,
-  PatientDemographics,
-  TriageVitals,
-  PatientProblemRecord,
-  PatientAllergyRecord,
+import {
+  formatVitalsRecordedTimestamp,
+  type ClinicPatient,
+  type PatientChart,
+  type PatientDemographics,
+  type TriageVitals,
+  type PatientProblemRecord,
+  type PatientAllergyRecord,
 } from '../../services/clinicService';
+export { formatVitalsRecordedTimestamp };
 
 export type UrgencyLevel = 'routine' | 'warning' | 'urgent' | 'emergency';
 
@@ -55,109 +70,40 @@ export interface PatientSummarySpineProps {
   compact?: boolean;
   /** Default collapsed state */
   defaultCollapsed?: boolean;
+  /**
+   * When rendered inside a modal/drawer whose header already displays patient name,
+   * code, demographics, verification, blood type, Edit, and Refresh, hide the
+   * duplicated top identity row and render a compact clinical/statutory strip instead.
+   */
+  hideIdentityHeader?: boolean;
   /** Optional callback when clicking edit demographics */
   onPressEdit?: () => void;
   /** Optional callback to refresh patient data */
   onPressRefresh?: () => void | Promise<void>;
   /** Optional callback to record/update triage vitals */
   onPressRecordVitals?: () => void;
+  /** Optional callback to view full longitudinal vitals history & trends */
+  onPressViewVitalsHistory?: () => void;
 }
 
 export function evaluateBloodPressure(systolic?: number, diastolic?: number): VitalsThresholdResult {
-  if (!systolic || !diastolic) return { level: 'routine', label: '—', isAbnormal: false };
-  if (systolic >= 180 || diastolic >= 120) {
-    return { level: 'emergency', label: 'Crisis', isAbnormal: true };
-  }
-  if (systolic >= 140 || diastolic >= 90) {
-    return { level: 'emergency', label: 'Stage 2 HTN', isAbnormal: true };
-  }
-  if (systolic < 90 || diastolic < 60) {
-    return { level: 'urgent', label: 'Hypotension', isAbnormal: true };
-  }
-  if (systolic >= 130 || diastolic >= 80) {
-    return { level: 'urgent', label: 'Stage 1 HTN', isAbnormal: true };
-  }
-  if (systolic >= 120 && diastolic < 80) {
-    return { level: 'warning', label: 'Elevated', isAbnormal: true };
-  }
-  return { level: 'routine', label: 'Normal', isAbnormal: false };
+  return sharedEvaluateBloodPressure(systolic, diastolic);
 }
 
 export function evaluateHeartRate(hr?: number): VitalsThresholdResult {
-  if (!hr) return { level: 'routine', label: '—', isAbnormal: false };
-  if (hr > 130) return { level: 'emergency', label: 'Marked Tachycardia', isAbnormal: true };
-  if (hr > 100) return { level: 'urgent', label: 'Tachycardia', isAbnormal: true };
-  if (hr < 45) return { level: 'emergency', label: 'Severe Bradycardia', isAbnormal: true };
-  if (hr < 60) return { level: 'urgent', label: 'Bradycardia', isAbnormal: true };
-  return { level: 'routine', label: 'Normal', isAbnormal: false };
+  return sharedEvaluateHeartRate(hr);
 }
 
 export function evaluateRespiratoryRate(rr?: number, ageYears?: number): VitalsThresholdResult {
-  if (!rr || rr <= 0) return { level: 'routine', label: '—', isAbnormal: false };
-
-  // Pediatric cohort evaluation (< 18 years)
-  if (ageYears !== undefined && ageYears !== null && ageYears >= 0 && ageYears < 18) {
-    if (ageYears < 1) {
-      // Infant (< 1 year): Normal 30–60
-      if (rr > 70) return { level: 'emergency', label: 'Severe Tachypnea', isAbnormal: true };
-      if (rr > 60) return { level: 'urgent', label: 'Tachypnea', isAbnormal: true };
-      if (rr < 20) return { level: 'emergency', label: 'Severe Bradypnea', isAbnormal: true };
-      if (rr < 30) return { level: 'urgent', label: 'Bradypnea', isAbnormal: true };
-      return { level: 'routine', label: 'Normal', isAbnormal: false };
-    }
-    if (ageYears < 3) {
-      // Toddler (1–2 years): Normal 24–40
-      if (rr > 50) return { level: 'emergency', label: 'Severe Tachypnea', isAbnormal: true };
-      if (rr > 40) return { level: 'urgent', label: 'Tachypnea', isAbnormal: true };
-      if (rr < 15) return { level: 'emergency', label: 'Severe Bradypnea', isAbnormal: true };
-      if (rr < 24) return { level: 'urgent', label: 'Bradypnea', isAbnormal: true };
-      return { level: 'routine', label: 'Normal', isAbnormal: false };
-    }
-    if (ageYears <= 5) {
-      // Preschool (3–5 years): Normal 20–30
-      if (rr > 40) return { level: 'emergency', label: 'Severe Tachypnea', isAbnormal: true };
-      if (rr > 30) return { level: 'urgent', label: 'Tachypnea', isAbnormal: true };
-      if (rr < 12) return { level: 'emergency', label: 'Severe Bradypnea', isAbnormal: true };
-      if (rr < 20) return { level: 'urgent', label: 'Bradypnea', isAbnormal: true };
-      return { level: 'routine', label: 'Normal', isAbnormal: false };
-    }
-    if (ageYears <= 12) {
-      // School-age (6–12 years): Normal 18–25
-      if (rr > 35) return { level: 'emergency', label: 'Severe Tachypnea', isAbnormal: true };
-      if (rr > 25) return { level: 'urgent', label: 'Tachypnea', isAbnormal: true };
-      if (rr < 10) return { level: 'emergency', label: 'Severe Bradypnea', isAbnormal: true };
-      if (rr < 18) return { level: 'urgent', label: 'Bradypnea', isAbnormal: true };
-      return { level: 'routine', label: 'Normal', isAbnormal: false };
-    }
-    // Adolescent (13–17 years): Normal 12–20
-    if (rr > 28) return { level: 'emergency', label: 'Severe Tachypnea', isAbnormal: true };
-    if (rr > 20) return { level: 'urgent', label: 'Tachypnea', isAbnormal: true };
-    if (rr < 8) return { level: 'emergency', label: 'Severe Bradypnea', isAbnormal: true };
-    if (rr < 12) return { level: 'urgent', label: 'Bradypnea', isAbnormal: true };
-    return { level: 'routine', label: 'Normal', isAbnormal: false };
-  }
-
-  // Adult thresholds (>= 18 years, or undefined/unspecified age)
-  if (rr > 28) return { level: 'emergency', label: 'Severe Tachypnea', isAbnormal: true };
-  if (rr > 20) return { level: 'urgent', label: 'Tachypnea', isAbnormal: true };
-  if (rr < 8) return { level: 'emergency', label: 'Severe Bradypnea', isAbnormal: true };
-  if (rr < 12) return { level: 'urgent', label: 'Bradypnea', isAbnormal: true };
-  return { level: 'routine', label: 'Normal', isAbnormal: false };
+  return sharedEvaluateRespiratoryRate(rr, ageYears);
 }
 
 export function evaluateTemperature(tempC?: number): VitalsThresholdResult {
-  if (!tempC) return { level: 'routine', label: '—', isAbnormal: false };
-  if (tempC >= 38.5) return { level: 'emergency', label: 'High Fever', isAbnormal: true };
-  if (tempC >= 37.6) return { level: 'warning', label: 'Pyrexia', isAbnormal: true };
-  if (tempC < 35.5) return { level: 'urgent', label: 'Hypothermia', isAbnormal: true };
-  return { level: 'routine', label: 'Normal', isAbnormal: false };
+  return sharedEvaluateTemperature(tempC);
 }
 
 export function evaluateOxygenSat(spo2?: number): VitalsThresholdResult {
-  if (!spo2) return { level: 'routine', label: '—', isAbnormal: false };
-  if (spo2 <= 90) return { level: 'emergency', label: 'Severe Hypoxia', isAbnormal: true };
-  if (spo2 <= 94) return { level: 'warning', label: 'Mild Hypoxia', isAbnormal: true };
-  return { level: 'routine', label: 'Normal', isAbnormal: false };
+  return sharedEvaluateOxygenSat(spo2);
 }
 
 export function evaluateZScoreCategory(category?: string): BadgeVariant {
@@ -434,13 +380,19 @@ export default function PatientSummarySpine({
   variant = 'full',
   compact = false,
   defaultCollapsed = false,
+  hideIdentityHeader = false,
   onPressEdit,
   onPressRefresh,
   onPressRecordVitals,
+  onPressViewVitalsHistory,
 }: PatientSummarySpineProps) {
   const [collapsed, setCollapsed] = useState(defaultCollapsed || compact || variant === 'compact');
   const [isLocalRefreshing, setIsLocalRefreshing] = useState(false);
   const isRefreshing = Boolean(loading || isLocalRefreshing);
+
+  useEffect(() => {
+    ensureChartMotionStyles();
+  }, []);
 
   useEffect(() => {
     setCollapsed(Boolean(defaultCollapsed || compact || variant === 'compact'));
@@ -570,22 +522,16 @@ export default function PatientSummarySpine({
   const alertsStr = demoProp?.alerts || patient?.alerts || chartDemo?.alerts || '';
 
   // Latest Vitals
-  const latestVitals = vitalsProp || chart?.vitalsHistory?.[0] || null;
-  const rawVitals = latestVitals as any;
-  const hrValue: number | undefined = latestVitals?.heartRateBpm ?? rawVitals?.heartRate;
-  const rrValue: number | undefined = latestVitals?.respiratoryRateBreathsPerMin ?? rawVitals?.respiratoryRate;
-  const tempValue: number | undefined = latestVitals?.temperatureCelsius ?? rawVitals?.temperature;
-  const spo2Value: number | undefined = latestVitals?.oxygenSaturationPercent ?? rawVitals?.oxygenSaturation;
-  const weightValue: number | undefined = latestVitals?.weightKg ?? rawVitals?.weight;
-  const heightValue: number | undefined = latestVitals?.heightCm ?? rawVitals?.height;
-  const bmiValue: number | undefined = useMemo(() => {
-    if (latestVitals?.bmi && latestVitals.bmi > 0) return latestVitals.bmi;
-    if (weightValue && heightValue && weightValue > 0 && heightValue > 0) {
-      const heightM = heightValue / 100;
-      return Number((weightValue / (heightM * heightM)).toFixed(2));
-    }
-    return undefined;
-  }, [latestVitals?.bmi, weightValue, heightValue]);
+  const latestVitals = vitalsProp || selectLatestMeasuredVitals(chart?.vitalsHistory);
+  const {
+    heartRateBpm: hrValue,
+    respiratoryRateBreathsPerMin: rrValue,
+    temperatureCelsius: tempValue,
+    oxygenSaturationPercent: spo2Value,
+    weightKg: weightValue,
+    heightCm: heightValue,
+    bmi: bmiValue,
+  } = useMemo(() => resolveVitalMetrics(latestVitals), [latestVitals]);
 
   const bpEval = evaluateBloodPressure(latestVitals?.systolicBp, latestVitals?.diastolicBp);
   const hrEval = evaluateHeartRate(hrValue);
@@ -618,9 +564,15 @@ export default function PatientSummarySpine({
     );
     if (severeAllergies.length > 0) {
       severeAllergies.forEach((a) => {
+        const isAnaphylaxis = Boolean(a.isAnaphylactic || a.severity === 'LifeThreatening');
+        const riskLabel = isAnaphylaxis ? 'Anaphylaxis Risk' : 'Severe Allergy';
         alerts.push({
           title: `STAT ALLERGY: ${a.allergen.toUpperCase()}`,
-          subtitle: a.reactionManifestation ? `Reaction: ${a.reactionManifestation} (Anaphylaxis Risk)` : 'High Anaphylaxis Risk',
+          subtitle: a.reactionManifestation
+            ? `Reaction: ${a.reactionManifestation} (${riskLabel})`
+            : isAnaphylaxis
+              ? 'High Anaphylaxis Risk'
+              : 'Severe Allergic Reaction',
           icon: 'emergency',
         });
       });
@@ -657,7 +609,7 @@ export default function PatientSummarySpine({
       alerts.push({
         title: 'PREGNANCY / OB ALERT',
         subtitle: 'Maternal care protocol active • Review teratogenic meds',
-        icon: 'alert',
+        icon: 'baby',
       });
     }
 
@@ -689,7 +641,7 @@ export default function PatientSummarySpine({
       alerts.push({
         title: 'SAFETY ALERT: COMBATIVE RISK',
         subtitle: 'Staff caution advised • De-escalation precautions in place',
-        icon: 'alert',
+        icon: 'shieldAlert',
       });
     }
 
@@ -726,27 +678,13 @@ export default function PatientSummarySpine({
     return [];
   }, [problemsProp, chart?.problems, patient?.chronicConditions]);
 
-  // Active medications
+  // Active medications (reconciled across recent consultations, home/patient-reported meds, and shared external Rx)
   const activeMeds = useMemo(() => {
-    const formatMedLabel = (rx: any) =>
-      [rx.genericName, rx.dosage, rx.sig ? `(${rx.sig})` : '']
-        .map((part) => (part || '').trim())
-        .filter(Boolean)
-        .join(' ');
-
     if (rxProp !== undefined && rxProp !== null) {
-      return rxProp.map(formatMedLabel).filter(Boolean);
+      return rxProp.map(formatOngoingMedicationLabel).filter(Boolean);
     }
-    const list: string[] = [];
-    if (chart?.consultations && chart.consultations.length > 0) {
-      const latestRx = chart.consultations[0].prescriptions || [];
-      latestRx.forEach((rx) => {
-        const label = formatMedLabel(rx);
-        if (label) list.push(label);
-      });
-    }
-    return list;
-  }, [rxProp, chart?.consultations]);
+    return collectOngoingMedications(chart).map(formatOngoingMedicationLabel).filter(Boolean);
+  }, [rxProp, chart]);
 
   if (loading && !patient && !chart) {
     return (
@@ -761,176 +699,275 @@ export default function PatientSummarySpine({
   const effectiveTicket = queueTicket || patient?.activeQueueTicket;
   const effectivePriority = queuePriority;
 
-  return (
-    <View style={styles.spineContainer}>
-      {/* ========================================================================= */}
-      {/* ZONE 1, 2, 3: DEMOGRAPHICS, PHILHEALTH & STATUTORY POPULATION HEADER       */}
-      {/* ========================================================================= */}
-      <View style={styles.topRow}>
-        <View style={styles.demographicsGroup}>
-          <View style={styles.nameRow}>
-            <ThemedText variant="h3" style={styles.patientName} numberOfLines={1}>
-              {fullName}
-            </ThemedText>
-            {isVerified ? (
-              <Badge label="Verified" variant="success" size="sm" icon="checkCircle" />
-            ) : (
-              <Badge label="Unverified" variant="warning" size="sm" icon="alert" />
-            )}
-            {bloodType ? (
-              <Badge label={bloodType} variant="neutral" size="sm" icon="droplet" />
-            ) : null}
-            {effectiveTicket ? (
-              effectiveTicket === 'DIRECT' || effectiveTicket.startsWith('DV-') ? (
-                <Badge
-                  label={effectiveTicket === 'DIRECT' ? 'Direct • Draft' : `Direct • ${effectiveTicket}`}
-                  variant="routine"
-                  size="sm"
-                />
-              ) : (
-                <Badge label={`Ticket: ${effectiveTicket}`} variant="primary" size="sm" icon="ticket" />
-              )
-            ) : null}
-            {effectivePriority ? (
-              <Badge
-                label={effectivePriority}
-                variant={
-                  effectivePriority.toLowerCase() === 'emergency'
-                    ? 'emergency'
-                    : effectivePriority.toLowerCase() === 'urgent'
-                    ? 'urgent'
-                    : 'routine'
-                }
-                size="sm"
-              />
-            ) : null}
-          </View>
+  const isRedundantMemberStatus = Boolean(
+    !pin &&
+      memberStatus &&
+      /^(non[\s-]*(member|philhealth)|none|n\/a|uninsured)$/i.test(memberStatus.trim())
+  );
+  const showMemberStatusBadge = Boolean(memberStatus && !isRedundantMemberStatus);
+  const formattedAtcBadgeLabel = atc
+    ? atc.trim().toUpperCase() === 'WALKEDIN'
+      ? 'Visit: Walk-In'
+      : `Visit Code: ${atc}`
+    : null;
 
-          <View style={styles.metaRow}>
-            <ThemedText variant="caption" color={theme.colors.textSecondary}>
-              Code: <ThemedText variant="caption" color={theme.colors.text}>{patientCode}</ThemedText>
-            </ThemedText>
-            <ThemedText variant="caption" color={theme.colors.borderDark}>•</ThemedText>
-            <ThemedText variant="caption" color={theme.colors.textSecondary}>
-              {dob ? formatLongAge(dob) : `${age} yrs`}, {sex}
-            </ThemedText>
-            {dob ? (
-              <>
-                <ThemedText variant="caption" color={theme.colors.borderDark}>•</ThemedText>
-                <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                  DOB: {dob}
-                </ThemedText>
-              </>
-            ) : null}
-            {chiefComplaint ? (
-              <>
-                <ThemedText variant="caption" color={theme.colors.borderDark}>•</ThemedText>
-                <ThemedText variant="caption" color={theme.colors.urgentText} numberOfLines={1}>
-                  CC: {chiefComplaint}
-                </ThemedText>
-              </>
-            ) : null}
-          </View>
-        </View>
-
-        {/* Right Action / Expand toggle */}
-        <View style={styles.topActionsRow}>
-          {onPressEdit ? (
-            <Button
-              variant="subtle"
-              size="xs"
-              icon="edit"
-              iconOnly
-              accessibilityLabel="Edit Demographics"
-              onPress={onPressEdit}
-            />
-          ) : null}
-          {onPressRefresh ? (
-            <Button
-              variant="subtle"
-              size="xs"
-              icon="refresh"
-              iconOnly
-              accessibilityLabel="Refresh patient chart"
-              loading={isRefreshing}
-              disabled={isRefreshing}
-              onPress={handleRefresh}
-            />
-          ) : null}
-          <Button
-            variant="outline"
-            size="xs"
-            title={collapsed ? 'View Full Spine' : 'Compact'}
-            rightIcon={collapsed ? 'chevronDown' : 'chevronUp'}
-            onPress={() => setCollapsed(!collapsed)}
-          />
-        </View>
-      </View>
-
-      {/* ZONE 2 & 3: STATUTORY BADGES STRIP */}
-      <View style={styles.badgesStrip}>
-        {/* PhilHealth PIN & Status */}
-        {pin ? (
+  const statutoryBadges = (
+    <>
+      {/* Ticket & priority when identity header is hoisted to modal bar */}
+      {hideIdentityHeader && effectiveTicket ? (
+        effectiveTicket === 'DIRECT' || effectiveTicket.startsWith('DV-') ? (
           <Badge
-            label={`PIN: ${formatPhilHealthPin(pin)}`}
+            label={effectiveTicket === 'DIRECT' ? 'Direct • Draft' : `Direct • ${effectiveTicket}`}
             variant="routine"
             size="sm"
-            icon="yakap"
           />
         ) : (
-          <Badge label="Non-PhilHealth" variant="neutral" size="sm" />
-        )}
-        {memberStatus ? (
-          <Badge label={memberStatus} variant="routine" size="sm" />
-        ) : null}
-        {caseNo ? (
-          <Badge label={`Case: ${caseNo}`} variant="purple" size="sm" />
-        ) : null}
-        {atc ? (
-          <Badge label={`Visit Code: ${atc}`} variant="purple" size="sm" />
-        ) : null}
+          <Badge label={`Ticket: ${effectiveTicket}`} variant="primary" size="sm" icon="ticket" />
+        )
+      ) : null}
+      {hideIdentityHeader && effectivePriority ? (
+        <Badge
+          label={effectivePriority}
+          variant={
+            effectivePriority.toLowerCase() === 'emergency'
+              ? 'emergency'
+              : effectivePriority.toLowerCase() === 'urgent'
+              ? 'urgent'
+              : 'routine'
+          }
+          size="sm"
+        />
+      ) : null}
 
-        {/* Senior / PWD */}
-        {isSenior ? (
-          <Badge
-            label={seniorId ? `Senior (${seniorId})` : 'Senior Citizen'}
-            variant="info"
-            size="sm"
-          />
-        ) : null}
-        {isPwd ? (
-          <Badge
-            label={pwdId ? `PWD (${pwdId})` : 'PWD'}
-            variant="info"
-            size="sm"
-            icon="accessibility"
-          />
-        ) : null}
-        {isMobilityAssist(alertsStr) && !isPwd ? (
-          <Badge
-            label="Wheelchair Assist"
-            variant="info"
-            size="sm"
-            icon="accessibility"
-          />
-        ) : null}
-        {/hearing\s+impaired/i.test(alertsStr) ? (
-          <Badge
-            label="Hearing Impaired"
-            variant="warning"
-            size="sm"
-            icon="info"
-          />
-        ) : null}
-        {/visually\s+impaired/i.test(alertsStr) ? (
-          <Badge
-            label="Visually Impaired"
-            variant="warning"
-            size="sm"
-            icon="eye"
-          />
-        ) : null}
-      </View>
+      {/* PhilHealth PIN & Status */}
+      {pin ? (
+        <Badge
+          label={`PIN: ${formatPhilHealthPin(pin)}`}
+          variant="routine"
+          size="sm"
+          icon="yakap"
+        />
+      ) : (
+        <Badge label="Non-PhilHealth" variant="neutral" size="sm" />
+      )}
+      {showMemberStatusBadge && memberStatus ? (
+        <Badge label={memberStatus} variant="routine" size="sm" />
+      ) : null}
+      {caseNo ? (
+        <Badge label={`Case: ${caseNo}`} variant="purple" size="sm" />
+      ) : null}
+      {formattedAtcBadgeLabel ? (
+        <Badge label={formattedAtcBadgeLabel} variant="purple" size="sm" />
+      ) : null}
+
+      {/* Senior / PWD */}
+      {isSenior ? (
+        <Badge
+          label={seniorId ? `Senior (${seniorId})` : 'Senior Citizen'}
+          variant="info"
+          size="sm"
+        />
+      ) : null}
+      {isPwd ? (
+        <Badge
+          label={pwdId ? `PWD (${pwdId})` : 'PWD'}
+          variant="info"
+          size="sm"
+          icon="accessibility"
+        />
+      ) : null}
+      {isMobilityAssist(alertsStr) && !isPwd ? (
+        <Badge
+          label="Wheelchair Assist"
+          variant="info"
+          size="sm"
+          icon="accessibility"
+        />
+      ) : null}
+      {/hearing\s+impaired/i.test(alertsStr) ? (
+        <Badge
+          label="Hearing Impaired"
+          variant="warning"
+          size="sm"
+          icon="earOff"
+        />
+      ) : null}
+      {/visually\s+impaired/i.test(alertsStr) ? (
+        <Badge
+          label="Visually Impaired"
+          variant="warning"
+          size="sm"
+          icon="eyeOff"
+        />
+      ) : null}
+    </>
+  );
+
+  const latestVitalsTimestampLabel = formatVitalsRecordedTimestamp(latestVitals?.recordedAt);
+
+  return (
+    <View style={[styles.spineContainer, hideIdentityHeader && styles.spineContainerEmbedded]}>
+      {hideIdentityHeader ? (
+        /* Compact statutory strip + collapse toggle (identity already displayed in chart header) */
+        <View style={styles.embeddedTopRow}>
+          <View style={styles.embeddedBadgesWrap}>
+            {statutoryBadges}
+            {chiefComplaint ? (
+              <ThemedText variant="caption" color={theme.colors.urgentText} numberOfLines={1}>
+                CC: {chiefComplaint}
+              </ThemedText>
+            ) : null}
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: !collapsed }}
+            accessibilityLabel={collapsed ? 'Expand clinical snapshot' : 'Collapse clinical snapshot'}
+            onPress={() => setCollapsed(!collapsed)}
+            {...(Platform.OS === 'web'
+              ? ({ dataSet: { chartInteractive: 'true' } } as Record<string, unknown>)
+              : null)}
+            style={({ pressed, hovered }: any) => [
+              styles.snapshotToggleBtn,
+              hovered && styles.snapshotToggleBtnHovered,
+              pressed && styles.snapshotToggleBtnPressed,
+            ]}
+          >
+            <ThemedText variant="captionBold" color={theme.colors.text}>
+              {collapsed ? 'Clinical snapshot' : 'Hide snapshot'}
+            </ThemedText>
+            <RotatingChevron
+              rotated={!collapsed}
+              size={theme.sizes.iconSm - 2}
+              color={theme.colors.textSecondary}
+            />
+          </Pressable>
+        </View>
+      ) : (
+        <>
+          {/* ========================================================================= */}
+          {/* ZONE 1, 2, 3: DEMOGRAPHICS, PHILHEALTH & STATUTORY POPULATION HEADER       */}
+          {/* ========================================================================= */}
+          <View style={styles.topRow}>
+            <View style={styles.demographicsGroup}>
+              <View style={styles.nameRow}>
+                <ThemedText variant="title" style={styles.patientName} numberOfLines={1}>
+                  {fullName}
+                </ThemedText>
+                {isVerified ? (
+                  <Badge label="Verified" variant="success" size="sm" icon="checkCircle" />
+                ) : (
+                  <Badge label="Unverified" variant="warning" size="sm" icon="alert" />
+                )}
+                {bloodType ? (
+                  <Badge label={bloodType} variant="neutral" size="sm" icon="droplet" />
+                ) : null}
+                {effectiveTicket ? (
+                  effectiveTicket === 'DIRECT' || effectiveTicket.startsWith('DV-') ? (
+                    <Badge
+                      label={effectiveTicket === 'DIRECT' ? 'Direct • Draft' : `Direct • ${effectiveTicket}`}
+                      variant="routine"
+                      size="sm"
+                    />
+                  ) : (
+                    <Badge label={`Ticket: ${effectiveTicket}`} variant="primary" size="sm" icon="ticket" />
+                  )
+                ) : null}
+                {effectivePriority ? (
+                  <Badge
+                    label={effectivePriority}
+                    variant={
+                      effectivePriority.toLowerCase() === 'emergency'
+                        ? 'emergency'
+                        : effectivePriority.toLowerCase() === 'urgent'
+                        ? 'urgent'
+                        : 'routine'
+                    }
+                    size="sm"
+                  />
+                ) : null}
+              </View>
+
+              <View style={styles.metaRow}>
+                <ThemedText variant="small" color={theme.colors.textSecondary}>
+                  Code: <ThemedText variant="smallBold" color={theme.colors.text}>{patientCode}</ThemedText>
+                </ThemedText>
+                <ThemedText variant="small" color={theme.colors.borderDark}>•</ThemedText>
+                <ThemedText variant="small" color={theme.colors.textSecondary}>
+                  {dob ? formatLongAge(dob) : `${age} yrs`}, {sex}
+                </ThemedText>
+                {dob ? (
+                  <>
+                    <ThemedText variant="small" color={theme.colors.borderDark}>•</ThemedText>
+                    <ThemedText variant="small" color={theme.colors.textSecondary}>
+                      DOB: {dob}
+                    </ThemedText>
+                  </>
+                ) : null}
+                {chiefComplaint ? (
+                  <>
+                    <ThemedText variant="small" color={theme.colors.borderDark}>•</ThemedText>
+                    <ThemedText variant="small" color={theme.colors.urgentText} numberOfLines={1}>
+                      CC: {chiefComplaint}
+                    </ThemedText>
+                  </>
+                ) : null}
+              </View>
+            </View>
+
+            {/* Right Action / Expand toggle */}
+            <View style={styles.topActionsRow}>
+              {onPressEdit ? (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  icon="edit"
+                  iconOnly
+                  accessibilityLabel="Edit Demographics"
+                  onPress={onPressEdit}
+                />
+              ) : null}
+              {onPressRefresh ? (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  icon="refresh"
+                  iconOnly
+                  accessibilityLabel="Refresh patient chart"
+                  loading={isRefreshing}
+                  disabled={isRefreshing}
+                  onPress={handleRefresh}
+                />
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: !collapsed }}
+                accessibilityLabel={collapsed ? 'View Full Spine' : 'Compact'}
+                onPress={() => setCollapsed(!collapsed)}
+                {...(Platform.OS === 'web'
+                  ? ({ dataSet: { chartInteractive: 'true' } } as Record<string, unknown>)
+                  : null)}
+                style={({ pressed, hovered }: any) => [
+                  styles.snapshotToggleBtn,
+                  hovered && styles.snapshotToggleBtnHovered,
+                  pressed && styles.snapshotToggleBtnPressed,
+                ]}
+              >
+                <ThemedText variant="captionBold" color={theme.colors.text}>
+                  {collapsed ? 'View Full Spine' : 'Compact'}
+                </ThemedText>
+                <RotatingChevron
+                  rotated={!collapsed}
+                  size={theme.sizes.iconSm - 2}
+                  color={theme.colors.textSecondary}
+                />
+              </Pressable>
+            </View>
+          </View>
+
+          {/* ZONE 2 & 3: STATUTORY BADGES STRIP */}
+          <View style={styles.badgesStrip}>{statutoryBadges}</View>
+        </>
+      )}
 
       {/* ========================================================================= */}
       {/* ZONE 4: HIGH-URGENCY RED ALERT BANNERS (ANAPHYLAXIS, FALL RISK, PREGNANCY) */}
@@ -941,11 +978,11 @@ export default function PatientSummarySpine({
             <View key={idx} style={styles.redAlertBanner}>
               <Icon name={alert.icon} size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
               <View style={styles.alertTextCol}>
-                <ThemedText variant="caption" style={styles.redAlertTitle}>
+                <ThemedText variant="smallBold" style={styles.redAlertTitle}>
                   {alert.title}
                 </ThemedText>
                 {alert.subtitle ? (
-                  <ThemedText variant="caption" style={styles.redAlertSubtitle}>
+                  <ThemedText variant="small" style={styles.redAlertSubtitle}>
                     {alert.subtitle}
                   </ThemedText>
                 ) : null}
@@ -955,8 +992,8 @@ export default function PatientSummarySpine({
         </View>
       ) : null}
 
-      {/* If collapsed, omit the expanded details */}
-      {collapsed ? null : (
+      {/* Smooth animated expand/collapse for clinical vitals, chronic problems, and ongoing meds */}
+      <CollapsibleSection expanded={!collapsed} testID="clinical-snapshot-collapsible">
         <>
           {/* ========================================================================= */}
           {/* ZONE 5: LATEST TRIAGE VITALS & WHO PEDIATRIC Z-SCORES                     */}
@@ -970,17 +1007,34 @@ export default function PatientSummarySpine({
                 </ThemedText>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm }}>
-                {latestVitals?.recordedAt ? (
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    {new Date(latestVitals.recordedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    {latestVitals.recordedByNurseName ? ` by ${latestVitals.recordedByNurseName}` : ''}
+                {latestVitalsTimestampLabel || latestVitals?.recordedByNurseName ? (
+                  <ThemedText
+                    variant="caption"
+                    color={theme.colors.textMuted}
+                    testID="latest-triage-vitals-timestamp"
+                  >
+                    {latestVitalsTimestampLabel && latestVitals?.recordedByNurseName
+                      ? `${latestVitalsTimestampLabel} by ${latestVitals.recordedByNurseName}`
+                      : latestVitalsTimestampLabel
+                        ? latestVitalsTimestampLabel
+                        : `Recorded by ${latestVitals?.recordedByNurseName}`}
                   </ThemedText>
+                ) : null}
+                {onPressViewVitalsHistory ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    icon="activity"
+                    title="History"
+                    accessibilityLabel="View vitals history"
+                    onPress={onPressViewVitalsHistory}
+                  />
                 ) : null}
                 {onPressRecordVitals ? (
                   <Button
-                    variant="outline"
+                    variant="secondary"
                     size="xs"
-                    icon="activity"
+                    icon="heartPulse"
                     title={latestVitals ? 'Update Vitals' : 'Record Vitals'}
                     accessibilityLabel={latestVitals ? 'Update Vitals' : 'Record Vitals'}
                     onPress={onPressRecordVitals}
@@ -1170,13 +1224,13 @@ export default function PatientSummarySpine({
 
                 {/* Anthropometrics / BMI */}
                 <View style={styles.vitalTile}>
-                  <ThemedText variant="caption" color={theme.colors.textSecondary}>BMI (kg/m²)</ThemedText>
+                  <ThemedText variant="caption" color={theme.colors.textSecondary} truncate>BMI (kg/m²)</ThemedText>
                   <ThemedText variant="bodyBold" color={theme.colors.text}>
                     {bmiValue !== undefined ? `${bmiValue}` : '—'}
                   </ThemedText>
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
+                  <ThemedText variant="caption" color={theme.colors.textMuted} numberOfLines={1} truncate>
                     {weightValue ? `${weightValue} kg` : ''}
-                    {weightValue && heightValue ? ` • ${heightValue} cm` : heightValue ? `${heightValue} cm` : ''}
+                    {weightValue && heightValue ? ` · ${heightValue} cm` : heightValue ? `${heightValue} cm` : ''}
                   </ThemedText>
                 </View>
               </View>
@@ -1192,9 +1246,9 @@ export default function PatientSummarySpine({
             {isPediatric && latestVitals && (hasZScores || isPost60Months) ? (
               <View style={styles.pediatricBox}>
                 <View style={styles.pediatricTitleRow}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.spacing.xs }}>
+                  <View style={styles.pediatricTitleHeading}>
                     <Icon name="baby" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
-                    <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
+                    <ThemedText variant="smallBold" color={theme.colors.primaryDark} style={styles.pediatricTitleText}>
                       {hasZScores
                         ? 'WHO Pediatric Anthropometrics & Z-Scores'
                         : 'WHO Pediatric Anthropometrics'}
@@ -1264,7 +1318,7 @@ export default function PatientSummarySpine({
           <View style={styles.chronicAndMedsRow}>
             {/* Active Problems */}
             <View style={styles.halfPane}>
-              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={{ marginBottom: 4 }}>
+              <ThemedText variant="smallBold" color={theme.colors.text} style={{ marginBottom: 4 }}>
                 Active Chronic Problems
               </ThemedText>
               <View style={styles.pillsWrap}>
@@ -1272,7 +1326,7 @@ export default function PatientSummarySpine({
                   activeProblems.map((prob) => (
                     <View key={prob.id} style={styles.problemPill}>
                       <ThemedText
-                        variant="captionBold"
+                        variant="smallBold"
                         color={theme.colors.primaryDark}
                         numberOfLines={1}
                         style={styles.pillTruncateText}
@@ -1282,7 +1336,7 @@ export default function PatientSummarySpine({
                     </View>
                   ))
                 ) : (
-                  <ThemedText variant="caption" color={theme.colors.textMuted} style={{ fontStyle: 'italic' }}>
+                  <ThemedText variant="small" color={theme.colors.textMuted} style={{ fontStyle: 'italic' }}>
                     None recorded
                   </ThemedText>
                 )}
@@ -1291,7 +1345,7 @@ export default function PatientSummarySpine({
 
             {/* Active Medications */}
             <View style={styles.halfPane}>
-              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={{ marginBottom: 4 }}>
+              <ThemedText variant="smallBold" color={theme.colors.text} style={{ marginBottom: 4 }}>
                 Ongoing Active Medications
               </ThemedText>
               <View style={styles.pillsWrap}>
@@ -1302,7 +1356,7 @@ export default function PatientSummarySpine({
                         <Icon name="pill" size={12} color={theme.colors.routineText} />
                       </View>
                       <ThemedText
-                        variant="caption"
+                        variant="small"
                         color={theme.colors.text}
                         numberOfLines={1}
                         style={styles.pillTruncateText}
@@ -1312,7 +1366,7 @@ export default function PatientSummarySpine({
                     </View>
                   ))
                 ) : (
-                  <ThemedText variant="caption" color={theme.colors.textMuted} style={{ fontStyle: 'italic' }}>
+                  <ThemedText variant="small" color={theme.colors.textMuted} style={{ fontStyle: 'italic' }}>
                     No ongoing medications recorded
                   </ThemedText>
                 )}
@@ -1320,7 +1374,7 @@ export default function PatientSummarySpine({
             </View>
           </View>
         </>
-      )}
+      </CollapsibleSection>
     </View>
   );
 }
@@ -1330,16 +1384,60 @@ const styles = StyleSheet.create({
     width: '100%',
     overflow: 'hidden',
     backgroundColor: theme.colors.surface,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
-    borderRadius: theme.radii.md,
+    borderRadius: theme.radii.lg,
     padding: theme.spacing.md,
     marginBottom: theme.spacing.sm,
     shadowColor: theme.colors.shadow,
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.04,
     shadowRadius: 2,
     elevation: 1,
+  },
+  spineContainerEmbedded: {
+    borderWidth: 0,
+    borderRadius: 0,
+    padding: 0,
+    marginBottom: 0,
+    shadowOpacity: 0,
+    elevation: 0,
+    backgroundColor: theme.colors.transparent,
+  },
+  embeddedTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
+  },
+  snapshotToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    backgroundColor: theme.colors.surface,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
+    borderRadius: theme.radii.md,
+    paddingHorizontal: theme.spacing.sm + 2,
+    paddingVertical: theme.spacing.xs + 1,
+    minHeight: theme.sizes.controlSm - 4,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null),
+  },
+  snapshotToggleBtnHovered: {
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderColor: theme.colors.borderDark,
+  },
+  snapshotToggleBtnPressed: {
+    backgroundColor: theme.colors.surfaceHighlight,
+  },
+  embeddedBadgesWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    minWidth: 180,
   },
   topRow: {
     flexDirection: 'row',
@@ -1475,8 +1573,20 @@ const styles = StyleSheet.create({
   },
   pediatricTitleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.xs,
+  },
+  pediatricTitleHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  pediatricTitleText: {
+    flexShrink: 1,
   },
   pediatricPillsRow: {
     flexDirection: 'row',

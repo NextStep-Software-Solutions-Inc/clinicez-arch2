@@ -31,7 +31,8 @@ public sealed record PublicFacilityJoinData(
     string FacilityName,
     string? FacilityAddress,
     string? OperatingHours,
-    DateTime? ExpiresAt
+    DateTime? ExpiresAt,
+    bool RequiresJoinCode = true
 );
 
 public sealed class PublicJoinEndpoints : IEndpoint
@@ -110,7 +111,8 @@ public sealed class PublicJoinEndpoints : IEndpoint
             FacilityName: facility.Name,
             FacilityAddress: facility.StreetAddress,
             OperatingHours: facility.OperatingHours,
-            ExpiresAt: facility.JoinCodeExpiresAtUtc
+            ExpiresAt: facility.JoinCodeExpiresAtUtc,
+            RequiresJoinCode: !string.IsNullOrWhiteSpace(facility.JoinCode)
         );
 
         return Results.Ok(ApiResponse<PublicFacilityJoinData>.Success(data, "Join code verified successfully."));
@@ -167,7 +169,8 @@ public sealed class PublicJoinEndpoints : IEndpoint
             FacilityName: facility.Name,
             FacilityAddress: facility.StreetAddress,
             OperatingHours: facility.OperatingHours,
-            ExpiresAt: facility.JoinCodeExpiresAtUtc
+            ExpiresAt: facility.JoinCodeExpiresAtUtc,
+            RequiresJoinCode: !string.IsNullOrWhiteSpace(facility.JoinCode)
         );
 
         return Results.Ok(ApiResponse<PublicFacilityJoinData>.Success(data));

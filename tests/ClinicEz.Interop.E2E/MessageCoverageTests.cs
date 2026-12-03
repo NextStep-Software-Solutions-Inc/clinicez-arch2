@@ -91,9 +91,6 @@ public class MessageCoverageTests
         new(InteropTypes.PhilHealthConfigUpsertRequested, [PhilHealth], [Portal]),
         new(InteropTypes.PhilHealthConfigUpsertResponded, [Portal], [PhilHealth]),
 
-        new(InteropTypes.YakapTransmittalRequested, [Portal], [Clinic]),
-        new(InteropTypes.YakapTransmittalResponded, [Clinic], [Portal]),
-
         new(InteropTypes.YakapSubmissionRequested, [Portal], [Clinic]),
         new(InteropTypes.YakapSubmissionResponded, [Clinic], [Portal]),
 
@@ -102,7 +99,7 @@ public class MessageCoverageTests
         new(InteropTypes.BillingInvoicePaid, [Billing], [Portal]),
         new(InteropTypes.BillingInvoiceVoided, [Billing], [Clinic, Lab, Pharmacy, Portal]),
 
-        new(InteropTypes.NotificationEmailRequested, [Portal], [Portal]),
+        new(InteropTypes.NotificationEmailRequested, [Portal, Patient, Clinic], [Portal]),
 
         new(InteropTypes.CommsEligibilityGranted, [Clinic, Lab, Pharmacy], [Comms]),
         new(InteropTypes.CommsEligibilityRevoked, [Clinic, Lab, Pharmacy], [Comms]),
@@ -120,6 +117,7 @@ public class MessageCoverageTests
         new(InteropTypes.CommsConversationArchived, [Comms], [Comms]),
         new(InteropTypes.CommsTranscriptArchived, [Comms], [Clinic]),
         new(InteropTypes.CommsAttachmentFiled, [Comms], [Clinic]),
+        new(InteropTypes.CommsAttachmentChunk, [Patient, Comms], [Comms, Patient]),
         new(InteropTypes.GuestCallJoinRequested, [Portal], [Comms]),
         new(InteropTypes.GuestTeleconsultInviteIssued, [Clinic], [Portal]),
         new(InteropTypes.GuestTeleconsultInviteRevoked, [Clinic], [Portal]),

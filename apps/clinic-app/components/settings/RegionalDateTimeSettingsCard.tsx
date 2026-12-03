@@ -3,11 +3,13 @@ import { View, StyleSheet, Pressable } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Button from '../ui/Button';
 import Badge from '../ui/Badge';
+import Chip from '../ui/Chip';
 import Icon from '../ui/Icon';
 import Input from '../ui/Input';
 import { Card, CardContent, CardHeader } from '../ui/Card';
 import { SkeletonList } from '../ui/Skeleton';
 import { theme } from '../../constants/theme';
+import { webTransition } from '../../constants/motion';
 import { useClinic } from '../../context/ClinicContext';
 import {
   CLINIC_COMMON_TIMEZONES,
@@ -25,6 +27,25 @@ interface RegionalDateTimeSettingsCardProps {
   showSkeletons?: boolean;
   onSaved?: () => void;
 }
+
+const HUMAN_DATE_FORMAT_DESCRIPTIONS: Record<string, string> = {
+  'MMM d, yyyy': 'Month first · e.g. Oct 22, 2026',
+  'd MMM yyyy': 'Day first · e.g. 22 Oct 2026',
+  'dd/MM/yyyy': 'Day / Month / Year · e.g. 22/10/2026',
+  'MM/dd/yyyy': 'Month / Day / Year · e.g. 10/22/2026',
+  'yyyy-MM-dd': 'Year-Month-Day · e.g. 2026-10-22',
+};
+
+const HUMAN_TIME_FORMAT_LABELS: Record<ClinicTimeFormat, { label: string; description: string }> = {
+  '12h': {
+    label: '12-Hour Clock (AM / PM)',
+    description: 'Standard clock showing AM and PM',
+  },
+  '24h': {
+    label: '24-Hour Clock',
+    description: 'Clinical 24-hour clock (00:00 – 23:59)',
+  },
+};
 
 export default function RegionalDateTimeSettingsCard({
   showSkeletons = false,
@@ -84,16 +105,17 @@ export default function RegionalDateTimeSettingsCard({
       setSelectedTimeZone(trimmed);
       setTzError(null);
     } else {
-      setTzError('Enter a valid IANA time zone identifier (e.g. Asia/Manila, Asia/Singapore, UTC).');
+      setTzError('Enter a valid time zone (e.g. Asia/Manila, Asia/Singapore, UTC).');
     }
   };
 
   const handleSaveRegional = async () => {
     const candidateTz = customTimeZoneInput.trim() || selectedTimeZone;
     if (!validateTimeZone(candidateTz)) {
+      setTzError('Enter a valid time zone (e.g. Asia/Manila, Asia/Singapore, UTC).');
       Alert.alert(
         'Invalid Time Zone',
-        'Please select or enter a valid IANA time zone identifier (such as Asia/Manila, Asia/Singapore, America/New_York, or UTC).'
+        'Please select or enter a valid time zone (such as Asia/Manila, Asia/Singapore, America/New_York, or UTC).'
       );
       return;
     }
@@ -106,12 +128,12 @@ export default function RegionalDateTimeSettingsCard({
         timeFormat: selectedTimeFormat,
       });
       if (success) {
-        notify.success('Clinic timezone, date, and time formats saved.');
+        notify.success('Clinic time zone, date, and time formats saved.');
         onSaved?.();
       } else {
         Alert.alert(
           'Saved locally',
-          'Regional date & time settings updated on this workstation, but could not sync to server.'
+          'Regional date and time settings updated on this workstation, but could not sync to server.'
         );
       }
     } catch (err: any) {
@@ -137,27 +159,19 @@ export default function RegionalDateTimeSettingsCard({
         setSelectedDateFormat(revertedDf);
         setSelectedTimeFormat('12h');
         setTzError(null);
-        notify.success('Reverted to portal tenant workspace regional settings.');
+        notify.success('Reset to workspace regional defaults.');
         onSaved?.();
       } else {
-        Alert.alert('Notice', 'Unable to sync revert to server.');
+        Alert.alert('Notice', 'Unable to sync reset to server.');
       }
     } catch (err: any) {
-      Alert.alert('Error', err?.message || 'Failed to revert regional settings.');
+      Alert.alert('Error', err?.message || 'Failed to reset regional settings.');
     } finally {
       setSaving(false);
     }
   };
 
   const sampleNow = useMemo(() => new Date(), [selectedTimeZone, selectedDateFormat, selectedTimeFormat]);
-  const previewDate = formatClinicDate(sampleNow, {
-    dateFormat: selectedDateFormat,
-    timeZoneId: selectedTimeZone,
-  });
-  const previewTime = formatClinicTime(sampleNow, {
-    timeFormat: selectedTimeFormat,
-    timeZoneId: selectedTimeZone,
-  });
   const previewDateTime = formatClinicDateTime(sampleNow, {
     dateFormat: selectedDateFormat,
     timeFormat: selectedTimeFormat,
@@ -165,7 +179,7 @@ export default function RegionalDateTimeSettingsCard({
   });
   const previewQueueDate = getClinicTodayStr(sampleNow, selectedTimeZone);
 
-  const workspaceDisplayName = workspaceProfile?.displayName || 'Portal Workspace';
+  const workspaceDisplayName = workspaceProfile?.displayName || 'Workspace';
   const baseTimeZone = timeZoneId || 'Asia/Manila';
   const baseDateFormat = dateFormat || 'MMM d, yyyy';
   const baseTimeFormat = timeFormat || '12h';
@@ -176,134 +190,101 @@ export default function RegionalDateTimeSettingsCard({
     selectedTimeFormat !== baseTimeFormat;
 
   return (
-    <Card>
+    <Card style={styles.card} testID="regional-datetime-card">
       <CardHeader
-        title="Regional Timezone, Date & Time Format"
-        subtitle="Configure clinic timezone, calendar date format, and 12h/24h time display across queues, EOD cutoffs, consultations, billing, and printed reports"
+        icon="globe"
+        title="Regional Time Zone, Date & Time Format"
+        subtitle="Used for queues, end-of-day closing times, consultations, billing, and printed documents"
+        rightAction={
+          !showSkeletons && isRegionalOverridden ? (
+            <Badge
+              label="Custom Clinic Setting"
+              variant="warning"
+              size="sm"
+            />
+          ) : undefined
+        }
       />
       <CardContent>
         {showSkeletons ? (
           <SkeletonList rows={3} />
         ) : (
           <View style={styles.container}>
-            {/* Inheritance Status Header */}
-            <View style={styles.headerRow}>
-              <View style={styles.headerTextCol}>
-                <ThemedText variant="bodyBold" color={theme.colors.text}>
-                  Workstation & Clinical Clock Configuration
-                </ThemedText>
-                <ThemedText variant="caption" color={theme.colors.textMuted}>
-                  Auto-inherits regional defaults from {workspaceDisplayName} ({workspaceTimeZoneId} · {workspaceDateFormat}), or override for this clinic branch.
-                </ThemedText>
-              </View>
-              <Badge
-                label={isRegionalOverridden ? 'Custom Clinic Override' : 'Inherited from Workspace'}
-                variant={isRegionalOverridden ? 'warning' : 'success'}
-                size="sm"
-              />
-            </View>
-
-            {/* Inheritance / Override Info Banner */}
-            <View
-              style={[
-                styles.infoBanner,
-                isRegionalOverridden ? styles.infoBannerOverride : styles.infoBannerInherited,
-              ]}
-            >
-              <View style={styles.infoBannerIcon}>
-                <Icon
-                  name={isRegionalOverridden ? 'clock' : 'checkCircle'}
-                  size={theme.sizes.iconSm}
-                  color={isRegionalOverridden ? theme.colors.warningText : theme.colors.successText}
-                />
-              </View>
-              <View style={styles.infoBannerContent}>
-                <ThemedText
-                  variant="captionBold"
-                  color={isRegionalOverridden ? theme.colors.warningText : theme.colors.successText}
-                >
-                  {isRegionalOverridden
-                    ? 'Clinic Regional Override Active'
-                    : `Auto-Inheriting from ${workspaceDisplayName}`}
-                </ThemedText>
-                <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                  {isRegionalOverridden
-                    ? `This facility overrides the workspace regional settings with ${timeZoneId} • ${dateFormat} • ${timeFormat === '24h' ? '24-Hour' : '12-Hour'}.`
-                    : `Using workspace default timezone (${workspaceTimeZoneId}) and date format (${workspaceDateFormat}).`}
-                </ThemedText>
-              </View>
-              {isRegionalOverridden ? (
-                <Button
-                  title="Inherit from Workspace"
-                  variant="outline"
-                  icon="undo"
-                  size="sm"
-                  onPress={handleRevertToWorkspace}
-                  disabled={saving}
-                />
-              ) : null}
-            </View>
-
-            {/* Live Preview Banner */}
+            {/* Live Preview & Optional Workspace Reset */}
             <View style={styles.previewCard}>
               <View style={styles.previewCol}>
-                <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                  LIVE CLINIC TIMESTAMP PREVIEW
+                <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.previewKicker}>
+                  LIVE CLINIC CLOCK PREVIEW
                 </ThemedText>
                 <ThemedText variant="h3" color={theme.colors.primaryDark}>
                   {previewDateTime}
                 </ThemedText>
                 <ThemedText variant="caption" color={theme.colors.textMuted}>
-                  Timezone: {selectedTimeZone} • Active Queue Date: {previewQueueDate}
+                  {`${selectedTimeZone.replace(/_/g, ' ')} · Queue date: ${previewQueueDate}`}
                 </ThemedText>
               </View>
-              <View style={styles.previewBadgesRow}>
-                <Badge label={`Date: ${previewDate}`} variant="info" size="sm" />
-                <Badge label={`Time: ${previewTime}`} variant="neutral" size="sm" />
-              </View>
+              {isRegionalOverridden ? (
+                <Button
+                  title="Use Workspace Default"
+                  variant="secondary"
+                  icon="undo"
+                  size="sm"
+                  onPress={handleRevertToWorkspace}
+                  disabled={saving}
+                />
+              ) : (
+                <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.inheritedNote}>
+                  {`Matching ${workspaceDisplayName} defaults`}
+                </ThemedText>
+              )}
             </View>
 
-            {/* 1. Timezone Selection */}
+            {/* Group 1: Clinic Time Zone */}
             <View style={styles.sectionBlock}>
-              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.sectionLabel}>
-                1. Clinic Time Zone (IANA)
-              </ThemedText>
+              <View style={styles.sectionHeadingRow}>
+                <Icon name="globe" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                <ThemedText variant="smallBold" color={theme.colors.text}>
+                  Clinic Time Zone
+                </ThemedText>
+              </View>
               <View style={styles.chipGrid}>
                 {CLINIC_COMMON_TIMEZONES.map((tz) => {
                   const isSelected = selectedTimeZone === tz;
                   return (
-                    <Pressable
+                    <Chip
                       key={tz}
+                      label={tz.replace(/_/g, ' ')}
+                      active={isSelected}
+                      size="sm"
                       onPress={() => handleSelectTimeZoneChip(tz)}
-                      accessibilityRole="button"
                       accessibilityLabel={`Select timezone ${tz}`}
-                      accessibilityState={{ selected: isSelected }}
-                      style={[styles.chip, isSelected && styles.chipSelected]}
-                    >
-                      <ThemedText
-                        variant={isSelected ? 'captionBold' : 'caption'}
-                        color={isSelected ? theme.colors.primaryDark : theme.colors.text}
-                      >
-                        {tz.replace(/_/g, ' ')}
-                      </ThemedText>
-                    </Pressable>
+                    />
                   );
                 })}
               </View>
               <Input
-                label="Custom / Full IANA Time Zone Identifier"
+                label="Other Time Zone"
                 value={customTimeZoneInput}
                 onChangeText={handleCustomTimeZoneChange}
-                placeholder="e.g. Asia/Manila, Asia/Singapore, America/New_York, UTC"
+                placeholder="e.g. Asia/Manila, Asia/Singapore, UTC"
                 error={tzError ?? undefined}
-                helperText="Used for daily queue partitioning, midnight rollover, and automated EOD cutoff evaluation."
+                helperText="Used for daily queue reset and end-of-day closing times."
               />
             </View>
 
-            {/* 2. Date Format Selection */}
+            <View style={styles.sectionDivider} />
+
+            {/* Group 2: Date & Time Display */}
             <View style={styles.sectionBlock}>
-              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.sectionLabel}>
-                2. Date Display Format
+              <View style={styles.sectionHeadingRow}>
+                <Icon name="calendar" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                <ThemedText variant="smallBold" color={theme.colors.text}>
+                  Date &amp; Time Display
+                </ThemedText>
+              </View>
+
+              <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.subGroupLabel}>
+                Date Format
               </ThemedText>
               <View style={styles.optionsGrid}>
                 {CLINIC_DATE_FORMAT_OPTIONS.map((fmt) => {
@@ -312,14 +293,19 @@ export default function RegionalDateTimeSettingsCard({
                     dateFormat: fmt.value,
                     timeZoneId: selectedTimeZone,
                   });
+                  const humanDescription = HUMAN_DATE_FORMAT_DESCRIPTIONS[fmt.value] ?? fmt.example;
                   return (
                     <Pressable
                       key={fmt.value}
                       onPress={() => setSelectedDateFormat(fmt.value)}
                       accessibilityRole="radio"
-                      accessibilityLabel={`Date format ${fmt.value}`}
+                      accessibilityLabel={`Date format ${liveExample}`}
                       accessibilityState={{ selected: isSelected }}
-                      style={[styles.formatCard, isSelected && styles.formatCardSelected]}
+                      style={(state: any) => [
+                        styles.formatCard,
+                        isSelected && styles.formatCardSelected,
+                        state.hovered && !isSelected && styles.formatCardHover,
+                      ]}
                     >
                       <View style={styles.formatCardTop}>
                         <ThemedText
@@ -333,18 +319,15 @@ export default function RegionalDateTimeSettingsCard({
                         </View>
                       </View>
                       <ThemedText variant="caption" color={theme.colors.textMuted}>
-                        {fmt.label} ({fmt.value})
+                        {humanDescription}
                       </ThemedText>
                     </Pressable>
                   );
                 })}
               </View>
-            </View>
 
-            {/* 3. Time Format Selection */}
-            <View style={styles.sectionBlock}>
-              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.sectionLabel}>
-                3. Time Display Format (12-Hour vs 24-Hour)
+              <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.subGroupLabel}>
+                Clock Format
               </ThemedText>
               <View style={styles.timeFormatRow}>
                 {CLINIC_TIME_FORMAT_OPTIONS.map((tf) => {
@@ -353,14 +336,22 @@ export default function RegionalDateTimeSettingsCard({
                     timeFormat: tf.value,
                     timeZoneId: selectedTimeZone,
                   });
+                  const copy = HUMAN_TIME_FORMAT_LABELS[tf.value] ?? {
+                    label: tf.label,
+                    description: tf.description,
+                  };
                   return (
                     <Pressable
                       key={tf.value}
                       onPress={() => setSelectedTimeFormat(tf.value)}
                       accessibilityRole="radio"
-                      accessibilityLabel={`Time format ${tf.label}`}
+                      accessibilityLabel={`Time format ${copy.label}`}
                       accessibilityState={{ selected: isSelected }}
-                      style={[styles.timeFormatCard, isSelected && styles.formatCardSelected]}
+                      style={(state: any) => [
+                        styles.timeFormatCard,
+                        isSelected && styles.formatCardSelected,
+                        state.hovered && !isSelected && styles.formatCardHover,
+                      ]}
                     >
                       <View style={styles.formatCardTop}>
                         <View style={styles.timeTitleGroup}>
@@ -368,16 +359,21 @@ export default function RegionalDateTimeSettingsCard({
                             variant="bodyBold"
                             color={isSelected ? theme.colors.primaryDark : theme.colors.text}
                           >
-                            {tf.label}
+                            {copy.label}
                           </ThemedText>
-                          <Badge label={liveExample} variant={isSelected ? 'info' : 'neutral'} size="sm" />
+                          <ThemedText
+                            variant="smallBold"
+                            color={isSelected ? theme.colors.primary : theme.colors.textMuted}
+                          >
+                            {liveExample}
+                          </ThemedText>
                         </View>
                         <View style={[styles.radioOuter, isSelected && styles.radioOuterSelected]}>
                           {isSelected ? <View style={styles.radioInner} /> : null}
                         </View>
                       </View>
                       <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                        {tf.description}
+                        {copy.description}
                       </ThemedText>
                     </Pressable>
                   );
@@ -391,6 +387,7 @@ export default function RegionalDateTimeSettingsCard({
                 <Button
                   title="Save Regional Settings"
                   icon="check"
+                  size="sm"
                   onPress={handleSaveRegional}
                   loading={saving}
                   disabled={saving || Boolean(tzError)}
@@ -405,50 +402,15 @@ export default function RegionalDateTimeSettingsCard({
 }
 
 const styles = StyleSheet.create({
+  card: {
+    width: '100%',
+    minWidth: 0,
+    alignSelf: 'stretch',
+  },
   container: {
-    gap: theme.spacing.md,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: theme.spacing.sm,
-  },
-  headerTextCol: {
-    flex: 1,
-    minWidth: 220,
-    gap: 2,
-  },
-  infoBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    borderWidth: 1,
-    gap: theme.spacing.sm,
-    flexWrap: 'wrap',
-  },
-  infoBannerInherited: {
-    backgroundColor: theme.colors.successBg,
-    borderColor: theme.colors.successBorder,
-  },
-  infoBannerOverride: {
-    backgroundColor: theme.colors.warningBg,
-    borderColor: theme.colors.warningBorder,
-  },
-  infoBannerIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: theme.radii.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.colors.surface,
-  },
-  infoBannerContent: {
-    flex: 1,
-    minWidth: 200,
-    gap: 2,
+    width: '100%',
+    minWidth: 0,
+    gap: theme.spacing.lg,
   },
   previewCard: {
     flexDirection: 'row',
@@ -459,41 +421,44 @@ const styles = StyleSheet.create({
     padding: theme.spacing.md,
     borderRadius: theme.radii.md,
     backgroundColor: theme.colors.surfaceMuted,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
   },
   previewCol: {
+    flex: 1,
+    minWidth: 200,
     gap: 2,
   },
-  previewBadgesRow: {
+  previewKicker: {
+    letterSpacing: 0.4,
+  },
+  inheritedNote: {
+    flexShrink: 1,
+  },
+  sectionBlock: {
+    width: '100%',
+    minWidth: 0,
+    gap: theme.spacing.sm,
+  },
+  sectionHeadingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.xs,
-    flexWrap: 'wrap',
   },
-  sectionBlock: {
-    gap: theme.spacing.sm,
+  sectionDivider: {
+    height: theme.sizes.borderWidth,
+    backgroundColor: theme.colors.borderLight,
+    width: '100%',
   },
-  sectionLabel: {
+  subGroupLabel: {
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+    marginTop: theme.spacing.xs,
   },
   chipGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
-  },
-  chip: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface,
-  },
-  chipSelected: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primarySubtle,
   },
   optionsGrid: {
     flexDirection: 'row',
@@ -502,13 +467,19 @@ const styles = StyleSheet.create({
   },
   formatCard: {
     flexGrow: 1,
-    flexBasis: 170,
+    flexBasis: 190,
+    minWidth: 0,
     padding: theme.spacing.md,
     borderRadius: theme.radii.md,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface,
     gap: 4,
+    ...(webTransition(['background-color', 'border-color', 'box-shadow']) as any),
+  },
+  formatCardHover: {
+    backgroundColor: theme.colors.surfaceMuted,
+    borderColor: theme.colors.borderDark,
   },
   formatCardSelected: {
     borderColor: theme.colors.primary,
@@ -527,18 +498,20 @@ const styles = StyleSheet.create({
   },
   timeFormatCard: {
     flex: 1,
-    minWidth: 240,
+    flexBasis: 240,
+    minWidth: 0,
     padding: theme.spacing.md,
     borderRadius: theme.radii.md,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface,
     gap: 6,
+    ...(webTransition(['background-color', 'border-color', 'box-shadow']) as any),
   },
   timeTitleGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.xs,
+    gap: theme.spacing.sm,
     flexWrap: 'wrap',
     flex: 1,
   },
@@ -550,6 +523,7 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.borderDark,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   radioOuterSelected: {
     borderColor: theme.colors.primary,

@@ -257,7 +257,7 @@ describe('Milestone M17 Challenger 2: Adversarial & Empirical Verification (R7.3
       );
       const content = fs.readFileSync(flowPath, 'utf-8');
 
-      const inCallBlockMatch = content.match(/if \(stage === "in_call"\) \{[\s\S]*?return \([\s\S]*?<main[^>]*>([\s\S]*?)<CallStage/);
+      const inCallBlockMatch = content.match(/if \(stage === "in_call"\) \{[\s\S]*?return \([\s\S]*?<(?:main|div)[^>]*>([\s\S]*?)<CallStage/);
       expect(inCallBlockMatch).not.toBeNull();
       const preCallStageRegion = inCallBlockMatch![1];
 

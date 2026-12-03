@@ -49,9 +49,12 @@ describe('Milestone M7 Challenger 2: Adversarial Patient App Security & Gating',
       );
       const sdkCode = fs.readFileSync(sdkNativeThreadPath, 'utf8');
 
-      // The toggle must be conditionally rendered strictly when canWriteInternalNotes is true
-      expect(sdkCode).toContain('{canWriteInternalNotes && (');
+      // Both custom renderInternalToggle and default toggle must be strictly gated behind canWriteInternalNotes
+      expect(sdkCode).toMatch(
+        /\{canWriteInternalNotes\s*&&\s*\([\s\S]*?renderInternalToggle[\s\S]*?accessibilityLabel="Toggle internal staff note"[\s\S]*?\)\}/
+      );
       expect(sdkCode).toMatch(/canWriteInternalNotes\s*=\s*false/);
+      expect(sdkCode).toMatch(/const\s*\[\s*isInternal\s*,\s*setIsInternal\s*\]\s*=\s*useState\(\s*false\s*\)/);
     });
 
     it('adversarially rejects message send when isInternal=true is passed to thread handler', async () => {

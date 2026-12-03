@@ -52,7 +52,15 @@ const {
   decidePoll,
   DEFAULT_SHARE_PURPOSE,
   describeShareStatus,
+  findAmbiguousShareCodeChars,
+  formatAmbiguousShareCodeWarning,
+  formatClinicEzIdInput,
+  formatShareCodeInput,
+  isAutoVerifyShareCode,
+  isAutoVerifyShareToken,
+  isRedeemReady,
   isTerminalShareStatus,
+  isValidSignedShareToken,
   normalizeClinicEzId,
   normalizeShareCode,
   normalizeShareToken,
@@ -60,6 +68,8 @@ const {
   POLL_INTERVAL_MS,
   POLL_TIMEOUT_MS,
   scopeLabels,
+  SHARE_CODE_ALPHABET,
+  SHARE_PURPOSE_PRESETS,
 } = await import('../services/shareImport');
 const { formatDateTime, isPast } = await import('../utils/formatDateTime');
 
@@ -374,5 +384,95 @@ describe('date helpers', () => {
     expect(isPast('2026-06-01T00:00:01Z', now)).toBe(false);
     expect(isPast(null, now)).toBe(false);
     expect(isPast('garbage', now)).toBe(false);
+  });
+});
+
+describe('live input formatters & readiness validation', () => {
+  test('formatClinicEzIdInput auto-formats toward CE-XXXX-XXXX cleanly', () => {
+    expect(formatClinicEzIdInput('')).toBe('');
+    expect(formatClinicEzIdInput('c')).toBe('C');
+    expect(formatClinicEzIdInput('ce')).toBe('CE');
+    expect(formatClinicEzIdInput('ce-')).toBe('CE-');
+    expect(formatClinicEzIdInput('ceab')).toBe('CE-AB');
+    expect(formatClinicEzIdInput('ceabcd1234')).toBe('CE-ABCD-1234');
+    expect(formatClinicEzIdInput('ce-abcd-1234-extra')).toBe('CE-ABCD-1234');
+    expect(formatClinicEzIdInput('abcd1234')).toBe('ABCD-1234');
+  });
+
+  test('formatShareCodeInput auto-formats toward XXXX-XXXX and caps at 8 chars', () => {
+    expect(formatShareCodeInput('')).toBe('');
+    expect(formatShareCodeInput('wxy')).toBe('WXY');
+    expect(formatShareCodeInput('wxyz5')).toBe('WXYZ-5');
+    expect(formatShareCodeInput('wxyz-5678')).toBe('WXYZ-5678');
+    expect(formatShareCodeInput('wxyz5678999')).toBe('WXYZ-5678');
+  });
+
+  test('isRedeemReady blocks partial codes/IDs and enables only when input is valid', () => {
+    expect(isRedeemReady({ mode: 'code', token: '', clinicEzId: 'CE-TEST-1234', code: 'BAD' })).toBe(false);
+    expect(isRedeemReady({ mode: 'code', token: '', clinicEzId: 'CE-12', code: 'WXYZ-5678' })).toBe(false);
+    expect(isRedeemReady({ mode: 'code', token: '', clinicEzId: 'CE-TEST-1234', code: 'WXYZ-5678' })).toBe(true);
+    expect(isRedeemReady({ mode: 'token', token: 'bad', clinicEzId: '', code: '' })).toBe(false);
+    expect(isRedeemReady({ mode: 'token', token: 'tok_12345678', clinicEzId: '', code: '' })).toBe(true);
+    expect(SHARE_PURPOSE_PRESETS).toContain(DEFAULT_SHARE_PURPOSE);
+  });
+
+  test('isValidSignedShareToken & isAutoVerifyShareToken accept genuine tokens/links and reject arbitrary strings/URLs', () => {
+    const payload = btoa(
+      JSON.stringify({
+        v: 1,
+        jti: '0123456789abcdef0123456789abcdef',
+        pid: '7cd23fec-ac5f-5671-a975-dba2ad54669f',
+        sc: 3,
+        pu: 'Consultation',
+        exp: 1999999999,
+        mr: 1,
+      })
+    )
+      .replace(/=+$/, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+    const signedToken = `${payload}.abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG`;
+
+    expect(isValidSignedShareToken(signedToken)).toBe(true);
+    expect(isAutoVerifyShareToken(signedToken)).toBe(true);
+    expect(isAutoVerifyShareToken(`https://app.clinicez.ph/share?token=${signedToken}`)).toBe(true);
+    expect(isAutoVerifyShareToken(`https://app.clinicez.ph/share/${signedToken}`)).toBe(true);
+    expect(isAutoVerifyShareToken(`clinicez://share/${signedToken}`)).toBe(true);
+    expect(isAutoVerifyShareToken(`{"shareToken":"${signedToken}"}`)).toBe(true);
+    expect(isAutoVerifyShareToken('https://app.clinicez.ph/share?token=tok_12345678')).toBe(true);
+
+    // Rejects unrelated links, random text, partial strings, and malformed JSON/JWTs
+    expect(isValidSignedShareToken('not-a-real-token')).toBe(false);
+    expect(isValidSignedShareToken('abcDEF123_-xyz')).toBe(false);
+    expect(isAutoVerifyShareToken('https://google.com/search?q=patient')).toBe(false);
+    expect(isAutoVerifyShareToken('https://example.com/about')).toBe(false);
+    expect(isAutoVerifyShareToken('random-password-12345')).toBe(false);
+    expect(isAutoVerifyShareToken('CE-ABCD-1234')).toBe(false);
+    expect(isAutoVerifyShareToken('WXYZ-5678')).toBe(false);
+    expect(isAutoVerifyShareToken('{"hello":"world"}')).toBe(false);
+  });
+
+  test('SHARE_CODE_ALPHABET & ambiguous character guards match patient-api ShareCodeService.cs (excludes 0, O, 1, I, L)', () => {
+    expect(SHARE_CODE_ALPHABET).toBe('ABCDEFGHJKMNPQRSTUVWXYZ23456789');
+    expect(SHARE_CODE_ALPHABET.length).toBe(31);
+    for (const excluded of ['0', 'O', '1', 'I', 'L']) {
+      expect(SHARE_CODE_ALPHABET.includes(excluded)).toBe(false);
+    }
+
+    expect(findAmbiguousShareCodeChars('WXYZ-5678')).toEqual([]);
+    expect(findAmbiguousShareCodeChars('WXY0-1IL0')).toEqual(['0', '1', 'I', 'L']);
+    expect(formatAmbiguousShareCodeWarning('WXYZ-5678')).toBeNull();
+    expect(formatAmbiguousShareCodeWarning('WXYO-5678')).toContain('O');
+
+    expect(isAutoVerifyShareCode('WXYZ-5678')).toBe(true);
+    expect(isAutoVerifyShareCode('WXY0-5678')).toBe(false);
+    expect(isAutoVerifyShareCode('WXYO-5678')).toBe(false);
+    expect(isAutoVerifyShareCode('WXY1-5678')).toBe(false);
+    expect(isAutoVerifyShareCode('WXYI-5678')).toBe(false);
+    expect(isAutoVerifyShareCode('WXYL-5678')).toBe(false);
+    expect(isAutoVerifyShareCode('WXYZ')).toBe(false);
+
+    // Explicit CE- prefixed partial Clinic EZ ID must NOT be misclassified as an 8-char share code
+    expect(parseSmartShareInput('CE-ABCD-12')).toBeNull();
   });
 });

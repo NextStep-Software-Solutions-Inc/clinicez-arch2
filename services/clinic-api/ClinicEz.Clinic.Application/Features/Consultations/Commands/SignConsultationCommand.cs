@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common;
 using ClinicEz.Clinic.Application.Common.DTOs;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Consultations.DTOs;
 using ClinicEz.Clinic.Application.Features.Prescriptions.DTOs;
@@ -67,6 +68,7 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
     private readonly IUploadGrantService? _uploadGrantService;
     private readonly ILabRequisitionPublisher? _labRequisitionPublisher;
     private readonly IDocumentSecurityService? _documentSecurityService;
+    private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
 
     public SignConsultationCommandHandler(
         IRepository<ConsultationEncounter> consultationRepository,
@@ -90,7 +92,8 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
         IRepository<LabOrder>? labOrderRepository = null,
         IUploadGrantService? uploadGrantService = null,
         ILabRequisitionPublisher? labRequisitionPublisher = null,
-        IDocumentSecurityService? documentSecurityService = null)
+        IDocumentSecurityService? documentSecurityService = null,
+        ICommsEligibilityPublisher? eligibilityPublisher = null)
     {
         _consultationRepository = consultationRepository;
         _staffRepository = staffRepository;
@@ -114,9 +117,16 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
         _uploadGrantService = uploadGrantService;
         _labRequisitionPublisher = labRequisitionPublisher;
         _documentSecurityService = documentSecurityService;
+        _eligibilityPublisher = eligibilityPublisher;
     }
 
-    public async Task<ConsultationEncounterDto> Handle(SignConsultationCommand request, CancellationToken cancellationToken)
+    public Task<ConsultationEncounterDto> Handle(SignConsultationCommand request, CancellationToken cancellationToken)
+    {
+        var key = ClinicConcurrencyGate.ConsultationWriteKey(_clinicContext.ClinicId, request.Id);
+        return ClinicConcurrencyGate.ExecuteAsync(key, () => HandleCoreAsync(request, cancellationToken), cancellationToken);
+    }
+
+    private async Task<ConsultationEncounterDto> HandleCoreAsync(SignConsultationCommand request, CancellationToken cancellationToken)
     {
         var targetPharmacy = ParseTargetPharmacy(request);
 
@@ -284,8 +294,8 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
         foreach (var rx in dispensedPrescriptions)
         {
             rx.IsClinicDispensed = true;
-            rx.ClinicDispensedAt = signedAt;
-            rx.ClinicDispensedBy = encounter.DoctorName;
+            rx.ClinicDispensedAt ??= signedAt;
+            rx.ClinicDispensedBy ??= encounter.DoctorName;
             rx.RosCategory ??= defaultRos;
 
             if (dispensingLogRepo != null && encounter.QueueItemId.HasValue)
@@ -333,9 +343,18 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
 
         if (encounter.Prescriptions.Any())
         {
-            encounter.PrescriptionNumber ??= $"RX-{encounter.EncounterDate:yyyyMMdd}-{encounter.Id.ToString("N")[..6].ToUpper()}";
+            var existingSerial = encounter.Prescriptions
+                .Select(p => p.UniquePrescriptionSecurityCode?.Trim())
+                .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+            encounter.PrescriptionNumber ??= existingSerial ?? $"RX-{encounter.EncounterDate:yyyyMMdd}-{encounter.Id.ToString("N")[..6].ToUpper()}";
             encounter.RxPublicVerificationToken ??= $"{encounter.ClinicId:N}.{Guid.NewGuid():N}";
-            encounter.RxDispenseStatus = PrescriptionDispenseStatus.Issued;
+            if (encounter.RxDispenseStatus is not (
+                PrescriptionDispenseStatus.DispensedAtPartnerPharmacy or
+                PrescriptionDispenseStatus.DispensedExternally or
+                PrescriptionDispenseStatus.SentToPartnerPharmacy))
+            {
+                encounter.RxDispenseStatus = PrescriptionDispenseStatus.Issued;
+            }
         }
 
         _consultationRepository.Update(encounter);
@@ -412,7 +431,7 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                     Stage = Interop.LabOrderStage.Issued,
                     StageChangedAt = signedAt,
                     LaboratoryName = clinic?.Name ?? "In-Clinic Diagnostic",
-                    ClinicalDiagnosis = string.IsNullOrWhiteSpace(encounter.Assessment) ? null : encounter.Assessment,
+                    ClinicalDiagnosis = MarkdownTextHelper.ToSingleLinePlainTextOrNull(encounter.Assessment),
                     Notes = "In-Clinic Diagnostic Order",
                     RequestingPhysicianName = ConsultationPlanManagementMapper.Truncate(encounter.DoctorName, 150),
                     RequestingPhysicianPrcNo = ConsultationPlanManagementMapper.Truncate(encounter.DoctorPrcLicense, 50),
@@ -520,23 +539,37 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
             await _appointmentPublisher.PublishAppointmentUpdatedAsync(pushPayload, cancellationToken);
         }
 
-        if (_publisher != null)
+        var grantNow = DateTime.UtcNow;
+        if (_eligibilityPublisher != null)
         {
-            var grantId = CommsGrantIdGenerator.Create(encounter.TenantId, encounter.ClinicId.ToString(), "Encounter", encounter.Id.ToString());
-            var from = Party.ForFacility(encounter.TenantId, encounter.ClinicId.ToString(), FacilityType.Clinic);
-            var to = Party.ForFacility(encounter.TenantId, encounter.ClinicId.ToString(), FacilityType.Clinic, service: InteropServices.Comms);
-            var grantPayload = new CommsEligibilityGrantedPayload(
-                GrantId: grantId,
-                TenantId: encounter.TenantId,
-                FacilityId: encounter.ClinicId.ToString(),
-                FacilityType: "Clinic",
-                PatientId: encounter.PatientId,
-                ContextType: "Encounter",
-                ContextId: encounter.Id.ToString(),
-                WindowStartUtc: DateTime.UtcNow,
-                WindowEndUtc: DateTime.UtcNow.AddDays(14),
-                Version: 1);
-            _publisher.Enqueue(InteropTypes.CommsEligibilityGranted, from, to, correlationId: grantId, grantPayload);
+            await _eligibilityPublisher.EnqueueGrantAsync(
+                encounter.TenantId,
+                encounter.ClinicId,
+                encounter.PatientId,
+                "Encounter",
+                encounter.Id.ToString(),
+                grantNow,
+                grantNow.AddDays(14),
+                CommsEligibilityVersions.Initial,
+                ct: cancellationToken);
+        }
+        else if (_publisher != null)
+        {
+            var cloudPatientId = await CommsEligibilityOutboxHelper.ResolveCloudPatientIdAsync(
+                _patientRepository, encounter.ClinicId, encounter.PatientId, cancellationToken);
+            if (cloudPatientId.HasValue)
+            {
+                CommsEligibilityOutboxHelper.EnqueueGrant(
+                    _publisher,
+                    encounter.TenantId,
+                    encounter.ClinicId,
+                    cloudPatientId.Value,
+                    "Encounter",
+                    encounter.Id.ToString(),
+                    grantNow,
+                    grantNow.AddDays(14),
+                    CommsEligibilityVersions.Initial);
+            }
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -630,8 +663,8 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                 FullName = encounter.PatientName,
                 PhilHealthPin = patient.PhilHealthNumber,
                 NationalId = patient.SeniorCitizenId ?? patient.PwdId,
-                DateOfBirth = patient.DateOfBirth.ToString("yyyy-MM-dd"),
-                Age = PatientAge.InYears(patient.DateOfBirth, DateOnly.FromDateTime(DateTime.UtcNow)),
+                DateOfBirth = patient.DateOfBirth?.ToString("yyyy-MM-dd") ?? string.Empty,
+                Age = patient.DateOfBirth.HasValue ? PatientAge.InYears(patient.DateOfBirth.Value, DateOnly.FromDateTime(DateTime.UtcNow)) : 0,
                 Gender = patient.Sex.ToString(),
                 Allergies = patient.Allergies != null && patient.Allergies.Count > 0
                     ? string.Join(", ", patient.Allergies.Select(a => a.Allergen))
@@ -782,6 +815,7 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
 
                         if (clinic != null && patient != null && !string.IsNullOrWhiteSpace(prc))
                         {
+                            var cleanOrderDiagnosis = MarkdownTextHelper.ToSingleLinePlainTextOrNull(order.ClinicalDiagnosis);
                             var requisition = new Interop.LabRequisitionIssuedEvent
                             {
                                 RequisitionId = order.Id,
@@ -807,13 +841,13 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                                     FullName = order.PatientName,
                                     PhilHealthPin = patient.PhilHealthNumber,
                                     NationalId = patient.SeniorCitizenId ?? patient.PwdId,
-                                    DateOfBirth = patient.DateOfBirth.ToString("yyyy-MM-dd"),
-                                    Age = PatientAge.InYears(patient.DateOfBirth, DateOnly.FromDateTime(DateTime.UtcNow)),
+                                    DateOfBirth = patient.DateOfBirth?.ToString("yyyy-MM-dd") ?? string.Empty,
+                                    Age = patient.DateOfBirth.HasValue ? PatientAge.InYears(patient.DateOfBirth.Value, DateOnly.FromDateTime(DateTime.UtcNow)) : 0,
                                     Gender = patient.Sex.ToString(),
                                     ContactNumber = patient.ContactNumber
                                 },
-                                Icd10Code = order.ClinicalDiagnosis,
-                                ProvisionalDiagnosis = order.ClinicalDiagnosis,
+                                Icd10Code = cleanOrderDiagnosis,
+                                ProvisionalDiagnosis = cleanOrderDiagnosis,
                                 FastingInstructions = order.Notes,
                                 Urgency = "Routine",
                                 Items = order.Items.Select(i => new Interop.RequisitionItemDto

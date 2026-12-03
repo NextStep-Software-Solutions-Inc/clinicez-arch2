@@ -1,14 +1,32 @@
 import { clinicApiClient } from './apiClient';
 import { getApiBaseUrl } from './runtimeConfig';
 
-function triggerDownload(objectUrl: string, fallbackName?: string) {
+function resolveFallbackFileName(fallbackName?: string, contentType?: string): string | undefined {
+  if (!fallbackName) return undefined;
+  const trimmed = fallbackName.trim();
+  if (!trimmed) return undefined;
+
+  if (!trimmed.includes('/')) {
+    return trimmed;
+  }
+
+  const match = trimmed.match(/\/([^/?#]+)(?:[?#]|$)/);
+  if (!match || !match[1]) return undefined;
+  const segment = match[1];
+  if (segment.includes('.')) return segment;
+  if (contentType?.toLowerCase().includes('json')) return `${segment}.json`;
+  if (contentType?.toLowerCase().includes('text/plain')) return `${segment}.txt`;
+  return `${segment}.pdf`;
+}
+
+function triggerDownload(objectUrl: string, fallbackName?: string, contentType?: string) {
   try {
     const a = document.createElement('a');
     a.href = objectUrl;
     a.target = '_blank';
-    const match = fallbackName?.match(/\/([^/?#]+)(?:[?#]|$)/);
-    if (match && match[1]) {
-      a.download = match[1].endsWith('.pdf') ? match[1] : `${match[1]}.pdf`;
+    const downloadName = resolveFallbackFileName(fallbackName, contentType);
+    if (downloadName) {
+      a.download = downloadName;
     }
     document.body.appendChild(a);
     a.click();
@@ -25,7 +43,7 @@ function triggerDownload(objectUrl: string, fallbackName?: string) {
  * Authorization header. So the file is fetched with the session token and shown through a short-lived blob URL.
  * URLs that do not belong to the clinic API are opened as-is.
  */
-export async function openDocument(url: string, _contentType?: string): Promise<boolean> {
+export async function openDocument(url: string, _contentType?: string, fileName?: string): Promise<boolean> {
   if (typeof window === 'undefined') return false;
 
   const base = getApiBaseUrl();
@@ -52,13 +70,13 @@ export async function openDocument(url: string, _contentType?: string): Promise<
     } catch {
       const opened = window.open(objectUrl, '_blank');
       if (!opened) {
-        triggerDownload(objectUrl, url);
+        triggerDownload(objectUrl, fileName || url, mimeType);
       }
     }
   } else {
     const opened = window.open(objectUrl, '_blank');
     if (!opened) {
-      triggerDownload(objectUrl, url);
+      triggerDownload(objectUrl, fileName || url, mimeType);
     }
   }
   setTimeout(() => URL.revokeObjectURL(objectUrl), 5 * 60_000);

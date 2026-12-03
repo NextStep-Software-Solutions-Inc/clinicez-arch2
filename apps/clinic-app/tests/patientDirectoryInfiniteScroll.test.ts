@@ -205,7 +205,7 @@ describe('Patient Directory Scalability & Infinite Scroll Contract', () => {
     // 6.1 Virtualization hook import and usage
     expect(screenCode).toContain("import { useVirtualList } from '../../utils/useVirtualList';");
     expect(screenCode).toContain('const virtualWindow = useVirtualList({');
-    expect(screenCode).toContain('items: filteredPatients,');
+    expect(screenCode).toContain('items: displayedPatients,');
 
     // 6.2 Virtual spacers for Card mode
     expect(screenCode).toContain('styles.virtualListContainer');

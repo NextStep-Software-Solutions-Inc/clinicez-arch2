@@ -38,7 +38,7 @@ public sealed class PatientInteropFlowTests
             db.BookingDrafts.Add(new BookingDraft
             {
                 Id = draftId, PatientId = patientId, ClinicId = clinicId, Status = BookingDraftStatus.Draft,
-                PreferredDate = new DateOnly(2026, 10, 15), PreferredTime = "14:00", Reason = "Checkup",
+                PreferredDate = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8).AddDays(7)), PreferredTime = "14:00", Reason = "Checkup",
                 ShareFieldsJson = shareFieldsJson
             });
             await db.SaveChangesAsync();
@@ -64,12 +64,15 @@ public sealed class PatientInteropFlowTests
         await SubmitAsync(h, patientId, draftId);
 
         var outbox = await h.WithDbAsync(db => db.InteropOutbox.AsNoTracking().ToListAsync());
-        outbox.Should().ContainSingle().Which.Type.Should().Be(InteropTypes.PatientAppointmentBooked);
+        outbox.Select(m => m.Type).Should().BeEquivalentTo(
+            [InteropTypes.PatientAppointmentBooked, InteropTypes.NotificationEmailRequested]);
         (await h.WithDbAsync(db => db.BookingDrafts.AsNoTracking().SingleAsync())).Status.Should().Be(BookingDraftStatus.Ready);
 
-        (await h.Relay.RunOnceAsync(default)).Should().Be(1);
+        (await h.Relay.RunOnceAsync(default)).Should().Be(2);
 
-        var sent = h.Hub.Sent.Should().ContainSingle().Subject;
+        h.Hub.Sent.Should().HaveCount(2);
+
+        var sent = h.Hub.Sent.Should().ContainSingle(e => e.Type == InteropTypes.PatientAppointmentBooked).Subject;
         sent.CorrelationId.Should().Be(draftId);
         sent.From.Kind.Should().Be(PartyKind.Patient);
         sent.From.PatientId.Should().Be(patientId.ToString());
@@ -79,6 +82,16 @@ public sealed class PatientInteropFlowTests
         var payload = sent.GetPayload<AppointmentBookedEvent>();
         payload.TenantId.Should().Be(PatientInteropHarness.TenantA);
         payload.PatientLastName.Should().Be("Dela Cruz");
+
+        var emailSent = h.Hub.Sent.Should().ContainSingle(e => e.Type == InteropTypes.NotificationEmailRequested).Subject;
+        emailSent.CorrelationId.Should().Be(draftId);
+        emailSent.From.Should().Be(Party.PatientPlane);
+        emailSent.To.Should().Be(Party.Portal);
+        var emailPayload = emailSent.GetPayload<NotificationEmailRequestedPayload>();
+        emailPayload.To.Should().Be("juan@example.test");
+        emailPayload.TemplateKey.Should().Be(NotificationEmailTemplates.AppointmentBookingConfirmation);
+        emailPayload.Model["bookingReference"].Should().Be($"EZ-{draftId.ToString("N")[..7].ToUpperInvariant()}");
+        emailPayload.Model["clinicName"].Should().Be("City Health");
     }
 
     [Fact]
@@ -1445,13 +1458,15 @@ public sealed class PatientInteropFlowTests
         h.Provider.GetRequiredService<InteropHandlerRegistry>().RegisteredTypes.Should().BeEquivalentTo(
             InteropTypes.FacilityDirectoryUpdated,
             InteropTypes.PractitionerIdentityUpdated, InteropTypes.PractitionerVerificationRevoked,
-            InteropTypes.ClinicRecordVerified, InteropTypes.ClinicAppointmentUpdated,
+            InteropTypes.ClinicRecordVerified, InteropTypes.ClinicLinkResolved, InteropTypes.ClinicAppointmentUpdated,
             InteropTypes.PatientShareRedeem, InteropTypes.PatientDocumentIssued, InteropTypes.LabOrderStatusChanged,
             InteropTypes.RxStatusChanged, InteropTypes.LabResultReviewed, InteropTypes.ClinicalImmunizationAdministered,
             InteropTypes.PatientQueueAlert, InteropTypes.PatientAppointmentAlert,
             InteropTypes.CommsMessageReplicate, InteropTypes.CommsMessageReceived,
+            InteropTypes.CommsAttachmentChunk,
             InteropTypes.CommsThreadStateChanged, InteropTypes.CommsEligibilitySynced,
-            InteropTypes.CommsCallStateChanged);
+            InteropTypes.CommsCallStateChanged, InteropTypes.CommsCallTokenRefreshResponded,
+            InteropTypes.PatientIdentityDirectoryRequested, InteropTypes.PatientIdentityReconcileRequested);
     }
 
     [Fact]

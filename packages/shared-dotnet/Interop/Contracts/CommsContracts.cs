@@ -134,7 +134,32 @@ public sealed record CommsAttachmentReference(
     string FileName,
     string ContentType,
     long SizeBytes,
-    string? HashSha256);
+    string? HashSha256,
+    Guid? AttachmentId = null);
+
+/// <summary>Limits and payload for chunked attachment transfer across Interop Hub.</summary>
+public static class CommsAttachmentTransferLimits
+{
+    /// <summary>4 MiB raw chunk keeps Base64 envelopes (~5.33 MiB) strictly below the 8 MiB Hub ceiling.</summary>
+    public const int MaxChunkRawBytes = 4 * 1024 * 1024;
+}
+
+/// <summary>Payload for <c>comms.attachment.chunk</c>.</summary>
+public sealed record CommsAttachmentChunkPayload(
+    string AttachmentKey,
+    Guid ConversationId,
+    Guid? MessageId,
+    string TenantId,
+    string FacilityId,
+    string FacilityType,
+    Guid PatientId,
+    string FileName,
+    string ContentType,
+    long TotalSizeBytes,
+    string? HashSha256,
+    int ChunkIndex,
+    int TotalChunks,
+    string ContentBase64);
 
 /// <summary>Payload for <c>comms.eligibility.granted</c>.</summary>
 public sealed record CommsEligibilityGrantedPayload(
@@ -185,7 +210,8 @@ public sealed record CommsRequestSubmitPayload(
     string ContentText,
     bool IsEmergencyConfirmed,
     IReadOnlyList<CommsAttachmentReference>? Attachments,
-    DateTime SubmittedAtUtc);
+    DateTime SubmittedAtUtc,
+    string? PatientDisplayName = null);
 
 /// <summary>Payload for <c>comms.message.submit</c>.</summary>
 public sealed record CommsMessageSubmitPayload(
@@ -226,7 +252,8 @@ public sealed record CommsMessageReceivedPayload(
     Guid MessageId,
     Guid ConversationId,
     string RecipientPartyAddress,
-    DateTime ReceivedAtUtc);
+    DateTime ReceivedAtUtc,
+    long? AssignedSeq = null);
 
 /// <summary>Payload for <c>comms.message.acknowledged</c>.</summary>
 public sealed record CommsMessageAcknowledgedPayload(
@@ -314,6 +341,30 @@ public sealed record GuestCallJoinRequestedPayload(
     string DateOfBirth,
     DateTime RequestedAtUtc);
 
+/// <summary>
+/// Payload for <c>comms.call.token.refresh.requested</c> (patient-api -> clinic).
+/// Sent when a patient re-enters an admitted teleconsultation whose cached LiveKit JWT is expired or near expiry.
+/// </summary>
+public sealed record CommsCallTokenRefreshRequestedPayload(
+    Guid CallId,
+    string TenantId,
+    string FacilityId,
+    Guid PatientId,
+    DateTime RequestedAtUtc);
+
+/// <summary>
+/// Payload for <c>comms.call.token.refresh.responded</c> (clinic -> patient-api).
+/// Carries a freshly minted zero-PHI patient LiveKit join token from <c>Party.Media</c>, or signals that the call ended.
+/// </summary>
+public sealed record CommsCallTokenRefreshRespondedPayload(
+    Guid CallId,
+    string? RoomName,
+    string? RelayUrl,
+    string? JoinToken,
+    bool Success,
+    bool CallEnded = false,
+    string? ErrorMessage = null);
+
 /// <summary>Payload for <c>comms.transcript.archived</c>.</summary>
 public sealed record CommsTranscriptArchivedPayload(
     Guid ConversationId,
@@ -361,7 +412,13 @@ public sealed record CommsAttachmentFiledPayload(
     string FiledByStaffName,
     DateTime FiledAtUtc,
     string? Notes,
-    int Version);
+    int Version,
+    string? EncryptionAlgorithm = null,
+    string? EncryptionKeyId = null,
+    string? EncryptionIvBase64 = null,
+    string? EncryptionTagBase64 = null,
+    string? WrappedKeyJson = null,
+    long? EncryptedSizeBytes = null);
 
 /// <summary>Canonical document structure for public conversation transcript export.</summary>
 public sealed record PatientCommunicationTranscriptDocument(

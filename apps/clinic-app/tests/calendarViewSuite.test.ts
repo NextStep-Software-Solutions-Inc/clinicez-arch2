@@ -37,6 +37,9 @@ import {
   evaluateDoctorAvailabilityForSlot,
   formatTime12,
   formatDateTitle,
+  getAgendaFetchWindow,
+  stepCalendarDate,
+  partitionAgendaAppointments,
 } from '../components/calendar/calendarUtils';
 
 (globalThis as any).__DEV__ = true;
@@ -487,6 +490,40 @@ describe('Clinic Calendar Component Suite & 4 UX States Tests', () => {
       expect(html).toContain('Dr. Santos');
       expect(html).toContain('Dr. Reyes');
     });
+
+    test('renders icon-only and initials-only provider chips on very small screens', () => {
+      const prevWidth = mockWindowWidth;
+      mockWindowWidth = 390;
+      try {
+        const html = renderToStaticMarkup(
+          React.createElement(CalendarHeader, {
+            viewMode: 'agenda',
+            currentDate: new Date('2026-10-20T00:00:00Z'),
+            onViewModeChange: () => {},
+            onPrev: () => {},
+            onNext: () => {},
+            onToday: () => {},
+            doctors: [
+              { id: 'doc-santos', name: 'Dr. Roberto Santos' },
+              { id: 'doc-reyes', name: 'Dr. Elena Reyes' },
+            ],
+            activeDoctorId: 'doc-santos',
+            onDoctorChange: () => {},
+          })
+        );
+
+        expect(html).toContain('data-testid="chip-doctor-all"');
+        expect(html).toContain('aria-label="All Doctors"');
+        expect(html).toContain('data-testid="chip-doctor-doc-santos"');
+        expect(html).toContain('aria-label="Dr. Roberto Santos"');
+        expect(html).toContain('>RS<');
+        expect(html).toContain('>ER<');
+        expect(html).not.toContain('>All Doctors<');
+        expect(html).not.toContain('>Dr. Roberto Santos<');
+      } finally {
+        mockWindowWidth = prevWidth;
+      }
+    });
   });
 
   // ===========================================================================
@@ -760,7 +797,195 @@ describe('Clinic Calendar Component Suite & 4 UX States Tests', () => {
 
       expect(html).toContain('data-testid="agenda-empty"');
       expect(html).toContain('No appointments scheduled');
-      expect(html).toContain('Book appointment');
+      expect(html).toContain('New appointment');
+    });
+
+    test('excludes historical 2025 and other-month appointments and shows currentDate onward with Earlier in month chip', () => {
+      const mixedAppointments: ExtendedAppointmentItem[] = [
+        {
+          id: 'appt-2025-old',
+          clinicId: 'clinic-1',
+          patientId: 'pat-old',
+          patientName: 'Historical 2025 Patient',
+          scheduledAt: '2025-07-29T01:00:00Z',
+          durationMinutes: 30,
+          status: 'Completed',
+          urgency: 'Routine',
+          createdAt: '2025-07-01T00:00:00Z',
+        },
+        {
+          id: 'appt-dec-01',
+          clinicId: 'clinic-1',
+          patientId: 'pat-dec-1',
+          patientName: 'Earlier December Patient',
+          scheduledAt: '2026-12-01T02:00:00Z',
+          durationMinutes: 30,
+          status: 'Completed',
+          urgency: 'Routine',
+          createdAt: '2026-11-25T00:00:00Z',
+        },
+        {
+          id: 'appt-dec-03-early-pht',
+          clinicId: 'clinic-1',
+          patientId: 'pat-dec-3',
+          patientName: 'Today Manila Early Patient',
+          // 2026-12-02T23:30:00Z === 2026-12-03 07:30 Asia/Manila
+          scheduledAt: '2026-12-02T23:30:00Z',
+          durationMinutes: 30,
+          status: 'Confirmed',
+          urgency: 'Urgent',
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+        {
+          id: 'appt-dec-15',
+          clinicId: 'clinic-1',
+          patientId: 'pat-dec-15',
+          patientName: 'Upcoming December Patient',
+          scheduledAt: '2026-12-15T06:00:00Z',
+          durationMinutes: 30,
+          status: 'Pending',
+          urgency: 'Routine',
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+        {
+          id: 'appt-jan-2027',
+          clinicId: 'clinic-1',
+          patientId: 'pat-jan',
+          patientName: 'Next Month Patient',
+          scheduledAt: '2027-01-02T01:00:00Z',
+          durationMinutes: 30,
+          status: 'Confirmed',
+          urgency: 'Routine',
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+      ];
+
+      const html = renderToStaticMarkup(
+        React.createElement(AgendaView, {
+          currentDate: new Date(2026, 11, 3, 12, 0, 0), // 2026-12-03
+          appointments: mixedAppointments,
+          isLoading: false,
+          error: null,
+          onRetry: () => {},
+          onSelectDate: () => {},
+          onSelectAppointment: () => {},
+        })
+      );
+
+      // Selected date onward within Dec 2026 are shown in chronological order
+      expect(html).toContain('data-testid="agenda-group-2026-12-03"');
+      expect(html).toContain('data-testid="agenda-group-2026-12-15"');
+      expect(html).toContain('Today Manila Early Patient');
+      expect(html).toContain('Upcoming December Patient');
+      expect(html.indexOf('agenda-group-2026-12-03')).toBeLessThan(
+        html.indexOf('agenda-group-2026-12-15')
+      );
+
+      // Historical 2025, earlier December, and Jan 2027 are excluded from the default list
+      expect(html).not.toContain('agenda-group-2025-07-29');
+      expect(html).not.toContain('Historical 2025 Patient');
+      expect(html).not.toContain('agenda-group-2026-12-01');
+      expect(html).not.toContain('Earlier December Patient');
+      expect(html).not.toContain('agenda-group-2027-01-02');
+      expect(html).not.toContain('Next Month Patient');
+
+      // Earlier-in-month toggle chip is exposed for Dec 1 appointment
+      expect(html).toContain('data-testid="agenda-toggle-earlier"');
+      expect(html).toContain('Earlier in month');
+    });
+
+    test('renders contextual empty description when only earlier-in-month appointments exist', () => {
+      const earlierOnly: ExtendedAppointmentItem[] = [
+        {
+          id: 'appt-dec-02',
+          clinicId: 'clinic-1',
+          patientId: 'pat-dec-2',
+          patientName: 'Earlier Only Patient',
+          scheduledAt: '2026-12-02T02:00:00Z',
+          durationMinutes: 30,
+          status: 'Completed',
+          urgency: 'Routine',
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+      ];
+
+      const html = renderToStaticMarkup(
+        React.createElement(AgendaView, {
+          currentDate: new Date(2026, 11, 10, 12, 0, 0), // 2026-12-10
+          appointments: earlierOnly,
+          isLoading: false,
+          error: null,
+          onRetry: () => {},
+          onSelectDate: () => {},
+          onSelectAppointment: () => {},
+        })
+      );
+
+      expect(html).toContain('data-testid="agenda-empty"');
+      expect(html).toContain('data-testid="agenda-toggle-earlier"');
+      expect(html).toContain('Earlier in month');
+      expect(html).toContain('1 earlier appointment is available');
+    });
+
+    test('agenda date helpers compute UTC-padded windows, month steps, and Manila-safe partitions', () => {
+      // 1. Fetch window with UTC+8 boundary padding across year boundaries and leap years
+      const decWindow = getAgendaFetchWindow('2026-12-03');
+      expect(decWindow).toEqual({
+        monthPrefix: '2026-12',
+        monthStart: '2026-12-01',
+        monthEnd: '2026-12-31',
+        startDate: '2026-11-30',
+        endDate: '2027-01-01',
+      });
+
+      const janWindow = getAgendaFetchWindow('2026-01-15');
+      expect(janWindow).toEqual({
+        monthPrefix: '2026-01',
+        monthStart: '2026-01-01',
+        monthEnd: '2026-01-31',
+        startDate: '2025-12-31',
+        endDate: '2026-02-01',
+      });
+
+      const leapFebWindow = getAgendaFetchWindow('2024-02-10');
+      expect(leapFebWindow.monthEnd).toBe('2024-02-29');
+      expect(leapFebWindow.startDate).toBe('2024-01-31');
+      expect(leapFebWindow.endDate).toBe('2024-03-01');
+
+      // 2. Period stepping for agenda vs month/week/day
+      expect(stepCalendarDate('2026-12-03', 'agenda', -1)).toBe('2026-11-01');
+      expect(stepCalendarDate('2026-12-03', 'agenda', 1)).toBe('2027-01-01');
+      expect(stepCalendarDate('2026-01-15', 'agenda', -1)).toBe('2025-12-01');
+      expect(stepCalendarDate('2026-01-31', 'month', 1)).toBe('2026-02-28');
+      expect(stepCalendarDate('2026-12-03', 'week', 1)).toBe('2026-12-10');
+      expect(stepCalendarDate('2026-12-03', 'day', -1)).toBe('2026-12-02');
+
+      // 3. Manila-safe partitioning
+      const partitioned = partitionAgendaAppointments(
+        [
+          {
+            ...sampleAppointments[0],
+            id: 'old-2025',
+            scheduledAt: '2025-07-29T00:30:00Z',
+          },
+          {
+            ...sampleAppointments[0],
+            id: 'dec-01-pht-early',
+            // 2026-11-30T16:30:00Z === 2026-12-01 00:30 Asia/Manila
+            scheduledAt: '2026-11-30T16:30:00Z',
+          },
+          {
+            ...sampleAppointments[0],
+            id: 'dec-03-pht-early',
+            // 2026-12-02T22:00:00Z === 2026-12-03 06:00 Asia/Manila
+            scheduledAt: '2026-12-02T22:00:00Z',
+          },
+        ],
+        '2026-12-03'
+      );
+
+      expect(partitioned.earlier.map((a) => a.id)).toEqual(['dec-01-pht-early']);
+      expect(partitioned.upcoming.map((a) => a.id)).toEqual(['dec-03-pht-early']);
     });
   });
 
@@ -838,7 +1063,9 @@ describe('Clinic Calendar Component Suite & 4 UX States Tests', () => {
 
       expect(html).toContain('data-testid="appointment-reschedule-modal"');
       expect(html).toContain('data-testid="reschedule-title"');
-      expect(html).toContain('Reschedule for Juan Dela Cruz');
+      expect(html).toContain('Reschedule appointment');
+      expect(html).toContain('data-testid="reschedule-subtitle"');
+      expect(html).toContain('Juan Dela Cruz');
       expect(html).toContain('data-testid="conflict-alert"');
       expect(html).toContain('This time slot is already booked');
       expect(html).toContain('data-testid="reschedule-date-input"');

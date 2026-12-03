@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
@@ -70,8 +71,22 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
                 ignoreQueryFilters: true)
             .FirstOrDefaultAsync(ct);
 
+        var tenantId = appointment.TenantId ?? settings?.TenantId ?? "clinic";
+        var workspaceProfile = (_workspaceProfiles != null && !string.IsNullOrWhiteSpace(tenantId))
+            ? await _workspaceProfiles.GetAsync(tenantId, ct)
+            : null;
+        var tzId = ClinicTimeZoneResolver.ResolveEffectiveTimeZoneId(settings, workspaceProfile);
+        var tz = ClinicTimeZoneResolver.ResolveTimeZone(tzId);
+        var scheduledUtc = appointment.ScheduledAt.Kind switch
+        {
+            DateTimeKind.Utc => appointment.ScheduledAt,
+            DateTimeKind.Local => appointment.ScheduledAt.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(appointment.ScheduledAt, DateTimeKind.Utc)
+        };
+        var scheduledLocal = TimeZoneInfo.ConvertTimeFromUtc(scheduledUtc, tz);
+
         var clinicName = !string.IsNullOrWhiteSpace(settings?.ClinicName) ? settings.ClinicName.Trim() : "Clinic";
-        var message = FormatAlertMessage(appointment, alertKind, clinicName);
+        var message = FormatAlertMessage(appointment, alertKind, clinicName, scheduledLocal);
 
         var payload = new PatientAppointmentAlertPayload(
             AppointmentId: appointment.Id,
@@ -80,7 +95,7 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
             DoctorId: appointment.DoctorId,
             DoctorName: appointment.DoctorName,
             ServiceType: appointment.ServiceType,
-            ScheduledAtUtc: appointment.ScheduledAt.ToUniversalTime(),
+            ScheduledAtUtc: scheduledUtc,
             DurationMinutes: appointment.DurationMinutes > 0 ? appointment.DurationMinutes : 30,
             AlertKind: alertKind,
             Message: message,
@@ -250,7 +265,7 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
             staffNotification.Id, doctorId, localDate, totalAppointments);
     }
 
-    private static string FormatAlertMessage(Appointment appointment, string alertKind, string clinicName)
+    private static string FormatAlertMessage(Appointment appointment, string alertKind, string clinicName, DateTime scheduledLocal)
     {
         var doctorPart = string.IsNullOrWhiteSpace(appointment.DoctorName)
             ? string.Empty
@@ -262,7 +277,7 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
             ? string.Empty
             : $" for {appointment.ServiceType.Trim()}";
 
-        var datePart = appointment.ScheduledAt.ToString("MMM dd, yyyy 'at' h:mm tt");
+        var datePart = scheduledLocal.ToString("MMM dd, yyyy 'at' h:mm tt", CultureInfo.InvariantCulture);
 
         return alertKind switch
         {
@@ -342,7 +357,7 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
 
         if (string.Equals(eventType, StaffEventOverdue, StringComparison.OrdinalIgnoreCase))
         {
-            return $"Appointment for {appointment.PatientName} scheduled at {timePart} is 15+ minutes overdue ({appointment.Status}). Accept late, reschedule, or mark as no-show.";
+            return $"Appointment for {appointment.PatientName} scheduled at {timePart} is 15+ minutes overdue ({FormatAppointmentStatus(appointment.Status)}). Accept late, reschedule, or mark as no-show.";
         }
 
         if (string.Equals(eventType, "booked", StringComparison.OrdinalIgnoreCase) ||
@@ -365,4 +380,16 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
 
         return $"Appointment for {appointment.PatientName} has been updated.";
     }
+
+    public static string FormatAppointmentStatus(AppointmentStatus status) => status switch
+    {
+        AppointmentStatus.Pending => "Pending",
+        AppointmentStatus.Confirmed => "Confirmed",
+        AppointmentStatus.CheckedIn => "Checked In",
+        AppointmentStatus.InConsultation => "In Consultation",
+        AppointmentStatus.Completed => "Completed",
+        AppointmentStatus.Cancelled => "Cancelled",
+        AppointmentStatus.NoShow => "No-Show",
+        _ => status.ToString()
+    };
 }

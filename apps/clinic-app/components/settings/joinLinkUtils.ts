@@ -288,6 +288,18 @@ export function formatReceptionQrUrl(
   return publicRoutes.facilityJoin(tenantSlug, facilitySlug, { baseUrl, code });
 }
 
+/**
+ * Parses an exact persisted ISO/Date `joinCodeExpiresAt` value without snapping
+ * it to relative 24h/7d/30d buckets. Returns null when blank or invalid.
+ */
+export function parsePersistedJoinCodeExpiration(
+  expiresAt: Date | string | null | undefined
+): Date | null {
+  if (!expiresAt) return null;
+  const parsed = expiresAt instanceof Date ? expiresAt : new Date(expiresAt);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 export function formatJoinCodeExpiration(expiresAt: Date | string | null | undefined): string {
   if (!expiresAt) return 'Never expires (Permanent link)';
   const date = typeof expiresAt === 'string' ? new Date(expiresAt) : expiresAt;
@@ -308,6 +320,41 @@ export function formatJoinCodeExpiration(expiresAt: Date | string | null | undef
 
   if (days > 0) return `${timeStr} (in ${days}d ${hours}h)`;
   return `${timeStr} (in ${hours}h)`;
+}
+
+/**
+ * Formats a join code expiration timestamp for static printed posters.
+ * Omits volatile relative suffixes (e.g. "(in 29d 14h)") that immediately go stale on paper,
+ * and respects the clinic's IANA `timeZoneId` via `Intl.DateTimeFormat` when provided.
+ */
+export function formatPrintedJoinCodeExpiration(
+  expiresAt: Date | string | null | undefined,
+  timeZoneId?: string | null
+): string {
+  if (!expiresAt) return 'Never expires (Permanent link)';
+  const date = parsePersistedJoinCodeExpiration(expiresAt);
+  if (!date) return 'Never expires (Permanent link)';
+  if (date.getTime() <= Date.now()) return 'Expired';
+
+  const formatOptions: Intl.DateTimeFormatOptions = {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  };
+
+  const tz = timeZoneId?.trim();
+  if (tz) {
+    try {
+      return new Intl.DateTimeFormat('en-US', { ...formatOptions, timeZone: tz }).format(date);
+    } catch {
+      // Fall back to runtime default timezone if timeZoneId is unrecognized
+    }
+  }
+
+  return new Intl.DateTimeFormat('en-US', formatOptions).format(date);
 }
 
 export interface QuarantinedDoc {

@@ -10,6 +10,7 @@ import {
 import { useNavigation, type StaticScreenProps } from '@react-navigation/native';
 import { ResponsiveLayout } from '@layout';
 import { theme } from '@constants/theme';
+import { motionDurations, motionEasings, prefersReducedMotion } from '../../constants/motion';
 import { Alert, notify } from '@utils/feedback';
 import { getDeviceItem, setDeviceItem } from '../../utils/deviceStorage';
 import { usePersistedScrollPosition } from '../../hooks/usePersistedScrollPosition';
@@ -27,27 +28,17 @@ import {
   ClinicCustomFieldDefinition,
   ClinicServiceItem,
   ClinicRole,
+  type PlatformVerificationStatus,
 } from '../../services/clinicService';
-import { buildDohLtoSettingsPayload } from '../../utils/directoryVerification';
 
 import SettingsTabBar from '../../components/settings/SettingsTabBar';
 import SettingsVerticalRail from '../../components/settings/SettingsVerticalRail';
-import GeneralSettingsTab from '../../components/settings/GeneralSettingsTab';
-import TeleconsultationSettingsTab from '../../components/settings/TeleconsultationSettingsTab';
-import DocumentTemplatesSettingsTab from '../../components/settings/DocumentTemplatesSettingsTab';
-import FacilityReadinessTab from '../../components/settings/FacilityReadinessTab';
-import StaffManagementTab from '../../components/settings/StaffManagementTab';
-import AccessControlTab from '../../components/settings/AccessControlTab';
-import ServicesCatalogTab from '../../components/settings/ServicesCatalogTab';
-import CustomFieldsTab from '../../components/settings/CustomFieldsTab';
-import PhilHealthSettingsTab from '../../components/settings/PhilHealthSettingsTab';
-import LicenseSystemTab from '../../components/settings/LicenseSystemTab';
-import SecuritySection from '../../components/settings/SecuritySection';
-import AppUpdatesSettingsCard from '../../components/settings/AppUpdatesSettingsCard';
-import WorkstationNodeDevSection from '../../components/settings/cards/WorkstationNodeDevSection';
-import WorkstationSessionPolicyCard from '../../components/settings/cards/WorkstationSessionPolicyCard';
-import { Card, CardContent } from '../../components/ui/Card';
-import { SkeletonList } from '../../components/ui/Skeleton';
+import SettingsSectionCanvas from '../../components/settings/SettingsSectionCanvas';
+import { useFacilityVerification } from '../../components/settings/hooks/useFacilityVerification';
+import {
+  scrollAndHighlightSettingAnchor,
+  type SettingSearchEntry,
+} from '../../components/settings/settingsSearchIndex';
 import {
   SETTINGS_SECTION_CATALOG,
   SETTINGS_NAV_MODE_STORAGE_KEY,
@@ -58,12 +49,10 @@ import {
   type SettingsRouteParams,
   buildSyncedSettingsRouteParams,
   filterSettingsTabs,
-  isGeneralSettingsSectionKey,
   readInitialSettingsTabFromSearch,
   resolveEffectiveSettingsNavMode,
   resolveSettingsRouteIntent,
 } from '../../components/settings/types';
-import { formatPeso } from '../../components/settings/common';
 
 export {
   type SettingsRouteParams,
@@ -92,6 +81,65 @@ const sanitizeLegacyDefault = (val?: string | null): string => {
   if (trimmed === 'Mon-Sat 8:00 AM - 5:00 PM') return '';
   return trimmed;
 };
+
+const STRICT_INT_REGEX = /^\d+$/;
+const STRICT_NON_NEGATIVE_DECIMAL_REGEX = /^\d+(\.\d{1,2})?$/;
+
+const SETTINGS_NAV_MOTION_STYLE_ID = 'clinicez-settings-nav-motion-v1';
+
+function ensureSettingsNavMotionStyles(): void {
+  if (
+    Platform.OS !== 'web' ||
+    typeof document === 'undefined' ||
+    typeof document.getElementById !== 'function' ||
+    typeof document.createElement !== 'function'
+  ) {
+    return;
+  }
+  if (document.getElementById(SETTINGS_NAV_MOTION_STYLE_ID)) return;
+  const styleEl = document.createElement('style');
+  styleEl.id = SETTINGS_NAV_MOTION_STYLE_ID;
+  styleEl.textContent = `
+@keyframes clinicezSettingsRailEnter {
+  from { opacity: 0; transform: translate3d(-14px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes clinicezSettingsBarEnter {
+  from { opacity: 0; transform: translate3d(0, -10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes clinicezSettingsCanvasToVertical {
+  from { opacity: 0.78; transform: translate3d(-10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes clinicezSettingsCanvasToHorizontal {
+  from { opacity: 0.78; transform: translate3d(0, -8px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+[data-settings-nav-enter="vertical"] {
+  animation: clinicezSettingsRailEnter ${motionDurations.drawer}ms ${motionEasings.out} both;
+  will-change: transform, opacity;
+}
+[data-settings-nav-enter="horizontal"] {
+  animation: clinicezSettingsBarEnter ${motionDurations.drawer}ms ${motionEasings.out} both;
+  will-change: transform, opacity;
+}
+[data-settings-canvas-shift="vertical"] {
+  animation: clinicezSettingsCanvasToVertical ${motionDurations.drawer}ms ${motionEasings.out} both;
+  will-change: transform, opacity;
+}
+[data-settings-canvas-shift="horizontal"] {
+  animation: clinicezSettingsCanvasToHorizontal ${motionDurations.drawer}ms ${motionEasings.out} both;
+  will-change: transform, opacity;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-settings-nav-enter], [data-settings-canvas-shift] {
+    animation: none !important;
+  }
+}
+`;
+  (document.head || document.getElementsByTagName('head')[0])?.appendChild(styleEl);
+}
 
 export default function SettingsScreen({ route }: Partial<SettingsScreenProps> = {}) {
   const navigation = useNavigation<any>();
@@ -149,7 +197,6 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
   const pendingSyncedTabsRef = useRef<SettingsTabKey[]>([]);
   const isInitialRouteSyncRef = useRef(true);
 
-  // Persisted Navigation Mode ('vertical' | 'horizontal')
   const [preferredNavMode, setPreferredNavMode] = useState<SettingsNavMode>(() => {
     const stored = getDeviceItem(SETTINGS_NAV_MODE_STORAGE_KEY);
     return stored === 'horizontal' || stored === 'vertical' ? stored : 'vertical';
@@ -157,6 +204,21 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
 
   const canUseVerticalRail = viewportWidth >= SETTINGS_VERTICAL_RAIL_MIN_WIDTH;
   const effectiveNavMode = resolveEffectiveSettingsNavMode(preferredNavMode, viewportWidth);
+  const [navModeTransitionCount, setNavModeTransitionCount] = useState(0);
+  const prevEffectiveNavModeRef = useRef<SettingsNavMode>(effectiveNavMode);
+
+  useEffect(() => {
+    ensureSettingsNavMotionStyles();
+  }, []);
+
+  useEffect(() => {
+    if (prevEffectiveNavModeRef.current !== effectiveNavMode) {
+      prevEffectiveNavModeRef.current = effectiveNavMode;
+      if (!prefersReducedMotion()) {
+        setNavModeTransitionCount((c) => c + 1);
+      }
+    }
+  }, [effectiveNavMode]);
 
   const handleChangeNavMode = useCallback((nextMode: SettingsNavMode) => {
     setPreferredNavMode(nextMode);
@@ -200,7 +262,7 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
     [resetScrollPosition, syncTabToNavigation]
   );
 
-  // Core Data States
+  // Core data states
   const [settings, setSettings] = useState<ClinicSettingsRecord | null>(null);
   const [readiness, setReadiness] = useState<ClinicPublishingReadiness | null>(null);
   const [staff, setStaff] = useState<StaffMember[]>([]);
@@ -208,10 +270,9 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
   const [customFields, setCustomFields] = useState<ClinicCustomFieldDefinition[]>([]);
   const [services, setServices] = useState<ClinicServiceItem[]>([]);
 
-  // Loading & Error States
+  // Loading & error states
   const [refreshing, setRefreshing] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
-
   const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
   const [staffLoadError, setStaffLoadError] = useState<string | null>(null);
   const [fieldsLoadError, setFieldsLoadError] = useState<string | null>(null);
@@ -235,9 +296,22 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
   const [showAddStaffModal, setShowAddStaffModal] = useState<boolean>(() => initialIntent.shouldOpenAddStaff);
   const [showAddServiceModal, setShowAddServiceModal] = useState(false);
 
+  const hydrateGeneralFields = useCallback((settingsData: ClinicSettingsRecord) => {
+    setClinicName(settingsData.clinicName ?? '');
+    setAccreditationNumber(settingsData.accreditationNumber ?? '');
+    setOperatingHours(sanitizeLegacyDefault(settingsData.operatingHours));
+    setSlotDuration(
+      settingsData.defaultSlotDurationMinutes != null ? String(settingsData.defaultSlotDurationMinutes) : ''
+    );
+    setConsultationFee(
+      settingsData.defaultConsultationFee != null ? String(settingsData.defaultConsultationFee) : ''
+    );
+    setLetterheadHeader(settingsData.letterheadHeader ?? '');
+    setLetterheadAddress(settingsData.letterheadAddress ?? '');
+    setLetterheadContact(settingsData.letterheadContact ?? '');
+  }, []);
+
   // Sync incoming route params WITHOUT clearing `tab` (fixes GitHub Issue #163)
-  // Guarded via `lastIncomingTabRef` / `prevIncomingTabRef` with `activeTab` omitted from deps
-  // so clicking tabs never snaps backward while `route.params.tab` lags behind.
   useEffect(() => {
     const intent = resolveSettingsRouteIntent({
       tab: incomingTab,
@@ -320,18 +394,7 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
     setSettingsLoadError(settingsErr ? settingsErr.message || 'Unable to load clinic settings.' : null);
     if (settingsData) {
       setSettings(settingsData);
-      setClinicName(settingsData.clinicName ?? '');
-      setAccreditationNumber(settingsData.accreditationNumber ?? '');
-      setOperatingHours(sanitizeLegacyDefault(settingsData.operatingHours));
-      setSlotDuration(
-        settingsData.defaultSlotDurationMinutes != null ? String(settingsData.defaultSlotDurationMinutes) : ''
-      );
-      setConsultationFee(
-        settingsData.defaultConsultationFee != null ? String(settingsData.defaultConsultationFee) : ''
-      );
-      setLetterheadHeader(settingsData.letterheadHeader ?? '');
-      setLetterheadAddress(settingsData.letterheadAddress ?? '');
-      setLetterheadContact(settingsData.letterheadContact ?? '');
+      hydrateGeneralFields(settingsData);
       if (settingsData.preferredChartLayout) {
         setPreferredChartLayout(settingsData.preferredChartLayout as 'modal' | 'split' | 'drawer');
       }
@@ -357,7 +420,7 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
     if (!servicesErr) setServices(servicesData ?? []);
 
     if (!rolesErr) setRoles(rolesData ?? []);
-  }, []);
+  }, [hydrateGeneralFields]);
 
   useEffect(() => {
     setLoading(true);
@@ -379,13 +442,13 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
     [updateClinicSettings, refreshClinic]
   );
 
-  // Compute readiness state
+  // Derived facility verification & readiness state
   const effectiveDohLto = settings?.letterheadDohLto ?? readiness?.letterheadDohLto ?? '';
   const effectiveDohLtoExpiryDate = settings
     ? (settings.dohLtoExpiryDate ?? null)
     : (readiness?.dohLtoExpiryDate ?? null);
   const effectiveLtoProofKey = settings?.ltoEvidenceObjectKey ?? readiness?.ltoEvidenceObjectKey ?? null;
-  const effectiveVerificationStatus =
+  const effectiveVerificationStatus: PlatformVerificationStatus =
     settings?.platformVerificationStatus ?? readiness?.platformVerificationStatus ?? 'Unverified';
   const effectiveRejectionReason =
     settings?.verificationRejectionReason ?? readiness?.verificationRejectionReason ?? null;
@@ -399,57 +462,59 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
     settings?.isWorkspaceEligible ?? readiness?.isWorkspaceEligible ?? false;
 
   const refreshVerificationState = useCallback(async () => {
-    const [
-      [settingsData],
-      [readinessData],
-      [staffData],
-    ] = await Promise.all([
+    const [[settingsData], [readinessData], [staffData]] = await Promise.all([
       clinicService.getSettings(),
       clinicService.getPublishingReadiness(),
       clinicService.getStaff(),
     ]);
     if (settingsData) {
       setSettings(settingsData);
-      setClinicName(settingsData.clinicName ?? '');
-      setAccreditationNumber(settingsData.accreditationNumber ?? '');
-      setOperatingHours(sanitizeLegacyDefault(settingsData.operatingHours));
-      setSlotDuration(
-        settingsData.defaultSlotDurationMinutes != null
-          ? String(settingsData.defaultSlotDurationMinutes)
-          : ''
-      );
-      setConsultationFee(
-        settingsData.defaultConsultationFee != null
-          ? String(settingsData.defaultConsultationFee)
-          : ''
-      );
-      setLetterheadHeader(settingsData.letterheadHeader ?? '');
-      setLetterheadAddress(settingsData.letterheadAddress ?? '');
-      setLetterheadContact(settingsData.letterheadContact ?? '');
+      hydrateGeneralFields(settingsData);
       updateClinicSettings(settingsData);
     }
-    if (readinessData) {
-      setReadiness(readinessData);
-    }
-    if (staffData) {
-      setStaff(staffData);
-    }
+    if (readinessData) setReadiness(readinessData);
+    if (staffData) setStaff(staffData);
     await Promise.all([refreshClinic(), reloadStaffContext()]);
-  }, [updateClinicSettings, refreshClinic, reloadStaffContext]);
+  }, [hydrateGeneralFields, updateClinicSettings, refreshClinic, reloadStaffContext]);
+
+  const verification = useFacilityVerification({
+    settings,
+    setSettings,
+    setReadiness,
+    effectiveVerificationStatus,
+    effectiveDohLtoExpiryDate,
+    effectiveLtoProofKey,
+    updateClinicSettings,
+    refreshClinic,
+    refreshReadiness,
+    refreshVerificationState,
+  });
 
   const handleSavePreferences = async () => {
-    const slotMinutes = parseInt(slotDuration, 10);
-    const fee = parseFloat(consultationFee);
-    if (!clinicName.trim()) {
-      Alert.alert('Facility name required', 'Enter the facility name before saving.');
+    const trimmedName = clinicName.trim();
+    const trimmedSlot = slotDuration.trim();
+    const trimmedFee = consultationFee.trim();
+
+    if (!trimmedName) {
+      Alert.alert('Clinic name required', 'Enter your clinic name before saving.');
       return;
     }
-    if (!slotMinutes || slotMinutes <= 0) {
-      Alert.alert('Check appointment slot', 'Enter the appointment slot length in minutes.');
+    if (!STRICT_INT_REGEX.test(trimmedSlot)) {
+      Alert.alert('Check appointment length', 'Enter a whole number between 5 and 240 minutes.');
       return;
     }
-    if (isNaN(fee) || fee < 0) {
-      Alert.alert('Check consultation fee', 'Enter the default consultation fee as a number.');
+    const slotMinutes = Number(trimmedSlot);
+    if (!Number.isInteger(slotMinutes) || slotMinutes < 5 || slotMinutes > 240) {
+      Alert.alert('Check appointment length', 'Appointment length must be between 5 and 240 minutes.');
+      return;
+    }
+    if (!STRICT_NON_NEGATIVE_DECIMAL_REGEX.test(trimmedFee)) {
+      Alert.alert('Check consultation fee', 'Enter a valid non-negative amount (e.g. 500 or 500.00).');
+      return;
+    }
+    const fee = Number(trimmedFee);
+    if (!Number.isFinite(fee) || fee < 0 || fee > 500000) {
+      Alert.alert('Check consultation fee', 'Consultation fee must be between ₱0 and ₱500,000.');
       return;
     }
 
@@ -457,7 +522,7 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
 
     setSavingSettings(true);
     const [saved, err] = await clinicService.updateSettings({
-      clinicName: clinicName.trim(),
+      clinicName: trimmedName,
       taxIdentificationNumber: settings?.taxIdentificationNumber,
       accreditationNumber: accreditationNumber.trim(),
       operatingHours: operatingHours.trim(),
@@ -486,18 +551,7 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
     }
     if (saved) {
       setSettings(saved);
-      setClinicName(saved.clinicName ?? '');
-      setAccreditationNumber(saved.accreditationNumber ?? '');
-      setOperatingHours(sanitizeLegacyDefault(saved.operatingHours));
-      setSlotDuration(
-        saved.defaultSlotDurationMinutes != null ? String(saved.defaultSlotDurationMinutes) : ''
-      );
-      setConsultationFee(
-        saved.defaultConsultationFee != null ? String(saved.defaultConsultationFee) : ''
-      );
-      setLetterheadHeader(saved.letterheadHeader ?? '');
-      setLetterheadAddress(saved.letterheadAddress ?? '');
-      setLetterheadContact(saved.letterheadContact ?? '');
+      hydrateGeneralFields(saved);
       updateClinicSettings(saved);
     }
 
@@ -548,259 +602,15 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
     effectiveDohLto?.trim() || effectiveLtoProofKey?.trim() || readiness?.checks?.hasDohLtoOrProof
   );
   const hasDoctor = staff.some((s) => s.isActive && s.role === 'Doctor' && Boolean(s.prcLicenseNumber?.trim()));
-  const hasFrontDesk = staff.some((s) => s.isActive && (s.role === 'Receptionist' || s.role === 'Cashier' || s.role === 'Admin'));
+  const hasFrontDesk = staff.some(
+    (s) => s.isActive && (s.role === 'Receptionist' || s.role === 'Cashier' || s.role === 'Admin')
+  );
   const hasServices = services.some((s) => s.isActive);
   const isFacilityReady =
     hasActiveLicense && hasProfile && hasOperatingHours && hasDohLtoOrProof && hasDoctor && hasFrontDesk && hasServices;
 
-  const [publishingLoading, setPublishingLoading] = useState(false);
-  const [withdrawingLoading, setWithdrawingLoading] = useState(false);
-  const [pauseLoading, setPauseLoading] = useState(false);
-  const [ltoSaving, setLtoSaving] = useState(false);
-  const [ltoUploading, setLtoUploading] = useState(false);
-
-  const handleSaveDohLto = async (dohLto: string, dohLtoExpiryDate?: string | null) => {
-    const isPendingFacility = effectiveVerificationStatus === 'PendingReview';
-    const payload = buildDohLtoSettingsPayload({
-      dohLto,
-      dohLtoExpiryDate: dohLtoExpiryDate ?? '',
-      previousDohLtoExpiryDate: effectiveDohLtoExpiryDate,
-      skipPendingVerificationSync: isPendingFacility,
-    });
-
-    setLtoSaving(true);
-    const [saved, err] = await clinicService.updateSettings(payload);
-    if (err || !saved) {
-      setLtoSaving(false);
-      notify.error(err?.message || 'Could not save DOH LTO details.');
-      return false;
-    }
-    setSettings(saved);
-    updateClinicSettings(saved);
-    setReadiness((prev) =>
-      prev
-        ? {
-            ...prev,
-            letterheadDohLto: saved.letterheadDohLto ?? prev.letterheadDohLto,
-            dohLtoExpiryDate: saved.dohLtoExpiryDate ?? null,
-          }
-        : prev
-    );
-
-    if (isPendingFacility) {
-      const [, syncErr] = await clinicService.updatePendingDirectoryVerification();
-      setLtoSaving(false);
-      if (syncErr) {
-        if (isVerificationConflictError(syncErr)) {
-          notify.error(
-            syncErr.message ||
-              'Verification submission is no longer pending review. Refreshing status.'
-          );
-          await refreshVerificationState();
-          return false;
-        }
-        notify.error(
-          syncErr.message ||
-            'DOH LTO saved locally, but pending verification update failed.'
-        );
-        await refreshReadiness();
-        return false;
-      }
-      await refreshReadiness();
-      notify.success('DOH LTO details saved and pending verification submission updated.');
-      return true;
-    }
-
-    setLtoSaving(false);
-    await refreshReadiness();
-    notify.success('DOH LTO details saved.');
-    return true;
-  };
-
-  const handleUploadLtoProof = async (formData: FormData) => {
-    const isPendingFacility = effectiveVerificationStatus === 'PendingReview';
-    setLtoUploading(true);
-    const [res, err] = await clinicService.uploadLtoProof(
-      formData,
-      undefined,
-      isPendingFacility ? { skipPendingVerificationSync: true } : undefined,
-    );
-    if (err || !res?.objectKey) {
-      setLtoUploading(false);
-      notify.error(err?.message || 'Could not upload DOH LTO proof.');
-      return false;
-    }
-    setSettings((prev) => (prev ? { ...prev, ltoEvidenceObjectKey: res.objectKey } : prev));
-
-    if (isPendingFacility) {
-      const [, syncErr] = await clinicService.updatePendingDirectoryVerification();
-      setLtoUploading(false);
-      if (syncErr) {
-        if (isVerificationConflictError(syncErr)) {
-          notify.error(
-            syncErr.message ||
-              'Verification submission is no longer pending review. Refreshing status.'
-          );
-          await refreshVerificationState();
-          return false;
-        }
-        notify.error(
-          syncErr.message ||
-            'DOH LTO proof uploaded locally, but pending verification update failed.'
-        );
-        await refreshReadiness();
-        return false;
-      }
-      await refreshReadiness();
-      notify.success('DOH LTO proof uploaded and pending verification submission updated.');
-      return true;
-    }
-
-    setLtoUploading(false);
-    await refreshReadiness();
-    notify.success('DOH LTO proof uploaded.');
-    return true;
-  };
-
-  const handleSubmitVerification = async () => {
-    if (!settings) return;
-    setPublishingLoading(true);
-    const [result, err] = await clinicService.publishToDirectory(true);
-    setPublishingLoading(false);
-
-    if (err || !result?.success) {
-      notify.error(err?.message || result?.message || 'Failed to submit facility for directory verification.');
-      return;
-    }
-
-    const nextStatus = result.platformVerificationStatus ?? 'PendingReview';
-    setSettings((prev) =>
-      prev
-        ? {
-            ...prev,
-            isDirectoryPublished: result.isPublished,
-            platformVerificationStatus: nextStatus,
-            verificationRejectionReason: null,
-          }
-        : null
-    );
-    await refreshReadiness();
-    notify.success(result.message || 'Clinic verification request submitted.');
-  };
-
-  const handleWithdrawVerification = async () => {
-    if (!settings) return;
-    setWithdrawingLoading(true);
-    const [result, err] = await clinicService.withdrawDirectoryPublishing();
-    setWithdrawingLoading(false);
-
-    if (err || !result?.success) {
-      notify.error(err?.message || result?.message || 'Failed to withdraw verification submission.');
-      return;
-    }
-
-    setSettings((prev) =>
-      prev
-        ? {
-            ...prev,
-            isDirectoryPublished: false,
-            platformVerificationStatus: result.platformVerificationStatus ?? 'Unverified',
-            verificationRejectionReason: null,
-          }
-        : null
-    );
-    await refreshReadiness();
-    notify.success(result.message || 'Verification submission withdrawn.');
-  };
-
-  const handleTogglePublishDirectory = async (nextValue: boolean) => {
-    if (!settings) return;
-    const prevPublished = settings.isDirectoryPublished ?? false;
-    setSettings((prev) => (prev ? { ...prev, isDirectoryPublished: nextValue } : null));
-    setPublishingLoading(true);
-
-    const [result, err] = await clinicService.publishToDirectory(nextValue);
-    setPublishingLoading(false);
-
-    if (err || !result?.success) {
-      setSettings((prev) => (prev ? { ...prev, isDirectoryPublished: prevPublished } : null));
-      notify.error(err?.message || result?.message || 'Failed to update patient directory status.');
-      return;
-    }
-
-    const updatedPublishedSettings = (result as any).settings ?? (settings ? { ...settings, isDirectoryPublished: result.isPublished } : null);
-    if (updatedPublishedSettings) {
-      const nextSettings = {
-        ...updatedPublishedSettings,
-        platformVerificationStatus: result.platformVerificationStatus ?? updatedPublishedSettings.platformVerificationStatus,
-      };
-      setSettings(nextSettings);
-      updateClinicSettings(nextSettings);
-      void refreshClinic();
-    } else {
-      setSettings((prev) =>
-        prev
-          ? {
-              ...prev,
-              isDirectoryPublished: result.isPublished,
-              platformVerificationStatus: result.platformVerificationStatus ?? prev.platformVerificationStatus,
-            }
-          : null
-      );
-      void refreshClinic();
-    }
-    await refreshReadiness();
-    notify.success(
-      result.message ||
-        (result.isPublished
-          ? 'Facility is now published to the Patient App directory.'
-          : 'Facility has been unpublished from the Patient App directory.')
-    );
-  };
-
-  const handleToggleBookingPause = async (nextValue: boolean) => {
-    if (!settings) return;
-    const prevPaused = settings.isOnlineBookingPaused ?? false;
-    setSettings((prev) => (prev ? { ...prev, isOnlineBookingPaused: nextValue } : null));
-    setPauseLoading(true);
-
-    const [result, err] = await clinicService.toggleBookingPause(nextValue);
-    setPauseLoading(false);
-
-    if (err || !result?.success) {
-      setSettings((prev) => (prev ? { ...prev, isOnlineBookingPaused: prevPaused } : null));
-      notify.error(err?.message || result?.message || 'Failed to update booking pause status.');
-      return;
-    }
-
-    const updatedPausedSettings = (result as any).settings ?? (settings ? { ...settings, isOnlineBookingPaused: result.isPaused } : null);
-    if (updatedPausedSettings) {
-      setSettings(updatedPausedSettings);
-      updateClinicSettings(updatedPausedSettings);
-      void refreshClinic();
-    } else {
-      setSettings((prev) =>
-        prev
-          ? {
-              ...prev,
-              isOnlineBookingPaused: result.isPaused,
-            }
-          : null
-      );
-      void refreshClinic();
-    }
-    await refreshReadiness();
-    notify.success(
-      result.isPaused
-        ? 'Online patient bookings are now paused.'
-        : 'Online patient bookings are now active.'
-    );
-  };
-
-
   const showSkeletons = loading && !refreshing;
 
-  // Build all 15 categorized sections respecting RBAC authority (omitting 0/fallback badges while loading)
   const tabs = useMemo<SettingsTabItem[]>(() => {
     const isPhilHealthConfigured = Boolean(settings?.isPhilHealthConfigured);
     const hasAccreditation = Boolean(accreditationNumber?.trim());
@@ -824,7 +634,7 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
 
         if (!showSkeletons) {
           if (section.key === 'readiness') {
-            icon = isFacilityReady ? 'checkCircle' : 'alertCircle';
+            icon = isFacilityReady ? 'clipboardCheck' : 'alertCircle';
             badge = isFacilityReady ? undefined : 'Setup Needed';
           } else if (section.key === 'services') {
             badge = services.length;
@@ -866,7 +676,6 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
     settings?.isPhilHealthConfigured,
   ]);
 
-  // Guard activeTab against RBAC-hidden tabs
   useEffect(() => {
     if (tabs.length > 0 && !tabs.some((t) => t.key === activeTab)) {
       const fallback = tabs.find((t) => t.key === 'general')?.key ?? tabs[0].key;
@@ -876,7 +685,6 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
     }
   }, [tabs, activeTab, syncTabToNavigation]);
 
-  // Auto-focus first matching section when instant filter narrows out activeTab
   const handleFilterChange = useCallback(
     (nextQuery: string) => {
       setFilterQuery(nextQuery);
@@ -890,6 +698,20 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
     [tabs, activeTab, handleSelectTab]
   );
 
+  const handleClearFilter = useCallback(() => {
+    setFilterQuery('');
+  }, []);
+
+  const handleJumpToSetting = useCallback(
+    (entry: SettingSearchEntry) => {
+      if (activeTabRef.current !== entry.tab) {
+        handleSelectTab(entry.tab);
+      }
+      scrollAndHighlightSettingAnchor(entry.anchorTestID);
+    },
+    [handleSelectTab]
+  );
+
   const handleRefreshServices = useCallback(async () => {
     const [fresh, err] = await clinicService.getServices();
     if (err) {
@@ -900,341 +722,187 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
     setServices(fresh ?? []);
   }, []);
 
-  const renderSectionCanvas = () => {
-    if (isGeneralSettingsSectionKey(activeTab)) {
-      return (
-        <GeneralSettingsTab
-          activeSection={activeTab}
-          filterQuery={filterQuery}
-          onNavigateBilling={() => navigation.navigate('Billing')}
-          preferredChartLayout={preferredChartLayout}
-          setPreferredChartLayout={setPreferredChartLayout}
-          clinicName={clinicName}
-          setClinicName={setClinicName}
-          accreditationNumber={accreditationNumber}
-          setAccreditationNumber={setAccreditationNumber}
-          operatingHours={operatingHours}
-          setOperatingHours={setOperatingHours}
-          slotDuration={slotDuration}
-          setSlotDuration={setSlotDuration}
-          consultationFee={consultationFee}
-          setConsultationFee={setConsultationFee}
-          letterheadHeader={letterheadHeader}
-          setLetterheadHeader={setLetterheadHeader}
-          letterheadAddress={letterheadAddress}
-          setLetterheadAddress={setLetterheadAddress}
-          letterheadContact={letterheadContact}
-          setLetterheadContact={setLetterheadContact}
-          savingSettings={savingSettings}
-          onSavePreferences={handleSavePreferences}
-          showSkeletons={showSkeletons}
-          settingsLoadError={settingsLoadError}
-          settings={settings}
-          services={services}
-          servicesLoadError={servicesLoadError}
-          onRefreshServices={handleRefreshServices}
-          onRefreshEod={onRefresh}
-          formatPeso={formatPeso}
-          onNavigatePatients={() => navigation.navigate('Patients')}
-          specialtyMode={specialtyMode}
-          setSpecialtyMode={setSpecialtyMode}
-          enableDentalModule={enableDentalModule}
-          setEnableDentalModule={setEnableDentalModule}
-          cashierMode={cashierMode}
-          setCashierMode={setCashierMode}
-          onSettingsUpdated={handleSettingsUpdated}
-          platformVerificationStatus={effectiveVerificationStatus}
-          onRefreshVerificationState={refreshVerificationState}
-        />
-      );
-    }
+  const handleRefreshStaff = useCallback(async () => {
+    const [fresh] = await clinicService.getStaff();
+    if (fresh) setStaff(fresh);
+  }, []);
 
-    switch (activeTab) {
-      case 'readiness':
-        return (
-          <FacilityReadinessTab
-            license={license}
-            clinicName={clinicName}
-            letterheadAddress={letterheadAddress}
-            letterheadContact={letterheadContact}
-            accreditationNumber={accreditationNumber}
-            isPhilHealthConfigured={settings?.isPhilHealthConfigured}
-            operatingHours={operatingHours}
-            staff={staff}
-            services={services}
-            roles={roles}
-            isDirectoryPublished={effectiveIsDirectoryPublished}
-            isOnlineBookingPaused={effectiveIsOnlineBookingPaused}
-            isWorkspaceEligible={effectiveIsWorkspaceEligible}
-            platformVerificationStatus={effectiveVerificationStatus}
-            verificationRejectionReason={effectiveRejectionReason}
-            lastVerificationSubmittedAtUtc={effectiveLastSubmittedAt}
-            letterheadDohLto={effectiveDohLto}
-            dohLtoExpiryDate={effectiveDohLtoExpiryDate}
-            ltoEvidenceObjectKey={effectiveLtoProofKey}
-            optedInCliniciansCount={readiness?.optedInCliniciansCount}
-            optedInCliniciansReadyCount={readiness?.optedInCliniciansReadyCount}
-            onSaveDohLto={handleSaveDohLto}
-            onUploadLtoProof={handleUploadLtoProof}
-            onSubmitVerification={handleSubmitVerification}
-            onWithdrawVerification={handleWithdrawVerification}
-            onTogglePublishDirectory={handleTogglePublishDirectory}
-            onToggleBookingPause={handleToggleBookingPause}
-            isLtoSaving={ltoSaving}
-            isLtoUploading={ltoUploading}
-            isWithdrawingVerification={withdrawingLoading}
-            isPublishingMutating={publishingLoading}
-            isBookingPauseMutating={pauseLoading}
-            showSkeletons={showSkeletons}
-            onNavigateTab={handleSelectTab}
-            onOpenAddStaff={() => {
-              handleSelectTab('staff');
-              setShowAddStaffModal(true);
-            }}
-            onOpenAddService={() => {
-              handleSelectTab('services');
-              setShowAddServiceModal(true);
-            }}
-            onOpenLicenseModal={openActivationModal}
-          />
-        );
+  const handleStaffAdded = useCallback(async () => {
+    await refreshLicense();
+    await reloadStaffContext();
+    const [fresh] = await clinicService.getStaff();
+    if (fresh) setStaff(fresh);
+  }, [refreshLicense, reloadStaffContext]);
 
-      case 'documents':
-        return (
-          <DocumentTemplatesSettingsTab
-            settings={settings}
-            showSkeletons={showSkeletons}
-            settingsLoadError={settingsLoadError}
-            onSettingsUpdated={handleSettingsUpdated}
-            platformVerificationStatus={effectiveVerificationStatus}
-            onRefreshVerificationState={refreshVerificationState}
-            onRefreshSettings={async () => {
-              const [fresh] = await clinicService.getSettings();
-              if (fresh) setSettings(fresh);
-            }}
-          />
-        );
+  const handleRefreshRoles = useCallback(async () => {
+    const [fresh] = await clinicService.getRoles();
+    if (fresh) setRoles(fresh);
+  }, []);
 
-      case 'teleconsultation':
-        return (
-          <TeleconsultationSettingsTab
-            settings={settings}
-            onSettingsUpdated={handleSettingsUpdated}
-            showSkeletons={showSkeletons}
-          />
-        );
+  const handleRefreshFields = useCallback(async () => {
+    const [fresh] = await clinicService.getCustomFields('ClinicPatient');
+    if (fresh) setCustomFields(fresh);
+  }, []);
 
-      case 'staff':
-        return (
-          <StaffManagementTab
-            staff={staff}
-            setStaff={setStaff}
-            roles={roles}
-            staffLoadError={staffLoadError}
-            showSkeletons={showSkeletons}
-            activeStaffCount={activeStaffCount}
-            maxStaffSeats={maxStaffSeats}
-            platformVerificationStatus={effectiveVerificationStatus}
-            onRefreshVerificationState={refreshVerificationState}
-            onRefreshStaff={async () => {
-              const [fresh] = await clinicService.getStaff();
-              if (fresh) setStaff(fresh);
-            }}
-            showAddModal={showAddStaffModal}
-            setShowAddModal={setShowAddStaffModal}
-            onStaffAdded={async () => {
-              await refreshLicense();
-              await reloadStaffContext();
-              const [fresh] = await clinicService.getStaff();
-              if (fresh) setStaff(fresh);
-            }}
-          />
-        );
+  const handleRefreshSettings = useCallback(async () => {
+    const [fresh] = await clinicService.getSettings();
+    if (fresh) setSettings(fresh);
+  }, []);
 
-      case 'rbac':
-        return (
-          <View style={styles.licenseStack}>
-            <WorkstationSessionPolicyCard
-              settings={settings}
-              showSkeletons={showSkeletons}
-              onSettingsUpdated={handleSettingsUpdated}
-            />
-            <AccessControlTab
-              roles={roles}
-              onRefreshRoles={async () => {
-                const [fresh] = await clinicService.getRoles();
-                if (fresh) setRoles(fresh);
-              }}
-              loading={showSkeletons}
-            />
-          </View>
-        );
+  const contentPaddingStyle =
+    viewportWidth < 768
+      ? styles.contentCompact
+      : viewportWidth < 1024
+        ? styles.contentTablet
+        : styles.contentDesktop;
 
-      case 'services':
-        return (
-          <ServicesCatalogTab
-            services={services}
-            setServices={setServices}
-            servicesLoadError={servicesLoadError}
-            showSkeletons={showSkeletons}
-            platformVerificationStatus={effectiveVerificationStatus}
-            onRefreshVerificationState={refreshVerificationState}
-            onRefreshServices={async () => {
-              const [fresh] = await clinicService.getServices();
-              if (fresh) setServices(fresh);
-            }}
-            formatPeso={formatPeso}
-            showAddModal={showAddServiceModal}
-            setShowAddModal={setShowAddServiceModal}
-          />
-        );
-
-      case 'fields':
-        return (
-          <CustomFieldsTab
-            fields={customFields}
-            setFields={setCustomFields}
-            fieldsLoadError={fieldsLoadError}
-            showSkeletons={showSkeletons}
-            onRefreshFields={async () => {
-              const [fresh] = await clinicService.getCustomFields('ClinicPatient');
-              if (fresh) setCustomFields(fresh);
-            }}
-          />
-        );
-
-      case 'philhealth':
-        if (showSkeletons) {
-          return (
-            <Card testID="philhealth-tab-skeleton">
-              <CardContent>
-                <SkeletonList rows={4} />
-              </CardContent>
-            </Card>
-          );
-        }
-        return (
-          <PhilHealthSettingsTab
-            accreditationNumber={accreditationNumber}
-            clinicName={clinicName}
-            settings={settings}
-            settingsLoadError={settingsLoadError}
-            onRetrySettings={loadAll}
-            services={services}
-            servicesLoadError={servicesLoadError}
-            showSkeletons={showSkeletons}
-            onRefreshServices={handleRefreshServices}
-            onSettingsUpdated={(updated) => {
-              handleSettingsUpdated(updated);
-              if (updated.accreditationNumber !== undefined) {
-                setAccreditationNumber(updated.accreditationNumber || '');
-              }
-            }}
-          />
-        );
-
-      case 'license':
-        if (showSkeletons) {
-          return (
-            <Card testID="license-tab-skeleton">
-              <CardContent>
-                <SkeletonList rows={4} />
-              </CardContent>
-            </Card>
-          );
-        }
-        return (
-          <View style={styles.licenseStack}>
-            <LicenseSystemTab
-              license={license}
-              clinicName={clinicName}
-              activeStaffCount={activeStaffCount}
-              maxStaffSeats={maxStaffSeats}
-              onOpenActivationModal={openActivationModal}
-              onRefreshLicense={refreshLicense}
-            />
-            {isAdmin ? (
-              <WorkstationNodeDevSection
-                filterQuery={filterQuery}
-                onNavigatePatients={() => navigation.navigate('Patients')}
-              />
-            ) : null}
-            {Platform.OS !== 'web' ? (
-              <>
-                <SecuritySection />
-                <AppUpdatesSettingsCard />
-              </>
-            ) : null}
-          </View>
-        );
-
-      default:
-        return null;
-    }
-  };
+  const shouldAnimateNavSwitch = navModeTransitionCount > 0 && Platform.OS === 'web';
 
   return (
     <ResponsiveLayout headerTitle="Clinic Settings">
-      {effectiveNavMode === 'vertical' ? (
-        <View style={styles.verticalBody}>
-          <SettingsVerticalRail
-            tabs={tabs}
-            activeTab={activeTab}
-            onSelectTab={handleSelectTab}
-            filterQuery={filterQuery}
-            onChangeFilterQuery={handleFilterChange}
-            navMode={effectiveNavMode}
-            onChangeNavMode={handleChangeNavMode}
-          />
-          <ScrollView
-            ref={scrollViewRef}
-            style={styles.container}
-            contentContainerStyle={styles.content}
-            onScroll={handleCanvasScroll}
-            onContentSizeChange={handleCanvasContentSizeChange}
-            scrollEventThrottle={100}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={onRefresh}
-                colors={[theme.colors.primary]}
-              />
-            }
+      <View style={effectiveNavMode === 'vertical' ? styles.verticalBody : styles.horizontalBody}>
+        {effectiveNavMode === 'vertical' ? (
+          <View
+            key={`nav-vertical-${navModeTransitionCount}`}
+            style={styles.navChromeVertical}
+            {...(shouldAnimateNavSwitch ? ({ dataSet: { settingsNavEnter: 'vertical' } } as any) : null)}
           >
-            {renderSectionCanvas()}
-          </ScrollView>
-        </View>
-      ) : (
-        <View style={styles.horizontalBody}>
-          <SettingsTabBar
-            tabs={tabs}
-            activeTab={activeTab}
-            onSelectTab={handleSelectTab}
-            filterQuery={filterQuery}
-            onChangeFilterQuery={handleFilterChange}
-            navMode={effectiveNavMode}
-            onChangeNavMode={handleChangeNavMode}
-            canSwitchNavMode={canUseVerticalRail}
-          />
-          <ScrollView
-            ref={scrollViewRef}
-            style={styles.container}
-            contentContainerStyle={styles.content}
-            onScroll={handleCanvasScroll}
-            onContentSizeChange={handleCanvasContentSizeChange}
-            scrollEventThrottle={100}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={onRefresh}
-                colors={[theme.colors.primary]}
-              />
-            }
+            <SettingsVerticalRail
+              tabs={tabs}
+              activeTab={activeTab}
+              onSelectTab={handleSelectTab}
+              onJumpToSetting={handleJumpToSetting}
+              filterQuery={filterQuery}
+              onChangeFilterQuery={handleFilterChange}
+              navMode={effectiveNavMode}
+              onChangeNavMode={handleChangeNavMode}
+            />
+          </View>
+        ) : (
+          <View
+            key={`nav-horizontal-${navModeTransitionCount}`}
+            style={styles.navChromeHorizontal}
+            {...(shouldAnimateNavSwitch ? ({ dataSet: { settingsNavEnter: 'horizontal' } } as any) : null)}
           >
-            {renderSectionCanvas()}
-          </ScrollView>
-        </View>
-      )}
+            <SettingsTabBar
+              tabs={tabs}
+              activeTab={activeTab}
+              onSelectTab={handleSelectTab}
+              onJumpToSetting={handleJumpToSetting}
+              filterQuery={filterQuery}
+              onChangeFilterQuery={handleFilterChange}
+              navMode={effectiveNavMode}
+              onChangeNavMode={handleChangeNavMode}
+              canSwitchNavMode={canUseVerticalRail}
+            />
+          </View>
+        )}
+        <ScrollView
+          ref={scrollViewRef}
+          style={styles.container}
+          contentContainerStyle={[styles.content, contentPaddingStyle]}
+          onScroll={handleCanvasScroll}
+          onContentSizeChange={handleCanvasContentSizeChange}
+          scrollEventThrottle={100}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              colors={[theme.colors.primary]}
+            />
+          }
+        >
+          <View
+            key={`canvas-shift-${navModeTransitionCount}`}
+            style={styles.canvasShiftWrap}
+            {...(shouldAnimateNavSwitch
+              ? ({ dataSet: { settingsCanvasShift: effectiveNavMode } } as any)
+              : null)}
+          >
+            <SettingsSectionCanvas
+            activeTab={activeTab}
+            filterQuery={filterQuery}
+            isAdmin={isAdmin}
+            showSkeletons={showSkeletons}
+            license={license}
+            settings={settings}
+            setSettings={setSettings}
+            readiness={readiness}
+            staff={staff}
+            setStaff={setStaff}
+            roles={roles}
+            setRoles={setRoles}
+            customFields={customFields}
+            setCustomFields={setCustomFields}
+            services={services}
+            setServices={setServices}
+            settingsLoadError={settingsLoadError}
+            staffLoadError={staffLoadError}
+            fieldsLoadError={fieldsLoadError}
+            servicesLoadError={servicesLoadError}
+            clinicName={clinicName}
+            setClinicName={setClinicName}
+            accreditationNumber={accreditationNumber}
+            setAccreditationNumber={setAccreditationNumber}
+            operatingHours={operatingHours}
+            setOperatingHours={setOperatingHours}
+            slotDuration={slotDuration}
+            setSlotDuration={setSlotDuration}
+            consultationFee={consultationFee}
+            setConsultationFee={setConsultationFee}
+            letterheadHeader={letterheadHeader}
+            setLetterheadHeader={setLetterheadHeader}
+            letterheadAddress={letterheadAddress}
+            setLetterheadAddress={setLetterheadAddress}
+            letterheadContact={letterheadContact}
+            setLetterheadContact={setLetterheadContact}
+            preferredChartLayout={preferredChartLayout}
+            setPreferredChartLayout={setPreferredChartLayout}
+            specialtyMode={specialtyMode}
+            setSpecialtyMode={setSpecialtyMode}
+            enableDentalModule={enableDentalModule}
+            setEnableDentalModule={setEnableDentalModule}
+            cashierMode={cashierMode}
+            setCashierMode={setCashierMode}
+            savingSettings={savingSettings}
+            onSavePreferences={handleSavePreferences}
+            onRefresh={onRefresh}
+            onRetrySettings={loadAll}
+            onRefreshServices={handleRefreshServices}
+            onRefreshStaff={handleRefreshStaff}
+            onStaffAdded={handleStaffAdded}
+            onRefreshRoles={handleRefreshRoles}
+            onRefreshFields={handleRefreshFields}
+            onRefreshSettings={handleRefreshSettings}
+            onSettingsUpdated={handleSettingsUpdated}
+            onRefreshVerificationState={refreshVerificationState}
+            onSelectTab={handleSelectTab}
+            onJumpToSetting={handleJumpToSetting}
+            onClearFilter={handleClearFilter}
+            onNavigateBilling={() => navigation.navigate('Billing')}
+            onNavigatePatients={() => navigation.navigate('Patients')}
+            onOpenActivationModal={openActivationModal}
+            onRefreshLicense={refreshLicense}
+            activeStaffCount={activeStaffCount}
+            maxStaffSeats={maxStaffSeats}
+            showAddStaffModal={showAddStaffModal}
+            setShowAddStaffModal={setShowAddStaffModal}
+            showAddServiceModal={showAddServiceModal}
+            setShowAddServiceModal={setShowAddServiceModal}
+            effectiveDohLto={effectiveDohLto}
+            effectiveDohLtoExpiryDate={effectiveDohLtoExpiryDate}
+            effectiveLtoProofKey={effectiveLtoProofKey}
+            effectiveVerificationStatus={effectiveVerificationStatus}
+            effectiveRejectionReason={effectiveRejectionReason}
+            effectiveLastSubmittedAt={effectiveLastSubmittedAt}
+            effectiveIsDirectoryPublished={effectiveIsDirectoryPublished}
+            effectiveIsOnlineBookingPaused={effectiveIsOnlineBookingPaused}
+            effectiveIsWorkspaceEligible={effectiveIsWorkspaceEligible}
+            verification={verification}
+          />
+          </View>
+        </ScrollView>
+      </View>
     </ResponsiveLayout>
   );
 }
@@ -1254,6 +922,21 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
     backgroundColor: theme.colors.background,
   },
+  navChromeVertical: {
+    flexShrink: 0,
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+  },
+  navChromeHorizontal: {
+    width: '100%',
+    minWidth: 0,
+    flexShrink: 0,
+  },
+  canvasShiftWrap: {
+    width: '100%',
+    minWidth: 0,
+    alignSelf: 'stretch',
+  },
   container: {
     flex: 1,
     minWidth: 0,
@@ -1264,13 +947,15 @@ const styles = StyleSheet.create({
     width: '100%',
     minWidth: 0,
     alignSelf: 'stretch',
-    padding: theme.spacing.xl,
     gap: theme.spacing.lg,
   },
-  licenseStack: {
-    width: '100%',
-    minWidth: 0,
-    alignSelf: 'stretch',
-    gap: theme.spacing.lg,
+  contentDesktop: {
+    padding: theme.spacing.xl,
+  },
+  contentTablet: {
+    padding: theme.spacing.lg,
+  },
+  contentCompact: {
+    padding: theme.spacing.md,
   },
 });

@@ -2196,35 +2196,28 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
           path.resolve(import.meta.dir, '../components/calendar/AppointmentInspectionModal.tsx')
         ).text();
 
-        // 1. btnTeleconsult must enforce minHeight and minWidth: theme.sizes.touchTarget (44px)
-        const btnTeleconsultMatch = inspectionModalCode.match(/btnTeleconsult:\s*\{[\s\S]*?\}/);
-        expect(btnTeleconsultMatch).not.toBeNull();
-        const btnTeleconsultStyle = btnTeleconsultMatch![0];
+        // 1. touchTargetControl must enforce minHeight and minWidth: theme.sizes.touchTarget (44px)
+        const touchTargetMatch = inspectionModalCode.match(/touchTargetControl:\s*\{[\s\S]*?\}/);
+        expect(touchTargetMatch).not.toBeNull();
+        const touchTargetStyle = touchTargetMatch![0];
         expect(
-          btnTeleconsultStyle.includes('minHeight: theme.sizes.touchTarget') ||
-          btnTeleconsultStyle.includes('minHeight: 44')
+          touchTargetStyle.includes('minHeight: theme.sizes.touchTarget') ||
+          touchTargetStyle.includes('minHeight: 44')
         ).toBe(true);
         expect(
-          btnTeleconsultStyle.includes('minWidth: theme.sizes.touchTarget') ||
-          btnTeleconsultStyle.includes('minWidth: 44')
-        ).toBe(true);
-
-        // 2. policySwitchBtn must enforce minHeight and minWidth: theme.sizes.touchTarget (44px)
-        const policySwitchMatch = inspectionModalCode.match(/policySwitchBtn:\s*\{[\s\S]*?\}/);
-        expect(policySwitchMatch).not.toBeNull();
-        const policySwitchStyle = policySwitchMatch![0];
-        expect(
-          policySwitchStyle.includes('minHeight: theme.sizes.touchTarget') ||
-          policySwitchStyle.includes('minHeight: 44')
-        ).toBe(true);
-        expect(
-          policySwitchStyle.includes('minWidth: theme.sizes.touchTarget') ||
-          policySwitchStyle.includes('minWidth: 44')
+          touchTargetStyle.includes('minWidth: theme.sizes.touchTarget') ||
+          touchTargetStyle.includes('minWidth: 44')
         ).toBe(true);
 
-        // 3. Verify btn-drawer-teleconsult markup styling
-        expect(inspectionModalCode).toContain('data-testid="btn-drawer-teleconsult"');
-        expect(inspectionModalCode).toContain('styles.btnTeleconsult');
+        // 2. Canonical Button and Chip teleconsult controls apply touchTargetControl on compact viewports
+        const teleconsultBtnMatch = inspectionModalCode.match(/<Button[\s\S]*?testID="btn-drawer-teleconsult"[\s\S]*?\/>/);
+        expect(teleconsultBtnMatch).not.toBeNull();
+        expect(teleconsultBtnMatch![0]).toContain("'data-testid': 'btn-drawer-teleconsult'");
+        expect(teleconsultBtnMatch![0]).toContain('styles.touchTargetControl');
+
+        const policyChipMatch = inspectionModalCode.match(/<Chip[\s\S]*?testID=\{`btn-switch-policy-\$\{pol\.toLowerCase\(\)\}`\}[\s\S]*?\/>/);
+        expect(policyChipMatch).not.toBeNull();
+        expect(policyChipMatch![0]).toContain('styles.touchTargetControl');
       });
     });
   });

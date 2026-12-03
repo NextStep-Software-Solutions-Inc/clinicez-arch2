@@ -55,6 +55,7 @@ export default async function FacilityJoinPage({
       facilityName={validation.facilityName || validation.facilitySlug.toUpperCase()}
       facilityAddress={validation.facilityAddress}
       initialJoinCode={initialCode}
+      requiresJoinCode={validation.requiresJoinCode}
     />
   );
 }

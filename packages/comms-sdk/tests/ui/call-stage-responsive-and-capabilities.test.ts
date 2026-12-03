@@ -710,12 +710,12 @@ describe('Responsive CallStage, Screen-Share Reliability & Browser Capability Ga
       expect(icons.find((i) => i.name === 'micOff')?.color).toBe('#FFFFFF');
       expect(icons.filter((i) => i.name === 'videoOff').some((i) => i.color === '#FFFFFF')).toBe(true);
 
-      const micLabelEl = findElement(
+      const waveformEl = findElement(
         harness.result.current,
-        (el) => el.type === 'span' && getTextContent(el).includes('Mic Level:'),
+        (el) => el.props?.testID === 'audio-waveform-meter',
       );
-      expect(micLabelEl).not.toBeNull();
-      expect(flattenStyle(micLabelEl.props.style).color).toBe('#FFFFFF');
+      expect(waveformEl).not.toBeNull();
+      expect(waveformEl.props.accessibilityLabel).toBe('Microphone muted');
 
       harness.unmount();
     });

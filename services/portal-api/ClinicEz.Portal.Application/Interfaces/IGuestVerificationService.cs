@@ -20,7 +20,8 @@ public sealed record GuestVerificationResult(
     string? ClinicName = null,
     string? ClinicSupportPhone = null,
     string? ClinicianName = null,
-    DateTime? ScheduledAtUtc = null);
+    DateTime? ScheduledAtUtc = null,
+    bool IsClinicianAdmitted = false);
 
 public interface IGuestVerificationService
 {
@@ -43,7 +44,10 @@ public interface IGuestVerificationService
         string? clinicSupportPhone = null,
         string? clinicianName = null,
         DateTime? scheduledAtUtc = null,
-        string? encryptedGuestContext = null);
+        string? encryptedGuestContext = null,
+        bool isClinicianAdmitted = false);
+
+    bool MarkInviteAdmittedByCall(Guid callId, DateTime? admittedAtUtc = null);
 
     bool RevokeInviteByCall(Guid callId, string? reason = null, DateTime? revokedAtUtc = null);
 

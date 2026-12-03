@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, StyleSheet, ScrollView, Alert, Pressable } from 'react-native';
-import { Modal, ThemedText, Input, Button, Icon, Badge } from '@ui';
+import { View, StyleSheet, useWindowDimensions } from 'react-native';
+import { Modal, ThemedText, Input, Button, Chip, Icon, type IconName } from '@ui';
+import MarkdownEditor from '../ui/MarkdownEditor';
 import { theme } from '@constants/theme';
 import { useStaff } from '../../context/StaffContext';
-import { useClinic } from '../../context/ClinicContext';
 import {
   clinicService,
   type ClinicPatient,
@@ -11,6 +11,7 @@ import {
 } from '../../services/clinicService';
 import { openDocument } from '../../services/documentOpener';
 import { notify } from '../../utils/feedback';
+import { useSingleFlight } from '../../hooks/useSingleFlight';
 import {
   getDocumentIssuanceOutcome,
   normalizeActiveQueueItemId,
@@ -32,12 +33,12 @@ export interface IssueMedicalCertificateModalProps {
   onSuccess?: (cert: MedicalCertificateRecord) => void;
 }
 
-const FITNESS_OPTIONS: Array<{ key: FitnessStatus; label: string }> = [
-  { key: 'FitToWork', label: 'Fit to Work' },
-  { key: 'UnfitToWork', label: 'Unfit to Work' },
-  { key: 'FitToSchool', label: 'Fit to School' },
-  { key: 'UnfitToSchool', label: 'Unfit to School' },
-  { key: 'LightDuty', label: 'Light Duty' },
+const FITNESS_OPTIONS: Array<{ key: FitnessStatus; label: string; icon: IconName }> = [
+  { key: 'FitToWork', label: 'Fit to Work', icon: 'briefcase' },
+  { key: 'UnfitToWork', label: 'Unfit to Work', icon: 'alertCircle' },
+  { key: 'FitToSchool', label: 'Fit to School', icon: 'graduation' },
+  { key: 'UnfitToSchool', label: 'Unfit to School', icon: 'alert' },
+  { key: 'LightDuty', label: 'Light Duty', icon: 'clock' },
 ];
 
 export default function IssueMedicalCertificateModal({
@@ -48,8 +49,10 @@ export default function IssueMedicalCertificateModal({
   allowDuplicateActive = false,
   onSuccess,
 }: IssueMedicalCertificateModalProps) {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 600;
   const { current: currentStaff, currentName, staff: staffList } = useStaff();
-  const { settings } = useClinic();
+  const submitFlight = useSingleFlight();
 
   const doctors = useMemo(() => {
     return (staffList || []).filter((s) => s.role === 'Doctor' && s.status === 'Active');
@@ -70,7 +73,16 @@ export default function IssueMedicalCertificateModal({
   const [restDays, setRestDays] = useState<string>('');
   const [purpose, setPurpose] = useState<string>('General Medical Clearance');
   const [remarks, setRemarks] = useState<string>('');
-  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const clearFieldError = (key: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (visible && defaultDoctor) {
@@ -94,6 +106,7 @@ export default function IssueMedicalCertificateModal({
       setRestDays('');
       setPurpose('General Medical Clearance');
       setRemarks('');
+      setFieldErrors({});
     }
   }, [visible, defaultDoctor, currentStaff, currentName]);
 
@@ -106,87 +119,113 @@ export default function IssueMedicalCertificateModal({
     setDoctorName(name);
     setPrcLicense(doc.prcLicenseNumber || '');
     setPtrNumber(doc.ptrNumber || '');
+    clearFieldError('doctorName');
+    clearFieldError('prcLicense');
   };
 
   const handleSubmit = async () => {
-    if (!patient) return;
-    if (!diagnosis.trim()) {
-      notify.error('Diagnosis is required to issue a medical certificate.');
-      return;
-    }
-    if (!prcLicense.trim()) {
-      notify.error('PRC License Number is required to issue a medical certificate.');
-      return;
-    }
+    await submitFlight.run(async () => {
+      if (!patient) return;
 
-    setSubmitting(true);
-    try {
-      let effectiveQueueItemId = normalizeActiveQueueItemId(queueItemId);
+      const errors: Record<string, string> = {};
+      if (!doctorName.trim()) {
+        errors.doctorName = 'Physician name is required.';
+      }
+      if (!prcLicense.trim()) {
+        errors.prcLicense = 'PRC license number is required.';
+      }
+      if (!diagnosis.trim()) {
+        errors.diagnosis = 'Diagnosis is required to issue a medical certificate.';
+      }
+      const trimmedRestDays = restDays.trim();
+      let parsedRestDays: number | undefined;
+      if (trimmedRestDays.length > 0) {
+        if (!/^\d+$/.test(trimmedRestDays)) {
+          errors.restDays = 'Enter a whole number of days (0 or greater).';
+        } else {
+          parsedRestDays = parseInt(trimmedRestDays, 10);
+          if (parsedRestDays > 365) {
+            errors.restDays = 'Recommended rest days cannot exceed 365.';
+          }
+        }
+      }
 
-      if (!effectiveQueueItemId) {
-        const [directVisit, visitErr] = await clinicService.ensureDirectVisit({
+      if (Object.keys(errors).length > 0) {
+        setFieldErrors(errors);
+        notify.error(Object.values(errors)[0]);
+        return;
+      }
+      setFieldErrors({});
+
+      try {
+        let effectiveQueueItemId = normalizeActiveQueueItemId(queueItemId);
+
+        if (!effectiveQueueItemId) {
+          const [directVisit, visitErr] = await clinicService.ensureDirectVisit({
+            patientId: patient.id,
+            patientName: patient.fullName,
+            doctorId: doctorId || undefined,
+            doctorName: doctorName || undefined,
+            visitType: 'RoutineCheckup',
+            initialStatus: 'Completed',
+            allowDuplicateActive,
+          });
+          if (visitErr || !directVisit) {
+            throw visitErr || new Error('Could not create visit record for certificate.');
+          }
+          effectiveQueueItemId = directVisit.id;
+        }
+
+        const [cert, certErr] = await clinicService.issueMedicalCertificate({
           patientId: patient.id,
           patientName: patient.fullName,
-          doctorId: doctorId || undefined,
-          doctorName: doctorName || undefined,
-          visitType: 'RoutineCheckup',
-          initialStatus: 'Completed',
-          allowDuplicateActive,
+          consultationId: undefined,
+          queueItemId: effectiveQueueItemId || undefined,
+          doctorId: doctorId || currentStaff?.id || '',
+          doctorName: doctorName.trim() || currentName || 'Attending Physician',
+          prcLicenseNumber: prcLicense.trim(),
+          ptrNumber: ptrNumber.trim() || undefined,
+          diagnosis: diagnosis.trim(),
+          clinicalFindings: clinicalFindings.trim() || undefined,
+          fitnessStatus,
+          recommendedRestDays: parsedRestDays,
+          purpose: purpose.trim() || undefined,
+          remarks: remarks.trim() || undefined,
         });
-        if (visitErr || !directVisit) {
-          throw visitErr || new Error('Failed to materialize direct visit record.');
+
+        if (certErr || !cert) {
+          throw certErr || new Error('Failed to issue medical certificate.');
         }
-        effectiveQueueItemId = directVisit.id;
+
+        const outcome = getDocumentIssuanceOutcome('medical-certificate', cert, cert.certificateNumber);
+        if (outcome.toastKind === 'info') {
+          notify.info(outcome.message);
+        } else {
+          notify.success(outcome.message);
+        }
+        onSuccess?.(cert);
+
+        if (outcome.shouldOpenPdf) {
+          const pdfUrl = clinicService.getMedicalCertificatePdfUrl(cert.id);
+          openDocument(pdfUrl).catch(() => {});
+        }
+
+        onClose();
+      } catch (e: any) {
+        notify.error(e?.message || 'Could not issue certificate.');
       }
-
-      const parsedRestDays = parseInt(restDays, 10);
-      const [cert, certErr] = await clinicService.issueMedicalCertificate({
-        patientId: patient.id,
-        patientName: patient.fullName,
-        consultationId: undefined,
-        queueItemId: effectiveQueueItemId || undefined,
-        doctorId: doctorId || currentStaff?.id || '',
-        doctorName: doctorName || currentName || 'Attending Physician',
-        prcLicenseNumber: prcLicense.trim(),
-        ptrNumber: ptrNumber.trim() || undefined,
-        diagnosis: diagnosis.trim(),
-        clinicalFindings: clinicalFindings.trim() || undefined,
-        fitnessStatus,
-        recommendedRestDays: isNaN(parsedRestDays) ? undefined : parsedRestDays,
-        purpose: purpose.trim() || undefined,
-        remarks: remarks.trim() || undefined,
-      });
-
-      if (certErr || !cert) {
-        throw certErr || new Error('Failed to issue medical certificate.');
-      }
-
-      const outcome = getDocumentIssuanceOutcome('medical-certificate', cert, cert.certificateNumber);
-      if (outcome.toastKind === 'info') {
-        notify.info(outcome.message);
-      } else {
-        notify.success(outcome.message);
-      }
-      onSuccess?.(cert);
-
-      if (outcome.shouldOpenPdf) {
-        const pdfUrl = clinicService.getMedicalCertificatePdfUrl(cert.id);
-        openDocument(pdfUrl).catch(() => {});
-      }
-
-      onClose();
-    } catch (e: any) {
-      notify.error(e?.message || 'Could not issue certificate.');
-    } finally {
-      setSubmitting(false);
-    }
+    });
   };
+
+  const submitting = submitFlight.busy;
+  const rowStyle = isCompact ? styles.formRowStacked : styles.formRow;
 
   const footer = (
     <View style={styles.footerRow}>
       <Button
         title="Cancel"
         variant="ghost"
+        size="md"
         onPress={onClose}
         disabled={submitting}
         testID="med-cert-cancel-btn"
@@ -194,9 +233,13 @@ export default function IssueMedicalCertificateModal({
       <Button
         title="Issue Certificate"
         variant="primary"
-        icon="check"
-        onPress={handleSubmit}
+        size="md"
+        icon="fileBadge"
+        onPress={() => {
+          void handleSubmit();
+        }}
         loading={submitting}
+        disabled={submitting}
         testID="med-cert-submit-btn"
       />
     </View>
@@ -205,57 +248,70 @@ export default function IssueMedicalCertificateModal({
   return (
     <Modal
       visible={visible}
-      onClose={onClose}
+      onClose={submitting ? undefined : onClose}
       title="Issue Medical Certificate"
       subtitle={patient ? patient.fullName : undefined}
-      maxWidth={600}
+      maxWidth={620}
+      backdropDismissible={!submitting}
       footer={footer}
       testID="issue-medical-certificate-modal"
     >
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+      <View style={styles.formContent}>
         {/* Physician section */}
         <View style={styles.section}>
-          <ThemedText variant="bodyBold" color={theme.colors.text}>
-            Attending Physician
-          </ThemedText>
+          <View style={styles.sectionHeader}>
+            <Icon name="stethoscope" size={theme.sizes.iconSm} color={theme.colors.primary} />
+            <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+              Attending Physician
+            </ThemedText>
+          </View>
           {doctors.length > 1 && (
-            <View style={styles.doctorChipsRow}>
+            <View style={styles.chipsRow}>
               {doctors.map((d) => {
                 const isSelected = d.id === doctorId;
                 const dName = d.lastName ? `Dr. ${d.lastName}` : d.firstName;
                 return (
-                  <Pressable
+                  <Chip
                     key={d.id}
+                    label={dName}
+                    icon="stethoscope"
+                    selected={isSelected}
+                    tone="primary"
+                    size="md"
+                    role="radio"
+                    accessibilityRole="radio"
                     onPress={() => handleSelectDoctor(d)}
-                    style={[styles.doctorChip, isSelected && styles.doctorChipSelected]}
-                  >
-                    <ThemedText
-                      variant="captionBold"
-                      color={isSelected ? theme.colors.primaryDark : theme.colors.text}
-                    >
-                      {dName}
-                    </ThemedText>
-                  </Pressable>
+                  />
                 );
               })}
             </View>
           )}
 
-          <View style={styles.formRow}>
+          <View style={rowStyle}>
             <View style={styles.flex1}>
               <Input
-                label="Physician Name *"
+                label="Physician Name"
+                required
                 value={doctorName}
-                onChangeText={setDoctorName}
+                onChangeText={(val) => {
+                  setDoctorName(val);
+                  clearFieldError('doctorName');
+                }}
                 placeholder="Dr. Full Name"
+                error={fieldErrors.doctorName}
               />
             </View>
             <View style={styles.flex1}>
               <Input
-                label="PRC License Number *"
+                label="PRC License Number"
+                required
                 value={prcLicense}
-                onChangeText={setPrcLicense}
+                onChangeText={(val) => {
+                  setPrcLicense(val);
+                  clearFieldError('prcLicense');
+                }}
                 placeholder="e.g. 0123456"
+                error={fieldErrors.prcLicense}
               />
             </View>
           </View>
@@ -267,62 +323,80 @@ export default function IssueMedicalCertificateModal({
           />
         </View>
 
+        <View style={styles.sectionDivider} />
+
         {/* Diagnosis & Findings */}
         <View style={styles.section}>
-          <ThemedText variant="bodyBold" color={theme.colors.text}>
-            Clinical Evaluation
-          </ThemedText>
+          <View style={styles.sectionHeader}>
+            <Icon name="clipboardCheck" size={theme.sizes.iconSm} color={theme.colors.primary} />
+            <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+              Clinical Evaluation
+            </ThemedText>
+          </View>
           <Input
-            label="Diagnosis / Medical Impression *"
+            label="Diagnosis / Medical Impression"
+            required
             value={diagnosis}
-            onChangeText={setDiagnosis}
-            placeholder="e.g. Acute Upper Respiratory Tract Infection (J06.9)"
+            onChangeText={(val) => {
+              setDiagnosis(val);
+              clearFieldError('diagnosis');
+            }}
+            placeholder="e.g. Upper Respiratory Tract Infection"
             multiline
             numberOfLines={2}
+            error={fieldErrors.diagnosis}
           />
-          <Input
-            label="Clinical Findings / Pertinent Signs"
+          <MarkdownEditor
+            compact
+            minHeight={84}
+            label="Clinical Findings"
             value={clinicalFindings}
             onChangeText={setClinicalFindings}
-            placeholder="Pertinent physical exam findings, vital signs, or observations"
-            multiline
-            numberOfLines={2}
+            placeholder="Relevant exam findings, vital signs, or observations"
           />
         </View>
 
+        <View style={styles.sectionDivider} />
+
         {/* Fitness & Recommendations */}
         <View style={styles.section}>
-          <ThemedText variant="bodyBold" color={theme.colors.text}>
-            Fitness Status & Recommendations
-          </ThemedText>
-          <View style={styles.fitnessPillsRow}>
+          <View style={styles.sectionHeader}>
+            <Icon name="fileBadge" size={theme.sizes.iconSm} color={theme.colors.primary} />
+            <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+              Fitness Status & Recommendations
+            </ThemedText>
+          </View>
+          <View style={styles.chipsRow}>
             {FITNESS_OPTIONS.map((opt) => {
               const isSelected = fitnessStatus === opt.key;
               return (
-                <Pressable
+                <Chip
                   key={opt.key}
+                  label={opt.label}
+                  icon={opt.icon}
+                  selected={isSelected}
+                  tone="primary"
+                  size="md"
+                  role="radio"
+                  accessibilityRole="radio"
                   onPress={() => setFitnessStatus(opt.key)}
-                  style={[styles.fitnessPill, isSelected && styles.fitnessPillSelected]}
-                >
-                  <ThemedText
-                    variant="captionBold"
-                    color={isSelected ? theme.colors.primaryDark : theme.colors.text}
-                  >
-                    {opt.label}
-                  </ThemedText>
-                </Pressable>
+                />
               );
             })}
           </View>
 
-          <View style={styles.formRow}>
+          <View style={rowStyle}>
             <View style={styles.flex1}>
               <Input
                 label="Recommended Rest Days"
                 value={restDays}
-                onChangeText={setRestDays}
+                onChangeText={(val) => {
+                  setRestDays(val.replace(/[^\d]/g, ''));
+                  clearFieldError('restDays');
+                }}
                 placeholder="e.g. 3"
                 keyboardType="numeric"
+                error={fieldErrors.restDays}
               />
             </View>
             <View style={styles.flex1}>
@@ -335,73 +409,60 @@ export default function IssueMedicalCertificateModal({
             </View>
           </View>
 
-          <Input
-            label="Special Remarks / Work Restrictions"
+          <MarkdownEditor
+            testID="issue-medcert-remarks-editor"
+            compact
+            minHeight={76}
+            label="Special Remarks / Restrictions"
             value={remarks}
             onChangeText={setRemarks}
-            placeholder="e.g. Avoid heavy lifting for 7 days; follow-up if symptoms persist"
-            multiline
-            numberOfLines={2}
+            placeholder="e.g. Avoid heavy lifting for 7 days; follow up if symptoms persist"
           />
         </View>
-      </ScrollView>
+      </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  scrollContent: {
+  formContent: {
     gap: theme.spacing.md,
-    paddingBottom: theme.spacing.sm,
   },
   section: {
     gap: theme.spacing.sm,
   },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  sectionDivider: {
+    height: theme.sizes.borderWidth,
+    backgroundColor: theme.colors.borderLight,
+  },
   formRow: {
     flexDirection: 'row',
-    gap: theme.spacing.sm,
+    gap: theme.spacing.md,
+  },
+  formRowStacked: {
+    flexDirection: 'column',
+    gap: theme.spacing.md,
   },
   flex1: {
     flex: 1,
+    minWidth: 0,
   },
-  doctorChipsRow: {
+  chipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: theme.spacing.xs,
-    marginBottom: theme.spacing.xs,
-  },
-  doctorChip: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 6,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  doctorChipSelected: {
-    backgroundColor: theme.colors.primaryLighter,
-    borderColor: theme.colors.primaryBorder,
-  },
-  fitnessPillsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.spacing.xs,
-  },
-  fitnessPill: {
-    paddingHorizontal: theme.spacing.sm + 2,
-    paddingVertical: 7,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  fitnessPillSelected: {
-    backgroundColor: theme.colors.primaryLighter,
-    borderColor: theme.colors.primaryBorder,
+    gap: theme.spacing.sm,
   },
   footerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
+    alignItems: 'center',
     gap: theme.spacing.sm,
+    width: '100%',
   },
 });

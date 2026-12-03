@@ -2,6 +2,10 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
 import { theme } from '@constants/theme';
 import { ThemedText, Button, Input, Icon, Badge, ErrorState, SkeletonList, ValidatedDateInput, validateDateString, Modal } from '@ui';
+import Tabs, { type TabOption } from '../ui/Tabs';
+import Chip, { type ChipTone } from '../ui/Chip';
+import { CollapsibleSection } from './chartMotion';
+import { selectLatestMeasuredVitals } from './vitalsSelector';
 import { Alert } from '@utils/feedback';
 import {
   clinicService,
@@ -281,17 +285,72 @@ const VOID_REASONS = [
   'Other',
 ];
 
-const RISK_BAND_META: Record<RiskBandType, { label: string; desc: string; badgeVariant: 'success' | 'info' | 'warning' | 'urgent' | 'emergency'; color: string; bg: string }> = {
-  BandA: { label: 'Band A (<10%)', desc: 'Low 10-Year CVD Risk', badgeVariant: 'success', color: theme.colors.successText, bg: theme.colors.successBg },
-  BandB: { label: 'Band B (10-<20%)', desc: 'Moderate 10-Year CVD Risk', badgeVariant: 'info', color: theme.colors.infoText, bg: theme.colors.infoBg },
-  BandC: { label: 'Band C (20-<30%)', desc: 'High 10-Year CVD Risk', badgeVariant: 'warning', color: theme.colors.warningText, bg: theme.colors.warningBg },
-  BandD: { label: 'Band D (30-<40%)', desc: 'Very High 10-Year CVD Risk', badgeVariant: 'urgent', color: theme.colors.urgentText, bg: theme.colors.urgentBg },
-  BandE: { label: 'Band E (>=40%)', desc: 'Critical / Extreme CVD Risk', badgeVariant: 'emergency', color: theme.colors.emergencyText, bg: theme.colors.emergencyBg },
+const RISK_BAND_META: Record<
+  RiskBandType,
+  {
+    label: string;
+    desc: string;
+    badgeVariant: 'success' | 'info' | 'warning' | 'urgent' | 'emergency';
+    chipTone: ChipTone;
+    color: string;
+    bg: string;
+  }
+> = {
+  BandA: { label: 'Band A (<10%)', desc: 'Low 10-Year CVD Risk', badgeVariant: 'success', chipTone: 'success', color: theme.colors.successText, bg: theme.colors.successBg },
+  BandB: { label: 'Band B (10-<20%)', desc: 'Moderate 10-Year CVD Risk', badgeVariant: 'info', chipTone: 'info', color: theme.colors.infoText, bg: theme.colors.infoBg },
+  BandC: { label: 'Band C (20-<30%)', desc: 'High 10-Year CVD Risk', badgeVariant: 'warning', chipTone: 'warning', color: theme.colors.warningText, bg: theme.colors.warningBg },
+  BandD: { label: 'Band D (30-<40%)', desc: 'Very High 10-Year CVD Risk', badgeVariant: 'urgent', chipTone: 'danger', color: theme.colors.urgentText, bg: theme.colors.urgentBg },
+  BandE: { label: 'Band E (>=40%)', desc: 'Critical / Extreme CVD Risk', badgeVariant: 'emergency', chipTone: 'danger', color: theme.colors.emergencyText, bg: theme.colors.emergencyBg },
 };
+
+type TriStateTabValue = 'no' | 'yes' | '';
+
+const YES_NO_TAB_OPTIONS: ReadonlyArray<TabOption<TriStateTabValue>> = [
+  { value: 'no', label: 'No' },
+  { value: 'yes', label: 'Yes' },
+];
+
+interface YesNoSegmentedProps {
+  value: boolean | null;
+  disabled?: boolean;
+  accessibilityLabel?: string;
+  testID?: string;
+  onChange: (next: boolean | null, picked: 'no' | 'yes') => void;
+}
+
+function YesNoSegmented({
+  value,
+  disabled,
+  accessibilityLabel,
+  testID,
+  onChange,
+}: YesNoSegmentedProps) {
+  const tabValue: TriStateTabValue =
+    value === true ? 'yes' : value === false ? 'no' : '';
+  return (
+    <Tabs<TriStateTabValue>
+      variant="segmented"
+      size="sm"
+      disabled={disabled}
+      options={YES_NO_TAB_OPTIONS}
+      value={tabValue}
+      accessibilityLabel={accessibilityLabel}
+      testID={testID}
+      onChange={(picked) => {
+        if (picked === 'yes') {
+          onChange(value === true ? null : true, 'yes');
+        } else if (picked === 'no') {
+          onChange(value === false ? null : false, 'no');
+        }
+      }}
+    />
+  );
+}
 
 export interface CardiometabolicRiskTabProps {
   patient: ClinicPatient;
   initialLatestAssessment?: NcdRiskAssessment;
+  onViewRiskTrends?: () => void;
   onRefreshChart?: () => void;
   readOnly?: boolean;
 }
@@ -299,6 +358,7 @@ export interface CardiometabolicRiskTabProps {
 export default function CardiometabolicRiskTab({
   patient,
   initialLatestAssessment,
+  onViewRiskTrends,
   onRefreshChart,
   readOnly,
 }: CardiometabolicRiskTabProps) {
@@ -427,7 +487,7 @@ export default function CardiometabolicRiskTab({
 
   // Extract vitals and smoking status for clinical CVD calculation
   const pAny = patient as any;
-  const latestVitals = pAny.vitalsHistory && pAny.vitalsHistory.length > 0 ? pAny.vitalsHistory[0] : null;
+  const latestVitals = selectLatestMeasuredVitals(pAny.vitalsHistory);
   const isSmoker = pAny.socialHistory?.isSmoker ?? false;
 
   // Real-time calculation using the official cardiovascular risk stratification engine
@@ -1096,7 +1156,7 @@ export default function CardiometabolicRiskTab({
       <View style={styles.explicitNoticeBanner}>
         <View style={styles.noticeLeftRow}>
           <Icon name="info" size={16} color={theme.colors.primaryDark} />
-          <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={{ flex: 1 }}>
+          <ThemedText variant="smallBold" color={theme.colors.primaryDark} style={{ flex: 1 }}>
             All questions must be explicitly answered. No answers are assumed or defaulted.
           </ThemedText>
         </View>
@@ -1111,6 +1171,21 @@ export default function CardiometabolicRiskTab({
             size="sm"
           />
           {renderSaveStatusBadge()}
+          {onViewRiskTrends &&
+          (activeAssessments.length > 0 ||
+            voidedAssessments.length > 0 ||
+            Boolean(initialLatestAssessment)) ? (
+            <Button
+              testID="risk-history-trends-button"
+              title="Risk History & Trends"
+              variant="ghost"
+              size="xs"
+              icon="chart"
+              rightIcon="arrowRight"
+              accessibilityLabel="View cardiometabolic risk history and trends"
+              onPress={onViewRiskTrends}
+            />
+          ) : null}
         </View>
       </View>
 
@@ -1154,183 +1229,112 @@ export default function CardiometabolicRiskTab({
 
       {/* SECTION 1: Dietary Fat & Sodium Intake */}
       <View style={styles.sectionCard}>
-        <ThemedText variant="h3">Dietary Fat & Sodium Intake</ThemedText>
+        <View style={styles.iconTitleRow}>
+          <Icon name="utensils" size={theme.sizes.iconMd} color={theme.colors.primary} />
+          <ThemedText variant="h3">Dietary Fat & Sodium Intake</ThemedText>
+        </View>
 
         <View style={styles.switchRow}>
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Consumes processed foods, canned meals, or instant noodles weekly
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, eatsProcessedFoodWeekly === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setEatsProcessedFoodWeekly(eatsProcessedFoodWeekly === false ? null : false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={eatsProcessedFoodWeekly === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, eatsProcessedFoodWeekly === true && styles.toggleBtnActiveWarning]}
-              onPress={() => {
-                setEatsProcessedFoodWeekly(eatsProcessedFoodWeekly === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={eatsProcessedFoodWeekly === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <YesNoSegmented
+            value={eatsProcessedFoodWeekly}
+            disabled={!canWritePatients}
+            accessibilityLabel="Consumes processed foods, canned meals, or instant noodles weekly"
+            onChange={(next) => {
+              setEatsProcessedFoodWeekly(next);
+              markUserEdited('discrete');
+            }}
+          />
         </View>
       </View>
 
       {/* SECTION 2: Dietary Fiber & Nutrition */}
       <View style={styles.sectionCard}>
-        <ThemedText variant="h3">Dietary Fiber & Nutrition</ThemedText>
+        <View style={styles.iconTitleRow}>
+          <Icon name="apple" size={theme.sizes.iconMd} color={theme.colors.primary} />
+          <ThemedText variant="h3">Dietary Fiber & Nutrition</ThemedText>
+        </View>
 
         <View style={styles.switchRow}>
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Consumes at least 3 servings of vegetables daily
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, threeServingsVegetablesDaily === false && styles.toggleBtnActiveWarning]}
-              onPress={() => {
-                setThreeServingsVegetablesDaily(threeServingsVegetablesDaily === false ? null : false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={threeServingsVegetablesDaily === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, threeServingsVegetablesDaily === true && styles.toggleBtnActive]}
-              onPress={() => {
-                setThreeServingsVegetablesDaily(threeServingsVegetablesDaily === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={threeServingsVegetablesDaily === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <YesNoSegmented
+            value={threeServingsVegetablesDaily}
+            disabled={!canWritePatients}
+            accessibilityLabel="Consumes at least 3 servings of vegetables daily"
+            onChange={(next) => {
+              setThreeServingsVegetablesDaily(next);
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         <View style={styles.switchRow}>
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Consumes 2 to 3 servings of fresh fruit daily
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, twoToThreeServingsFruitDaily === false && styles.toggleBtnActiveWarning]}
-              onPress={() => {
-                setTwoToThreeServingsFruitDaily(twoToThreeServingsFruitDaily === false ? null : false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={twoToThreeServingsFruitDaily === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, twoToThreeServingsFruitDaily === true && styles.toggleBtnActive]}
-              onPress={() => {
-                setTwoToThreeServingsFruitDaily(twoToThreeServingsFruitDaily === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={twoToThreeServingsFruitDaily === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <YesNoSegmented
+            value={twoToThreeServingsFruitDaily}
+            disabled={!canWritePatients}
+            accessibilityLabel="Consumes 2 to 3 servings of fresh fruit daily"
+            onChange={(next) => {
+              setTwoToThreeServingsFruitDaily(next);
+              markUserEdited('discrete');
+            }}
+          />
         </View>
       </View>
 
       {/* SECTION 3: Physical Activity */}
       <View style={styles.sectionCard}>
-        <ThemedText variant="h3">Physical Activity</ThemedText>
+        <View style={styles.iconTitleRow}>
+          <Icon name="footprints" size={theme.sizes.iconMd} color={theme.colors.primary} />
+          <ThemedText variant="h3">Physical Activity</ThemedText>
+        </View>
 
         <View style={styles.switchRow}>
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Engages in at least 150 minutes of moderate-intensity physical activity weekly
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, physicalActivityAtLeast150MinsWeekly === false && styles.toggleBtnActiveWarning]}
-              onPress={() => {
-                setPhysicalActivityAtLeast150MinsWeekly(physicalActivityAtLeast150MinsWeekly === false ? null : false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={physicalActivityAtLeast150MinsWeekly === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, physicalActivityAtLeast150MinsWeekly === true && styles.toggleBtnActive]}
-              onPress={() => {
-                setPhysicalActivityAtLeast150MinsWeekly(physicalActivityAtLeast150MinsWeekly === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={physicalActivityAtLeast150MinsWeekly === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <YesNoSegmented
+            value={physicalActivityAtLeast150MinsWeekly}
+            disabled={!canWritePatients}
+            accessibilityLabel="Engages in at least 150 minutes of moderate-intensity physical activity weekly"
+            onChange={(next) => {
+              setPhysicalActivityAtLeast150MinsWeekly(next);
+              markUserEdited('discrete');
+            }}
+          />
         </View>
       </View>
 
       {/* SECTION 4: Diabetes & Metabolic Assessment */}
       <View style={styles.sectionCard}>
-        <ThemedText variant="h3">Diabetes & Metabolic Assessment</ThemedText>
+        <View style={styles.iconTitleRow}>
+          <Icon name="droplet" size={theme.sizes.iconMd} color={theme.colors.primary} />
+          <ThemedText variant="h3">Diabetes & Metabolic Assessment</ThemedText>
+        </View>
 
         {/* Diagnosed Diabetes (Gate Question) */}
         <View style={styles.switchRow}>
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Previously diagnosed with diabetes mellitus
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, diagnosedDiabetes === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setDiagnosedDiabetes(diagnosedDiabetes === false ? null : false);
+          <YesNoSegmented
+            value={diagnosedDiabetes}
+            disabled={!canWritePatients}
+            accessibilityLabel="Previously diagnosed with diabetes mellitus"
+            onChange={(next, picked) => {
+              setDiagnosedDiabetes(next);
+              if (picked === 'no') {
                 setDiabetesMedicationStatus(null);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={diagnosedDiabetes === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, diagnosedDiabetes === true && styles.toggleBtnActiveEmergency]}
-              onPress={() => {
-                setDiagnosedDiabetes(diagnosedDiabetes === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={diagnosedDiabetes === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+              }
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {/* Progressive Disclosure: Diabetes Medication Follow-up */}
@@ -1340,32 +1344,21 @@ export default function CardiometabolicRiskTab({
               <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
                 Currently taking prescribed diabetes medication (oral anti-hyperglycemic agents or insulin)
               </ThemedText>
-              <View style={styles.toggleRow}>
-                <Pressable
-                  disabled={!canWritePatients}
-                  style={[styles.toggleBtn, diabetesMedicationStatus === 'N' && styles.toggleBtnActive]}
-                  onPress={() => {
-                    setDiabetesMedicationStatus(diabetesMedicationStatus === 'N' ? null : 'N');
-                    markUserEdited('discrete');
-                  }}
-                >
-                  <ThemedText variant="smallBold" color={diabetesMedicationStatus === 'N' ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                    No
-                  </ThemedText>
-                </Pressable>
-                <Pressable
-                  disabled={!canWritePatients}
-                  style={[styles.toggleBtn, diabetesMedicationStatus === 'Y' && styles.toggleBtnActive]}
-                  onPress={() => {
-                    setDiabetesMedicationStatus(diabetesMedicationStatus === 'Y' ? null : 'Y');
-                    markUserEdited('discrete');
-                  }}
-                >
-                  <ThemedText variant="smallBold" color={diabetesMedicationStatus === 'Y' ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                    Yes
-                  </ThemedText>
-                </Pressable>
-              </View>
+              <YesNoSegmented
+                value={
+                  diabetesMedicationStatus === 'Y'
+                    ? true
+                    : diabetesMedicationStatus === 'N'
+                      ? false
+                      : null
+                }
+                disabled={!canWritePatients}
+                accessibilityLabel="Currently taking prescribed diabetes medication"
+                onChange={(next) => {
+                  setDiabetesMedicationStatus(next === true ? 'Y' : next === false ? 'N' : null);
+                  markUserEdited('discrete');
+                }}
+              />
             </View>
           </View>
         )}
@@ -1375,96 +1368,45 @@ export default function CardiometabolicRiskTab({
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Experiences excessive hunger (Polyphagia)
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasPolyphagia === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setHasPolyphagia(hasPolyphagia === false ? null : false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasPolyphagia === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasPolyphagia === true && styles.toggleBtnActiveWarning]}
-              onPress={() => {
-                setHasPolyphagia(hasPolyphagia === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasPolyphagia === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <YesNoSegmented
+            value={hasPolyphagia}
+            disabled={!canWritePatients}
+            accessibilityLabel="Experiences excessive hunger (Polyphagia)"
+            onChange={(next) => {
+              setHasPolyphagia(next);
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         <View style={styles.switchRow}>
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Experiences excessive thirst (Polydipsia)
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasPolydipsia === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setHasPolydipsia(hasPolydipsia === false ? null : false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasPolydipsia === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasPolydipsia === true && styles.toggleBtnActiveWarning]}
-              onPress={() => {
-                setHasPolydipsia(hasPolydipsia === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasPolydipsia === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <YesNoSegmented
+            value={hasPolydipsia}
+            disabled={!canWritePatients}
+            accessibilityLabel="Experiences excessive thirst (Polydipsia)"
+            onChange={(next) => {
+              setHasPolydipsia(next);
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         <View style={styles.switchRow}>
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Experiences frequent nighttime urination (Polyuria)
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasPolyuria === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setHasPolyuria(hasPolyuria === false ? null : false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasPolyuria === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasPolyuria === true && styles.toggleBtnActiveWarning]}
-              onPress={() => {
-                setHasPolyuria(hasPolyuria === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasPolyuria === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <YesNoSegmented
+            value={hasPolyuria}
+            disabled={!canWritePatients}
+            accessibilityLabel="Experiences frequent nighttime urination (Polyuria)"
+            onChange={(next) => {
+              setHasPolyuria(next);
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {/* Elevated Blood Glucose & Biomarker */}
@@ -1472,34 +1414,19 @@ export default function CardiometabolicRiskTab({
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Elevated blood glucose (Hyperglycemia) observed or reported
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasRaisedBloodGlucose === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setHasRaisedBloodGlucose(hasRaisedBloodGlucose === false ? null : false);
+          <YesNoSegmented
+            value={hasRaisedBloodGlucose}
+            disabled={!canWritePatients}
+            accessibilityLabel="Elevated blood glucose (Hyperglycemia) observed or reported"
+            onChange={(next, picked) => {
+              setHasRaisedBloodGlucose(next);
+              if (picked === 'no') {
                 setFastingBloodSugarMgDl('');
                 setFastingBloodSugarDate('');
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasRaisedBloodGlucose === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasRaisedBloodGlucose === true && styles.toggleBtnActiveWarning]}
-              onPress={() => {
-                setHasRaisedBloodGlucose(hasRaisedBloodGlucose === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasRaisedBloodGlucose === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+              }
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {/* Progressive Disclosure: Fasting Blood Sugar Inputs */}
@@ -1541,34 +1468,19 @@ export default function CardiometabolicRiskTab({
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Elevated blood lipids (Dyslipidemia) observed or reported
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasRaisedBloodLipids === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setHasRaisedBloodLipids(hasRaisedBloodLipids === false ? null : false);
+          <YesNoSegmented
+            value={hasRaisedBloodLipids}
+            disabled={!canWritePatients}
+            accessibilityLabel="Elevated blood lipids (Dyslipidemia) observed or reported"
+            onChange={(next, picked) => {
+              setHasRaisedBloodLipids(next);
+              if (picked === 'no') {
                 setTotalCholesterolMgDl('');
                 setTotalCholesterolDate('');
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasRaisedBloodLipids === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasRaisedBloodLipids === true && styles.toggleBtnActiveWarning]}
-              onPress={() => {
-                setHasRaisedBloodLipids(hasRaisedBloodLipids === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasRaisedBloodLipids === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+              }
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {/* Progressive Disclosure: Total Cholesterol Inputs */}
@@ -1610,34 +1522,19 @@ export default function CardiometabolicRiskTab({
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Elevated urine ketones detected on dipstick
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, urineKetonesPresent === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setUrineKetonesPresent(urineKetonesPresent === false ? null : false);
+          <YesNoSegmented
+            value={urineKetonesPresent}
+            disabled={!canWritePatients}
+            accessibilityLabel="Elevated urine ketones detected on dipstick"
+            onChange={(next, picked) => {
+              setUrineKetonesPresent(next);
+              if (picked === 'no') {
                 setUrineKetonesValue('');
                 setUrineKetonesDate('');
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={urineKetonesPresent === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, urineKetonesPresent === true && styles.toggleBtnActiveWarning]}
-              onPress={() => {
-                setUrineKetonesPresent(urineKetonesPresent === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={urineKetonesPresent === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+              }
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {/* Progressive Disclosure: Ketones Result Inputs */}
@@ -1678,34 +1575,19 @@ export default function CardiometabolicRiskTab({
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Proteinuria detected on dipstick
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, urineProteinPresent === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setUrineProteinPresent(urineProteinPresent === false ? null : false);
+          <YesNoSegmented
+            value={urineProteinPresent}
+            disabled={!canWritePatients}
+            accessibilityLabel="Proteinuria detected on dipstick"
+            onChange={(next, picked) => {
+              setUrineProteinPresent(next);
+              if (picked === 'no') {
                 setUrineProteinValue('');
                 setUrineProteinDate('');
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={urineProteinPresent === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, urineProteinPresent === true && styles.toggleBtnActiveWarning]}
-              onPress={() => {
-                setUrineProteinPresent(urineProteinPresent === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={urineProteinPresent === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+              }
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {/* Progressive Disclosure: Protein Result Inputs */}
@@ -1744,44 +1626,32 @@ export default function CardiometabolicRiskTab({
 
       {/* SECTION 5: Cardiovascular & Cerebrovascular Symptoms */}
       <View style={styles.sectionCard}>
-        <ThemedText variant="h3">Cardiovascular & Cerebrovascular Symptoms</ThemedText>
+        <View style={styles.iconTitleRow}>
+          <Icon name="heartPulse" size={theme.sizes.iconMd} color={theme.colors.primary} />
+          <ThemedText variant="h3">Cardiovascular & Cerebrovascular Symptoms</ThemedText>
+        </View>
 
         {/* Primary Chest Pain Gate Question */}
         <View style={styles.switchRow}>
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Experiences pain or heaviness in the chest
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasChestPain === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setHasChestPain(hasChestPain === false ? null : false);
+          <YesNoSegmented
+            value={hasChestPain}
+            disabled={!canWritePatients}
+            accessibilityLabel="Experiences pain or heaviness in the chest"
+            onChange={(next, picked) => {
+              setHasChestPain(next);
+              if (picked === 'no') {
                 setPainInCenterOfChestOrLeftArm(null);
                 setPainWhenWalkingUphill(null);
                 setSlowsDownWhenPainOccurs(null);
                 setPainRelievedWithin10Mins(null);
                 setPainRelievedByNitrates(null);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasChestPain === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasChestPain === true && styles.toggleBtnActiveEmergency]}
-              onPress={() => {
-                setHasChestPain(hasChestPain === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasChestPain === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+              }
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {/* Progressive Disclosure: Chest Pain Follow-ups (Only asked if chest pain is present) */}
@@ -1791,32 +1661,15 @@ export default function CardiometabolicRiskTab({
               <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
                 Pain located in the center of the chest or radiating to left arm
               </ThemedText>
-              <View style={styles.toggleRow}>
-                <Pressable
-                  disabled={!canWritePatients}
-                  style={[styles.toggleBtn, painInCenterOfChestOrLeftArm === false && styles.toggleBtnActive]}
-                  onPress={() => {
-                    setPainInCenterOfChestOrLeftArm(painInCenterOfChestOrLeftArm === false ? null : false);
-                    markUserEdited('discrete');
-                  }}
-                >
-                  <ThemedText variant="smallBold" color={painInCenterOfChestOrLeftArm === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                    No
-                  </ThemedText>
-                </Pressable>
-                <Pressable
-                  disabled={!canWritePatients}
-                  style={[styles.toggleBtn, painInCenterOfChestOrLeftArm === true && styles.toggleBtnActiveEmergency]}
-                  onPress={() => {
-                    setPainInCenterOfChestOrLeftArm(painInCenterOfChestOrLeftArm === true ? null : true);
-                    markUserEdited('discrete');
-                  }}
-                >
-                  <ThemedText variant="smallBold" color={painInCenterOfChestOrLeftArm === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                    Yes
-                  </ThemedText>
-                </Pressable>
-              </View>
+              <YesNoSegmented
+                value={painInCenterOfChestOrLeftArm}
+                disabled={!canWritePatients}
+                accessibilityLabel="Pain located in the center of the chest or radiating to left arm"
+                onChange={(next) => {
+                  setPainInCenterOfChestOrLeftArm(next);
+                  markUserEdited('discrete');
+                }}
+              />
             </View>
 
             {/* Exertional Angina Gate Question */}
@@ -1824,35 +1677,20 @@ export default function CardiometabolicRiskTab({
               <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
                 Pain provoked or worsened by walking uphill or hurrying
               </ThemedText>
-              <View style={styles.toggleRow}>
-                <Pressable
-                  disabled={!canWritePatients}
-                  style={[styles.toggleBtn, painWhenWalkingUphill === false && styles.toggleBtnActive]}
-                  onPress={() => {
-                    setPainWhenWalkingUphill(painWhenWalkingUphill === false ? null : false);
+              <YesNoSegmented
+                value={painWhenWalkingUphill}
+                disabled={!canWritePatients}
+                accessibilityLabel="Pain provoked or worsened by walking uphill or hurrying"
+                onChange={(next, picked) => {
+                  setPainWhenWalkingUphill(next);
+                  if (picked === 'no') {
                     setSlowsDownWhenPainOccurs(null);
                     setPainRelievedWithin10Mins(null);
                     setPainRelievedByNitrates(null);
-                    markUserEdited('discrete');
-                  }}
-                >
-                  <ThemedText variant="smallBold" color={painWhenWalkingUphill === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                    No
-                  </ThemedText>
-                </Pressable>
-                <Pressable
-                  disabled={!canWritePatients}
-                  style={[styles.toggleBtn, painWhenWalkingUphill === true && styles.toggleBtnActiveEmergency]}
-                  onPress={() => {
-                    setPainWhenWalkingUphill(painWhenWalkingUphill === true ? null : true);
-                    markUserEdited('discrete');
-                  }}
-                >
-                  <ThemedText variant="smallBold" color={painWhenWalkingUphill === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                    Yes
-                  </ThemedText>
-                </Pressable>
-              </View>
+                  }
+                  markUserEdited('discrete');
+                }}
+              />
             </View>
 
             {/* Second-Level Progressive Disclosure: Exertional Angina Characteristics */}
@@ -1862,96 +1700,45 @@ export default function CardiometabolicRiskTab({
                   <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
                     Pain forces patient to stop or slow down
                   </ThemedText>
-                  <View style={styles.toggleRow}>
-                    <Pressable
-                      disabled={!canWritePatients}
-                      style={[styles.toggleBtn, slowsDownWhenPainOccurs === false && styles.toggleBtnActive]}
-                      onPress={() => {
-                        setSlowsDownWhenPainOccurs(slowsDownWhenPainOccurs === false ? null : false);
-                        markUserEdited('discrete');
-                      }}
-                    >
-                      <ThemedText variant="smallBold" color={slowsDownWhenPainOccurs === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                        No
-                      </ThemedText>
-                    </Pressable>
-                    <Pressable
-                      disabled={!canWritePatients}
-                      style={[styles.toggleBtn, slowsDownWhenPainOccurs === true && styles.toggleBtnActiveEmergency]}
-                      onPress={() => {
-                        setSlowsDownWhenPainOccurs(slowsDownWhenPainOccurs === true ? null : true);
-                        markUserEdited('discrete');
-                      }}
-                    >
-                      <ThemedText variant="smallBold" color={slowsDownWhenPainOccurs === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                        Yes
-                      </ThemedText>
-                    </Pressable>
-                  </View>
+                  <YesNoSegmented
+                    value={slowsDownWhenPainOccurs}
+                    disabled={!canWritePatients}
+                    accessibilityLabel="Pain forces patient to stop or slow down"
+                    onChange={(next) => {
+                      setSlowsDownWhenPainOccurs(next);
+                      markUserEdited('discrete');
+                    }}
+                  />
                 </View>
 
                 <View style={styles.switchRow}>
                   <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
                     Pain resolves completely within 10 minutes
                   </ThemedText>
-                  <View style={styles.toggleRow}>
-                    <Pressable
-                      disabled={!canWritePatients}
-                      style={[styles.toggleBtn, painRelievedWithin10Mins === false && styles.toggleBtnActive]}
-                      onPress={() => {
-                        setPainRelievedWithin10Mins(painRelievedWithin10Mins === false ? null : false);
-                        markUserEdited('discrete');
-                      }}
-                    >
-                      <ThemedText variant="smallBold" color={painRelievedWithin10Mins === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                        No
-                      </ThemedText>
-                    </Pressable>
-                    <Pressable
-                      disabled={!canWritePatients}
-                      style={[styles.toggleBtn, painRelievedWithin10Mins === true && styles.toggleBtnActive]}
-                      onPress={() => {
-                        setPainRelievedWithin10Mins(painRelievedWithin10Mins === true ? null : true);
-                        markUserEdited('discrete');
-                      }}
-                    >
-                      <ThemedText variant="smallBold" color={painRelievedWithin10Mins === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                        Yes
-                      </ThemedText>
-                    </Pressable>
-                  </View>
+                  <YesNoSegmented
+                    value={painRelievedWithin10Mins}
+                    disabled={!canWritePatients}
+                    accessibilityLabel="Pain resolves completely within 10 minutes"
+                    onChange={(next) => {
+                      setPainRelievedWithin10Mins(next);
+                      markUserEdited('discrete');
+                    }}
+                  />
                 </View>
 
                 <View style={styles.switchRow}>
                   <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
                     Pain is relieved by rest or sublingual nitroglycerin
                   </ThemedText>
-                  <View style={styles.toggleRow}>
-                    <Pressable
-                      disabled={!canWritePatients}
-                      style={[styles.toggleBtn, painRelievedByNitrates === false && styles.toggleBtnActive]}
-                      onPress={() => {
-                        setPainRelievedByNitrates(painRelievedByNitrates === false ? null : false);
-                        markUserEdited('discrete');
-                      }}
-                    >
-                      <ThemedText variant="smallBold" color={painRelievedByNitrates === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                        No
-                      </ThemedText>
-                    </Pressable>
-                    <Pressable
-                      disabled={!canWritePatients}
-                      style={[styles.toggleBtn, painRelievedByNitrates === true && styles.toggleBtnActive]}
-                      onPress={() => {
-                        setPainRelievedByNitrates(painRelievedByNitrates === true ? null : true);
-                        markUserEdited('discrete');
-                      }}
-                    >
-                      <ThemedText variant="smallBold" color={painRelievedByNitrates === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                        Yes
-                      </ThemedText>
-                    </Pressable>
-                  </View>
+                  <YesNoSegmented
+                    value={painRelievedByNitrates}
+                    disabled={!canWritePatients}
+                    accessibilityLabel="Pain is relieved by rest or sublingual nitroglycerin"
+                    onChange={(next) => {
+                      setPainRelievedByNitrates(next);
+                      markUserEdited('discrete');
+                    }}
+                  />
                 </View>
               </View>
             )}
@@ -1963,32 +1750,15 @@ export default function CardiometabolicRiskTab({
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Severe, persistent chest pain lasting longer than 30 minutes
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, severeChestPainOver30Mins === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setSevereChestPainOver30Mins(severeChestPainOver30Mins === false ? null : false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={severeChestPainOver30Mins === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, severeChestPainOver30Mins === true && styles.toggleBtnActiveEmergency]}
-              onPress={() => {
-                setSevereChestPainOver30Mins(severeChestPainOver30Mins === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={severeChestPainOver30Mins === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <YesNoSegmented
+            value={severeChestPainOver30Mins}
+            disabled={!canWritePatients}
+            accessibilityLabel="Severe, persistent chest pain lasting longer than 30 minutes"
+            onChange={(next) => {
+              setSevereChestPainOver30Mins(next);
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {/* Acute Neurological Deficits / TIA */}
@@ -1996,32 +1766,15 @@ export default function CardiometabolicRiskTab({
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Transient numbness, weakness, or acute focal neurological deficits
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, transientNeurologicalDeficits === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setTransientNeurologicalDeficits(transientNeurologicalDeficits === false ? null : false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={transientNeurologicalDeficits === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, transientNeurologicalDeficits === true && styles.toggleBtnActiveEmergency]}
-              onPress={() => {
-                setTransientNeurologicalDeficits(transientNeurologicalDeficits === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={transientNeurologicalDeficits === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <YesNoSegmented
+            value={transientNeurologicalDeficits}
+            disabled={!canWritePatients}
+            accessibilityLabel="Transient numbness, weakness, or acute focal neurological deficits"
+            onChange={(next) => {
+              setTransientNeurologicalDeficits(next);
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {/* Documented History of CAD / MI */}
@@ -2029,32 +1782,15 @@ export default function CardiometabolicRiskTab({
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Documented history of angina or myocardial infarction (heart attack)
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasHistoryAnginaHeartAttack === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setHasHistoryAnginaHeartAttack(hasHistoryAnginaHeartAttack === false ? null : false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasHistoryAnginaHeartAttack === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasHistoryAnginaHeartAttack === true && styles.toggleBtnActiveEmergency]}
-              onPress={() => {
-                setHasHistoryAnginaHeartAttack(hasHistoryAnginaHeartAttack === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasHistoryAnginaHeartAttack === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <YesNoSegmented
+            value={hasHistoryAnginaHeartAttack}
+            disabled={!canWritePatients}
+            accessibilityLabel="Documented history of angina or myocardial infarction"
+            onChange={(next) => {
+              setHasHistoryAnginaHeartAttack(next);
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {/* Documented History of Stroke / TIA */}
@@ -2062,39 +1798,25 @@ export default function CardiometabolicRiskTab({
           <ThemedText variant="body" color={theme.colors.text} style={styles.questionText}>
             Documented history of stroke or transient ischemic attack (TIA)
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasHistoryStrokeOrTia === false && styles.toggleBtnActive]}
-              onPress={() => {
-                setHasHistoryStrokeOrTia(hasHistoryStrokeOrTia === false ? null : false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasHistoryStrokeOrTia === false ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              disabled={!canWritePatients}
-              style={[styles.toggleBtn, hasHistoryStrokeOrTia === true && styles.toggleBtnActiveEmergency]}
-              onPress={() => {
-                setHasHistoryStrokeOrTia(hasHistoryStrokeOrTia === true ? null : true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hasHistoryStrokeOrTia === true ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <YesNoSegmented
+            value={hasHistoryStrokeOrTia}
+            disabled={!canWritePatients}
+            accessibilityLabel="Documented history of stroke or transient ischemic attack"
+            onChange={(next) => {
+              setHasHistoryStrokeOrTia(next);
+              markUserEdited('discrete');
+            }}
+          />
         </View>
       </View>
 
       {/* SECTION 6: 10-Year Cardiovascular Disease Risk Stratification */}
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeaderRow}>
-          <ThemedText variant="h3">10-Year Cardiovascular Disease Risk Stratification</ThemedText>
+          <View style={styles.iconTitleRow}>
+            <Icon name="gauge" size={theme.sizes.iconMd} color={theme.colors.primary} />
+            <ThemedText variant="h3">10-Year Cardiovascular Disease Risk Stratification</ThemedText>
+          </View>
           {renderSaveStatusBadge()}
         </View>
 
@@ -2108,7 +1830,7 @@ export default function CardiometabolicRiskTab({
               <ThemedText variant="title" color={currentMeta.color} style={{ marginTop: 2 }}>
                 {currentMeta.label}
               </ThemedText>
-              <ThemedText variant="captionBold" color={currentMeta.color}>
+              <ThemedText variant="small" color={currentMeta.color}>
                 {currentMeta.desc}
               </ThemedText>
             </View>
@@ -2125,22 +1847,15 @@ export default function CardiometabolicRiskTab({
               const meta = RISK_BAND_META[bandKey];
               const isSelected = effectiveRiskBand === bandKey;
               return (
-                <Pressable
+                <Chip
                   key={bandKey}
+                  label={bandKey.replace('Band', 'Band ')}
+                  selected={isSelected}
+                  tone={meta.chipTone}
+                  size="sm"
                   disabled={!canWritePatients}
-                  style={[
-                    styles.bandChipBtn,
-                    isSelected && { backgroundColor: meta.color },
-                  ]}
                   onPress={() => handleBandSelect(bandKey)}
-                >
-                  <ThemedText
-                    variant="captionBold"
-                    color={isSelected ? theme.colors.onPrimary : theme.colors.textSecondary}
-                  >
-                    {bandKey.replace('Band', 'Band ')}
-                  </ThemedText>
-                </Pressable>
+                />
               );
             })}
           </View>
@@ -2150,10 +1865,10 @@ export default function CardiometabolicRiskTab({
             <View style={styles.overrideAlertBanner}>
               <Icon name="alert" size={theme.sizes.iconSm} color={theme.colors.emergency} />
               <View style={{ flex: 1 }}>
-                <ThemedText variant="captionBold" color={theme.colors.emergency}>
+                <ThemedText variant="smallBold" color={theme.colors.emergency}>
                   CLINICAL CRISIS OVERRIDE ACTIVE
                 </ThemedText>
-                <ThemedText variant="caption" color={theme.colors.emergency}>
+                <ThemedText variant="small" color={theme.colors.emergency}>
                   {cvdCalc.overrideReason}
                 </ThemedText>
               </View>
@@ -2303,7 +2018,10 @@ export default function CardiometabolicRiskTab({
       {(activeAssessments.length > 0 || voidedAssessments.length > 0) && (
         <View style={styles.sectionCard}>
           <View style={styles.historyHeaderRow}>
-            <ThemedText variant="h3">Prior Assessments History</ThemedText>
+            <View style={styles.iconTitleRow}>
+              <Icon name="calendarClock" size={theme.sizes.iconMd} color={theme.colors.primary} />
+              <ThemedText variant="h3">Prior Assessments History</ThemedText>
+            </View>
             {activeAssessments.length > 0 && (
               <Badge
                 label={`${activeAssessments.length} Active`}
@@ -2362,11 +2080,10 @@ export default function CardiometabolicRiskTab({
                   {isAuthor ? (
                     <Button
                       title="Void"
-                      variant="ghost"
+                      variant="dangerGhost"
                       size="sm"
                       icon="trash"
                       disabled={!canWritePatients}
-                      textStyle={{ color: theme.colors.emergencyText }}
                       onPress={() => handleOpenVoidModal(a)}
                     />
                   ) : null}
@@ -2391,8 +2108,8 @@ export default function CardiometabolicRiskTab({
                 style={styles.toggleVoidedBtn}
               />
 
-              {showVoided &&
-                voidedAssessments.map((a) => {
+              <CollapsibleSection expanded={showVoided} innerStyle={styles.voidedListInner}>
+                {voidedAssessments.map((a) => {
                   const rawDate = a.assessmentDate || a.createdAt;
                   const formattedDate = rawDate && !isNaN(new Date(rawDate).getTime())
                     ? new Date(rawDate).toLocaleDateString()
@@ -2431,6 +2148,7 @@ export default function CardiometabolicRiskTab({
                     </View>
                   );
                 })}
+              </CollapsibleSection>
             </View>
           )}
         </View>
@@ -2483,19 +2201,14 @@ export default function CardiometabolicRiskTab({
             {VOID_REASONS.map((r) => {
               const selected = voidReason === r;
               return (
-                <Pressable
+                <Chip
                   key={r}
-                  style={[styles.reasonPill, selected && styles.reasonPillSelected]}
+                  label={r}
+                  selected={selected}
+                  tone="primary"
+                  size="sm"
                   onPress={() => setVoidReason(r)}
-                >
-                  <ThemedText
-                    variant="small"
-                    color={selected ? theme.colors.primaryDark : theme.colors.text}
-                    style={selected ? { fontWeight: '700' } : undefined}
-                  >
-                    {r}
-                  </ThemedText>
-                </Pressable>
+                />
               );
             })}
           </View>
@@ -2574,6 +2287,15 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
+  iconTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    gap: theme.spacing.xs,
+  },
   riskBandHeroCard: {
     borderRadius: theme.radii.md,
     padding: theme.spacing.md,
@@ -2598,14 +2320,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
-  },
-  bandChipBtn: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 4,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
   },
   overrideAlertBanner: {
     flexDirection: 'row',
@@ -2652,27 +2366,6 @@ const styles = StyleSheet.create({
   },
   questionText: {
     flex: 1,
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderRadius: theme.radii.md,
-    padding: theme.spacing.xs,
-    gap: theme.spacing.xs,
-  },
-  toggleBtn: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.sm,
-  },
-  toggleBtnActive: {
-    backgroundColor: theme.colors.primary,
-  },
-  toggleBtnActiveWarning: {
-    backgroundColor: theme.colors.warning,
-  },
-  toggleBtnActiveEmergency: {
-    backgroundColor: theme.colors.emergency,
   },
   nestedContainer: {
     marginLeft: theme.spacing.md,
@@ -2746,6 +2439,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
     marginBottom: theme.spacing.xs,
   },
   historyRow: {
@@ -2785,6 +2480,9 @@ const styles = StyleSheet.create({
     paddingTop: theme.spacing.sm,
     gap: theme.spacing.sm,
   },
+  voidedListInner: {
+    gap: theme.spacing.sm,
+  },
   toggleVoidedBtn: {
     alignSelf: 'flex-start',
   },
@@ -2794,6 +2492,7 @@ const styles = StyleSheet.create({
   },
   modalFooterRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     gap: theme.spacing.sm,
   },
@@ -2801,17 +2500,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
-  },
-  reasonPill: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
-    backgroundColor: theme.colors.surface,
-  },
-  reasonPillSelected: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primarySubtle,
   },
 });

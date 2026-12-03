@@ -600,12 +600,13 @@ describe('CHALLENGER 2: Booking Race Conditions & Month View Desktop Clipping St
         })
       );
 
-      // On desktop, ScrollView explicitly hides horizontal scrollbar
-      expect(html).toContain('data-shows-horizontal-scroll-indicator="false"');
+      // On desktop, MonthView renders a non-scrolling 100%-width container (no horizontal ScrollView)
+      expect(html).not.toContain('data-component="ScrollView"');
 
-      // Desktop grid wrapper explicitly applies width: 100% and minWidth: 100%
+      // Desktop grid wrapper explicitly applies width: 100%, maxWidth: 100%, and minWidth: 0
       expect(html).toContain('&quot;width&quot;:&quot;100%&quot;');
-      expect(html).toContain('&quot;minWidth&quot;:&quot;100%&quot;');
+      expect(html).toContain('&quot;maxWidth&quot;:&quot;100%&quot;');
+      expect(html).toContain('&quot;minWidth&quot;:0');
 
       // Friday (2026-10-23) and Saturday (2026-10-24) cells exist and are NOT clipped
       expect(html).toContain('data-testid="month-cell-2026-10-23"');
@@ -648,15 +649,15 @@ describe('CHALLENGER 2: Booking Race Conditions & Month View Desktop Clipping St
         })
       );
 
-      // Verify cell flexbox constraint properties
-      expect(html).toContain('&quot;width&quot;:&quot;14.2857%&quot;');
-      expect(html).toContain('&quot;maxWidth&quot;:&quot;14.2857%&quot;');
+      // Verify cell flexbox constraint properties (100% / 7 = 14.285714%)
+      expect(html).toContain('&quot;width&quot;:&quot;14.285714%&quot;');
+      expect(html).toContain('&quot;maxWidth&quot;:&quot;14.285714%&quot;');
       expect(html).toContain('&quot;minWidth&quot;:0');
       expect(html).toContain('&quot;overflow&quot;:&quot;hidden&quot;');
 
-      // Verify header cells also enforce 14.2857% width limit
-      const headerMatches = (html.match(/&quot;maxWidth&quot;:&quot;14.2857%&quot;/g) || []).length;
-      // 7 header cells + 42 calendar cells = 49 cells total with maxWidth 14.2857%
+      // Verify header cells also enforce 14.285714% width limit
+      const headerMatches = (html.match(/&quot;maxWidth&quot;:&quot;14\.285714%&quot;/g) || []).length;
+      // 7 header cells + 42 calendar cells = 49 cells total with maxWidth 14.285714%
       expect(headerMatches).toBeGreaterThanOrEqual(49);
     });
 

@@ -9,14 +9,13 @@ import {
   type NativeSyntheticEvent,
   type NativeScrollEvent,
 } from 'react-native';
-import { TextInput } from '@ui/Text';
 import { Alert } from '@utils/feedback';
 import { useNavigation, useFocusEffect, type StaticScreenProps } from '@react-navigation/native';
-import { ThemedText, Badge, Button, Input, Card, Icon, IconSlot, EmptyState, ErrorState, SkeletonList, ValidatedDateInput, validateDateString, BloodTypeSelect, Modal, PsgcAddressSelector, Select, type SelectOption } from '@ui';
-import SegmentedControl, { type SegmentedOption } from '@ui/SegmentedControl';
+import { ThemedText, Badge, Button, Chip, Input, SearchBar, Tabs, Card, Icon, IconSlot, EmptyState, ErrorState, Skeleton, SkeletonList, ValidatedDateInput, validateDateString, BloodTypeSelect, Modal, PsgcAddressSelector, Select, type SelectOption, type TabOption } from '@ui';
 import * as DocumentPicker from 'expo-document-picker';
 import { pickLabResultDocument, type PickedDocumentResult } from '../../utils/documentPickerHelper';
 import { filterPhilHealthSexLabels } from '../../utils/philhealthSex';
+import { stripMarkdownSingleLine } from '../../utils/markdown';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
 import {
   PatientSummarySpine,
@@ -24,6 +23,7 @@ import {
   PatientChartModal,
   CHART_TABS,
   type ChartTab,
+  type VitalsHistorySection,
   ExecutiveSummaryTab,
   EncountersTimelineTab,
   DiagnosticLabTab,
@@ -74,9 +74,16 @@ import GuardianSection, {
 } from '../../components/patient/GuardianSection';
 import PatientDirectoryCard, {
   PatientDirectoryTableHeader,
+  TABLE_INLINE_ACTIONS_MIN_WIDTH,
   type PatientDirectoryViewMode,
   hasKnownAllergies,
 } from '../../components/patient/PatientDirectoryCard';
+import PatientFilterModal, {
+  EMPTY_PATIENT_DIRECTORY_FILTERS,
+  countActivePatientFilters,
+  toServerPatientFilters,
+  type PatientDirectoryFilters,
+} from '../../components/patient/PatientFilterModal';
 import ScheduleVisitModal from '../../components/patient/ScheduleVisitModal';
 import ServiceCheckInModal, {
   isSeniorOrPwdEligible,
@@ -239,15 +246,33 @@ export type PatientsScreenProps = StaticScreenProps<
       patientId?: string;
       openRegister?: boolean;
       tab?: ChartTab | string;
+      openChartTab?: ChartTab | string;
+      vitalsSection?: VitalsHistorySection | string;
       toothNumber?: number | string;
       tooth?: number | string;
     }
   | undefined
 >;
 
+const VALID_VITALS_SECTIONS: readonly VitalsHistorySection[] = [
+  'vitals',
+  'physical_exam',
+  'ros',
+  'labs_ncd',
+  'specialty',
+];
+
+function normalizeVitalsSection(raw?: string | null): VitalsHistorySection | undefined {
+  if (!raw) return undefined;
+  return (VALID_VITALS_SECTIONS as readonly string[]).includes(raw)
+    ? (raw as VitalsHistorySection)
+    : undefined;
+}
+
 export default function PatientsScreen({ route }: PatientsScreenProps) {
   const navigation = useNavigation<any>();
-  const { isWorkstation, isDesktop } = useBreakpoint();
+  const { width, isWorkstation, isDesktop, isCompact } = useBreakpoint();
+  const compactTableActions = width < TABLE_INLINE_ACTIONS_MIN_WIDTH;
   const canImportPatient = usePermission(PERMISSIONS.patientsWrite);
   const routeParams = route?.params;
   const openRegister = parseBooleanRouteParam(routeParams?.openRegister);
@@ -256,7 +281,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     openRegister || rawOpenPatientId === 'quick-action-register'
       ? undefined
       : rawOpenPatientId;
-  const routeTab = routeParams?.tab as ChartTab | undefined;
+  const routeTab = (routeParams?.tab || routeParams?.openChartTab) as ChartTab | undefined;
+  const routeVitalsSection = normalizeVitalsSection(routeParams?.vitalsSection);
   const rawRouteTooth = routeParams?.toothNumber ?? routeParams?.tooth;
   const routeToothNumber = useMemo(() => {
     if (rawRouteTooth === undefined || rawRouteTooth === null) return undefined;
@@ -326,7 +352,11 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     setViewMode(mode);
   };
 
-  const effectiveViewMode: PatientDirectoryViewMode = isWorkstation ? viewMode : 'cards';
+  const effectiveViewMode: PatientDirectoryViewMode = isDesktop ? viewMode : 'cards';
+  const [directoryFilters, setDirectoryFilters] = useState<PatientDirectoryFilters>(
+    EMPTY_PATIENT_DIRECTORY_FILTERS
+  );
+  const [filterModalVisible, setFilterModalVisible] = useState(false);
 
   // Register Modal state
   const [registerVisible, setRegisterVisible] = useState(false);
@@ -511,7 +541,20 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     return undefined;
   };
 
+  const getInitialVitalsSection = (): VitalsHistorySection => {
+    if (routeVitalsSection) return routeVitalsSection;
+    if (typeof window !== 'undefined' && window.location?.search) {
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        const fromQuery = normalizeVitalsSection(sp.get('vitalsSection'));
+        if (fromQuery) return fromQuery;
+      } catch {}
+    }
+    return 'vitals';
+  };
+
   const [focusToothNumber, setFocusToothNumber] = useState<number | undefined>(getInitialFocusTooth);
+  const [vitalsSection, setVitalsSection] = useState<VitalsHistorySection>(getInitialVitalsSection);
 
   const handleChartTabChange = (tab: ChartTab) => {
     setActiveChartTab(tab);
@@ -657,10 +700,16 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const scrollViewRef = useRef<ScrollView>(null);
   const fetchRequestIdRef = useRef(0);
 
-  const fetchPatients = useCallback(async (termOverride?: string, filterOverride?: PatientFilter) => {
+  const fetchPatients = useCallback(async (
+    termOverride?: string,
+    filterOverride?: PatientFilter,
+    directoryFiltersOverride?: PatientDirectoryFilters
+  ) => {
     const requestId = ++fetchRequestIdRef.current;
     const activeSearch = termOverride !== undefined ? termOverride : debouncedSearchTerm;
     const activeFilter = filterOverride !== undefined ? filterOverride : filterMode;
+    const activeDirectoryFilters = directoryFiltersOverride !== undefined ? directoryFiltersOverride : directoryFilters;
+    const serverDirectoryFilters = toServerPatientFilters(activeDirectoryFilters);
     const hasAlertsFilter = activeFilter === 'ALERTS' ? true : undefined;
     const serverFilterMode = activeFilter !== 'ALL' ? activeFilter : undefined;
     const staffId = currentStaff?.id || actorStaffId;
@@ -676,11 +725,13 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     setPage(1);
     setScrollY(0);
     lastScrollYRef.current = 0;
-    clinicService.getPatientCounts(activeSearch || undefined, staffId, doctorId, roomIds).then(([countsData]) => {
-      if (requestId === fetchRequestIdRef.current && countsData) {
-        setTotalCounts(countsData);
-      }
-    });
+    clinicService
+      .getPatientCounts(activeSearch || undefined, staffId, doctorId, roomIds, undefined, serverDirectoryFilters)
+      .then(([countsData]) => {
+        if (requestId === fetchRequestIdRef.current && countsData) {
+          setTotalCounts(countsData);
+        }
+      });
 
     const [data, err] = await clinicService.getPatients(
       activeSearch || undefined,
@@ -691,7 +742,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       staffId,
       doctorId,
       undefined,
-      roomIds
+      roomIds,
+      serverDirectoryFilters
     );
     if (requestId !== fetchRequestIdRef.current) {
       return;
@@ -706,7 +758,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     const items = data ?? [];
     setPatients(items);
     setHasMore(items.length === PAGE_SIZE);
-  }, [debouncedSearchTerm, filterMode, currentStaff, actorStaffId, authUser?.role]);
+  }, [debouncedSearchTerm, filterMode, directoryFilters, currentStaff, actorStaffId, authUser?.role]);
 
   const loadMorePatients = useCallback(async () => {
     if (isLoadingMoreRef.current || loadingMore || loading || !hasMore) return;
@@ -715,6 +767,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
 
     const nextPage = page + 1;
     const activeSearch = debouncedSearchTerm;
+    const serverDirectoryFilters = toServerPatientFilters(directoryFilters);
     const hasAlertsFilter = filterMode === 'ALERTS' ? true : undefined;
     const serverFilterMode = filterMode !== 'ALL' ? filterMode : undefined;
     const staffId = currentStaff?.id || actorStaffId;
@@ -735,7 +788,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       staffId,
       doctorId,
       undefined,
-      roomIds
+      roomIds,
+      serverDirectoryFilters
     );
 
 
@@ -760,7 +814,47 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     if (newItems.length < PAGE_SIZE) {
       setHasMore(false);
     }
-  }, [page, hasMore, loadingMore, loading, debouncedSearchTerm, filterMode, currentStaff, actorStaffId, authUser?.role]);
+  }, [page, hasMore, loadingMore, loading, debouncedSearchTerm, filterMode, directoryFilters, currentStaff, actorStaffId, authUser?.role]);
+
+  const fetchFilterPreviewCount = useCallback(
+    async (draftFilters: PatientDirectoryFilters, signal?: AbortSignal): Promise<number | null> => {
+      const staffId = currentStaff?.id || actorStaffId;
+      const doctorId =
+        currentStaff?.role === 'Doctor'
+          ? currentStaff?.id
+          : authUser?.role === 'Doctor'
+            ? actorStaffId
+            : undefined;
+      const roomIds = currentStaff?.assignedRoomIds ?? (currentStaff?.assignedRoomId ? [currentStaff.assignedRoomId] : undefined);
+      const serverFilters = toServerPatientFilters(draftFilters);
+      const [countsData, err] = await clinicService.getPatientCounts(
+        debouncedSearchTerm || undefined,
+        staffId,
+        doctorId,
+        roomIds,
+        undefined,
+        serverFilters,
+        signal ? { signal } : undefined
+      );
+      if (err || !countsData) return null;
+      switch (filterMode) {
+        case 'MY_PATIENTS':
+          return countsData.myPatients ?? 0;
+        case 'STUDENTS':
+          return countsData.students;
+        case 'EMPLOYEES':
+          return countsData.employees;
+        case 'ALERTS':
+          return countsData.alerts;
+        case 'SENIOR_PWD':
+          return countsData.seniorPwd;
+        case 'ALL':
+        default:
+          return countsData.all;
+      }
+    },
+    [debouncedSearchTerm, filterMode, currentStaff, actorStaffId, authUser?.role]
+  );
 
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -814,14 +908,17 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     return unsub;
   }, []);
 
+  const fetchPatientsRef = useRef(fetchPatients);
+  fetchPatientsRef.current = fetchPatients;
+
   useFocusEffect(
     useCallback(() => {
       if (isFirstFocusRef.current) {
         isFirstFocusRef.current = false;
         return;
       }
-      fetchPatients();
-    }, [fetchPatients])
+      fetchPatientsRef.current();
+    }, [])
   );
 
   const onRefresh = useCallback(async () => {
@@ -836,16 +933,41 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     try {
       const sendToTriage = options?.sendToTriage ?? false;
 
-    if (!formFirstName.trim() || !formLastName.trim() || !formPhone.trim() || !formDob.trim()) {
-      Alert.alert('Missing details', 'First name, last name, date of birth and phone number are required.');
-      return;
-    }
+      const clientErrors: Record<string, string> = {};
+      if (!formFirstName.trim()) {
+        clientErrors.firstName = 'First name is required.';
+      }
+      if (!formLastName.trim()) {
+        clientErrors.lastName = 'Last name is required.';
+      }
+      if (!formDob.trim()) {
+        clientErrors.dateOfBirth = 'Date of birth is required.';
+      } else {
+        const dobValidation = validateDateString(formDob, { boundaryMode: 'pastOrToday' });
+        if (!dobValidation.isValid) {
+          clientErrors.dateOfBirth =
+            dobValidation.errorMessage || 'Enter a valid date of birth not in the future.';
+        }
+      }
+      if (!formPhone.trim()) {
+        clientErrors.contactNumber = 'Contact phone number is required.';
+      } else {
+        const phoneDigits = formPhone.replace(/\D/g, '');
+        if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+          clientErrors.contactNumber = 'Enter a valid phone number (7–15 digits).';
+        }
+      }
+      if (formEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formEmail.trim())) {
+        clientErrors.email = 'Enter a valid email address (e.g. patient@example.com).';
+      }
 
-    const dobValidation = validateDateString(formDob, { boundaryMode: 'pastOrToday' });
-    if (!dobValidation.isValid) {
-      Alert.alert('Invalid Date of Birth', dobValidation.errorMessage || 'Please enter a valid date of birth not in the future.');
-      return;
-    }
+      if (Object.keys(clientErrors).length > 0) {
+        setFormFieldErrors(clientErrors);
+        const firstErrorMessage = Object.values(clientErrors)[0];
+        notify.warning(firstErrorMessage);
+        return;
+      }
+      setFormFieldErrors({});
 
     const guardianCheck = validateGuardianDraft(
       formGuardian,
@@ -854,7 +976,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     );
     if (!guardianCheck.isValid) {
       setFormGuardianErrors(guardianCheck.errors);
-      Alert.alert('Invalid Legal Guardian Details', guardianCheck.summary);
+      Alert.alert('Check Guardian Details', guardianCheck.summary);
       return;
     }
 
@@ -867,7 +989,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         const errorMessages = Object.values(errors);
         const hasFormatOrBoundaryError = errorMessages.some((msg) => !msg.endsWith('is required.'));
         Alert.alert(
-          hasFormatOrBoundaryError ? 'Invalid Custom Fields' : 'Missing Required Custom Fields',
+          hasFormatOrBoundaryError ? 'Check Additional Details' : 'Missing Required Details',
           errorMessages.join('\n')
         );
         return;
@@ -912,7 +1034,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     }
 
     const allergiesSummary = structuredAllergies.length > 0
-      ? structuredAllergies.map((a) => `${a.allergen} (${a.category}${a.isAnaphylactic ? ' - STAT' : ''})`).join(', ')
+      ? structuredAllergies.map((a) => a.allergen).join(', ')
       : formAllergies.trim() || undefined;
 
     const isPrioritySeries = isSeniorOrPwdEligible({
@@ -981,11 +1103,37 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     setSavingPatient(false);
 
     if (newPat) {
-      setPatients((prev) => [newPat, ...(prev ?? [])]);
+      if (filterMode === 'ALL') {
+        setPatients((prev) => [newPat, ...(prev ?? [])]);
+      } else {
+        void fetchPatients();
+      }
+      setTotalCounts((prev) =>
+        prev
+          ? {
+              ...prev,
+              all: prev.all + 1,
+            }
+          : prev
+      );
+      void clinicService
+        .getPatientCounts(
+          debouncedSearchTerm || undefined,
+          currentStaff?.id || actorStaffId,
+          currentStaff?.role === 'Doctor'
+            ? currentStaff?.id
+            : authUser?.role === 'Doctor'
+              ? actorStaffId
+              : undefined,
+          currentStaff?.assignedRoomIds ?? (currentStaff?.assignedRoomId ? [currentStaff.assignedRoomId] : undefined)
+        )
+        .then(([countsData]) => {
+          if (countsData) setTotalCounts(countsData);
+        });
       setFormFieldErrors({});
       if (sendToTriage) {
         const ticketText = newPat.activeQueueTicket ? ` (${newPat.activeQueueTicket})` : '';
-        notify.success(`${newPat.fullName} registered & queued for triage${ticketText}.`);
+        notify.success(`${newPat.fullName} registered and added to queue${ticketText}.`);
       } else {
         notify.success(`${newPat.fullName} registered (${newPat.patientCode}).`);
       }
@@ -1046,9 +1194,9 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     if (newPat) {
       const ticketNote =
         sendToTriage && newPat.activeQueueTicket
-          ? ` and queued for triage (${newPat.activeQueueTicket})`
+          ? ` and added to the queue (${newPat.activeQueueTicket})`
           : sendToTriage
-            ? ' and queued for triage'
+            ? ' and added to the queue'
             : '';
       Alert.alert(
         'Patient Registered',
@@ -1163,13 +1311,17 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     tabToOpen?: ChartTab,
     toothToFocus?: number,
     queueItemId?: string | null,
-    forceSeparateVisit: boolean = false
+    forceSeparateVisit: boolean = false,
+    vitalsSectionToFocus?: VitalsHistorySection,
   ) => {
     setChartQueueItemId(queueItemId ?? null);
     setChartForceSeparateVisit(forceSeparateVisit);
     setSelectedPatient(patient);
     const targetTab = tabToOpen ?? activeChartTab ?? 'summary';
     setActiveChartTab(targetTab);
+    if (vitalsSectionToFocus) {
+      setVitalsSection(vitalsSectionToFocus);
+    }
     if (toothToFocus !== undefined) {
       setFocusToothNumber(toothToFocus);
     }
@@ -1180,6 +1332,9 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         const url = new URL(window.location.href);
         url.searchParams.set('patientId', patient.id);
         url.searchParams.set('tab', targetTab);
+        if (vitalsSectionToFocus) {
+          url.searchParams.set('vitalsSection', vitalsSectionToFocus);
+        }
         if (toothToFocus !== undefined) {
           url.searchParams.set('toothNumber', String(toothToFocus));
         }
@@ -1242,6 +1397,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     setSelectedPatient(null);
     setChartQueueItemId(null);
     setFocusToothNumber(undefined);
+    setVitalsSection('vitals');
     setActiveChartTab('summary');
     setSessionItem('clinicez_active_patient_id', null);
     setSessionItem('clinicez_active_chart_tab', null);
@@ -1251,6 +1407,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         url.searchParams.delete('patientId');
         url.searchParams.delete('tab');
         url.searchParams.delete('subTab');
+        url.searchParams.delete('vitalsSection');
         url.searchParams.delete('tooth');
         url.searchParams.delete('toothNumber');
         window.history.replaceState(null, '', url.toString());
@@ -1298,6 +1455,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         openPatientId: undefined,
         patientId: undefined,
         tab: undefined,
+        openChartTab: undefined,
+        vitalsSection: undefined,
         toothNumber: undefined,
         tooth: undefined,
       });
@@ -1313,7 +1472,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
           return [patient, ...prev];
         });
         const targetTab = routeTab || (routeToothNumber ? 'dental' : undefined);
-        handleOpenChart(patient, targetTab, routeToothNumber);
+        handleOpenChart(patient, targetTab, routeToothNumber, undefined, false, routeVitalsSection);
       } else {
         notify.error(err?.message || 'Could not open the imported patient.');
       }
@@ -1322,13 +1481,16 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openPatientId, routeTab, routeToothNumber]);
+  }, [openPatientId, routeTab, routeToothNumber, routeVitalsSection]);
 
-  // Reactive tab/tooth switching when chart is already open for the active patient
+  // Reactive tab/tooth/vitalsSection switching when chart is already open for the active patient
   useEffect(() => {
     if (chartVisible && selectedPatient && !openPatientId) {
       if (routeTab) {
         setActiveChartTab(routeTab);
+      }
+      if (routeVitalsSection) {
+        setVitalsSection(routeVitalsSection);
       }
       if (routeToothNumber !== undefined) {
         setFocusToothNumber(routeToothNumber);
@@ -1336,15 +1498,17 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
           setActiveChartTab('dental');
         }
       }
-      if (routeTab || routeToothNumber !== undefined) {
+      if (routeTab || routeToothNumber !== undefined || routeVitalsSection) {
         navigation.setParams({
           tab: undefined,
+          openChartTab: undefined,
+          vitalsSection: undefined,
           toothNumber: undefined,
           tooth: undefined,
         });
       }
     }
-  }, [chartVisible, selectedPatient, openPatientId, routeTab, routeToothNumber]);
+  }, [chartVisible, selectedPatient, openPatientId, routeTab, routeToothNumber, routeVitalsSection]);
 
   // Arriving from Dashboard "New patient": open the registration dialog automatically.
   useEffect(() => {
@@ -1475,10 +1639,10 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     notify.success(isApproved ? 'Document verified.' : 'Document rejected.');
   };
 
-  const handleDownloadAttachment = async (attachmentId: string) => {
+  const handleDownloadAttachment = async (attachmentId: string, contentType?: string, fileName?: string) => {
     try {
       const url = clinicService.getRecordAttachmentDownloadUrl(attachmentId);
-      if (!(await openDocument(url))) throw new Error('Could not open the document');
+      if (!(await openDocument(url, contentType, fileName))) throw new Error('Could not open the document');
     } catch (e: any) {
       Alert.alert('Unable to open document', e.message || 'Network error');
     }
@@ -1743,6 +1907,15 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     setVitalsForceSeparateVisit(false);
     notify.success('Vitals recorded successfully');
     fetchPatients();
+    if (chartVisible && selectedPatient) {
+      void handleOpenChart(
+        selectedPatient,
+        activeChartTab,
+        undefined,
+        chartQueueItemId,
+        chartForceSeparateVisit
+      );
+    }
   };
 
   const activeTotal = useMemo(() => {
@@ -1766,6 +1939,14 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
 
   const filteredPatients = useMemo(() => patients ?? [], [patients]);
 
+  const activeDemographicFilterCount = countActivePatientFilters(directoryFilters);
+  const hasDemographicFilters = activeDemographicFilterCount > 0;
+  const displayedPatients = filteredPatients;
+
+  const handleClearDemographicFilters = () => {
+    setDirectoryFilters(EMPTY_PATIENT_DIRECTORY_FILTERS);
+  };
+
   const formatTabCount = useCallback((total: number | undefined): number | undefined => {
     return total;
   }, []);
@@ -1775,7 +1956,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const itemsPerRow = isTable ? 1 : isDesktop ? 2 : 1;
 
   const virtualWindow = useVirtualList({
-    items: filteredPatients,
+    items: displayedPatients,
     itemHeight,
     viewportHeight,
     scrollY,
@@ -1803,6 +1984,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const handleResetFilters = () => {
     setSearchTerm('');
     setDebouncedSearchTerm('');
+    setDirectoryFilters(EMPTY_PATIENT_DIRECTORY_FILTERS);
     handleFilterModeChange('ALL');
   };
 
@@ -1827,7 +2009,10 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     fetchPatients().finally(() => setLoading(false));
   };
 
-  const showSkeleton = loading && !refreshing && patients === null;
+  const isSearchPending = searchTerm.trim() !== debouncedSearchTerm.trim();
+  const showSkeleton = (loading || isSearchPending) && !refreshing;
+  const isCenteredEmptyState =
+    !showSkeleton && !(patientsError && patients === null) && displayedPatients.length === 0;
 
   return (
     <ResponsiveLayout
@@ -1847,7 +2032,10 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       <ScrollView
         ref={scrollViewRef}
         style={styles.container}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          isCenteredEmptyState && styles.contentCenteredState,
+        ]}
         onScroll={handleScroll}
         scrollEventThrottle={16}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
@@ -1866,7 +2054,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
           </View>
           <Button
             title={syncingOffline ? 'Syncing…' : 'Sync now'}
-            variant="outline"
+            variant="secondary"
             size="sm"
             icon="refresh"
             loading={syncingOffline}
@@ -1887,41 +2075,87 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
               The server rejected them. Retry after fixing the cause, or discard them.
             </ThemedText>
           </View>
-          <Button title="Retry" variant="outline" size="sm" icon="refresh" onPress={() => offlineSyncService.retryFailed()} />
-          <Button title="Discard" variant="outline" size="sm" onPress={() => offlineSyncService.discardFailed()} />
+          <Button title="Retry" variant="secondary" size="sm" icon="refresh" onPress={() => offlineSyncService.retryFailed()} />
+          <Button title="Discard" variant="secondary" size="sm" onPress={() => offlineSyncService.discardFailed()} />
         </View>
       )}
 
-      {/* Search */}
-      <Input
-        value={searchTerm}
-        onChangeText={setSearchTerm}
-        onSubmitEditing={() => {
-          setDebouncedSearchTerm(searchTerm);
-          fetchPatients(searchTerm);
-        }}
-        placeholder="Search by name, patient code, phone or ID number"
-        leftIcon="search"
-        rightIcon={searchTerm ? 'close' : (canImportPatient ? 'scan' : undefined)}
-        onRightIconPress={() => {
-          if (searchTerm) {
+      {/* Search & Demographic Filters Toggle */}
+      <View style={styles.searchToolbarRow}>
+        <SearchBar
+          value={searchTerm}
+          onChangeText={setSearchTerm}
+          onClear={() => {
             setSearchTerm('');
             setDebouncedSearchTerm('');
-          } else if (canImportPatient) {
-            navigation.navigate('ShareImport');
+          }}
+          onSubmitEditing={() => {
+            setDebouncedSearchTerm(searchTerm);
+          }}
+          placeholder="Search by name, code, phone, or ID"
+          accessibilityLabel="Search patients by name, code, phone, or ID"
+          size="md"
+          rightSlot={
+            canImportPatient ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                icon="scan"
+                iconOnly
+                tooltip="Scan QR or enter share code"
+                accessibilityLabel="Import patient share"
+                onPress={() => navigation.navigate('ShareImport')}
+              />
+            ) : undefined
           }
-        }}
-        returnKeyType="search"
-        containerStyle={styles.searchInput}
-      />
+          containerStyle={styles.searchInputFlex}
+        />
+        <View style={styles.filterTriggerWrap}>
+          <Button
+            testID="patients-demographic-filters-toggle"
+            icon="filter"
+            iconOnly
+            variant={activeDemographicFilterCount > 0 ? 'primarySubtle' : 'secondary'}
+            size="md"
+            tooltip={
+              activeDemographicFilterCount > 0
+                ? `${activeDemographicFilterCount} active ${activeDemographicFilterCount === 1 ? 'filter' : 'filters'} — click to adjust`
+                : 'Filter patients'
+            }
+            accessibilityLabel={
+              activeDemographicFilterCount > 0
+                ? `Filter patients (${activeDemographicFilterCount} active)`
+                : 'Filter patients'
+            }
+            onPress={() => setFilterModalVisible(true)}
+          />
+          {activeDemographicFilterCount > 0 ? (
+            <View
+              style={styles.filterActiveBadge}
+              pointerEvents="none"
+              testID="patients-filter-active-indicator"
+            >
+              <ThemedText
+                variant="captionBold"
+                color={theme.colors.onPrimary}
+                style={styles.filterActiveBadgeText}
+                truncate={false}
+              >
+                {activeDemographicFilterCount}
+              </ThemedText>
+            </View>
+          ) : null}
+        </View>
+      </View>
 
       {/* Filters & Workstation View Switcher Toolbar */}
       <View style={styles.toolbarRow}>
         <View style={styles.toolbarTabs}>
-          <SegmentedControl<PatientFilter>
+          <Tabs<PatientFilter>
+            variant="segmented"
             value={filterMode}
             onChange={handleFilterModeChange}
-            options={[
+            options={([
               { value: 'ALL', label: 'All patients', count: totalCounts?.all },
               { value: 'MY_PATIENTS', label: 'My patients', count: totalCounts?.myPatients },
               { value: 'STUDENTS', label: 'Students', count: totalCounts?.students },
@@ -1933,13 +2167,22 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                 badgeVariant: (totalCounts?.alerts ?? 0) > 0 ? 'emergency' : undefined,
               },
               { value: 'SENIOR_PWD', label: 'Senior & PWD', count: totalCounts?.seniorPwd },
-            ]}
+            ] as TabOption<PatientFilter>[]).filter(
+              (opt) =>
+                !(
+                  (opt.value === 'STUDENTS' || opt.value === 'EMPLOYEES') &&
+                  filterMode !== opt.value &&
+                  totalCounts &&
+                  opt.count === 0
+                )
+            )}
           />
         </View>
 
-        {isWorkstation ? (
+        {isDesktop ? (
           <View style={styles.toolbarRight}>
-            <SegmentedControl<PatientDirectoryViewMode>
+            <Tabs<PatientDirectoryViewMode>
+              variant="segmented"
               value={viewMode}
               onChange={handleViewModeChange}
               options={[
@@ -1952,36 +2195,128 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       </View>
 
       {showSkeleton ? (
-        <Card>
-          <View style={styles.skeletonWrap}>
-            <SkeletonList rows={5} rowHeight={theme.sizes.controlLg + theme.spacing.lg} />
+        effectiveViewMode === 'table' ? (
+          <Card style={styles.tableCard} testID="patients-loading-skeleton">
+            <PatientDirectoryTableHeader compactActions={compactTableActions} />
+            <View style={styles.tableSkeletonRows}>
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <View key={idx} style={styles.tableSkeletonRow}>
+                  <View style={styles.tableSkeletonIdentity}>
+                    <Skeleton width={32} height={32} radius={theme.radii.full} />
+                    <View style={styles.skeletonColStack}>
+                      <Skeleton width="72%" height={14} radius={theme.radii.sm} />
+                      <Skeleton width="46%" height={11} radius={theme.radii.sm} />
+                    </View>
+                  </View>
+                  <View style={styles.tableSkeletonDemo}>
+                    <Skeleton width="84%" height={13} radius={theme.radii.sm} />
+                    <Skeleton width="58%" height={11} radius={theme.radii.sm} />
+                  </View>
+                  <View style={styles.tableSkeletonContact}>
+                    <Skeleton width="66%" height={13} radius={theme.radii.sm} />
+                    <Skeleton width="82%" height={11} radius={theme.radii.sm} />
+                  </View>
+                  <View style={styles.tableSkeletonFlags}>
+                    <Skeleton width={76} height={22} radius={theme.radii.full} />
+                  </View>
+                  <View
+                    style={[
+                      styles.tableSkeletonActions,
+                      compactTableActions && styles.tableSkeletonActionsCompact,
+                    ]}
+                  >
+                    {compactTableActions ? (
+                      <Skeleton width={32} height={32} radius={theme.radii.md} />
+                    ) : (
+                      <>
+                        <Skeleton width={82} height={30} radius={theme.radii.md} />
+                        <Skeleton width={88} height={30} radius={theme.radii.md} />
+                        <Skeleton width={104} height={30} radius={theme.radii.md} />
+                      </>
+                    )}
+                  </View>
+                </View>
+              ))}
+            </View>
+          </Card>
+        ) : (
+          <View style={styles.virtualListContainer} testID="patients-loading-skeleton">
+            {Array.from({ length: isDesktop ? 3 : 4 }).map((_, rowIdx) => (
+              <View
+                key={rowIdx}
+                style={isDesktop ? styles.cardRowDesktop : styles.cardRowMobile}
+              >
+                {Array.from({ length: isDesktop ? 2 : 1 }).map((__, colIdx) => (
+                  <View
+                    key={`${rowIdx}-${colIdx}`}
+                    style={[
+                      styles.patientSkeletonCard,
+                      isDesktop && styles.patientSkeletonCardDesktop,
+                    ]}
+                  >
+                    <View style={styles.patientSkeletonHeader}>
+                      <Skeleton width={40} height={40} radius={theme.radii.full} />
+                      <View style={styles.skeletonColStack}>
+                        <View style={styles.patientSkeletonTitleRow}>
+                          <Skeleton width="54%" height={15} radius={theme.radii.sm} />
+                          <Skeleton width={92} height={18} radius={theme.radii.full} />
+                        </View>
+                        <Skeleton width="78%" height={12} radius={theme.radii.sm} />
+                      </View>
+                    </View>
+                    <View style={styles.patientSkeletonMeta}>
+                      <Skeleton width="42%" height={12} radius={theme.radii.sm} />
+                      <Skeleton width="30%" height={20} radius={theme.radii.full} />
+                    </View>
+                    <View style={styles.patientSkeletonFooter}>
+                      <Skeleton width="30%" height={34} radius={theme.radii.md} />
+                      <Skeleton width="32%" height={34} radius={theme.radii.md} />
+                      <Skeleton width="32%" height={34} radius={theme.radii.md} />
+                    </View>
+                  </View>
+                ))}
+              </View>
+            ))}
           </View>
-        </Card>
+        )
       ) : patientsError && patients === null ? (
         <ErrorState title="Unable to load patients" message={patientsError} onRetry={retryPatients} />
-      ) : filteredPatients.length === 0 ? (
-        <Card>
-          <EmptyState
-            icon="patients"
-            title={searchTerm || filterMode !== 'ALL' ? 'No patients match your search' : 'No patients registered yet'}
-            description={
-              searchTerm || filterMode !== 'ALL'
-                ? 'Try a different name, code or filter.'
-                : 'Register the first patient to start building the clinic registry.'
-            }
-            actionTitle={searchTerm || filterMode !== 'ALL' ? 'Clear search & filters' : 'Register patient'}
-            onAction={searchTerm || filterMode !== 'ALL' ? handleResetFilters : () => setRegisterVisible(true)}
-          />
-        </Card>
+      ) : displayedPatients.length === 0 && hasDemographicFilters && !searchTerm && filterMode === 'ALL' ? (
+        <EmptyState
+          icon="patients"
+          title="No patients match these filters"
+          description="Try adjusting your age range, sex, queue status, or coverage filters, or clear them to view all patients."
+          actionTitle="Clear filters"
+          onAction={handleClearDemographicFilters}
+          secondaryActionTitle="Adjust filters"
+          onSecondaryAction={() => setFilterModalVisible(true)}
+          style={styles.emptyStateFill}
+        />
+      ) : displayedPatients.length === 0 ? (
+        <EmptyState
+          icon="patients"
+          title={searchTerm || filterMode !== 'ALL' ? 'No patients match your search' : 'No patients registered yet'}
+          description={
+            searchTerm || filterMode !== 'ALL'
+              ? 'Try a different name, code or filter.'
+              : 'Register the first patient to start building the clinic registry.'
+          }
+          actionTitle={searchTerm || filterMode !== 'ALL' ? 'Clear search & filters' : 'Register patient'}
+          onAction={searchTerm || filterMode !== 'ALL' ? handleResetFilters : () => setRegisterVisible(true)}
+          style={styles.emptyStateFill}
+        />
       ) : effectiveViewMode === 'table' ? (
         <Card style={styles.tableCard}>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator
-            contentContainerStyle={styles.tableScrollContent}
+            contentContainerStyle={[
+              styles.tableScrollContent,
+              isDesktop && styles.tableScrollContentFit,
+            ]}
           >
             <View
-              style={styles.tableInner}
+              style={[styles.tableInner, isDesktop && styles.tableInnerFit]}
               onLayout={(e) => {
                 const layoutY = e.nativeEvent.layout.y;
                 if (layoutY > 0 && Math.abs(layoutY - listTopOffset) > 10) {
@@ -1989,7 +2324,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                 }
               }}
             >
-              <PatientDirectoryTableHeader />
+              <PatientDirectoryTableHeader compactActions={compactTableActions} />
               {virtualWindow.paddingTop > 0 && (
                 <View style={{ height: virtualWindow.paddingTop, width: '100%' }} />
               )}
@@ -1998,6 +2333,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                   key={item.id}
                   patient={item}
                   mode="table"
+                  compactActions={compactTableActions}
                   checkingIn={checkingInPatientId === item.id}
                   disableCheckIn={!!checkingInPatientId}
                   onOpenChart={(p) => handleOpenChart(p)}
@@ -2078,7 +2414,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       )}
 
       {/* Infinite Scroll Load More Footer */}
-      {patients && patients.length > 0 && (
+      {!showSkeleton && patients && patients.length > 0 && (
         <View style={styles.infiniteScrollFooter}>
           {loadingMore ? (
             <View style={styles.loadingMoreRow}>
@@ -2100,6 +2436,10 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                 onPress={loadMorePatients}
               />
             </View>
+          ) : hasDemographicFilters ? (
+            <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.endOfListText}>
+              Showing all {filteredPatients.length} matching {filteredPatients.length === 1 ? 'patient' : 'patients'}
+            </ThemedText>
           ) : (
             <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.endOfListText}>
               All {filteredPatients.length} {filteredPatients.length === 1 ? 'patient' : 'patients'} loaded
@@ -2108,504 +2448,515 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         </View>
       )}
 
+      {/* Patient Filter Dialog (Server-Side Age range, Sex, Queue status, Coverage) */}
+      <PatientFilterModal
+        visible={filterModalVisible}
+        onClose={() => setFilterModalVisible(false)}
+        value={directoryFilters}
+        onApply={setDirectoryFilters}
+        sexOptions={sexOptions}
+        patients={filteredPatients}
+        totalUnfilteredCount={activeTotal}
+        onFetchMatchCount={fetchFilterPreviewCount}
+      />
+
       {/* Register Patient Modal */}
-      <Modal raw visible={registerVisible} animationType="slide" transparent onClose={() => setRegisterVisible(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <ThemedText style={styles.modalTitle}>Register Walk-In Patient</ThemedText>
+      <Modal
+        visible={registerVisible}
+        onClose={savingPatient ? undefined : () => setRegisterVisible(false)}
+        title="Register Patient"
+        subtitle="Add a new patient record"
+        maxWidth={680}
+        backdropDismissible={!savingPatient}
+        footer={
+          <View style={styles.registerModalFooter}>
+            <Button
+              title="Cancel"
+              variant="ghost"
+              size="md"
+              disabled={savingPatient}
+              onPress={() => setRegisterVisible(false)}
+            />
+            <View style={styles.dualActionRow}>
               <Button
-                variant="ghost"
+                title="Save Patient"
+                variant="secondary"
+                size="md"
+                disabled={savingPatient}
+                onPress={() => handleRegisterPatient({ sendToTriage: false })}
+                style={styles.dualActionBtn}
+              />
+              <Button
+                title="Register & Queue"
+                variant="primary"
+                size="md"
+                icon="ticketPlus"
+                loading={savingPatient}
+                disabled={savingPatient}
+                onPress={() => handleRegisterPatient({ sendToTriage: true })}
+                style={styles.dualActionBtn}
+              />
+            </View>
+          </View>
+        }
+      >
+        <View style={styles.registerFormContent}>
+          {/* Debounced Duplicate Detection Banner */}
+          <DebouncedDuplicateChecker
+            firstName={formFirstName}
+            lastName={formLastName}
+            dateOfBirth={formDob}
+            contactNumber={formPhone}
+            onSelectDuplicate={handleViewExistingPatient}
+            onSelectExistingPatient={handleViewExistingPatient}
+          />
+
+          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.registerSectionHeader}>
+            Basic Information
+          </ThemedText>
+
+          <View style={isCompact ? styles.formRowStacked : styles.formRow}>
+            <View style={styles.formFieldCol}>
+              <Input
+                label="Patient Code"
+                placeholder="Auto-generated if left blank"
+                value={formPatientCode}
+                onChangeText={(val) => {
+                  setFormPatientCode(val);
+                  clearFieldError('patientCode');
+                }}
+                error={formFieldErrors.patientCode}
+              />
+            </View>
+          </View>
+
+          <View style={isCompact ? styles.formRowStacked : styles.formRow}>
+            <View style={styles.formFieldCol}>
+              <Input
+                label="First Name"
+                required
+                placeholder="e.g. Maria"
+                value={formFirstName}
+                onChangeText={(val) => {
+                  setFormFirstName(val);
+                  clearFieldError('firstName');
+                }}
+                error={formFieldErrors.firstName}
+              />
+            </View>
+            <View style={styles.formFieldCol}>
+              <Input
+                label="Middle Name"
+                placeholder="e.g. Delos"
+                value={formMiddleName}
+                onChangeText={(val) => {
+                  setFormMiddleName(val);
+                  clearFieldError('middleName');
+                }}
+                error={formFieldErrors.middleName}
+              />
+            </View>
+          </View>
+
+          <View style={isCompact ? styles.formRowStacked : styles.formRow}>
+            <View style={styles.formFieldCol}>
+              <Input
+                label="Last Name"
+                required
+                placeholder="e.g. Santos"
+                value={formLastName}
+                onChangeText={(val) => {
+                  setFormLastName(val);
+                  clearFieldError('lastName');
+                }}
+                error={formFieldErrors.lastName}
+              />
+            </View>
+            <View style={styles.formFieldCol}>
+              <Input
+                label="Suffix"
+                placeholder="e.g. Jr., Sr., III"
+                value={formSuffix}
+                onChangeText={(val) => {
+                  setFormSuffix(val);
+                  clearFieldError('suffix');
+                }}
+                error={formFieldErrors.suffix}
+              />
+            </View>
+          </View>
+
+          <View style={isCompact ? styles.formRowStacked : styles.formRow}>
+            <View style={styles.formFieldCol}>
+              <ValidatedDateInput
+                label="Date of Birth"
+                required
+                value={formDob}
+                onChangeText={(val) => {
+                  setFormDob(val);
+                  clearFieldError('dateOfBirth');
+                  clearFieldError('dob');
+                }}
+                boundaryMode="pastOrToday"
+                placeholder="YYYY-MM-DD"
+                error={formFieldErrors.dateOfBirth || formFieldErrors.dob}
+              />
+            </View>
+            <View style={styles.formFieldCol}>
+              <BloodTypeSelect
+                value={formBloodType}
+                onChange={setFormBloodType}
+              />
+            </View>
+          </View>
+
+          {/* Biological Sex & Gender Identity Side-by-Side */}
+          <View style={isCompact ? styles.formRowStacked : styles.formRow}>
+            <View style={styles.demographicFieldCol}>
+              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.demographicFieldLabel}>
+                Sex<ThemedText variant="captionBold" color={theme.colors.emergency}> *</ThemedText>
+              </ThemedText>
+              <View style={styles.wrappingPillRow}>
+                {sexOptions.map((sex) => {
+                  const isSelected = formSex === sex;
+                  return (
+                    <Chip
+                      key={sex}
+                      label={sex}
+                      selected={isSelected}
+                      tone="primary"
+                      size="md"
+                      role="radio"
+                      accessibilityRole="radio"
+                      accessibilityLabel={`Sex: ${sex}`}
+                      onPress={() => setFormSex(sex)}
+                    />
+                  );
+                })}
+              </View>
+            </View>
+            <View style={styles.demographicFieldCol}>
+              <Select
+                label="Gender Identity"
+                placeholder="Select gender identity"
+                value={formGenderIdentity}
+                options={genderIdentitySelectOptions}
+                onSelect={setFormGenderIdentity}
+                allowClear
+                allowCustom
+                modalTitle="Select Gender Identity"
+              />
+            </View>
+          </View>
+
+          {/* Civil Status Selector */}
+          <View style={styles.demographicFieldGroup}>
+            <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.demographicFieldLabel}>
+              Civil Status
+            </ThemedText>
+            <View style={styles.wrappingPillRow}>
+              {civilStatusOptions.map((status) => {
+                const isSelected = formCivilStatus === status;
+                return (
+                  <Chip
+                    key={status}
+                    label={status}
+                    selected={isSelected}
+                    tone="primary"
+                    size="md"
+                    role="radio"
+                    accessibilityRole="radio"
+                    accessibilityLabel={`Civil Status: ${status}`}
+                    onPress={() => setFormCivilStatus(status)}
+                  />
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Contact & Address Section */}
+          <View style={styles.registerSectionDivider} />
+          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.registerSectionHeader}>
+            Contact & Address
+          </ThemedText>
+
+          <View style={isCompact ? styles.formRowStacked : styles.formRow}>
+            <View style={styles.formFieldCol}>
+              <Input
+                label="Contact Phone"
+                required
+                placeholder="0917-123-4567"
+                value={formPhone}
+                onChangeText={(val) => {
+                  setFormPhone(val);
+                  clearFieldError('contactNumber');
+                  clearFieldError('phone');
+                }}
+                error={formFieldErrors.contactNumber || formFieldErrors.phone}
+              />
+            </View>
+            <View style={styles.formFieldCol}>
+              <Input
+                label="Email Address"
+                placeholder="patient@example.com"
+                value={formEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                onChangeText={(val) => {
+                  setFormEmail(val);
+                  clearFieldError('email');
+                }}
+                error={formFieldErrors.email}
+              />
+            </View>
+          </View>
+
+          {/* Home Address */}
+          <PsgcAddressSelector
+            value={formAddress}
+            onChange={setFormAddress}
+          />
+
+          {/* Secondary Address (Dynamic Custom Fields) */}
+          {secondaryAddressCustomFields.length > 0 && (
+            <View style={styles.registerCustomFieldGroup}>
+              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.registerSectionHeader}>
+                Secondary Address
+              </ThemedText>
+              <DynamicCustomFieldsRenderer
+                fields={secondaryAddressCustomFields}
+                values={dynamicFieldValues}
+                onChange={(key, val) => {
+                  setDynamicFieldValues((prev) => ({ ...prev, [key]: val }));
+                  setDynamicFieldErrors((prev) => {
+                    const next = { ...prev };
+                    delete next[key];
+                    return next;
+                  });
+                }}
+                errors={dynamicFieldErrors}
+                staticValues={{
+                  sex: formSex,
+                  civilStatus: formCivilStatus,
+                  dateOfBirth: formDob,
+                }}
+              />
+            </View>
+          )}
+
+          {/* Guardian & Government IDs */}
+          <View style={styles.registerSectionDivider} />
+          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.registerSectionHeader}>
+            Guardian & Government IDs
+          </ThemedText>
+
+          <GuardianSection
+            guardian={formGuardian}
+            onChange={setFormGuardian}
+            patientDateOfBirth={formDob}
+            errors={formGuardianErrors}
+            onClearError={clearFormGuardianError}
+            onPinValidityChange={setIsGuardianPinValid}
+          />
+
+          {/* Emergency Contact (Dynamic Custom Fields) */}
+          {emergencyCustomFields.length > 0 && (
+            <View style={styles.registerCustomFieldGroup}>
+              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.registerSectionHeader}>
+                Emergency Contact
+              </ThemedText>
+              <DynamicCustomFieldsRenderer
+                fields={emergencyCustomFields}
+                values={dynamicFieldValues}
+                onChange={(key, val) => {
+                  setDynamicFieldValues((prev) => ({ ...prev, [key]: val }));
+                  setDynamicFieldErrors((prev) => {
+                    const next = { ...prev };
+                    delete next[key];
+                    return next;
+                  });
+                }}
+                errors={dynamicFieldErrors}
+                staticValues={{
+                  sex: formSex,
+                  civilStatus: formCivilStatus,
+                  dateOfBirth: formDob,
+                }}
+              />
+            </View>
+          )}
+
+          {/* Government IDs (PhilHealth membership is managed via Manage PhilHealth) */}
+          <View style={isCompact ? styles.formRowStacked : styles.formRow}>
+            {isSenior && (
+              <View style={styles.formFieldCol}>
+                <Input
+                  label="Senior Citizen ID"
+                  placeholder="e.g. SC-2026-00418"
+                  value={formSeniorId}
+                  onChangeText={setFormSeniorId}
+                />
+              </View>
+            )}
+            <View style={styles.formFieldCol}>
+              <Input
+                label="PWD ID"
+                placeholder="e.g. PWD-2026-00821"
+                value={formPwdId}
+                onChangeText={setFormPwdId}
+              />
+            </View>
+          </View>
+
+          {/* Additional Custom Fields */}
+          {otherCustomFields.length > 0 && (
+            <View style={styles.registerCustomFieldGroup}>
+              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.registerSectionHeader}>
+                Additional Details
+              </ThemedText>
+              <DynamicCustomFieldsRenderer
+                fields={otherCustomFields}
+                values={dynamicFieldValues}
+                onChange={(key, val) => {
+                  setDynamicFieldValues((prev) => ({ ...prev, [key]: val }));
+                  setDynamicFieldErrors((prev) => {
+                    const next = { ...prev };
+                    delete next[key];
+                    return next;
+                  });
+                }}
+                errors={dynamicFieldErrors}
+                staticValues={{
+                  sex: formSex,
+                  civilStatus: formCivilStatus,
+                  dateOfBirth: formDob,
+                }}
+              />
+            </View>
+          )}
+
+          {/* Clinical Summary (Optional) */}
+          <View style={styles.registerSectionDivider} />
+          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.registerSectionHeader}>
+            Clinical Summary (Optional)
+          </ThemedText>
+
+          {/* Known Allergies */}
+          <View style={styles.allergySectionCard}>
+            <View style={styles.allergySectionHeader}>
+              <View style={styles.allergySectionTitleRow}>
+                <Icon name="emergency" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
+                <ThemedText variant="smallBold" color={theme.colors.text}>
+                  Known Allergies
+                </ThemedText>
+              </View>
+              <Button
+                title="Add Allergy"
+                icon="plus"
+                variant="secondary"
                 size="sm"
-                icon="close"
-                iconOnly
-                accessibilityLabel="Close"
-                onPress={() => setRegisterVisible(false)}
+                onPress={() => setAllergyModalVisible(true)}
               />
             </View>
 
-            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 12 }}>
-              {/* Debounced Duplicate Detection Banner */}
-              <DebouncedDuplicateChecker
-                firstName={formFirstName}
-                lastName={formLastName}
-                dateOfBirth={formDob}
-                contactNumber={formPhone}
-                onSelectDuplicate={handleViewExistingPatient}
-                onSelectExistingPatient={handleViewExistingPatient}
-              />
+            <AllergyPillList
+              allergies={structuredAllergies}
+              onRemove={(index) => {
+                setStructuredAllergies((prev) => prev.filter((_, i) => i !== index));
+              }}
+            />
+          </View>
 
-              <View style={styles.formRow}>
-                <View style={{ flex: 1 }}>
-                  <Input
-                    label="Patient Code"
-                    placeholder="Auto-generated if left blank"
-                    value={formPatientCode}
-                    onChangeText={(val) => {
-                      setFormPatientCode(val);
-                      clearFieldError('patientCode');
-                    }}
-                    error={formFieldErrors.patientCode}
-                  />
-                </View>
-              </View>
-
-              <View style={styles.formRow}>
-                <View style={{ flex: 1 }}>
-                  <Input
-                    label="First Name"
-                    required
-                    placeholder="e.g. Maria"
-                    value={formFirstName}
-                    onChangeText={(val) => {
-                      setFormFirstName(val);
-                      clearFieldError('firstName');
-                    }}
-                    error={formFieldErrors.firstName}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Input
-                    label="Middle Name"
-                    placeholder="e.g. Delos"
-                    value={formMiddleName}
-                    onChangeText={(val) => {
-                      setFormMiddleName(val);
-                      clearFieldError('middleName');
-                    }}
-                    error={formFieldErrors.middleName}
-                  />
-                </View>
-              </View>
-
-              <View style={styles.formRow}>
-                <View style={{ flex: 1 }}>
-                  <Input
-                    label="Last Name"
-                    required
-                    placeholder="e.g. Santos"
-                    value={formLastName}
-                    onChangeText={(val) => {
-                      setFormLastName(val);
-                      clearFieldError('lastName');
-                    }}
-                    error={formFieldErrors.lastName}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Input
-                    label="Suffix"
-                    placeholder="e.g. Jr., Sr., III"
-                    value={formSuffix}
-                    onChangeText={(val) => {
-                      setFormSuffix(val);
-                      clearFieldError('suffix');
-                    }}
-                    error={formFieldErrors.suffix}
-                  />
-                </View>
-              </View>
-
-              <View style={styles.formRow}>
-                <View style={{ flex: 1 }}>
-                  <ValidatedDateInput
-                    label="Date of Birth"
-                    required
-                    value={formDob}
-                    onChangeText={(val) => {
-                      setFormDob(val);
-                      clearFieldError('dateOfBirth');
-                      clearFieldError('dob');
-                    }}
-                    boundaryMode="pastOrToday"
-                    placeholder="YYYY-MM-DD"
-                    error={formFieldErrors.dateOfBirth || formFieldErrors.dob}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <BloodTypeSelect
-                    value={formBloodType}
-                    onChange={setFormBloodType}
-                  />
-                </View>
-              </View>
-
-              {/* Biological Sex & Gender Identity Side-by-Side */}
-              <View style={styles.formRow}>
-                <View style={styles.demographicFieldCol}>
-                  <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.demographicFieldLabel}>
-                    Sex<ThemedText variant="captionBold" color={theme.colors.emergency}> *</ThemedText>
-                  </ThemedText>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={styles.horizontalPillScroll}
-                    contentContainerStyle={styles.horizontalPillRow}
-                  >
-                    {sexOptions.map((sex) => {
-                      const isSelected = formSex === sex;
-                      return (
-                        <Pressable
-                          key={sex}
-                          accessibilityRole="radio"
-                          accessibilityState={{ selected: isSelected }}
-                          accessibilityLabel={`Sex: ${sex}`}
-                          style={[styles.scrollableCategoryPill, isSelected && styles.categoryPillActive]}
-                          onPress={() => setFormSex(sex)}
-                        >
-                          <ThemedText
-                            numberOfLines={1}
-                            style={[styles.categoryPillText, isSelected && styles.categoryPillTextActive]}
-                          >
-                            {sex}
-                          </ThemedText>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
-                <View style={styles.demographicFieldCol}>
-                  <Select
-                    label="Gender Identity"
-                    placeholder="Select gender identity"
-                    value={formGenderIdentity}
-                    options={genderIdentitySelectOptions}
-                    onSelect={setFormGenderIdentity}
-                    allowClear
-                    allowCustom
-                    modalTitle="Select Gender Identity"
-                  />
-                </View>
-              </View>
-
-              {/* Civil Status Selector (Horizontally Scrollable) */}
-              <View style={styles.demographicFieldGroup}>
-                <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.demographicFieldLabel}>
-                  Civil Status
+          {/* Past Medical History & Chronic Conditions */}
+          <View style={styles.allergySectionCard}>
+            <View style={styles.sectionHeaderBetween}>
+              <View style={styles.sectionHeaderLeft}>
+                <Icon name="medical" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                <ThemedText variant="smallBold" color={theme.colors.text}>
+                  Medical History & Chronic Conditions
                 </ThemedText>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={styles.horizontalPillScroll}
-                  contentContainerStyle={styles.horizontalPillRow}
-                >
-                  {civilStatusOptions.map((status) => {
-                    const isSelected = formCivilStatus === status;
-                    return (
-                      <Pressable
-                        key={status}
-                        accessibilityRole="radio"
-                        accessibilityState={{ selected: isSelected }}
-                        accessibilityLabel={`Civil Status: ${status}`}
-                        style={[styles.scrollableCategoryPill, isSelected && styles.categoryPillActive]}
-                        onPress={() => setFormCivilStatus(status)}
-                      >
-                        <ThemedText
-                          numberOfLines={1}
-                          style={[styles.categoryPillText, isSelected && styles.categoryPillTextActive]}
-                        >
-                          {status}
-                        </ThemedText>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
               </View>
-
-              <View style={styles.formRow}>
-                <View style={{ flex: 1 }}>
-                  <Input
-                    label="Contact Phone"
-                    required
-                    placeholder="0917-123-4567"
-                    value={formPhone}
-                    onChangeText={(val) => {
-                      setFormPhone(val);
-                      clearFieldError('contactNumber');
-                      clearFieldError('phone');
-                    }}
-                    error={formFieldErrors.contactNumber || formFieldErrors.phone}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Input
-                    label="Email Address"
-                    placeholder="patient@example.com"
-                    value={formEmail}
-                    keyboardType="email-address"
-                    autoCapitalize="none"
-                    onChangeText={(val) => {
-                      setFormEmail(val);
-                      clearFieldError('email');
-                    }}
-                    error={formFieldErrors.email}
-                  />
-                </View>
-              </View>
-
-              {/* Home Address (Official 1NF PatientAddress Entity) */}
-              <PsgcAddressSelector
-                value={formAddress}
-                onChange={setFormAddress}
+              <Button
+                title="Add Condition"
+                icon="plus"
+                variant="secondary"
+                size="sm"
+                onPress={() => setMedicalHistoryModalVisible(true)}
               />
+            </View>
 
-              {/* Secondary Address (Dynamic Custom Fields) */}
-              {secondaryAddressCustomFields.length > 0 && (
-                <View style={{ marginBottom: theme.spacing.sm }}>
-                  <ThemedText style={styles.inputLabel}>Secondary Address</ThemedText>
-                  <DynamicCustomFieldsRenderer
-                    fields={secondaryAddressCustomFields}
-                    values={dynamicFieldValues}
-                    onChange={(key, val) => {
-                      setDynamicFieldValues((prev) => ({ ...prev, [key]: val }));
-                      setDynamicFieldErrors((prev) => {
-                        const next = { ...prev };
-                        delete next[key];
-                        return next;
-                      });
-                    }}
-                    errors={dynamicFieldErrors}
-                    staticValues={{
-                      sex: formSex,
-                      civilStatus: formCivilStatus,
-                      dateOfBirth: formDob,
-                    }}
+            {/* Quick Chips Row */}
+            <View style={styles.quickChipsRow}>
+              {PHILHEALTH_QUICK_CONDITIONS.map((qc) => {
+                const isSelected = formMedicalHistories.some(
+                  (c) =>
+                    c.philHealthMdiseaseCode === qc.code ||
+                    c.conditionTitle.trim().toLowerCase() === qc.title.trim().toLowerCase()
+                );
+                return (
+                  <Chip
+                    key={qc.code}
+                    label={qc.label}
+                    selected={isSelected}
+                    tone="primary"
+                    size="md"
+                    rightIcon={isSelected ? 'check' : undefined}
+                    onPress={() => toggleQuickCondition(qc.code, qc.title)}
                   />
-                </View>
-              )}
+                );
+              })}
+            </View>
 
-              {/* Legal Guardian (Official 1NF PatientGuardian Entity) */}
-              <GuardianSection
-                guardian={formGuardian}
-                onChange={setFormGuardian}
-                patientDateOfBirth={formDob}
-                errors={formGuardianErrors}
-                onClearError={clearFormGuardianError}
-                onPinValidityChange={setIsGuardianPinValid}
-              />
-
-              {/* Emergency Contact (Dynamic Custom Fields) */}
-              {emergencyCustomFields.length > 0 && (
-                <View style={{ marginBottom: theme.spacing.sm }}>
-                  <ThemedText style={styles.inputLabel}>Emergency Contact</ThemedText>
-                  <DynamicCustomFieldsRenderer
-                    fields={emergencyCustomFields}
-                    values={dynamicFieldValues}
-                    onChange={(key, val) => {
-                      setDynamicFieldValues((prev) => ({ ...prev, [key]: val }));
-                      setDynamicFieldErrors((prev) => {
-                        const next = { ...prev };
-                        delete next[key];
-                        return next;
-                      });
-                    }}
-                    errors={dynamicFieldErrors}
-                    staticValues={{
-                      sex: formSex,
-                      civilStatus: formCivilStatus,
-                      dateOfBirth: formDob,
-                    }}
-                  />
-                </View>
-              )}
-
-              {/* Government IDs (PhilHealth membership is managed via Manage PhilHealth) */}
-              <View style={styles.formRow}>
-                {isSenior && (
-                  <View style={{ flex: 1 }}>
-                    <ThemedText style={styles.inputLabel}>Senior Citizen ID</ThemedText>
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="SC-SP-2020-001"
-                      placeholderTextColor={theme.colors.textMuted}
-                      value={formSeniorId}
-                      onChangeText={setFormSeniorId}
-                    />
-                  </View>
-                )}
-                <View style={{ flex: 1 }}>
-                  <ThemedText style={styles.inputLabel}>PWD ID</ThemedText>
-                  <TextInput
-                    style={styles.textInput}
-                    placeholder="PWD-BIN-2022-001"
-                    placeholderTextColor={theme.colors.textMuted}
-                    value={formPwdId}
-                    onChangeText={setFormPwdId}
-                  />
-                </View>
-              </View>
-
-
-              {/* Institutional & Custom Metadata Section */}
-              {otherCustomFields.length > 0 && (
-                <View style={{ marginBottom: theme.spacing.sm }}>
-                  <ThemedText style={styles.inputLabel}>Additional Details</ThemedText>
-                  <DynamicCustomFieldsRenderer
-                    fields={otherCustomFields}
-                    values={dynamicFieldValues}
-                    onChange={(key, val) => {
-                      setDynamicFieldValues((prev) => ({ ...prev, [key]: val }));
-                      setDynamicFieldErrors((prev) => {
-                        const next = { ...prev };
-                        delete next[key];
-                        return next;
-                      });
-                    }}
-                    errors={dynamicFieldErrors}
-                    staticValues={{
-                      sex: formSex,
-                      civilStatus: formCivilStatus,
-                      dateOfBirth: formDob,
-                    }}
-                  />
-                </View>
-              )}
-
-              {/* Embedded Structured Allergy Section */}
-              <View style={styles.allergySectionCard}>
-                <View style={styles.allergySectionHeader}>
-                  <View style={styles.allergySectionTitleRow}>
-                    <Icon name="emergency" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
-                    <ThemedText style={styles.inputLabel}>
-                      Known Allergies
-                    </ThemedText>
-                  </View>
-                  <Button
-                    title="+ Add Allergy"
-                    variant="outline"
-                    size="sm"
-                    onPress={() => setAllergyModalVisible(true)}
-                  />
-                </View>
-
-                <AllergyPillList
-                  allergies={structuredAllergies}
+            {additionalFormConditions.length > 0 && (
+              <View style={styles.additionalConditionsWrap}>
+                <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.additionalConditionsLabel}>
+                  Other Recorded Conditions
+                </ThemedText>
+                <MedicalHistoryPillList
+                  items={additionalFormConditions}
                   onRemove={(index) => {
-                    setStructuredAllergies((prev) => prev.filter((_, i) => i !== index));
+                    const target = additionalFormConditions[index];
+                    setFormMedicalHistories((prev) => prev.filter((item) => item !== target));
                   }}
                 />
               </View>
+            )}
 
-              {/* Section 1: Past Medical History & Chronic Conditions */}
-              <View style={styles.formSectionBox}>
-                <View style={styles.sectionHeaderBetween}>
-                  <View style={styles.sectionHeaderLeft}>
-                    <Icon name="medical" size={16} color={theme.colors.primary} />
-                    <ThemedText style={styles.inputLabel}>
-                      Past Medical History & Chronic Conditions
-                    </ThemedText>
-                  </View>
-                  <Button
-                    title="+ Add / Select Condition"
-                    variant="outline"
-                    size="sm"
-                    onPress={() => setMedicalHistoryModalVisible(true)}
-                  />
-                </View>
+            {formMedicalHistories.length === 0 && (
+              <ThemedText variant="caption" color={theme.colors.textMuted}>
+                No chronic conditions recorded.
+              </ThemedText>
+            )}
+          </View>
 
-                {/* Quick Chips Row */}
-                <View style={styles.quickChipsRow}>
-                  {PHILHEALTH_QUICK_CONDITIONS.map((qc) => {
-                    const isSelected = formMedicalHistories.some(
-                      (c) =>
-                        c.philHealthMdiseaseCode === qc.code ||
-                        c.conditionTitle.trim().toLowerCase() === qc.title.trim().toLowerCase()
-                    );
-                    return (
-                      <Pressable
-                        key={qc.code}
-                        style={[styles.quickChip, isSelected && styles.quickChipActive]}
-                        onPress={() => toggleQuickCondition(qc.code, qc.title)}
-                      >
-                        <ThemedText
-                          variant={isSelected ? 'captionBold' : 'caption'}
-                          color={isSelected ? theme.colors.primary : theme.colors.textSecondary}
-                        >
-                          {qc.label}
-                        </ThemedText>
-                        {isSelected ? (
-                          <Icon name="check" size={12} color={theme.colors.primary} />
-                        ) : null}
-                      </Pressable>
-                    );
-                  })}
-                </View>
+          {/* Clinical & Safety Alerts */}
+          <ClinicalAlertsSection
+            alerts={formAlerts}
+            onChangeAlerts={setFormAlerts}
+          />
 
-                {additionalFormConditions.length > 0 && (
-                  <View style={styles.additionalConditionsWrap}>
-                    <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={{ marginBottom: 6 }}>
-                      Additional Documented Conditions:
-                    </ThemedText>
-                    <MedicalHistoryPillList
-                      items={additionalFormConditions}
-                      onRemove={(index) => {
-                        const target = additionalFormConditions[index];
-                        setFormMedicalHistories((prev) => prev.filter((item) => item !== target));
-                      }}
-                    />
-                  </View>
-                )}
+          {/* Queue Assignment (Optional) */}
+          <View style={styles.registerSectionDivider} />
+          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.registerSectionHeader}>
+            Queue Assignment (Optional)
+          </ThemedText>
 
-                {formMedicalHistories.length === 0 && (
-                  <ThemedText variant="caption" color={theme.colors.textMuted} style={{ marginTop: 2 }}>
-                    No chronic conditions recorded.
-                  </ThemedText>
-                )}
-              </View>
-
-              {/* Section 2: Dedicated Clinical & Safety Alerts */}
-              <ClinicalAlertsSection
-                alerts={formAlerts}
-                onChangeAlerts={setFormAlerts}
-              />
-
-              {/* Walk-in Triage Routing Box */}
-              <View style={styles.triageRoutingBox}>
-                <ThemedText style={styles.triageRoutingTitle}>Walk-in Triage Routing (Optional)</ThemedText>
-                <QueueRoutingSelector
-                  selectedDoctorId={formTriageDoctorId}
-                  onSelectDoctor={setFormTriageDoctorId}
-                  selectedRoomId={formTriageRoomId}
-                  onSelectRoom={setFormTriageRoomId}
-                  activeDoctors={activeDoctors}
-                  activeRooms={activeRooms}
-                  formatStaffName={formatStaffName}
-                />
-                <ThemedText style={styles.inputLabel}>Chief Complaint / Triage Note</ThemedText>
-                <TextInput
-                  style={styles.textInput}
-                  placeholder="e.g. Fever x 3 days, cough and sore throat"
-                  placeholderTextColor={theme.colors.textMuted}
-                  value={formChiefComplaint}
-                  onChangeText={setFormChiefComplaint}
-                />
-              </View>
-
-              {/* Dual Submission Action Buttons */}
-              <View style={styles.dualActionRow}>
-                {/* Secondary: Save & Register Patient */}
-                <Button
-                  title="Save & Register Patient"
-                  variant="secondary"
-                  size="md"
-                  disabled={savingPatient}
-                  onPress={() => handleRegisterPatient({ sendToTriage: false })}
-                  style={styles.dualActionBtn}
-                />
-
-                {/* Primary Teal: Register & Send to Triage */}
-                <Button
-                  title="Register & Send to Triage"
-                  variant="primary"
-                  size="md"
-                  icon="arrowRight"
-                  loading={savingPatient}
-                  disabled={savingPatient}
-                  onPress={() => handleRegisterPatient({ sendToTriage: true })}
-                  style={styles.dualActionBtn}
-                />
-              </View>
-            </ScrollView>
+          <View style={styles.triageRoutingBox}>
+            <QueueRoutingSelector
+              selectedDoctorId={formTriageDoctorId}
+              onSelectDoctor={setFormTriageDoctorId}
+              selectedRoomId={formTriageRoomId}
+              onSelectRoom={setFormTriageRoomId}
+              activeDoctors={activeDoctors}
+              activeRooms={activeRooms}
+              formatStaffName={formatStaffName}
+            />
+            <Input
+              label="Reason for Visit"
+              placeholder="e.g. Fever for 3 days, cough and sore throat"
+              value={formChiefComplaint}
+              onChangeText={setFormChiefComplaint}
+            />
           </View>
         </View>
       </Modal>
@@ -2648,8 +2999,12 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         patientAttachments={patientAttachments}
         initialTab={activeChartTab}
         activeTab={activeChartTab}
+        initialVitalsSection={vitalsSection}
         focusToothNumber={focusToothNumber}
         onTabChange={handleChartTabChange}
+        onPressRecordVitals={
+          selectedPatient ? () => handleRecordVitalsAction(selectedPatient) : undefined
+        }
         onClose={handleCloseChart}
         onRefreshChart={() =>
           selectedPatient
@@ -2658,6 +3013,19 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         }
         onViewPrescriptionSlip={handleViewPrescriptionSlip}
         onOpenExternalDispense={handleOpenExternalDispense}
+        onResumeDraftConsultation={(consultation) => {
+          if (!selectedPatient) return;
+          handleCloseChart();
+          navigation.navigate('Consultations', {
+            consultationId: consultation.id,
+            queueId: consultation.queueItemId ?? undefined,
+            queueItemId: consultation.queueItemId ?? undefined,
+            patientId: selectedPatient.id,
+            patientName: selectedPatient.fullName,
+            directVisitMode: consultation.isYakapEligible ? 'yakap' : 'regular',
+          });
+          notify.info('Opening in-progress encounter in consultation workstation');
+        }}
         onViewLabSlip={handleViewSlip}
         onAttachExternalResult={handleOpenAttach}
         onUploadDocument={() => setUploadDocModalVisible(true)}
@@ -2699,7 +3067,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         onPatientUpdated={handlePatientDemographicsSaved}
       />
 
-      {/* Edit Patient Demographics Modal */}
+      {/* Edit Patient Modal */}
       <EditPatientModal
         visible={editPatientModalVisible}
         patient={patientToEdit}
@@ -2708,6 +3076,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
           setPatientToEdit(null);
         }}
         onSaved={handlePatientDemographicsSaved}
+        onSelectExistingPatient={handleViewExistingPatient}
       />
 
       {/* Lab Order Slip Modal with Verifiable QR Code & Upload Token */}
@@ -2739,7 +3108,9 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                   <ThemedText style={styles.slipBodyText}>PhilHealth PIN: {selectedSlip.philHealthNumber}</ThemedText>
                 )}
                 {selectedSlip?.clinicalDiagnosis && (
-                  <ThemedText style={styles.slipBodyText}>Diagnosis: {selectedSlip.clinicalDiagnosis}</ThemedText>
+                  <ThemedText style={styles.slipBodyText}>
+                    Diagnosis: {stripMarkdownSingleLine(selectedSlip.clinicalDiagnosis)}
+                  </ThemedText>
                 )}
               </View>
 
@@ -2823,15 +3194,13 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
               showsVerticalScrollIndicator={true}
               keyboardShouldPersistTaps="handled"
             >
-              <View>
-                <ThemedText style={styles.inputLabel}>Diagnostic Laboratory Name *</ThemedText>
-                <TextInput
-                  style={styles.textInput}
-                  value={externalLabName}
-                  onChangeText={setExternalLabName}
-                  placeholder="Laboratory name"
-                />
-              </View>
+              <Input
+                label="Diagnostic Laboratory Name"
+                required
+                value={externalLabName}
+                onChangeText={setExternalLabName}
+                placeholder="Laboratory name"
+              />
 
               <View>
                 <ThemedText style={styles.inputLabel}>Result File Attachment * (PDF, JPEG, PNG)</ThemedText>
@@ -2857,7 +3226,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                       <View style={{ flexDirection: 'row', gap: 6 }}>
                         <Button
                           title="Change"
-                          variant="outline"
+                          variant="secondary"
                           size="xs"
                           onPress={handlePickExternalFile}
                           disabled={pickingExternalFile || attaching}
@@ -2878,22 +3247,14 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                       </ThemedText>
                       <View style={{ flexDirection: 'row', gap: 8 }}>
                         {(['PDF', 'Photo'] as const).map(fmt => (
-                          <Pressable
+                          <Chip
                             key={fmt}
-                            style={[
-                              styles.formatChip,
-                              { paddingVertical: 4, paddingHorizontal: 10 },
-                              externalFileType === fmt && styles.formatChipActive
-                            ]}
+                            label={fmt === 'PDF' ? 'Official PDF' : 'Scanned Photo'}
+                            selected={externalFileType === fmt}
+                            tone="info"
+                            size="sm"
                             onPress={() => setExternalFileType(fmt)}
-                          >
-                            <ThemedText style={[
-                              styles.formatChipText,
-                              externalFileType === fmt && styles.formatChipTextActive
-                            ]}>
-                              {fmt === 'PDF' ? 'Official PDF' : 'Scanned Photo'}
-                            </ThemedText>
-                          </Pressable>
+                          />
                         ))}
                       </View>
                     </View>
@@ -2901,7 +3262,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                 ) : (
                   <Button
                     title={pickingExternalFile ? 'Opening File Browser...' : 'Select Result Document (PDF / Photo)'}
-                    variant="outline"
+                    variant="secondary"
                     size="md"
                     icon="upload"
                     onPress={handlePickExternalFile}
@@ -2910,15 +3271,12 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                 )}
               </View>
 
-              <View>
-                <ThemedText style={styles.inputLabel}>Staff Review Notes</ThemedText>
-                <TextInput
-                  style={styles.textInput}
-                  value={externalNotes}
-                  onChangeText={setExternalNotes}
-                  placeholder="Official stamp and physician signature verified."
-                />
-              </View>
+              <Input
+                label="Staff Review Notes"
+                value={externalNotes}
+                onChangeText={setExternalNotes}
+                placeholder="Official stamp and physician signature verified."
+              />
             </ScrollView>
 
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 16 }}>
@@ -3255,10 +3613,101 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.background,
   },
   content: {
+    flexGrow: 1,
     padding: theme.spacing.lg,
     gap: theme.spacing.lg,
     width: '100%',
     paddingBottom: theme.spacing['4xl'],
+  },
+  contentCenteredState: {
+    paddingBottom: theme.spacing.lg,
+  },
+  emptyStateFill: {
+    flex: 1,
+    minHeight: 320,
+  },
+  patientSkeletonCard: {
+    flex: 1,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radii.lg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
+    padding: theme.spacing.lg,
+    gap: theme.spacing.md,
+  },
+  patientSkeletonCardDesktop: {
+    flex: 1,
+    minWidth: 0,
+  },
+  patientSkeletonHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+  },
+  skeletonColStack: {
+    flex: 1,
+    minWidth: 0,
+    gap: theme.spacing.xs + 2,
+  },
+  patientSkeletonTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
+  patientSkeletonMeta: {
+    gap: theme.spacing.xs + 2,
+  },
+  patientSkeletonFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+    paddingTop: theme.spacing.md,
+    borderTopWidth: theme.sizes.borderWidth,
+    borderTopColor: theme.colors.borderLight,
+  },
+  tableSkeletonRows: {
+    width: '100%',
+  },
+  tableSkeletonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: theme.spacing.md,
+    gap: theme.spacing.md,
+    borderTopWidth: theme.sizes.borderWidth,
+    borderTopColor: theme.colors.borderLight,
+  },
+  tableSkeletonIdentity: {
+    flex: 2.6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    minWidth: 0,
+  },
+  tableSkeletonDemo: {
+    flex: 2.0,
+    gap: theme.spacing.xs,
+    minWidth: 0,
+  },
+  tableSkeletonContact: {
+    flex: 1.9,
+    gap: theme.spacing.xs,
+    minWidth: 0,
+  },
+  tableSkeletonFlags: {
+    flex: 1.4,
+    minWidth: 0,
+  },
+  tableSkeletonActions: {
+    width: 396,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: theme.spacing.xs + 2,
+  },
+  tableSkeletonActionsCompact: {
+    width: 72,
   },
   offlineBanner: {
     flexDirection: 'row',
@@ -3287,8 +3736,42 @@ const styles = StyleSheet.create({
     borderRadius: theme.radii.lg,
     padding: theme.spacing.lg,
   },
+  searchToolbarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    width: '100%',
+    minWidth: 0,
+  },
   searchInput: {
     width: '100%',
+  },
+  searchInputFlex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  filterTriggerWrap: {
+    position: 'relative',
+    flexShrink: 0,
+  },
+  filterActiveBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: theme.radii.full,
+    backgroundColor: theme.colors.primary,
+    borderWidth: 2,
+    borderColor: theme.colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterActiveBadgeText: {
+    fontSize: theme.fontSizes.xs - 1,
+    lineHeight: theme.fontSizes.xs + 1,
+    textAlign: 'center',
   },
   toolbarRow: {
     flexDirection: 'row',
@@ -3340,7 +3823,6 @@ const styles = StyleSheet.create({
   cardRowDesktop: {
     flexDirection: 'row',
     alignItems: 'stretch',
-    justifyContent: 'space-between',
     gap: theme.spacing.lg,
     width: '100%',
     marginBottom: theme.spacing.lg,
@@ -3351,9 +3833,8 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.lg,
   },
   cardRowPlaceholder: {
-    flexBasis: '48.8%',
-    width: '48.8%',
-    maxWidth: '49%',
+    flex: 1,
+    minWidth: 0,
   },
   tableCard: {
     padding: 0,
@@ -3363,10 +3844,19 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     minWidth: '100%',
   },
+  tableScrollContentFit: {
+    width: '100%',
+    maxWidth: '100%',
+  },
   tableInner: {
     flex: 1,
     width: '100%',
-    minWidth: 1080,
+    minWidth: 1020,
+  },
+  tableInnerFit: {
+    minWidth: 0,
+    width: '100%',
+    maxWidth: '100%',
   },
   modalOverlay: {
     flex: 1,
@@ -3377,7 +3867,7 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.xl,
+    borderRadius: theme.radii.lg,
     padding: theme.spacing.xl,
     gap: theme.spacing.lg,
     width: '100%',
@@ -3419,7 +3909,15 @@ const styles = StyleSheet.create({
   formRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 10,
+    gap: theme.spacing.sm,
+  },
+  formRowStacked: {
+    flexDirection: 'column',
+    gap: theme.spacing.sm,
+  },
+  formFieldCol: {
+    flex: 1,
+    minWidth: 0,
   },
   inputLabel: {
     fontSize: theme.fontSizes.sm,
@@ -3888,86 +4386,94 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 4,
   },
+  registerFormContent: {
+    gap: theme.spacing.md,
+  },
+  registerSectionDivider: {
+    height: theme.sizes.borderWidth,
+    backgroundColor: theme.colors.borderLight,
+    marginTop: theme.spacing.xs,
+  },
+  registerSectionHeader: {
+    letterSpacing: 0.2,
+  },
+  registerCustomFieldGroup: {
+    gap: theme.spacing.sm,
+  },
+  registerModalFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
+    width: '100%',
+  },
   allergySectionCard: {
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
     borderRadius: theme.radii.md,
-    padding: theme.spacing.sm + 4,
+    padding: theme.spacing.md,
     backgroundColor: theme.colors.surfaceMuted,
-    gap: theme.spacing.xs,
+    gap: theme.spacing.sm,
   },
   allergySectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: theme.spacing.xs,
+    gap: theme.spacing.sm,
+    flexWrap: 'wrap',
   },
   allergySectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.xs,
+    gap: theme.spacing.sm,
   },
   triageRoutingBox: {
-    backgroundColor: theme.colors.primarySubtle,
+    backgroundColor: theme.colors.surfaceMuted,
     borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
+    borderColor: theme.colors.border,
     borderRadius: theme.radii.md,
-    padding: theme.spacing.sm + 4,
-    gap: theme.spacing.xs,
+    padding: theme.spacing.md,
+    gap: theme.spacing.md,
   },
-  triageRoutingTitle: {
-    fontSize: theme.fontSizes.xs,
-    fontWeight: '600',
-    color: theme.colors.primary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+  wrappingPillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
   },
   dualActionRow: {
+    flex: 1,
     flexDirection: 'row',
-    gap: theme.spacing.md,
-    marginTop: theme.spacing.xs,
-    paddingBottom: theme.spacing.md,
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: theme.spacing.sm,
   },
   dualActionBtn: {
-    flex: 1,
-  },
-  formSectionBox: {
-    gap: theme.spacing.xs,
+    minWidth: 140,
   },
   sectionHeaderBetween: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 4,
+    gap: theme.spacing.sm,
+    flexWrap: 'wrap',
   },
   sectionHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.xs,
+    gap: theme.spacing.sm,
   },
   additionalConditionsWrap: {
     marginTop: theme.spacing.xs,
+    gap: theme.spacing.xs,
+  },
+  additionalConditionsLabel: {
+    marginBottom: theme.spacing.xs,
   },
   quickChipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 6,
-  },
-  quickChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.colors.surfaceMuted,
-    borderColor: theme.colors.border,
-    borderWidth: 1,
-    borderRadius: theme.radii.full || 999,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    gap: 4,
-  },
-  quickChipActive: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primaryLight,
+    gap: theme.spacing.sm,
   },
   visitTypeGrid: {
     flexDirection: 'row',

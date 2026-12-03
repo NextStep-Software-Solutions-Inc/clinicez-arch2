@@ -19,6 +19,8 @@ public interface IPatientCommunicationsRepository
 
     Task<PatientMessage?> GetMessageByIdAsync(Guid messageId, CancellationToken ct = default);
 
+    Task<PatientMessage?> GetMessageByClientMessageIdAsync(Guid conversationId, Guid clientMessageId, CancellationToken ct = default);
+
     Task<PatientEligibilityGrant?> GetActiveGrantAsync(Guid patientId, string facilityId, DateTime now, CancellationToken ct = default);
 
     Task<IReadOnlyList<PatientEligibilityGrant>> GetActiveGrantsForPatientsAsync(
@@ -31,6 +33,12 @@ public interface IPatientCommunicationsRepository
     Task AddMessageAsync(PatientMessage message, CancellationToken ct = default);
 
     Task AddAttachmentAsync(PatientMessageAttachment attachment, CancellationToken ct = default);
+
+    Task<PatientMessageAttachment?> GetAttachmentByIdAsync(Guid attachmentId, CancellationToken ct = default);
+
+    Task<IReadOnlyList<PatientMessageAttachment>> GetAttachmentsByStorageKeysAsync(
+        IEnumerable<string> storageKeys,
+        CancellationToken ct = default);
 
     Task<long> GetNextSequenceForConversationAsync(Guid conversationId, CancellationToken ct = default);
 

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using ClinicEz.Shared.Exceptions;
 using ClinicEz.Patient.Application.Common.DTOs;
 using ClinicEz.Patient.Application.Common.Interfaces;
+using ClinicEz.Patient.Application.Features.Appointments;
 using ClinicEz.Patient.Application.Features.Home;
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Enums;
@@ -82,8 +83,9 @@ public sealed class PatientHomeService(
             patient.LastName,
             patient.BloodType?.ToString(),
             FormatBloodGroup(patient.BloodType),
-            patient.AvatarUrl,
-            unreadNotifications);
+            ClinicEz.Patient.Application.Common.Helpers.PatientAvatarUrlResolver.Resolve(patient),
+            unreadNotifications,
+            string.Equals(patient.UpdatedBy, "System:ClerkEmailReclaim", StringComparison.Ordinal));
 
         var visitedSteps = ParseVisitedSteps(patient.WelcomeVisitedStepsJson);
         var hasProfileData = patient.BloodType.HasValue || hasAllergies || hasEmergencyContacts;
@@ -258,15 +260,37 @@ public sealed class PatientHomeService(
         await db.SaveChangesAsync(ct);
 
         var clinic = await db.Clinics.AsNoTracking().FirstOrDefaultAsync(c => c.Id == appointment.ClinicId, ct);
-        var provider = await db.ClinicHealthcareProviders.AsNoTracking()
-            .FirstOrDefaultAsync(p => p.Id == appointment.ProviderId, ct);
+        var clinicProviders = appointment.ClinicId != Guid.Empty
+            ? await db.ClinicHealthcareProviders.AsNoTracking()
+                .Where(p => p.ClinicId == appointment.ClinicId)
+                .ToListAsync(ct)
+            : [];
+
+        var clinicDto = AppointmentProviderResolver.TryDeserializeSnapshot(appointment.RawJson);
+        BookingDraft? linkedDraft = null;
+        if (clinicDto?.DraftId is { } checkInDraftId && checkInDraftId != Guid.Empty)
+        {
+            linkedDraft = await db.BookingDrafts.AsNoTracking()
+                .FirstOrDefaultAsync(
+                    d => d.Id == checkInDraftId && d.PatientId == patientId && d.ClinicId == appointment.ClinicId,
+                    ct);
+        }
+
+        var resolvedProvider = AppointmentProviderResolver.ResolveProviderSnapshot(
+            appointment.ProviderId,
+            appointment.Status,
+            clinicProviders,
+            clinicDto,
+            linkedDraft,
+            legacyRawProviderName: ExtractJsonString(appointment.RawJson, "providerName"),
+            legacyRawProviderSpecialty: ExtractJsonString(appointment.RawJson, "providerSpecialty"));
 
         return new AppointmentCheckInResponseDto(
             appointment.Id,
             appointment.CheckedInAt.Value,
             appointment.Status.ToString(),
-            clinic?.Name ?? ExtractJsonString(appointment.RawJson, "clinicName") ?? "Network Clinic",
-            provider?.Name ?? ExtractJsonString(appointment.RawJson, "providerName") ?? "Attending Physician");
+            clinic?.Name ?? clinicDto?.ClinicName ?? ExtractJsonString(appointment.RawJson, "clinicName") ?? "Network Clinic",
+            resolvedProvider.Name);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -304,32 +328,65 @@ public sealed class PatientHomeService(
         var pastVisitsCount = Math.Max(pastAppointmentCount, consultationCount);
 
         var clinicIds = upcoming.Select(a => a.ClinicId).Where(id => id != Guid.Empty).Distinct().ToList();
-        var providerIds = upcoming.Select(a => a.ProviderId).Where(id => id != Guid.Empty).Distinct().ToList();
+        var snapshots = upcoming
+            .Select(a => AppointmentProviderResolver.TryDeserializeSnapshot(a.RawJson))
+            .ToList();
 
         var clinicsById = clinicIds.Count > 0
             ? await db.Clinics.AsNoTracking().Where(c => clinicIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct)
             : new Dictionary<Guid, Clinic>();
 
-        var providersById = providerIds.Count > 0
-            ? await db.ClinicHealthcareProviders.AsNoTracking().Where(p => providerIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct)
-            : new Dictionary<Guid, ClinicHealthcareProvider>();
+        var providersByClinicId = clinicIds.Count > 0
+            ? (await db.ClinicHealthcareProviders.AsNoTracking()
+                .Where(p => clinicIds.Contains(p.ClinicId))
+                .ToListAsync(ct))
+                .GroupBy(p => p.ClinicId)
+                .ToDictionary(g => g.Key, g => g.ToList())
+            : new Dictionary<Guid, List<ClinicHealthcareProvider>>();
 
-        var cards = upcoming.Select(a =>
+        var draftIds = snapshots
+            .Where(s => s?.DraftId is { } d && d != Guid.Empty)
+            .Select(s => s!.DraftId!.Value)
+            .Distinct()
+            .ToList();
+
+        var draftsById = draftIds.Count > 0
+            ? await db.BookingDrafts.AsNoTracking()
+                .Where(d => d.PatientId == patientId && draftIds.Contains(d.Id))
+                .ToDictionaryAsync(d => d.Id, ct)
+            : new Dictionary<Guid, BookingDraft>();
+
+        var cards = upcoming.Select((a, idx) =>
         {
             clinicsById.TryGetValue(a.ClinicId, out var clinic);
-            providersById.TryGetValue(a.ProviderId, out var provider);
+            providersByClinicId.TryGetValue(a.ClinicId, out var clinicProviders);
+            var clinicDto = snapshots[idx];
+
+            BookingDraft? linkedDraft = null;
+            if (clinicDto?.DraftId is { } draftId &&
+                draftsById.TryGetValue(draftId, out var candidateDraft) &&
+                candidateDraft.ClinicId == a.ClinicId)
+            {
+                linkedDraft = candidateDraft;
+            }
+
+            var resolvedProvider = AppointmentProviderResolver.ResolveProviderSnapshot(
+                a.ProviderId,
+                a.Status,
+                clinicProviders,
+                clinicDto,
+                linkedDraft,
+                legacyRawProviderName: ExtractJsonString(a.RawJson, "providerName"),
+                legacyRawProviderSpecialty: ExtractJsonString(a.RawJson, "providerSpecialty"));
 
             var clinicName = clinic?.Name
+                ?? clinicDto?.ClinicName
                 ?? ExtractJsonString(a.RawJson, "clinicName")
                 ?? "Clinic EZ Partner Center";
             var clinicAddress = clinic?.Address
                 ?? ExtractJsonString(a.RawJson, "clinicAddress");
-            var providerName = provider?.Name
-                ?? ExtractJsonString(a.RawJson, "providerName")
-                ?? a.Subject
-                ?? "Attending Specialist";
-            var providerSpecialty = provider?.Specialty
-                ?? ExtractJsonString(a.RawJson, "providerSpecialty")
+            var providerName = resolvedProvider.Name;
+            var providerSpecialty = resolvedProvider.Specialty
                 ?? a.ServiceType
                 ?? "General Practice";
 
@@ -338,10 +395,10 @@ public sealed class PatientHomeService(
                 a.ClinicId,
                 clinicName,
                 clinicAddress,
-                a.ProviderId,
+                resolvedProvider.Id,
                 providerName,
                 providerSpecialty,
-                provider?.AvatarUrl,
+                resolvedProvider.AvatarUrl,
                 a.ScheduledAt,
                 a.ScheduledAt.AddMinutes(-15),
                 a.DurationMinutes > 0 ? a.DurationMinutes : 30,

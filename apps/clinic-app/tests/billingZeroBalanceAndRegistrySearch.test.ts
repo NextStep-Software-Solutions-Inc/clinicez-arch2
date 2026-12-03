@@ -99,9 +99,10 @@ describe('Billing Zero-Balance Settlement & Patient Registry Search Suite', () =
       expect(billingContent).toContain('(amountToCollect <= 0 && balanceDue > 0)');
     });
 
-    test('1.2 PhilHealth settlement requires reference number before enabling settle button', () => {
-      expect(billingContent).toContain("(paymentMethod === 'PhilHealthKonsulta' && balanceDue === 0 && !referenceNumber.trim())");
-      expect(billingContent).toContain('Enter the PhilHealth transaction or claim number above to enable settlement.');
+    test('1.2 Non-cash payments (including PhilHealth) require reference number before enabling settle button', () => {
+      expect(billingContent).toContain('const isMissingRequiredReference = paymentReferenceRequired && !referenceNumber.trim();');
+      expect(billingContent).toContain('isMissingRequiredReference ||');
+      expect(billingContent).toContain('paymentReferenceCopy.settleBlockedHint');
     });
 
     test('1.3 Settle button title adjusts dynamically for PhilHealth zero-balance clearance', () => {
@@ -109,10 +110,10 @@ describe('Billing Zero-Balance Settlement & Patient Registry Search Suite', () =
       expect(billingContent).toContain('Settle & Issue PhilHealth Clearance · ₱0.00');
     });
 
-    test('1.4 handleSettlePayment permits ₱0.00 collection and validates PhilHealth reference number', () => {
+    test('1.4 handleSettlePayment permits ₱0.00 collection and validates reference number for all non-cash methods', () => {
       expect(billingContent).toContain('if (amountToCollect <= 0 && balanceDue > 0)');
-      expect(billingContent).toContain("if (paymentMethod === 'PhilHealthKonsulta' && !referenceNumber.trim())");
-      expect(billingContent).toContain('Enter a valid PhilHealth claim or transaction reference number to settle this account.');
+      expect(billingContent).toContain('if (requiresPaymentReference(paymentMethod) && !referenceNumber.trim())');
+      expect(billingContent).toContain('notify.warning(paymentReferenceCopy.toastTitle');
     });
 
     test('1.5 recordPayment is dispatched for ₱0.00 settlements when balanceDue === 0', () => {
@@ -137,10 +138,12 @@ describe('Billing Zero-Balance Settlement & Patient Registry Search Suite', () =
       expect(billingContent).toContain('350');
     });
 
-    test('2.2 Provides clear (X) icon button inside input to reset registry search query and results', () => {
+    test('2.2 Uses canonical SearchBar with built-in clear button and loading state to reset registry search query and results', () => {
+      expect(billingContent).toContain('<SearchBar');
       expect(billingContent).toContain('handleClearRegistrySearch');
-      expect(billingContent).toContain("rightIcon={registrySearch.trim().length > 0 ? 'x' : undefined}");
-      expect(billingContent).toContain('onRightIconPress={handleClearRegistrySearch}');
+      expect(billingContent).toContain('onClear={handleClearRegistrySearch}');
+      expect(billingContent).toContain('loading={isSearchingRegistry}');
+      expect(billingContent).not.toContain("rightIcon={registrySearch.trim().length > 0 ? 'x' : undefined}");
       expect(billingContent).toContain('registrySearchBtn');
     });
 

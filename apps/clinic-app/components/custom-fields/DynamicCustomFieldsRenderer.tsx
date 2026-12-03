@@ -220,6 +220,36 @@ export function getAvailableOptions(
 }
 
 /**
+ * Resolves the empty-state guidance text for Select fields when no options are currently available.
+ * Differentiates an unselected parent field from a selected parent value with no matching choices.
+ */
+export function getEmptySelectOptionsMessage(
+  field: ClinicCustomFieldDefinition,
+  values: Record<string, any>
+): string {
+  if (!field.conditionalOptionsJson) {
+    return 'No options configured.';
+  }
+
+  try {
+    const config: ConditionalOptionsConfig = JSON.parse(field.conditionalOptionsJson);
+    const rawParentVal = config.parentField ? values[config.parentField] : undefined;
+    const hasParentValue =
+      rawParentVal !== null &&
+      rawParentVal !== undefined &&
+      String(rawParentVal).trim() !== '';
+
+    if (hasParentValue) {
+      return 'No options available for the selected parent value.';
+    }
+  } catch {
+    // Malformed conditional options JSON falls through to default prompt
+  }
+
+  return 'Select a parent value first to view available options.';
+}
+
+/**
  * Sanitizes real-time numeric keyboard input by stripping non-numeric/non-decimal characters,
  * allowing at most one leading negative sign, and at most one decimal point.
  * Preserves interim typing inputs ('-', '.', '-.') so user typing is not blocked.
@@ -783,9 +813,7 @@ export default function DynamicCustomFieldsRenderer({
                 ) : (
                   <View style={styles.noOptionsContainer}>
                     <ThemedText variant="caption" color={theme.colors.textMuted}>
-                      {field.conditionalOptionsJson
-                        ? 'Select a parent value first to view available options.'
-                        : 'No options configured.'}
+                      {getEmptySelectOptionsMessage(field, values)}
                     </ThemedText>
                   </View>
                 )}

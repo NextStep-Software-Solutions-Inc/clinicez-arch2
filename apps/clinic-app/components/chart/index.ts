@@ -8,6 +8,7 @@ export {
   evaluateZScoreCategory,
   formatPhilHealthPin,
   formatBloodTypeLabel,
+  formatVitalsRecordedTimestamp,
   reconcileChartWithPatient,
 } from './PatientSummarySpine';
 export type { PatientSummarySpineProps, VitalsThresholdResult, UrgencyLevel } from './PatientSummarySpine';
@@ -24,7 +25,36 @@ export {
   popChartTabHistory,
   type ChartLayoutProps,
   type ChartLayoutOptionMeta,
+  type VitalsHistorySection,
 } from './types';
+
+export {
+  VitalsHistoryTab,
+  VitalsInsightsGrid,
+  VitalsTrendChart,
+  VitalsFlowsheetView,
+  VitalsRangesCompareView,
+  VitalsTimelineView,
+  VitalReadingDetailDrawer,
+  PhysicalExamHistoryView,
+  RosHistoryView,
+  LabAndNcdTrendsView,
+  SpecialtyHistoryView,
+} from './vitals';
+export type {
+  VitalsHistoryTabProps,
+  VitalsPresentationView,
+  VitalsInsightsGridProps,
+  VitalsTrendChartProps,
+  VitalsFlowsheetViewProps,
+  VitalsRangesCompareViewProps,
+  VitalsTimelineViewProps,
+  VitalReadingDetailDrawerProps,
+  PhysicalExamHistoryViewProps,
+  RosHistoryViewProps,
+  LabAndNcdTrendsViewProps,
+  SpecialtyHistoryViewProps,
+} from './vitals';
 
 export {
   CenteredModalChartLayout,
@@ -36,6 +66,17 @@ export { default as ChartLayoutSwitcher } from './ChartLayoutSwitcher';
 
 export { default as ExecutiveSummaryTab } from './ExecutiveSummaryTab';
 export type { ExecutiveSummaryTabProps } from './ExecutiveSummaryTab';
+
+export {
+  default as PatientOtcDispensingCard,
+  extractPatientOtcDispensingEntries,
+  resolvePatientOtcStatus,
+} from './PatientOtcDispensingCard';
+export type {
+  PatientOtcDispensingCardProps,
+  PatientChartDispensedEntry,
+  PatientOtcDispenseStatus,
+} from './PatientOtcDispensingCard';
 
 export { default as EncountersTimelineTab } from './EncountersTimelineTab';
 export type { EncountersTimelineTabProps } from './EncountersTimelineTab';

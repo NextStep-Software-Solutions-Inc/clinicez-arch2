@@ -247,7 +247,7 @@ export default function MobileBottomTabBar({
               <View style={styles.sheetHeader}>
                 <View style={styles.sheetHeaderText}>
                   <ThemedText variant="title" style={styles.sheetTitle}>
-                    More modules
+                    More Modules
                   </ThemedText>
                   <ThemedText variant="small" color={theme.colors.textMuted}>
                     Quick access to clinic management tools
@@ -374,7 +374,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   iconWrapperActive: {
-    backgroundColor: theme.colors.primaryLight,
+    backgroundColor: theme.colors.primarySubtle,
     ...theme.shadows.brandSubtle,
   },
   tabLabel: applyFontFamily({
@@ -451,7 +451,6 @@ const styles = StyleSheet.create({
   sheetItemActive: {
     backgroundColor: theme.colors.primaryLighter,
     borderColor: theme.colors.primaryBorder,
-    ...theme.shadows.brandSubtle,
   },
   sheetItemHovered: {
     backgroundColor: theme.colors.surfaceSubtle,

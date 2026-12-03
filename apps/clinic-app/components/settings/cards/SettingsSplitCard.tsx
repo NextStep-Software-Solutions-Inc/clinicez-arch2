@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, useWindowDimensions } from 'react-native';
 import ThemedText from '../../ui/ThemedText';
 import Badge, { type BadgeVariant } from '../../ui/Badge';
 import Icon, { type IconName } from '../../ui/Icon';
@@ -25,8 +25,10 @@ export interface SettingsSplitCardProps {
 }
 
 /**
- * Split Context Left + 2-Column Form Grid Right card archetype.
- * Keeps form inputs compact and readable while presenting contextual guidance on the left.
+ * Lightweight Split Context + Form Grid Settings card archetype.
+ * - Matches canonical `CardHeader` icon pill (`32x32`, `primarySubtle`, `iconSm`, top-aligned beside `h3` title).
+ * - Desktop (>= 1024px): clean editorial 2-column split (left summary + right form).
+ * - Tablet & Mobile (< 1024px): stacks header cleanly above full-width form controls.
  */
 export default function SettingsSplitCard({
   icon,
@@ -43,6 +45,9 @@ export default function SettingsSplitCard({
   testID,
   children,
 }: SettingsSplitCardProps) {
+  const { width } = useWindowDimensions();
+  const isStacked = width < 1024;
+
   return (
     <Card style={styles.card} testID={testID}>
       <CardContent>
@@ -56,27 +61,35 @@ export default function SettingsSplitCard({
             onRetry={onRetryError}
           />
         ) : (
-          <View style={styles.splitRow}>
-            {/* Left Context Summary Column */}
-            <View style={styles.contextCol}>
-              <View style={styles.contextHeader}>
-                <View style={styles.iconWrap}>
-                  <Icon name={icon} size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
+          <View style={[styles.splitRow, isStacked && styles.splitRowStacked]}>
+            {/* Context Summary Column / Stacked Header */}
+            <View style={[styles.contextCol, isStacked && styles.contextColStacked]}>
+              <View style={styles.contextRow}>
+                <View style={styles.iconPill}>
+                  <Icon name={icon} size={theme.sizes.iconSm} color={theme.colors.primary} />
                 </View>
-                {badgeLabel ? (
-                  <Badge label={badgeLabel} variant={badgeVariant} size="sm" />
-                ) : null}
+                <View style={styles.contextTextCol}>
+                  <View style={styles.titleBadgeRow}>
+                    <ThemedText variant="h3" color={theme.colors.text} style={styles.titleText}>
+                      {title}
+                    </ThemedText>
+                    {badgeLabel ? (
+                      <Badge label={badgeLabel} variant={badgeVariant} size="sm" />
+                    ) : null}
+                  </View>
+                  <ThemedText
+                    variant="caption"
+                    color={theme.colors.textMuted}
+                    style={styles.subtitle}
+                  >
+                    {subtitle}
+                  </ThemedText>
+                </View>
               </View>
-              <ThemedText variant="bodyBold" color={theme.colors.text}>
-                {title}
-              </ThemedText>
-              <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.subtitle}>
-                {subtitle}
-              </ThemedText>
             </View>
 
-            {/* Right 2-Column Form Grid */}
-            <View style={styles.formCol}>
+            {/* Form Controls Column */}
+            <View style={[styles.formCol, isStacked && styles.formColStacked]}>
               <View style={styles.formBody}>{children}</View>
               {footer ? <View style={styles.footerRow}>{footer}</View> : null}
             </View>
@@ -92,48 +105,69 @@ const styles = StyleSheet.create({
     width: '100%',
     minWidth: 0,
     alignSelf: 'stretch',
+    borderColor: theme.colors.borderLight,
   },
   splitRow: {
     width: '100%',
     minWidth: 0,
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: theme.spacing.xl,
     alignItems: 'flex-start',
   },
+  splitRowStacked: {
+    flexDirection: 'column',
+    gap: theme.spacing.md,
+  },
   contextCol: {
-    flexGrow: 0,
-    flexShrink: 1,
-    flexBasis: 240,
-    minWidth: 200,
-    maxWidth: '100%',
-    gap: theme.spacing.xs,
+    width: 268,
+    flexShrink: 0,
   },
-  contextHeader: {
+  contextColStacked: {
+    width: '100%',
+    paddingBottom: theme.spacing.sm,
+    borderBottomWidth: theme.sizes.borderWidth,
+    borderBottomColor: theme.colors.borderLight,
+  },
+  contextRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: theme.spacing.sm,
-    marginBottom: theme.spacing.xs,
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm + 2,
   },
-  iconWrap: {
-    width: 36,
-    height: 36,
+  iconPill: {
+    width: theme.sizes.controlSm,
+    height: theme.sizes.controlSm,
     borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.primaryLight,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
+    backgroundColor: theme.colors.primarySubtle,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+    marginTop: 1,
+  },
+  contextTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  titleBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs + 2,
+  },
+  titleText: {
+    flexShrink: 1,
   },
   subtitle: {
     lineHeight: 18,
   },
   formCol: {
     flex: 1,
-    flexBasis: 320,
     minWidth: 0,
     gap: theme.spacing.md,
+  },
+  formColStacked: {
+    width: '100%',
+    flex: 0,
   },
   formBody: {
     width: '100%',
@@ -143,7 +177,7 @@ const styles = StyleSheet.create({
   footerRow: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    paddingTop: theme.spacing.xs,
+    paddingTop: theme.spacing.sm,
     borderTopWidth: theme.sizes.borderWidth,
     borderTopColor: theme.colors.borderLight,
   },

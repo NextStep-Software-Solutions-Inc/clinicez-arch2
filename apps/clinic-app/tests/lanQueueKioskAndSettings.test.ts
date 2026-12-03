@@ -176,23 +176,23 @@ describe('Milestone 4: Clinic-App LAN Queue Kiosk & Route Detection', () => {
       expect(isGuidOrUuid(undefined)).toBe(false);
     });
 
-    test('resolveTvDisplaySlugs NEVER outputs a UUID/GUID even if settings contain tenantId', () => {
+    test('resolveTvDisplaySlugs NEVER outputs a UUID/GUID or fabricates duplicate slugs when tenantSlug is missing', () => {
       // Case 1: settings has tenantId (UUID) but no tenantSlug, and ctx has facilitySlug "nextstep"
       const result1 = resolveTvDisplaySlugs(
         { tenantId: sampleGuid, tenantSlug: null, facilitySlug: null },
         { facilitySlug: 'nextstep', tenantSlug: null }
       );
-      expect(result1.tenantSlug).toBe('nextstep');
+      expect(result1.tenantSlug).toBe('');
       expect(result1.facilitySlug).toBe('nextstep');
       expect(isGuidOrUuid(result1.tenantSlug)).toBe(false);
       expect(isGuidOrUuid(result1.facilitySlug)).toBe(false);
 
-      // Case 2: settings has tenantSlug as a GUID (misconfigured)
+      // Case 2: settings has tenantSlug as a GUID (misconfigured) — never promotes facilitySlug into tenantSlug
       const result2 = resolveTvDisplaySlugs(
         { tenantId: sampleGuid, tenantSlug: sampleGuid, facilitySlug: 'lobby' },
         null
       );
-      expect(result2.tenantSlug).toBe('lobby'); // Promoted from facilitySlug since tenantSlug was invalid GUID!
+      expect(result2.tenantSlug).toBe('');
       expect(result2.facilitySlug).toBe('lobby');
       expect(isGuidOrUuid(result2.tenantSlug)).toBe(false);
 

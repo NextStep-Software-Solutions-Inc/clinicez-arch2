@@ -96,8 +96,8 @@ export default function MedicalCertificateDetailScreen({ route }: Props) {
         <ProfileReadOnlyField label="Doctor" value={certificate.doctorName} />
         <ProfileReadOnlyField label="Doctor PRC licence" value={certificate.doctorPrcLicense} />
         <ProfileReadOnlyField label="Valid" value={validity(certificate.validFrom, certificate.validTo)} />
-        <ProfileReadOnlyField label="Diagnosis" value={certificate.diagnosis} />
-        <ProfileReadOnlyField label="Remarks" value={certificate.remarks} />
+        <ProfileReadOnlyField label="Diagnosis" value={certificate.diagnosis} markdown />
+        <ProfileReadOnlyField label="Remarks" value={certificate.remarks} markdown />
       </Card>
 
       {verificationUrl ? (

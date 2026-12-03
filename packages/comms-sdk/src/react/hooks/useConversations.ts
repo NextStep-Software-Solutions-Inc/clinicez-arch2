@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  isConversationClosed,
+  mergeConversationUpdate,
+  normalizeCreatedConversation,
+  TERMINAL_CONVERSATION_STATUSES
+} from '../../core/conversationFilters';
 import { ConversationDto, ConversationScope, ParticipantDto } from '../../core/types';
 import { useCommsContext } from '../CommsContext';
-import { resolveCommsAuthHeaders } from '../internal/authHeaders';
+import { coalesceCommsGet, resolveCommsAuthHeaders } from '../internal/authHeaders';
 import {
   ConversationsFilterOptions,
   ConversationScopeFilter,
@@ -41,6 +47,9 @@ export function useConversations(
   const [conversations, setConversations] = useState<ConversationDto[]>([]);
   const conversationsRef = useRef<ConversationDto[]>(conversations);
   conversationsRef.current = conversations;
+  const activeTicketRef = useRef(activeTicket);
+  activeTicketRef.current = activeTicket;
+  const lastFetchedAtRef = useRef<number>(0);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -66,25 +75,28 @@ export function useConversations(
     try {
       if (baseUrl) {
         const cleanBase = baseUrl.replace(/\/$/, '');
-        const headers = await resolveCommsAuthHeaders(activeTicket, refreshTicket);
         const params = new URLSearchParams();
         if (facilityId) params.append('facilityId', facilityId);
-        if (scope && scope !== 'All' && scope !== 'Archived' && !Array.isArray(scope)) {
+        if (scope && scope !== 'All' && scope !== 'Unread' && scope !== 'Archived' && !Array.isArray(scope)) {
           params.append('scope', scope);
         }
         const queryString = params.toString();
         const url = `${cleanBase}/api/v1/comms/conversations${queryString ? `?${queryString}` : ''}`;
-        const res = await fetch(url, {
-          method: 'GET',
-          headers
+        const data = await coalesceCommsGet(client, url, async () => {
+          const headers = await resolveCommsAuthHeaders(activeTicketRef.current, refreshTicket);
+          const res = await fetch(url, {
+            method: 'GET',
+            headers
+          });
+          if (!res.ok) {
+            throw new Error(`Failed to fetch conversations: ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`);
+          }
+          return res.json();
         });
-        if (!res.ok) {
-          throw new Error(`Failed to fetch conversations: ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`);
-        }
-        const data = await res.json();
         if (Array.isArray(data)) {
           setConversations(data);
         }
+        lastFetchedAtRef.current = Date.now();
       }
       setError(null);
     } catch (err: any) {
@@ -93,7 +105,7 @@ export function useConversations(
       setIsRefreshing(false);
       setIsLoading(false);
     }
-  }, [activeTicket, baseUrl, facilityId, refreshTicket, scope]);
+  }, [baseUrl, client, facilityId, refreshTicket, scope]);
 
   useEffect(() => {
     refresh().catch(() => {});
@@ -386,7 +398,7 @@ export function useConversations(
     const unsubCreated = client.events.on('conversationCreated', (conv) => {
       setConversations((prev) => {
         if (prev.some((c) => c.id === conv.id)) return prev;
-        return [conv, ...prev];
+        return [normalizeCreatedConversation(conv, staffId), ...prev];
       });
     });
 
@@ -394,7 +406,33 @@ export function useConversations(
       const targetId = conv.id || (conv as { conversationId?: string }).conversationId;
       if (!targetId) return;
       setConversations((prev) =>
-        prev.map((c) => (c.id === targetId ? { ...c, ...conv, id: c.id } : c))
+        prev.map((c) => (c.id === targetId ? mergeConversationUpdate(c, conv, staffId) : c))
+      );
+    });
+
+    const unsubThreadState = client.events.on('threadStateChanged', (payload) => {
+      if (!payload.conversationId) return;
+      const isTerminal = TERMINAL_CONVERSATION_STATUSES.has(payload.newStatus);
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === payload.conversationId
+            ? {
+                ...c,
+                status: payload.newStatus,
+                triageDisposition:
+                  payload.disposition !== undefined ? payload.disposition : c.triageDisposition,
+                assignedStaffId:
+                  payload.assignedStaffId !== undefined
+                    ? payload.assignedStaffId
+                    : c.assignedStaffId,
+                assignedStaffName:
+                  payload.assignedStaffName !== undefined
+                    ? payload.assignedStaffName
+                    : c.assignedStaffName,
+                closedAtUtc: isTerminal ? (c.closedAtUtc ?? new Date().toISOString()) : null,
+              }
+            : c
+        )
       );
     });
 
@@ -405,7 +443,7 @@ export function useConversations(
             const isDuplicateSeq = c.lastSeq > 0 && msg.seq > 0 && msg.seq <= c.lastSeq;
             const isOwn = Boolean(msg.senderId && staffId && msg.senderId === staffId);
             const currentUnread = c.unreadCount ?? 0;
-            const shouldIncrementUnread = !isDuplicateSeq && !isOwn && c.status !== 'Closed';
+            const shouldIncrementUnread = !isDuplicateSeq && !isOwn && !isConversationClosed(c);
             return {
               ...c,
               lastMessageAtUtc: msg.sentAtUtc,
@@ -421,7 +459,7 @@ export function useConversations(
     });
 
     const unsubState = client.events.on('connectionStateChanged', (state) => {
-      if (state === 'Connected') {
+      if (state === 'Connected' && Date.now() - lastFetchedAtRef.current > 2000) {
         refresh().catch(() => {});
       }
     });
@@ -431,6 +469,7 @@ export function useConversations(
     return () => {
       unsubCreated();
       unsubUpdated();
+      unsubThreadState();
       unsubMsg();
       unsubState();
     };
@@ -442,14 +481,16 @@ export function useConversations(
   // below exclude Closed threads unless scope === 'Archived'.
   const filteredConversations = useMemo(() => {
     const explicitlyIncludesClosed =
-      filter.status === 'Closed' ||
-      (Array.isArray(filter.status) && filter.status.includes('Closed'));
+      (filter.status && !Array.isArray(filter.status) && TERMINAL_CONVERSATION_STATUSES.has(filter.status)) ||
+      (Array.isArray(filter.status) && filter.status.some((s) => TERMINAL_CONVERSATION_STATUSES.has(s)));
 
     return conversations.filter((c) => {
       if (scope === 'Archived') {
-        if (c.status !== 'Closed') return false;
+        if (!isConversationClosed(c)) return false;
+      } else if (scope === 'Unread') {
+        if (isConversationClosed(c) || (c.unreadCount ?? 0) <= 0) return false;
       } else if (scope && scope !== 'All') {
-        if (!explicitlyIncludesClosed && c.status === 'Closed') return false;
+        if (!explicitlyIncludesClosed && isConversationClosed(c)) return false;
         if (Array.isArray(scope)) {
           if (!scope.includes(c.scope)) return false;
         } else if (c.scope !== scope) {
@@ -487,7 +528,7 @@ export function useConversations(
       PatientFacility: 0
     };
     for (const c of filteredConversations) {
-      if (scope !== 'Archived' && c.status === 'Closed') continue;
+      if (scope !== 'Archived' && isConversationClosed(c)) continue;
       const u = c.unreadCount ?? 0;
       if (u > 0 && counts[c.scope] !== undefined) {
         counts[c.scope] += u;
@@ -498,7 +539,7 @@ export function useConversations(
 
   const totalUnreadCount = useMemo(() => {
     return filteredConversations.reduce((sum, c) => {
-      if (scope !== 'Archived' && c.status === 'Closed') return sum;
+      if (scope !== 'Archived' && isConversationClosed(c)) return sum;
       return sum + (c.unreadCount ?? 0);
     }, 0);
   }, [filteredConversations, scope]);

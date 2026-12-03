@@ -1,12 +1,21 @@
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigation, navigationRef } from './navigation/Navigation';
 import { linking } from './navigation/linking';
+import {
+  capturePendingDeepLinkFromWindow,
+  consumePendingRedirectPath,
+  extractMainDeepLinkPath,
+  getPendingRedirectPath,
+  isNavigationStateAtPath,
+  resolvePendingRedirectTarget,
+  setPendingRedirectPath,
+} from './navigation/pendingRedirect';
 import WebShell from 'components/ui/WebShell';
 import { useOTAUpdate } from 'hooks/useOTAUpdate';
 import { ThemeProvider } from "@react-navigation/native";
 import { useFonts } from 'expo-font';
-import { ActivityIndicator, ColorValue, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, ColorValue, Linking, Platform, StyleSheet, View } from 'react-native';
 import { AppThemeProvider, useAppTheme } from 'contexts/ThemeContext';
 import { buildNavigationTheme } from './constants/navigationTheme';
 import { fontAssets, setCustomFontsAvailable } from './constants/fonts';
@@ -26,9 +35,11 @@ import { tokenCache } from '@clerk/expo/token-cache';
 import { resourceCache } from '@clerk/expo/resource-cache'
 import DatabaseProvider from 'components/DatabaseProvider';
 import SyncManager from 'components/SyncManager';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OfflineAlertProvider } from 'contexts/OfflineAlertContext';
-import { useIsLocked } from 'hooks/useNavState';
+import { useIsLocked, useIsMainReady, useResolvedNavAccess } from 'hooks/useNavState';
+import SessionExpiredBanner from 'components/auth/SessionExpiredBanner';
+import LoadingScreen from './navigation/screens/Loading.screen';
 import LockScreen from './navigation/screens/Lock.screen';
 import UnlockScreen from './navigation/screens/Unlock.screen';
 import * as ExpoNotifications from 'expo-notifications';
@@ -104,6 +115,10 @@ if (Platform.OS !== 'web') {
 }
 
 if (Platform.OS === 'web' && typeof window !== 'undefined') {
+  // Capture any deep-link target (e.g. /appointments) before React Navigation mounts
+  // or redirects unauthenticated visitors to Onboarding/Auth.
+  capturePendingDeepLinkFromWindow(linking.config);
+
   if (typeof document !== 'undefined' && !document.querySelector('link[rel="manifest"]')) {
     const link = document.createElement('link');
     link.rel = 'manifest';
@@ -149,16 +164,140 @@ function OTAUpdater() {
   return null;
 }
 
+function NativeSessionExpiredBanner() {
+  const isMainReady = useIsMainReady();
+  const isLocked = useIsLocked();
+  const { isSessionExpired } = useAuth();
+  const insets = useSafeAreaInsets();
+
+  if (Platform.OS === 'web' || !isMainReady || isLocked || !isSessionExpired) {
+    return null;
+  }
+
+  return <SessionExpiredBanner topInset={insets.top} />;
+}
+
 function AppWithTheme() {
   const theme = useAppTheme();
-  const { showUserNotFoundAlert, setShowUserNotFoundAlert, userId, logout, getToken, internalPatientId } = useAuth();
+  const {
+    showUserNotFoundAlert,
+    setShowUserNotFoundAlert,
+    userId,
+    logout,
+    getToken,
+    internalPatientId,
+    isReauthenticating,
+  } = useAuth();
   const { user } = useUser();
+  const navAccess = useResolvedNavAccess();
+  const isMainReadyForPlatform =
+    Platform.OS === 'web' ? navAccess.isMainReadyWeb : navAccess.isMainReady;
+  const isUnauthenticatedForPlatform =
+    Platform.OS === 'web' ? navAccess.isUnauthenticatedWeb : navAccess.isInAuthFlow;
+
+  // Defer mounting Navigation until initial hydration finishes so `useLinking`
+  // never overwrites an incoming web deep-link (e.g. `/appointments`) with `/loading`.
+  const [hasCompletedInitialBoot, setHasCompletedInitialBoot] = useState(!navAccess.isAppLoading);
+  const [isNavReady, setIsNavReady] = useState(false);
+  const [navStateTick, setNavStateTick] = useState(0);
+  const hasRedirectedToLoginRef = useRef(false);
+
+  useEffect(() => {
+    if (!navAccess.isAppLoading && !hasCompletedInitialBoot) {
+      setHasCompletedInitialBoot(true);
+    }
+  }, [navAccess.isAppLoading, hasCompletedInitialBoot]);
+
+  // Capture native deep links received before Main is accessible (e.g. cold boot while signed out).
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    const recordNativeUrl = (url: string | null) => {
+      if (!url || isMainReadyForPlatform) return;
+      const extracted = extractMainDeepLinkPath(url, linking.config);
+      if (extracted) {
+        setPendingRedirectPath(extracted);
+      }
+    };
+
+    Linking.getInitialURL().then(recordNativeUrl).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => recordNativeUrl(url));
+    return () => sub.remove();
+  }, [isMainReadyForPlatform]);
+
+  // Redirect unauthenticated deep-link visitors directly to Login once on web,
+  // and replay the pending Main deep-link as soon as Main becomes mounted and ready.
+  useEffect(() => {
+    if (!hasCompletedInitialBoot || navAccess.isAppLoading || !isNavReady || !navigationRef.isReady()) {
+      return;
+    }
+
+    const rootState = navigationRef.getRootState();
+    const routeNames = rootState?.routeNames ?? [];
+
+    if (isMainReadyForPlatform) {
+      hasRedirectedToLoginRef.current = false;
+      if (!routeNames.includes('Main')) return;
+
+      const pendingPath = getPendingRedirectPath();
+      if (!pendingPath) return;
+
+      const targetPath = consumePendingRedirectPath();
+      if (!targetPath) return;
+
+      if (isNavigationStateAtPath(rootState, targetPath, linking.config, linking.getPathFromState)) {
+        return;
+      }
+
+      const target = resolvePendingRedirectTarget(targetPath, linking.config);
+      if (!target) return;
+
+      if (target.action) {
+        navigationRef.dispatch(target.action);
+      } else {
+        navigationRef.resetRoot(target.state as any);
+      }
+      return;
+    }
+
+    if (
+      Platform.OS === 'web' &&
+      isUnauthenticatedForPlatform &&
+      !isReauthenticating &&
+      !hasRedirectedToLoginRef.current &&
+      getPendingRedirectPath() &&
+      routeNames.includes('Auth')
+    ) {
+      hasRedirectedToLoginRef.current = true;
+      const activeRootRoute = rootState?.routes?.[rootState.index ?? 0]?.name;
+      if (activeRootRoute !== 'Auth') {
+        navigationRef.navigate('Auth', { screen: 'Login' });
+      }
+    }
+  }, [
+    hasCompletedInitialBoot,
+    navAccess.isAppLoading,
+    isNavReady,
+    navStateTick,
+    isMainReadyForPlatform,
+    isUnauthenticatedForPlatform,
+    isReauthenticating,
+  ]);
 
   const selectedTheme = useMemo(() => buildNavigationTheme(theme), [theme]);
 
   const getCommsTicket = useCallback(async () => {
     return communicationsService.getCommsTicket(getToken);
   }, [getToken]);
+
+  const handleNavReady = useCallback(() => {
+    setIsNavReady(true);
+    setNavStateTick((t) => t + 1);
+  }, []);
+
+  const handleNavStateChange = useCallback(() => {
+    setNavStateTick((t) => t + 1);
+  }, []);
 
   return (
     <>
@@ -180,7 +319,18 @@ function AppWithTheme() {
                     options={{ autoConnect: false }}
                   >
                     <WebShell>
-                      <Navigation ref={navigationRef} theme={selectedTheme} linking={linking} />
+                      <NativeSessionExpiredBanner />
+                      {!hasCompletedInitialBoot ? (
+                        <LoadingScreen />
+                      ) : (
+                        <Navigation
+                          ref={navigationRef}
+                          theme={selectedTheme}
+                          linking={linking}
+                          onReady={handleNavReady}
+                          onStateChange={handleNavStateChange}
+                        />
+                      )}
                       <LockOverlay backgroundColor={selectedTheme.colors.background} />
                     </WebShell>
                     <DialogHost />

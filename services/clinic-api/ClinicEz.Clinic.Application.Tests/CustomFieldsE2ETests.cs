@@ -1123,5 +1123,102 @@ public class CustomFieldsE2ETests
             .WithMessage("Machine key must contain only lowercase alphanumeric characters and underscores.");
     }
 
+    [Fact]
+    public async Task Issue317_CreateCustomField_DuplicateActiveLabelOrCrossEntityTypeKey_ShouldThrowConflictException()
+    {
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var repo = TestDbHelper.CreateRepository<CustomFieldDefinition>(context, sieve);
+        var createHandler = new CreateCustomFieldDefinitionCommandHandler(repo, uow, _clinicContext);
+
+        await createHandler.Handle(new CreateCustomFieldDefinitionCommand(
+            FieldKey: "program",
+            Label: "Degree / Academic Program",
+            DataType: CustomFieldDataType.Select,
+            EntityType: "Patient"
+        ), CancellationToken.None);
+
+        // Different machine key (`degree_program`) under `ClinicPatient` with the same label must be rejected
+        var duplicateLabelAct = () => createHandler.Handle(new CreateCustomFieldDefinitionCommand(
+            FieldKey: "degree_program",
+            Label: "  degree /  academic program  ",
+            DataType: CustomFieldDataType.Select,
+            EntityType: "ClinicPatient"
+        ), CancellationToken.None);
+        await duplicateLabelAct.Should().ThrowAsync<ConflictException>()
+            .WithMessage("*label*already exists*");
+
+        // Same machine key under `ClinicPatient` when `Patient` already owns it must be rejected
+        var crossEntityKeyAct = () => createHandler.Handle(new CreateCustomFieldDefinitionCommand(
+            FieldKey: "program",
+            Label: "Alternate Program Label",
+            DataType: CustomFieldDataType.Select,
+            EntityType: "ClinicPatient"
+        ), CancellationToken.None);
+        await crossEntityKeyAct.Should().ThrowAsync<ConflictException>()
+            .WithMessage("A custom field with this machine key already exists.");
+    }
+
+    [Fact]
+    public async Task Issue317_UpdateCustomField_DuplicateActiveLabel_ShouldThrowConflictException()
+    {
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var repo = TestDbHelper.CreateRepository<CustomFieldDefinition>(context, sieve);
+        var createHandler = new CreateCustomFieldDefinitionCommandHandler(repo, uow, _clinicContext);
+        var updateHandler = new UpdateCustomFieldDefinitionCommandHandler(repo, uow);
+
+        await createHandler.Handle(new CreateCustomFieldDefinitionCommand(
+            FieldKey: "program",
+            Label: "Degree / Academic Program",
+            DataType: CustomFieldDataType.Select,
+            EntityType: "Patient"
+        ), CancellationToken.None);
+
+        var other = await createHandler.Handle(new CreateCustomFieldDefinitionCommand(
+            FieldKey: "minor_track",
+            Label: "Minor Track",
+            DataType: CustomFieldDataType.Text,
+            EntityType: "ClinicPatient"
+        ), CancellationToken.None);
+
+        var act = () => updateHandler.Handle(new UpdateCustomFieldDefinitionCommand(
+            Id: other.Id,
+            Label: "Degree / Academic Program",
+            DataType: CustomFieldDataType.Text,
+            IsActive: true
+        ), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ConflictException>()
+            .WithMessage("*label*already exists*");
+    }
+
+    [Fact]
+    public async Task Issue317_InstallTemplate_ReconcilesExistingDegreeProgramAliasWithoutCreatingDuplicate()
+    {
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var repo = TestDbHelper.CreateRepository<CustomFieldDefinition>(context, sieve);
+        var createHandler = new CreateCustomFieldDefinitionCommandHandler(repo, uow, _clinicContext);
+        var installHandler = new InstallCustomFieldTemplateCommandHandler(repo, uow, _clinicContext);
+
+        // Pre-seed legacy `degree_program` field under `ClinicPatient` before installing `university_ustp`
+        await createHandler.Handle(new CreateCustomFieldDefinitionCommand(
+            FieldKey: "degree_program",
+            Label: "Degree / Academic Program",
+            DataType: CustomFieldDataType.Select,
+            EntityType: "ClinicPatient",
+            OptionsJson: "[\"BS Civil Engineering\"]"
+        ), CancellationToken.None);
+
+        var installed = await installHandler.Handle(
+            new InstallCustomFieldTemplateCommand("university_ustp", "Patient"),
+            CancellationToken.None);
+
+        var programFields = installed.Where(f =>
+            string.Equals(f.Label, "Degree / Academic Program", StringComparison.OrdinalIgnoreCase)).ToList();
+        programFields.Should().HaveCount(1);
+        programFields[0].FieldKey.Should().Be("program");
+        programFields[0].ConditionalOptionsJson.Should().Contain("\"parentField\":\"college\"");
+        installed.Should().NotContain(f => f.FieldKey == "degree_program");
+    }
+
     #endregion
 }

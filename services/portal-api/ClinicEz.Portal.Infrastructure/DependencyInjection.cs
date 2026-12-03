@@ -48,11 +48,16 @@ public static class DependencyInjection
     {
         // No built-in secrets or endpoints: outside Development a missing value stops the start-up.
         RequiredSettings.EnsureConfigured(configuration, env,
-            "ConnectionStrings:DefaultConnection", "Clerk:Authority", "Xendit:SecretKey", "Xendit:CallbackToken", "ClaimToken:SigningKey");
+            "ConnectionStrings:DefaultConnection", "Clerk:Authority", "Clerk:SecretKey", "Xendit:SecretKey", "Xendit:CallbackToken", "ClaimToken:SigningKey");
 
         var connectionString = configuration.GetConnectionString("DefaultConnection");
+        var clerkSecretKey = configuration["Clerk:SecretKey"]?.Trim();
+        if (string.IsNullOrWhiteSpace(clerkSecretKey))
+        {
+            throw new InvalidOperationException("Clerk SecretKey is missing.");
+        }
 
-        services.AddSingleton(new ClerkBackendApi(bearerAuth: configuration["Clerk:SecretKey"] ?? throw new InvalidOperationException("Clerk SecretKey is missing.")));
+        services.AddSingleton(new ClerkBackendApi(bearerAuth: clerkSecretKey));
 
         services.AddHttpContextAccessor();
 
@@ -102,7 +107,13 @@ public static class DependencyInjection
         services.AddScoped<ClinicEz.Portal.Application.Features.Ownership.IOwnershipPolicy, ClinicEz.Portal.Application.Features.Ownership.OwnershipPolicy>();
         services.AddScoped<IClerkMetadataSync, ClerkMetadataSync>();
         services.AddScoped<IClerkPasswordService, ClerkPasswordService>();
-        services.AddScoped<IClerkUserLookup, ClerkUserLookup>();
+        services.AddHttpClient<IClerkUserLookup, ClerkUserLookup>(client =>
+        {
+            client.BaseAddress = new Uri("https://api.clerk.com/v1/");
+            client.Timeout = TimeSpan.FromSeconds(10);
+            client.DefaultRequestHeaders.Authorization =
+                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", clerkSecretKey);
+        });
         // The key ring protects the PhilHealth credentials stored per branch, so it is persisted to the database via EF Core.
         services.AddPersistentDataProtection<ApplicationDbContext>(configuration, env, "ClinicEz.Portal");
 
@@ -186,6 +197,7 @@ public static class DependencyInjection
             .Handle<PractitionerVerificationRequestedPayload, PractitionerVerificationRequestedHandler>(InteropTypes.PractitionerVerificationRequested)
             .Handle<GuestTeleconsultInviteIssuedPayload, GuestTeleconsultInviteIssuedHandler>(InteropTypes.GuestTeleconsultInviteIssued)
             .Handle<GuestTeleconsultInviteRevokedPayload, GuestTeleconsultInviteRevokedHandler>(InteropTypes.GuestTeleconsultInviteRevoked)
+            .Handle<CommsCallStateChangedPayload, CommsCallStateChangedPortalHandler>(InteropTypes.CommsCallStateChanged)
             .Handle<MediaUsageRecordedPayload, MediaUsageRecordedHandler>(InteropTypes.MediaUsageRecorded)
             .Respond<PhilHealthConfigRequestedPayload, PhilHealthConfigRespondedPayload, PhilHealthConfigRequestedResponder>(
                 InteropTypes.PhilHealthConfigRequested, InteropTypes.PhilHealthConfigResponded)
@@ -196,7 +208,9 @@ public static class DependencyInjection
             .Respond<PractitionerVerificationUpdateRequestedPayload, VerificationUpdateRespondedPayload, PractitionerVerificationUpdateRequestedResponder>(
                 InteropTypes.PractitionerVerificationUpdateRequested, InteropTypes.PractitionerVerificationUpdateResponded)
             .HandleReply(InteropTypes.YakapSubmissionResponded)
-            .HandleReply(InteropTypes.VerificationEvidenceResponded));
+            .HandleReply(InteropTypes.VerificationEvidenceResponded)
+            .HandleReply(InteropTypes.PatientIdentityDirectoryResponded)
+            .HandleReply(InteropTypes.PatientIdentityReconcileResponded));
 
         // The PhilHealth proxy asks the portal for the credentials it holds; the key ring protects them at rest.
         services.AddSingleton<IPhilHealthSecretProtector, ClinicEz.Portal.Infrastructure.PhilHealth.PhilHealthSecretProtector>();
@@ -224,7 +238,8 @@ public static class DependencyInjection
             .Bind(configuration.GetSection(SmtpOptions.SectionName))
             .ValidateOnStart();
         services.AddSingleton<IEmailTemplateRenderer, EmailTemplateRenderer>();
-        services.AddScoped<IEmailDispatchJob, EmailDispatchJob>();
+        services.AddScoped<EmailDispatchJob>();
+        services.AddScoped<IEmailDispatchJob>(sp => sp.GetRequiredService<EmailDispatchJob>());
         services.AddScoped<INotificationService, HangfireNotificationService>();
         services.AddScoped<IStaffInvitationNotifier, StaffInvitationNotifier>();
         services.AddScoped<IAdminInvitationNotifier, AdminInvitationNotifier>();

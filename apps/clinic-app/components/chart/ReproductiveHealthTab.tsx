@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { View, StyleSheet, ScrollView } from 'react-native';
 import { theme } from '@constants/theme';
 import {
   ThemedText,
@@ -13,6 +13,7 @@ import {
   validateDateString,
   Select,
 } from '@ui';
+import Tabs, { type TabOption } from '../ui/Tabs';
 import { useClinic } from '../../context/ClinicContext';
 import { useAuth, usePermission } from '../../context/AuthContext';
 import { PERMISSIONS } from '../../constants/permissions';
@@ -37,6 +38,12 @@ interface ReproductiveHealthTabProps {
 }
 
 type AutoSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+type YesNoChoice = 'no' | 'yes';
+
+const YES_NO_OPTIONS: ReadonlyArray<TabOption<YesNoChoice>> = [
+  { value: 'no', label: 'No' },
+  { value: 'yes', label: 'Yes' },
+];
 
 export default function ReproductiveHealthTab({
   patient,
@@ -393,7 +400,7 @@ export default function ReproductiveHealthTab({
     return (
       <View style={styles.container}>
         <View style={styles.maleGuardCard}>
-          <Icon name="shield" size={theme.sizes.iconLg} color={theme.colors.infoText} />
+          <Icon name="info" size={theme.sizes.iconLg} color={theme.colors.infoText} />
           <ThemedText variant="h3" color={theme.colors.infoText} style={{ textAlign: 'center' }}>
             Reproductive Health Profiling Not Applicable
           </ThemedText>
@@ -490,7 +497,10 @@ export default function ReproductiveHealthTab({
       {/* SECTION 1: Menstrual History */}
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
-          <ThemedText variant="h3">Menstrual History</ThemedText>
+          <View style={styles.iconTitleRow}>
+            <Icon name="calendar" size={theme.sizes.iconMd} color={theme.colors.primary} />
+            <ThemedText variant="h3">Menstrual History</ThemedText>
+          </View>
           <Badge
             label={isMenopausal ? 'Menopausal' : isApplicable ? 'Active Cycles' : 'Not Applicable'}
             variant={isMenopausal ? 'outline' : 'primary'}
@@ -501,34 +511,19 @@ export default function ReproductiveHealthTab({
           <ThemedText variant="bodyBold" color={theme.colors.text}>
             Are menstrual cycles applicable?
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              style={[styles.toggleBtn, !isApplicable && styles.toggleBtnActive]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setIsApplicable(false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={!isApplicable ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              style={[styles.toggleBtn, isApplicable && styles.toggleBtnActivePrimary]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setIsApplicable(true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={isApplicable ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <Tabs<YesNoChoice>
+            variant="segmented"
+            size="sm"
+            disabled={!canWritePatients}
+            options={YES_NO_OPTIONS}
+            value={isApplicable ? 'yes' : 'no'}
+            accessibilityLabel="Are menstrual cycles applicable"
+            onChange={(next) => {
+              if (!canWritePatients) return;
+              setIsApplicable(next === 'yes');
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         {isApplicable && (
@@ -610,34 +605,19 @@ export default function ReproductiveHealthTab({
               <ThemedText variant="bodyBold" color={theme.colors.text}>
                 Is the patient in menopause?
               </ThemedText>
-              <View style={styles.toggleRow}>
-                <Pressable
-                  style={[styles.toggleBtn, !isMenopausal && styles.toggleBtnActive]}
-                  disabled={!canWritePatients}
-                  onPress={() => {
-                    if (!canWritePatients) return;
-                    setIsMenopausal(false);
-                    markUserEdited('discrete');
-                  }}
-                >
-                  <ThemedText variant="smallBold" color={!isMenopausal ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                    No
-                  </ThemedText>
-                </Pressable>
-                <Pressable
-                  style={[styles.toggleBtn, isMenopausal && styles.toggleBtnActivePrimary]}
-                  disabled={!canWritePatients}
-                  onPress={() => {
-                    if (!canWritePatients) return;
-                    setIsMenopausal(true);
-                    markUserEdited('discrete');
-                  }}
-                >
-                  <ThemedText variant="smallBold" color={isMenopausal ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                    Yes
-                  </ThemedText>
-                </Pressable>
-              </View>
+              <Tabs<YesNoChoice>
+                variant="segmented"
+                size="sm"
+                disabled={!canWritePatients}
+                options={YES_NO_OPTIONS}
+                value={isMenopausal ? 'yes' : 'no'}
+                accessibilityLabel="Is the patient in menopause"
+                onChange={(next) => {
+                  if (!canWritePatients) return;
+                  setIsMenopausal(next === 'yes');
+                  markUserEdited('discrete');
+                }}
+              />
             </View>
 
             {isMenopausal && (
@@ -660,7 +640,10 @@ export default function ReproductiveHealthTab({
       {/* SECTION 2: Obstetric History (GPAL Score) */}
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
-          <ThemedText variant="h3">Obstetric Score (GPAL)</ThemedText>
+          <View style={styles.iconTitleRow}>
+            <Icon name="baby" size={theme.sizes.iconMd} color={theme.colors.primary} />
+            <ThemedText variant="h3">Obstetric Score (GPAL)</ThemedText>
+          </View>
           <Badge
             label={`G${gravidity || 0} P${parity || 0} (T${termBirths || 0} P${pretermBirths || 0} A${abortions || 0} L${livingChildren || 0})`}
             variant="primary"
@@ -776,40 +759,28 @@ export default function ReproductiveHealthTab({
           <ThemedText variant="bodyBold" color={theme.colors.text}>
             History of Pre-eclampsia or Gestational Hypertension?
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              style={[styles.toggleBtn, !hadPreEclampsiaHypertension && styles.toggleBtnActive]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setHadPreEclampsiaHypertension(false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={!hadPreEclampsiaHypertension ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              style={[styles.toggleBtn, hadPreEclampsiaHypertension && styles.toggleBtnActiveEmergency]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setHadPreEclampsiaHypertension(true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={hadPreEclampsiaHypertension ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <Tabs<YesNoChoice>
+            variant="segmented"
+            size="sm"
+            disabled={!canWritePatients}
+            options={YES_NO_OPTIONS}
+            value={hadPreEclampsiaHypertension ? 'yes' : 'no'}
+            accessibilityLabel="History of pre-eclampsia or gestational hypertension"
+            onChange={(next) => {
+              if (!canWritePatients) return;
+              setHadPreEclampsiaHypertension(next === 'yes');
+              markUserEdited('discrete');
+            }}
+          />
         </View>
       </View>
 
       {/* SECTION 3: Contraception & Family Planning */}
       <View style={styles.sectionCard}>
-        <ThemedText variant="h3">Contraception & Family Planning</ThemedText>
+        <View style={styles.iconTitleRow}>
+          <Icon name="shieldCheck" size={theme.sizes.iconMd} color={theme.colors.primary} />
+          <ThemedText variant="h3">Contraception & Family Planning</ThemedText>
+        </View>
 
         <Select
           label="Contraceptive Method in Use"
@@ -832,34 +803,19 @@ export default function ReproductiveHealthTab({
           <ThemedText variant="bodyBold" color={theme.colors.text}>
             Received Family Planning Counseling?
           </ThemedText>
-          <View style={styles.toggleRow}>
-            <Pressable
-              style={[styles.toggleBtn, !receivedFamilyPlanningCounseling && styles.toggleBtnActive]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setReceivedFamilyPlanningCounseling(false);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={!receivedFamilyPlanningCounseling ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                No
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              style={[styles.toggleBtn, receivedFamilyPlanningCounseling && styles.toggleBtnActivePrimary]}
-              disabled={!canWritePatients}
-              onPress={() => {
-                if (!canWritePatients) return;
-                setReceivedFamilyPlanningCounseling(true);
-                markUserEdited('discrete');
-              }}
-            >
-              <ThemedText variant="smallBold" color={receivedFamilyPlanningCounseling ? theme.colors.onPrimary : theme.colors.textSecondary}>
-                Yes
-              </ThemedText>
-            </Pressable>
-          </View>
+          <Tabs<YesNoChoice>
+            variant="segmented"
+            size="sm"
+            disabled={!canWritePatients}
+            options={YES_NO_OPTIONS}
+            value={receivedFamilyPlanningCounseling ? 'yes' : 'no'}
+            accessibilityLabel="Received family planning counseling"
+            onChange={(next) => {
+              if (!canWritePatients) return;
+              setReceivedFamilyPlanningCounseling(next === 'yes');
+              markUserEdited('discrete');
+            }}
+          />
         </View>
 
         <Input
@@ -951,34 +907,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
     marginBottom: theme.spacing.xs,
+  },
+  iconTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    gap: theme.spacing.xs,
   },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.sm,
     paddingVertical: theme.spacing.xs,
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderRadius: theme.radii.md,
-    padding: theme.spacing.xs,
-    gap: theme.spacing.xs,
-  },
-  toggleBtn: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.sm,
-  },
-  toggleBtnActive: {
-    backgroundColor: theme.colors.primary,
-  },
-  toggleBtnActivePrimary: {
-    backgroundColor: theme.colors.primary,
-  },
-  toggleBtnActiveEmergency: {
-    backgroundColor: theme.colors.emergency,
   },
   conditionalForm: {
     gap: theme.spacing.sm,

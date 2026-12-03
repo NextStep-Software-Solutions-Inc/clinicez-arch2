@@ -324,7 +324,9 @@ mock.module('@clinicez/comms-sdk/react', () => ({
 let capturedSelectCard: ((id: string) => void) | null = null;
 mock.module('@clinicez/comms-sdk/native-ui', () => ({
   ChatDrawer: createMockComponent('ChatDrawer'),
-  MessageThread: createMockComponent('MessageThread'),
+  MessageThread: (props: any) =>
+    React.createElement('div', { 'data-component': 'MessageThread' }, props.composerTopSlot, props.children),
+  AttachmentPreviewModal: createMockComponent('AttachmentPreviewModal'),
   TriageQueueView: (props: any) => {
     capturedSelectCard = props.onSelectCard;
     return React.createElement('div', {
@@ -798,8 +800,8 @@ describe('Challenger 2 Empirical Verification: Comms Active Thread, Modals & Dra
       const states = [
         { status: 'connected', expectedText: 'Connected' },
         { status: 'reconnecting', expectedText: 'Reconnecting...' },
-        { status: 'connecting', expectedText: 'Reconnecting...' },
-        { status: 'acquiring_ticket', expectedText: 'Reconnecting...' },
+        { status: 'connecting', expectedText: 'Connecting...' },
+        { status: 'acquiring_ticket', expectedText: 'Connecting...' },
         { status: 'disconnected', expectedText: 'Offline' },
         { status: 'failed', expectedText: 'Offline' },
       ];
@@ -818,11 +820,13 @@ describe('Challenger 2 Empirical Verification: Comms Active Thread, Modals & Dra
       expect(html).toContain('aria-label="Manual reconnect to clinic communications"');
       expect(html).toContain('lucide-refresh-cw');
 
-      // Verify positioning inside connectionGroup right beside connection pill
+      // Verify live status dot appears in header left and ghost reconnect button in header right action cluster
       const pillPos = html.indexOf('Connected');
       const reconnectPos = html.indexOf('aria-label="Manual reconnect to clinic communications"');
+      const expandPos = html.indexOf('aria-label="Expand side panel"');
+      expect(pillPos).toBeGreaterThan(-1);
       expect(reconnectPos).toBeGreaterThan(pillPos);
-      expect(reconnectPos - pillPos).toBeLessThan(450); // Adjacent in DOM
+      expect(expandPos).toBeGreaterThan(reconnectPos);
     });
 
     test('Empirical 4.3: Manual reconnect executes comms.reconnect() and refreshes both conversations and triage', async () => {

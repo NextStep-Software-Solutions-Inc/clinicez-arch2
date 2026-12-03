@@ -82,6 +82,7 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
     private readonly IWorkspaceProfileProvider? _workspaceProfiles;
     private readonly IRepository<FacilitySettings>? _settingsRepo;
     private readonly IRepository<CustomFieldDefinition>? _customFieldRepo;
+    private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
 
     public RegisterClinicPatientCommandHandler(
         IRepository<Patient> patientRepo,
@@ -95,7 +96,8 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
         IRepository<Room>? roomRepo = null,
         IWorkspaceProfileProvider? workspaceProfiles = null,
         IRepository<FacilitySettings>? settingsRepo = null,
-        IRepository<CustomFieldDefinition>? customFieldRepo = null)
+        IRepository<CustomFieldDefinition>? customFieldRepo = null,
+        ICommsEligibilityPublisher? eligibilityPublisher = null)
     {
         _patientRepo = patientRepo;
         _unitOfWork = unitOfWork;
@@ -109,6 +111,7 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
         _workspaceProfiles = workspaceProfiles;
         _settingsRepo = settingsRepo;
         _customFieldRepo = customFieldRepo;
+        _eligibilityPublisher = eligibilityPublisher;
     }
 
     private static IPatientCodeGenerator ResolveFallbackCodeGenerator(
@@ -458,156 +461,201 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
             }
         }
 
-        // 3. 1-Click "Send to Triage" Flow
-        QueueItem? queueItem = null;
-        if (request.SendToTriage && _queueRepo != null)
+        // 3. 1-Click "Send to Triage" Flow (serialized per clinic + date to prevent duplicate queue numbers under concurrency)
+        async Task<ClinicPatientDto> PersistPatientAndOptionalQueueAsync()
         {
-            var today = request.QueueDate
-                ?? await ClinicTimeZoneResolver.ResolveTodayAsync(_workspaceProfiles, _clinicContext.TenantId, ct, _settingsRepo);
-            var isSeniorOrPwd = PatientPriorityHelper.IsSeniorOrPwd(patient, today);
-            var seriesPrefix = PatientPriorityHelper.ResolveSeriesPrefix(
-                VisitType.RoutineCheckup,
-                isSeniorOrPwd,
-                request.SeriesPrefix);
-
-            var (nextSequence, queueNumber) = await QueueSeriesHelper.GetNextQueueSequenceAsync(
-                _queueRepo,
-                _clinicContext.ClinicId,
-                today,
-                seriesPrefix,
-                ct);
-
-            var priority = QueuePriority.Routine;
-            if (!string.IsNullOrWhiteSpace(request.Priority))
+            QueueItem? queueItem = null;
+            if (request.SendToTriage && _queueRepo != null)
             {
-                if (request.Priority.Equals("Urgent", StringComparison.OrdinalIgnoreCase))
-                    priority = QueuePriority.Urgent;
-                else if (request.Priority.Equals("Emergency", StringComparison.OrdinalIgnoreCase))
-                    priority = QueuePriority.Emergency;
-            }
+                var today = request.QueueDate
+                    ?? await ClinicTimeZoneResolver.ResolveTodayAsync(_workspaceProfiles, _clinicContext.TenantId, ct, _settingsRepo);
+                var isSeniorOrPwd = PatientPriorityHelper.IsSeniorOrPwd(patient, today);
+                var seriesPrefix = PatientPriorityHelper.ResolveSeriesPrefix(
+                    VisitType.RoutineCheckup,
+                    isSeniorOrPwd,
+                    request.SeriesPrefix);
 
-            var middleInitial = !string.IsNullOrWhiteSpace(patient.MiddleName) ? $" {patient.MiddleName[0]}." : "";
-            var suffix = !string.IsNullOrWhiteSpace(patient.Suffix) ? $" {patient.Suffix}" : "";
-            var fullName = $"{patient.LastName}, {patient.FirstName}{middleInitial}{suffix}";
+                var (nextSequence, queueNumber) = await QueueSeriesHelper.GetNextQueueSequenceAsync(
+                    _queueRepo,
+                    _clinicContext.ClinicId,
+                    today,
+                    seriesPrefix,
+                    ct);
 
-            Guid? resolvedDoctorId = request.DoctorId;
-            string? resolvedDoctorName = request.DoctorName;
-            Guid? resolvedRoomId = request.RoomId;
-            string? resolvedRoomOrStation = request.RoomOrStation?.Trim();
-
-            if (resolvedDoctorId.HasValue && _staffRepo != null)
-            {
-                var doctor = await _staffRepo
-                    .Query(s => s.Id == resolvedDoctorId.Value && s.ClinicId == _clinicContext.ClinicId)
-                    .FirstOrDefaultAsync(ct);
-
-                if (doctor != null)
+                var priority = QueuePriority.Routine;
+                if (!string.IsNullOrWhiteSpace(request.Priority))
                 {
-                    if (string.IsNullOrWhiteSpace(resolvedDoctorName))
-                    {
-                        var prefix = !string.IsNullOrWhiteSpace(doctor.Title) ? $"{doctor.Title} " : "Dr. ";
-                        resolvedDoctorName = $"{prefix}{doctor.FirstName} {doctor.LastName}".Trim();
-                    }
+                    if (request.Priority.Equals("Urgent", StringComparison.OrdinalIgnoreCase))
+                        priority = QueuePriority.Urgent;
+                    else if (request.Priority.Equals("Emergency", StringComparison.OrdinalIgnoreCase))
+                        priority = QueuePriority.Emergency;
+                }
 
-                    // Default the room to the primary room of the doctor selected if not explicitly passed
-                    if (!resolvedRoomId.HasValue && _roomRepo != null)
+                var middleInitial = !string.IsNullOrWhiteSpace(patient.MiddleName) ? $" {patient.MiddleName[0]}." : "";
+                var suffix = !string.IsNullOrWhiteSpace(patient.Suffix) ? $" {patient.Suffix}" : "";
+                var fullName = $"{patient.LastName}, {patient.FirstName}{middleInitial}{suffix}";
+
+                Guid? resolvedDoctorId = request.DoctorId;
+                string? resolvedDoctorName = request.DoctorName;
+                Guid? resolvedRoomId = request.RoomId;
+                string? resolvedRoomOrStation = request.RoomOrStation?.Trim();
+
+                if (resolvedDoctorId.HasValue && _staffRepo != null)
+                {
+                    var doctor = await _staffRepo
+                        .Query(s => s.Id == resolvedDoctorId.Value && s.ClinicId == _clinicContext.ClinicId)
+                        .FirstOrDefaultAsync(ct);
+
+                    if (doctor != null)
                     {
-                        var doctorRoomIds = doctor.GetAssignedRoomIds();
-                        if (doctorRoomIds.Count > 0)
+                        if (string.IsNullOrWhiteSpace(resolvedDoctorName))
                         {
-                            var activeRooms = await _roomRepo
-                                .Query(r => r.ClinicId == _clinicContext.ClinicId && doctorRoomIds.Contains(r.Id) && r.IsActive)
-                                .OrderBy(r => r.DisplayOrder)
-                                .ToListAsync(ct);
+                            var prefix = !string.IsNullOrWhiteSpace(doctor.Title) ? $"{doctor.Title} " : "Dr. ";
+                            resolvedDoctorName = $"{prefix}{doctor.FirstName} {doctor.LastName}".Trim();
+                        }
 
-                            var firstActive = activeRooms.FirstOrDefault();
-                            if (firstActive != null)
+                        if (!resolvedRoomId.HasValue && _roomRepo != null)
+                        {
+                            var doctorRoomIds = doctor.GetAssignedRoomIds();
+                            if (doctorRoomIds.Count > 0)
                             {
-                                resolvedRoomId = firstActive.Id;
-                                resolvedRoomOrStation = firstActive.Name;
+                                var activeRooms = await _roomRepo
+                                    .Query(r => r.ClinicId == _clinicContext.ClinicId && doctorRoomIds.Contains(r.Id) && r.IsActive)
+                                    .OrderBy(r => r.DisplayOrder)
+                                    .ToListAsync(ct);
+
+                                var firstActive = activeRooms.FirstOrDefault();
+                                if (firstActive != null)
+                                {
+                                    resolvedRoomId = firstActive.Id;
+                                    resolvedRoomOrStation = firstActive.Name;
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            if (resolvedRoomId.HasValue && _roomRepo != null)
-            {
-                var room = await _roomRepo
-                    .Query(r => r.Id == resolvedRoomId.Value && r.ClinicId == _clinicContext.ClinicId)
-                    .FirstOrDefaultAsync(ct);
-                if (room != null)
+                if (resolvedRoomId.HasValue && _roomRepo != null)
                 {
-                    resolvedRoomId = room.Id;
-                    resolvedRoomOrStation = room.Name;
+                    var room = await _roomRepo
+                        .Query(r => r.Id == resolvedRoomId.Value && r.ClinicId == _clinicContext.ClinicId)
+                        .FirstOrDefaultAsync(ct);
+                    if (room != null)
+                    {
+                        resolvedRoomId = room.Id;
+                        resolvedRoomOrStation = room.Name;
+                    }
+                }
+
+                queueItem = new QueueItem
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = _clinicContext.TenantId,
+                    ClinicId = _clinicContext.ClinicId,
+                    QueueNumber = queueNumber,
+                    SequenceNumber = nextSequence,
+                    QueueDate = today,
+                    PatientId = patient.Id,
+                    PatientName = fullName,
+                    Priority = priority,
+                    Status = QueueStatus.Waiting,
+                    CheckInTime = DateTime.UtcNow,
+                    ChiefComplaint = request.ChiefComplaint?.Trim(),
+                    DoctorId = resolvedDoctorId,
+                    DoctorName = resolvedDoctorName,
+                    RoomId = resolvedRoomId,
+                    RoomOrStation = resolvedRoomOrStation,
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = _clinicContext.StaffId?.ToString() ?? "FrontDesk"
+                };
+
+                await _queueRepo.AddAsync(queueItem, ct);
+
+                if (_eligibilityPublisher != null && patient.CloudPatientId is { } cloudId && cloudId != Guid.Empty)
+                {
+                    var grantNow = DateTime.UtcNow;
+                    await _eligibilityPublisher.EnqueueGrantAsync(
+                        _clinicContext.TenantId,
+                        _clinicContext.ClinicId,
+                        patient.Id,
+                        "QueueVisit",
+                        queueItem.Id.ToString(),
+                        grantNow,
+                        grantNow.AddDays(7),
+                        CommsEligibilityVersions.Initial,
+                        cloudPatientIdOverride: cloudId,
+                        ct: ct);
                 }
             }
 
-            queueItem = new QueueItem
+            string? allergiesSummary = null;
+            if (!string.IsNullOrWhiteSpace(request.Allergies) && request.StructuredAllergies != null && request.StructuredAllergies.Count > 0)
             {
-                Id = Guid.NewGuid(),
-                TenantId = _clinicContext.TenantId,
-                ClinicId = _clinicContext.ClinicId,
-                QueueNumber = queueNumber,
-                SequenceNumber = nextSequence,
-                QueueDate = today,
-                PatientId = patient.Id,
-                PatientName = fullName,
-                Priority = priority,
-                Status = QueueStatus.Waiting, // Routes to nursing triage queue
-                CheckInTime = DateTime.UtcNow,
-                ChiefComplaint = request.ChiefComplaint?.Trim(),
-                DoctorId = resolvedDoctorId,
-                DoctorName = resolvedDoctorName,
-                RoomId = resolvedRoomId,
-                RoomOrStation = resolvedRoomOrStation,
-                CreatedAt = DateTime.UtcNow,
-                CreatedBy = _clinicContext.StaffId?.ToString() ?? "FrontDesk"
-            };
-
-            await _queueRepo.AddAsync(queueItem, ct);
-        }
-
-        string? allergiesSummary = null;
-        if (!string.IsNullOrWhiteSpace(request.Allergies) && request.StructuredAllergies != null && request.StructuredAllergies.Count > 0)
-        {
-            var existingItems = request.Allergies.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            var structuredItems = patient.Allergies?.Select(a => a.Allergen).Where(a => !existingItems.Contains(a, StringComparer.OrdinalIgnoreCase)) ?? Enumerable.Empty<string>();
-            allergiesSummary = string.Join(", ", existingItems.Concat(structuredItems));
-        }
-
-        if (hasExplicitPatientCode)
-        {
-            await _unitOfWork.SaveChangesAsync(ct);
-            if (patient.PatientCode.StartsWith($"PAT-{year}-", StringComparison.OrdinalIgnoreCase))
-            {
-                await _codeGenerator.SynchronizeTrackerWithMaxExistingAsync(_clinicContext.TenantId, _clinicContext.ClinicId, year, ct);
+                var structuredNames = (patient.Allergies ?? Enumerable.Empty<PatientAllergy>())
+                    .Where(a => !a.IsDeleted && a.Status == AllergyStatus.Active)
+                    .Select(a => a.Allergen.Trim())
+                    .Where(a => !string.IsNullOrWhiteSpace(a))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                var existingItems = request.Allergies
+                    .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(item => !structuredNames.Any(s =>
+                        string.Equals(item, s, StringComparison.OrdinalIgnoreCase) ||
+                        item.StartsWith($"{s} (", StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+                allergiesSummary = string.Join(", ", existingItems.Concat(structuredNames));
             }
-            return MapToDto(patient, queueItem?.QueueNumber, queueItem?.Id, allergiesSummary);
-        }
 
-        const int maxAttempts = 3;
-        for (var attempt = 1; attempt <= maxAttempts; attempt++)
-        {
-            try
+            if (hasExplicitPatientCode)
             {
-                await _unitOfWork.SaveChangesAsync(ct);
+                try
+                {
+                    await _unitOfWork.SaveChangesAsync(ct);
+                }
+                catch (DbUpdateException ex) when (PatientCodeCollisionDetector.IsPatientCodeCollision(ex))
+                {
+                    throw new DuplicatePatientCodeConflictException(patient.PatientCode);
+                }
+                if (patient.PatientCode.StartsWith($"PAT-{year}-", StringComparison.OrdinalIgnoreCase))
+                {
+                    await _codeGenerator.SynchronizeTrackerWithMaxExistingAsync(_clinicContext.TenantId, _clinicContext.ClinicId, year, ct);
+                }
                 return MapToDto(patient, queueItem?.QueueNumber, queueItem?.Id, allergiesSummary);
             }
-            catch (DbUpdateException ex) when (PatientCodeCollisionDetector.IsPatientCodeCollision(ex))
-            {
-                if (attempt >= maxAttempts)
-                {
-                    throw new InvalidOperationException("Failed to register patient after multiple sequence allocation attempts.", ex);
-                }
 
-                await _codeGenerator.SynchronizeTrackerWithMaxExistingAsync(_clinicContext.TenantId, _clinicContext.ClinicId, year, ct);
-                var nextCode = await _codeGenerator.GenerateNextCodeAsync(_clinicContext.TenantId, _clinicContext.ClinicId, year, ct);
-                patient.PatientCode = nextCode;
+            const int maxAttempts = 3;
+            for (var attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                try
+                {
+                    await _unitOfWork.SaveChangesAsync(ct);
+                    return MapToDto(patient, queueItem?.QueueNumber, queueItem?.Id, allergiesSummary);
+                }
+                catch (DbUpdateException ex) when (PatientCodeCollisionDetector.IsPatientCodeCollision(ex))
+                {
+                    if (attempt >= maxAttempts)
+                    {
+                        throw new InvalidOperationException("Failed to register patient after multiple sequence allocation attempts.", ex);
+                    }
+
+                    await _codeGenerator.SynchronizeTrackerWithMaxExistingAsync(_clinicContext.TenantId, _clinicContext.ClinicId, year, ct);
+                    var nextCode = await _codeGenerator.GenerateNextCodeAsync(_clinicContext.TenantId, _clinicContext.ClinicId, year, ct);
+                    patient.PatientCode = nextCode;
+                }
             }
+
+            throw new InvalidOperationException("Failed to register patient after multiple sequence allocation attempts.");
         }
 
-        throw new InvalidOperationException("Failed to register patient after multiple sequence allocation attempts.");
+        if (request.SendToTriage && _queueRepo != null)
+        {
+            var queueDate = request.QueueDate
+                ?? await ClinicTimeZoneResolver.ResolveTodayAsync(_workspaceProfiles, _clinicContext.TenantId, ct, _settingsRepo);
+            var queueGateKey = ClinicConcurrencyGate.QueueKey(_clinicContext.ClinicId, queueDate);
+            return await ClinicConcurrencyGate.ExecuteAsync(queueGateKey, PersistPatientAndOptionalQueueAsync, ct);
+        }
+
+        return await PersistPatientAndOptionalQueueAsync();
     }
 
     public static ClinicPatientDto MapToDto(Patient p) => MapToDto(p, null, null, null);
@@ -617,8 +665,13 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
     public static ClinicPatientDto MapToDto(Patient p, string? activeQueueTicket, Guid? activeQueueItemId, string? allergiesOverride)
     {
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var age = today.Year - p.DateOfBirth.Year;
-        if (p.DateOfBirth > today.AddYears(-age)) age--;
+        int? age = null;
+        if (p.DateOfBirth is { } dob)
+        {
+            var calcAge = today.Year - dob.Year;
+            if (dob > today.AddYears(-calcAge)) calcAge--;
+            age = Math.Max(0, calcAge);
+        }
 
         var middleInitial = !string.IsNullOrWhiteSpace(p.MiddleName) ? $" {p.MiddleName[0]}." : "";
         var suffix = !string.IsNullOrWhiteSpace(p.Suffix) ? $" {p.Suffix}" : "";
@@ -672,7 +725,8 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
         var alertsText = p.Alerts != null && p.Alerts.Count > 0
             ? string.Join(", ", p.Alerts.Where(a => !a.IsDeleted && a.Status == PatientAlertStatus.Active).Select(a => a.Title))
             : null;
-        if (string.IsNullOrWhiteSpace(alertsText)) alertsText = null;
+        if (string.IsNullOrWhiteSpace(alertsText))
+            alertsText = p.HasActiveSafetyAlert ? "Active Safety Alert" : null;
 
         var addressesDto = MapAddresses(p.Addresses);
         var guardiansDto = MapGuardians(p.Guardians);
@@ -718,7 +772,9 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
             GenderIdentity: p.GenderIdentity,
             Addresses: addressesDto,
             Guardians: guardiansDto,
-            StructuredAllergies: structuredAllergiesDto);
+            StructuredAllergies: structuredAllergiesDto,
+            UpdatedAt: p.UpdatedAt ?? p.CreatedAt,
+            AvatarUrl: Queries.PatientAvatarUrlResolver.Resolve(p));
     }
 
     public static List<PatientAddressDto>? MapAddresses(IEnumerable<PatientAddress>? addresses)

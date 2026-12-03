@@ -203,11 +203,12 @@ describe('Challenger 2 Empirical Verification: 4 UX States & Deep Navigation', (
         }),
       );
 
-      // Must render skeleton view wrapper
-      expect(html).toContain('data-component="Animated.View"');
+      // Must render canonical SkeletonList progressbar rows with shimmer animation
+      expect(html).toContain('role="progressbar"');
+      expect(html).toContain('clinicezSkeletonShimmer');
 
       // Count occurrences of skeleton rows
-      const skeletonRowCount = (html.match(/data-component="Animated\.View"/g) || []).length;
+      const skeletonRowCount = (html.match(/aria-label="Loading"/g) || []).length;
       expect(skeletonRowCount).toBe(5);
 
       // Must NOT render Quick Actions while loading
@@ -240,7 +241,7 @@ describe('Challenger 2 Empirical Verification: 4 UX States & Deep Navigation', (
         }),
       );
 
-      const skeletonRowCount = (html.match(/data-component="Animated\.View"/g) || []).length;
+      const skeletonRowCount = (html.match(/aria-label="Loading"/g) || []).length;
       expect(skeletonRowCount).toBe(5);
 
       // Active results must be suppressed while loading=true
@@ -264,15 +265,12 @@ describe('Challenger 2 Empirical Verification: 4 UX States & Deep Navigation', (
         }),
       );
 
-      // In GlobalSearchModal lines 248-260:
-      // Each skeleton row contains:
-      // 1. skeletonIcon View
-      // 2. skeletonContent View
-      // 3. skeletonTitle View
-      // 4. skeletonSubtitle View
-      // 5. skeletonBadge View
-      // That's 5 inner Views per Animated.View (5 * 5 = 25 inner Views in skeletonContainer)
-      expect(html).toContain('data-component="Animated.View"');
+      // Canonical SkeletonList renders 5 progressbar placeholder rows with shimmer bands (52px height)
+      const skeletonRows = html.match(/aria-label="Loading"/g) || [];
+      expect(skeletonRows.length).toBe(5);
+      expect(html).toContain('aria-label="Loading"');
+      expect(html).toContain('clinicezSkeletonShimmer');
+      expect(html).toContain('&quot;height&quot;:52');
       expect(html).toContain('data-component="View"');
     });
   });
@@ -1087,7 +1085,7 @@ describe('Challenger 2 Empirical Verification: 4 UX States & Deep Navigation', (
 
       expect(html).toContain('Stress Record #0');
       expect(html).toContain('Stress Record #199');
-      expect(html).toContain('200 result(s)');
+      expect(html).toContain('200 results');
     }, 60000);
 
     test('handles items with undefined optional fields gracefully', () => {

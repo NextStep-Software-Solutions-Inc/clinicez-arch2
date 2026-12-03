@@ -5,6 +5,7 @@ import { useUser } from '@clerk/expo';
 import { desc, eq } from 'drizzle-orm';
 import { differenceInCalendarDays, parseISO } from 'date-fns';
 import { useAuth } from '../../contexts/AuthContext';
+import { useResolvedAvatarUri } from '../../hooks/useResolvedAvatarUri';
 import { useNotificationContext } from '../../contexts/NotificationContext';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { usePatientId } from '../../hooks/usePatientId';
@@ -15,6 +16,7 @@ import AfterVisitSummaryCard from '../../components/records/AfterVisitSummaryCar
 import HomeHeader from '../../components/home/HomeHeader';
 import HomeSearchBar from '../../components/home/HomeSearchBar';
 import HealthPassCard from '../../components/home/HealthPassCard';
+import LegacyRecordsLinkedBanner from '../../components/home/LegacyRecordsLinkedBanner';
 import WelcomeChecklistBanner from '../../components/home/WelcomeChecklistBanner';
 import QuickActionsGrid, { type QuickActionKey } from '../../components/home/QuickActionsGrid';
 import AppointmentCarouselSection from '../../components/home/AppointmentCarouselSection';
@@ -27,6 +29,11 @@ import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 import { db } from '../../db/index';
 import { consultations, type Consultation } from '../../db/schema/consultations';
 import { vitalSigns, type VitalSign } from '../../db/schema/vitalSigns';
+import {
+  dismissLegacyWelcomeBanner,
+  getLegacyWelcomeBannerState,
+  shouldShowLegacyRecordsLinkedBanner,
+} from '../../services/home/legacyWelcomeBanner';
 import {
   checkInPatientAppointment,
   fetchAndCacheHomeDashboard,
@@ -47,7 +54,7 @@ import type { DirectorySearchRouteParams } from './Search.screen';
 export default function HomeScreenWeb() {
   const { colors, spacing } = useClinicalEmpathyTheme();
   const navigation = useNavigation<any>();
-  const { getToken } = useAuth();
+  const { getToken, isSessionExpired } = useAuth();
   const { user } = useUser();
   const patientId = usePatientId();
   const { unreadCount } = useNotificationContext();
@@ -64,6 +71,34 @@ export default function HomeScreenWeb() {
   const [isSavingVitals, setIsSavingVitals] = useState<boolean>(false);
   const [checkingInId, setCheckingInId] = useState<string | null>(null);
   const [loggingMedicationId, setLoggingMedicationId] = useState<string | null>(null);
+  const [legacyBannerState, setLegacyBannerState] = useState<{
+    isPending: boolean;
+    isDismissed: boolean;
+  }>({ isPending: false, isDismissed: false });
+
+  useEffect(() => {
+    let active = true;
+    void getLegacyWelcomeBannerState(patientId).then((state) => {
+      if (active) setLegacyBannerState(state);
+    });
+    return () => {
+      active = false;
+    };
+  }, [patientId]);
+
+  const showLegacyBanner = shouldShowLegacyRecordsLinkedBanner({
+    patientId,
+    isLegacyAccountReclaimed: dashboard?.healthPass.isLegacyAccountReclaimed,
+    isPendingFromAuth: legacyBannerState.isPending,
+    isDismissed: legacyBannerState.isDismissed,
+  });
+
+  const handleDismissLegacyBanner = useCallback(async () => {
+    if (patientId) {
+      await dismissLegacyWelcomeBanner(patientId);
+    }
+    setLegacyBannerState({ isPending: false, isDismissed: true });
+  }, [patientId]);
 
   const fallbackUser = useMemo(
     () => ({
@@ -113,17 +148,21 @@ export default function HomeScreenWeb() {
           setRecentConsultation(null);
         }
 
-        const { data: liveData } = await fetchAndCacheHomeDashboard(
-          getToken,
-          patientId,
-          fallbackUser,
-        );
-        setDashboard(liveData);
+        if (!isSessionExpired) {
+          const { data: liveData } = await fetchAndCacheHomeDashboard(
+            getToken,
+            patientId,
+            fallbackUser,
+          );
+          setDashboard(liveData);
+        } else {
+          setDashboard(localSnapshot);
+        }
       }
     } finally {
       setIsLoading(false);
     }
-  }, [fallbackUser, getToken, patientId]);
+  }, [fallbackUser, getToken, isSessionExpired, patientId]);
 
   useEffect(() => {
     void loadDashboard();
@@ -330,6 +369,10 @@ export default function HomeScreenWeb() {
     unreadCount,
     dashboard?.healthPass.unreadNotificationsCount ?? 0,
   );
+  const resolvedAvatarUrl = useResolvedAvatarUri(
+    dashboard?.healthPass.avatarUrl ?? user?.imageUrl ?? null,
+    getToken,
+  );
 
   return (
     <View style={[styles.root, { backgroundColor: colors.canvas }]}>
@@ -338,7 +381,7 @@ export default function HomeScreenWeb() {
         title={headerTitle}
         subtitle={headerSubtitle}
         fullName={dashboard?.healthPass.fullName ?? user?.fullName ?? 'Patient'}
-        avatarUrl={dashboard?.healthPass.avatarUrl ?? user?.imageUrl ?? null}
+        avatarUrl={resolvedAvatarUrl}
         unreadCount={effectiveUnreadCount}
         showBrand={!isWorkstation}
         alwaysShowTitle={isWorkstation}
@@ -410,6 +453,15 @@ export default function HomeScreenWeb() {
                     onViewCardPress={() => navigateToMainRoute('ShareRecordsScreen')}
                   />
 
+                  <LegacyRecordsLinkedBanner
+                    visible={showLegacyBanner}
+                    onViewRecords={() => {
+                      void handleDismissLegacyBanner();
+                      navigateToTab('RecordsScreen');
+                    }}
+                    onDismiss={() => void handleDismissLegacyBanner()}
+                  />
+
                   <WelcomeChecklistBanner
                     checklist={dashboard.welcomeChecklist}
                     onStepPress={(stepKey) => void handleWelcomeStepPress(stepKey)}
@@ -461,6 +513,12 @@ export default function HomeScreenWeb() {
                   <RecentVitalsGrid
                     vitals={dashboard.recentVitals}
                     onHistoryPress={() => navigateToMainRoute('VitalSignsScreen')}
+                    onMetricPress={(metric) =>
+                      navigateToMainRoute('VitalSignsScreen', {
+                        initialView: 'trends',
+                        initialMetric: metric,
+                      })
+                    }
                     onConnectOrLogPress={() => setVitalsModalVisible(true)}
                   />
 
@@ -494,35 +552,52 @@ export default function HomeScreenWeb() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+    width: '100%',
+    minWidth: 0,
+    overflow: 'hidden',
     position: 'relative',
   },
   flex: {
     flex: 1,
+    width: '100%',
+    minWidth: 0,
   },
   scrollContent: {
     width: '100%',
+    maxWidth: '100%',
     alignItems: 'center',
-  },
+    boxSizing: 'border-box',
+  } as any,
   maxContainer: {
     width: '100%',
     maxWidth: 1120,
+    minWidth: 0,
   },
   desktopGrid: {
+    width: '100%',
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'flex-start',
   },
   mobileStack: {
+    width: '100%',
+    minWidth: 0,
     flexDirection: 'column',
   },
   primaryCol: {
     flex: 1.15,
+    flexBasis: 0,
     minWidth: 0,
+    overflow: 'hidden',
   },
   secondaryCol: {
     flex: 1,
+    flexBasis: 0,
     minWidth: 0,
+    overflow: 'hidden',
   },
   fullCol: {
     width: '100%',
+    minWidth: 0,
   },
 });

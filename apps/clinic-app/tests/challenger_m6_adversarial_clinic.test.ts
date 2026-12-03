@@ -358,13 +358,17 @@ describe('Challenger M6.2: Workstation Clinic App Teleconsultation Adversarial S
       const file = path.resolve(__dirname, '../components/calendar/AppointmentInspectionModal.tsx');
       const content = fs.readFileSync(file, 'utf-8');
 
-      expect(content).toContain('btnTeleconsult:');
+      expect(content).toContain('touchTargetControl:');
       expect(content).toContain('minHeight: theme.sizes.touchTarget');
       expect(content).toContain('minWidth: theme.sizes.touchTarget');
 
-      expect(content).toContain('policySwitchBtn:');
-      expect(content).toContain('minHeight: theme.sizes.touchTarget');
-      expect(content).toContain('minWidth: theme.sizes.touchTarget');
+      const teleconsultBtn = content.match(/<Button[\s\S]*?testID="btn-drawer-teleconsult"[\s\S]*?\/>/);
+      expect(teleconsultBtn).not.toBeNull();
+      expect(teleconsultBtn![0]).toContain('styles.touchTargetControl');
+
+      const policyChip = content.match(/<Chip[\s\S]*?testID=\{`btn-switch-policy-\$\{pol\.toLowerCase\(\)\}`\}[\s\S]*?\/>/);
+      expect(policyChip).not.toBeNull();
+      expect(policyChip![0]).toContain('styles.touchTargetControl');
     });
 
     it('6.4 ScheduleVisitModal modality toggle and policy options enforce touch target >= 44px', () => {

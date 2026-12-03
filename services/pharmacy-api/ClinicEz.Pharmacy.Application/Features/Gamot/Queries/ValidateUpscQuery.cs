@@ -50,7 +50,7 @@ public sealed class ValidateUpscQueryHandler : IRequestHandler<ValidateUpscQuery
         ValidateUpscQuery request,
         CancellationToken cancellationToken)
     {
-        var upsc = request.UniquePrescriptionSecurityCode.Trim();
+        var upsc = request.UniquePrescriptionSecurityCode.Trim().ToUpperInvariant();
 
         // 1. Structural and Modulus-11 checksum verification
         if (!_upscService.VerifyChecksum(upsc))
@@ -63,20 +63,36 @@ public sealed class ValidateUpscQueryHandler : IRequestHandler<ValidateUpscQuery
             return ApiResponse<UpscVerifyResultDto>.Success(invalidChecksumResult);
         }
 
-        // 2. Check duplicate / already-dispensed state in GAMOT ledger
-        var alreadyDispensed = await _ledgerRepo.Query(l => l.Transactions.Any(t => t.UniquePrescriptionSecurityCode == upsc && t.Status == GamotTransactionStatus.Dispensed))
+        // 2. Check duplicate / already-used (Allocated, Dispensed, or Claimed) state in GAMOT ledger
+        var alreadyUsed = await _ledgerRepo.Query(l => l.Transactions.Any(t =>
+                t.UniquePrescriptionSecurityCode != null &&
+                t.UniquePrescriptionSecurityCode.ToUpper() == upsc &&
+                (t.Status == GamotTransactionStatus.Dispensed ||
+                 t.Status == GamotTransactionStatus.Claimed ||
+                 t.Status == GamotTransactionStatus.Allocated)))
             .SelectMany(l => l.Transactions)
-            .Where(t => t.UniquePrescriptionSecurityCode == upsc && t.Status == GamotTransactionStatus.Dispensed)
+            .Where(t =>
+                t.UniquePrescriptionSecurityCode != null &&
+                t.UniquePrescriptionSecurityCode.ToUpper() == upsc &&
+                (t.Status == GamotTransactionStatus.Dispensed ||
+                 t.Status == GamotTransactionStatus.Claimed ||
+                 t.Status == GamotTransactionStatus.Allocated))
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (alreadyDispensed != null)
+        if (alreadyUsed != null)
         {
-            var alreadyDispensedResult = new UpscVerifyResultDto(
+            var statusVerb = alreadyUsed.Status switch
+            {
+                GamotTransactionStatus.Claimed => "claimed",
+                GamotTransactionStatus.Allocated => "allocated",
+                _ => "dispensed"
+            };
+            var alreadyUsedResult = new UpscVerifyResultDto(
                 IsValid: false,
-                FailureReason: $"UPSC has already been dispensed on {alreadyDispensed.TransactionDate:yyyy-MM-dd HH:mm:ss} for Prescription '{alreadyDispensed.PrescriptionNumber}'.",
+                FailureReason: $"UPSC has already been {statusVerb} on {alreadyUsed.TransactionDate:yyyy-MM-dd HH:mm:ss} for Prescription '{alreadyUsed.PrescriptionNumber}'.",
                 UniquePrescriptionSecurityCode: upsc);
 
-            return ApiResponse<UpscVerifyResultDto>.Success(alreadyDispensedResult);
+            return ApiResponse<UpscVerifyResultDto>.Success(alreadyUsedResult);
         }
 
         // 3. Optional deep signature validation when prescription context is provided

@@ -168,6 +168,7 @@ mock.module('@clinicez/comms-sdk/react', () => ({
 mock.module('@clinicez/comms-sdk/native-ui', () => ({
   ChatDrawer: createMockComponent('ChatDrawer'),
   MessageThread: createMockComponent('MessageThread'),
+  AttachmentPreviewModal: createMockComponent('AttachmentPreviewModal'),
   TriageQueueView: createMockComponent('TriageQueueView'),
 }));
 
@@ -260,7 +261,33 @@ mock.module('../components/layout/UserMenu', () => ({
 }));
 
 mock.module('../components/ui/Button', () => ({
-  default: createMockComponent('Button'),
+  default: ({ children, icon, accessibilityLabel, title, onPress, style, testID }: any) => {
+    const iconName =
+      icon === 'maximize'
+        ? 'lucide-maximize-2'
+        : icon === 'minimize'
+        ? 'lucide-minimize-2'
+        : icon === 'close'
+        ? 'lucide-x'
+        : icon === 'refresh'
+        ? 'lucide-refresh-cw'
+        : icon
+        ? `lucide-${icon}`
+        : null;
+    return React.createElement(
+      'div',
+      {
+        'data-component': 'Button',
+        ...(accessibilityLabel ? { 'aria-label': accessibilityLabel } : {}),
+        ...(testID ? { 'data-testid': testID } : {}),
+        ...(style ? { 'data-style': JSON.stringify(style) } : {}),
+        onClick: onPress,
+      },
+      iconName ? React.createElement('span', { 'data-icon': iconName }) : null,
+      title,
+      children,
+    );
+  },
 }));
 
 const { default: ClinicHeaderBar } = await import('../components/layout/ClinicHeaderBar');
@@ -609,7 +636,8 @@ describe('Challenger 2 Empirical Verification: Design Tokens, A11y, Contrast & S
 
       const html = renderToStaticMarkup(React.createElement(ClinicChatDrawerHost, {}));
 
-      expect(html).toContain(theme.colors.emergency);
+      expect(html).toContain(theme.colors.emergencyBg);
+      expect(html).toContain(theme.colors.emergencyText);
       expect(html).toContain('>4<');
     });
 

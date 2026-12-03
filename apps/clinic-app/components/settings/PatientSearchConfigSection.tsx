@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Button from '../ui/Button';
+import Chip from '../ui/Chip';
 import Icon from '../ui/Icon';
-import Badge from '../ui/Badge';
 import { Card, CardContent, CardHeader } from '../ui/Card';
+import { SkeletonList } from '../ui/Skeleton';
 import { theme } from '../../constants/theme';
 import { notify } from '../../utils/feedback';
 import {
@@ -21,6 +22,24 @@ import PatientSearchResultRow, {
 interface PatientSearchConfigSectionProps {
   settings: ClinicSettingsRecord | null;
   onSettingsUpdated?: (settings: ClinicSettingsRecord) => void;
+}
+
+export function formatSearchFieldType(dataType: string): string {
+  switch (dataType.trim().toLowerCase()) {
+    case 'boolean':
+      return 'Yes / No';
+    case 'dropdown':
+    case 'select':
+      return 'Choice';
+    case 'text':
+      return 'Text';
+    case 'number':
+      return 'Number';
+    case 'date':
+      return 'Date';
+    default:
+      return dataType;
+  }
 }
 
 export default function PatientSearchConfigSection({
@@ -61,15 +80,13 @@ export default function PatientSearchConfigSection({
   const toggleKey = (key: string) => {
     setSelectedKeys((prev) => {
       if (prev.includes(key)) {
-        // Prevent deselecting everything: keep at least 1 key
         if (prev.length <= 1) {
           notify.error('At least one field must be displayed in search results.');
           return prev;
         }
         return prev.filter((k) => k !== key);
-      } else {
-        return [...prev, key];
       }
+      return [...prev, key];
     });
   };
 
@@ -86,11 +103,10 @@ export default function PatientSearchConfigSection({
       return;
     }
 
-    notify.success('Patient search display settings updated successfully.');
+    notify.success('Patient search display settings saved.');
     onSettingsUpdated?.(updated);
   };
 
-  // Sample patient mock for live preview
   const samplePatient: ClinicPatient = {
     id: 'mock-sample-1',
     tenantId: 'tenant-1',
@@ -125,10 +141,11 @@ export default function PatientSearchConfigSection({
     Boolean(settings) && JSON.stringify(selectedKeys) !== JSON.stringify(savedKeys);
 
   return (
-    <Card>
+    <Card style={styles.card} testID="patient-search-config-section">
       <CardHeader
-        title="Patient Search Result Display"
-        subtitle="Configure which patient demographic and metadata fields appear when searching patients across the clinic workstation"
+        icon="search"
+        title="Patient Search Result Fields"
+        subtitle="Choose which patient details appear when searching patients across the clinic"
         rightAction={
           isDirty || saving ? (
             <Button
@@ -143,81 +160,64 @@ export default function PatientSearchConfigSection({
       />
       <CardContent>
         <View style={styles.content}>
-          {/* Standard Demographic Fields */}
+          {/* Group 1: Standard Patient Details */}
           <View style={styles.section}>
-            <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-              Standard Demographic Fields
+            <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.sectionTitle}>
+              Standard Patient Details
             </ThemedText>
             <View style={styles.chipsRow}>
               {STANDARD_SEARCH_FIELDS.map((field) => {
                 const isSelected = selectedKeys.includes(field.key);
                 return (
-                  <Pressable
+                  <Chip
                     key={field.key}
-                    style={[styles.fieldChip, isSelected && styles.fieldChipSelected]}
+                    label={field.label}
+                    active={isSelected}
+                    size="sm"
+                    icon={isSelected ? 'check' : 'plus'}
                     onPress={() => toggleKey(field.key)}
-                  >
-                    <Icon
-                      name={isSelected ? 'check' : 'plus'}
-                      size={theme.sizes.iconSm}
-                      color={isSelected ? theme.colors.onPrimary : theme.colors.textMuted}
-                    />
-                    <ThemedText
-                      variant="captionBold"
-                      color={isSelected ? theme.colors.onPrimary : theme.colors.text}
-                    >
-                      {field.label}
-                    </ThemedText>
-                  </Pressable>
+                  />
                 );
               })}
             </View>
           </View>
 
-          {/* Custom Metadata Fields */}
+          <View style={styles.sectionDivider} />
+
+          {/* Group 2: Custom Registration Fields */}
           <View style={styles.section}>
             <View style={styles.sectionTitleRow}>
-              <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                Patient Custom & Metadata Fields
+              <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.sectionTitle}>
+                Custom Registration Fields
               </ThemedText>
-              <Badge
-                label={`${customFields.length} Defined`}
-                variant="neutral"
-                size="sm"
-              />
+              {!loadingFields && customFields.length > 0 ? (
+                <ThemedText variant="caption" color={theme.colors.textMuted}>
+                  {`${customFields.length} available`}
+                </ThemedText>
+              ) : null}
             </View>
 
             {loadingFields ? (
-              <ThemedText variant="caption" color={theme.colors.textMuted}>
-                Loading clinic custom fields...
-              </ThemedText>
+              <SkeletonList rows={3} />
             ) : customFields.length === 0 ? (
               <ThemedText variant="caption" color={theme.colors.textMuted}>
-                No custom patient fields configured in Custom Fields tab yet.
+                No custom registration fields added yet. Add them in the Registration Questions tab.
               </ThemedText>
             ) : (
               <View style={styles.chipsRow}>
                 {customFields.map((field) => {
                   const metaKey = `meta:${field.fieldKey}`;
-                  const isSelected = selectedKeys.includes(metaKey) || selectedKeys.includes(field.fieldKey);
+                  const isSelected =
+                    selectedKeys.includes(metaKey) || selectedKeys.includes(field.fieldKey);
                   return (
-                    <Pressable
+                    <Chip
                       key={field.id}
-                      style={[styles.fieldChip, isSelected && styles.fieldChipSelected]}
+                      label={`${field.label} (${formatSearchFieldType(field.dataType)})`}
+                      active={isSelected}
+                      size="sm"
+                      icon={isSelected ? 'check' : 'plus'}
                       onPress={() => toggleKey(metaKey)}
-                    >
-                      <Icon
-                        name={isSelected ? 'check' : 'plus'}
-                        size={theme.sizes.iconSm}
-                        color={isSelected ? theme.colors.onPrimary : theme.colors.textMuted}
-                      />
-                      <ThemedText
-                        variant="captionBold"
-                        color={isSelected ? theme.colors.onPrimary : theme.colors.text}
-                      >
-                        {field.label} ({field.dataType})
-                      </ThemedText>
-                    </Pressable>
+                    />
                   );
                 })}
               </View>
@@ -240,7 +240,7 @@ export default function PatientSearchConfigSection({
               />
             </View>
             <ThemedText variant="caption" color={theme.colors.textMuted}>
-              This is how search results will appear in the Book Appointment modal and other patient lookup dialogs.
+              Preview of how matching patients appear in appointment booking and lookup dialogs.
             </ThemedText>
           </View>
         </View>
@@ -250,8 +250,13 @@ export default function PatientSearchConfigSection({
 }
 
 const styles = StyleSheet.create({
+  card: {
+    width: '100%',
+    minWidth: 0,
+    alignSelf: 'stretch',
+  },
   content: {
-    gap: theme.spacing.lg,
+    gap: theme.spacing.md,
   },
   section: {
     gap: theme.spacing.xs,
@@ -259,28 +264,23 @@ const styles = StyleSheet.create({
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: theme.spacing.sm,
+  },
+  sectionTitle: {
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  sectionDivider: {
+    height: theme.sizes.borderWidth,
+    backgroundColor: theme.colors.borderLight,
+    width: '100%',
   },
   chipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
     marginTop: theme.spacing.xs,
-  },
-  fieldChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
-    backgroundColor: theme.colors.surfaceMuted,
-  },
-  fieldChipSelected: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
   },
   previewSection: {
     padding: theme.spacing.md,

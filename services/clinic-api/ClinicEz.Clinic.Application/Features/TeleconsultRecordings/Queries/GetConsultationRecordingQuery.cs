@@ -76,7 +76,9 @@ public sealed class GetConsultationRecordingQueryHandler : IRequestHandler<GetCo
             session.ExpiresAtUtc,
             session.IsLegalHold,
             session.LegalHoldReason,
-            session.IsPurged
+            session.IsPurged,
+            session.StartedAtUtc ?? session.CreatedAt,
+            session.StoppedAtUtc
         );
     }
 }

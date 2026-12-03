@@ -398,6 +398,89 @@ describe("Milestone M7: Guest Teleconsultation Experience in Portal Web", () => 
       expect(html).toContain("Join Video Call");
       expect(html).toContain("Leave");
       expect(html).toContain("min-h-dvh");
+      // Uses canonical Portal primitives (Card, Alert, Button, Badge, Avatar) with zero Video Visit chip and zero glow shadow
+      expect(html).toContain('data-slot="card"');
+      expect(html).toContain('data-slot="alert"');
+      expect(html).toContain('data-slot="button"');
+      expect(html).toContain('data-slot="badge"');
+      expect(html).not.toContain("Video Visit");
+    });
+
+    test("T3.2c: Locks pre-join display name read-only for signed-in visitors while keeping unauthenticated guests editable", () => {
+      const mockSession = {
+        callId: "call-uuid-auth",
+        roomName: "room-apex-auth",
+        relayUrl: "wss://media.clinicez.com",
+        guestToken: "jwt-token",
+        guestDisplayName: "Juan Dela Cruz",
+        isClinicianAdmitted: true,
+      };
+
+      const signedInHtml = renderToString(
+        <TeleconsultGuestFlow
+          initialStage="waiting_room"
+          initialActiveSession={mockSession}
+          authenticatedUserName="Wave Ambray"
+          clinicName="Apex Health Clinic"
+        />
+      );
+      expect(signedInHtml).toContain('data-testid="input-guest-display-name"');
+      expect(signedInHtml).toContain('value="Wave Ambray"');
+      expect(signedInHtml).toContain('readOnly=""');
+      expect(signedInHtml).toContain('aria-readonly="true"');
+      expect(signedInHtml).toContain('data-testid="badge-verified-identity-locked"');
+      expect(signedInHtml).toContain("Verified from your signed-in account");
+
+      const guestHtml = renderToString(
+        <TeleconsultGuestFlow
+          initialStage="waiting_room"
+          initialActiveSession={mockSession}
+          clinicName="Apex Health Clinic"
+        />
+      );
+      expect(guestHtml).toContain('data-testid="input-guest-display-name"');
+      expect(guestHtml).not.toContain('readOnly=""');
+      expect(guestHtml).not.toContain('aria-readonly="true"');
+      expect(guestHtml).not.toContain('data-testid="badge-verified-identity-locked"');
+      expect(guestHtml).toContain("Your Display Name / Nickname");
+    });
+
+    test("T3.2b: Gates Join Video Call behind Waiting for Your Doctor until clinician admits on real invite sessions", () => {
+      const unadmittedSession = {
+        callId: "call-uuid-gated",
+        roomName: "room-apex-gated",
+        relayUrl: "wss://media.clinicez.com",
+        guestToken: "jwt-token",
+        clinicianName: "Dr. Justine Mae Tabasan",
+        isClinicianAdmitted: false,
+      };
+
+      const htmlWaiting = renderToString(
+        <TeleconsultGuestFlow
+          inviteToken="REAL-INVITE-TOKEN"
+          initialStage="waiting_room"
+          initialActiveSession={unadmittedSession}
+          clinicName="Nextstep OPD"
+        />
+      );
+
+      expect(htmlWaiting).toContain("Waiting for Your Doctor");
+      expect(htmlWaiting).toContain("Waiting for Your Doctor...");
+      expect(htmlWaiting).not.toContain("Join Video Call");
+      expect(htmlWaiting).toContain("disabled");
+
+      const htmlAdmitted = renderToString(
+        <TeleconsultGuestFlow
+          inviteToken="REAL-INVITE-TOKEN"
+          initialStage="waiting_room"
+          initialActiveSession={{ ...unadmittedSession, isClinicianAdmitted: true }}
+          clinicName="Nextstep OPD"
+        />
+      );
+
+      expect(htmlAdmitted).toContain("Ready to Join");
+      expect(htmlAdmitted).toContain("Join Video Call");
+      expect(htmlAdmitted).not.toContain("Waiting for Your Doctor...");
     });
 
     test("T3.3: Renders In-Call Active Room with MessageThread drawer and privacy mode toggle", () => {

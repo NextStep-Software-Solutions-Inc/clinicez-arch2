@@ -1,5 +1,7 @@
 // token-guard:ignore-file
 import { describe, expect, test, mock, beforeEach } from 'bun:test';
+import fs from 'fs';
+import path from 'path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -115,6 +117,7 @@ const {
   popChartTabHistory,
 } = await import('../components/chart');
 const { default: HealthProfilesTab } = await import('../components/chart/HealthProfilesTab');
+const { default: EncountersTimelineTab } = await import('../components/chart/EncountersTimelineTab');
 const { getSessionItem, setSessionItem } = await import('../utils/deviceStorage');
 import type { ClinicPatient, PatientChart } from '../services/clinicService';
 
@@ -222,11 +225,12 @@ describe('PatientChartModal — Workstation Sizing & Responsive Longitudinal EHR
     ],
   };
 
-  test('1. CHART_TABS exports canonical 8 longitudinal sections without truncation', () => {
-    expect(CHART_TABS.length).toBe(8);
+  test('1. CHART_TABS exports canonical 9 longitudinal sections without truncation', () => {
+    expect(CHART_TABS.length).toBe(9);
     const tabValues = CHART_TABS.map((t) => t.value);
     expect(tabValues).toEqual([
       'summary',
+      'vitals',
       'encounters',
       'diagnostics',
       'procedures',
@@ -237,6 +241,7 @@ describe('PatientChartModal — Workstation Sizing & Responsive Longitudinal EHR
     ]);
 
     const tabLabels = CHART_TABS.map((t) => t.label);
+    expect(tabLabels).toContain('Vitals & Exams');
     expect(tabLabels).toContain('Doc Vault');
     expect(tabLabels).toContain('Admin Vault');
     expect(tabLabels).toContain('Vaccines');
@@ -572,8 +577,8 @@ describe('PatientChartModal — Workstation Sizing & Responsive Longitudinal EHR
     );
 
     expect(markup).toContain('aria-label="Medical Chart Drawer for Maria DB"');
-    expect(markup).toContain('aria-label="Dismiss drawer and return to queue"');
-    expect(markup).toContain('Click to close &amp; return to queue');
+    expect(markup).toContain('aria-label="Dismiss chart drawer"');
+    expect(markup).toContain('Click to close chart');
     expect(markup).toContain('aria-label="Chart Layout Selector"');
   });
 
@@ -602,7 +607,7 @@ describe('PatientChartModal — Workstation Sizing & Responsive Longitudinal EHR
       })
     );
     expect(drawerMarkup).toContain('aria-label="Medical Chart Drawer for Maria DB"');
-    expect(drawerMarkup).toContain('Click to close &amp; return to queue');
+    expect(drawerMarkup).toContain('Click to close chart');
 
     // Centered modal layout dispatch
     const modalMarkup = renderToStaticMarkup(
@@ -1064,5 +1069,79 @@ describe('PatientChartModal — Workstation Sizing & Responsive Longitudinal EHR
     } finally {
       delete (globalThis as any).__mockClinicContext;
     }
+  });
+
+  test('34. EncountersTimelineTab shows View E-Rx Slip and Log External Dispense only on signed encounters with prescriptions', () => {
+    const signedWithRx: any = {
+      ...mockChart.consultations[0],
+      id: 'c-with-rx',
+      isSigned: true,
+      prescriptions: [
+        {
+          id: 'rx-1',
+          consultationId: 'c-with-rx',
+          genericName: 'Paracetamol',
+          dosage: '500 mg',
+          form: 'Tablet',
+          quantity: 10,
+          sig: '1 tab TID',
+        },
+      ],
+    };
+    const signedWithoutRx: any = {
+      ...mockChart.consultations[0],
+      id: 'c-no-rx',
+      isSigned: true,
+      prescriptions: [],
+    };
+
+    const markupWithRx = renderToStaticMarkup(
+      React.createElement(EncountersTimelineTab, {
+        patient: mockPatient,
+        patientId: mockPatient.id,
+        consultations: [signedWithRx],
+        healthScreenings: [],
+        onViewPrescriptionSlip: () => {},
+        onOpenExternalDispense: () => {},
+      })
+    );
+    expect(markupWithRx).toContain('View E-Rx Slip');
+    expect(markupWithRx).toContain('Log External Dispense');
+
+    const markupWithoutRx = renderToStaticMarkup(
+      React.createElement(EncountersTimelineTab, {
+        patient: mockPatient,
+        patientId: mockPatient.id,
+        consultations: [signedWithoutRx],
+        healthScreenings: [],
+        onViewPrescriptionSlip: () => {},
+        onOpenExternalDispense: () => {},
+      })
+    );
+    expect(markupWithoutRx).not.toContain('View E-Rx Slip');
+    expect(markupWithoutRx).not.toContain('Log External Dispense');
+
+    const markupWithoutHandlers = renderToStaticMarkup(
+      React.createElement(EncountersTimelineTab, {
+        patient: mockPatient,
+        patientId: mockPatient.id,
+        consultations: [signedWithRx],
+        healthScreenings: [],
+      })
+    );
+    expect(markupWithoutHandlers).not.toContain('View E-Rx Slip');
+    expect(markupWithoutHandlers).not.toContain('Log External Dispense');
+  });
+
+  test('35. EncountersTimelineTab uses continuous stretched high-contrast timeline rail across items', () => {
+    const timelinePath = path.resolve(__dirname, '../components/chart/EncountersTimelineTab.tsx');
+    const source = fs.readFileSync(timelinePath, 'utf8');
+
+    expect(source).toContain('function TimelineRailColumn');
+    expect(source).toContain("alignItems: 'stretch'");
+    expect(source).toContain('backgroundColor: theme.colors.textLight');
+    expect(source).toContain('cardSlotSpacing');
+    expect(source).not.toContain('minHeight: 40');
+    expect(source).not.toContain('backgroundColor: theme.colors.borderLight,\n    marginTop: 4');
   });
 });

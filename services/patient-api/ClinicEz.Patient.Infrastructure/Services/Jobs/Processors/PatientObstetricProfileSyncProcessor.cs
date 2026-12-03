@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using ClinicEz.Patient.Application.Common.Constants;
 using ClinicEz.Patient.Domain.Entities;
@@ -48,10 +49,10 @@ internal sealed class PatientObstetricProfileSyncProcessor
 {
     public PatientObstetricProfileSyncProcessor(ApplicationDbContext ctx) : base(ctx) { }
     public override string EntityType => SyncableEntityTypes.PatientObstetricProfile;
+    protected override bool UpsertOnMissingUpdate => true;
 
-    protected override async Task<PatientObstetricProfile?> FindExistingAsync(ObstetricProfilePayload p, Guid? id, CancellationToken ct)
-        => id.HasValue ? await Context.PatientObstetricProfiles.FindAsync([id.Value], ct)
-            : await Context.PatientObstetricProfiles.FirstOrDefaultAsync(e => e.PatientId == p.PatientId || e.ClientId == p.ClientId, ct);
+    protected override Task<PatientObstetricProfile?> FindExistingAsync(ObstetricProfilePayload p, Guid? id, CancellationToken ct)
+        => FindByIdOrAsync(id, e => e.PatientId == p.PatientId || (p.ClientId != Guid.Empty && e.ClientId == p.ClientId), ct);
 
     protected override PatientObstetricProfile CreateFromPayload(ObstetricProfilePayload p) => new()
     {
@@ -61,10 +62,10 @@ internal sealed class PatientObstetricProfileSyncProcessor
         Para = p.Para,
         AbortusCount = p.Abortion,
         LivingChildren = p.LivingChildren,
-        LastMenstrualPeriod = DateOnly.TryParse(p.Lmp, out var lmp) ? lmp : null,
+        LastMenstrualPeriod = ParseDate(p.Lmp),
         MenstrualCycleLengthDays = p.CycleLength,
-        HasDysmenorrhea = !string.Equals(p.DysmenorrheaSeverity, "None", StringComparison.OrdinalIgnoreCase)
-                          && p.DysmenorrheaSeverity is not null,
+        HasDysmenorrhea = !string.IsNullOrWhiteSpace(p.DysmenorrheaSeverity)
+                          && !string.Equals(p.DysmenorrheaSeverity.Trim(), "None", StringComparison.OrdinalIgnoreCase),
         IsPregnant = false,
         Notes = BuildObstetricNotes(p),
     };
@@ -75,20 +76,35 @@ internal sealed class PatientObstetricProfileSyncProcessor
         e.Para = p.Para;
         e.AbortusCount = p.Abortion;
         e.LivingChildren = p.LivingChildren;
-        e.LastMenstrualPeriod = DateOnly.TryParse(p.Lmp, out var lmp) ? lmp : e.LastMenstrualPeriod;
+        e.LastMenstrualPeriod = ParseDate(p.Lmp) ?? e.LastMenstrualPeriod;
         e.MenstrualCycleLengthDays = p.CycleLength;
-        e.HasDysmenorrhea = !string.Equals(p.DysmenorrheaSeverity, "None", StringComparison.OrdinalIgnoreCase)
-                            && p.DysmenorrheaSeverity is not null;
+        e.HasDysmenorrhea = !string.IsNullOrWhiteSpace(p.DysmenorrheaSeverity)
+                            && !string.Equals(p.DysmenorrheaSeverity.Trim(), "None", StringComparison.OrdinalIgnoreCase);
         e.Notes = BuildObstetricNotes(p);
+    }
+
+    private static DateOnly? ParseDate(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        if (DateOnly.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var iso))
+            return iso;
+        return DateOnly.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed
+            : null;
     }
 
     private static string? BuildObstetricNotes(ObstetricProfilePayload p)
     {
         var parts = new List<string>();
-        if (p.MenopausalStatus is not null) parts.Add($"Menopausal: {p.MenopausalStatus}");
-        if (p.DeliveryType is not null) parts.Add($"Delivery type: {p.DeliveryType}");
+        if (p.AgeAtMenarche.HasValue) parts.Add($"Age at menarche: {p.AgeAtMenarche.Value}");
+        if (p.CycleDuration.HasValue) parts.Add($"Cycle duration: {p.CycleDuration.Value}");
+        if (p.AgeAtMenopause.HasValue) parts.Add($"Age at menopause: {p.AgeAtMenopause.Value}");
+        if (!string.IsNullOrWhiteSpace(p.DysmenorrheaSeverity)) parts.Add($"Dysmenorrhea: {p.DysmenorrheaSeverity.Trim()}");
+        if (!string.IsNullOrWhiteSpace(p.MenopausalStatus)) parts.Add($"Menopausal: {p.MenopausalStatus.Trim()}");
+        if (!string.IsNullOrWhiteSpace(p.DeliveryType)) parts.Add($"Delivery type: {p.DeliveryType.Trim()}");
         if (p.PregnancyInducedHypertension == true) parts.Add("PIH: Yes");
-        if (p.CurrentContraceptiveMethod is not null) parts.Add($"Contraceptive: {p.CurrentContraceptiveMethod}");
+        if (!string.IsNullOrWhiteSpace(p.CurrentContraceptiveMethod)) parts.Add($"Contraceptive: {p.CurrentContraceptiveMethod.Trim()}");
         return parts.Count > 0 ? string.Join("; ", parts) : null;
     }
 

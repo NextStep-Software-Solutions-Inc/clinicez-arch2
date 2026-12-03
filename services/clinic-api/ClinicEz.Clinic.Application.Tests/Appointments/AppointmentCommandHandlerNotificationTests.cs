@@ -239,7 +239,13 @@ public sealed class AppointmentCommandHandlerNotificationTests
             patientRepo, settingsRepo, staffNotificationRepo, publisher, logger);
 
         var doctorId = Guid.NewGuid();
-        var createHandler = new CreateAppointmentCommandHandler(appointmentRepo, uow, _clinicContext, realDispatcher);
+        var apptPublisher = Substitute.For<ClinicEz.Clinic.Application.Common.Interfaces.IPatientAppointmentPublisher>();
+        var createHandler = new CreateAppointmentCommandHandler(
+            appointmentRepo,
+            uow,
+            _clinicContext,
+            realDispatcher,
+            appointmentPublisher: apptPublisher);
 
         var command = new CreateAppointmentCommand(
             PatientId: patient.Id,
@@ -255,6 +261,16 @@ public sealed class AppointmentCommandHandlerNotificationTests
 
         // Assert
         result.Should().NotBeNull();
+
+        // 0. ClinicAppointmentUpdated sync payload was published to Patient App
+        await apptPublisher.Received(1).PublishAppointmentUpdatedAsync(
+            Arg.Is<ClinicEz.Clinic.Application.Common.DTOs.ClinicPushAppointmentsPayload>(p =>
+                p.ClinicId == _clinicId &&
+                p.PatientId == patient.Id &&
+                p.Appointments.Count == 1 &&
+                p.Appointments[0].Id == result.Id.ToString() &&
+                p.Appointments[0].ServiceType == "Checkup"),
+            Arg.Any<CancellationToken>());
 
         // 1. Outbox message was enqueued to publisher
         publisher.Received(1).Enqueue(

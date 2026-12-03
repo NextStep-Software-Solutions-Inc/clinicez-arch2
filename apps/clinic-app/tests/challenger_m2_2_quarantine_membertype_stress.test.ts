@@ -95,17 +95,20 @@ describe('M2 Challenger Empirical Stress: Mod-11 PIN Validation', () => {
     expect(MOD11_WEIGHTS.length).toBe(11);
   });
 
-  test('Validates Remainder 0 edge case: check digit must be 0', () => {
-    // 00-000000000-0: sum = 0, sum % 11 = 0, (11 - 0) % 11 = 0
-    const res = validatePhilHealthPinMod11('00-000000000-0');
+  test('Validates Remainder 0 edge case: check digit must be 0 (and rejects all-zeros placeholder)', () => {
+    // 01-000000003-0: sum = 1*5 + 3*2 = 11, 11 % 11 = 0, (11 - 0) % 11 = 0
+    const res = validatePhilHealthPinMod11('01-000000003-0');
     expect(res.isValid).toBe(true);
     expect(res.isComplete).toBe(true);
     expect(res.actualCheckDigit).toBe(0);
     expect(res.expectedCheckDigit).toBe(0);
 
+    // All-zeros placeholder must be rejected (parity with backend PhilHealthPinNormalizer)
+    expect(validatePhilHealthPinMod11('00-000000000-0').isValid).toBe(false);
+
     // Mismatched check digits 1..9 for remainder 0 must fail
     for (let d = 1; d <= 9; d++) {
-      const invalid = validatePhilHealthPinMod11(`00-000000000-${d}`);
+      const invalid = validatePhilHealthPinMod11(`01-000000003-${d}`);
       expect(invalid.isValid).toBe(false);
       expect(invalid.actualCheckDigit).toBe(d);
       expect(invalid.errorMessage).toBeDefined();

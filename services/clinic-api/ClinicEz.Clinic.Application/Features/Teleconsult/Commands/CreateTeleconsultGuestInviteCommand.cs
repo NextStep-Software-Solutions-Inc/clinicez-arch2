@@ -40,6 +40,7 @@ public sealed class CreateTeleconsultGuestInviteCommandHandler : IRequestHandler
         string DobHint);
 
     private static readonly ConcurrentDictionary<(Guid ClinicId, Guid AppointmentId, Guid CallId), CachedGuestInvite> ActiveInvites = new();
+    private static readonly ConcurrentDictionary<(Guid ClinicId, Guid AppointmentId, Guid CallId), SemaphoreSlim> InviteLocks = new();
 
     public static void InvalidateInvite(Guid appointmentId)
     {
@@ -141,127 +142,145 @@ public sealed class CreateTeleconsultGuestInviteCommandHandler : IRequestHandler
             .FirstOrDefaultAsync(p => p.Id == appointment.PatientId && p.ClinicId == _clinicContext.ClinicId, ct)
             ?? throw new NotFoundException($"Patient record {appointment.PatientId} not found.");
 
-        var dobString = patient.DateOfBirth.ToString("yyyy-MM-dd");
-        var dobHint = $"{patient.DateOfBirth.Year}-**-**";
+        if (!patient.DateOfBirth.HasValue)
+        {
+            throw new BadRequestException("Patient date of birth is required to generate a teleconsultation guest invite.");
+        }
+
+        var dobString = patient.DateOfBirth.Value.ToString("yyyy-MM-dd");
+        var dobHint = $"{patient.DateOfBirth.Value.Year}-**-**";
         var cacheKey = (_clinicContext.ClinicId, appointment.Id, callId);
 
-        if (!request.ForceRegenerate &&
-            ActiveInvites.TryGetValue(cacheKey, out var cached) &&
-            cached.ExpiresAtUtc > DateTime.UtcNow.AddMinutes(5))
+        // Serialize invite minting per (ClinicId, AppointmentId, CallId) so concurrent
+        // requests (e.g., StrictMode double-effect or parallel modal opens) reuse one
+        // canonical token instead of publishing conflicting hashes that evict each other on portal-api.
+        var gate = InviteLocks.GetOrAdd(cacheKey, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
         {
-            var cachedPortalBaseUrl = ResolvePortalBaseUrl();
-            var cachedInviteUrl = $"{cachedPortalBaseUrl.TrimEnd('/')}/teleconsult/join?token={Uri.EscapeDataString(cached.InviteToken)}";
+            if (!request.ForceRegenerate &&
+                ActiveInvites.TryGetValue(cacheKey, out var cached) &&
+                cached.ExpiresAtUtc > DateTime.UtcNow.AddMinutes(5))
+            {
+                var cachedPortalBaseUrl = ResolvePortalBaseUrl();
+                var cachedInviteUrl = $"{cachedPortalBaseUrl.TrimEnd('/')}/teleconsult/join?token={Uri.EscapeDataString(cached.InviteToken)}";
+                return new TeleconsultGuestInviteDto(
+                    InviteToken: cached.InviteToken,
+                    InviteUrl: cachedInviteUrl,
+                    Otp: cached.Otp,
+                    ExpiresAtUtc: cached.ExpiresAtUtc,
+                    DobHint: dobHint);
+            }
+
+            // 4. Generate random 32-hex lowercase token and 6-digit OTP
+            var inviteToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            var otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+            var expiresAtUtc = DateTime.UtcNow.AddMinutes(60);
+
+            // 5. Compute SHA-256 hashes matching portal GuestVerificationService
+            var inviteTokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(inviteToken.Trim()))).ToLowerInvariant();
+            var expectedDobHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{appointment.Id:N}:{dobString}"))).ToLowerInvariant();
+            var otpHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{appointment.Id:N}:{otp}"))).ToLowerInvariant();
+
+            // 5b. Encrypt patient display name with AES-256-GCM using key SHA256(appointmentId:dob:otp)
+            var patientFullName = !string.IsNullOrWhiteSpace(appointment.PatientName)
+                ? appointment.PatientName
+                : $"{patient.FirstName} {patient.LastName}".Trim();
+
+            var aesKey = SHA256.HashData(Encoding.UTF8.GetBytes($"{appointment.Id:N}:{dobString}:{otp}"));
+            var plainBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { patientDisplayName = patientFullName }, InteropJson.Options));
+            var nonce = RandomNumberGenerator.GetBytes(12);
+            var tag = new byte[16];
+            var cipher = new byte[plainBytes.Length];
+
+            using (var aesGcm = new AesGcm(aesKey, 16))
+            {
+                aesGcm.Encrypt(nonce, plainBytes, cipher, tag);
+            }
+
+            var encryptedBlob = new byte[12 + 16 + cipher.Length];
+            Buffer.BlockCopy(nonce, 0, encryptedBlob, 0, 12);
+            Buffer.BlockCopy(tag, 0, encryptedBlob, 12, 16);
+            Buffer.BlockCopy(cipher, 0, encryptedBlob, 28, cipher.Length);
+            var encryptedGuestContext = Convert.ToBase64String(encryptedBlob);
+
+            var clinicName = settings?.ClinicName ?? "ClinicEZ Healthcare";
+            var clinicSupportPhone = settings?.LetterheadContact ?? settings?.LetterheadSubHeader;
+            var clinicianName = appointment.DoctorName ?? _clinicContext.StaffName;
+            DateTime? scheduledAtUtc = appointment.ScheduledAt;
+
+            // 6. Enqueue GuestTeleconsultInviteIssuedPayload to Party.Portal
+            var payload = new GuestTeleconsultInviteIssuedPayload(
+                AppointmentId: appointment.Id,
+                CallId: callId,
+                TenantId: _clinicContext.TenantId,
+                FacilityId: _clinicContext.ClinicId.ToString(),
+                InviteTokenHash: inviteTokenHash,
+                ExpectedDobHash: expectedDobHash,
+                OtpHash: otpHash,
+                ExpiresAtUtc: expiresAtUtc,
+                IssuedAtUtc: DateTime.UtcNow,
+                ClinicName: clinicName,
+                ClinicSupportPhone: clinicSupportPhone,
+                ClinicianName: clinicianName,
+                ScheduledAtUtc: scheduledAtUtc,
+                EncryptedGuestContext: encryptedGuestContext,
+                IsClinicianAdmitted: appointment.AdmittedAtUtc.HasValue);
+
+            _publisher.Enqueue(
+                InteropTypes.GuestTeleconsultInviteIssued,
+                Party.ForFacility(_clinicContext.TenantId, _clinicContext.ClinicId.ToString(), FacilityType.Clinic),
+                Party.Portal,
+                appointment.Id,
+                payload);
+
+            // 7. WORM Audit Log
+            var now = DateTime.UtcNow;
+            var audit = new AuditEntry
+            {
+                Id = Guid.NewGuid(),
+                TenantId = _clinicContext.TenantId,
+                ClinicId = _clinicContext.ClinicId,
+                Timestamp = now,
+                Category = ClinicAuditCategories.Clinical,
+                Severity = ClinicAuditSeverities.Routine,
+                Action = "teleconsult.guest_invite.issued",
+                ActorStaffId = _clinicContext.StaffId,
+                ActorName = _clinicContext.StaffName ?? "Staff",
+                ActorRole = _clinicContext.StaffRole ?? "Staff",
+                TargetEntityType = "Appointment",
+                TargetEntityId = appointment.Id.ToString(),
+                PatientId = appointment.PatientId,
+                Outcome = ClinicAuditOutcomes.Success,
+                Description = $"Guest teleconsultation invite issued for Appointment {appointment.Id}.",
+                MetadataJson = JsonSerializer.Serialize(new
+                {
+                    AppointmentId = appointment.Id,
+                    CallId = callId,
+                    ExpiresAtUtc = expiresAtUtc,
+                    InviteTokenHash = inviteTokenHash
+                }, InteropJson.Options)
+            };
+
+            await _auditRepo.AddAsync(audit, ct);
+            await _unitOfWork.SaveChangesAsync(ct);
+
+            var portalBaseUrl = ResolvePortalBaseUrl();
+            var inviteUrl = $"{portalBaseUrl.TrimEnd('/')}/teleconsult/join?token={Uri.EscapeDataString(inviteToken)}";
+
+            ActiveInvites[cacheKey] = new CachedGuestInvite(inviteToken, otp, expiresAtUtc, dobHint);
+
             return new TeleconsultGuestInviteDto(
-                InviteToken: cached.InviteToken,
-                InviteUrl: cachedInviteUrl,
-                Otp: cached.Otp,
-                ExpiresAtUtc: cached.ExpiresAtUtc,
+                InviteToken: inviteToken,
+                InviteUrl: inviteUrl,
+                Otp: otp,
+                ExpiresAtUtc: expiresAtUtc,
                 DobHint: dobHint);
         }
-
-        // 4. Generate random 32-hex lowercase token and 6-digit OTP
-        var inviteToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
-        var otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
-        var expiresAtUtc = DateTime.UtcNow.AddMinutes(60);
-
-        // 5. Compute SHA-256 hashes matching portal GuestVerificationService
-        var inviteTokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(inviteToken.Trim()))).ToLowerInvariant();
-        var expectedDobHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{appointment.Id:N}:{dobString}"))).ToLowerInvariant();
-        var otpHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{appointment.Id:N}:{otp}"))).ToLowerInvariant();
-
-        // 5b. Encrypt patient display name with AES-256-GCM using key SHA256(appointmentId:dob:otp)
-        var patientFullName = !string.IsNullOrWhiteSpace(appointment.PatientName)
-            ? appointment.PatientName
-            : $"{patient.FirstName} {patient.LastName}".Trim();
-
-        var aesKey = SHA256.HashData(Encoding.UTF8.GetBytes($"{appointment.Id:N}:{dobString}:{otp}"));
-        var plainBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { patientDisplayName = patientFullName }, InteropJson.Options));
-        var nonce = RandomNumberGenerator.GetBytes(12);
-        var tag = new byte[16];
-        var cipher = new byte[plainBytes.Length];
-
-        using (var aesGcm = new AesGcm(aesKey, 16))
+        finally
         {
-            aesGcm.Encrypt(nonce, plainBytes, cipher, tag);
+            gate.Release();
         }
-
-        var encryptedBlob = new byte[12 + 16 + cipher.Length];
-        Buffer.BlockCopy(nonce, 0, encryptedBlob, 0, 12);
-        Buffer.BlockCopy(tag, 0, encryptedBlob, 12, 16);
-        Buffer.BlockCopy(cipher, 0, encryptedBlob, 28, cipher.Length);
-        var encryptedGuestContext = Convert.ToBase64String(encryptedBlob);
-
-        var clinicName = settings?.ClinicName ?? "ClinicEZ Healthcare";
-        var clinicSupportPhone = settings?.LetterheadContact ?? settings?.LetterheadSubHeader;
-        var clinicianName = appointment.DoctorName ?? _clinicContext.StaffName;
-        DateTime? scheduledAtUtc = appointment.ScheduledAt;
-
-        // 6. Enqueue GuestTeleconsultInviteIssuedPayload to Party.Portal
-        var payload = new GuestTeleconsultInviteIssuedPayload(
-            AppointmentId: appointment.Id,
-            CallId: callId,
-            TenantId: _clinicContext.TenantId,
-            FacilityId: _clinicContext.ClinicId.ToString(),
-            InviteTokenHash: inviteTokenHash,
-            ExpectedDobHash: expectedDobHash,
-            OtpHash: otpHash,
-            ExpiresAtUtc: expiresAtUtc,
-            IssuedAtUtc: DateTime.UtcNow,
-            ClinicName: clinicName,
-            ClinicSupportPhone: clinicSupportPhone,
-            ClinicianName: clinicianName,
-            ScheduledAtUtc: scheduledAtUtc,
-            EncryptedGuestContext: encryptedGuestContext);
-
-        _publisher.Enqueue(
-            InteropTypes.GuestTeleconsultInviteIssued,
-            Party.ForFacility(_clinicContext.TenantId, _clinicContext.ClinicId.ToString(), FacilityType.Clinic),
-            Party.Portal,
-            appointment.Id,
-            payload);
-
-        // 7. WORM Audit Log
-        var now = DateTime.UtcNow;
-        var audit = new AuditEntry
-        {
-            Id = Guid.NewGuid(),
-            TenantId = _clinicContext.TenantId,
-            ClinicId = _clinicContext.ClinicId,
-            Timestamp = now,
-            Category = ClinicAuditCategories.Clinical,
-            Severity = ClinicAuditSeverities.Routine,
-            Action = "teleconsult.guest_invite.issued",
-            ActorStaffId = _clinicContext.StaffId,
-            ActorName = _clinicContext.StaffName ?? "Staff",
-            ActorRole = _clinicContext.StaffRole ?? "Staff",
-            TargetEntityType = "Appointment",
-            TargetEntityId = appointment.Id.ToString(),
-            PatientId = appointment.PatientId,
-            Outcome = ClinicAuditOutcomes.Success,
-            Description = $"Guest teleconsultation invite issued for Appointment {appointment.Id}.",
-            MetadataJson = JsonSerializer.Serialize(new
-            {
-                AppointmentId = appointment.Id,
-                CallId = callId,
-                ExpiresAtUtc = expiresAtUtc,
-                InviteTokenHash = inviteTokenHash
-            }, InteropJson.Options)
-        };
-
-        await _auditRepo.AddAsync(audit, ct);
-        await _unitOfWork.SaveChangesAsync(ct);
-
-        var portalBaseUrl = ResolvePortalBaseUrl();
-        var inviteUrl = $"{portalBaseUrl.TrimEnd('/')}/teleconsult/join?token={Uri.EscapeDataString(inviteToken)}";
-
-        ActiveInvites[cacheKey] = new CachedGuestInvite(inviteToken, otp, expiresAtUtc, dobHint);
-
-        return new TeleconsultGuestInviteDto(
-            InviteToken: inviteToken,
-            InviteUrl: inviteUrl,
-            Otp: otp,
-            ExpiresAtUtc: expiresAtUtc,
-            DobHint: dobHint);
     }
 
     private string ResolvePortalBaseUrl()

@@ -165,8 +165,9 @@ describe('Challenger M9.2: Clinic Workstation UI/UX Adversarial Stress Suite', (
       expect(modalContent).toContain('pointerEvents="none"');
       expect(modalContent).toContain('aria-hidden={true}');
 
-      // Must create hidden HTMLAudioElement with remoteAudioRef and coupled in-app PiP frame
-      expect(modalContent).toContain('ref: remoteAudioRef');
+      // Must create hidden HTMLAudioElement via WebAudioTrackView with audioElRef and coupled in-app PiP frame
+      expect(modalContent).toContain('ref: audioElRef');
+      expect(modalContent).toContain('<WebAudioTrackView key={entry.identity} track={entry.track} />');
       expect(modalContent).toContain('testID="docked-pip-frame"');
       expect(modalContent).toContain("position: 'absolute'");
       expect(modalContent).toContain('opacity: 0');
@@ -214,13 +215,15 @@ describe('Challenger M9.2: Clinic Workstation UI/UX Adversarial Stress Suite', (
     });
 
     it('1.4: Remote audio attachment effect continuously re-evaluates across track changes, dock state, and media revisions', () => {
-      const trackEffectMatch = modalContent.match(/Continuously attach remote patient audio track[\s\S]*?useEffect\s*\(\s*\(\)\s*=>\s*\{[\s\S]*?getRemoteAudioTrack[\s\S]*?\}\s*,\s*\[([^\]]+)\]\s*\);/);
-      expect(trackEffectMatch).not.toBeNull();
-      const deps = trackEffectMatch![1].split(',').map((d) => d.trim());
-      expect(deps).toContain('isActuallyInCall');
-      expect(deps).toContain('isCallStageDocked');
-      expect(deps).toContain('mediaAdapter');
-      expect(deps).toContain('mediaRevision');
+      const audioViewEffect = modalContent.match(
+        /const WebAudioTrackView[\s\S]*?useEffect\s*\(\s*\(\)\s*=>\s*\{([\s\S]*?)\}\s*,\s*\[([^\]]+)\]\s*\);/,
+      );
+      expect(audioViewEffect).not.toBeNull();
+      const deps = audioViewEffect![2].split(',').map((d) => d.trim());
+      expect(deps).toContain('track');
+      expect(modalContent).toContain('void mediaRevision;');
+      expect(modalContent).toContain('const fallbackAudio = mediaAdapter.getRemoteAudioTrack();');
+      expect(modalContent).toContain('Platform.OS === \'web\' && isActuallyInCall ?');
     });
 
     it('1.5: Window-level pointer drag listeners (pointermove, pointerup, pointercancel, blur) are cleanly attached and cleaned up', () => {

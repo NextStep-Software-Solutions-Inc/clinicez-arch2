@@ -72,6 +72,13 @@ export interface AppointmentItem {
     doctorPlan?: string | null;
     prescriptionsSummary?: string | null;
     prescriptionPublicVerificationUrl?: string | null;
+
+    // Teleconsultation metadata
+    appointmentType?: string | null;
+    isTeleconsult?: boolean;
+    callId?: string | null;
+    teleconsultPaymentPolicy?: 'Prepaid' | 'Postpaid' | 'Exempt' | string | null;
+    teleconsultPaymentStatus?: string | null;
 }
 
 export interface AppointmentsApiResponse {

@@ -520,7 +520,7 @@ describe('Milestone 10 Challenger: Adversarial Verification for Patient App (Req
       // Verify participant initials and names render
       expect(html).toContain('Dr. Jane Smith');
       expect(html).toContain('Juan Dela Cruz');
-      expect(html).toContain('DS'); // Initials for Dr. Jane Smith ('D' + 'S')
+      expect(html).toContain('JS'); // Initials for Dr. Jane Smith (strips honorific 'Dr.')
       expect(html).toContain('Teleconsultation session will connect once your physician initiates the call room');
 
       // Verify hideHeader suppressed the top room title header bar
@@ -574,7 +574,9 @@ describe('Milestone 10 Challenger: Adversarial Verification for Patient App (Req
       // Verify hook instantiation with role patient (isDoctor: false)
       expect(callScreenCode).toContain('const session = useCallSession(callId, {');
       expect(callScreenCode).toContain('isDoctor: false,');
-      expect(callScreenCode).toContain('participantName: clinicianName,');
+      expect(callScreenCode).toContain('participantName: patientName,');
+      expect(callScreenCode).toContain('remoteParticipantDisplayName: clinicianName,');
+      expect(callScreenCode).toContain('clinicianDisplayName: clinicianName,');
       expect(callScreenCode).toContain('roomName,');
 
       // Verify camera flip wiring
@@ -594,10 +596,12 @@ describe('Milestone 10 Challenger: Adversarial Verification for Patient App (Req
       expect(callScreenCode).toContain('session.endCall()');
       expect(callScreenCode).toContain("navigation.navigate('HomeScreen')");
 
-      // Verify plain copy remote status label
-      expect(callScreenCode).toContain("remoteStatusLabel=");
+      // Verify plain copy remote status label and live-room credential gate
+      expect(callScreenCode).toContain('const hasActiveJoinCredentials = Boolean(isDemo || (joinToken.trim() && relayUrl.trim()));');
+      expect(callScreenCode).toContain('remoteStatusLabel={resolvedRemoteStatusLabel}');
       expect(callScreenCode).toContain("'Connected • Live Video Ready'");
-      expect(callScreenCode).toContain("'Teleconsultation session will connect once your physician initiates the call room'");
+      expect(callScreenCode).toContain("`Connected — waiting for ${clinicianName}'s video...`");
+      expect(callScreenCode).toContain("'Connecting to live consultation room...'");
 
       // Verify WebVideoTrackView implementation
       expect(callScreenCode).toContain('WebVideoTrackView');

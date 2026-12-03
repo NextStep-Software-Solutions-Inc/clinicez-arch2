@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
+import { View, StyleSheet, Pressable, type PressableStateCallbackType } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Button from '../ui/Button';
 import Badge from '../ui/Badge';
@@ -7,6 +7,9 @@ import Icon from '../ui/Icon';
 import { Card, CardContent, CardHeader } from '../ui/Card';
 import { SkeletonList } from '../ui/Skeleton';
 import { theme } from '../../constants/theme';
+import { webTransition } from '../../constants/motion';
+
+type HoverablePressableState = PressableStateCallbackType & { hovered?: boolean };
 
 export interface CashierModeOption {
   id: 'ClinicDesk' | 'CashierCounter';
@@ -23,7 +26,7 @@ export const CASHIER_MODE_OPTIONS: CashierModeOption[] = [
     badge: 'Standalone / In-Clinic',
     icon: 'billing',
     description:
-      'Official receipts, PhilHealth discounts, and payments are collected directly at the clinic desk. Invoices remain local to the clinic workstation.',
+      'Payments, Senior/PWD discounts, and official receipts are handled directly at your clinic desk.',
   },
   {
     id: 'CashierCounter',
@@ -31,7 +34,7 @@ export const CASHIER_MODE_OPTIONS: CashierModeOption[] = [
     badge: 'Hospital / Multi-Department',
     icon: 'clinic',
     description:
-      'Invoices are forwarded to the centralized cashier counter (Cashier App). Payments and official receipts are processed at the central cashier station.',
+      'Bills are sent to the central Cashier App where payments and official receipts are processed.',
   },
 ];
 
@@ -56,11 +59,13 @@ export default function CashierStationSettingsCard({
     savedCashierMode !== undefined && savedCashierMode !== null
       ? cashierMode !== savedCashierMode
       : false;
+
   return (
-    <Card>
+    <Card testID="cashier-station-settings-card">
       <CardHeader
+        icon="receipt"
         title="Billing & Cashier Station"
-        subtitle="Configure whether payments and official receipts are handled directly at the Clinic Desk or routed to a Centralized Cashier Counter"
+        subtitle="Choose where payments and official receipts are collected"
       />
       <CardContent>
         {showSkeletons ? (
@@ -74,9 +79,10 @@ export default function CashierStationSettingsCard({
                   <Pressable
                     key={opt.id}
                     onPress={() => onChangeCashierMode(opt.id)}
-                    style={({ pressed }) => [
+                    style={({ pressed, hovered }: HoverablePressableState) => [
                       styles.modeCard,
                       isSelected && styles.modeCardSelected,
+                      hovered && !isSelected && styles.modeCardHovered,
                       pressed && styles.modeCardPressed,
                     ]}
                     accessibilityRole="radio"
@@ -85,36 +91,48 @@ export default function CashierStationSettingsCard({
                   >
                     <View style={styles.modeCardHeader}>
                       <View style={styles.modeCardIconTitle}>
-                        <View style={[styles.modeIconWrap, isSelected && styles.modeIconWrapSelected]}>
+                        <View
+                          style={[
+                            styles.modeIconWrap,
+                            isSelected && styles.modeIconWrapSelected,
+                          ]}
+                        >
                           <Icon
                             name={opt.icon}
-                            size={theme.sizes.iconLg}
-                            color={isSelected ? theme.colors.onPrimary : theme.colors.primaryDark}
+                            size={theme.sizes.iconSm}
+                            color={
+                              isSelected ? theme.colors.primary : theme.colors.textMuted
+                            }
                           />
                         </View>
                         <View style={styles.modeTitleGroup}>
                           <ThemedText
-                            variant="bodyBold"
+                            variant="smallBold"
                             color={isSelected ? theme.colors.primaryDark : theme.colors.text}
                           >
                             {opt.label}
                           </ThemedText>
                           <Badge
                             label={opt.badge}
-                            variant={isSelected ? 'info' : 'neutral'}
+                            variant={isSelected ? 'primary' : 'neutral'}
                             size="sm"
                           />
                         </View>
                       </View>
 
-                      <View style={[styles.radioOuter, isSelected && styles.radioOuterSelected]}>
-                        {isSelected && <View style={styles.radioInner} />}
+                      <View
+                        style={[
+                          styles.radioOuter,
+                          isSelected && styles.radioOuterSelected,
+                        ]}
+                      >
+                        {isSelected ? <View style={styles.radioInner} /> : null}
                       </View>
                     </View>
 
                     <ThemedText
                       variant="caption"
-                      color={theme.colors.textSecondary}
+                      color={theme.colors.textMuted}
                       style={styles.modeDescription}
                     >
                       {opt.description}
@@ -130,6 +148,7 @@ export default function CashierStationSettingsCard({
                   title="Save billing station preferences"
                   onPress={onSave}
                   loading={saving}
+                  disabled={saving}
                 />
               </View>
             ) : null}
@@ -145,20 +164,28 @@ const styles = StyleSheet.create({
     gap: theme.spacing.md,
   },
   selectorGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: theme.spacing.md,
   },
   modeCard: {
-    backgroundColor: theme.colors.surfaceHighlight,
+    flex: 1,
+    minWidth: 260,
+    backgroundColor: theme.colors.surfaceMuted,
     borderRadius: theme.radii.lg,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
     padding: theme.spacing.md,
     gap: theme.spacing.sm,
+    ...(webTransition(['background-color', 'border-color']) as any),
+  },
+  modeCardHovered: {
+    borderColor: theme.colors.primaryBorder,
+    backgroundColor: theme.colors.surface,
   },
   modeCardSelected: {
-    backgroundColor: theme.colors.primaryLight,
+    backgroundColor: theme.colors.primarySubtle,
     borderColor: theme.colors.primary,
-    borderWidth: 1.5,
   },
   modeCardPressed: {
     opacity: 0.85,
@@ -167,30 +194,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.sm,
   },
   modeCardIconTitle: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm + 2,
     flex: 1,
+    minWidth: 0,
   },
   modeIconWrap: {
-    width: 44,
-    height: 44,
+    width: theme.sizes.controlSm,
+    height: theme.sizes.controlSm,
     borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: theme.colors.border,
+    flexShrink: 0,
+    ...(webTransition(['background-color']) as any),
   },
   modeIconWrapSelected: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
+    backgroundColor: theme.colors.primaryLight,
   },
   modeTitleGroup: {
     gap: theme.spacing.xs,
     flex: 1,
+    minWidth: 0,
   },
   modeDescription: {
     lineHeight: 18,
@@ -200,9 +229,10 @@ const styles = StyleSheet.create({
     height: 20,
     borderRadius: theme.radii.full,
     borderWidth: 2,
-    borderColor: theme.colors.border,
+    borderColor: theme.colors.borderDark,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   radioOuterSelected: {
     borderColor: theme.colors.primary,
@@ -216,6 +246,6 @@ const styles = StyleSheet.create({
   actionsEnd: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    marginTop: theme.spacing.sm,
+    marginTop: theme.spacing.xs,
   },
 });

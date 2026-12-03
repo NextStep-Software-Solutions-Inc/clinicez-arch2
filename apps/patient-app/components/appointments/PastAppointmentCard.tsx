@@ -12,6 +12,7 @@ import { AppIcon } from '../ui/Icon';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 import type { AppointmentItem } from '../../services/appointments/types';
 import { extractInitials } from '../../services/home/homeDashboardService';
+import { resolveDisplayProviderName } from './prepGuideModel';
 
 export interface PastAppointmentCardProps {
   appointment: AppointmentItem;
@@ -44,7 +45,7 @@ function PastAppointmentCardComponent({
     }
   })();
 
-  const providerName = appointment.provider.name;
+  const providerName = resolveDisplayProviderName(appointment.provider.name, appointment.status);
   const initials = extractInitials(providerName);
   const serviceTitle = appointment.serviceType || 'Consultation';
   const isCanceled = appointment.status === 'canceled';

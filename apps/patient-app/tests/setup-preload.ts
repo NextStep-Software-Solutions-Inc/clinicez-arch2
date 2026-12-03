@@ -50,10 +50,20 @@ mock.module('react-native', () => ({
   TouchableHighlight: 'TouchableHighlight',
   Pressable: 'Pressable',
   ScrollView: 'ScrollView',
+  FlatList: 'FlatList',
+  RefreshControl: 'RefreshControl',
   KeyboardAvoidingView: 'KeyboardAvoidingView',
   TextInput: 'TextInput',
   ActivityIndicator: 'ActivityIndicator',
+  Image: 'Image',
   Modal: 'Modal',
+  Linking: { openURL: async () => {} },
+  NativeEventEmitter: class {
+    addListener() {
+      return { remove: () => {} };
+    }
+    removeAllListeners() {}
+  },
 }));
 
 await import('react-native');

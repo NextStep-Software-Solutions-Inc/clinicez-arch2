@@ -1,11 +1,9 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, Pressable, ScrollView } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { useBreakpoint } from '../../utils/useBreakpoint';
 import ThemedText from '../ui/ThemedText';
 import Button from '../ui/Button';
-import Badge from '../ui/Badge';
-import Input from '../ui/Input';
-import Modal from '../ui/Modal';
+import Chip from '../ui/Chip';
 import EmptyState from '../ui/EmptyState';
 import ErrorState from '../ui/ErrorState';
 import { SkeletonList } from '../ui/Skeleton';
@@ -19,18 +17,40 @@ import {
   type ClinicServiceItem,
   type PlatformVerificationStatus,
 } from '../../services/clinicService';
-import { PENDING_VERIFICATION_BUTTON_LABEL } from '../../utils/directoryVerification';
-import { Chip, FieldGroup, PendingVerificationNote } from './common';
+import { PendingVerificationNote } from './common';
+import {
+  FILTER_CATEGORIES,
+  SERVICE_CATEGORY_LABEL,
+  renderServiceCatalogRow,
+} from './services/ServiceCatalogRow';
+import {
+  renderServiceItemFormModal,
+  validateServiceCode,
+  validateServiceName,
+  validateServicePrice,
+} from './services/ServiceItemFormModal';
 
-const SERVICE_CATEGORY_LABEL: Record<string, string> = {
-  All: 'All Items',
-  Medicine: 'Medicines',
-  Diagnostic: 'Diagnostics',
-  Procedure: 'Procedures',
-  Dental: 'Dental Services',
-  Consultation: 'Consultations',
-  NursingService: 'Nursing Services',
-};
+interface ServiceDraft {
+  code: string;
+  name: string;
+  category: string;
+  price: string;
+  description: string;
+  philHealthCode: string;
+  isActive: boolean;
+}
+
+type TouchedFields = { code?: boolean; name?: boolean; price?: boolean };
+
+const makeEmptyDraft = (category = 'Consultation', code = ''): ServiceDraft => ({
+  code,
+  name: '',
+  category,
+  price: '500',
+  description: '',
+  philHealthCode: '',
+  isActive: true,
+});
 
 interface ServicesCatalogTabProps {
   services: ClinicServiceItem[];
@@ -61,27 +81,18 @@ export default function ServicesCatalogTab({
   const { isCompact } = useBreakpoint();
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
 
-  // Add Item Modal State
-  const [itemCode, setItemCode] = useState('');
-  const [itemName, setItemName] = useState('');
-  const [itemCategory, setItemCategory] = useState('Consultation');
-  const [itemPrice, setItemPrice] = useState('500');
-  const [itemDescription, setItemDescription] = useState('');
-  const [itemPhilHealthCode, setItemPhilHealthCode] = useState('');
+  const [addDraft, setAddDraft] = useState<ServiceDraft>(() => makeEmptyDraft());
+  const [addTouched, setAddTouched] = useState<TouchedFields>({});
   const [savingItem, setSavingItem] = useState(false);
   const [serviceError, setServiceError] = useState<string | null>(null);
 
-  // Edit Item Modal State
   const [editingItem, setEditingItem] = useState<ClinicServiceItem | null>(null);
   const [showEditModal, setShowEditModal] = useState(false);
-  const [editName, setEditName] = useState('');
-  const [editCategory, setEditCategory] = useState('Consultation');
-  const [editPrice, setEditPrice] = useState('500');
-  const [editDescription, setEditDescription] = useState('');
-  const [editIsActive, setEditIsActive] = useState(true);
-  const [editPhilHealthCode, setEditPhilHealthCode] = useState('');
+  const [editDraft, setEditDraft] = useState<ServiceDraft>(() => makeEmptyDraft());
+  const [editTouched, setEditTouched] = useState<TouchedFields>({});
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+
   const [syncError, setSyncError] = useState<string | null>(null);
   const [seedingDental, setSeedingDental] = useState(false);
 
@@ -90,52 +101,53 @@ export default function ServicesCatalogTab({
       ? services
       : services.filter((s) => s.category.toLowerCase() === selectedCategory.toLowerCase());
 
+  const patchAddDraft = (patch: Partial<ServiceDraft>) => {
+    setAddDraft((prev) => ({ ...prev, ...patch }));
+    if (serviceError) setServiceError(null);
+  };
+
+  const patchEditDraft = (patch: Partial<ServiceDraft>) => {
+    setEditDraft((prev) => ({ ...prev, ...patch }));
+    if (editError) setEditError(null);
+  };
+
   const handleOpenAdd = () => {
-    setItemCode(`SVC-${Math.floor(1000 + Math.random() * 9000)}`);
-    setItemName('');
-    setItemCategory(selectedCategory !== 'All' ? selectedCategory : 'Consultation');
-    setItemPrice('500');
-    setItemDescription('');
-    setItemPhilHealthCode('');
+    setAddDraft(
+      makeEmptyDraft(
+        selectedCategory !== 'All' ? selectedCategory : 'Consultation',
+        `SVC-${Math.floor(1000 + Math.random() * 9000)}`
+      )
+    );
+    setAddTouched({});
     setServiceError(null);
     setSyncError(null);
     setShowAddModal(true);
   };
 
-  const syncPendingFacilityAfterMutation = async (
-    setInlineError?: (msg: string) => void,
-  ): Promise<boolean> => {
+  const syncPendingFacilityAfterMutation = async (): Promise<boolean> => {
     if (!isPendingFacility) return true;
     const [, syncErr] = await clinicService.updatePendingDirectoryVerification();
     if (!syncErr) return true;
 
-    if (isVerificationConflictError(syncErr)) {
-      const msg =
-        syncErr.message ||
-        'Verification submission is no longer pending review. Refreshing status.';
-      setInlineError?.(msg);
-      notify.error(msg);
-      await Promise.all([onRefreshServices(), onRefreshVerificationState?.()]);
-      return false;
-    }
-
-    const msg =
-      syncErr.message ||
-      'Service saved locally, but pending verification update failed.';
-    setInlineError?.(msg);
+    const msg = isVerificationConflictError(syncErr)
+      ? syncErr.message || 'Verification submission is no longer pending review. Refreshing status.'
+      : syncErr.message || 'Service saved locally, but pending verification update failed.';
+    setSyncError(msg);
     notify.error(msg);
+    if (isVerificationConflictError(syncErr)) {
+      await Promise.all([onRefreshServices(), onRefreshVerificationState?.()]);
+    }
     return false;
   };
 
   const handleCreateService = async () => {
-    if (!itemCode.trim() || !itemName.trim()) {
-      setServiceError('Item code and name are required.');
-      return;
-    }
+    setAddTouched({ code: true, name: true, price: true });
+    const codeErr = validateServiceCode(addDraft.code, services);
+    const nameErr = validateServiceName(addDraft.name);
+    const priceCheck = validateServicePrice(addDraft.price);
 
-    const priceNum = parseFloat(itemPrice);
-    if (isNaN(priceNum) || priceNum < 0) {
-      setServiceError('Enter a valid price in PHP.');
+    if (codeErr || nameErr || !priceCheck.valid || priceCheck.value === null) {
+      setServiceError(codeErr || nameErr || priceCheck.error || 'Please fix the highlighted fields.');
       return;
     }
 
@@ -144,12 +156,12 @@ export default function ServicesCatalogTab({
     setSyncError(null);
 
     const [created, err] = await clinicService.createService({
-      code: itemCode.trim().toUpperCase(),
-      name: itemName.trim(),
-      category: itemCategory,
-      standardPrice: priceNum,
-      description: itemDescription.trim() || undefined,
-      philHealthCode: itemPhilHealthCode.trim() || undefined,
+      code: addDraft.code.trim().toUpperCase(),
+      name: addDraft.name.trim(),
+      category: addDraft.category,
+      standardPrice: priceCheck.value,
+      description: addDraft.description.trim() || undefined,
+      philHealthCode: addDraft.philHealthCode.trim() || undefined,
       ...(isPendingFacility ? { skipPendingVerificationSync: true } : {}),
     });
 
@@ -160,34 +172,34 @@ export default function ServicesCatalogTab({
     }
 
     setServices((prev) => [...prev, created]);
-    setItemCode('');
-    setItemName('');
-    setItemPrice('500');
-    setItemDescription('');
-    setItemPhilHealthCode('');
+    setAddDraft(makeEmptyDraft());
+    setAddTouched({});
     setServiceError(null);
     setShowAddModal(false);
 
-    if (isPendingFacility) {
-      const synced = await syncPendingFacilityAfterMutation((msg) => setSyncError(msg));
-      setSavingItem(false);
-      if (!synced) return;
-      notify.success(`Service "${created.name}" saved and pending verification submission updated.`);
-      return;
-    }
-
+    const synced = await syncPendingFacilityAfterMutation();
     setSavingItem(false);
-    notify.success(`Service "${created.name}" added to catalog.`);
+    if (synced) {
+      notify.success(
+        isPendingFacility
+          ? `Service "${created.name}" saved and pending verification submission updated.`
+          : `Service "${created.name}" added to catalog.`
+      );
+    }
   };
 
   const handleOpenEdit = (item: ClinicServiceItem) => {
     setEditingItem(item);
-    setEditName(item.name);
-    setEditCategory(item.category);
-    setEditPrice(String(item.standardPrice));
-    setEditDescription(item.description || '');
-    setEditIsActive(item.isActive);
-    setEditPhilHealthCode(item.philHealthCode || '');
+    setEditDraft({
+      code: item.code,
+      name: item.name,
+      category: item.category,
+      price: String(item.standardPrice),
+      description: item.description || '',
+      philHealthCode: item.philHealthCode || '',
+      isActive: item.isActive,
+    });
+    setEditTouched({});
     setEditError(null);
     setSyncError(null);
     setShowEditModal(true);
@@ -195,13 +207,12 @@ export default function ServicesCatalogTab({
 
   const handleUpdateService = async () => {
     if (!editingItem) return;
-    if (!editName.trim()) {
-      setEditError('Item name is required.');
-      return;
-    }
-    const priceNum = parseFloat(editPrice);
-    if (isNaN(priceNum) || priceNum < 0) {
-      setEditError('Enter a valid price in PHP.');
+    setEditTouched({ name: true, price: true });
+    const nameErr = validateServiceName(editDraft.name);
+    const priceCheck = validateServicePrice(editDraft.price);
+
+    if (nameErr || !priceCheck.valid || priceCheck.value === null) {
+      setEditError(nameErr || priceCheck.error || 'Please fix the highlighted fields.');
       return;
     }
 
@@ -209,18 +220,18 @@ export default function ServicesCatalogTab({
     setEditError(null);
     setSyncError(null);
 
-    const trimmedPhilHealthCode = editPhilHealthCode.trim() || undefined;
+    const trimmedPhilHealthCode = editDraft.philHealthCode.trim() || undefined;
     const preservePhilHealthDescription =
       trimmedPhilHealthCode && trimmedPhilHealthCode === editingItem.philHealthCode?.trim()
         ? editingItem.philHealthDescription
         : undefined;
 
     const [updated, err] = await clinicService.updateService(editingItem.id, {
-      name: editName.trim(),
-      category: editCategory,
-      standardPrice: priceNum,
-      description: editDescription.trim() || undefined,
-      isActive: editIsActive,
+      name: editDraft.name.trim(),
+      category: editDraft.category,
+      standardPrice: priceCheck.value,
+      description: editDraft.description.trim() || undefined,
+      isActive: editDraft.isActive,
       philHealthCode: trimmedPhilHealthCode,
       philHealthDescription: preservePhilHealthDescription,
       isPhilHealthFormulary: Boolean(trimmedPhilHealthCode),
@@ -238,16 +249,15 @@ export default function ServicesCatalogTab({
     setEditingItem(null);
     setShowEditModal(false);
 
-    if (isPendingFacility) {
-      const synced = await syncPendingFacilityAfterMutation((msg) => setSyncError(msg));
-      setSavingEdit(false);
-      if (!synced) return;
-      notify.success(`Service "${updated.name}" saved and pending verification submission updated.`);
-      return;
-    }
-
+    const synced = await syncPendingFacilityAfterMutation();
     setSavingEdit(false);
-    notify.success(`Service "${updated.name}" updated successfully.`);
+    if (synced) {
+      notify.success(
+        isPendingFacility
+          ? `Service "${updated.name}" saved and pending verification submission updated.`
+          : `Service "${updated.name}" updated successfully.`
+      );
+    }
   };
 
   const handleToggleActive = async (item: ClinicServiceItem) => {
@@ -269,15 +279,14 @@ export default function ServicesCatalogTab({
       return;
     }
     setServices((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    if (isPendingFacility) {
-      const synced = await syncPendingFacilityAfterMutation((msg) => setSyncError(msg));
-      if (!synced) return;
+    const synced = await syncPendingFacilityAfterMutation();
+    if (synced) {
       notify.success(
-        `Service "${item.name}" ${nextActive ? 'activated' : 'deactivated'} and pending verification submission updated.`,
+        isPendingFacility
+          ? `Service "${item.name}" ${nextActive ? 'activated' : 'deactivated'} and pending verification submission updated.`
+          : `Service "${item.name}" ${nextActive ? 'activated' : 'deactivated'}.`
       );
-      return;
     }
-    notify.success(`Service "${item.name}" ${nextActive ? 'activated' : 'deactivated'}.`);
   };
 
   const handleSeedDentalServices = async () => {
@@ -285,43 +294,40 @@ export default function ServicesCatalogTab({
     setSyncError(null);
     setSeedingDental(true);
     const [seeded, err] = await clinicService.seedDentalServices(
-      isPendingFacility ? { skipPendingVerificationSync: true } : undefined,
+      isPendingFacility ? { skipPendingVerificationSync: true } : undefined
     );
 
     if (err || !seeded) {
       setSeedingDental(false);
-      notify.error(err?.message || 'Could not seed dental services.');
+      notify.error(err?.message || 'Could not add standard dental services.');
       return;
     }
 
-    if (onRefreshServices) {
-      await onRefreshServices();
-    }
-    // Also merge seeded items into state to guarantee immediate UI responsiveness
+    if (onRefreshServices) await onRefreshServices();
     setServices((prev) => {
       const existingCodes = new Set(prev.map((s) => s.code.toUpperCase()));
       const toAdd = seeded.filter((s) => !existingCodes.has(s.code.toUpperCase()));
       return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
     });
 
-    if (isPendingFacility) {
-      const synced = await syncPendingFacilityAfterMutation((msg) => setSyncError(msg));
-      setSeedingDental(false);
-      if (!synced) return;
-      notify.success('Dental services seeded and pending verification submission updated.');
-      return;
-    }
-
+    const synced = await syncPendingFacilityAfterMutation();
     setSeedingDental(false);
-    notify.success('Dental services added to catalog successfully.');
+    if (synced) {
+      notify.success(
+        isPendingFacility
+          ? 'Standard dental services added and pending verification submission updated.'
+          : 'Standard dental services added to catalog successfully.'
+      );
+    }
   };
 
   return (
     <View style={styles.container}>
-      <Card>
+      <Card testID="services-catalog-tab">
         <CardHeader
+          icon="tag"
           title="Fee Schedule & Services Catalog"
-          subtitle="Fees, outpatient consultations, diagnostic procedures, and clinical price lists"
+          subtitle="Consultations, lab tests, procedures, and standard fees"
           rightAction={
             <View style={styles.headerActions}>
               <Button title="Add service item" icon="plus" onPress={handleOpenAdd} />
@@ -334,6 +340,7 @@ export default function ServicesCatalogTab({
               <PendingVerificationNote testID="services-pending-helper-note" />
             </View>
           ) : null}
+
           {syncError ? (
             <View testID="services-sync-error-banner" style={styles.errorBox}>
               <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergency} />
@@ -342,297 +349,124 @@ export default function ServicesCatalogTab({
               </ThemedText>
             </View>
           ) : null}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.chipScroll}
-            contentContainerStyle={styles.chipRow}
-          >
-            {(['All', 'Consultation', 'Procedure', 'Diagnostic', 'Dental', 'Medicine', 'NursingService'] as const).map(
-              (cat) => {
-                const count =
-                  cat === 'All'
-                    ? services.length
-                    : services.filter((s) => s.category.toLowerCase() === cat.toLowerCase()).length;
-                return (
-                  <Chip
-                    key={cat}
-                    label={`${SERVICE_CATEGORY_LABEL[cat] || cat} (${count})`}
-                    active={selectedCategory === cat}
-                    onPress={() => setSelectedCategory(cat)}
-                  />
-                );
-              }
-            )}
-          </ScrollView>
+
+          <View style={styles.categoryFilterRow} testID="services-category-filter-bar">
+            {FILTER_CATEGORIES.map((cat) => {
+              const count =
+                cat === 'All'
+                  ? services.length
+                  : services.filter((s) => s.category.toLowerCase() === cat.toLowerCase()).length;
+              return (
+                <Chip
+                  key={cat}
+                  size="sm"
+                  label={`${SERVICE_CATEGORY_LABEL[cat] || cat} (${count})`}
+                  active={selectedCategory === cat}
+                  onPress={() => setSelectedCategory(cat)}
+                />
+              );
+            })}
+          </View>
 
           {showSkeletons ? (
             <SkeletonList rows={4} />
           ) : servicesLoadError ? (
-            <ErrorState compact title="Could not load the catalog" message={servicesLoadError} onRetry={onRefreshServices} />
+            <ErrorState
+              compact
+              title="Could not load the catalog"
+              message={servicesLoadError}
+              onRetry={onRefreshServices}
+            />
           ) : visibleServices.length === 0 ? (
             <EmptyState
               icon="clipboard"
-              title={selectedCategory === 'Dental' ? 'No dental services in catalog' : 'No catalog items found'}
+              title={
+                selectedCategory === 'Dental'
+                  ? 'No dental services in catalog'
+                  : 'No catalog items found'
+              }
               description={
                 selectedCategory === 'Dental'
-                  ? 'Add Philippine primary care dental presets (oral prophylaxis, restorative fillings, exodontia, sealants, etc.) to your clinic fee schedule.'
+                  ? 'Add standard Philippine primary care dental services (oral prophylaxis, fillings, extractions, sealants, and more) to your clinic fee schedule.'
                   : selectedCategory === 'All'
                   ? 'Add consultation fees and medical procedures to your clinic price list.'
-                  : `No items in ${selectedCategory} category yet.`
+                  : `No items in ${SERVICE_CATEGORY_LABEL[selectedCategory] ?? selectedCategory} category yet.`
               }
-              actionTitle={selectedCategory === 'Dental' ? 'Seed Dental Services' : 'Add first service'}
-              onAction={selectedCategory === 'Dental' ? handleSeedDentalServices : handleOpenAdd}
+              actionTitle={
+                selectedCategory === 'Dental'
+                  ? 'Add Standard Dental Services'
+                  : 'Add first service'
+              }
+              onAction={
+                selectedCategory === 'Dental' ? handleSeedDentalServices : handleOpenAdd
+              }
             />
           ) : (
             <View style={styles.serviceList}>
-              {visibleServices.map((item) => (
-                <View key={item.id} style={styles.serviceItem}>
-                  <View style={styles.serviceInfoCol}>
-                    <View style={styles.serviceTitleRow}>
-                      <ThemedText variant="bodyBold">{item.name}</ThemedText>
-                      <Badge label={item.code} variant="outline" size="sm" />
-                      <Badge label={item.category} variant="neutral" size="sm" />
-                      {!item.isActive && <Badge label="Inactive" variant="emergency" size="sm" />}
-                      {item.philHealthCode?.trim() ? (
-                        <Badge label={`PhilHealth: ${item.philHealthCode.trim()}`} variant="success" size="sm" />
-                      ) : item.isPhilHealthFormulary ? (
-                        <Badge label="PhilHealth" variant="success" size="sm" />
-                      ) : null}
-                    </View>
-
-                    {item.description ? (
-                      <ThemedText variant="caption" color={theme.colors.textMuted}>
-                        {item.description}
-                      </ThemedText>
-                    ) : null}
-
-                    {isCompact && (
-                      <ThemedText variant="bodyBold" color={theme.colors.primary} style={styles.mobilePrice}>
-                        {formatPeso(item.standardPrice)}
-                      </ThemedText>
-                    )}
-                  </View>
-
-                  <View style={[styles.serviceRightCol, isCompact && styles.serviceRightColMobile]}>
-                    {!isCompact && (
-                      <ThemedText variant="bodyBold" color={theme.colors.primary}>
-                        {formatPeso(item.standardPrice)}
-                      </ThemedText>
-                    )}
-                    <View style={[styles.itemActions, isCompact && styles.itemActionsMobile]}>
-                      <Button
-                        title="Edit"
-                        variant="secondary"
-                        size="sm"
-                        icon="edit"
-                        style={isCompact ? styles.flexBtn : undefined}
-                        onPress={() => handleOpenEdit(item)}
-                      />
-                      <Button
-                        title={item.isActive ? 'Deactivate' : 'Activate'}
-                        variant={item.isActive ? 'outline' : 'primary'}
-                        size="sm"
-                        style={isCompact ? styles.flexBtn : undefined}
-                        onPress={() => handleToggleActive(item)}
-                      />
-                    </View>
-                  </View>
-                </View>
-              ))}
+              {visibleServices.map((item) =>
+                renderServiceCatalogRow({
+                  item,
+                  isCompact,
+                  formatPeso,
+                  onEdit: handleOpenEdit,
+                  onToggleActive: handleToggleActive,
+                })
+              )}
             </View>
           )}
         </CardContent>
       </Card>
 
-      {/* Add Service Modal */}
-      <Modal
-        visible={showAddModal}
-        onClose={() => setShowAddModal(false)}
-        title="Add catalog service item"
-        subtitle="Define a consultation, clinical procedure, or diagnostic item."
-        maxWidth={500}
-        footer={
-          <View style={styles.modalFooterWrap}>
-            {isPendingFacility ? <PendingVerificationNote /> : null}
-            <View style={styles.modalFooter}>
-              <Button title="Cancel" variant="ghost" onPress={() => setShowAddModal(false)} disabled={savingItem} />
-              <Button
-                title={isPendingFacility ? PENDING_VERIFICATION_BUTTON_LABEL : 'Save item'}
-                onPress={handleCreateService}
-                loading={savingItem}
-              />
-            </View>
-          </View>
-        }
-      >
-        {serviceError ? (
-          <View style={styles.errorBox}>
-            <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergency} />
-            <ThemedText variant="small" color={theme.colors.emergencyText} style={styles.flex1}>
-              {serviceError}
-            </ThemedText>
-          </View>
-        ) : null}
+      {renderServiceItemFormModal({
+        mode: 'add',
+        visible: showAddModal,
+        onClose: () => setShowAddModal(false),
+        onSubmit: handleCreateService,
+        saving: savingItem,
+        submitError: serviceError,
+        isPendingFacility,
+        existingServices: services,
+        code: addDraft.code,
+        onChangeCode: (code) => patchAddDraft({ code }),
+        name: addDraft.name,
+        onChangeName: (name) => patchAddDraft({ name }),
+        category: addDraft.category,
+        onChangeCategory: (category) => patchAddDraft({ category }),
+        price: addDraft.price,
+        onChangePrice: (price) => patchAddDraft({ price }),
+        philHealthCode: addDraft.philHealthCode,
+        onChangePhilHealthCode: (philHealthCode) => patchAddDraft({ philHealthCode }),
+        description: addDraft.description,
+        onChangeDescription: (description) => patchAddDraft({ description }),
+        touchedFields: addTouched,
+        onTouchField: (field) => setAddTouched((prev) => ({ ...prev, [field]: true })),
+      })}
 
-        <View style={styles.formRow}>
-          <Input
-            containerStyle={styles.flexNarrow}
-            label="Item code"
-            required
-            value={itemCode}
-            onChangeText={setItemCode}
-            placeholder="e.g. SVC-001"
-            autoCapitalize="characters"
-          />
-          <Input
-            containerStyle={styles.flexNarrow}
-            label="Standard fee (₱)"
-            required
-            value={itemPrice}
-            onChangeText={setItemPrice}
-            placeholder="500.00"
-            keyboardType="numeric"
-          />
-        </View>
-
-        <Input
-          label="Item description / name"
-          required
-          value={itemName}
-          onChangeText={setItemName}
-          placeholder="e.g. Pediatric Consultation, Nebulization, CBC"
-        />
-
-        <FieldGroup label="Category">
-          <View style={styles.chipRow}>
-            {['Consultation', 'Procedure', 'Diagnostic', 'Dental', 'Medicine', 'NursingService'].map((cat) => (
-              <Chip
-                key={cat}
-                label={cat}
-                active={itemCategory === cat}
-                onPress={() => setItemCategory(cat)}
-              />
-            ))}
-          </View>
-        </FieldGroup>
-
-        <Input
-          label="PhilHealth statutory code (optional)"
-          value={itemPhilHealthCode}
-          onChangeText={setItemPhilHealthCode}
-          placeholder="e.g. 93000, 82947"
-        />
-
-        <Input
-          label="Notes or instructions (optional)"
-          value={itemDescription}
-          onChangeText={setItemDescription}
-          placeholder="Optional notes or procedure prep instructions"
-          multiline
-        />
-      </Modal>
-
-      {/* Edit Service Modal */}
-      <Modal
-        visible={showEditModal}
-        onClose={() => setShowEditModal(false)}
-        title="Edit catalog service item"
-        subtitle={`Updating ${editingItem?.code || 'service'}`}
-        maxWidth={500}
-        footer={
-          <View style={styles.modalFooterWrap}>
-            {isPendingFacility ? <PendingVerificationNote /> : null}
-            <View style={styles.modalFooter}>
-              <Button title="Cancel" variant="ghost" onPress={() => setShowEditModal(false)} disabled={savingEdit} />
-              <Button
-                title={isPendingFacility ? PENDING_VERIFICATION_BUTTON_LABEL : 'Save changes'}
-                onPress={handleUpdateService}
-                loading={savingEdit}
-              />
-            </View>
-          </View>
-        }
-      >
-        {editError ? (
-          <View style={styles.errorBox}>
-            <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergency} />
-            <ThemedText variant="small" color={theme.colors.emergencyText} style={styles.flex1}>
-              {editError}
-            </ThemedText>
-          </View>
-        ) : null}
-
-        <View style={styles.formRow}>
-          <Input
-            containerStyle={styles.flexNarrow}
-            label="Item code"
-            disabled
-            value={editingItem?.code || ''}
-            placeholder="Code"
-          />
-          <Input
-            containerStyle={styles.flexNarrow}
-            label="Standard fee (₱)"
-            required
-            value={editPrice}
-            onChangeText={setEditPrice}
-            placeholder="500.00"
-            keyboardType="numeric"
-          />
-        </View>
-
-        <Input
-          label="Item description / name"
-          required
-          value={editName}
-          onChangeText={setEditName}
-          placeholder="e.g. Pediatric Consultation, Nebulization"
-        />
-
-        <FieldGroup label="Category">
-          <View style={styles.chipRow}>
-            {['Consultation', 'Procedure', 'Diagnostic', 'Dental', 'Medicine', 'NursingService'].map((cat) => (
-              <Chip
-                key={cat}
-                label={cat}
-                active={editCategory === cat}
-                onPress={() => setEditCategory(cat)}
-              />
-            ))}
-          </View>
-        </FieldGroup>
-
-        <Input
-          label="PhilHealth statutory code (optional)"
-          value={editPhilHealthCode}
-          onChangeText={setEditPhilHealthCode}
-          placeholder="e.g. 93000, 82947"
-        />
-
-        <Input
-          label="Notes or instructions (optional)"
-          value={editDescription}
-          onChangeText={setEditDescription}
-          placeholder="Optional notes or procedure prep instructions"
-          multiline
-        />
-
-        <FieldGroup label="Status">
-          <View style={styles.chipRow}>
-            <Chip
-              label="Active (Available in appointments & billing)"
-              active={editIsActive}
-              onPress={() => setEditIsActive(true)}
-            />
-            <Chip
-              label="Inactive (Archived from new bookings)"
-              active={!editIsActive}
-              onPress={() => setEditIsActive(false)}
-            />
-          </View>
-        </FieldGroup>
-      </Modal>
+      {renderServiceItemFormModal({
+        mode: 'edit',
+        visible: showEditModal,
+        onClose: () => setShowEditModal(false),
+        onSubmit: handleUpdateService,
+        saving: savingEdit,
+        submitError: editError,
+        isPendingFacility,
+        existingServices: services,
+        code: editingItem?.code || '',
+        name: editDraft.name,
+        onChangeName: (name) => patchEditDraft({ name }),
+        category: editDraft.category,
+        onChangeCategory: (category) => patchEditDraft({ category }),
+        price: editDraft.price,
+        onChangePrice: (price) => patchEditDraft({ price }),
+        philHealthCode: editDraft.philHealthCode,
+        onChangePhilHealthCode: (philHealthCode) => patchEditDraft({ philHealthCode }),
+        description: editDraft.description,
+        onChangeDescription: (description) => patchEditDraft({ description }),
+        isActive: editDraft.isActive,
+        onChangeIsActive: (isActive) => patchEditDraft({ isActive }),
+        touchedFields: editTouched,
+        onTouchField: (field) => setEditTouched((prev) => ({ ...prev, [field]: true })),
+      })}
     </View>
   );
 }
@@ -647,76 +481,21 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
     flexWrap: 'wrap',
   },
-  serviceRightCol: {
-    alignItems: 'flex-end',
-    gap: theme.spacing.xs,
-  },
-  itemActions: {
+  categoryFilterRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing.xs,
-  },
-  chipScroll: {
-    flexGrow: 0,
     marginBottom: theme.spacing.md,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: 2,
   },
   serviceList: {
     gap: theme.spacing.sm,
   },
-  serviceItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: theme.spacing.md,
-    paddingHorizontal: theme.spacing.sm,
-    borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.border,
-    flexWrap: 'wrap',
-    gap: theme.spacing.md,
-  },
-  serviceInfoCol: {
-    flex: 1,
-    minWidth: 240,
-    gap: 4,
-  },
-  serviceTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    flexWrap: 'wrap',
-  },
-  priceCol: {
-    alignItems: 'flex-end',
-  },
-  modalFooter: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: theme.spacing.sm,
-  },
-  modalFooterWrap: {
-    gap: theme.spacing.xs,
-    alignItems: 'flex-end',
-  },
   pendingBanner: {
     marginBottom: theme.spacing.sm,
   },
-  formRow: {
-    flexDirection: 'row',
-    gap: theme.spacing.md,
-    flexWrap: 'wrap',
-  },
   flex1: {
     flex: 1,
-  },
-  flexNarrow: {
-    flex: 1,
-    minWidth: 140,
   },
   errorBox: {
     flexDirection: 'row',
@@ -726,25 +505,5 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.emergencySubtle,
     borderRadius: theme.radii.md,
     marginBottom: theme.spacing.md,
-  },
-  serviceRightColMobile: {
-    width: '100%',
-    alignItems: 'stretch',
-  },
-  itemActionsMobile: {
-    width: '100%',
-    borderTopWidth: theme.sizes.borderWidth,
-    borderTopColor: theme.colors.borderLight,
-    paddingTop: theme.spacing.sm,
-    marginTop: theme.spacing.xs,
-  },
-  mobilePrice: {
-    marginTop: theme.spacing.xs,
-  },
-  flexBtn: {
-    flex: 1,
-    flexGrow: 1,
-    flexShrink: 1,
-    minWidth: 0,
   },
 });

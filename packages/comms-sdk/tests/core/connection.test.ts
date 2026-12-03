@@ -157,4 +157,48 @@ describe('SignalRConnectionManager', () => {
     expect(manager.getLastSeenSeq('conv-alpha')).toBe(5);
     expect(manager.getLastSeenSeq('conv-beta')).toBe(8);
   });
+
+  it('strips shared placeholder unreadCount from SignalR OnConversationUpdated broadcasts while preserving sequence and sender metadata (#338)', () => {
+    const manager = new SignalRConnectionManager({
+      hubUrl: 'https://comms.clinicez.com/hubs/comms',
+      ticketProvider: async () => 'test.ticket'
+    });
+
+    const rawConn = manager.getRawConnection() as any;
+    const onConvUpdatedHandlers = rawConn._methods?.['onconversationupdated'] ?? [];
+    expect(onConvUpdatedHandlers.length).toBeGreaterThan(0);
+
+    const emitted: any[] = [];
+    manager.events.on('conversationUpdated', (conv) => {
+      emitted.push(conv);
+    });
+
+    onConvUpdatedHandlers[0]({
+      id: 'conv-338',
+      tenantId: 'tenant-1',
+      facilityId: 'fac-1',
+      scope: 'PatientFacility',
+      kind: 'PatientTriage',
+      status: 'WithTriage',
+      isEmergencyConfirmed: false,
+      isLocalOnly: false,
+      reopenCount: 0,
+      messageCount: 2,
+      lastSeq: 2,
+      lastMessageSnippet: 'Hello, again!',
+      lastMessageAtUtc: '2026-12-01T09:15:00Z',
+      lastMessageSenderId: 'patient-42',
+      createdAtUtc: '2026-12-01T09:00:00Z',
+      createdBy: 'patient-42',
+      participants: [],
+      unreadCount: 0
+    });
+
+    expect(emitted.length).toBe(1);
+    expect(emitted[0].id).toBe('conv-338');
+    expect(emitted[0].lastSeq).toBe(2);
+    expect(emitted[0].lastMessageSnippet).toBe('Hello, again!');
+    expect(emitted[0].lastMessageSenderId).toBe('patient-42');
+    expect(emitted[0].unreadCount).toBeUndefined();
+  });
 });

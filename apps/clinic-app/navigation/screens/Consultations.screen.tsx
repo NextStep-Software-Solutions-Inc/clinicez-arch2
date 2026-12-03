@@ -7,7 +7,6 @@ import {
   ActivityIndicator,
   useWindowDimensions,
   Platform,
-  TextInput,
 } from 'react-native';
 import { Alert, notify } from '@utils/feedback';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -16,7 +15,11 @@ import {
   Badge,
   BadgeVariant,
   Button,
+  Chip,
   Input,
+  SearchBar,
+  MarkdownEditor,
+  MarkdownText,
   Card,
   CardHeader,
   CardContent,
@@ -25,11 +28,13 @@ import {
   ErrorState,
   SkeletonList,
   Modal,
-  SegmentedControl,
-  type SegmentedOption,
+  Tabs,
+  AnimatedChartPanel,
+  type TabOption,
 } from '@ui';
 import { ResponsiveLayout } from '@layout';
 import { theme } from '@constants/theme';
+import { motionDurations, motionEasings, webTransition } from '../../constants/motion';
 import { LabOrderStageChip } from '../../components/interop/InteropBadges';
 import PrescriptionSlipModal from '../../components/PrescriptionSlipModal';
 import RecordExternalDispenseModal from '../../components/RecordExternalDispenseModal';
@@ -37,6 +42,7 @@ import {
   PatientSummarySpine,
   reconcileChartWithPatient,
   ExecutiveSummaryTab,
+  VitalsHistoryTab,
   EncountersTimelineTab,
   DiagnosticLabTab,
   NursingProceduresTab,
@@ -49,7 +55,10 @@ import {
   CHART_TAB_LABELS,
   pushChartTabHistory,
   popChartTabHistory,
+  type VitalsHistorySection,
 } from '../../components/chart';
+import { filterPastDraftConsultations } from '../../components/chart/encountersTimelineModel';
+import { hasMeasuredVitals, selectLatestMeasuredVitals } from '../../components/chart/vitalsSelector';
 import type {
   DentalToothRecord,
   VisitWorkflowMode,
@@ -69,6 +78,7 @@ import type {
 } from '../../services/clinicService';
 import EditPatientModal from '../../components/patient/EditPatientModal';
 import { formatLongAge } from '../../utils/age';
+import { stripMarkdownSingleLine } from '../../utils/markdown';
 import { getSessionItem, setSessionItem, getDeviceItem, setDeviceItem } from '../../utils/deviceStorage';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
 import {
@@ -136,6 +146,7 @@ import {
   getManilaTodayStr,
   formatClinicDate,
   formatClinicTime,
+  formatVitalsRecordedTimestamp,
   isPatientVisibleToStaff,
   resolveCallToRoom,
   PatientQueueItem,
@@ -355,50 +366,17 @@ interface ToggleChipProps {
 
 /** Selectable pill used for statutory symptoms, orders, formulary picks and option sets. */
 function ToggleChip({ label, meta, selected, onPress, disabled, tone = 'primary', showIcon = true }: ToggleChipProps) {
-  const colors =
-    tone === 'success'
-      ? {
-          selectedBg: theme.colors.successBg,
-          selectedBorder: theme.colors.success,
-          selectedText: theme.colors.successText,
-          idleBorder: theme.colors.successBorder,
-        }
-      : {
-          selectedBg: theme.colors.primaryLight,
-          selectedBorder: theme.colors.primary,
-          selectedText: theme.colors.primaryDark,
-          idleBorder: theme.colors.borderDark,
-        };
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected, disabled: !!disabled }}
+    <Chip
+      label={label}
+      meta={meta}
+      selected={selected}
       disabled={disabled}
+      tone={tone}
+      size="md"
+      icon={showIcon ? (selected ? 'check' : 'plus') : undefined}
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.chip,
-        { borderColor: selected ? colors.selectedBorder : colors.idleBorder },
-        selected && { backgroundColor: colors.selectedBg },
-        pressed && styles.pressed,
-        disabled && styles.disabled,
-      ]}
-    >
-      {showIcon ? (
-        <Icon
-          name={selected ? 'check' : 'plus'}
-          size={theme.sizes.iconSm}
-          color={selected ? colors.selectedText : theme.colors.textMuted}
-        />
-      ) : null}
-      <ThemedText variant="small" color={selected ? colors.selectedText : theme.colors.textSecondary}>
-        {label}
-      </ThemedText>
-      {meta ? (
-        <ThemedText variant="caption" color={selected ? colors.selectedText : theme.colors.textMuted}>
-          {meta}
-        </ThemedText>
-      ) : null}
-    </Pressable>
+    />
   );
 }
 
@@ -442,7 +420,7 @@ export {
 export default function ConsultationsScreen() {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
-  const { facilityName, accreditationNumber, taxIdentificationNumber, letterhead, rooms = [], settings } = useClinic();
+  const { facilityName, accreditationNumber, taxIdentificationNumber, letterhead, rooms = [], settings, dateFormat, timeZoneId } = useClinic();
   const allowChipLevelCalling = Boolean(settings?.enableChipLevelQueueCalling);
   const { current, staff, reload: reloadStaff } = useStaff();
   const { user: authUser, can } = useAuth();
@@ -488,11 +466,13 @@ export default function ConsultationsScreen() {
   // Responsive Desktop Workstation Detection (Feature 21)
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isDesktopWorkstation = windowWidth >= (theme.breakpoints.desktop ?? 1024);
+  const isNarrowMobile = windowWidth < 640;
   const desktopPaneHeight = Math.max(480, windowHeight - 160);
 
   // Split-Screen & Longitudinal Chart Review States (Feature 21)
   type ChartReviewTab =
     | 'summary'
+    | 'vitals'
     | 'encounters'
     | 'diagnostics'
     | 'procedures'
@@ -503,7 +483,8 @@ export default function ConsultationsScreen() {
     | 'dental';
   const CHART_TAB_DESCRIPTIONS: Record<ChartReviewTab, string> = {
     summary: 'Executive clinical summary, problems, and vital trends',
-    encounters: 'Timeline of historical clinical visits and SOAP documentation',
+    vitals: 'Longitudinal vital signs, physical exam matrix, ROS & lab trends',
+    encounters: 'Past visits and clinical notes',
     diagnostics: 'Diagnostic laboratory orders, results, and specimen requisitions',
     procedures: 'Nursing procedures, treatments, and clinical interventions',
     immunizations: 'Statutory immunizations, schedules, and adverse events (AEFI)',
@@ -514,7 +495,7 @@ export default function ConsultationsScreen() {
   };
   const [activeChartTab, setActiveChartTab] = usePersistedTab<ChartReviewTab>({
     storageKey: 'clinicez_consultations_active_chart_tab',
-    allowedValues: ['summary', 'encounters', 'diagnostics', 'procedures', 'immunizations', 'profiles', 'vault', 'documents', 'dental'],
+    allowedValues: ['summary', 'vitals', 'encounters', 'diagnostics', 'procedures', 'immunizations', 'profiles', 'vault', 'documents', 'dental'],
     defaultValue: 'summary',
     routeParam: (route?.params as any)?.chartTab,
     queryParam: 'chartTab',
@@ -523,6 +504,32 @@ export default function ConsultationsScreen() {
     clearUrlOnInactive: true,
     navigation,
     pathnameMatcher: (p) => (p || '').includes('consultations'),
+  });
+
+  const VALID_VITALS_SECTIONS: readonly VitalsHistorySection[] = [
+    'vitals',
+    'physical_exam',
+    'ros',
+    'labs_ncd',
+    'specialty',
+  ];
+  const normalizeVitalsSection = (raw?: string | null): VitalsHistorySection =>
+    raw && (VALID_VITALS_SECTIONS as readonly string[]).includes(raw)
+      ? (raw as VitalsHistorySection)
+      : 'vitals';
+
+  const [vitalsSection, setVitalsSection] = useState<VitalsHistorySection>(() => {
+    const paramSection = (route?.params as any)?.vitalsSection as string | undefined;
+    if (paramSection) return normalizeVitalsSection(paramSection);
+    if (typeof window !== 'undefined' && window.location?.search) {
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        return normalizeVitalsSection(sp.get('vitalsSection'));
+      } catch {
+        // Ignore URL parse error
+      }
+    }
+    return 'vitals';
   });
 
   const [chartTabHistory, setChartTabHistory] = useState<ChartReviewTab[]>([]);
@@ -574,11 +581,12 @@ export default function ConsultationsScreen() {
   const soaReviewItems = chargeSlipItems;
 
   // Multi-Provider Queue Room / Station & Status Filter States (Persistent per staff)
+  type ConsultationQueueTab = QueueView | 'PastDrafts';
   const staffKey = current?.id ? `clinicez:consultations:${current.id}` : 'clinicez:consultations:default';
 
-  const [queueViewFilter, setQueueViewFilter] = usePersistedTab<QueueView>({
+  const [queueViewFilter, setQueueViewFilter] = usePersistedTab<ConsultationQueueTab>({
     storageKey: `${staffKey}:queueView`,
-    allowedValues: ['WaitingForDoctor', 'MyRoom', 'PendingProcedure', 'Completed', 'All'],
+    allowedValues: ['WaitingForDoctor', 'MyRoom', 'PendingProcedure', 'Completed', 'All', 'PastDrafts'],
     defaultValue: 'WaitingForDoctor',
     routeParam: (route?.params as any)?.queueView,
     queryParam: 'queueView',
@@ -586,6 +594,18 @@ export default function ConsultationsScreen() {
     pathnameMatcher: (p) => (p || '').includes('consultations'),
     navigation,
   });
+  const [pastDrafts, setPastDrafts] = useState<ConsultationRecord[]>([]);
+  const [pastDraftsLoading, setPastDraftsLoading] = useState(false);
+  const [pastDraftsError, setPastDraftsError] = useState<string | null>(null);
+  const [pastDraftsSearch, setPastDraftsSearch] = useState('');
+  const [pastDraftsOnlyMine, setPastDraftsOnlyMine] = useState(false);
+  const resumedConsultationIdRef = useRef<string | null>(null);
+  const [resumedHistoricalDraft, setResumedHistoricalDraft] = useState<{
+    consultationId: string;
+    encounterDate: string;
+    doctorName: string;
+    patientName: string;
+  } | null>(null);
   const [selectedStationFilter, setSelectedStationFilter] = usePersistedTab<string>({
     storageKey: `${staffKey}:station`,
     defaultValue: 'ALL',
@@ -597,9 +617,12 @@ export default function ConsultationsScreen() {
   });
   const didApplyStaffRoomDefaults = useRef(false);
 
+  const effectiveQueueViewForStations: QueueView =
+    queueViewFilter === 'PastDrafts' ? 'All' : queueViewFilter;
+
   const { visibleRooms, allPillLabel } = useMemo(
-    () => computeScopedStations(activeRooms, current, queueViewFilter),
-    [activeRooms, current, queueViewFilter],
+    () => computeScopedStations(activeRooms, current, effectiveQueueViewForStations),
+    [activeRooms, current, effectiveQueueViewForStations],
   );
 
   useEffect(() => {
@@ -609,7 +632,14 @@ export default function ConsultationsScreen() {
     const savedView = getDeviceItem(`${staffStorageKey}:queueView`);
     const savedStation = getDeviceItem(`${staffStorageKey}:station`);
 
-    if (savedView === 'WaitingForDoctor' || savedView === 'MyRoom' || savedView === 'PendingProcedure' || savedView === 'Completed' || savedView === 'All') {
+    if (
+      savedView === 'WaitingForDoctor' ||
+      savedView === 'MyRoom' ||
+      savedView === 'PendingProcedure' ||
+      savedView === 'Completed' ||
+      savedView === 'All' ||
+      savedView === 'PastDrafts'
+    ) {
       setQueueViewFilter(savedView);
     } else {
       const assignedIds = current.assignedRoomIds ?? (current.assignedRoomId ? [current.assignedRoomId] : []);
@@ -635,19 +665,21 @@ export default function ConsultationsScreen() {
   }, [current, activeRooms]);
 
   const handleQueueViewFilterChange = (v: string) => {
-    const newView = v as QueueView;
+    const newView = v as ConsultationQueueTab;
     setQueueViewFilter(newView);
     if (current?.id) {
       setDeviceItem(`clinicez:consultations:${current.id}:queueView`, newView);
     }
-    const nextScope = computeScopedStations(activeRooms, current, newView);
-    if (
-      selectedStationFilter !== 'ALL' &&
-      !nextScope.visibleRooms.some((r) => r.name === selectedStationFilter)
-    ) {
-      setSelectedStationFilter('ALL');
-      if (current?.id) {
-        setDeviceItem(`clinicez:consultations:${current.id}:station`, 'ALL');
+    if (newView !== 'PastDrafts') {
+      const nextScope = computeScopedStations(activeRooms, current, newView);
+      if (
+        selectedStationFilter !== 'ALL' &&
+        !nextScope.visibleRooms.some((r) => r.name === selectedStationFilter)
+      ) {
+        setSelectedStationFilter('ALL');
+        if (current?.id) {
+          setDeviceItem(`clinicez:consultations:${current.id}:station`, 'ALL');
+        }
       }
     }
   };
@@ -691,7 +723,11 @@ export default function ConsultationsScreen() {
   const sectionOffsets = useRef<Record<string, number>>({});
   const soapPaneOffsetY = useRef<number>(0);
 
-  const latestDisplayedVitals = vitals ?? patientChart?.vitalsHistory?.[0] ?? null;
+  const latestDisplayedVitals =
+    (vitals && hasMeasuredVitals(vitals) ? vitals : null) ??
+    selectLatestMeasuredVitals(patientChart?.vitalsHistory) ??
+    vitals ??
+    null;
 
   const latestVitalsRecordedMeta = useMemo(() => {
     if (!latestDisplayedVitals) return null;
@@ -709,20 +745,7 @@ export default function ConsultationsScreen() {
       matchedHistoryEntry?.recordedByNurseName?.trim() ||
       (matchedStaff ? formatStaffName(matchedStaff) : null);
 
-    let whenLabel: string | null = null;
-    if (latestDisplayedVitals.recordedAt) {
-      const recordedYmd = formatClinicDate(latestDisplayedVitals.recordedAt, {
-        dateFormat: 'yyyy-MM-dd',
-        fallback: '',
-      });
-      const timeStr = formatClinicTime(latestDisplayedVitals.recordedAt, { fallback: '' });
-      if (recordedYmd && recordedYmd !== getManilaTodayStr()) {
-        const dateStr = formatClinicDate(latestDisplayedVitals.recordedAt, { fallback: '' });
-        whenLabel = dateStr && timeStr ? `${dateStr} • ${timeStr}` : dateStr || timeStr || null;
-      } else if (timeStr) {
-        whenLabel = timeStr;
-      }
-    }
+    const whenLabel = formatVitalsRecordedTimestamp(latestDisplayedVitals.recordedAt);
 
     if (whenLabel && recorderName) {
       return `${whenLabel} by ${recorderName}`;
@@ -823,6 +846,7 @@ export default function ConsultationsScreen() {
   const availableChartTabIds = useMemo<ChartReviewTab[]>(
     () => [
       'summary',
+      'vitals',
       'encounters',
       'diagnostics',
       'procedures',
@@ -1153,7 +1177,7 @@ export default function ConsultationsScreen() {
   const [previewType, setPreviewType] = useState<'MEDCERT' | 'REFERRAL' | 'PRESCRIPTION'>('MEDCERT');
   const [docSigningMode, setDocSigningMode] = useState<'esign' | 'wet'>('esign');
 
-  const DOC_SIGNING_OPTIONS: SegmentedOption<'esign' | 'wet'>[] = [
+  const DOC_SIGNING_OPTIONS: TabOption<'esign' | 'wet'>[] = [
     { value: 'esign', label: 'E-Signed PDF' },
     { value: 'wet', label: 'Wet Signature (Pen)' },
   ];
@@ -1185,6 +1209,12 @@ export default function ConsultationsScreen() {
   const [signedConsultationId, setSignedConsultationId] = useState<string | null>(null);
   const [prescriptionSlip, setPrescriptionSlip] = useState<PrescriptionSlipData | null>(null);
   const [prescriptionSlipModalVisible, setPrescriptionSlipModalVisible] = useState(false);
+  const [chartRxSlip, setChartRxSlip] = useState<PrescriptionSlipData | null>(null);
+  const [chartRxSlipModalVisible, setChartRxSlipModalVisible] = useState(false);
+  const [chartExternalDispenseTarget, setChartExternalDispenseTarget] = useState<{
+    consultationId: string;
+    prescriptionNumber?: string;
+  } | null>(null);
 
   // Implicit Background Consultation Draft Persistence States & Refs
   const [draftSaveStatus, setDraftSaveStatus] = useState<DraftSaveStatus>('idle');
@@ -1238,6 +1268,7 @@ export default function ConsultationsScreen() {
       const [slip, slipErr] = await clinicService.getPrescriptionSlip(signedConsultationId);
       setLoadingSlip(false);
       if (slip) {
+        setChartRxSlipModalVisible(false);
         setPrescriptionSlip(slip);
         setPrescriptionSlipModalVisible(true);
       } else {
@@ -1271,7 +1302,7 @@ export default function ConsultationsScreen() {
       patientGender: patientRecord.sex,
       philHealthNumber: patientRecord.philHealthNumber,
       patientAllergies: patientRecord.allergies || undefined,
-      clinicalDiagnosis: assessment || undefined,
+      clinicalDiagnosis: stripMarkdownSingleLine(assessment) || undefined,
       specialInstructions: homeInstructions.trim() || plan || undefined,
       items: prescriptions.map((p, idx) => ({
         itemId: p.id || `item-${idx}`,
@@ -1293,12 +1324,16 @@ export default function ConsultationsScreen() {
       qrPayload: '',
       dispenseStatus: 'Draft',
     };
+    setChartRxSlipModalVisible(false);
     setPrescriptionSlip(draftSlip);
     setPrescriptionSlipModalVisible(true);
   };
 
   const primaryDiagnosisText = () =>
-    assessment.trim() || selectedDiagnoses.find((d) => d.isPrimary)?.description || selectedDiagnoses[0]?.description || '';
+    stripMarkdownSingleLine(assessment) ||
+    selectedDiagnoses.find((d) => d.isPrimary)?.description ||
+    selectedDiagnoses[0]?.description ||
+    '';
 
   type DraftSaveSnapshot = {
     epoch: number;
@@ -2048,7 +2083,35 @@ export default function ConsultationsScreen() {
     setPreviewDocModal(true);
   };
 
+  const loadPastDrafts = useCallback(async () => {
+    setPastDraftsLoading(true);
+    const [rows, err] = await clinicService.getConsultations(undefined, undefined, false);
+    if (err || !rows) {
+      setPastDraftsError(err?.message || 'Unable to load past in-progress consultations.');
+    } else {
+      setPastDrafts(rows);
+      setPastDraftsError(null);
+    }
+    setPastDraftsLoading(false);
+  }, []);
+
+  const displayedPastDrafts = useMemo(
+    () =>
+      filterPastDraftConsultations(pastDrafts, {
+        todayDateStr: getManilaTodayStr(),
+        formatDateYmd: (iso) => formatClinicDate(iso, { dateFormat: 'yyyy-MM-dd', fallback: '' }),
+        onlyDoctorId: pastDraftsOnlyMine ? signer?.id ?? null : null,
+        searchQuery: pastDraftsSearch,
+        maxItems: 50,
+      }),
+    [pastDrafts, pastDraftsOnlyMine, signer?.id, pastDraftsSearch],
+  );
+
   const loadQueue = useCallback(async () => {
+    if (queueViewFilter === 'PastDrafts') {
+      await loadPastDrafts();
+      return;
+    }
     setQueueLoading(true);
     const doctorId = signer?.id;
     const selectedRoomObj =
@@ -2077,7 +2140,7 @@ export default function ConsultationsScreen() {
       setQueueError(null);
     }
     setQueueLoading(false);
-  }, [signer?.id, current, queueViewFilter, selectedStationFilter, activeRooms]);
+  }, [signer?.id, current, queueViewFilter, selectedStationFilter, activeRooms, loadPastDrafts]);
 
   useEffect(() => {
     loadQueue();
@@ -2088,8 +2151,9 @@ export default function ConsultationsScreen() {
     activePatientId.current = p.id;
     needsBaselineCaptureRef.current = true;
     setContextLoading(true);
+    const skipDirectTriage = p.id.startsWith('ephemeral-') || p.id.startsWith('draft-');
     const [triageRes, recordRes, labRes, chartRes, dentalRes, consultationsRes] = await Promise.all([
-      p.id.startsWith('ephemeral-') ? Promise.resolve([null, { status: 404, message: '' }] as const) : clinicService.getTriage(p.id),
+      skipDirectTriage ? Promise.resolve([null, { status: 404, message: '' }] as const) : clinicService.getTriage(p.id),
       clinicService.getPatientById(p.patientId),
       clinicService.getLabOrders(p.patientId),
       clinicService.getPatientChart(p.patientId),
@@ -2104,10 +2168,12 @@ export default function ConsultationsScreen() {
     const candidateEncounters =
       Array.isArray(patientConsultations) && patientConsultations.length > 0
         ? patientConsultations
-        : chartData?.consultations ?? [];
+        : [...(chartData?.consultations ?? []), ...(chartData?.draftConsultations ?? [])];
     const todayStr = getManilaTodayStr();
     const isStandardEphemeral = p.id === `ephemeral-${p.patientId}`;
+    const explicitResumedId = resumedConsultationIdRef.current;
     const serverMatchedEncounter =
+      (explicitResumedId ? candidateEncounters.find((c) => c.id === explicitResumedId) : undefined) ??
       candidateEncounters.find((c) => c.queueItemId === p.id) ??
       (isStandardEphemeral
         ? candidateEncounters.find(
@@ -2814,6 +2880,9 @@ export default function ConsultationsScreen() {
     setIssuedReferral(null);
     setSignedConsultationId(null);
     setPrescriptionSlip(null);
+    setChartRxSlip(null);
+    setChartRxSlipModalVisible(false);
+    setChartExternalDispenseTarget(null);
     setShowAddRx(false);
     setIcdQuery('');
     setIcdResults([]);
@@ -3018,12 +3087,23 @@ export default function ConsultationsScreen() {
     setRefDiagnosis('');
     setRefValidationAttempted(false);
     setPrescriptionSlip(null);
+    setChartRxSlip(null);
+    setChartRxSlipModalVisible(false);
+    setChartExternalDispenseTarget(null);
     setIssuedMedCert(null);
     setIssuedReferral(null);
   };
 
-  const handleSelectPatient = (p: PatientQueueItem, explicitTab?: ChartReviewTab) => {
-    if (p.id === selectedPatient?.id && !explicitTab) return;
+  const handleSelectPatient = (
+    p: PatientQueueItem,
+    explicitTab?: ChartReviewTab,
+    options?: { preserveResumedDraft?: boolean },
+  ) => {
+    if (p.id === selectedPatient?.id && !explicitTab && !options?.preserveResumedDraft) return;
+    if (!options?.preserveResumedDraft) {
+      resumedConsultationIdRef.current = null;
+      setResumedHistoricalDraft(null);
+    }
     if (autoSaveTimerRef.current) {
       clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
@@ -3046,9 +3126,64 @@ export default function ConsultationsScreen() {
     loadPatientContext(p);
   };
 
+  const handleOpenHistoricalDraft = (draft: ConsultationRecord, explicitTab?: ChartReviewTab) => {
+    const encounterDateYmd = formatClinicDate(draft.encounterDate, {
+      dateFormat: 'yyyy-MM-dd',
+      fallback: getManilaTodayStr(),
+    });
+    const historicalVisit: PatientQueueItem = {
+      id: draft.queueItemId || `draft-${draft.id}`,
+      tenantId: draft.tenantId || settings?.tenantId || '',
+      clinicId: draft.clinicId || settings?.clinicId || '',
+      queueNumber: 'DRAFT',
+      sequenceNumber: 0,
+      queueDate: encounterDateYmd,
+      patientId: draft.patientId,
+      patientName: draft.patientName || patientRecord?.fullName || 'Patient',
+      doctorId: draft.doctorId,
+      doctorName: draft.doctorName,
+      priority: 'Routine',
+      status: 'InConsultation',
+      checkInTime: draft.encounterDate,
+      hasVitals: false,
+      visitType: 'RoutineCheckup',
+      visitWorkflowMode: draft.isYakapEligible ? 'YakapAvailment' : 'Regular',
+      chiefComplaint: draft.subjective?.trim() || 'In-Progress Consultation Draft',
+      isDirectVisit: true,
+    };
+    resumedConsultationIdRef.current = draft.id;
+    setResumedHistoricalDraft({
+      consultationId: draft.id,
+      encounterDate: draft.encounterDate,
+      doctorName: draft.doctorName || 'Clinic Physician',
+      patientName: historicalVisit.patientName,
+    });
+    handleSelectPatient(historicalVisit, explicitTab, { preserveResumedDraft: true });
+  };
+
+  const handleNavigateToVitalsSection = (section: VitalsHistorySection) => {
+    setVitalsSection(section);
+    handleSelectChartTab('vitals');
+    if (isWorkspaceExpanded) {
+      setIsWorkspaceExpanded(false);
+      setSessionItem('clinicez_consultations_workspace_expanded', 'false');
+    }
+    if (!isDesktopWorkstation) {
+      setMobileWorkstationView('chart');
+    }
+  };
+
+  useEffect(() => {
+    const paramSection = (route.params as any)?.vitalsSection as string | undefined;
+    if (paramSection) {
+      setVitalsSection(normalizeVitalsSection(paramSection));
+    }
+  }, [(route.params as any)?.vitalsSection]);
+
   useEffect(() => {
     const params = route.params as
       | {
+          consultationId?: string;
           queueId?: string;
           queueItemId?: string;
           patientId?: string;
@@ -3058,10 +3193,27 @@ export default function ConsultationsScreen() {
           initialChartTab?: ChartReviewTab;
         }
       | undefined;
+    const targetConsultationId = params?.consultationId;
     const targetQueueId = params?.queueId ?? params?.queueItemId;
     const forceSeparate = parseBooleanRouteParam(params?.forceSeparateVisit);
-    const key = `${targetQueueId ?? ''}|${params?.patientId ?? ''}|${forceSeparate ? 'sep' : 'std'}|${params?.directVisitMode ?? ''}`;
-    if (key === '|||' || (!targetQueueId && !params?.patientId) || appliedRouteKey.current === key) return;
+    const key = `${targetConsultationId ?? ''}|${targetQueueId ?? ''}|${params?.patientId ?? ''}|${forceSeparate ? 'sep' : 'std'}|${params?.directVisitMode ?? ''}`;
+    if (key === '||||' || (!targetConsultationId && !targetQueueId && !params?.patientId) || appliedRouteKey.current === key) return;
+
+    if (targetConsultationId) {
+      appliedRouteKey.current = key;
+      (async () => {
+        const [draftRecord] = await clinicService.getConsultation(targetConsultationId);
+        if (draftRecord) {
+          if (params?.directVisitMode === 'yakap') {
+            setPhilHealthAtc('WALKEDIN');
+          }
+          handleOpenHistoricalDraft(draftRecord, params?.initialChartTab);
+          return;
+        }
+        notify.error('Unable to locate the requested in-progress consultation draft.');
+      })();
+      return;
+    }
 
     const terminalStatuses: QueueStatus[] = [
       'Completed',
@@ -4088,7 +4240,7 @@ export default function ConsultationsScreen() {
           consultationId,
           orderedByDoctorId: doctor.id,
           orderedByDoctorName: doctor.name,
-          clinicalDiagnosis: assessment,
+          clinicalDiagnosis: stripMarkdownSingleLine(assessment),
           items: outsideLabs.map((l) => ({
             testName: l.name,
             category: l.category || (diagnosticCatalog.find((d) => d.name === l.name)?.category ?? 'Diagnostic'),
@@ -4165,8 +4317,15 @@ export default function ConsultationsScreen() {
       }
     }
 
-    // Complete queue item
-    await clinicService.completeQueueItem(activeVisit.id);
+    // Complete queue item (skip synthetic draft/ephemeral ids without a backing queue ticket)
+    if (!activeVisit.id.startsWith('draft-') && !activeVisit.id.startsWith('ephemeral-')) {
+      await clinicService.completeQueueItem(activeVisit.id);
+    }
+    resumedConsultationIdRef.current = null;
+    setResumedHistoricalDraft(null);
+    if (queueViewFilter === 'PastDrafts' || pastDrafts.length > 0) {
+      void loadPastDrafts();
+    }
     clearLocalConsultationDraft({
       clinicId: activeVisit.clinicId || settings?.clinicId || null,
       visitId: activeVisit.id,
@@ -4259,10 +4418,15 @@ export default function ConsultationsScreen() {
               });
             }
             const currentPatient = selectedPatient;
+            resumedConsultationIdRef.current = null;
+            setResumedHistoricalDraft(null);
             resetEncounter(currentPatient);
             await Promise.all([
               loadPatientContext(currentPatient).catch(() => {}),
               loadQueue().catch(() => {}),
+              queueViewFilter === 'PastDrafts' || pastDrafts.length > 0
+                ? loadPastDrafts().catch(() => {})
+                : Promise.resolve(),
             ]);
             setIsAbandoningDraft(false);
             notify.info('Unsigned consultation draft discarded with zero orphan records.');
@@ -4388,6 +4552,19 @@ export default function ConsultationsScreen() {
         notify.error(msg);
         return;
       }
+    }
+
+    // Client-side PRC license gate BEFORE opening Clinical Charge Slip Preview
+    const finalPrc = doctorPrc.trim() || signerStaff?.prcLicenseNumber?.trim();
+    if (!finalPrc) {
+      const msg = 'A PRC license number is required to sign clinical encounters.';
+      setBanner({
+        text: msg,
+        isError: true,
+      });
+      notify.error(msg);
+      handleJumpToSection('doctor-prc');
+      return;
     }
 
     // PhilHealth Yakap statutory signing gate
@@ -4677,7 +4854,8 @@ export default function ConsultationsScreen() {
       notify.info('Post-procedure findings are already included in Objective notes.');
       return;
     }
-    const postStr = `\nPost-${proc.procedureName} Vitals: ${formatProcedureVitals(proc.postProcedureVitalsJson)}. Nurse Notes: ${proc.clinicalNotes || 'Tolerated well'}. Complications: ${proc.complications || 'None'}.`;
+    const cleanNurseNotes = stripMarkdownSingleLine(proc.clinicalNotes) || 'Tolerated well';
+    const postStr = `\nPost-${proc.procedureName} Vitals: ${formatProcedureVitals(proc.postProcedureVitalsJson)}. Nurse Notes: ${cleanNurseNotes}. Complications: ${proc.complications || 'None'}.`;
     setObjective((prev) => {
       if (!prev) return postStr.trim();
       if (prev.includes(marker)) return prev;
@@ -4741,8 +4919,8 @@ export default function ConsultationsScreen() {
         toothNumber: proc.toothNumber,
         toothSurface: proc.toothSurface,
         clinicalNotes: proc.instructions
-          ? `${proc.instructions} (Assessment: ${assessment || 'Evaluation'})`
-          : `Ordered for in-clinic execution: ${assessment || 'Evaluation'}`,
+          ? `${proc.instructions} (Assessment: ${stripMarkdownSingleLine(assessment) || 'Evaluation'})`
+          : `Ordered for in-clinic execution: ${stripMarkdownSingleLine(assessment) || 'Evaluation'}`,
       });
 
       if (procErr) {
@@ -4852,8 +5030,8 @@ export default function ConsultationsScreen() {
       toothNumber: target?.toothNumber,
       toothSurface: target?.toothSurface,
       clinicalNotes: target?.instructions
-        ? `${target.instructions} (Assessment: ${assessment || 'Evaluation'})`
-        : `Ordered for in-clinic execution: ${assessment || 'Evaluation'}`,
+        ? `${target.instructions} (Assessment: ${stripMarkdownSingleLine(assessment) || 'Evaluation'})`
+        : `Ordered for in-clinic execution: ${stripMarkdownSingleLine(assessment) || 'Evaluation'}`,
     });
 
     if (procErr) {
@@ -5004,8 +5182,8 @@ export default function ConsultationsScreen() {
     <Card>
       <CardHeader
         title="Diagnostic reports"
-        icon="lab"
-        subtitle="Verified findings from the diagnostic and laboratory information system"
+        icon="fileCheck"
+        subtitle="Verified lab and diagnostic results"
       />
       {labError ? (
         <ErrorState
@@ -5152,10 +5330,10 @@ export default function ConsultationsScreen() {
     notify.success(isApproved ? 'Document verified.' : 'Document rejected.');
   };
 
-  const handleDownloadAttachment = async (attachmentId: string) => {
+  const handleDownloadAttachment = async (attachmentId: string, contentType?: string, fileName?: string) => {
     try {
       const url = clinicService.getRecordAttachmentDownloadUrl(attachmentId);
-      if (!(await openDocument(url))) throw new Error('Could not open the document');
+      if (!(await openDocument(url, contentType, fileName))) throw new Error('Could not open the document');
     } catch (e: any) {
       Alert.alert('Unable to open document', e.message || 'Network error');
     }
@@ -5328,95 +5506,163 @@ export default function ConsultationsScreen() {
     setOrderSearchModalVisible(true);
   };
 
+  const handleViewChartPrescriptionSlip = async (consultation: ConsultationRecord) => {
+    const [slip, slipErr] = await clinicService.getPrescriptionSlip(consultation.id);
+    if (slip) {
+      setPrescriptionSlipModalVisible(false);
+      setChartRxSlip(slip);
+      setChartRxSlipModalVisible(true);
+    } else {
+      notify.error(slipErr?.message || 'Unable to load the prescription slip.');
+    }
+  };
+
+  const handleOpenChartExternalDispense = (consultation: ConsultationRecord) => {
+    setExternalDispenseModalVisible(false);
+    setChartExternalDispenseTarget({
+      consultationId: consultation.id,
+      prescriptionNumber: consultation.prescriptionNumber,
+    });
+  };
+
+  const handleExternalDispenseSuccess = (updatedSlip: PrescriptionSlipData) => {
+    if (updatedSlip.consultationId === signedConsultationId || !chartExternalDispenseTarget) {
+      setPrescriptionSlip(updatedSlip);
+    }
+    if (chartRxSlip?.consultationId === updatedSlip.consultationId) {
+      setChartRxSlip(updatedSlip);
+    }
+    setPatientChart((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        consultations: prev.consultations.map((c) =>
+          c.id === updatedSlip.consultationId
+            ? {
+                ...c,
+                rxDispenseStatus: 'DispensedExternally' as const,
+                rxDispensedPharmacyName: updatedSlip.dispensedPharmacyName,
+                rxDispensedPharmacistName: updatedSlip.dispensedPharmacistName,
+                rxDispensedPharmacistPrc: updatedSlip.dispensedPharmacistPrc,
+                rxDispensedReceiptNumber: updatedSlip.dispensedReceiptNumber,
+                rxDispensedAt: updatedSlip.dispensedAt,
+                rxDispenseNotes: updatedSlip.dispenseNotes,
+              }
+            : c,
+        ),
+      };
+    });
+    setBanner({
+      text: `External dispensing by ${updatedSlip.dispensedPharmacyName} recorded successfully.`,
+      isError: false,
+    });
+    void refreshPatientChart();
+  };
+
   const renderLongitudinalChartContent = () => (
     <View style={styles.longitudinalChartContainer}>
       <Card>
         <CardHeader
           title="Patient Chart"
           subtitle={CHART_TAB_DESCRIPTIONS[activeChartTab] || 'Historical clinical chart & records'}
-          icon="folder"
+          icon="folderHeart"
           truncateTitle
           truncateSubtitle
           rightAction={
-            previousChartTab || isDesktopWorkstation ? (
+            isDesktopWorkstation ? (
               <View style={styles.chartHeaderActions}>
-                {previousChartTab ? (
-                  <Button
-                    iconOnly
-                    icon="arrowLeft"
-                    variant="secondary"
-                    size="sm"
-                    onPress={handleChartTabBack}
-                    accessibilityLabel={`Back to ${CHART_TAB_LABELS[previousChartTab] || 'previous section'}`}
-                    testID="patient-chart-back-btn"
-                  />
-                ) : null}
-                {isDesktopWorkstation ? (
-                  <Button
-                    iconOnly
-                    icon={isChartExpanded ? 'layoutSplit' : 'maximize'}
-                    variant="secondary"
-                    size="sm"
-                    onPress={handleToggleChartExpand}
-                    accessibilityLabel={
-                      isChartExpanded
-                        ? 'Switch back to 2-column split pane'
-                        : 'Expand patient chart'
-                    }
-                    testID={
-                      isChartExpanded
-                        ? 'collapse-patient-chart-btn'
-                        : 'expand-patient-chart-btn'
-                    }
-                  />
-                ) : null}
+                <Button
+                  iconOnly
+                  icon={isChartExpanded ? 'layoutSplit' : 'maximize'}
+                  variant="ghost"
+                  size="sm"
+                  onPress={handleToggleChartExpand}
+                  tooltip={
+                    isChartExpanded
+                      ? 'Switch back to 2-column split pane'
+                      : 'Expand patient chart'
+                  }
+                  accessibilityLabel={
+                    isChartExpanded
+                      ? 'Switch back to 2-column split pane'
+                      : 'Expand patient chart'
+                  }
+                  testID={
+                    isChartExpanded
+                      ? 'collapse-patient-chart-btn'
+                      : 'expand-patient-chart-btn'
+                  }
+                />
               </View>
             ) : undefined
           }
         />
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chartTabsRow}>
-          {[
-            { id: 'summary', label: 'Summary', icon: 'file' },
-            { id: 'encounters', label: 'Encounters', icon: 'clock' },
-            { id: 'diagnostics', label: 'Diagnostics', icon: 'lab' },
-            { id: 'procedures', label: 'Procedures', icon: 'activity' },
-            { id: 'immunizations', label: 'Immunizations', icon: 'shield' },
-            { id: 'profiles', label: 'Profiles', icon: 'user' },
-            { id: 'vault', label: 'Doc Vault', icon: 'folder' },
-            { id: 'documents', label: 'Admin Vault', icon: 'scroll' },
-            ...(isDentalEnabled ? [{ id: 'dental', label: 'Dental', icon: 'medical' }] : []),
-          ].map((tab) => {
-            const isActive = activeChartTab === tab.id;
-            return (
-              <Pressable
-                key={tab.id}
-                accessibilityRole="button"
-                onPress={() => handleSelectChartTab(tab.id as ChartReviewTab)}
-                style={[styles.chartTabButton, isActive && styles.chartTabButtonActive]}
-              >
-                <Icon
-                  name={tab.icon as any}
-                  size={theme.sizes.iconSm}
-                  color={isActive ? theme.colors.primaryDark : theme.colors.textMuted}
-                />
-                <ThemedText
-                  variant="captionBold"
-                  color={isActive ? theme.colors.primaryDark : theme.colors.textSecondary}
-                >
-                  {tab.label}
-                </ThemedText>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+        <View style={styles.chartTabsInlineRow}>
+          {previousChartTab ? (
+            <View style={styles.chartBackInlineWrap}>
+              <Button
+                iconOnly
+                icon="arrowLeft"
+                variant="ghost"
+                size="sm"
+                onPress={handleChartTabBack}
+                tooltip={`Back to ${CHART_TAB_LABELS[previousChartTab] || 'previous section'}`}
+                accessibilityLabel={`Back to ${CHART_TAB_LABELS[previousChartTab] || 'previous section'}`}
+                testID="patient-chart-back-btn"
+              />
+              <View style={styles.chartBackDivider} />
+            </View>
+          ) : null}
+          <View style={styles.chartTabsFlex}>
+            <Tabs<ChartReviewTab>
+              variant="underline"
+              size="md"
+              autoRevealActive
+              edgeFade
+              constantLabelWeight
+              value={activeChartTab}
+              onChange={handleSelectChartTab}
+              accessibilityLabel="Patient chart sections"
+              testID="patient-chart-tabs"
+              options={[
+                { value: 'summary', label: 'Summary', icon: 'dashboard' },
+                { value: 'vitals', label: 'Vitals & Exams', icon: 'heartPulse' },
+                { value: 'encounters', label: 'Encounters', icon: 'calendarClock' },
+                { value: 'diagnostics', label: 'Diagnostics', icon: 'lab' },
+                { value: 'procedures', label: 'Procedures', icon: 'bandage' },
+                { value: 'immunizations', label: 'Vaccines', icon: 'syringe' },
+                { value: 'profiles', label: 'Health Profiles', icon: 'fileHeart' },
+                { value: 'vault', label: 'Doc Vault', icon: 'folderOpen' },
+                { value: 'documents', label: 'Admin Vault', icon: 'fileBadge' },
+                ...(isDentalEnabled ? [{ value: 'dental' as const, label: 'Dental Chart', icon: 'tooth' as const }] : []),
+              ]}
+            />
+          </View>
+        </View>
       </Card>
 
-      {activeChartTab === 'summary' && (
+      <AnimatedChartPanel key={activeChartTab}>
+        {activeChartTab === 'summary' && (
         <ExecutiveSummaryTab
           patient={patientRecord}
           chart={patientChart}
           onNavigateTab={(tab: any) => handleSelectChartTab(tab)}
+          onNavigateToVitalsSection={handleNavigateToVitalsSection}
           onRefreshChart={refreshPatientChart}
+        />
+      )}
+      {activeChartTab === 'vitals' && (
+        <VitalsHistoryTab
+          patient={patientRecord}
+          patientId={selectedPatient?.patientId || patientRecord?.id}
+          patientChart={patientChart}
+          loading={contextLoading}
+          error={recordError}
+          onRetry={refreshPatientChart}
+          initialSection={vitalsSection}
+          onSectionChange={setVitalsSection}
+          onPressRecordVitals={!isSigned && canRecordVitals ? handleOpenVitalsModal : undefined}
+          letterhead={letterhead}
         />
       )}
       {activeChartTab === 'encounters' && (
@@ -5424,6 +5670,13 @@ export default function ConsultationsScreen() {
           patient={patientRecord}
           patientId={selectedPatient?.patientId}
           consultations={patientChart?.consultations || []}
+          draftConsultations={patientChart?.draftConsultations || []}
+          vitalsHistory={patientChart?.vitalsHistory}
+          latestNcdAssessment={patientChart?.latestNcdAssessment}
+          onCompareVitalsAndExams={() => handleNavigateToVitalsSection('physical_exam')}
+          onViewPrescriptionSlip={handleViewChartPrescriptionSlip}
+          onOpenExternalDispense={handleOpenChartExternalDispense}
+          onResumeDraftConsultation={(draft) => handleOpenHistoricalDraft(draft)}
           onRefreshChart={refreshPatientChart}
         />
       )}
@@ -5432,6 +5685,7 @@ export default function ConsultationsScreen() {
           patient={patientRecord}
           patientId={selectedPatient?.patientId}
           labOrders={labOrders}
+          onViewLabTrends={() => handleNavigateToVitalsSection('labs_ncd')}
           onRefreshChart={refreshDiagnosticsTab}
           onOpenLabSlip={handleOpenLabSlip}
           onViewLabSlip={handleOpenLabSlip}
@@ -5513,6 +5767,7 @@ export default function ConsultationsScreen() {
           socialHistory={patientChart?.socialHistory}
           reproductiveHistory={patientChart?.reproductiveHistory}
           latestNcdAssessment={patientChart?.latestNcdAssessment}
+          onViewRiskTrends={() => handleNavigateToVitalsSection('labs_ncd')}
           onRefreshChart={refreshPatientChart}
         />
       )}
@@ -5616,6 +5871,7 @@ export default function ConsultationsScreen() {
           onRefreshChart={refreshPatientChart}
         />
       )}
+      </AnimatedChartPanel>
     </View>
   );
 
@@ -5772,7 +6028,8 @@ export default function ConsultationsScreen() {
               <Card>
                 <CardHeader
                   title="Subjective"
-                  subtitle="Chief complaint, Review of Systems categories, and history of present illness"
+                  icon="messageSquareText"
+                  subtitle="Chief complaint, symptoms, and history"
                 />
                 <View style={{ marginBottom: theme.spacing.sm }}>
                   <RosCategorySelectorSection
@@ -5785,7 +6042,7 @@ export default function ConsultationsScreen() {
                       if (!isSigned) applyRosCategories(next);
                     }}
                     title="Review of Systems (ROS) Category"
-                    subtitle="Select all involved body systems, or mark Essentially Normal when all systems are normal"
+                    subtitle="Select affected systems, or mark Essentially Normal"
                   />
                 </View>
                 {isYakapEligible && symptomLibrary.error && symptoms.length === 0 ? (
@@ -5808,14 +6065,14 @@ export default function ConsultationsScreen() {
                   }
                   loading={isYakapEligible ? symptomLibrary.loading : undefined}
                 />
-                <Input
-                  multiline
+                <MarkdownEditor
+                  testID="consultation-subjective-editor"
                   placeholder="Patient narrative, symptoms, onset and duration"
                   accessibilityLabel="Subjective notes"
+                  emptyReadOnlyText="No subjective narrative documented."
                   value={subjective}
                   onChangeText={setSubjective}
                   editable={!isSigned}
-                  inputStyle={styles.textArea}
                 />
               </Card>
             </View>
@@ -5825,22 +6082,33 @@ export default function ConsultationsScreen() {
               <Card>
                 <CardHeader
                   title="Objective"
+                  icon="heartPulse"
                   subtitle="Physical findings, auscultation and examination"
                   rightAction={
                     latestVitalsRecordedMeta || (!isSigned && canRecordVitals) ? (
-                      <View style={styles.objectiveHeaderRight}>
+                      <View
+                        style={[
+                          styles.objectiveHeaderRight,
+                          isNarrowMobile && styles.objectiveHeaderRightCompact,
+                        ]}
+                      >
                         {latestVitalsRecordedMeta ? (
-                          <ThemedText variant="caption" color={theme.colors.textMuted}>
+                          <ThemedText
+                            variant="caption"
+                            color={theme.colors.textMuted}
+                            style={styles.objectiveMetaText}
+                          >
                             {latestVitalsRecordedMeta}
                           </ThemedText>
                         ) : null}
                         {!isSigned && canRecordVitals ? (
                           <Button
                             title={latestDisplayedVitals ? 'Update Vitals' : 'Record Vitals'}
-                            icon="activity"
+                            icon="heartPulse"
                             size="sm"
                             variant="outline"
                             onPress={handleOpenVitalsModal}
+                            style={styles.objectiveVitalsBtn}
                           />
                         ) : null}
                       </View>
@@ -5857,14 +6125,14 @@ export default function ConsultationsScreen() {
                     disabled={isSigned}
                   />
                 ) : null}
-                <Input
-                  multiline
+                <MarkdownEditor
+                  testID="consultation-objective-editor"
                   placeholder="Additional objective notes and clinical observations"
                   accessibilityLabel="Objective notes"
+                  emptyReadOnlyText="No objective notes documented."
                   value={objective}
                   onChangeText={setObjective}
                   editable={!isSigned}
-                  inputStyle={styles.textArea}
                 />
               </Card>
             </View>
@@ -5912,12 +6180,17 @@ export default function ConsultationsScreen() {
               <Card>
                 <CardHeader
                   title="Assessment"
+                  icon="fileSearch"
                   subtitle="Clinical impression and ICD-10 diagnoses"
                 />
 
-                <Input
-                  placeholder="Primary impression"
+                <MarkdownEditor
+                  testID="consultation-assessment-editor"
+                  compact
+                  minHeight={84}
+                  placeholder="Primary impression and clinical assessment"
                   accessibilityLabel="Assessment"
+                  emptyReadOnlyText="No narrative assessment documented."
                   value={assessment}
                   onChangeText={setAssessment}
                   editable={!isSigned}
@@ -6069,18 +6342,16 @@ export default function ConsultationsScreen() {
                               {lab.code ? <Badge label={lab.code} variant="neutral" size="sm" /> : null}
                             </View>
                             <View style={styles.activeOrderBadgesRow}>
-                              <Pressable
+                              <Chip
+                                label={isInHouse ? 'In-House' : 'Outside Lab'}
+                                active
+                                tone={isInHouse ? 'success' : 'info'}
+                                size="sm"
                                 accessibilityRole="button"
                                 accessibilityLabel={`Fulfillment mode: ${isInHouse ? 'In-House' : 'Outside Lab'}. Click to toggle.`}
                                 disabled={isSigned}
                                 onPress={() => handleToggleLabFulfillmentMode(lab.name)}
-                              >
-                                <Badge
-                                  label={isInHouse ? 'In-House' : 'Outside Lab'}
-                                  variant={isInHouse ? 'success' : 'info'}
-                                  size="sm"
-                                />
-                              </Pressable>
+                              />
                               {isYakapCopayFree ? (
                                 <Badge label="PhilHealth ₱0 Co-pay" variant="success" size="sm" />
                               ) : isInHouse && (lab.standardPrice ?? 0) > 0 ? (
@@ -6101,7 +6372,7 @@ export default function ConsultationsScreen() {
                                 variant="ghost"
                                 size="xs"
                                 icon="edit"
-                                title={lab.instructions ? 'Edit Notes' : '+ Add Notes'}
+                                title={lab.instructions ? 'Edit Notes' : 'Add Notes'}
                                 accessibilityLabel={`Edit instructions for ${lab.name}`}
                                 onPress={() => handleOpenEditInstructions(lab, 'lab')}
                               />
@@ -6137,7 +6408,7 @@ export default function ConsultationsScreen() {
             <Card>
               <CardHeader
                 title={`In-clinic procedures (${orderedProcedures.length})`}
-                icon="medical"
+                icon="bandage"
                 subtitle="Orders go to the nurse station for immediate treatment"
                 rightAction={
                   !isSigned ? (
@@ -6222,7 +6493,7 @@ export default function ConsultationsScreen() {
                         <View style={styles.activeOrderMainCol}>
                           <View style={styles.activeOrderHeaderRow}>
                             <View style={styles.activeOrderTitleGroup}>
-                              <Icon name="medical" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                              <Icon name="bandage" size={theme.sizes.iconSm} color={theme.colors.primary} />
                               <ThemedText variant="bodyBold" color={theme.colors.text}>
                                 {proc.name}
                               </ThemedText>
@@ -6270,12 +6541,12 @@ export default function ConsultationsScreen() {
                                 {availableRooms.map((tr) => {
                                   const isCurrentRoom = (proc.targetRoomId ? proc.targetRoomId === tr.id : tr.id === selectedTreatmentRoomId);
                                   return (
-                                    <Pressable
+                                    <Chip
                                       key={tr.id}
-                                      style={[
-                                        styles.roomPill,
-                                        isCurrentRoom && styles.roomPillActive,
-                                      ]}
+                                      label={tr.name}
+                                      selected={isCurrentRoom}
+                                      tone="primary"
+                                      size="sm"
                                       onPress={() => {
                                         setOrderedProcedures((prev) =>
                                           prev.map((item) =>
@@ -6291,18 +6562,9 @@ export default function ConsultationsScreen() {
                                           )
                                         );
                                       }}
-                                      accessibilityRole="button"
                                       accessibilityLabel={`Assign ${proc.name} to ${tr.name}`}
-                                      accessibilityState={{ selected: isCurrentRoom }}
                                       testID={`procedure-room-option-${tr.id}-${procKey}`}
-                                    >
-                                      <ThemedText
-                                        variant="captionBold"
-                                        color={isCurrentRoom ? theme.colors.primaryDark : theme.colors.textSecondary}
-                                      >
-                                        {tr.name}
-                                      </ThemedText>
-                                    </Pressable>
+                                    />
                                   );
                                 })}
                               </ScrollView>
@@ -6332,7 +6594,7 @@ export default function ConsultationsScreen() {
                             {!isSigned && !isSent ? (
                               <Button
                                 title={`Send to ${resolvedRoom}`}
-                                icon="syringe"
+                                icon="send"
                                 variant="primary"
                                 size="sm"
                                 disabled={isHandoffSending}
@@ -6394,7 +6656,7 @@ export default function ConsultationsScreen() {
                               : `Send Draft Procedures to Room (${unhandedOff.length})`
                           }
                           variant={allHandedOff ? 'secondary' : 'primary'}
-                          icon={allHandedOff ? 'check' : 'syringe'}
+                          icon={allHandedOff ? 'check' : 'send'}
                           size="md"
                           disabled={allHandedOff || isHandoffSending}
                           loading={isHandoffSending}
@@ -6412,6 +6674,7 @@ export default function ConsultationsScreen() {
             <Card>
               <CardHeader
                 title={isYakapEligible ? 'Plan Management' : 'Plan'}
+                icon="clipboardPen"
                 subtitle={
                   isYakapEligible
                     ? 'Counseling, routine screenings, care orders, medical advice, and follow-up schedule'
@@ -6452,27 +6715,27 @@ export default function ConsultationsScreen() {
                     onOpenIssueReferral={handleOpenIssueReferral}
                   />
                   <View style={styles.planNotesDivider}>
-                    <Input
+                    <MarkdownEditor
+                      testID="consultation-plan-editor"
                       label="Clinical treatment notes"
-                      multiline
                       placeholder="Treatment plan, requested tests, dietary advice"
                       accessibilityLabel="Plan"
+                      emptyReadOnlyText="No management plan documented."
                       value={plan}
                       onChangeText={setPlan}
                       editable={!isSigned}
-                      inputStyle={styles.textArea}
                     />
                   </View>
                 </View>
               ) : (
-                <Input
-                  multiline
+                <MarkdownEditor
+                  testID="consultation-plan-editor"
                   placeholder="Treatment plan, requested tests, dietary advice"
                   accessibilityLabel="Plan"
+                  emptyReadOnlyText="No management plan documented."
                   value={plan}
                   onChangeText={setPlan}
                   editable={!isSigned}
-                  inputStyle={styles.textArea}
                 />
               )}
             </Card>
@@ -6488,7 +6751,7 @@ export default function ConsultationsScreen() {
                     {prescriptions.length > 0 ? (
                       <Button
                         title={isSigned ? 'View e-prescription' : 'Preview draft slip'}
-                        icon="file"
+                        icon="eye"
                         variant="outline"
                         size="sm"
                         loading={loadingSlip}
@@ -6687,23 +6950,23 @@ export default function ConsultationsScreen() {
               {/* Clinical decision support */}
               {prescriptions.length > 0 ? (
                 <Card variant="subtle">
-                  <View style={styles.rowBetween}>
-                    <View style={styles.row}>
-                      <Icon name="shield" size={theme.sizes.iconMd} color={theme.colors.primary} />
-                      <ThemedText variant="h3">Drug safety checks</ThemedText>
-                    </View>
-                    {evaluatingCds ? (
-                      <ActivityIndicator size="small" color={theme.colors.primary} />
-                    ) : (
-                      <Button
-                        title="Re-screen"
-                        icon="refresh"
-                        variant="ghost"
-                        size="sm"
-                        onPress={() => runCdsScreening(prescriptions)}
-                      />
-                    )}
-                  </View>
+                  <CardHeader
+                    title="Drug safety checks"
+                    icon="shieldAlert"
+                    rightAction={
+                      evaluatingCds ? (
+                        <ActivityIndicator size="small" color={theme.colors.primary} />
+                      ) : (
+                        <Button
+                          title="Re-screen"
+                          icon="refresh"
+                          variant="ghost"
+                          size="sm"
+                          onPress={() => runCdsScreening(prescriptions)}
+                        />
+                      )
+                    }
+                  />
 
                   {cdsUsedLocalRules ? (
                     <ThemedText variant="caption" color={theme.colors.warningText}>
@@ -6786,7 +7049,7 @@ export default function ConsultationsScreen() {
                 <CardHeader
                   title="Home Instructions"
                   subtitle="Patient-facing guidance, precautions, rest, and discharge instructions"
-                  icon="file"
+                  icon="houseHeart"
                   rightAction={<Badge label="Visible to Patient" variant="success" size="sm" />}
                 />
                 <ThemedText variant="caption" color={theme.colors.textSecondary} style={{ marginBottom: theme.spacing.xs }}>
@@ -6803,47 +7066,32 @@ export default function ConsultationsScreen() {
                       {HOME_INSTRUCTION_PRESETS.map((preset) => {
                         const isActive = homeInstructions.includes(preset.text);
                         return (
-                          <Pressable
+                          <Chip
                             key={preset.id}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected: isActive }}
+                            label={preset.label}
+                            selected={isActive}
+                            tone="primary"
+                            size="sm"
+                            icon={isActive ? 'check' : 'plus'}
                             accessibilityLabel={`${preset.label} preset`}
-                            style={({ pressed }) => [
-                              styles.presetChip,
-                              isActive && styles.presetChipActive,
-                              pressed && styles.pressed,
-                            ]}
                             onPress={() => {
                               setHomeInstructions((prev) => toggleHomeInstructionPreset(prev, preset.text));
                             }}
-                          >
-                            <Icon
-                              name={isActive ? 'check' : 'plus'}
-                              size={theme.sizes.iconSm}
-                              color={isActive ? theme.colors.onPrimary : theme.colors.primaryDark}
-                            />
-                            <ThemedText
-                              variant="smallBold"
-                              color={isActive ? theme.colors.onPrimary : theme.colors.primaryDark}
-                              style={styles.presetChipText}
-                            >
-                              {preset.label}
-                            </ThemedText>
-                          </Pressable>
+                          />
                         );
                       })}
                     </View>
                   </View>
                 ) : null}
 
-                <Input
-                  multiline
+                <MarkdownEditor
+                  testID="consultation-home-instructions-editor"
                   placeholder="Specific instructions for home care, red flag warnings, activity limits, return schedule..."
                   accessibilityLabel="Home Instructions"
+                  emptyReadOnlyText="No home care instructions documented."
                   value={homeInstructions}
                   onChangeText={setHomeInstructions}
                   editable={!isSigned}
-                  inputStyle={styles.textArea}
                 />
               </Card>
             </View>
@@ -6853,7 +7101,7 @@ export default function ConsultationsScreen() {
             <Card>
               <CardHeader
                 title="Attending physician"
-                icon="patientVerified"
+                icon="idCard"
                 subtitle={
                   signerName
                     ? `Signing as ${signerName}`
@@ -6929,7 +7177,7 @@ export default function ConsultationsScreen() {
             <Card>
               <CardHeader
                 title="Clinical documents"
-                icon="file"
+                icon="fileBadge"
                 subtitle="Issue medical certificates and referral letters under your PRC and PTR numbers"
               />
               <View style={styles.actionRow}>
@@ -6939,7 +7187,7 @@ export default function ConsultationsScreen() {
                       ? 'Edit draft medical certificate'
                       : 'Issue medical certificate'
                   }
-                  icon="file"
+                  icon="fileBadge"
                   variant="outline"
                   onPress={() => setMedCertModalVisible(true)}
                 />
@@ -6949,7 +7197,7 @@ export default function ConsultationsScreen() {
                       ? 'Edit draft referral letter'
                       : 'Issue referral letter'
                   }
-                  icon="file"
+                  icon="send"
                   variant="outline"
                   onPress={handleOpenIssueReferral}
                 />
@@ -6988,7 +7236,7 @@ export default function ConsultationsScreen() {
                   </View>
                   <Button
                     title={isMedCertDraft ? 'Preview draft' : 'View / print'}
-                    icon={isMedCertDraft ? 'file' : 'print'}
+                    icon={isMedCertDraft ? 'eye' : 'print'}
                     variant={isMedCertDraft ? 'outline' : 'success'}
                     size="sm"
                     onPress={() => {
@@ -7032,7 +7280,7 @@ export default function ConsultationsScreen() {
                   </View>
                   <Button
                     title={isReferralDraft ? 'Preview draft' : 'View / print'}
-                    icon={isReferralDraft ? 'file' : 'print'}
+                    icon={isReferralDraft ? 'eye' : 'print'}
                     variant={isReferralDraft ? 'outline' : 'primary'}
                     size="sm"
                     onPress={() => {
@@ -7077,7 +7325,7 @@ export default function ConsultationsScreen() {
                     <>
                       <Button
                         title="View e-prescription"
-                        icon="file"
+                        icon="eye"
                         loading={loadingSlip}
                         onPress={handleOpenPrescriptionSlip}
                       />
@@ -7261,85 +7509,170 @@ export default function ConsultationsScreen() {
 
   return (
     <ResponsiveLayout headerTitle="Consultations">
-      <ScrollView ref={scrollViewRef} style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        ref={scrollViewRef}
+        style={styles.container}
+        contentContainerStyle={[styles.content, isNarrowMobile && styles.contentCompact]}
+        keyboardShouldPersistTaps="handled"
+      >
         {/* Patient queue */}
         <View style={styles.queueSection}>
           {/* Queue View Fast Filters & Actions */}
           <View style={styles.queueToolbarRow}>
-            <SegmentedControl
+            <Tabs
+              variant="segmented"
               value={queueViewFilter}
               onChange={handleQueueViewFilterChange}
               style={styles.queueSegmentedScroll}
+              accessibilityLabel="Queue view filter"
               options={[
                 { value: 'WaitingForDoctor', label: 'Waiting for Doctor' },
                 { value: 'MyRoom', label: 'My Room' },
                 { value: 'PendingProcedure', label: 'Pending Procedure' },
                 { value: 'Completed', label: 'Completed' },
                 { value: 'All', label: 'All Queue' },
+                { value: 'PastDrafts', label: 'Past Drafts' },
               ]}
             />
             <View style={styles.queueHeaderActions}>
-              <Button
-                title={
-                  nextEligiblePatient
-                    ? (isDesktopWorkstation ? `Call next (${nextEligiblePatient.queueNumber})` : `Call ${nextEligiblePatient.queueNumber}`)
-                    : (isDesktopWorkstation ? 'Call next patient' : 'Call next')
-                }
-                icon="bell"
-                variant="primary"
-                size="sm"
-                disabled={!nextEligiblePatient || isCallingNext}
-                loading={isCallingNext}
-                onPress={() => handleOpenCallModal()}
-              />
+              {queueViewFilter !== 'PastDrafts' ? (
+                <Button
+                  title={
+                    nextEligiblePatient
+                      ? (isDesktopWorkstation ? `Call next (${nextEligiblePatient.queueNumber})` : `Call ${nextEligiblePatient.queueNumber}`)
+                      : (isDesktopWorkstation ? 'Call next patient' : 'Call next')
+                  }
+                  icon="bell"
+                  variant="primary"
+                  size="sm"
+                  disabled={!nextEligiblePatient || isCallingNext}
+                  loading={isCallingNext}
+                  onPress={() => handleOpenCallModal()}
+                />
+              ) : null}
               <Button
                 icon="refresh"
                 iconOnly
-                accessibilityLabel="Refresh queue"
+                accessibilityLabel={queueViewFilter === 'PastDrafts' ? 'Refresh past drafts' : 'Refresh queue'}
                 variant="ghost"
                 size="sm"
-                loading={queueLoading}
+                loading={queueViewFilter === 'PastDrafts' ? pastDraftsLoading : queueLoading}
                 onPress={loadQueue}
               />
             </View>
           </View>
 
+          {queueViewFilter === 'PastDrafts' ? (
+            <View style={styles.pastDraftsSection} testID="consultations-past-drafts-panel">
+              <View style={styles.pastDraftsControlsRow}>
+                <View style={styles.pastDraftsSearchWrap}>
+                  <SearchBar
+                    value={pastDraftsSearch}
+                    onChangeText={setPastDraftsSearch}
+                    onClear={() => setPastDraftsSearch('')}
+                    placeholder="Search past drafts by patient, complaint, doctor, Rx #..."
+                    accessibilityLabel="Search past in-progress consultations"
+                    size="sm"
+                  />
+                </View>
+                <View style={styles.pastDraftsScopeChips}>
+                  <Chip
+                    label="All Clinic"
+                    selected={!pastDraftsOnlyMine}
+                    tone="primary"
+                    size="sm"
+                    onPress={() => setPastDraftsOnlyMine(false)}
+                  />
+                  <Chip
+                    label="My Drafts"
+                    selected={pastDraftsOnlyMine}
+                    tone="primary"
+                    size="sm"
+                    onPress={() => setPastDraftsOnlyMine(true)}
+                  />
+                </View>
+              </View>
+
+              {pastDraftsLoading && displayedPastDrafts.length === 0 ? (
+                <SkeletonList rows={2} rowHeight={theme.sizes.controlMd} />
+              ) : pastDraftsError ? (
+                <ErrorState
+                  title="Unable to load past drafts"
+                  message={pastDraftsError}
+                  onRetry={loadPastDrafts}
+                />
+              ) : displayedPastDrafts.length === 0 ? (
+                <EmptyState
+                  icon="consultations"
+                  title="No past in-progress drafts"
+                  description={
+                    pastDraftsSearch.trim()
+                      ? `No prior-date unsigned consultations matched "${pastDraftsSearch.trim()}".`
+                      : 'All historical consultations from prior dates have been finalized.'
+                  }
+                />
+              ) : (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.patientRow}>
+                  {displayedPastDrafts.map((draft) => {
+                    const isSelectedDraft =
+                      resumedHistoricalDraft?.consultationId === draft.id ||
+                      signedConsultationId === draft.id;
+                    const draftDateLabel = formatClinicDate(draft.encounterDate, {
+                      dateFormat,
+                      timeZoneId,
+                    });
+                    const rxCount = (draft.prescriptions || []).length;
+                    return (
+                      <Pressable
+                        key={draft.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Resume draft for ${draft.patientName} from ${draftDateLabel}`}
+                        testID={`past-draft-chip-${draft.id}`}
+                        onPress={() => handleOpenHistoricalDraft(draft)}
+                        style={[
+                          styles.queuePatientChip,
+                          isSelectedDraft && styles.queuePatientChipSelected,
+                        ]}
+                      >
+                        <View style={styles.pastDraftChipMeta}>
+                          <ThemedText variant="smallBold" color={theme.colors.text} numberOfLines={1}>
+                            {draft.patientName || 'Patient'}
+                          </ThemedText>
+                          <ThemedText variant="caption" color={theme.colors.textSecondary} numberOfLines={1}>
+                            {draftDateLabel}
+                            {draft.doctorName ? ` · ${draft.doctorName}` : ''}
+                            {rxCount > 0 ? ` · ${rxCount} Rx` : ''}
+                          </ThemedText>
+                        </View>
+                        <Badge label="In Progress" variant="warning" size="xs" />
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              )}
+            </View>
+          ) : (
+          <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stationFilterScroll}>
-            <Pressable
-              accessibilityRole="button"
+            <Chip
+              label={allPillLabel}
+              selected={selectedStationFilter === 'ALL'}
+              tone="primary"
+              size="sm"
               onPress={() => handleStationFilterChange('ALL')}
-              style={[
-                styles.stationFilterPill,
-                selectedStationFilter === 'ALL' && styles.stationFilterPillActive,
-              ]}
-            >
-              <ThemedText
-                variant="captionBold"
-                color={selectedStationFilter === 'ALL' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                {allPillLabel}
-              </ThemedText>
-            </Pressable>
+            />
             {visibleRooms.map((room) => {
               const isSelected = selectedStationFilter === room.name;
               const isMyAssignedRoom = (current?.assignedRoomIds?.includes(room.id)) || current?.assignedRoomId === room.id;
               return (
-                <Pressable
+                <Chip
                   key={room.id}
-                  accessibilityRole="button"
+                  label={isMyAssignedRoom ? `${room.name} (Mine)` : room.name}
+                  selected={isSelected}
+                  tone="primary"
+                  size="sm"
                   onPress={() => handleStationFilterChange(room.name)}
-                  style={[
-                    styles.stationFilterPill,
-                    isSelected && styles.stationFilterPillActive,
-                  ]}
-                >
-                  <ThemedText
-                    variant="captionBold"
-                    color={isSelected ? theme.colors.primaryDark : theme.colors.textSecondary}
-                  >
-                    {isMyAssignedRoom ? `${room.name} (Mine)` : room.name}
-                  </ThemedText>
-                </Pressable>
+                />
               );
             })}
           </ScrollView>
@@ -7349,11 +7682,20 @@ export default function ConsultationsScreen() {
           ) : queueError ? (
             <ErrorState title="Unable to load the patient queue" message={queueError} onRetry={loadQueue} />
           ) : displayedPatients.length === 0 ? (
-            <EmptyState
-              icon="patients"
-              title="No patients matching filter"
-              description="No patients in the active queue match the selected station or status criteria."
-            />
+            selectedPatient ? (
+              <View style={styles.compactEmptyQueueNote}>
+                <Icon name="info" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
+                <ThemedText variant="caption" color={theme.colors.textMuted}>
+                  No other patients waiting in this filter while you complete the active consultation below.
+                </ThemedText>
+              </View>
+            ) : (
+              <EmptyState
+                icon="patients"
+                title="No patients matching filter"
+                description="No patients in the active queue match the selected station or status criteria."
+              />
+            )
           ) : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.patientRow}>
               {displayedPatients.map((p) => {
@@ -7453,9 +7795,11 @@ export default function ConsultationsScreen() {
               })}
             </ScrollView>
           )}
+          </>
+          )}
         </View>
 
-        {!selectedPatient && patients.length > 0 ? (
+        {!selectedPatient && patients.length > 0 && queueViewFilter !== 'PastDrafts' ? (
           <EmptyState
             icon="consultations"
             title="Select a patient"
@@ -7465,6 +7809,22 @@ export default function ConsultationsScreen() {
 
         {selectedPatient ? (
           <>
+            {resumedHistoricalDraft && !isSigned ? (
+              <View style={styles.historicalDraftBanner} testID="historical-draft-banner">
+                <Icon name="clock" size={theme.sizes.iconSm} color={theme.colors.warningText} />
+                <View style={{ flex: 1 }}>
+                  <ThemedText variant="smallBold" color={theme.colors.warningText}>
+                    Resuming historical in-progress consultation from{' '}
+                    {formatClinicDate(resumedHistoricalDraft.encounterDate, { dateFormat, timeZoneId })}
+                  </ThemedText>
+                  <ThemedText variant="caption" color={theme.colors.warningText}>
+                    Originally started by {resumedHistoricalDraft.doctorName}. Review clinical notes &amp; prescriptions, then click Sign to finalize or Discard Draft if obsolete.
+                  </ThemedText>
+                </View>
+                <Badge label="Historical Draft" variant="warning" size="sm" />
+              </View>
+            ) : null}
+
             {/* Selected patient (PatientSummarySpine Workstation Header) */}
             <View
               onLayout={(e) => {
@@ -7489,7 +7849,7 @@ export default function ConsultationsScreen() {
                   createdAt: '',
                 }}
                 chart={patientChart}
-                vitals={vitals}
+                vitals={latestDisplayedVitals}
                 problems={activeSpineProblems}
                 activePrescriptions={activeSpinePrescriptions}
                 queueTicket={selectedPatient.queueNumber}
@@ -7502,6 +7862,7 @@ export default function ConsultationsScreen() {
                 onPressRecordVitals={
                   !isSigned && canRecordVitals ? handleOpenVitalsModal : undefined
                 }
+                onPressViewVitalsHistory={() => handleNavigateToVitalsSection('vitals')}
               />
             </View>
 
@@ -7525,7 +7886,7 @@ export default function ConsultationsScreen() {
                 <View style={[styles.actionRow, { marginTop: 8 }]}>
                   <Button
                     title="Perform In-Clinic Procedure"
-                    icon="syringe"
+                    icon="bandage"
                     variant="primary"
                     size="sm"
                     onPress={() => handleSelectChartTab('procedures')}
@@ -7539,7 +7900,7 @@ export default function ConsultationsScreen() {
               <Card style={styles.reEvalBanner}>
                 <View style={styles.rowBetween}>
                   <View style={styles.row}>
-                    <Icon name="activity" size={theme.sizes.iconMd} color={theme.colors.info} />
+                    <Icon name="clipboardCheck" size={theme.sizes.iconMd} color={theme.colors.info} />
                     <View>
                       <ThemedText variant="bodyBold" color={theme.colors.infoText}>
                         In-Clinic Procedure Completed — Re-Evaluation Required
@@ -7583,9 +7944,14 @@ export default function ConsultationsScreen() {
                       </View>
                     ) : null}
                     {latestExecutedProcedure.clinicalNotes ? (
-                      <ThemedText variant="small" color={theme.colors.textSecondary}>
-                        Nurse notes: {latestExecutedProcedure.clinicalNotes}
-                      </ThemedText>
+                      <View style={styles.stackXs}>
+                        <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                          Nurse notes
+                        </ThemedText>
+                        <MarkdownText size="small" compact color={theme.colors.textSecondary}>
+                          {latestExecutedProcedure.clinicalNotes}
+                        </MarkdownText>
+                      </View>
                     ) : null}
                   </View>
                 ) : null}
@@ -7610,16 +7976,23 @@ export default function ConsultationsScreen() {
             {/* Responsive Workstation Layout (Desktop Dual-Pane >= 1024px vs Mobile Stacked) */}
             {isDesktopWorkstation ? (
               <View
-                style={styles.splitScreenContainer}
+                style={[
+                  styles.splitScreenContainer,
+                  (isChartExpanded || isWorkspaceExpanded) && styles.splitScreenContainerSingle,
+                ]}
                 onLayout={(e) => {
                   soapPaneOffsetY.current = e.nativeEvent.layout.y;
                 }}
               >
-                {!isWorkspaceExpanded ? (
+                {(Platform.OS === 'web' || !isWorkspaceExpanded) ? (
                   <View
+                    pointerEvents={isWorkspaceExpanded ? 'none' : 'auto'}
+                    accessibilityElementsHidden={isWorkspaceExpanded}
+                    importantForAccessibility={isWorkspaceExpanded ? 'no-hide-descendants' : 'auto'}
                     style={[
                       styles.leftChartPane,
                       isChartExpanded && styles.leftChartPaneExpanded,
+                      isWorkspaceExpanded && styles.paneCollapsedLeft,
                     ]}
                   >
                     <ScrollView
@@ -7642,11 +8015,15 @@ export default function ConsultationsScreen() {
                     </ScrollView>
                   </View>
                 ) : null}
-                {!isChartExpanded ? (
+                {(Platform.OS === 'web' || !isChartExpanded) ? (
                   <View
+                    pointerEvents={isChartExpanded ? 'none' : 'auto'}
+                    accessibilityElementsHidden={isChartExpanded}
+                    importantForAccessibility={isChartExpanded ? 'no-hide-descendants' : 'auto'}
                     style={[
                       styles.rightSoapPane,
                       isWorkspaceExpanded && styles.rightSoapPaneExpanded,
+                      isChartExpanded && styles.paneCollapsedRight,
                     ]}
                   >
                     <ScrollView
@@ -7656,7 +8033,7 @@ export default function ConsultationsScreen() {
                         { maxHeight: desktopPaneHeight },
                         Platform.OS === 'web' && ({ overscrollBehavior: 'contain' } as any),
                       ]}
-                      contentContainerStyle={styles.splitPaneScrollContent}
+                      contentContainerStyle={[styles.splitPaneScrollContent, styles.splitPaneSoapScrollContent]}
                       nestedScrollEnabled
                       showsVerticalScrollIndicator
                       keyboardShouldPersistTaps="handled"
@@ -7678,18 +8055,23 @@ export default function ConsultationsScreen() {
                 }}
               >
                 <View style={styles.mobileViewSwitcherContainer}>
-                  <SegmentedControl
+                  <Tabs
+                    variant="segmented"
+                    fullWidth
                     value={mobileWorkstationView}
                     onChange={(v) => setMobileWorkstationView(v as 'soap' | 'chart')}
+                    accessibilityLabel="Consultation view"
                     options={[
                       { value: 'soap', label: 'Documentation (SOAP)' },
                       { value: 'chart', label: 'Patient Chart' },
                     ]}
                   />
                 </View>
-                {mobileWorkstationView === 'soap'
-                  ? renderSoapDocumentationContent()
-                  : renderLongitudinalChartContent()}
+                <AnimatedChartPanel key={mobileWorkstationView}>
+                  {mobileWorkstationView === 'soap'
+                    ? renderSoapDocumentationContent()
+                    : renderLongitudinalChartContent()}
+                </AnimatedChartPanel>
               </View>
             )}
           </>
@@ -7762,7 +8144,10 @@ export default function ConsultationsScreen() {
             value={medCertPurpose}
             onChangeText={setMedCertPurpose}
           />
-          <Input
+          <MarkdownEditor
+            testID="consultation-medcert-remarks-editor"
+            compact
+            minHeight={76}
             label="Physician remarks / advice"
             placeholder="e.g. Advised hydration and follow-up if fever persists"
             value={medCertRemarks}
@@ -7852,13 +8237,15 @@ export default function ConsultationsScreen() {
                 : undefined
             }
           />
-          <Input
+          <MarkdownEditor
+            testID="consultation-referral-summary-editor"
+            compact
+            minHeight={88}
             label="Clinical summary"
             required
             placeholder="Summary of examination, diagnostics and clinical findings"
             value={refSummary}
             onChangeText={setRefSummary}
-            multiline
             error={
               refValidationAttempted && !refSummary.trim() && !subjective.trim()
                 ? 'Clinical summary is required'
@@ -7961,16 +8348,18 @@ export default function ConsultationsScreen() {
               {isPreviewDocDraft ? (
                 <Badge label="Draft — Unsigned" variant="warning" icon="clock" />
               ) : docSigningMode === 'wet' ? (
-                <Badge label="Wet Signature (Pen)" variant="neutral" icon="pencil" />
+                <Badge label="Wet Signature (Pen)" variant="neutral" icon="signature" />
               ) : (
                 <Badge label="E-Signed PDF" variant="success" icon="check" />
               )}
             </View>
 
-            <SegmentedControl
+            <Tabs
+              variant="segmented"
               options={DOC_SIGNING_OPTIONS}
               value={docSigningMode}
               onChange={handleDocSigningModeChange}
+              accessibilityLabel="Signature and print mode"
             />
 
             {hasDangerousDrug ? (
@@ -8045,11 +8434,18 @@ export default function ConsultationsScreen() {
                   clinically evaluated on {issuedMedCert.issueDate} with the following diagnosis:
                 </ThemedText>
                 <View style={styles.paperBox}>
-                  <ThemedText variant="bodyBold">Diagnosis: {issuedMedCert.diagnosis}</ThemedText>
+                  <ThemedText variant="bodyBold">
+                    Diagnosis: {stripMarkdownSingleLine(issuedMedCert.diagnosis)}
+                  </ThemedText>
                   {issuedMedCert.clinicalFindings ? (
-                    <ThemedText variant="small" color={theme.colors.textSecondary}>
-                      Findings: {issuedMedCert.clinicalFindings}
-                    </ThemedText>
+                    <View style={styles.stackXs}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                        Findings
+                      </ThemedText>
+                      <MarkdownText size="small" compact color={theme.colors.textSecondary}>
+                        {issuedMedCert.clinicalFindings}
+                      </MarkdownText>
+                    </View>
                   ) : null}
                 </View>
                 <ThemedText variant="body" color={theme.colors.textSecondary}>
@@ -8064,14 +8460,19 @@ export default function ConsultationsScreen() {
                     <ThemedText variant="bodyBold">{issuedMedCert.recommendedRestDays} day(s)</ThemedText>
                   </ThemedText>
                 ) : null}
-                {issuedMedCert.remarks || issuedMedCert.purpose ? (
+                {issuedMedCert.remarks ? (
+                  <View style={styles.stackXs}>
+                    <ThemedText variant="captionBold" color={theme.colors.textMuted}>
+                      Remarks
+                    </ThemedText>
+                    <MarkdownText size="small" compact color={theme.colors.textMuted}>
+                      {issuedMedCert.remarks}
+                    </MarkdownText>
+                  </View>
+                ) : null}
+                {issuedMedCert.purpose ? (
                   <ThemedText variant="small" color={theme.colors.textMuted}>
-                    {[
-                      issuedMedCert.remarks ? `Remarks: ${issuedMedCert.remarks}` : null,
-                      issuedMedCert.purpose ? `Purpose: ${issuedMedCert.purpose}` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' • ')}
+                    Purpose: {issuedMedCert.purpose}
                   </ThemedText>
                 ) : null}
               </View>
@@ -8090,11 +8491,34 @@ export default function ConsultationsScreen() {
                   </ThemedText>
                 </ThemedText>
                 <View style={styles.paperBox}>
-                  <ThemedText variant="bodyBold">Reason: {issuedReferral.reasonForReferral}</ThemedText>
-                  <ThemedText variant="small" color={theme.colors.textSecondary}>
-                    Clinical summary: {issuedReferral.clinicalSummary}
-                  </ThemedText>
-                  <ThemedText variant="small">Impression: {issuedReferral.provisionalDiagnosis}</ThemedText>
+                  <View style={styles.stackXs}>
+                    <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                      Reason
+                    </ThemedText>
+                    <MarkdownText size="small" compact>
+                      {issuedReferral.reasonForReferral}
+                    </MarkdownText>
+                  </View>
+                  {issuedReferral.clinicalSummary ? (
+                    <View style={styles.stackXs}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                        Clinical summary
+                      </ThemedText>
+                      <MarkdownText size="small" compact color={theme.colors.textSecondary}>
+                        {issuedReferral.clinicalSummary}
+                      </MarkdownText>
+                    </View>
+                  ) : null}
+                  {issuedReferral.provisionalDiagnosis ? (
+                    <View style={styles.stackXs}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                        Impression
+                      </ThemedText>
+                      <MarkdownText size="small" compact>
+                        {issuedReferral.provisionalDiagnosis}
+                      </MarkdownText>
+                    </View>
+                  ) : null}
                 </View>
               </View>
             ) : null}
@@ -8176,36 +8600,66 @@ export default function ConsultationsScreen() {
           </View>
         </Modal>
 
-        {/* Electronic prescription slip modal */}
-        <PrescriptionSlipModal
-          visible={prescriptionSlipModalVisible}
-          onClose={() => setPrescriptionSlipModalVisible(false)}
-          slip={prescriptionSlip}
-          attendingDoctor={signerStaff}
-          onOpenExternalDispense={() => {
-            if (!signedConsultationId) {
-              notify.info('Sign the encounter before recording an external dispense.');
-              return;
-            }
-            setPrescriptionSlipModalVisible(false);
-            setExternalDispenseModalVisible(true);
-          }}
-        />
+        {/* Electronic prescription slip & external dispense modals (active encounter or chart encounter) */}
+        {(() => {
+          const isChartSlipActive = chartRxSlipModalVisible && Boolean(chartRxSlip);
+          const activeSlipModalVisible = prescriptionSlipModalVisible || isChartSlipActive;
+          const activeSlipModalData = isChartSlipActive ? chartRxSlip : prescriptionSlip;
+          const resolvedExternalDispenseTarget =
+            chartExternalDispenseTarget ??
+            (externalDispenseModalVisible && signedConsultationId
+              ? {
+                  consultationId: signedConsultationId,
+                  prescriptionNumber: prescriptionSlip?.prescriptionNumber,
+                }
+              : null);
 
-        {/* Record external dispense modal */}
-        <RecordExternalDispenseModal
-          visible={externalDispenseModalVisible && Boolean(signedConsultationId)}
-          onClose={() => setExternalDispenseModalVisible(false)}
-          consultationId={signedConsultationId ?? ''}
-          prescriptionNumber={prescriptionSlip?.prescriptionNumber}
-          onSuccess={(updated) => {
-            setPrescriptionSlip(updated);
-            setBanner({
-              text: `External dispensing by ${updated.dispensedPharmacyName} recorded successfully.`,
-              isError: false,
-            });
-          }}
-        />
+          return (
+            <>
+              <PrescriptionSlipModal
+                visible={activeSlipModalVisible}
+                onClose={() => {
+                  setPrescriptionSlipModalVisible(false);
+                  setChartRxSlipModalVisible(false);
+                }}
+                slip={activeSlipModalData}
+                attendingDoctor={isChartSlipActive ? undefined : signerStaff}
+                onOpenExternalDispense={() => {
+                  if (isChartSlipActive) {
+                    if (!chartRxSlip?.consultationId) {
+                      notify.info('Sign the encounter before recording an external dispense.');
+                      return;
+                    }
+                    setChartRxSlipModalVisible(false);
+                    setChartExternalDispenseTarget({
+                      consultationId: chartRxSlip.consultationId,
+                      prescriptionNumber: chartRxSlip.prescriptionNumber,
+                    });
+                    return;
+                  }
+                  if (!signedConsultationId) {
+                    notify.info('Sign the encounter before recording an external dispense.');
+                    return;
+                  }
+                  setPrescriptionSlipModalVisible(false);
+                  setChartExternalDispenseTarget(null);
+                  setExternalDispenseModalVisible(true);
+                }}
+              />
+
+              <RecordExternalDispenseModal
+                visible={Boolean(resolvedExternalDispenseTarget)}
+                onClose={() => {
+                  setExternalDispenseModalVisible(false);
+                  setChartExternalDispenseTarget(null);
+                }}
+                consultationId={resolvedExternalDispenseTarget?.consultationId ?? ''}
+                prescriptionNumber={resolvedExternalDispenseTarget?.prescriptionNumber}
+                onSuccess={handleExternalDispenseSuccess}
+              />
+            </>
+          );
+        })()}
 
         {/* Critical value readback modal */}
         <Modal
@@ -8279,7 +8733,7 @@ export default function ConsultationsScreen() {
             <View style={styles.callModalActions}>
               <Button
                 title="Cancel"
-                variant="ghost"
+                variant="outline"
                 onPress={() => setCallModalItem(null)}
               />
               <Button
@@ -8311,16 +8765,22 @@ export default function ConsultationsScreen() {
                       setSelectedCallRoom(room.name);
                       setSelectedCallRoomId(room.id);
                     }}
-                    style={[styles.roomOptionCard, isSelected && styles.roomOptionCardActive]}
+                    style={({ pressed, hovered }: any) => [
+                      styles.roomOptionCard,
+                      hovered && !isSelected && styles.roomOptionCardHovered,
+                      isSelected && styles.roomOptionCardActive,
+                      pressed && styles.pressed,
+                    ]}
                   >
                     <Icon
                       name={isSelected ? 'checkCircle' : 'dot'}
-                      size={18}
+                      size={theme.sizes.iconMd}
                       color={isSelected ? theme.colors.primary : theme.colors.textMuted}
                     />
                     <ThemedText
                       variant="bodyBold"
                       color={isSelected ? theme.colors.primaryDark : theme.colors.text}
+                      style={styles.flex}
                     >
                       {room.name}{isMine ? ' (Mine)' : ''}
                     </ThemedText>
@@ -8414,6 +8874,10 @@ export default function ConsultationsScreen() {
             initialVitals={latestDisplayedVitals}
             currentStaffId={signer?.id}
             currentStaffName={signerStaff ? formatStaffName(signerStaff) : signer?.name}
+            onViewVitalsHistory={() => {
+              setEditVitalsModalVisible(false);
+              handleNavigateToVitalsSection('vitals');
+            }}
             onSuccess={(updatedVitals) => {
               setVitals(updatedVitals);
               if (!signedConsultationId && updatedVitals.rosCategory && rosCategory === 'EssentiallyNormal') {
@@ -8524,9 +8988,12 @@ export default function ConsultationsScreen() {
                 ).map((chip) => {
                   const isChipSelected = editingInstructionText.includes(chip);
                   return (
-                    <Pressable
+                    <Chip
                       key={chip}
-                      style={[styles.instructionChip, isChipSelected && styles.instructionChipActive]}
+                      label={chip}
+                      selected={isChipSelected}
+                      tone="primary"
+                      size="sm"
                       onPress={() => {
                         setEditingInstructionText((prev) => {
                           const trimmed = prev.trim();
@@ -8538,15 +9005,7 @@ export default function ConsultationsScreen() {
                           return `${trimmed}; ${chip}`;
                         });
                       }}
-                      accessibilityRole="button"
-                    >
-                      <ThemedText
-                        variant="captionBold"
-                        color={isChipSelected ? theme.colors.primaryDark : theme.colors.textSecondary}
-                      >
-                        {chip}
-                      </ThemedText>
-                    </Pressable>
+                    />
                   );
                 })}
               </View>
@@ -8570,6 +9029,25 @@ export default function ConsultationsScreen() {
           title="Clinical Charge Slip Preview"
           subtitle={selectedPatient ? `Patient: ${selectedPatient.patientName} (${selectedPatient.queueNumber})` : undefined}
           maxWidth={620}
+          footer={
+            <View style={styles.modalFooter}>
+              <Button
+                title="Back to SOAP"
+                variant="outline"
+                size="md"
+                onPress={() => setReviewChargeSlipModalVisible(false)}
+              />
+              <Button
+                title="Sign Encounter & Post Charge Slip"
+                icon="check"
+                variant="primary"
+                size="md"
+                loading={isSigning}
+                disabled={isSigning}
+                onPress={handleConfirmAndSignEncounter}
+              />
+            </View>
+          }
         >
           <View style={styles.soaModalContent}>
             {/* Billable Items List */}
@@ -8586,25 +9064,38 @@ export default function ConsultationsScreen() {
               </View>
             ) : (
               <View style={styles.soaItemsTable}>
-                <View style={styles.soaTableHeaderRow}>
-                  <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={{ flex: 3 }}>
+                <View style={[styles.soaTableHeaderRow, isNarrowMobile && styles.soaTableRowCompact]}>
+                  <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.soaColDesc}>
                     Service / Description
                   </ThemedText>
-                  <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={{ flex: 1.5, textAlign: 'center' }}>
+                  <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.soaHeaderColQty}>
                     Qty
                   </ThemedText>
-                  <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={{ flex: 2, textAlign: 'right' }}>
+                  <ThemedText
+                    variant="captionBold"
+                    color={theme.colors.textSecondary}
+                    numberOfLines={1}
+                    style={styles.soaHeaderColPrice}
+                  >
                     Unit Price
                   </ThemedText>
-                  <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={{ flex: 2, textAlign: 'right' }}>
+                  <ThemedText
+                    variant="captionBold"
+                    color={theme.colors.textSecondary}
+                    numberOfLines={1}
+                    style={styles.soaHeaderColAmount}
+                  >
                     Amount
                   </ThemedText>
                 </View>
 
                 {chargeSlipItems.map((item, index) => (
-                  <View key={`${item.description}-${index}`} style={styles.soaTableRow}>
-                    <View style={{ flex: 3 }}>
-                      <ThemedText variant="bodyBold" color={theme.colors.text}>
+                  <View
+                    key={`${item.description}-${index}`}
+                    style={[styles.soaTableRow, isNarrowMobile && styles.soaTableRowCompact]}
+                  >
+                    <View style={styles.soaColDesc}>
+                      <ThemedText variant={isNarrowMobile ? 'smallBold' : 'bodyBold'} color={theme.colors.text}>
                         {item.description}
                       </ThemedText>
                       <ThemedText variant="caption" color={theme.colors.textMuted}>
@@ -8613,22 +9104,34 @@ export default function ConsultationsScreen() {
                     </View>
 
                     {/* Read-Only Quantity */}
-                    <View style={{ flex: 1.5, alignItems: 'center', justifyContent: 'center' }}>
-                      <ThemedText variant="bodyBold" color={theme.colors.text}>
+                    <View style={styles.soaColQty}>
+                      <ThemedText variant={isNarrowMobile ? 'smallBold' : 'bodyBold'} color={theme.colors.text}>
                         {item.quantity}
                       </ThemedText>
                     </View>
 
                     {/* Read-Only Unit Price */}
-                    <View style={{ flex: 2, alignItems: 'flex-end', justifyContent: 'center' }}>
-                      <ThemedText variant="body" color={theme.colors.textSecondary}>
+                    <View style={styles.soaColPrice}>
+                      <ThemedText
+                        variant={isNarrowMobile ? 'caption' : 'body'}
+                        color={theme.colors.textSecondary}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        style={styles.soaNumericText}
+                      >
                         ₱{item.unitPrice.toFixed(2)}
                       </ThemedText>
                     </View>
 
                     {/* Read-Only Total Amount */}
-                    <View style={{ flex: 2, alignItems: 'flex-end', justifyContent: 'center' }}>
-                      <ThemedText variant="bodyBold" color={theme.colors.text}>
+                    <View style={styles.soaColAmount}>
+                      <ThemedText
+                        variant={isNarrowMobile ? 'smallBold' : 'bodyBold'}
+                        color={theme.colors.text}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        style={styles.soaNumericText}
+                      >
                         ₱{(item.unitPrice * item.quantity).toFixed(2)}
                       </ThemedText>
                     </View>
@@ -8651,28 +9154,6 @@ export default function ConsultationsScreen() {
                 Review clinical charges and procedures rendered during this encounter. This read-only charge slip will be posted to the Cashier for compilation into the Statement of Account (SOA), statutory discount application (Senior Citizen / PWD / PhilHealth YAKAP), and payment collection.
               </ThemedText>
             </View>
-
-            {/* Modal Actions */}
-            <View style={styles.soaActionsRow}>
-              <View />
-              <View style={styles.soaActionsRight}>
-                <Button
-                  title="Back to SOAP"
-                  variant="ghost"
-                  size="md"
-                  onPress={() => setReviewChargeSlipModalVisible(false)}
-                />
-                <Button
-                  title="Sign Encounter & Post Charge Slip"
-                  icon="check"
-                  variant="primary"
-                  size="md"
-                  loading={isSigning}
-                  disabled={isSigning}
-                  onPress={handleConfirmAndSignEncounter}
-                />
-              </View>
-            </View>
           </View>
         </Modal>
 
@@ -8683,76 +9164,7 @@ export default function ConsultationsScreen() {
           title="Encounter Completed"
           subtitle={selectedPatient ? `Patient: ${selectedPatient.patientName} (${selectedPatient.queueNumber})` : undefined}
           maxWidth={500}
-        >
-          <View style={styles.postEncounterContainer}>
-            {/* Status notification */}
-            <View style={styles.postEncounterSuccessCard}>
-              <View style={styles.postEncounterSuccessIconRow}>
-                <View style={styles.postEncounterIconWrap}>
-                  <Icon name="checkCircle" size={theme.sizes.iconLg} color={theme.colors.success} />
-                </View>
-                <View style={styles.postEncounterSuccessText}>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    Clinical Encounter Signed & Synchronized
-                  </ThemedText>
-                  <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                    Doctor signed clinical chart and posted charge slip to Cashier.
-                  </ThemedText>
-                </View>
-              </View>
-
-              {chargeSlipGross > 0 ? (
-                <View style={styles.postEncounterInvoiceBadge}>
-                  <Icon name="billing" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
-                  <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
-                    Clinical Charge Slip: ₱{chargeSlipGross.toFixed(2)} (Posted to Cashier)
-                  </ThemedText>
-                </View>
-              ) : null}
-            </View>
-
-            {/* Next in Queue Section */}
-            {nextEligiblePatient ? (
-              <View style={styles.postEncounterNextQueueCard}>
-                <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                  NEXT PATIENT IN QUEUE
-                </ThemedText>
-                <View style={styles.postEncounterNextPatientRow}>
-                  <View style={styles.postEncounterQueueBadge}>
-                    <ThemedText variant="h3" color={theme.colors.primary}>
-                      {nextEligiblePatient.queueNumber}
-                    </ThemedText>
-                  </View>
-                  <View style={styles.postEncounterNextPatientInfo}>
-                    <ThemedText variant="bodyBold" color={theme.colors.text}>
-                      {nextEligiblePatient.patientName}
-                    </ThemedText>
-                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                      {nextEligiblePatient.chiefComplaint || 'Consultation'} • {nextEligiblePatient.priority}
-                    </ThemedText>
-                  </View>
-                </View>
-                <Button
-                  title={`Call Next Patient (${nextEligiblePatient.queueNumber})`}
-                  icon="phone"
-                  variant="primary"
-                  size="lg"
-                  onPress={() => {
-                    setPostEncounterModalVisible(false);
-                    handleOpenCallModal(nextEligiblePatient);
-                  }}
-                />
-              </View>
-            ) : (
-              <View style={styles.postEncounterEmptyQueueCard}>
-                <Icon name="checkCircle" size={theme.sizes.iconMd} color={theme.colors.textMuted} />
-                <ThemedText variant="caption" color={theme.colors.textMuted}>
-                  No other patients are currently waiting in this queue.
-                </ThemedText>
-              </View>
-            )}
-
-            {/* Workflow Navigation Options */}
+          footer={
             <View style={styles.postEncounterOptionsRow}>
               {prescriptions.length > 0 && (
                 <Button
@@ -8788,6 +9200,75 @@ export default function ConsultationsScreen() {
                 onPress={() => setPostEncounterModalVisible(false)}
               />
             </View>
+          }
+        >
+          <View style={styles.postEncounterContainer}>
+            {/* Status notification */}
+            <View style={styles.postEncounterSuccessCard}>
+              <View style={styles.postEncounterSuccessIconRow}>
+                <View style={styles.postEncounterIconWrap}>
+                  <Icon name="checkCircle" size={theme.sizes.iconLg} color={theme.colors.success} />
+                </View>
+                <View style={styles.postEncounterSuccessText}>
+                  <ThemedText variant="bodyBold" color={theme.colors.text}>
+                    Clinical Encounter Signed & Synchronized
+                  </ThemedText>
+                  <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                    Doctor signed clinical chart and posted charge slip to Cashier.
+                  </ThemedText>
+                </View>
+              </View>
+
+              {chargeSlipGross > 0 ? (
+                <View style={styles.postEncounterInvoiceBadge}>
+                  <Icon name="receipt" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
+                  <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.postEncounterInvoiceText}>
+                    Clinical Charge Slip: ₱{chargeSlipGross.toFixed(2)} (Posted to Cashier)
+                  </ThemedText>
+                </View>
+              ) : null}
+            </View>
+
+            {/* Next in Queue Section */}
+            {nextEligiblePatient ? (
+              <View style={styles.postEncounterNextQueueCard}>
+                <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                  NEXT PATIENT IN QUEUE
+                </ThemedText>
+                <View style={styles.postEncounterNextPatientRow}>
+                  <View style={styles.postEncounterQueueBadge}>
+                    <ThemedText variant="h3" color={theme.colors.primary} numberOfLines={1}>
+                      {nextEligiblePatient.queueNumber}
+                    </ThemedText>
+                  </View>
+                  <View style={styles.postEncounterNextPatientInfo}>
+                    <ThemedText variant="bodyBold" color={theme.colors.text}>
+                      {nextEligiblePatient.patientName}
+                    </ThemedText>
+                    <ThemedText variant="caption" color={theme.colors.textMuted}>
+                      {nextEligiblePatient.chiefComplaint || 'Consultation'} • {nextEligiblePatient.priority}
+                    </ThemedText>
+                  </View>
+                </View>
+                <Button
+                  title={`Call Next Patient (${nextEligiblePatient.queueNumber})`}
+                  icon="bell"
+                  variant="primary"
+                  size="lg"
+                  onPress={() => {
+                    setPostEncounterModalVisible(false);
+                    handleOpenCallModal(nextEligiblePatient);
+                  }}
+                />
+              </View>
+            ) : (
+              <View style={styles.postEncounterEmptyQueueCard}>
+                <Icon name="users" size={theme.sizes.iconMd} color={theme.colors.textMuted} />
+                <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.postEncounterEmptyQueueText}>
+                  No other patients are currently waiting in this queue.
+                </ThemedText>
+              </View>
+            )}
           </View>
         </Modal>
       </ScrollView>
@@ -8880,18 +9361,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.xs,
   },
-  roomPill: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
-    backgroundColor: theme.colors.surface,
-  },
-  roomPillActive: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primaryLight,
-  },
   procedureHandoffCard: {
     marginTop: theme.spacing.md,
     padding: theme.spacing.md,
@@ -8912,6 +9381,7 @@ const styles = StyleSheet.create({
   },
   editInstructionsHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing.xs,
   },
@@ -8919,18 +9389,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
-  },
-  instructionChip: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
-    backgroundColor: theme.colors.surface,
-  },
-  instructionChipActive: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primaryLight,
   },
   orderedLabsList: {
     marginTop: theme.spacing.sm,
@@ -8975,6 +9433,10 @@ const styles = StyleSheet.create({
     padding: theme.spacing.xl,
     gap: theme.spacing.lg,
     width: '100%',
+  },
+  contentCompact: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.md,
   },
   flex: {
     flex: 1,
@@ -9032,9 +9494,19 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
     padding: theme.spacing.md,
     borderRadius: theme.radii.md,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
     backgroundColor: theme.colors.surfaceSubtle,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
+    ...(webTransition(
+      ['background-color', 'border-color', 'opacity'],
+      motionDurations.fast,
+      motionEasings.standard
+    ) as any),
+  },
+  roomOptionCardHovered: {
+    borderColor: theme.colors.primaryBorder,
+    backgroundColor: theme.colors.surface,
   },
   roomOptionCardActive: {
     borderColor: theme.colors.primary,
@@ -9042,6 +9514,7 @@ const styles = StyleSheet.create({
   },
   callModalActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     gap: theme.spacing.sm,
@@ -9054,21 +9527,13 @@ const styles = StyleSheet.create({
   stack: {
     gap: theme.spacing.sm,
   },
+  stackXs: {
+    gap: theme.spacing.xs,
+  },
   chipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
-  },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    minHeight: theme.sizes.controlSm,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderRadius: theme.radii.md,
   },
   checkRow: {
     flexDirection: 'row',
@@ -9337,18 +9802,6 @@ const styles = StyleSheet.create({
     gap: theme.spacing.xs,
     paddingVertical: theme.spacing.xs,
   },
-  stationFilterPill: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surfaceMuted,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  stationFilterPillActive: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-  },
   statusFilterScroll: {
     flexDirection: 'row',
     gap: theme.spacing.xs,
@@ -9415,18 +9868,71 @@ const styles = StyleSheet.create({
   },
   splitScreenContainer: {
     flexDirection: 'row',
-    gap: theme.spacing.lg,
+    gap: theme.spacing.md,
     alignItems: 'flex-start',
     width: '100%',
+    ...(webTransition(['gap'], motionDurations.drawer, motionEasings.out) as any),
+  },
+  splitScreenContainerSingle: {
+    gap: 0,
   },
   leftChartPane: {
     flex: 0.42,
-    minWidth: 360,
+    minWidth: 300,
     gap: theme.spacing.md,
+    opacity: 1,
+    ...(webTransition(
+      ['flex-grow', 'flex-basis', 'max-width', 'min-width', 'opacity', 'transform'],
+      motionDurations.drawer,
+      motionEasings.out
+    ) as any),
   },
   leftChartPaneExpanded: {
     flex: 1,
+    maxWidth: '100%',
     width: '100%',
+  },
+  paneCollapsedLeft: {
+    flexGrow: 0,
+    flexShrink: 1,
+    flexBasis: 0,
+    minWidth: 0,
+    maxWidth: 0,
+    opacity: 0,
+    overflow: 'hidden',
+    transform: [{ translateX: -12 }],
+  },
+  paneCollapsedRight: {
+    flexGrow: 0,
+    flexShrink: 1,
+    flexBasis: 0,
+    minWidth: 0,
+    maxWidth: 0,
+    opacity: 0,
+    overflow: 'hidden',
+    transform: [{ translateX: 12 }],
+  },
+  chartTabsInlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    width: '100%',
+    minWidth: 0,
+  },
+  chartBackInlineWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    flexShrink: 0,
+  },
+  chartBackDivider: {
+    width: theme.sizes.borderWidth,
+    height: theme.sizes.iconMd,
+    backgroundColor: theme.colors.borderLight,
+  },
+  chartTabsFlex: {
+    flex: 1,
+    minWidth: 0,
   },
   chartHeaderActions: {
     flexDirection: 'row',
@@ -9439,15 +9945,35 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'flex-end',
     flexWrap: 'wrap',
+    flexShrink: 1,
+    maxWidth: '100%',
     gap: theme.spacing.sm,
+  },
+  objectiveHeaderRightCompact: {
+    width: '100%',
+    justifyContent: 'space-between',
+  },
+  objectiveMetaText: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  objectiveVitalsBtn: {
+    flexShrink: 0,
   },
   rightSoapPane: {
     flex: 0.58,
-    minWidth: 440,
+    minWidth: 360,
     gap: theme.spacing.md,
+    opacity: 1,
+    ...(webTransition(
+      ['flex-grow', 'flex-basis', 'max-width', 'min-width', 'opacity', 'transform'],
+      motionDurations.drawer,
+      motionEasings.out
+    ) as any),
   },
   rightSoapPaneExpanded: {
     flex: 1,
+    maxWidth: '100%',
     width: '100%',
   },
   splitPaneScroll: {
@@ -9457,6 +9983,9 @@ const styles = StyleSheet.create({
   splitPaneScrollContent: {
     gap: theme.spacing.md,
     paddingBottom: theme.spacing.xl,
+  },
+  splitPaneSoapScrollContent: {
+    paddingRight: theme.spacing.sm,
   },
   soapContentColumn: {
     gap: theme.spacing.md,
@@ -9472,27 +10001,7 @@ const styles = StyleSheet.create({
   longitudinalChartContainer: {
     gap: theme.spacing.md,
     width: '100%',
-  },
-  chartTabsRow: {
-    flexDirection: 'row',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-  },
-  chartTabButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceMuted,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-  },
-  chartTabButtonActive: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-    ...theme.shadows.brandSubtle,
+    minWidth: 0,
   },
   credentialBadgesRow: {
     flexDirection: 'row',
@@ -9514,25 +10023,6 @@ const styles = StyleSheet.create({
   },
   presetsSection: {
     marginVertical: theme.spacing.xs,
-  },
-  presetChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    minHeight: theme.sizes.controlSm,
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.xs,
-    backgroundColor: theme.colors.primaryLight,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primary,
-    borderRadius: theme.radii.full,
-  },
-  presetChipActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
-  presetChipText: {
-    fontWeight: '600',
   },
   postEncounterContainer: {
     gap: theme.spacing.md,
@@ -9564,12 +10054,17 @@ const styles = StyleSheet.create({
   },
   postEncounterInvoiceBadge: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing.xs,
     paddingVertical: theme.spacing.xs,
     paddingHorizontal: theme.spacing.sm,
     backgroundColor: theme.colors.primaryLight,
     borderRadius: theme.radii.sm,
+  },
+  postEncounterInvoiceText: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   postEncounterNextQueueCard: {
     padding: theme.spacing.md,
@@ -9585,8 +10080,9 @@ const styles = StyleSheet.create({
     gap: theme.spacing.md,
   },
   postEncounterQueueBadge: {
-    width: 48,
+    minWidth: 56,
     height: 48,
+    paddingHorizontal: theme.spacing.sm,
     borderRadius: theme.radii.sm,
     backgroundColor: theme.colors.primarySubtle,
     alignItems: 'center',
@@ -9594,6 +10090,7 @@ const styles = StyleSheet.create({
   },
   postEncounterNextPatientInfo: {
     flex: 1,
+    minWidth: 0,
     gap: theme.spacing.xs,
   },
   postEncounterEmptyQueueCard: {
@@ -9605,13 +10102,16 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceSubtle,
     borderRadius: theme.radii.sm,
   },
+  postEncounterEmptyQueueText: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
   postEncounterOptionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: theme.spacing.sm,
     flexWrap: 'wrap',
-    marginTop: theme.spacing.xs,
   },
   docModeCard: {
     backgroundColor: theme.colors.surfaceMuted,
@@ -9624,13 +10124,17 @@ const styles = StyleSheet.create({
   },
   docModeHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: theme.spacing.xs,
   },
   rxPaperRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: theme.spacing.xs,
   },
   pdeaWarningBox: {
     backgroundColor: theme.colors.warningBg,
@@ -9642,6 +10146,7 @@ const styles = StyleSheet.create({
   },
   pdeaWarningHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing.xs,
   },
@@ -9685,6 +10190,7 @@ const styles = StyleSheet.create({
   soaTableHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: theme.spacing.xs,
     paddingHorizontal: theme.spacing.md,
     paddingVertical: theme.spacing.sm,
     backgroundColor: theme.colors.surfaceMuted,
@@ -9694,10 +10200,55 @@ const styles = StyleSheet.create({
   soaTableRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: theme.spacing.xs,
     paddingHorizontal: theme.spacing.md,
     paddingVertical: theme.spacing.sm,
     borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.borderLight,
+  },
+  soaTableRowCompact: {
+    paddingHorizontal: theme.spacing.sm,
+  },
+  soaColDesc: {
+    flex: 3,
+    minWidth: 0,
+  },
+  soaHeaderColQty: {
+    flex: 0.9,
+    minWidth: 28,
+    textAlign: 'center',
+  },
+  soaHeaderColPrice: {
+    flex: 2.1,
+    minWidth: 0,
+    textAlign: 'right',
+  },
+  soaHeaderColAmount: {
+    flex: 2.2,
+    minWidth: 0,
+    textAlign: 'right',
+  },
+  soaColQty: {
+    flex: 0.9,
+    minWidth: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  soaColPrice: {
+    flex: 2.1,
+    minWidth: 0,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+  soaColAmount: {
+    flex: 2.2,
+    minWidth: 0,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+  soaNumericText: {
+    fontVariant: ['tabular-nums'],
+    textAlign: 'right',
   },
   soaQtyStepper: {
     flex: 1.5,
@@ -9709,25 +10260,6 @@ const styles = StyleSheet.create({
   soaQtyText: {
     minWidth: 20,
     textAlign: 'center',
-  },
-  soaPriceInputWrap: {
-    flex: 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radii.sm,
-    paddingHorizontal: theme.spacing.xs,
-    height: 32,
-    justifyContent: 'flex-end',
-  },
-  soaPriceInput: {
-    flex: 1,
-    textAlign: 'right',
-    fontSize: theme.typography.body.fontSize,
-    color: theme.colors.text,
-    paddingVertical: 0,
   },
   soaRowTotal: {
     flex: 2,
@@ -9743,8 +10275,10 @@ const styles = StyleSheet.create({
   },
   soaTotalRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: theme.spacing.xs,
   },
   soaNetTotalRow: {
     flexDirection: 'row',
@@ -9753,20 +10287,6 @@ const styles = StyleSheet.create({
     paddingTop: theme.spacing.xs,
     borderTopWidth: theme.sizes.borderWidth,
     borderTopColor: theme.colors.border,
-  },
-  soaActionsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: theme.spacing.sm,
-    paddingTop: theme.spacing.md,
-    borderTopWidth: theme.sizes.borderWidth,
-    borderTopColor: theme.colors.borderLight,
-  },
-  soaActionsRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
   },
   planManagementStack: {
     gap: theme.spacing.md,
@@ -9794,8 +10314,54 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.successBg,
     borderColor: theme.colors.successBorder,
   },
+  compactEmptyQueueNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.surfaceMuted,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.borderLight,
+  },
   preSignDraftStatusError: {
     backgroundColor: theme.colors.emergencySubtle,
     borderColor: theme.colors.emergencyBorder,
+  },
+  pastDraftsSection: {
+    gap: theme.spacing.sm,
+  },
+  pastDraftsControlsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+  },
+  pastDraftsSearchWrap: {
+    flex: 1,
+    minWidth: 220,
+  },
+  pastDraftsScopeChips: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  pastDraftChipMeta: {
+    maxWidth: 220,
+    gap: 2,
+  },
+  historicalDraftBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.warningBg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.warningBorder,
+    marginBottom: theme.spacing.sm,
   },
 });

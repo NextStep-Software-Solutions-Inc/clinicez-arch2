@@ -1,4 +1,4 @@
-import { Alert } from 'react-native';
+import { notify } from './feedback';
 import { openDocument } from '../services/documentOpener';
 import {
   buildReceiptHtml,
@@ -7,6 +7,11 @@ import {
   buildProfessionalReceiptHtml,
   buildInvoicePdfHtml,
 } from './receiptHtml';
+import {
+  buildVitalsFlowsheetPdfHtml,
+  type VitalsFlowsheetPdfData,
+  type VitalsFlowsheetPdfMode,
+} from './vitalsFlowsheetHtml';
 import type {
   PrintLetterhead,
   ReceiptData,
@@ -22,6 +27,10 @@ export type {
   ReceiptItem,
   ThermalQueueTicketData,
 } from './receiptHtml';
+export type {
+  VitalsFlowsheetPdfData,
+  VitalsFlowsheetPdfMode,
+} from './vitalsFlowsheetHtml';
 
 export async function openPrintableUrl(url: string): Promise<boolean> {
   // Clinic API documents need the session token, so they are downloaded with it and handed to the share sheet.
@@ -31,7 +40,9 @@ export async function openPrintableUrl(url: string): Promise<boolean> {
 function handlePrintError(error: unknown) {
   const message = error instanceof Error ? error.message : '';
   if (/cancel|dismiss/i.test(message)) return;
-  Alert.alert('Could not print', message || 'The print service is not available on this device.');
+  notify.error('Could not print', {
+    description: message || 'The print service is not available on this device.',
+  });
 }
 
 async function printHtmlAsync(html: string): Promise<void> {
@@ -66,4 +77,12 @@ export function printProfessionalReceipt(data: ReceiptData, letterhead?: PrintLe
 /** Prints or exports a Statement of Account / Approved Billing Invoice as a print-ready PDF. */
 export function printInvoicePdf(invoice: InvoicePdfData, letterhead?: PrintLetterhead) {
   printHtmlAsync(buildInvoicePdfHtml(invoice, letterhead));
+}
+
+/** Prints or exports a patient's Clinical Vitals Flowsheet or Comprehensive Vitals & PE Summary PDF. */
+export async function printVitalsFlowsheetPdf(
+  data: VitalsFlowsheetPdfData,
+  letterhead?: PrintLetterhead
+): Promise<void> {
+  await printHtmlAsync(buildVitalsFlowsheetPdfHtml(data, letterhead));
 }

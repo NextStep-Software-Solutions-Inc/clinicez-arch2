@@ -255,12 +255,31 @@ describe('DocumentTemplatesSettingsTab — Clinical Document Customization Studi
       })
     );
     expect(markup).toContain('data-testid="document-studio-active"');
+    expect(markup).toContain('data-testid="document-stationery-controls"');
+    expect(markup).toContain('data-testid="document-canvas-preview"');
+    expect(markup).toContain('Document Header &amp; Tagline');
     expect(markup).toContain('ST. JUDE FAMILY MEDICAL CLINIC');
     expect(markup).toContain('DOH-LTO-04A-2026-0089');
     expect(markup).toContain('PHIC-ACC-2026-9912');
     expect(markup).toContain('Print Sample Test PDF');
     // Save Changes button is hidden when stationery fields match saved settings (!isDirty && !saving)
     expect(markup).not.toContain('data-testid="btn-save-settings"');
+
+    // Strict Single Source of Truth: duplicate editable inputs replaced by synced read-only summary + jump links
+    expect(markup).toContain('data-testid="stationery-synced-details"');
+    expect(markup).toContain('Synced Clinic Details');
+    expect(markup).toContain('124 Rizal Avenue, San Pedro, Laguna');
+    expect(markup).toContain('Tel: (02) 8876-5432 • Mobile: +63 917 123 4567');
+    expect(markup).toContain('Custom clinic logo active');
+    expect(markup).toContain('Edit in Clinic Info');
+    expect(markup).toContain('Manage in Setup Checklist');
+    expect(markup).toContain('Manage in PhilHealth');
+    expect(markup).toContain('Change in Logo &amp; Colors');
+    expect(markup).not.toContain('data-testid="input-facility-address"');
+    expect(markup).not.toContain('data-testid="input-facility-contact"');
+    expect(markup).not.toContain('data-testid="input-doh-lto"');
+    expect(markup).not.toContain('data-testid="input-phic-acc"');
+    expect(markup).not.toContain('data-testid="btn-upload-logo"');
 
     const dirtyMarkup = renderToStaticMarkup(
       React.createElement(DocumentTemplatesSettingsTab, {
@@ -397,5 +416,100 @@ describe('DocumentTemplatesSettingsTab — Clinical Document Customization Studi
     expect(markup).toContain('data-value="Dr. Maria Santos, MD"');
     expect(markup).toContain('data-testid="input-default-approver-title"');
     expect(markup).toContain('data-value="Medical Director"');
+  });
+
+  test('18. Stream 1 plain copy, jargon elimination, and accent/header validation helpers', async () => {
+    const { default: DocumentTemplatesSettingsTab } = await import(
+      '../components/settings/DocumentTemplatesSettingsTab'
+    );
+    const { validateAccentHexOnBlur, validateFacilityHeader } = await import(
+      '../components/settings/documents/documentStudioConfig'
+    );
+
+    expect(validateFacilityHeader('   ')).toBeTruthy();
+    expect(validateFacilityHeader('St. Jude Clinic')).toBeNull();
+    expect(validateAccentHexOnBlur('#0D69').error).toBeTruthy();
+    expect(validateAccentHexOnBlur('#ZZZZZZ').error).toBeTruthy();
+    expect(validateAccentHexOnBlur('').error).toBeTruthy();
+    expect(validateAccentHexOnBlur('#0D6963')).toEqual({ error: null, normalized: '#0D6963' });
+
+    const markup = renderToStaticMarkup(
+      React.createElement(DocumentTemplatesSettingsTab, {
+        settings: mockSettings as any,
+        showSkeletons: false,
+      })
+    );
+    expect(markup).toContain('Custom Color Code');
+    expect(markup).toContain('6-digit color code (e.g. #0D6963)');
+    expect(markup).toContain('Verified Clinic Document');
+    expect(markup).not.toContain('Custom Hex Override');
+    expect(markup).not.toContain('7-character #RRGGBB code');
+    expect(markup).not.toContain('Cryptographically Sealed');
+    expect(markup).not.toContain('HMAC-SHA256');
+  });
+
+  test('19. Synced Clinic Details quick-jump links navigate to source tabs and save payload preserves synced fields', async () => {
+    const { default: StationeryControlsColumn } = await import(
+      '../components/settings/documents/StationeryControlsColumn'
+    );
+    const { buildStationerySavePayload, deriveStationeryFormValues } = await import(
+      '../components/settings/documents/documentStudioConfig'
+    );
+
+    const form = deriveStationeryFormValues(mockSettings as any);
+    const navigatedTabs: string[] = [];
+    const tree = StationeryControlsColumn({
+      isDesktop: true,
+      form,
+      onChangeField: () => {},
+      onHeaderBlur: () => {},
+      headerError: null,
+      customHexInput: form.letterheadAccentColorHex,
+      accentColorError: null,
+      onSelectPreset: () => {},
+      onCustomHexChange: () => {},
+      onCustomHexBlur: () => {},
+      isDirty: false,
+      saving: false,
+      hasValidationErrors: false,
+      hasVerifiedLtoEdit: false,
+      isPendingFacility: false,
+      onSaveSettings: () => {},
+      onNavigateTab: (tab) => {
+        navigatedTabs.push(tab);
+      },
+    });
+
+    const findByTestID = (node: any, targetId: string): any => {
+      if (!node || typeof node !== 'object') return null;
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          const hit = findByTestID(item, targetId);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      if (node?.props?.testID === targetId) return node;
+      return findByTestID(node?.props?.children, targetId);
+    };
+
+    findByTestID(tree, 'btn-jump-clinic-info')?.props?.onPress?.();
+    findByTestID(tree, 'btn-jump-setup-checklist')?.props?.onPress?.();
+    findByTestID(tree, 'btn-jump-philhealth')?.props?.onPress?.();
+    findByTestID(tree, 'btn-jump-logo-colors')?.props?.onPress?.();
+
+    expect(navigatedTabs).toEqual(['general', 'readiness', 'philhealth', 'branding']);
+
+    const payload = buildStationerySavePayload(
+      { ...form, letterheadHeader: 'UPDATED HEADER' },
+      '#0D6963',
+      false
+    );
+    expect(payload.letterheadHeader).toBe('UPDATED HEADER');
+    expect(payload.letterheadAddress).toBe(mockSettings.letterheadAddress);
+    expect(payload.letterheadContact).toBe(mockSettings.letterheadContact);
+    expect(payload.letterheadDohLto).toBe(mockSettings.letterheadDohLto);
+    expect(payload.accreditationNumber).toBe(mockSettings.accreditationNumber);
+    expect(payload.primaryLogoUrl).toBe(mockSettings.primaryLogoUrl);
   });
 });

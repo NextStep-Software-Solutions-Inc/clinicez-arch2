@@ -1,16 +1,16 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, ScrollView, Pressable, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import { theme } from '../../constants/theme';
-import ThemedText from '../ui/ThemedText';
-import Button from '../ui/Button';
-import { IconSlot } from '../ui/Icon';
-import AuditTableRow from './AuditTableRow';
+import { ThemedText, Button, Tabs, AnimatedNumber, AnimatedChartPanel } from '../ui';
+import AuditTableRow, { AUDIT_TABLE_COLUMNS, AUDIT_TABLE_MIN_WIDTH } from './AuditTableRow';
 import AuditTableSkeleton from './AuditTableSkeleton';
 import AuditEmptyState from './AuditEmptyState';
 import { useVirtualList } from '../../utils/useVirtualList';
 import { useBreakpoint } from '../../utils/useBreakpoint';
 import { useClinic } from '../../context/ClinicContext';
 import type { ClinicAuditEntryDto } from '../../services/clinicService';
+
+export { AUDIT_TABLE_COLUMNS } from './AuditTableRow';
 
 export interface AuditTableProps {
   items: ClinicAuditEntryDto[];
@@ -21,6 +21,7 @@ export interface AuditTableProps {
   hasNextPage?: boolean;
   pageNumber?: number;
   totalCount?: number;
+  selectedEntryId?: string | null;
   onInspect: (entry: ClinicAuditEntryDto) => void;
   onNextPage?: () => void;
   onPreviousPage?: () => void;
@@ -37,6 +38,11 @@ export interface AuditTableProps {
   timeZoneId?: string;
 }
 
+const VIEW_MODE_OPTIONS = [
+  { value: 'cards' as const, label: 'Cards', icon: 'grid' as const },
+  { value: 'table' as const, label: 'Table', icon: 'table' as const },
+];
+
 export function AuditTable({
   items,
   loading,
@@ -46,6 +52,7 @@ export function AuditTable({
   hasNextPage = false,
   pageNumber = 1,
   totalCount = 0,
+  selectedEntryId,
   onInspect,
   onNextPage,
   onPreviousPage,
@@ -66,23 +73,25 @@ export function AuditTable({
   const effectiveTimeFormat = propTimeFormat || clinic?.timeFormat;
   const effectiveTimeZoneId = propTimeZoneId || clinic?.timeZoneId;
 
-  const { isCompact } = useBreakpoint();
-  const [internalViewMode, setInternalViewMode] = useState<'cards' | 'table'>(
-    isCompact ? 'cards' : 'table'
-  );
+  const { width } = useBreakpoint();
+  // Auto-switch to Cards below 1024px (phones & tablets) and track viewport resizes
+  // automatically unless the user explicitly clicked the Cards/Table switcher.
+  const isCompactViewport = width < theme.breakpoints.desktop;
+  const [userPreferredViewMode, setUserPreferredViewMode] = useState<'cards' | 'table' | null>(null);
 
-  const effectiveViewMode = controlledViewMode ?? internalViewMode;
+  const effectiveViewMode: 'cards' | 'table' =
+    controlledViewMode ?? userPreferredViewMode ?? (isCompactViewport ? 'cards' : 'table');
   const isTable = effectiveViewMode === 'table';
 
   const handleViewModeToggle = (mode: 'cards' | 'table') => {
     if (onViewModeChange) {
       onViewModeChange(mode);
     } else {
-      setInternalViewMode(mode);
+      setUserPreferredViewMode(mode);
     }
   };
 
-  const itemHeight = isTable ? 52 : 160;
+  const itemHeight = isTable ? 68 : 210;
   const virtualWindow = useVirtualList({
     items,
     itemHeight,
@@ -94,160 +103,139 @@ export function AuditTable({
   });
 
   if (loading && items.length === 0) {
-    return <AuditTableSkeleton rows={8} />;
+    return <AuditTableSkeleton rows={8} compact={isCompactViewport} />;
   }
 
   if (!loading && items.length === 0) {
     return <AuditEmptyState onResetFilters={onResetFilters} filterSummary={filterSummary} />;
   }
 
+  const displayCount = totalCount > 0 ? totalCount : items.length;
+  const footerSummary =
+    totalCount > 0
+      ? `Showing ${items.length} of ${totalCount} entries · Page ${pageNumber}`
+      : `Showing ${items.length} entries · Page ${pageNumber}`;
+
   return (
     <View style={styles.container}>
-      {/* Top Bar with Record Counter & Responsive View Mode Toggle */}
+      {/* Top Bar with Animated Record Counter & Canonical Segmented View Mode Toggle */}
       <View style={styles.tableTopBar}>
-        <ThemedText style={styles.recordCountText}>
-          {totalCount > 0 ? `${totalCount} records` : `${items.length} records`}
-          {virtualWindow.isVirtualizing ? ' · Virtualized' : ''}
-        </ThemedText>
-
-        <View style={styles.viewToggleGroup}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Switch to card view"
-            onPress={() => handleViewModeToggle('cards')}
-            style={[
-              styles.toggleBtn,
-              !isTable ? styles.toggleBtnActive : styles.toggleBtnInactive,
-            ]}
-          >
-            <IconSlot
-              value="dashboard"
-              size={theme.sizes.iconSm}
-              color={!isTable ? theme.colors.primary : theme.colors.textMuted}
-            />
-            <ThemedText
-              style={[
-                styles.toggleText,
-                !isTable ? styles.toggleTextActive : styles.toggleTextInactive,
-              ]}
-            >
-              Cards
-            </ThemedText>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Switch to table view"
-            onPress={() => handleViewModeToggle('table')}
-            style={[
-              styles.toggleBtn,
-              isTable ? styles.toggleBtnActive : styles.toggleBtnInactive,
-            ]}
-          >
-            <IconSlot
-              value="clipboard"
-              size={theme.sizes.iconSm}
-              color={isTable ? theme.colors.primary : theme.colors.textMuted}
-            />
-            <ThemedText
-              style={[
-                styles.toggleText,
-                isTable ? styles.toggleTextActive : styles.toggleTextInactive,
-              ]}
-            >
-              Table
-            </ThemedText>
-          </Pressable>
+        <View style={styles.recordCountGroup}>
+          <AnimatedNumber
+            value={displayCount.toLocaleString('en-US')}
+            variant="captionBold"
+            color={theme.colors.text}
+          />
+          <ThemedText style={styles.recordCountLabel}>
+            {displayCount === 1 ? 'record' : 'records'}
+          </ThemedText>
         </View>
+
+        <Tabs<'cards' | 'table'>
+          variant="segmented"
+          size="sm"
+          value={effectiveViewMode}
+          onChange={handleViewModeToggle}
+          options={VIEW_MODE_OPTIONS}
+          accessibilityLabel="Audit list view mode"
+        />
       </View>
 
-      {/* Table Mode (9-Column Workstation Layout) */}
-      {isTable ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={styles.tableScrollContent}>
-          <View style={styles.tableWrapper}>
-            {/* Table Header */}
-            <View style={styles.headerRow}>
-              <View style={[styles.headerCell, styles.colTimestamp]}>
-                <ThemedText style={styles.headerText}>Timestamp</ThemedText>
+      {/* Animated Transition Wrapper Between Table and Card Views */}
+      <AnimatedChartPanel key={effectiveViewMode}>
+        {isTable ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator
+            contentContainerStyle={styles.tableScrollContent}
+          >
+            <View style={styles.tableWrapper}>
+              {/* 9-Column Table Header */}
+              <View style={styles.headerRow}>
+                <View style={[styles.headerCell, styles.colTimestamp]}>
+                  <ThemedText style={styles.headerText}>Timestamp</ThemedText>
+                </View>
+                <View style={[styles.headerCell, styles.colCategory]}>
+                  <ThemedText style={styles.headerText}>Category</ThemedText>
+                </View>
+                <View style={[styles.headerCell, styles.colSeverity, styles.cellCenter]}>
+                  <ThemedText style={styles.headerText}>Severity</ThemedText>
+                </View>
+                <View style={[styles.headerCell, styles.colAction]}>
+                  <ThemedText style={styles.headerText}>Action</ThemedText>
+                </View>
+                <View style={[styles.headerCell, styles.colActor]}>
+                  <ThemedText style={styles.headerText}>Actor</ThemedText>
+                </View>
+                <View style={[styles.headerCell, styles.colTarget]}>
+                  <ThemedText style={styles.headerText}>Target</ThemedText>
+                </View>
+                <View style={[styles.headerCell, styles.colPatient]}>
+                  <ThemedText style={styles.headerText}>Patient (Masked)</ThemedText>
+                </View>
+                <View style={[styles.headerCell, styles.colOutcome, styles.cellCenter]}>
+                  <ThemedText style={styles.headerText}>Outcome</ThemedText>
+                </View>
+                <View style={[styles.headerCell, styles.colInspect, styles.cellCenter]}>
+                  <ThemedText style={styles.headerText}>Inspect</ThemedText>
+                </View>
               </View>
-              <View style={[styles.headerCell, styles.colCategory]}>
-                <ThemedText style={styles.headerText}>Category</ThemedText>
-              </View>
-              <View style={[styles.headerCell, styles.colSeverity, styles.cellCenter]}>
-                <ThemedText style={styles.headerText}>Severity</ThemedText>
-              </View>
-              <View style={[styles.headerCell, styles.colAction]}>
-                <ThemedText style={styles.headerText}>Action</ThemedText>
-              </View>
-              <View style={[styles.headerCell, styles.colActor]}>
-                <ThemedText style={styles.headerText}>Actor</ThemedText>
-              </View>
-              <View style={[styles.headerCell, styles.colTarget]}>
-                <ThemedText style={styles.headerText}>Target</ThemedText>
-              </View>
-              <View style={[styles.headerCell, styles.colPatient]}>
-                <ThemedText style={styles.headerText}>Patient (Masked)</ThemedText>
-              </View>
-              <View style={[styles.headerCell, styles.colOutcome, styles.cellCenter]}>
-                <ThemedText style={styles.headerText}>Outcome</ThemedText>
-              </View>
-              <View style={[styles.headerCell, styles.colInspect, styles.cellCenter]}>
-                <ThemedText style={styles.headerText}>Inspect</ThemedText>
-              </View>
-            </View>
 
-            {/* Table Body with Top & Bottom Virtual Spacers */}
-            <View style={styles.body}>
-              {virtualWindow.paddingTop > 0 && (
-                <View style={{ height: virtualWindow.paddingTop, width: '100%' }} />
-              )}
-              {virtualWindow.visibleItems.map((entry, index) => {
-                const globalIndex = virtualWindow.startIndex + index;
-                return (
-                  <AuditTableRow
-                    key={entry.id}
-                    entry={entry}
-                    onInspect={onInspect}
-                    isEven={globalIndex % 2 === 1}
-                    mode="table"
-                    dateFormat={effectiveDateFormat}
-                    timeFormat={effectiveTimeFormat}
-                    timeZoneId={effectiveTimeZoneId}
-                  />
-                );
-              })}
-              {virtualWindow.paddingBottom > 0 && (
-                <View style={{ height: virtualWindow.paddingBottom, width: '100%' }} />
-              )}
+              {/* Table Body with Top & Bottom Virtual Spacers */}
+              <View style={styles.body}>
+                {virtualWindow.paddingTop > 0 && (
+                  <View style={{ height: virtualWindow.paddingTop, width: '100%' }} />
+                )}
+                {virtualWindow.visibleItems.map((entry, index) => {
+                  const globalIndex = virtualWindow.startIndex + index;
+                  return (
+                    <AuditTableRow
+                      key={entry.id}
+                      entry={entry}
+                      onInspect={onInspect}
+                      isEven={globalIndex % 2 === 1}
+                      isSelected={Boolean(selectedEntryId && selectedEntryId === entry.id)}
+                      mode="table"
+                      dateFormat={effectiveDateFormat}
+                      timeFormat={effectiveTimeFormat}
+                      timeZoneId={effectiveTimeZoneId}
+                    />
+                  );
+                })}
+                {virtualWindow.paddingBottom > 0 && (
+                  <View style={{ height: virtualWindow.paddingBottom, width: '100%' }} />
+                )}
+              </View>
             </View>
+          </ScrollView>
+        ) : (
+          /* Responsive Card Mode (Mobile & Tablet) */
+          <View style={styles.cardListWrapper}>
+            {virtualWindow.paddingTop > 0 && (
+              <View style={{ height: virtualWindow.paddingTop, width: '100%' }} />
+            )}
+            {virtualWindow.visibleItems.map((entry, index) => {
+              const globalIndex = virtualWindow.startIndex + index;
+              return (
+                <AuditTableRow
+                  key={entry.id}
+                  entry={entry}
+                  onInspect={onInspect}
+                  isEven={globalIndex % 2 === 1}
+                  isSelected={Boolean(selectedEntryId && selectedEntryId === entry.id)}
+                  mode="card"
+                  dateFormat={effectiveDateFormat}
+                  timeFormat={effectiveTimeFormat}
+                  timeZoneId={effectiveTimeZoneId}
+                />
+              );
+            })}
+            {virtualWindow.paddingBottom > 0 && (
+              <View style={{ height: virtualWindow.paddingBottom, width: '100%' }} />
+            )}
           </View>
-        </ScrollView>
-      ) : (
-        /* Mobile Responsive Card Mode */
-        <View style={styles.cardListWrapper}>
-          {virtualWindow.paddingTop > 0 && (
-            <View style={{ height: virtualWindow.paddingTop, width: '100%' }} />
-          )}
-          {virtualWindow.visibleItems.map((entry, index) => {
-            const globalIndex = virtualWindow.startIndex + index;
-            return (
-              <AuditTableRow
-                key={entry.id}
-                entry={entry}
-                onInspect={onInspect}
-                isEven={globalIndex % 2 === 1}
-                mode="card"
-                dateFormat={effectiveDateFormat}
-                timeFormat={effectiveTimeFormat}
-                timeZoneId={effectiveTimeZoneId}
-              />
-            );
-          })}
-          {virtualWindow.paddingBottom > 0 && (
-            <View style={{ height: virtualWindow.paddingBottom, width: '100%' }} />
-          )}
-        </View>
-      )}
+        )}
+      </AnimatedChartPanel>
 
       {/* Stream & Infinite Scroll Status */}
       {loadingEarlier && (
@@ -262,9 +250,7 @@ export function AuditTable({
       {/* Pagination & Stream Footer */}
       <View style={styles.footer}>
         <View style={styles.metaContainer}>
-          <ThemedText style={styles.metaText}>
-            Showing {items.length} {totalCount > 0 ? `of ${totalCount}` : ''} entries · Page {pageNumber}
-          </ThemedText>
+          <ThemedText style={styles.metaText}>{footerSummary}</ThemedText>
           {!hasMore && items.length > 0 && (
             <ThemedText style={styles.allLoadedText}>
               All {items.length} audit records loaded
@@ -276,7 +262,7 @@ export function AuditTable({
           {hasPreviousPage && onPreviousPage && (
             <Button
               title="Previous Page"
-              variant="outline"
+              variant="secondary"
               size="sm"
               icon="chevronLeft"
               onPress={onPreviousPage}
@@ -286,9 +272,9 @@ export function AuditTable({
           {hasNextPage && onNextPage && (
             <Button
               title="Next Page"
-              variant="outline"
+              variant="secondary"
               size="sm"
-              icon="chevronRight"
+              rightIcon="chevronRight"
               onPress={onNextPage}
             />
           )}
@@ -322,7 +308,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   tableWrapper: {
-    minWidth: 1100,
+    minWidth: AUDIT_TABLE_MIN_WIDTH,
     width: '100%',
     flex: 1,
   },
@@ -332,7 +318,9 @@ const styles = StyleSheet.create({
     width: '100%',
     backgroundColor: theme.colors.surfaceMuted,
     borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.borderLight,
+    borderBottomColor: theme.colors.border,
+    borderLeftWidth: 3,
+    borderLeftColor: theme.colors.transparent,
     paddingVertical: theme.spacing.sm,
     paddingHorizontal: theme.spacing.md,
   },
@@ -347,41 +335,46 @@ const styles = StyleSheet.create({
     color: theme.colors.textMuted,
     ...theme.typography.captionBold,
     textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
   colTimestamp: {
-    width: 175,
+    width: AUDIT_TABLE_COLUMNS.timestamp,
     flexShrink: 0,
   },
   colCategory: {
-    width: 110,
+    width: AUDIT_TABLE_COLUMNS.category,
     flexShrink: 0,
   },
   colSeverity: {
-    width: 100,
+    width: AUDIT_TABLE_COLUMNS.severity,
     flexShrink: 0,
   },
   colAction: {
-    flex: 2.5,
-    minWidth: 200,
+    flex: 2.0,
+    minWidth: AUDIT_TABLE_COLUMNS.action,
+    overflow: 'hidden',
   },
   colActor: {
-    flex: 1.5,
-    minWidth: 160,
+    flex: 1.4,
+    minWidth: AUDIT_TABLE_COLUMNS.actor,
+    overflow: 'hidden',
   },
   colTarget: {
-    flex: 2,
-    minWidth: 150,
+    flex: 1.4,
+    minWidth: AUDIT_TABLE_COLUMNS.target,
+    overflow: 'hidden',
   },
   colPatient: {
-    flex: 1.5,
-    minWidth: 140,
+    flex: 1.1,
+    minWidth: AUDIT_TABLE_COLUMNS.patient,
+    overflow: 'hidden',
   },
   colOutcome: {
-    width: 90,
+    width: AUDIT_TABLE_COLUMNS.outcome,
     flexShrink: 0,
   },
   colInspect: {
-    width: 90,
+    width: AUDIT_TABLE_COLUMNS.inspect,
     flexShrink: 0,
   },
   body: {
@@ -402,10 +395,12 @@ const styles = StyleSheet.create({
   },
   metaContainer: {
     justifyContent: 'center',
+    gap: 2,
   },
   metaText: {
     color: theme.colors.textSecondary,
     ...theme.typography.small,
+    fontVariant: ['tabular-nums'],
   },
   allLoadedText: {
     color: theme.colors.textMuted,
@@ -414,6 +409,7 @@ const styles = StyleSheet.create({
   paginationControls: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
   tableTopBar: {
@@ -425,44 +421,16 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceMuted,
     borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.borderLight,
+    gap: theme.spacing.sm,
   },
-  recordCountText: {
-    color: theme.colors.textSecondary,
-    ...theme.typography.captionBold,
-  },
-  viewToggleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.sm,
-    padding: theme.spacing.xs,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-    gap: theme.spacing.xs,
-  },
-  toggleBtn: {
+  recordCountGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
-    borderRadius: theme.radii.xs,
   },
-  toggleBtnActive: {
-    backgroundColor: theme.colors.primaryLight,
-    ...theme.shadows.brandSubtle,
-  },
-  toggleBtnInactive: {
-    backgroundColor: theme.colors.transparent,
-  },
-  toggleText: {
-    ...theme.typography.captionBold,
-  },
-  toggleTextActive: {
-    color: theme.colors.primary,
-  },
-  toggleTextInactive: {
+  recordCountLabel: {
     color: theme.colors.textMuted,
+    ...theme.typography.caption,
   },
   cardListWrapper: {
     paddingVertical: theme.spacing.xs,
@@ -483,4 +451,5 @@ const styles = StyleSheet.create({
     ...theme.typography.caption,
   },
 });
+
 export default AuditTable;

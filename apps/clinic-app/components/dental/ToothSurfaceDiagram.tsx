@@ -116,6 +116,34 @@ export function ToothSurfaceDiagram({
   const renderSurfaceZone = (surface: ToothSurfaceCode, style: any) => {
     const isSelected = selectedSet.has(surface);
     const colors = getZoneColors(surface);
+    const labelNode = shouldShowLabels ? (
+      <ThemedText
+        variant="captionBold"
+        color={colors.text}
+        style={[styles.labelText, size >= 60 ? styles.labelLarge : styles.labelSmall]}
+      >
+        {surface}
+      </ThemedText>
+    ) : null;
+    const dataAttrs = {
+      'data-testid': `surface-zone-${surface}`,
+      'data-surface-zone': surface,
+      'data-surface-lower': surface.toLowerCase(),
+    } as any;
+
+    if (!interactive) {
+      return (
+        <View
+          key={surface}
+          accessibilityLabel={`Surface ${SURFACE_NAMES[surface]} (${surface}) surface-zone-${surface.toLowerCase()}`}
+          testID={`surface-zone-${surface}`}
+          {...dataAttrs}
+          style={[style, styles.transparentHitZone]}
+        >
+          {labelNode}
+        </View>
+      );
+    }
 
     return (
       <Pressable
@@ -123,33 +151,21 @@ export function ToothSurfaceDiagram({
         accessibilityRole="button"
         accessibilityLabel={`Surface ${SURFACE_NAMES[surface]} (${surface}) surface-zone-${surface.toLowerCase()}`}
         accessibilityState={{ selected: isSelected }}
-        disabled={!interactive || disabled}
+        disabled={disabled}
         onPress={() => {
-          if (interactive && !disabled) {
+          if (!disabled) {
             onToggleSurface?.(surface);
           }
         }}
         testID={`surface-zone-${surface}`}
-        {...({
-          'data-testid': `surface-zone-${surface}`,
-          'data-surface-zone': surface,
-          'data-surface-lower': surface.toLowerCase(),
-        } as any)}
+        {...dataAttrs}
         style={({ pressed }) => [
           style,
           styles.transparentHitZone,
-          interactive && pressed && styles.zonePressed,
+          pressed && styles.zonePressed,
         ]}
       >
-        {shouldShowLabels ? (
-          <ThemedText
-            variant="captionBold"
-            color={colors.text}
-            style={[styles.labelText, size >= 60 ? styles.labelLarge : styles.labelSmall]}
-          >
-            {surface}
-          </ThemedText>
-        ) : null}
+        {labelNode}
       </Pressable>
     );
   };

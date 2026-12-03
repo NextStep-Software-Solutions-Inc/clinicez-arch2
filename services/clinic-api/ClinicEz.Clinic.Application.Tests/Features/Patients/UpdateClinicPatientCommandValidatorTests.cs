@@ -319,14 +319,23 @@ public class UpdateClinicPatientCommandValidatorTests
     [Fact]
     public void Validate_ContactNumber_EvaluatesNonNumericInput()
     {
-        // Adversarial check: since the validator only checks NotEmpty and MaxLength(30),
-        // non-numeric string behaves according to existing contract (passes unless regex is added).
+        // Backend validator enforces 7–15 digits after stripping phone formatting.
         var command = CreateValidCommand(contactNumber: "non-numeric-contact-123");
         var result = _validator.Validate(command);
 
-        // Documenting exact behavior: does it pass or fail?
-        // In the current implementation, Length <= 30 and NotEmpty, so it passes.
-        result.IsValid.Should().BeTrue();
+        result.IsValid.Should().BeFalse();
+        result.Errors.Should().Contain(e => e.PropertyName == nameof(UpdateClinicPatientCommand.ContactNumber)
+            && e.ErrorMessage.Contains("7–15 digits"));
+    }
+
+    [Fact]
+    public void Validate_MalformedEmail_FailsValidation()
+    {
+        var command = CreateValidCommand(email: "not-an-email");
+        var result = _validator.Validate(command);
+
+        result.IsValid.Should().BeFalse();
+        result.Errors.Should().Contain(e => e.PropertyName == nameof(UpdateClinicPatientCommand.Email));
     }
 
     // =========================================================================

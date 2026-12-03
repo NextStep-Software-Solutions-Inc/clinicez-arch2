@@ -3,6 +3,7 @@ import { useNavigation, type StaticScreenProps } from '@react-navigation/native'
 import { eq } from 'drizzle-orm';
 import { format } from 'date-fns';
 import * as Clipboard from 'expo-clipboard';
+import { stripMarkdownSingleLine } from '@shared/safe';
 import ThemedText from '@ui/ThemedText';
 import Card from '@ui/Card';
 import Badge from '@ui/Badge';
@@ -35,7 +36,8 @@ const DATE_FORMAT = 'MMM d, yyyy h:mm a';
 function itemSubtitle(item: PrescriptionItemDto): string {
   const parts = [`${item.dosage} ${item.form}`.trim(), item.sig];
   const duration = item.durationDays ? `${item.durationDays} days` : null;
-  return [...parts, `Qty ${item.quantity}`, duration, item.remarks].filter(Boolean).join(' · ');
+  const remarks = item.remarks ? stripMarkdownSingleLine(item.remarks) : null;
+  return [...parts, `Qty ${item.quantity}`, duration, remarks].filter(Boolean).join(' · ');
 }
 
 export default function PrescriptionDetailScreen({ route }: Props) {
@@ -114,8 +116,8 @@ export default function PrescriptionDetailScreen({ route }: Props) {
         <ProfileSectionHeader title="Details" />
         <ProfileReadOnlyField label="Facility" value={prescription.orderingFacilityName} />
         <ProfileReadOnlyField label="Prescriber PRC licence" value={prescription.prescriberPrcLicense} />
-        <ProfileReadOnlyField label="Diagnosis" value={prescription.diagnosis} />
-        <ProfileReadOnlyField label="Instructions" value={prescription.instructions} />
+        <ProfileReadOnlyField label="Diagnosis" value={prescription.diagnosis} markdown />
+        <ProfileReadOnlyField label="Instructions" value={prescription.instructions} markdown />
         <ProfileReadOnlyField label="Pharmacy" value={pharmacy} />
         <ProfileReadOnlyField label="Quoted amount" value={amount} />
         <ProfileReadOnlyField label="Receipt number" value={prescription.receiptNumber} />

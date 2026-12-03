@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Features.Dispensing.DTOs;
-using ClinicEz.Clinic.Application.Features.Triage.Commands;
 using ClinicEz.Clinic.Application.Features.Triage.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
@@ -71,6 +70,6 @@ public sealed class GetTriageVitalsQueryHandler : IRequestHandler<GetTriageVital
                 .AsReadOnly();
         }
 
-        return RecordTriageVitalsCommandHandler.MapToDto(vitals, queueItem, dispensedItems);
+        return TriageVitalsMapper.ToDto(vitals, queueItem, dispensedItems);
     }
 }

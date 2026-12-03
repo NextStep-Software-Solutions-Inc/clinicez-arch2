@@ -1,5 +1,6 @@
 using ClinicEz.Clinic.Application.Features.Billing.DTOs;
 using ClinicEz.Clinic.Application.Features.LabOrders.Queries;
+using ClinicEz.Clinic.Application.Features.Patients.DTOs;
 using ClinicEz.Clinic.Application.Features.Prescriptions.DTOs;
 using ClinicEz.Clinic.Application.Features.Reports.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
@@ -68,4 +69,11 @@ public interface IClinicDocumentPdfService
     byte[] GenerateDoctorSharesReportPdf(DoctorSharesReportDto report, FacilitySettings settings, string? preparedByName = null);
     byte[] GenerateClinicAnalyticsPdf(ClinicAnalyticsDto analytics, FacilitySettings settings, string? preparedByName = null);
     byte[] GenerateClinicCensusReportPdf(ClinicCensusReportDto report, FacilitySettings settings, string? preparedByName = null);
+
+    // Patient Clinical Vitals Flowsheet & Comprehensive Vitals/PE Summary
+    byte[] GenerateVitalsFlowsheetPdf(
+        PatientChartDto chart,
+        FacilitySettings settings,
+        VitalsFlowsheetPdfOptions? options = null,
+        string? preparedByName = null);
 }

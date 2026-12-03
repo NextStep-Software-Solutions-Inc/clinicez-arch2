@@ -1,7 +1,7 @@
 import React from 'react';
-import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { View, StyleSheet, ScrollView } from 'react-native';
 import { theme } from '../../constants/theme';
-import { ThemedText, Badge, Icon, Button, SkeletonList, ErrorState, Input } from '../ui';
+import { ThemedText, Badge, Chip, Button, Icon, SkeletonList, ErrorState, Input } from '../ui';
 import { useClinic } from '../../context/ClinicContext';
 import { formatClinicDateTime } from '../../services/clinicService';
 import { usePhilHealthCatalog } from '../../utils/usePhilHealthCatalog';
@@ -68,6 +68,13 @@ export interface OrganSystemRowProps {
   disabled?: boolean;
 }
 
+function formatFindingLabel(description: string): string {
+  if (/^essentially normal$/i.test(description.trim())) {
+    return 'Essentially Normal';
+  }
+  return description;
+}
+
 /** One organ system row with a label, status badge, and horizontally scrollable option chips. */
 export function OrganSystemRow({
   label,
@@ -87,13 +94,14 @@ export function OrganSystemRow({
   return (
     <View style={styles.organRow}>
       <View style={styles.organHeader}>
-        <ThemedText variant="bodyBold" color={theme.colors.textSecondary}>
+        <ThemedText variant="bodyBold" color={theme.colors.text}>
           {label}
         </ThemedText>
         {selectedItem ? (
           <Badge
-            label={selectedItem.description}
-            variant={isSelectedNormal ? 'routine' : 'warning'}
+            label={formatFindingLabel(selectedItem.description)}
+            variant={isSelectedNormal ? 'success' : 'warning'}
+            icon={isSelectedNormal ? 'checkCircle' : 'alert'}
             size="sm"
           />
         ) : null}
@@ -120,40 +128,20 @@ export function OrganSystemRow({
             const isNormal =
               /essentially normal/i.test(item.description) || /normal/i.test(item.description);
             const isSelected = value === item.code;
-            const textColor = !isSelected
-              ? theme.colors.textSecondary
-              : isNormal
-                ? theme.colors.successText
-                : theme.colors.warningText;
+            const displayLabel = formatFindingLabel(item.description);
 
             return (
-              <Pressable
+              <Chip
                 key={item.code}
-                onPress={() => !disabled && onChange(item.code)}
+                label={displayLabel}
+                selected={isSelected}
+                tone={isNormal ? 'success' : 'warning'}
+                size="md"
+                icon={isSelected ? (isNormal ? 'check' : 'alert') : undefined}
                 disabled={disabled}
-                accessibilityRole="button"
-                accessibilityLabel={`${label}: ${item.description}`}
-                accessibilityState={{ selected: isSelected }}
-                style={[
-                  styles.chip,
-                  isSelected && isNormal && styles.chipSuccess,
-                  isSelected && !isNormal && styles.chipWarning,
-                ]}
-              >
-                {isSelected ? (
-                  <Icon
-                    name={isNormal ? 'check' : 'alert'}
-                    size={theme.fontSizes.sm}
-                    color={textColor}
-                  />
-                ) : null}
-                <ThemedText
-                  variant={isSelected ? 'smallBold' : 'small'}
-                  color={textColor}
-                >
-                  {item.description}
-                </ThemedText>
-              </Pressable>
+                onPress={() => !disabled && onChange(item.code)}
+                accessibilityLabel={`${label}: ${displayLabel}`}
+              />
             );
           })}
         </ScrollView>
@@ -185,6 +173,7 @@ export interface OrganSystemsExamSectionProps {
   helperText?: string;
   savingStatus?: 'idle' | 'saving' | 'saved' | 'error';
   lastSavedAt?: string | null;
+  hideNormalSummaryBadge?: boolean;
 }
 
 /** Complete Organ Systems Examination section with horizontally scrollable options. */
@@ -199,6 +188,7 @@ export default function OrganSystemsExamSection({
   helperText = 'Select examination findings for each system. Scroll horizontally across findings to review all clinical options.',
   savingStatus = 'idle',
   lastSavedAt = null,
+  hideNormalSummaryBadge = false,
 }: OrganSystemsExamSectionProps) {
   const { dateFormat, timeFormat, timeZoneId } = useClinic();
   const formattedLastSaved = lastSavedAt
@@ -213,12 +203,16 @@ export default function OrganSystemsExamSection({
     <View style={[styles.sectionContainer, spaced && styles.sectionSpaced]}>
       <View style={styles.sectionHeaderRow}>
         <View style={styles.sectionTitleGroup}>
+          <Icon name="stethoscope" size={theme.sizes.iconMd} color={theme.colors.primary} />
           <ThemedText variant="h3">{title}</ThemedText>
-          <Badge
-            label={abnormalCount > 0 ? `${abnormalCount} Abnormal Finding${abnormalCount > 1 ? 's' : ''}` : 'All Essentially Normal'}
-            variant={abnormalCount > 0 ? 'warning' : 'routine'}
-            size="sm"
-          />
+          {abnormalCount > 0 || !hideNormalSummaryBadge ? (
+            <Badge
+              label={abnormalCount > 0 ? `${abnormalCount} Abnormal Finding${abnormalCount > 1 ? 's' : ''}` : 'All Essentially Normal'}
+              variant={abnormalCount > 0 ? 'warning' : 'success'}
+              icon={abnormalCount > 0 ? 'alert' : 'checkCircle'}
+              size="sm"
+            />
+          ) : null}
           {savingStatus === 'saving' ? (
             <Badge label="Saving findings..." variant="warning" size="sm" icon="clock" />
           ) : savingStatus === 'error' ? (
@@ -226,9 +220,9 @@ export default function OrganSystemsExamSection({
           ) : savingStatus === 'saved' || Boolean(formattedLastSaved) ? (
             <Badge
               label={formattedLastSaved ? `Last saved ${formattedLastSaved}` : 'Last saved just now'}
-              variant="routine"
+              variant="success"
               size="sm"
-              icon="check"
+              icon="checkCircle"
             />
           ) : null}
         </View>
@@ -236,9 +230,9 @@ export default function OrganSystemsExamSection({
         {onSetAllNormal && abnormalCount > 0 ? (
           <Button
             title="Set All Normal"
-            variant="outline"
+            variant="secondary"
             size="sm"
-            icon="check"
+            icon="checkCircle"
             disabled={disabled}
             onPress={onSetAllNormal}
           />
@@ -291,7 +285,11 @@ const styles = StyleSheet.create({
   sectionTitleGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.sm,
+    flexWrap: 'wrap',
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    gap: theme.spacing.xs,
   },
   helperText: {
     marginBottom: theme.spacing.xs,
@@ -322,26 +320,6 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
     paddingVertical: 4,
     paddingRight: theme.spacing.md,
-  },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surface,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
-    flexShrink: 0,
-  },
-  chipSuccess: {
-    backgroundColor: theme.colors.successBg,
-    borderColor: theme.colors.success,
-  },
-  chipWarning: {
-    backgroundColor: theme.colors.warningBg,
-    borderColor: theme.colors.warning,
   },
   remarksRow: {
     marginTop: theme.spacing.xs,

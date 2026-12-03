@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using ClinicEz.Clinic.Application.Common;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Common.Security;
+using ClinicEz.Clinic.Application.Features.Patients.Commands;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Clinic.Infrastructure.Messaging;
 using ClinicEz.Clinic.Infrastructure.Messaging.Handlers;
@@ -108,6 +109,8 @@ public static class DependencyInjection
         services.AddHostedService<ClinicPortalStartupBackfillHostedService>();
         services.AddSingleton<ClinicEz.Clinic.Infrastructure.Services.IRecordingRetentionSweeper, ClinicEz.Clinic.Infrastructure.Services.RecordingRetentionSweeper>();
         services.AddHostedService(sp => (ClinicEz.Clinic.Infrastructure.Services.RecordingRetentionSweeper)sp.GetRequiredService<ClinicEz.Clinic.Infrastructure.Services.IRecordingRetentionSweeper>());
+        services.AddSingleton<ClinicEz.Clinic.Infrastructure.Services.IRecordingSessionWatchdog, ClinicEz.Clinic.Infrastructure.Services.RecordingSessionWatchdog>();
+        services.AddHostedService(sp => (ClinicEz.Clinic.Infrastructure.Services.RecordingSessionWatchdog)sp.GetRequiredService<ClinicEz.Clinic.Infrastructure.Services.IRecordingSessionWatchdog>());
 
         // Audit Logging & Forensic Activity Trail Pipeline (M1)
         services.AddSingleton<IPhiRedactionService, PhiRedactionService>();
@@ -166,6 +169,7 @@ public static class DependencyInjection
         services.AddScoped<ClinicRecipientResolver>();
         services.AddScoped<ClinicPatientAddressResolver>();
         services.AddScoped<IClinicIdentityProvider, ClinicIdentityProvider>();
+        services.AddScoped<ICommsEligibilityPublisher, CommsEligibilityPublisher>();
         services.AddScoped<IPatientAppointmentPublisher, PatientAppointmentPublisher>();
         services.AddScoped<ILabRequisitionPublisher, LabRequisitionPublisher>();
         services.AddScoped<IPrescriptionPublisher, PrescriptionPublisher>();
@@ -226,6 +230,7 @@ public static class DependencyInjection
         services.AddScoped<IClaimSlipService, ClaimSlipService>();
         services.AddScoped<IBillingRequestPublisher, BillingRequestPublisher>();
         services.AddScoped<IPatientRecordGateway, PatientRecordGateway>();
+        services.AddScoped<IPatientLinkResolutionPublisher, PatientLinkResolutionPublisher>();
         services.AddScoped<ILabResultReviewedPublisher, LabResultReviewedPublisher>();
         services.AddClinicEzDocumentEngine();
         services.AddScoped<IClinicDocumentPdfService, ClinicDocumentPdfService>();
@@ -297,6 +302,7 @@ public static class DependencyInjection
             .HandleWorkspaceProfileUpdated()
             .Handle<AppointmentBookedEvent, AppointmentBookedHandler>(InteropTypes.PatientAppointmentBooked)
             .Handle<PatientJoinRequestedPayload, PatientJoinRequestedHandler>(InteropTypes.PatientJoinRequested)
+            .Handle<PatientLinkRequestedPayload, PatientLinkRequestedHandler>(InteropTypes.PatientLinkRequested)
             .Handle<DiagnosticReportFinalizedEvent, DiagnosticReportFinalizedHandler>(InteropTypes.LabResultFinalized)
             .Handle<PrescriptionDispensedEvent, PrescriptionDispensedHandler>(InteropTypes.RxDispensed)
             .Handle<LabPanicResultAlertEvent, LabPanicResultAlertHandler>(InteropTypes.LabResultPanic)
@@ -314,6 +320,8 @@ public static class DependencyInjection
                 InteropTypes.YakapSubmissionRequested, InteropTypes.YakapSubmissionResponded)
             .Respond<VerificationEvidenceRequestedPayload, VerificationEvidenceRespondedPayload, ClinicEz.Clinic.Infrastructure.Messaging.Responders.VerificationEvidenceResponder>(
                 InteropTypes.VerificationEvidenceRequested, InteropTypes.VerificationEvidenceResponded)
+            .Handle<CommsCallTokenRefreshRequestedPayload, ClinicEz.Clinic.Infrastructure.Messaging.Responders.TeleconsultPatientTokenRefreshResponder>(
+                InteropTypes.CommsCallTokenRefreshRequested)
             .HandleReply(InteropTypes.GamotLookupResponded)
             .HandleReply(InteropTypes.PhilHealthResponse)
             .HandleReply(InteropTypes.MediaRoomResponded)

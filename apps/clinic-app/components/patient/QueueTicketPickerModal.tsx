@@ -25,8 +25,8 @@ export default function QueueTicketPickerModal({
   onClose,
   patient,
   tickets,
-  serviceTitle = 'Encounter',
-  createNewTitle = '+ Start Separate Direct Visit',
+  serviceTitle = 'Visit',
+  createNewTitle = 'Start Separate Visit',
   onSelectTicket,
   onCreateNewTicket,
 }: QueueTicketPickerModalProps) {

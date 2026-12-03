@@ -391,17 +391,23 @@ describe('Milestone M5 Empirical Stress Tests: Section Jump Navigation & Whitesp
       expect(source).toContain('philHealthPan: isDoctor ? pan.trim() || undefined : undefined');
     });
 
-    test('3.2 StaffManagementTab.tsx includes PhilHealth Accreditation Number (PAN) in Add/Edit modals and persists philHealthPan in createStaff/updateStaff', async () => {
+    test('3.2 StaffManagementTab includes PhilHealth Accreditation Number (PAN) in unified Add/Edit modal and persists philHealthPan in createStaff/updateStaff', async () => {
       const fs = await import('fs');
       const path = await import('path');
-      const staffTabPath = path.resolve(__dirname, '../components/settings/StaffManagementTab.tsx');
-      const source = fs.readFileSync(staffTabPath, 'utf8');
+      const credentialsSrc = fs.readFileSync(
+        path.resolve(__dirname, '../components/settings/staff/DoctorCredentialsStampSection.tsx'),
+        'utf8',
+      );
+      const stateSrc = fs.readFileSync(
+        path.resolve(__dirname, '../components/settings/staff/useStaffManagementState.ts'),
+        'utf8',
+      );
 
-      const panLabelMatches = source.match(/label="PhilHealth Accreditation Number \(PAN\)"/g);
-      expect(panLabelMatches?.length).toBe(2); // Add modal + Edit modal
-      expect(source).toContain('setPan(s.philHealthPan || \'\')');
-      expect(source).toContain('philHealthPan: effectiveStaffRole === \'Doctor\' ? pan.trim() || undefined : undefined');
-      expect(source).toContain('philHealthPan: role === \'Doctor\' ? pan.trim() || undefined : undefined');
+      const panLabelMatches = credentialsSrc.match(/label="PhilHealth Accreditation Number \(PAN\)"/g);
+      expect(panLabelMatches?.length).toBe(1); // Shared unified Add & Edit credentials section
+      expect(stateSrc).toContain("setPan(s.philHealthPan || '')");
+      expect(stateSrc).toContain("philHealthPan: effectiveStaffRole === 'Doctor' ? pan.trim() || undefined : undefined");
+      expect(stateSrc).toContain("philHealthPan: role === 'Doctor' ? pan.trim() || undefined : undefined");
     });
 
     test('3.3 Consultations.screen.tsx renders only a single doctorPan input in Attending Physician card and preserves profile fields on quick-save', async () => {

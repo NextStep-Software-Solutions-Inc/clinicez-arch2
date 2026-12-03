@@ -45,4 +45,25 @@ public class Icd10SearchTests
         results.Count.Should().BeLessThanOrEqualTo(SearchIcd10CodesQueryHandler.MaxResults);
         results.Select(r => r.Code).Should().OnlyHaveUniqueItems();
     }
+
+    [Fact]
+    public async Task N39_CodePrefixAndUtiSearch_PreferPrimaryClinicalTerm_WhileUrosepsisQueryStillReturnsUrosepsis()
+    {
+        var byExactCode = await Search("N39.0");
+        byExactCode.Should().ContainSingle(r => r.Code == "N39.0");
+        byExactCode.Single(r => r.Code == "N39.0").Description.Should().Be("Urinary Tract Infection (UTI)");
+
+        var byPrefix = await Search("N39");
+        byPrefix.Should().Contain(r => r.Code == "N39.0");
+        byPrefix.Single(r => r.Code == "N39.0").Description.Should().Be("Urinary Tract Infection (UTI)");
+
+        var byUti = await Search("UTI");
+        byUti.Should().NotBeEmpty();
+        byUti[0].Code.Should().Be("N39.0");
+        byUti[0].Description.Should().Be("Urinary Tract Infection (UTI)");
+
+        var byUrosepsis = await Search("Urosepsis");
+        byUrosepsis.Should().ContainSingle(r => r.Code == "N39.0");
+        byUrosepsis.Single(r => r.Code == "N39.0").Description.Should().Be("Urosepsis");
+    }
 }

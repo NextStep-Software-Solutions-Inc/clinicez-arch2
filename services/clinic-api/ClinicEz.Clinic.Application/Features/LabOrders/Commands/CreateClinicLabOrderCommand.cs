@@ -9,6 +9,7 @@ using ClinicEz.Clinic.Application.Features.LabOrders.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Interoperability;
 using MediatR;
@@ -246,7 +247,7 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
             StageChangedAt = DateTime.UtcNow,
             TargetTenantId = targetTenantId,
             TargetFacilityId = targetFacilityId,
-            ClinicalDiagnosis = request.ClinicalDiagnosis?.Trim(),
+            ClinicalDiagnosis = MarkdownTextHelper.ToSingleLinePlainTextOrNull(request.ClinicalDiagnosis),
             Notes = request.Notes?.Trim(),
             Items = items
         };
@@ -384,6 +385,7 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
                 .FirstOrDefaultAsync(cancellationToken);
         }
         var visitKey = (resolvedQueueItemId ?? request.ConsultationId)?.ToString();
+        var cleanDiagnosis = MarkdownTextHelper.ToSingleLinePlainTextOrNull(request.ClinicalDiagnosis);
 
         return new LabRequisitionIssuedEvent
         {
@@ -410,13 +412,13 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
                 FullName = request.PatientName.Trim(),
                 PhilHealthPin = patient.PhilHealthNumber,
                 NationalId = patient.SeniorCitizenId ?? patient.PwdId,
-                DateOfBirth = patient.DateOfBirth.ToString("yyyy-MM-dd"),
-                Age = PatientAge.InYears(patient.DateOfBirth, DateOnly.FromDateTime(DateTime.UtcNow)),
+                DateOfBirth = patient.DateOfBirth?.ToString("yyyy-MM-dd") ?? string.Empty,
+                Age = patient.DateOfBirth.HasValue ? PatientAge.InYears(patient.DateOfBirth.Value, DateOnly.FromDateTime(DateTime.UtcNow)) : 0,
                 Gender = patient.Sex.ToString(),
                 ContactNumber = patient.ContactNumber
             },
-            Icd10Code = request.ClinicalDiagnosis,
-            ProvisionalDiagnosis = request.ClinicalDiagnosis,
+            Icd10Code = cleanDiagnosis,
+            ProvisionalDiagnosis = cleanDiagnosis,
             FastingInstructions = request.Notes,
             Urgency = "Routine",
             Items = items.Select(i => new RequisitionItemDto

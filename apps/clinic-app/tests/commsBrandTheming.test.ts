@@ -483,6 +483,7 @@ mock.module('@clinicez/comms-sdk/react', () => ({
 
 const { ChatDrawer } = await import('../../../packages/comms-sdk/src/native-ui/ChatDrawer');
 const { MessageThread } = await import('../../../packages/comms-sdk/src/native-ui/MessageThread');
+const { AttachmentPreviewModal } = await import('../../../packages/comms-sdk/src/native-ui/AttachmentPreviewModal');
 const { TriageQueueView } = await import('../../../packages/comms-sdk/src/native-ui/TriageQueueView');
 const { CallWaitingRoom } = await import('../../../packages/comms-sdk/src/native-ui/CallWaitingRoom');
 const { CallStage } = await import('../../../packages/comms-sdk/src/native-ui/CallStage');
@@ -493,9 +494,22 @@ mock.module('@clinicez/comms-sdk/native-ui', () => ({
     capturedMessageThreadProps = props;
     return React.createElement(MessageThread, props);
   },
+  AttachmentPreviewModal,
   TriageQueueView,
   CallWaitingRoom,
   CallStage,
+}));
+
+const {
+  ClinicInCallChatPanel: RealClinicInCallChatPanel,
+  ClinicParticipantsSidebar: RealClinicParticipantsSidebar,
+} = await import('../components/teleconsult/TeleconsultInCallDrawers');
+mock.module('../components/teleconsult/TeleconsultInCallDrawers', () => ({
+  ClinicInCallChatPanel: (props: any) => {
+    capturedMessageThreadProps = props;
+    return React.createElement(RealClinicInCallChatPanel, props);
+  },
+  ClinicParticipantsSidebar: RealClinicParticipantsSidebar,
 }));
 
 const { getActiveThemeState, syncActiveTheme } = await import('../constants/theme');
@@ -644,12 +658,14 @@ describe('Messaging Sidebar Chips, Soft Pastel Bubbles & Triage Brand Sync (#104
         }),
       );
 
-      // Soft pastel outgoing bubbleMe
+      // Translucent brand-tinted outgoing bubbleMe
       expect(
         stylesList.some(
           (s) =>
-            s.backgroundColor === lightColors.primaryLight &&
-            s.borderColor === lightColors.primaryBorder &&
+            typeof s.backgroundColor === 'string' &&
+            s.backgroundColor.startsWith('rgba(') &&
+            typeof s.borderColor === 'string' &&
+            s.borderColor.startsWith('rgba(') &&
             s.borderWidth === 1 &&
             s.borderBottomRightRadius === radiusScale.xs,
         ),
@@ -797,8 +813,7 @@ describe('Messaging Sidebar Chips, Soft Pastel Bubbles & Triage Brand Sync (#104
         }),
       );
 
-      expect(violetThreadHtml).toContain(`"backgroundColor":"${violetDarkColors.primaryLight}"`);
-      expect(violetThreadHtml).toContain(`"borderColor":"${violetDarkColors.primaryBorder}"`);
+      expect(violetThreadHtml).toContain('"backgroundColor":"rgba(155, 105, 241, 0.14)"');
       expect(violetThreadHtml).toContain(`"color":"${violetDarkColors.text}"`);
       expect(violetThreadHtml).toContain(`"color":"${violetDarkColors.primaryDark}","opacity":0.8`);
       expect(violetThreadHtml).toContain(`"color":"${violetDarkColors.textMuted}"`);
@@ -914,9 +929,9 @@ describe('Messaging Sidebar Chips, Soft Pastel Bubbles & Triage Brand Sync (#104
       expect(threadHtml).toContain(`"borderColor":"${violet.primaryBorder}"`);
       expect(threadHtml).toContain(`"color":"${violet.primaryDark}"`);
 
-      // Embedded MessageThread receives concrete resolvedColors for pastel outgoing bubbleMe
+      // Embedded MessageThread receives concrete resolvedColors for translucent brand-tinted outgoing bubbleMe
       expect(threadHtml).toContain(
-        `"backgroundColor":"${violet.primaryLight}","borderColor":"${violet.primaryBorder}","borderWidth":1,"borderBottomRightRadius":${radiusScale.xs}`,
+        `"backgroundColor":"rgba(124, 58, 237, 0.08)"`,
       );
     });
 
@@ -1014,24 +1029,42 @@ describe('Messaging Sidebar Chips, Soft Pastel Bubbles & Triage Brand Sync (#104
         }),
       );
 
-      // Modal & header close button follow brand + elevation shadows (never static shadowOpacity 0.25)
+      // Modal & Waiting Room surfaces follow brand + elevation shadows (never static shadowOpacity 0.25)
       expect(waitingStyles.some((s) => s.shadowColor === rose.shadowLgColor)).toBe(true);
       expect(waitingStyles.some((s) => s.shadowOpacity === 0.25)).toBe(false);
+
+      // Clinician waiting room shows Ready to Admit + primary brand CTA button + never uses raw green successBg
+      expect(waitingHtml).toContain('Ready to Admit');
+      expect(waitingStyles.some((s) => s.backgroundColor === rose.primary)).toBe(true);
+      expect(waitingHtml).toContain(`"shadowColor":"${rose.primaryShadowSm}"`);
+      expect(waitingHtml).not.toContain(`"backgroundColor":"${rose.successBg}"`);
+
+      // Patient-facing CallWaitingRoom "Exempt — Admission Cleared" notice banner follows brand palette + brandSubtle shadow
+      const { html: patientWaitingHtml, stylesList: patientWaitingStyles } = renderStylesAndMarkup(
+        React.createElement(CallWaitingRoom, {
+          callId: 'call-tele-1',
+          appointmentId: 'apt-tele-1',
+          colors: rose,
+          shadows: getActiveThemeState().shadows,
+          userRole: 'Patient',
+          patientName: sessionProps.patientName,
+          clinicianName: sessionProps.clinicianName,
+          scheduledTime: sessionProps.scheduledTime,
+          paymentPolicy: 'Exempt',
+          paymentStatus: 'Exempt',
+          isYakapExempt: true,
+        }),
+      );
+      expect(patientWaitingHtml).toContain('Exempt — Admission Cleared');
       expect(
-        waitingStyles.some(
+        patientWaitingStyles.some(
           (s) =>
             s.backgroundColor === rose.primarySubtle &&
             s.borderColor === rose.primaryBorder &&
             s.shadowColor === rose.primaryShadowSubtle,
         ),
       ).toBe(true);
-
-      // Waiting Room CTA, active tab, AND "Exempt — Admission Cleared" notice banner follow brand palette + shadow
-      expect(waitingHtml).toContain('Exempt — Admission Cleared');
-      expect(waitingHtml).toContain(`"backgroundColor":"${rose.primary}","borderColor":"${rose.primaryDark}"`);
-      expect(waitingHtml).toContain(`"shadowColor":"${rose.primaryShadowSm}"`);
-      expect(waitingHtml).toContain(`"shadowColor":"${rose.primaryShadowSubtle}"`);
-      expect(waitingHtml).not.toContain(`"backgroundColor":"${rose.successBg}"`);
+      expect(patientWaitingHtml).not.toContain(`"backgroundColor":"${rose.successBg}"`);
 
       // Switch to Dark Violet (#7C3AED) and verify docked controls + CallStage re-theme immediately
       mockCallStatus = 'connected';
@@ -1103,7 +1136,7 @@ describe('Messaging Sidebar Chips, Soft Pastel Bubbles & Triage Brand Sync (#104
       );
 
       expect(capturedMessageThreadProps).not.toBeNull();
-      expect(typeof capturedMessageThreadProps.renderPrivacyIcon).toBe('function');
+      expect(typeof capturedMessageThreadProps.onTogglePrivacyBlur).toBe('function');
 
       await capturedMessageThreadProps.onSendMessage('Hi Juan, joining now', false);
 

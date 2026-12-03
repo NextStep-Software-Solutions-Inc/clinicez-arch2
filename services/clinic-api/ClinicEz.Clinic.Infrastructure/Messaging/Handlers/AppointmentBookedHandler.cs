@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Interfaces;
+using ClinicEz.Clinic.Application.Features.Settings.Services;
+using ClinicEz.Clinic.Application.Features.Staff;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Infrastructure.Persistence;
@@ -26,17 +29,20 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
     private readonly ClinicRecipientResolver _recipient;
     private readonly IInteropPublisher _publisher;
     private readonly ILogger<AppointmentBookedHandler> _logger;
+    private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
 
     public AppointmentBookedHandler(
         ApplicationDbContext dbContext,
         ClinicRecipientResolver recipient,
         IInteropPublisher publisher,
-        ILogger<AppointmentBookedHandler> logger)
+        ILogger<AppointmentBookedHandler> logger,
+        ICommsEligibilityPublisher? eligibilityPublisher = null)
     {
         _dbContext = dbContext;
         _recipient = recipient;
         _publisher = publisher;
         _logger = logger;
+        _eligibilityPublisher = eligibilityPublisher;
     }
 
     public async Task HandleAsync(AppointmentBookedEvent message, InteropMessageContext context, CancellationToken ct)
@@ -90,6 +96,18 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                 {
                     existing.Notes = message.Notes;
                 }
+
+                var (rescheduleDoctorId, rescheduleDoctorName, rescheduleSpecialty, rescheduleAvatarUrl) =
+                    await ResolveBookedDoctorAsync(clinic.ClinicId, existing.DoctorId, existing.DoctorName, message, ct);
+                if (rescheduleDoctorId.HasValue)
+                {
+                    existing.DoctorId = rescheduleDoctorId;
+                }
+                if (!string.IsNullOrWhiteSpace(rescheduleDoctorName))
+                {
+                    existing.DoctorName = rescheduleDoctorName;
+                }
+
                 existing.UpdatedAt = DateTime.UtcNow;
                 _dbContext.Appointments.Update(existing);
 
@@ -110,16 +128,40 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                                 Id = existing.Id.ToString(),
                                 ClinicId = clinic.ClinicId.ToString(),
                                 ClinicName = clinic.ClinicName,
+                                Provider = BuildProviderSnapshot(
+                                    existing.DoctorId,
+                                    existing.DoctorName,
+                                    rescheduleSpecialty,
+                                    rescheduleAvatarUrl),
                                 ServiceType = existing.ServiceType,
                                 ScheduledAt = existing.ScheduledAt.ToString("O"),
                                 DurationMinutes = existing.DurationMinutes,
                                 Status = existing.Status.ToString(),
                                 Notes = existing.Notes,
                                 Subject = existing.Reason,
-                                DraftId = existing.DraftId ?? message.DraftId
+                                ChiefComplaint = existing.Reason,
+                                DraftId = existing.DraftId ?? message.DraftId,
+                                AppointmentType = existing.AppointmentType.ToString(),
+                                IsTeleconsult = existing.IsTeleconsult,
+                                CallId = existing.CallId,
+                                PaymentPolicy = existing.PaymentPolicy.ToString(),
+                                PaymentStatus = existing.PaymentStatus.ToString()
                             }
                         }
                     });
+
+                var rescheduleNow = DateTime.UtcNow;
+                var rescheduleEnd = (existing.ScheduledAt > rescheduleNow ? existing.ScheduledAt : rescheduleNow).AddDays(7);
+                CommsEligibilityOutboxHelper.EnqueueGrant(
+                    _publisher,
+                    clinic.TenantId,
+                    clinic.ClinicId,
+                    message.PatientId,
+                    "Appointment",
+                    existing.Id.ToString(),
+                    rescheduleNow,
+                    rescheduleEnd,
+                    CommsEligibilityVersions.ForUpdate(rescheduleNow));
 
                 await _dbContext.SaveChangesAsync(ct);
                 _logger.LogInformation(
@@ -135,6 +177,7 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
         // Locate or auto-provision ClinicPatient
         var tenantId = clinic.TenantId;
 
+        var wasUnlinked = false;
         // 1. Locate existing ClinicPatient strictly by CloudPatientId or Id first
         var clinicPatient = await _dbContext.Patients
             .IgnoreQueryFilters()
@@ -172,6 +215,7 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                     {
                         clinicPatient = candidate;
                         clinicPatient.CloudPatientId = message.PatientId;
+                        wasUnlinked = true;
                     }
                 }
             }
@@ -195,13 +239,71 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                 LastName = !string.IsNullOrWhiteSpace(message.PatientLastName) ? message.PatientLastName : message.PatientId.ToString()[..8],
                 MiddleName = message.PatientMiddleName,
                 Suffix = message.PatientSuffix,
-                DateOfBirth = message.DateOfBirth ?? new DateOnly(2000, 1, 1),
+                DateOfBirth = message.DateOfBirth,
                 Sex = ClinicEz.Clinic.Application.Features.Patients.Commands.RegisterClinicPatientCommandHandler.ParseBiologicalSex(message.Gender),
                 ContactNumber = !string.IsNullOrWhiteSpace(message.ContactNumber) ? message.ContactNumber : "N/A",
                 Email = message.Email,
                 PhilHealthNumber = PhilHealthPinNormalizer.Normalize(message.PhilHealthNumber),
                 CustomFields = new Dictionary<string, object?>()
             };
+
+            // Booking Duplicate Safety Net: detect probable unlinked historical charts (never auto-merge blindly)
+            var msgEmailLower = message.Email?.Trim().ToLowerInvariant();
+            var msgLastLower = message.PatientLastName?.Trim().ToLowerInvariant();
+            var msgFirstLower = message.PatientFirstName?.Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(msgEmailLower) || (!string.IsNullOrEmpty(msgLastLower) && !string.IsNullOrEmpty(msgFirstLower)))
+            {
+                var unlinkedCandidates = await _dbContext.Patients
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .Where(p => !p.IsDeleted && p.ClinicId == clinic.ClinicId && p.CloudPatientId == null &&
+                        ((!string.IsNullOrEmpty(msgEmailLower) && p.Email != null && p.Email.ToLower() == msgEmailLower) ||
+                         (!string.IsNullOrEmpty(msgLastLower) && !string.IsNullOrEmpty(msgFirstLower) &&
+                          p.LastName.ToLower() == msgLastLower && p.FirstName.ToLower() == msgFirstLower &&
+                          (!message.DateOfBirth.HasValue || !p.DateOfBirth.HasValue || p.DateOfBirth == message.DateOfBirth.Value))))
+                    .Select(p => new { p.Id, p.PatientCode })
+                    .Take(5)
+                    .ToListAsync(ct);
+
+                if (unlinkedCandidates.Count > 0)
+                {
+                    var nowUtc = DateTime.UtcNow;
+                    clinicPatient.CustomFields["potential_historical_chart_matches"] =
+                        string.Join(", ", unlinkedCandidates.Select(c => $"{c.PatientCode}:{c.Id}"));
+                    await _dbContext.PatientAlerts.AddAsync(new PatientAlert
+                    {
+                        Id = Guid.NewGuid(),
+                        TenantId = tenantId,
+                        ClinicId = clinic.ClinicId,
+                        PatientId = clinicPatient.Id,
+                        Category = PatientAlertCategory.Administrative,
+                        Title = "Potential Historical Chart Match — Verify & Link",
+                        Severity = PatientAlertSeverity.Info,
+                        Status = PatientAlertStatus.Active,
+                        Notes = $"Unlinked historical chart candidate(s): {string.Join(", ", unlinkedCandidates.Select(c => c.PatientCode))}. Verify identity before merging or linking.",
+                        CreatedAt = nowUtc,
+                        CreatedBy = "System:BookingDuplicateGuard"
+                    }, ct);
+
+                    foreach (var candidate in unlinkedCandidates)
+                    {
+                        await _dbContext.PatientAlerts.AddAsync(new PatientAlert
+                        {
+                            Id = Guid.NewGuid(),
+                            TenantId = tenantId,
+                            ClinicId = clinic.ClinicId,
+                            PatientId = candidate.Id,
+                            Category = PatientAlertCategory.Administrative,
+                            Title = "Potential Duplicate Booking Chart Created — Verify & Link",
+                            Severity = PatientAlertSeverity.Info,
+                            Status = PatientAlertStatus.Active,
+                            Notes = $"A new booking created chart {clinicPatient.PatientCode} ({clinicPatient.Id}) that may match this unlinked historical chart. Verify identity before merging or linking.",
+                            CreatedAt = nowUtc,
+                            CreatedBy = "System:BookingDuplicateGuard"
+                        }, ct);
+                    }
+                }
+            }
         }
         else
         {
@@ -218,6 +320,7 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                 if (!idAlreadyTaken)
                 {
                     clinicPatient.CloudPatientId = message.PatientId;
+                    wasUnlinked = true;
                 }
             }
             if (string.IsNullOrWhiteSpace(clinicPatient.Email) && !string.IsNullOrWhiteSpace(message.Email))
@@ -432,6 +535,9 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
             }
         }
 
+        var (resolvedDoctorId, resolvedDoctorName, resolvedDoctorSpecialty, resolvedDoctorAvatarUrl) =
+            await ResolveBookedDoctorAsync(message.ClinicId, null, null, message, ct);
+
         var appointment = new Appointment
         {
             Id = appointmentId,
@@ -440,6 +546,8 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
             ClinicId = message.ClinicId,
             PatientId = clinicPatient.Id,
             PatientName = patientDisplayName,
+            DoctorId = resolvedDoctorId,
+            DoctorName = resolvedDoctorName,
             ScheduledAt = scheduledAt,
             DurationMinutes = 30,
             Status = AppointmentStatus.Confirmed,
@@ -533,21 +641,119 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                         Id = appointment.Id.ToString(),
                         ClinicId = clinic.ClinicId.ToString(),
                         ClinicName = clinic.ClinicName,
+                        Provider = BuildProviderSnapshot(
+                            appointment.DoctorId,
+                            appointment.DoctorName,
+                            resolvedDoctorSpecialty,
+                            resolvedDoctorAvatarUrl),
                         ServiceType = appointment.ServiceType,
                         ScheduledAt = appointment.ScheduledAt.ToString("O"),
                         DurationMinutes = appointment.DurationMinutes,
                         Status = appointment.Status.ToString(),
                         Notes = appointment.Notes,
                         Subject = appointment.Reason,
-                        DraftId = message.DraftId
+                        ChiefComplaint = appointment.Reason,
+                        DraftId = message.DraftId,
+                        AppointmentType = appointment.AppointmentType.ToString(),
+                        IsTeleconsult = appointment.IsTeleconsult,
+                        CallId = appointment.CallId,
+                        PaymentPolicy = appointment.PaymentPolicy.ToString(),
+                        PaymentStatus = appointment.PaymentStatus.ToString()
                     }
                 }
             });
+
+        var grantNow = DateTime.UtcNow;
+        var grantEnd = (appointment.ScheduledAt > grantNow ? appointment.ScheduledAt : grantNow).AddDays(7);
+        CommsEligibilityOutboxHelper.EnqueueGrant(
+            _publisher,
+            clinic.TenantId,
+            clinic.ClinicId,
+            message.PatientId,
+            "Appointment",
+            appointment.Id.ToString(),
+            grantNow,
+            grantEnd,
+            CommsEligibilityVersions.Initial);
+
+        if (wasUnlinked && _eligibilityPublisher != null)
+        {
+            await _eligibilityPublisher.SyncActiveEligibilityForLinkedPatientAsync(
+                clinic.TenantId,
+                clinic.ClinicId,
+                clinicPatient.Id,
+                message.PatientId,
+                ct);
+        }
 
         await _dbContext.SaveChangesAsync(ct);
 
         _logger.LogInformation("[AppointmentBookedHandler] Ingested appointment {AppointmentId} and synchronized patient {PatientId} successfully", appointment.Id, clinicPatient.Id);
     }
+
+    private async Task<(Guid? DoctorId, string? DoctorName, string? Specialty, string? AvatarUrl)> ResolveBookedDoctorAsync(
+        Guid clinicId,
+        Guid? existingDoctorId,
+        string? existingDoctorName,
+        AppointmentBookedEvent message,
+        CancellationToken ct)
+    {
+        var requestedProviderId = message.ProviderId is { } pid && pid != Guid.Empty ? pid : (Guid?)null;
+        var canonicalProviderId = message.CanonicalProviderId is { } cid && cid != Guid.Empty ? cid : (Guid?)null;
+        var candidateId = requestedProviderId ?? (existingDoctorId is { } eid && eid != Guid.Empty ? eid : (Guid?)null);
+
+        StaffMember? staff = null;
+        if (candidateId.HasValue)
+        {
+            staff = await _dbContext.StaffMembers
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .FirstOrDefaultAsync(
+                    s => s.ClinicId == clinicId &&
+                         !s.IsDeleted &&
+                         (s.Id == candidateId.Value || s.CanonicalProviderId == candidateId.Value),
+                    ct);
+        }
+
+        if (staff == null && canonicalProviderId.HasValue)
+        {
+            staff = await _dbContext.StaffMembers
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .FirstOrDefaultAsync(
+                    s => s.ClinicId == clinicId &&
+                         !s.IsDeleted &&
+                         s.CanonicalProviderId == canonicalProviderId.Value,
+                    ct);
+        }
+
+        var doctorId = staff?.Id ?? candidateId;
+
+        var incomingName = !string.IsNullOrWhiteSpace(message.ProviderName) ? message.ProviderName.Trim() : null;
+        var normalizedExistingName = !string.IsNullOrWhiteSpace(existingDoctorName) &&
+                                     !string.Equals(existingDoctorName.Trim(), "Attending Physician", StringComparison.OrdinalIgnoreCase)
+            ? existingDoctorName.Trim()
+            : null;
+        var staffFormattedName = staff != null ? ClinicDirectorySnapshotBuilder.FormatProviderName(staff) : null;
+
+        var doctorName = incomingName ?? normalizedExistingName ?? staffFormattedName;
+        var specialty = staff != null ? ClinicDirectorySnapshotBuilder.ResolveSpecialty(staff) : null;
+        var avatarUrl = StaffAvatarUrlResolver.ResolveForPublicDirectory(staff?.AvatarUrl);
+
+        return (doctorId, doctorName, specialty, avatarUrl);
+    }
+
+    private static ClinicAppointmentProviderDto BuildProviderSnapshot(
+        Guid? doctorId,
+        string? doctorName,
+        string? specialty,
+        string? avatarUrl) => new()
+    {
+        Id = (doctorId ?? Guid.Empty).ToString(),
+        Name = !string.IsNullOrWhiteSpace(doctorName) ? doctorName.Trim() : "Attending Physician",
+        Specialty = specialty,
+        AvatarUrl = avatarUrl
+    };
 
     internal static string MapRecordType(string? docTypeCode)
     {

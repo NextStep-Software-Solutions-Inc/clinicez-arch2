@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Mail;
+using ClinicEz.Clinic.Application.Features.Staff;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Shared.Common;
@@ -185,7 +186,7 @@ public static class ClinicDirectorySnapshotBuilder
             FirstName: d.FirstName,
             LastName: d.LastName,
             Bio: d.PublicBio,
-            AvatarUrl: d.AvatarUrl,
+            AvatarUrl: StaffAvatarUrlResolver.ResolveForPublicDirectory(d.AvatarUrl),
             Availabilities: MapAvailabilities(d.Id, scheduleTemplates)
         )).ToList();
 
@@ -261,7 +262,7 @@ public static class ClinicDirectorySnapshotBuilder
             VerificationContact = s.VerificationContact,
             Specialty = ResolveSpecialty(s),
             PublicBio = s.PublicBio,
-            AvatarUrl = s.AvatarUrl,
+            AvatarUrl = StaffAvatarUrlResolver.ResolveForPublicDirectory(s.AvatarUrl),
             Availabilities = MapAvailabilities(s.Id, scheduleTemplates)
         }).ToList();
     }
@@ -397,7 +398,7 @@ public static class ClinicDirectorySnapshotBuilder
             VerificationContact = staff.VerificationContact,
             Specialty = ResolveSpecialty(staff),
             PublicBio = staff.PublicBio,
-            AvatarUrl = staff.AvatarUrl,
+            AvatarUrl = StaffAvatarUrlResolver.ResolveForPublicDirectory(staff.AvatarUrl),
             Availabilities = MapAvailabilities(staff.Id, scheduleTemplates),
             SubmittedByClinicUserId = submittedByClinicUserId,
             SubmittedByDisplayName = submittedByDisplayName,
@@ -436,7 +437,7 @@ public static class ClinicDirectorySnapshotBuilder
             VerificationContact = staff.VerificationContact,
             Specialty = ResolveSpecialty(staff),
             PublicBio = staff.PublicBio,
-            AvatarUrl = staff.AvatarUrl,
+            AvatarUrl = StaffAvatarUrlResolver.ResolveForPublicDirectory(staff.AvatarUrl),
             Availabilities = MapAvailabilities(staff.Id, scheduleTemplates),
             SubmittedByClinicUserId = submittedByClinicUserId,
             SubmittedByDisplayName = submittedByDisplayName,

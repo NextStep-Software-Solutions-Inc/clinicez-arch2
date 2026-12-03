@@ -269,10 +269,12 @@ describe('Challenger 2 Empirical Stress Test: UX States, Navigation & Scrolling'
         }),
       );
 
-      // Matches exactly 5 Animated.View skeleton rows
-      const matches = html.match(/data-component="Animated\.View"/g);
+      // Matches exactly 5 canonical SkeletonList progressbar rows with shimmer animation
+      const matches = html.match(/aria-label="Loading"/g);
       expect(matches).not.toBeNull();
       expect(matches?.length).toBe(5);
+      expect(html).toContain('role="progressbar"');
+      expect(html).toContain('clinicezSkeletonShimmer');
     });
 
     test('skeleton rows contain icon, title, subtitle, and badge placeholder elements', () => {
@@ -321,7 +323,8 @@ describe('Challenger 2 Empirical Stress Test: UX States, Navigation & Scrolling'
       );
 
       // Must render skeleton rows, NOT the results
-      expect(html).toContain('data-component="Animated.View"');
+      expect(html).toContain('role="progressbar"');
+      expect(html).toContain('clinicezSkeletonShimmer');
       expect(html).not.toContain('Juan Dela Cruz');
       expect(html).not.toContain('Maria Santos');
     });
@@ -344,7 +347,8 @@ describe('Challenger 2 Empirical Stress Test: UX States, Navigation & Scrolling'
       );
 
       // Must render skeleton rows, NOT the quick actions
-      expect(html).toContain('data-component="Animated.View"');
+      expect(html).toContain('role="progressbar"');
+      expect(html).toContain('clinicezSkeletonShimmer');
       expect(html).not.toContain('Quick Actions');
       expect(html).not.toContain('Register Walk-In Patient');
     });
@@ -513,7 +517,7 @@ describe('Challenger 2 Empirical Stress Test: UX States, Navigation & Scrolling'
       expect(html).toContain('role="listbox"');
       expect(html).toContain('Maria Santos');
       expect(html).toContain('Consultation with Dr. Reyes');
-      expect(html).toContain('ClinicEZ Search • 2 result(s)');
+      expect(html).toContain('Clinic EZ Search • 2 results');
     });
 
     test('ArrowDown modulo wrap-around over 5 items: 0 -> 1 -> 2 -> 3 -> 4 -> 0', () => {
@@ -828,7 +832,7 @@ describe('Challenger 2 Empirical Stress Test: UX States, Navigation & Scrolling'
       expect(html).toContain('search-item-rec-0');
       expect(html).toContain('search-item-rec-12');
       expect(html).toContain('search-item-rec-24');
-      expect(html).toContain('ClinicEZ Search • 25 result(s)');
+      expect(html).toContain('Clinic EZ Search • 25 results');
     });
 
     test('scroll-into-view hook executes el.scrollIntoView({ block: "nearest" }) for active element', () => {

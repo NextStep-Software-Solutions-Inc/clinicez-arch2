@@ -5,6 +5,7 @@ using System.Text.Json;
 using ClinicEz.Clinic.Application.Features.Yakap.DTOs;
 using ClinicEz.Clinic.Application.Features.Yakap.Services;
 using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Shared.Common;
 
 namespace ClinicEz.Clinic.Application.Features.Yakap.WireBuilders;
 
@@ -78,13 +79,13 @@ public sealed class YakapDiagnosticRequestWireBuilder : IYakapWireBuilder<YakapD
             ["pOrderNo"] = orderNo,
             ["pOrderDate"] = orderDate,
             ["pDoctorPan"] = context.RequestingDoctorPan ?? order.RequestingPhysicianPan ?? string.Empty,
-            ["pClinicalIndication"] = order.Notes?.Trim() ?? order.ClinicalDiagnosis?.Trim() ?? string.Empty,
+            ["pClinicalIndication"] = MarkdownTextHelper.ToPlainTextOrNull(order.Notes) ?? MarkdownTextHelper.ToPlainText(order.ClinicalDiagnosis),
             ["pItems"] = items!.Select(item => new Dictionary<string, object?>
             {
                 ["pDiagnosticCode"] = item.PhilHealthServiceCode?.Trim() ?? item.TestCode?.Trim() ?? string.Empty,
                 ["pDiagnosticName"] = item.TestName?.Trim() ?? string.Empty,
                 ["pUrgency"] = !string.IsNullOrWhiteSpace(item.RecommendationCode) ? item.RecommendationCode.Trim().ToUpperInvariant() : "ROUTINE",
-                ["pNotes"] = item.Instructions?.Trim() ?? item.ResultRemarks?.Trim() ?? string.Empty
+                ["pNotes"] = MarkdownTextHelper.ToPlainTextOrNull(item.Instructions) ?? MarkdownTextHelper.ToPlainText(item.ResultRemarks)
             }).ToList()
         };
 

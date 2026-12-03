@@ -540,7 +540,7 @@ describe('Milestone 5: Calendar Appointment Push Notifications & Reminders', () 
       enableStaffAppointmentNotifications: true,
     };
 
-    test('renders card with all 4 reminder switches active', () => {
+    test('renders card with all 4 reminder switches active and no redundant status badge', () => {
       const html = renderToStaticMarkup(
         React.createElement(AppointmentReminderSettingsCard, {
           settings: mockSettings,
@@ -549,7 +549,7 @@ describe('Milestone 5: Calendar Appointment Push Notifications & Reminders', () 
 
       expect(html).toContain('data-testid="appointment-reminder-settings-card"');
       expect(html).toContain('Appointment Push Reminders &amp; Alerts');
-      expect(html).toContain('Reminders Active');
+      expect(html).not.toContain('Reminders Active');
       expect(html).toContain('data-testid="switch-master-reminders"');
       expect(html).toContain('data-testid="switch-reminder-24h"');
       expect(html).toContain('data-testid="switch-reminder-2h"');
@@ -558,7 +558,7 @@ describe('Milestone 5: Calendar Appointment Push Notifications & Reminders', () 
       expect(html).not.toContain('data-testid="btn-save-reminder-settings"');
     });
 
-    test('renders disabled badge when master toggle is off', () => {
+    test('disables sub-controls cleanly when master toggle is off without redundant badge', () => {
       const html = renderToStaticMarkup(
         React.createElement(AppointmentReminderSettingsCard, {
           settings: {
@@ -568,7 +568,8 @@ describe('Milestone 5: Calendar Appointment Push Notifications & Reminders', () 
         })
       );
 
-      expect(html).toContain('Reminders Disabled');
+      expect(html).not.toContain('Reminders Disabled');
+      expect(html).toContain('data-testid="switch-master-reminders"');
     });
 
     test('renders skeleton loader when showSkeletons is true', () => {

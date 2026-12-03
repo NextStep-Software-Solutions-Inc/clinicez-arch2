@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { View, StyleSheet, Switch } from 'react-native';
+import { View, StyleSheet, Switch, useWindowDimensions } from 'react-native';
 import ThemedText from './ThemedText';
 import Select, { type SelectOption } from './Select';
 import Input from './Input';
@@ -60,6 +60,8 @@ export default function PsgcAddressSelector({
   showSameAsPermanent = false,
   collapsible = true,
 }: PsgcAddressSelectorProps) {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 560;
   const hasInput = hasAnyAddressInput(value);
   const [isExpanded, setIsExpanded] = useState<boolean>(() => hasInput);
   const expanded = !collapsible || isExpanded || hasInput;
@@ -213,22 +215,23 @@ export default function PsgcAddressSelector({
             />
           ) : (
             <Button
-              title="+ Add Address"
-              variant="outline"
+              title="Add Address"
+              icon="plus"
+              variant="secondary"
               size="sm"
               onPress={() => setIsExpanded(true)}
             />
           )}
         </View>
       ) : label ? (
-        <ThemedText variant="bodyBold" style={{ marginBottom: theme.spacing.sm }}>
+        <ThemedText variant="bodyBold" style={styles.nonCollapsibleLabel}>
           {label}
         </ThemedText>
       ) : null}
 
       {!expanded ? (
         <ThemedText variant="caption" color={theme.colors.textMuted}>
-          Capture residential and Philippine Standard Geographic Code (PSGC) address details (optional during quick intake).
+          Add the patient&apos;s home address (optional).
         </ThemedText>
       ) : (
         <View style={styles.fieldsStack}>
@@ -315,24 +318,28 @@ export default function PsgcAddressSelector({
                 allowClear
               />
 
-              {/* Street Address */}
-              <Input
-                label="Street Address / Building / Unit No."
-                value={address.streetAddress}
-                onChangeText={handleStreetChange}
-                placeholder="e.g. 123 Rizal Ave, Bldg A, Unit 4B"
-                editable={!disabled}
-              />
-
-              {/* Postal / ZIP Code */}
-              <Input
-                label="Postal / ZIP Code"
-                value={address.zipCode || ''}
-                onChangeText={handleZipChange}
-                placeholder="e.g. 1000"
-                keyboardType="numeric"
-                editable={!disabled}
-              />
+              {/* Street Address & Postal / ZIP Code */}
+              <View style={isCompact ? styles.streetZipStacked : styles.streetZipRow}>
+                <View style={styles.streetCol}>
+                  <Input
+                    label="Street Address / Building / Unit No."
+                    value={address.streetAddress}
+                    onChangeText={handleStreetChange}
+                    placeholder="e.g. 123 Rizal Ave, Bldg A, Unit 4B"
+                    editable={!disabled}
+                  />
+                </View>
+                <View style={styles.zipCol}>
+                  <Input
+                    label="Postal / ZIP Code"
+                    value={address.zipCode || ''}
+                    onChangeText={handleZipChange}
+                    placeholder="e.g. 1000"
+                    keyboardType="numeric"
+                    editable={!disabled}
+                  />
+                </View>
+              </View>
             </View>
           )}
         </View>
@@ -345,6 +352,9 @@ const styles = StyleSheet.create({
   container: {
     width: '100%',
   },
+  nonCollapsibleLabel: {
+    marginBottom: theme.spacing.sm,
+  },
   card: {
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.border,
@@ -352,7 +362,6 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceMuted,
     padding: theme.spacing.md,
     gap: theme.spacing.sm,
-    marginBottom: theme.spacing.md,
   },
   headerRow: {
     flexDirection: 'row',
@@ -376,6 +385,23 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: theme.spacing.xs,
+  },
+  streetZipRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.md,
+    alignItems: 'flex-start',
+  },
+  streetZipStacked: {
+    flexDirection: 'column',
+    gap: theme.spacing.md,
+  },
+  streetCol: {
+    flex: 2,
+    minWidth: 0,
+  },
+  zipCol: {
+    flex: 1,
+    minWidth: 0,
   },
   ncrNotice: {},
 });

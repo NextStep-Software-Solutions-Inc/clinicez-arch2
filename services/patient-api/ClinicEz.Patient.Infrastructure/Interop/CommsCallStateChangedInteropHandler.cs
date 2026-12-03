@@ -42,6 +42,14 @@ public sealed class CommsCallStateChangedInteropHandler : IInteropHandler<CommsC
     public static string? GetRelayUrl(Guid callId) =>
         CallRelayUrls.TryGetValue(callId, out var url) ? url : null;
 
+    public static void SetRelayUrl(Guid callId, string? relayUrl)
+    {
+        if (!string.IsNullOrWhiteSpace(relayUrl))
+        {
+            CallRelayUrls[callId] = relayUrl;
+        }
+    }
+
     public async Task HandleAsync(CommsCallStateChangedPayload message, InteropMessageContext context, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(message.RelayUrl))
@@ -54,11 +62,26 @@ public sealed class CommsCallStateChangedInteropHandler : IInteropHandler<CommsC
 
         if (session != null)
         {
-            if (message.StateVersion <= session.StateVersion)
+            if (message.StateVersion < session.StateVersion)
             {
                 _logger.LogInformation("Call session {CallId} already at or past version {Version}. Skipping.",
                     message.CallId, session.StateVersion);
                 return;
+            }
+
+            if (message.StateVersion == session.StateVersion)
+            {
+                var isSameVersionTokenRefresh =
+                    LiveKitTokenExpiryInspector.IsActiveJoinableStatus(session.Status) &&
+                    LiveKitTokenExpiryInspector.IsActiveJoinableStatus(message.Status) &&
+                    LiveKitTokenExpiryInspector.IsFresherToken(message.JoinToken, session.LiveKitToken, DateTime.UtcNow);
+
+                if (!isSameVersionTokenRefresh)
+                {
+                    _logger.LogInformation("Call session {CallId} already at or past version {Version}. Skipping.",
+                        message.CallId, session.StateVersion);
+                    return;
+                }
             }
 
             session.Status = message.Status;

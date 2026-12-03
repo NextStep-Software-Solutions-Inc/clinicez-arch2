@@ -9,27 +9,68 @@ export interface SkeletonProps {
   style?: ViewStyle;
 }
 
-/** Pulsing placeholder block shown while real data loads (replaces fake sample data). */
+const SKELETON_STYLE_TAG_ID = 'clinicez-skeleton-shimmer-keyframes';
+
+function ensureWebSkeletonKeyframes() {
+  if (
+    Platform.OS !== 'web' ||
+    typeof document === 'undefined' ||
+    typeof document.getElementById !== 'function' ||
+    typeof document.createElement !== 'function'
+  ) {
+    return;
+  }
+  if (document.getElementById(SKELETON_STYLE_TAG_ID)) return;
+  const styleEl = document.createElement('style');
+  styleEl.id = SKELETON_STYLE_TAG_ID;
+  styleEl.textContent = `
+    @keyframes clinicezSkeletonShimmer {
+      0% { transform: translate3d(-100%, 0, 0); }
+      100% { transform: translate3d(200%, 0, 0); }
+    }
+    [data-skeleton-shimmer="true"] {
+      background-image: linear-gradient(90deg, transparent 0%, currentColor 50%, transparent 100%);
+      animation: clinicezSkeletonShimmer 1.45s ease-in-out infinite;
+      will-change: transform;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      [data-skeleton-shimmer="true"] {
+        animation: none !important;
+        opacity: 0 !important;
+      }
+    }
+  `;
+  document.head?.appendChild(styleEl);
+}
+
+/** Shimmering/pulsing placeholder block shown while real data loads. */
 export function Skeleton({
   width = '100%',
   height = theme.spacing.lg,
   radius = theme.radii.sm,
   style,
 }: SkeletonProps) {
-  const opacity = useRef(new Animated.Value(1)).current;
+  const opacity = useRef(
+    typeof Animated?.Value === 'function' ? new Animated.Value(1) : null
+  ).current;
 
   useEffect(() => {
+    if (Platform.OS === 'web') {
+      ensureWebSkeletonKeyframes();
+      return;
+    }
+    if (!opacity || typeof Animated?.loop !== 'function') return;
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, {
           toValue: 0.45,
           duration: 800,
-          useNativeDriver: Platform.OS !== 'web',
+          useNativeDriver: true,
         }),
         Animated.timing(opacity, {
           toValue: 1,
           duration: 800,
-          useNativeDriver: Platform.OS !== 'web',
+          useNativeDriver: true,
         }),
       ]),
     );
@@ -37,12 +78,48 @@ export function Skeleton({
     return () => loop.stop();
   }, [opacity]);
 
+  if (Platform.OS === 'web') {
+    return (
+      <View
+        accessibilityRole="progressbar"
+        accessibilityLabel="Loading"
+        style={[
+          styles.webBase,
+          { width, height, borderRadius: radius },
+          style,
+        ]}
+      >
+        <View
+          {...({ dataSet: { skeletonShimmer: 'true' } } as Record<string, unknown>)}
+          style={[
+            styles.webShimmerBand,
+            {
+              color: theme.colors.surface,
+              backgroundImage:
+                'linear-gradient(90deg, transparent 0%, currentColor 50%, transparent 100%)',
+              animation: 'clinicezSkeletonShimmer 1.45s ease-in-out infinite',
+              willChange: 'transform',
+            } as unknown as ViewStyle,
+          ]}
+        />
+      </View>
+    );
+  }
+
+  const AnimatedView = Animated?.View ?? View;
+
   return (
-    <Animated.View
+    <AnimatedView
       accessibilityRole="progressbar"
       accessibilityLabel="Loading"
       style={[
-        { width, height, borderRadius: radius, backgroundColor: theme.colors.surfaceHighlight, opacity },
+        {
+          width,
+          height,
+          borderRadius: radius,
+          backgroundColor: theme.colors.skeletonBase,
+          ...(opacity ? { opacity } : {}),
+        },
         style,
       ]}
     />
@@ -72,6 +149,19 @@ export function SkeletonStat({ style }: { style?: ViewStyle }) {
 }
 
 const styles = StyleSheet.create({
+  webBase: {
+    backgroundColor: theme.colors.skeletonBase,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  webShimmerBand: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: '60%',
+    opacity: 0.55,
+  },
   list: {
     gap: theme.spacing.sm,
   },

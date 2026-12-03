@@ -105,5 +105,6 @@ public sealed record PinVerificationResultDto(
     bool IsServerError = false,
     bool IsUniqueInClinic = true,
     string? ConflictingPatientName = null,
-    string? ConflictingPatientCode = null
+    string? ConflictingPatientCode = null,
+    string? ErrorCode = null
 );

@@ -3,6 +3,7 @@ using ClinicEz.Comms.Infrastructure;
 using ClinicEz.Comms.Infrastructure.Hubs;
 using ClinicEz.Comms.Infrastructure.Middleware;
 using ClinicEz.Comms.Infrastructure.Persistence;
+using ClinicEz.Shared.Middlewares;
 using ClinicEz.Shared.Persistence;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
@@ -20,6 +21,8 @@ builder.Services.AddCommsApplication();
 builder.Services.AddCommsInfrastructure(builder.Configuration);
 
 builder.Services.AddControllers();
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddOpenApi();
 
@@ -79,6 +82,7 @@ else if (app.Configuration.GetValue("Comms:AutoMigrate", true))
 
 app.UseForwardedHeaders();
 app.UseCors();
+app.UseExceptionHandler();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseMiddleware<TenantMigrationWritePauseMiddleware>();

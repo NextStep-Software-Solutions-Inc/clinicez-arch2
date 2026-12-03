@@ -15,13 +15,19 @@ public sealed record AuditRequestDescriptor
     public string Action { get; init; } = string.Empty;
     public string Category { get; init; } = string.Empty;
     public string Severity { get; init; } = string.Empty;
+    public Func<object, string>? SeverityResolver { get; init; }
     public string TargetEntityType { get; init; } = string.Empty;
     public Func<object, string?> TargetEntityIdGetter { get; init; } = _ => null;
     public Func<object, string?>? ResponseIdGetter { get; init; }
     public Func<object, Guid?> PatientIdGetter { get; init; } = _ => null;
     public Func<object, string?> PatientNameGetter { get; init; } = _ => null;
+    public Func<object, Guid?>? ResponsePatientIdGetter { get; init; }
+    public Func<object, string?>? ResponsePatientNameGetter { get; init; }
     public Func<object, string?> PatientPinGetter { get; init; } = _ => null;
     public Func<object, string?, string?, string> DescriptionFormatter { get; init; } = (_, id, _) => $"Executed operation on entity {id}";
+
+    public string ResolveSeverity(object? request) =>
+        request != null && SeverityResolver != null ? SeverityResolver(request) : Severity;
 }
 
 /// <summary>
@@ -31,6 +37,10 @@ public sealed record AuditRequestDescriptor
 public static class AuditRequestMetadataRegistry
 {
     private static readonly ConcurrentDictionary<Type, AuditRequestDescriptor> Cache = new();
+
+    private static readonly Regex LegacyPatientLabelRegex = new(
+        @"(?i)\bPatient:\s*([^)\r\n;|]+?)(\s*(?=[)\r\n;|]|$))",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     public static AuditRequestDescriptor GetDescriptor<TRequest>() =>
         Cache.GetOrAdd(typeof(TRequest), BuildDescriptor);
@@ -56,27 +66,147 @@ public static class AuditRequestMetadataRegistry
             Action = action,
             Category = category,
             Severity = severity,
+            SeverityResolver = CreateSeverityResolver(type, name, severity),
             TargetEntityType = targetEntity,
-            TargetEntityIdGetter = CreatePropertyGetter(type, "Id", "HealthScreeningId", "InvoiceId", "PatientId", "AppointmentId", "ConsultationId", "QueueItemId", "StaffId", "RoleId", "RoomId", "NotificationId", "ResultId", "AllergyId", "TransmittalId", "LeaveId", "TemplateId", "PrescriptionItemId", "LabOrderId", "Token"),
+            TargetEntityIdGetter = CreatePropertyGetter(type, "Id", "LogIds", "HealthScreeningId", "InvoiceId", "PatientId", "AppointmentId", "ConsultationId", "QueueItemId", "StaffId", "RoleId", "RoomId", "NotificationId", "ResultId", "AllergyId", "TransmittalId", "LeaveId", "TemplateId", "PrescriptionItemId", "LabOrderId", "OrderId", "Token"),
             ResponseIdGetter = ExtractResponseId,
             PatientIdGetter = CreateGuidPropertyGetter(type, "PatientId"),
             PatientNameGetter = CreateStringPropertyGetter(type, "PatientName"),
+            ResponsePatientIdGetter = ExtractResponsePatientId,
+            ResponsePatientNameGetter = ExtractResponsePatientName,
             PatientPinGetter = CreateStringPropertyGetter(type, "PhilHealthPin", "PhilHealthNumber", "Pin"),
             DescriptionFormatter = (req, id, pName) =>
             {
-                if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(pName))
-                    return $"{defaultDesc} (Target ID: {id}, Patient: {pName})";
+                var maskedName = !string.IsNullOrWhiteSpace(pName) ? MaskPatientName(pName) : null;
+                if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(maskedName))
+                    return $"{defaultDesc} (Target ID: {id}, Patient: {maskedName})";
                 if (!string.IsNullOrWhiteSpace(id))
                     return $"{defaultDesc} (Target ID: {id})";
-                if (!string.IsNullOrWhiteSpace(pName))
-                    return $"{defaultDesc} (Patient: {pName})";
+                if (!string.IsNullOrWhiteSpace(maskedName))
+                    return $"{defaultDesc} (Patient: {maskedName})";
                 return defaultDesc;
             }
         };
     }
 
+    /// <summary>
+    /// Deterministically masks a patient's full name per Philippine DPA RA 10173
+    /// (e.g. "Dela Cruz, Sofia A." -> "D*** C***, S*** A***"). Idempotent on already-masked inputs.
+    /// </summary>
+    public static string MaskPatientName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return string.Empty;
+
+        var trimmed = name.Trim();
+
+        if (trimmed.Contains(','))
+        {
+            var parts = trimmed.Split(',', 2, StringSplitOptions.TrimEntries);
+            var maskedLast = MaskNameSegment(parts[0]);
+            var maskedFirst = parts.Length > 1 ? MaskNameSegment(parts[1]) : string.Empty;
+
+            if (string.IsNullOrEmpty(maskedFirst))
+                return maskedLast;
+
+            return $"{maskedLast}, {maskedFirst}";
+        }
+
+        return MaskNameSegment(trimmed);
+    }
+
+    /// <summary>
+    /// Read-time DPA RA 10173 guard for legacy persisted audit descriptions containing
+    /// "Patient: &lt;Real Name&gt;". Replaces the patient name with <paramref name="patientNameMasked"/>
+    /// whenever <paramref name="patientNameMasked"/> is non-empty.
+    /// </summary>
+    public static string SanitizeDescription(string? description, string? patientNameMasked)
+    {
+        if (string.IsNullOrWhiteSpace(description) || string.IsNullOrWhiteSpace(patientNameMasked))
+            return description ?? string.Empty;
+
+        if (description.IndexOf("Patient:", StringComparison.OrdinalIgnoreCase) < 0)
+            return description;
+
+        var masked = patientNameMasked.Trim();
+
+        // Exact handling for DescriptionFormatter parenthetical suffix:
+        // "... (Target ID: <id>, Patient: <name>)" or "... (Patient: <name>)"
+        if (description.EndsWith(')'))
+        {
+            var markerIndex = description.LastIndexOf(", Patient:", StringComparison.OrdinalIgnoreCase);
+            if (markerIndex >= 0)
+            {
+                var openParenIndex = description.LastIndexOf('(', markerIndex);
+                if (openParenIndex >= 0)
+                {
+                    return $"{description[..markerIndex]}, Patient: {masked})";
+                }
+            }
+
+            var standaloneIndex = description.LastIndexOf("(Patient:", StringComparison.OrdinalIgnoreCase);
+            if (standaloneIndex >= 0)
+            {
+                return $"{description[..standaloneIndex]}(Patient: {masked})";
+            }
+        }
+
+        return LegacyPatientLabelRegex.Replace(description, match => $"Patient: {masked}{match.Groups[2].Value}");
+    }
+
+    private static string MaskNameSegment(string segment)
+    {
+        if (string.IsNullOrWhiteSpace(segment))
+            return string.Empty;
+
+        var tokens = segment.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length == 0)
+            return string.Empty;
+
+        var maskedTokens = new string[tokens.Length];
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            var token = tokens[i];
+            if (token.Contains('-'))
+            {
+                var subParts = token.Split('-', StringSplitOptions.RemoveEmptyEntries);
+                maskedTokens[i] = string.Join("-", subParts.Select(MaskSingleWord));
+            }
+            else
+            {
+                maskedTokens[i] = MaskSingleWord(token);
+            }
+        }
+
+        return string.Join(" ", maskedTokens);
+    }
+
+    private static string MaskSingleWord(string word)
+    {
+        if (string.IsNullOrWhiteSpace(word))
+            return string.Empty;
+
+        if (word.All(c => c == '*'))
+            return "***";
+
+        for (var j = 0; j < word.Length; j++)
+        {
+            if (char.IsLetter(word[j]))
+            {
+                return $"{char.ToUpperInvariant(word[j])}***";
+            }
+        }
+
+        return $"{char.ToUpperInvariant(word[0])}***";
+    }
+
     private static bool IsAuditableQuery(string typeName) =>
-        typeName is "GetPatientChartQuery" or "GetAuditLogsQuery" or "GetAuditLogDetailQuery" or "ExportAuditLogsQuery";
+        typeName is "GetPatientChartQuery"
+            or "GetAuditLogsQuery"
+            or "GetAuditLogDetailQuery"
+            or "ExportAuditLogsQuery"
+            or "GetLabResultFileQuery"
+            or "GetLabOrderReportFileQuery";
 
     private static (string Category, string Action, string Severity, string TargetEntity, string DefaultDesc) ResolveMetadata(string name)
     {
@@ -258,6 +388,10 @@ public static class AuditRequestMetadataRegistry
                 return (ClinicAuditCategories.Clinical, "clinical.panic_alert.acknowledged", ClinicAuditSeverities.Urgent, "LabOrder", "Acknowledged critical panic lab value alert");
             case "ReviewLabResultCommand":
                 return (ClinicAuditCategories.Clinical, "clinical.lab_result.reviewed", ClinicAuditSeverities.Routine, "LabResult", "Physician reviewed diagnostic laboratory results");
+            case "GetLabResultFileQuery":
+                return (ClinicAuditCategories.Clinical, "clinical.lab_result.file_downloaded", ClinicAuditSeverities.Routine, "LabResult", "Clinician downloaded or previewed encrypted laboratory result document");
+            case "GetLabOrderReportFileQuery":
+                return (ClinicAuditCategories.Clinical, "clinical.lab_order.report_downloaded", ClinicAuditSeverities.Routine, "LabOrder", "Clinician downloaded signed diagnostic laboratory PDF report");
             case "RecordExternalDispenseCommand":
                 return (ClinicAuditCategories.Clinical, "clinical.prescription.external_dispensed", ClinicAuditSeverities.Routine, "PrescriptionItem", "Recorded external pharmacy dispensation");
             case "SubmitPublicRxDispenseCommand":
@@ -280,6 +414,12 @@ public static class AuditRequestMetadataRegistry
                 return (ClinicAuditCategories.Clinical, "clinical.health_screening.completed", ClinicAuditSeverities.Routine, "HealthScreening", "Completed and signed off clinical health screening");
             case "EscalateHealthScreeningCommand":
                 return (ClinicAuditCategories.Clinical, "clinical.health_screening.escalated", ClinicAuditSeverities.Urgent, "HealthScreening", "Escalated health screening to physician consultation");
+            case "ReviewClinicDispensingLogCommand":
+                return (ClinicAuditCategories.Clinical, "clinical.dispensing_log.review", ClinicAuditSeverities.Routine, "ClinicDispensingLog", "Physician reviewed nurse-dispensed OTC medicine or medical supply");
+            case "BatchReviewClinicDispensingLogsCommand":
+                return (ClinicAuditCategories.Clinical, "clinical.dispensing_log.review_batch", ClinicAuditSeverities.Routine, "ClinicDispensingLog", "Physician batch-reviewed nurse-dispensed OTC items for visit");
+            case "ResolveDispensingInterventionCommand":
+                return (ClinicAuditCategories.Clinical, "clinical.dispensing_log.resolve_intervention", ClinicAuditSeverities.Routine, "ClinicDispensingLog", "Clinician resolved flagged OTC dispensing intervention follow-up");
 
             // Billing
             case "CreateInvoiceCommand":
@@ -346,7 +486,7 @@ public static class AuditRequestMetadataRegistry
             category = ClinicAuditCategories.Appointments;
         else if (cleanName.Contains("Queue", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("CheckIn", StringComparison.OrdinalIgnoreCase))
             category = ClinicAuditCategories.Queue;
-        else if (cleanName.Contains("Consultation", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("Triage", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("Lab", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("Prescription", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("Vaccine", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("Procedure", StringComparison.OrdinalIgnoreCase))
+        else if (cleanName.Contains("Consultation", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("Triage", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("Lab", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("Prescription", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("Vaccine", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("Procedure", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("Dispensing", StringComparison.OrdinalIgnoreCase))
             category = ClinicAuditCategories.Clinical;
         else if (cleanName.Contains("Yakap", StringComparison.OrdinalIgnoreCase) || cleanName.Contains("PhilHealth", StringComparison.OrdinalIgnoreCase))
             category = ClinicAuditCategories.PhilHealth;
@@ -363,6 +503,30 @@ public static class AuditRequestMetadataRegistry
         return (category, actionKey, severity, entity, $"Executed {cleanName}");
     }
 
+    private static Func<object, string>? CreateSeverityResolver(Type type, string name, string defaultSeverity)
+    {
+        if (name is not ("ReviewClinicDispensingLogCommand" or "BatchReviewClinicDispensingLogsCommand"))
+        {
+            return null;
+        }
+
+        var flagProp = type.GetProperty("InterventionFlagged", BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+        if (flagProp == null || flagProp.PropertyType != typeof(bool))
+        {
+            return null;
+        }
+
+        var param = Expression.Parameter(typeof(object), "obj");
+        var castParam = Expression.Convert(param, type);
+        var flagAccess = Expression.Property(castParam, flagProp);
+        var body = Expression.Condition(
+            flagAccess,
+            Expression.Constant(ClinicAuditSeverities.Urgent),
+            Expression.Constant(defaultSeverity));
+
+        return Expression.Lambda<Func<object, string>>(body, param).Compile();
+    }
+
     private static Func<object, string?> CreatePropertyGetter(Type type, params string[] propertyNames)
     {
         foreach (var name in propertyNames)
@@ -370,6 +534,21 @@ public static class AuditRequestMetadataRegistry
             var prop = type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
             if (prop != null)
             {
+                if (typeof(IEnumerable<Guid>).IsAssignableFrom(prop.PropertyType))
+                {
+                    return req =>
+                    {
+                        if (prop.GetValue(req) is not IEnumerable<Guid> ids)
+                            return null;
+                        var list = ids.Where(id => id != Guid.Empty).Distinct().ToList();
+                        if (list.Count == 0)
+                            return null;
+                        return list.Count == 1
+                            ? list[0].ToString()
+                            : $"{list[0]} (+{list.Count - 1} more)";
+                    };
+                }
+
                 var param = Expression.Parameter(typeof(object), "obj");
                 var castParam = Expression.Convert(param, type);
                 var propAccess = Expression.Property(castParam, prop);
@@ -489,5 +668,108 @@ public static class AuditRequestMetadataRegistry
         }
 
         return null;
+    }
+
+    public static Guid? ExtractResponsePatientId(object? response)
+    {
+        var payload = UnwrapResponsePayload(response);
+        if (payload == null) return null;
+
+        if (payload is System.Collections.IEnumerable enumerable && payload is not string)
+        {
+            Guid? sharedPatientId = null;
+            foreach (var item in enumerable)
+            {
+                var itemPatientId = ReadGuidProperty(item, "PatientId");
+                if (!itemPatientId.HasValue || itemPatientId.Value == Guid.Empty)
+                {
+                    continue;
+                }
+
+                if (!sharedPatientId.HasValue)
+                {
+                    sharedPatientId = itemPatientId.Value;
+                }
+                else if (sharedPatientId.Value != itemPatientId.Value)
+                {
+                    return null;
+                }
+            }
+
+            return sharedPatientId;
+        }
+
+        return ReadGuidProperty(payload, "PatientId");
+    }
+
+    public static string? ExtractResponsePatientName(object? response)
+    {
+        var payload = UnwrapResponsePayload(response);
+        if (payload == null) return null;
+
+        if (payload is System.Collections.IEnumerable enumerable && payload is not string)
+        {
+            string? sharedPatientName = null;
+            var distinctCount = 0;
+            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var item in enumerable)
+            {
+                var itemPatientName = ReadStringProperty(item, "PatientName");
+                if (string.IsNullOrWhiteSpace(itemPatientName))
+                {
+                    continue;
+                }
+
+                var trimmed = itemPatientName.Trim();
+                if (seenNames.Add(trimmed))
+                {
+                    distinctCount++;
+                    sharedPatientName ??= trimmed;
+                }
+            }
+
+            return distinctCount == 1 ? sharedPatientName : null;
+        }
+
+        var directName = ReadStringProperty(payload, "PatientName");
+        return string.IsNullOrWhiteSpace(directName) ? null : directName.Trim();
+    }
+
+    private static object? UnwrapResponsePayload(object? response)
+    {
+        if (response == null) return null;
+
+        var type = response.GetType();
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ClinicEz.Shared.Common.ApiResponse<>))
+        {
+            return type.GetProperty("Data")?.GetValue(response);
+        }
+
+        return response;
+    }
+
+    private static Guid? ReadGuidProperty(object? obj, string propertyName)
+    {
+        if (obj == null) return null;
+        var prop = obj.GetType().GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+        if (prop == null) return null;
+
+        var val = prop.GetValue(obj);
+        return val switch
+        {
+            Guid g when g != Guid.Empty => g,
+            string s when Guid.TryParse(s, out var parsed) && parsed != Guid.Empty => parsed,
+            _ => null
+        };
+    }
+
+    private static string? ReadStringProperty(object? obj, string propertyName)
+    {
+        if (obj == null) return null;
+        var prop = obj.GetType().GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+        if (prop == null || prop.PropertyType != typeof(string)) return null;
+
+        return prop.GetValue(obj) as string;
     }
 }

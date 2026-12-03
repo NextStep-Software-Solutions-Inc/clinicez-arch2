@@ -168,6 +168,39 @@ public class GamotApplicationFeaturesTests
         var dispensedResult = await handler.Handle(new ValidateUpscQuery(validUpsc), CancellationToken.None);
         dispensedResult.Data!.IsValid.Should().BeFalse();
         dispensedResult.Data.FailureReason.Should().Contain("already been dispensed");
+
+        // 4. Lowercase variation of already-dispensed UPSC must ALSO be rejected (case-insensitive normalization)
+        var lowerDispensedResult = await handler.Handle(new ValidateUpscQuery(validUpsc.ToLowerInvariant()), CancellationToken.None);
+        lowerDispensedResult.Data!.IsValid.Should().BeFalse();
+        lowerDispensedResult.Data.UniquePrescriptionSecurityCode.Should().Be(validUpsc.ToUpperInvariant());
+        lowerDispensedResult.Data.FailureReason.Should().Contain("already been dispensed");
+
+        // 5. Claimed and Allocated transactions must also block re-validation
+        var claimedUpsc = _upscService.GenerateUpsc("HCI-001", "123456789018", "RX-CLAIM-01", "PRC-001", "AMLODIPINE5MG00000000000000000", 30, issueDate);
+        var claimedTxn = ledger.Debit(Guid.NewGuid(), Guid.NewGuid(), "RX-CLAIM-01", "AMLODIPINE5MG00000000000000000", "Amlodipine", null, 30, 1.50m, claimedUpsc, "Pharm", "PRC", "HCI-001");
+        claimedTxn.Status = GamotTransactionStatus.Claimed;
+
+        var allocatedUpsc = _upscService.GenerateUpsc("HCI-001", "123456789018", "RX-ALLOC-01", "PRC-001", "AMLODIPINE5MG00000000000000000", 30, issueDate);
+        var allocatedTxn = ledger.Debit(Guid.NewGuid(), Guid.NewGuid(), "RX-ALLOC-01", "AMLODIPINE5MG00000000000000000", "Amlodipine", null, 30, 1.50m, allocatedUpsc, "Pharm", "PRC", "HCI-001");
+        allocatedTxn.Status = GamotTransactionStatus.Allocated;
+
+        var reversedUpsc = _upscService.GenerateUpsc("HCI-001", "123456789018", "RX-REV-01", "PRC-001", "AMLODIPINE5MG00000000000000000", 30, issueDate);
+        var reversedTxn = ledger.Debit(Guid.NewGuid(), Guid.NewGuid(), "RX-REV-01", "AMLODIPINE5MG00000000000000000", "Amlodipine", null, 30, 1.50m, reversedUpsc, "Pharm", "PRC", "HCI-001");
+        ledger.ReverseTransaction(reversedTxn.Id, "Cancelled before pickup");
+
+        context.GamotLedgerTransactions.AddRange(claimedTxn, allocatedTxn, reversedTxn);
+        await uow.SaveChangesAsync(CancellationToken.None);
+
+        var claimedResult = await handler.Handle(new ValidateUpscQuery(claimedUpsc.ToLowerInvariant()), CancellationToken.None);
+        claimedResult.Data!.IsValid.Should().BeFalse();
+        claimedResult.Data.FailureReason.Should().Contain("already been claimed");
+
+        var allocatedResult = await handler.Handle(new ValidateUpscQuery(allocatedUpsc), CancellationToken.None);
+        allocatedResult.Data!.IsValid.Should().BeFalse();
+        allocatedResult.Data.FailureReason.Should().Contain("already been allocated");
+
+        var reversedResult = await handler.Handle(new ValidateUpscQuery(reversedUpsc), CancellationToken.None);
+        reversedResult.Data!.IsValid.Should().BeTrue("reversed transactions should remain re-dispensable");
     }
 
     [Fact]
@@ -403,7 +436,7 @@ public class GamotApplicationFeaturesTests
         var orderRepo = PharmacyTestDbHelper.CreateRepository<PrescriptionOrder>(context, sieve);
 
         var handler = new GetGamotLedgerByPinQueryHandler(ledgerRepo, orderRepo);
-        var query = new GetGamotLedgerByPinQuery("12-987654321-0");
+        var query = new GetGamotLedgerByPinQuery("12-987654321-7"); // Valid Mod-11 PIN
 
         var result = await handler.Handle(query, CancellationToken.None);
 
@@ -413,5 +446,46 @@ public class GamotApplicationFeaturesTests
         result.Data.TotalAmountUtilized.Should().Be(0.00m);
         result.Data.RemainingBalance.Should().Be(20000.00m);
         result.Data.Transactions.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("00-000000000-0")]
+    [InlineData("000000000000")]
+    [InlineData("123456789")]
+    [InlineData("12-987654321-0")] // Bad Mod-11 check digit (expected 7)
+    [InlineData("12-345678901-2")] // Bad Mod-11 check digit (expected 8)
+    [InlineData("1234567890189")]  // 13 digits
+    [InlineData("ABC123456789")]
+    public async Task GetGamotLedgerByPinQuery_Should_Reject_Invalid_Short_Or_Zero_Pins(string badPin)
+    {
+        var validator = new GetGamotLedgerByPinQueryValidator();
+        validator.Validate(new GetGamotLedgerByPinQuery(badPin)).IsValid.Should().BeFalse();
+
+        var (context, _, sieve) = PharmacyTestDbHelper.CreateTestContext();
+        var ledgerRepo = PharmacyTestDbHelper.CreateRepository<GamotBeneficiaryLedger>(context, sieve);
+        var orderRepo = PharmacyTestDbHelper.CreateRepository<PrescriptionOrder>(context, sieve);
+
+        var handler = new GetGamotLedgerByPinQueryHandler(ledgerRepo, orderRepo);
+        var act = () => handler.Handle(new GetGamotLedgerByPinQuery(badPin), CancellationToken.None);
+        await act.Should().ThrowAsync<BadRequestException>();
+    }
+
+    [Fact]
+    public async Task GetGamotLedgerByPinQuery_DefaultBenefitYear_UsesAsiaManilaTimeZone()
+    {
+        var (context, _, sieve) = PharmacyTestDbHelper.CreateTestContext();
+        var ledgerRepo = PharmacyTestDbHelper.CreateRepository<GamotBeneficiaryLedger>(context, sieve);
+        var orderRepo = PharmacyTestDbHelper.CreateRepository<PrescriptionOrder>(context, sieve);
+
+        // 2026-12-31 18:30 UTC == 2027-01-01 02:30 Asia/Manila (PHT)
+        var handler = new GetGamotLedgerByPinQueryHandler(
+            ledgerRepo,
+            orderRepo,
+            utcNowProvider: () => new DateTime(2026, 12, 31, 18, 30, 0, DateTimeKind.Utc));
+
+        var result = await handler.Handle(new GetGamotLedgerByPinQuery("12-345678901-8"), CancellationToken.None);
+
+        result.Succeeded.Should().BeTrue();
+        result.Data!.BenefitYear.Should().Be("2027");
     }
 }

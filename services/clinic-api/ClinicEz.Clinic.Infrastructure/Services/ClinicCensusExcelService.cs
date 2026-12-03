@@ -4,6 +4,7 @@ using ClosedXML.Excel;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Reports.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Shared.Common;
 
 namespace ClinicEz.Clinic.Infrastructure.Services;
 
@@ -212,7 +213,7 @@ public sealed class ClinicCensusExcelService : IClinicCensusExcelService
             ws1.Cell(visitStartRow, 23).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
             // 24. Disposition / Outcome
-            ws1.Cell(visitStartRow, 24).SetValue(item.Disposition);
+            ws1.Cell(visitStartRow, 24).SetValue(MarkdownTextHelper.ToSingleLinePlainText(item.Disposition));
 
             // 25. Billing Status / OR # / Amount Paid
             var billingText = item.BillingStatus;
@@ -254,7 +255,7 @@ public sealed class ClinicCensusExcelService : IClinicCensusExcelService
                 ws1.Cell(r, 20).SetValue(string.Empty);
                 ws1.Cell(r, 21).SetValue(string.Empty);
 
-                var subDetailsWithFee = sub.ServiceDetails ?? string.Empty;
+                var subDetailsWithFee = MarkdownTextHelper.ToSingleLinePlainText(sub.ServiceDetails);
                 if (sub.ServiceFee > 0m)
                 {
                     subDetailsWithFee = !string.IsNullOrWhiteSpace(subDetailsWithFee)
@@ -262,7 +263,7 @@ public sealed class ClinicCensusExcelService : IClinicCensusExcelService
                         : $"Fee: ₱{sub.ServiceFee:N2}";
                 }
                 ws1.Cell(r, 22).SetValue(subDetailsWithFee);
-                ws1.Cell(r, 24).SetValue(!string.IsNullOrWhiteSpace(sub.Disposition) ? sub.Disposition : "Completed");
+                ws1.Cell(r, 24).SetValue(MarkdownTextHelper.ToSingleLinePlainTextOrNull(sub.Disposition) ?? "Completed");
             }
 
             if (additionalSubRows.Count > 0)
@@ -621,7 +622,8 @@ public sealed class ClinicCensusExcelService : IClinicCensusExcelService
                 "ROS Category",
                 "Directions / Home Instructions",
                 "Dispensed By",
-                "Doctor Review"
+                "Doctor Review",
+                "Review & Resolution Notes"
             };
 
             ws3.Row(5).Height = 26;
@@ -652,17 +654,31 @@ public sealed class ClinicCensusExcelService : IClinicCensusExcelService
                 ws3.Cell(lRow, 9).SetValue(entry.QuantityDispensed);
                 ws3.Cell(lRow, 10).SetValue(entry.FormOrUnit);
                 ws3.Cell(lRow, 11).SetValue(entry.RosCategory);
-                ws3.Cell(lRow, 12).SetValue(entry.DirectionsOrInstructions ?? "—");
+                ws3.Cell(lRow, 12).SetValue(MarkdownTextHelper.ToPlainTextOrNull(entry.DirectionsOrInstructions) ?? "—");
                 ws3.Cell(lRow, 13).SetValue($"{entry.DispensedByStaffName} ({entry.DispensedByRole})");
                 var reviewText = !entry.RequiresDoctorReview
                     ? "Doctor Dispensed"
-                    : (entry.IsReviewedByDoctor
-                        ? $"Reviewed by {entry.ReviewedByDoctorName ?? "MD"}{(entry.InterventionFlagged ? " [Intervention]" : "")}"
-                        : "Pending MD Review");
+                    : (!entry.IsReviewedByDoctor
+                        ? "Pending MD Review"
+                        : (entry.InterventionFlagged
+                            ? (entry.InterventionResolvedAt.HasValue
+                                ? $"Intervention Resolved (Reviewed by {entry.ReviewedByDoctorName ?? "MD"})"
+                                : $"Flagged by {entry.ReviewedByDoctorName ?? "MD"} [Open Intervention]")
+                            : $"Reviewed by {entry.ReviewedByDoctorName ?? "MD"}"));
                 ws3.Cell(lRow, 14).SetValue(reviewText);
+
+                var noteParts = new System.Collections.Generic.List<string>();
+                var cleanDoctorReviewNotes = MarkdownTextHelper.ToPlainTextOrNull(entry.DoctorReviewNotes);
+                if (!string.IsNullOrWhiteSpace(cleanDoctorReviewNotes))
+                    noteParts.Add(cleanDoctorReviewNotes);
+                var cleanInterventionNotes = MarkdownTextHelper.ToPlainTextOrNull(entry.InterventionResolutionNotes);
+                if (!string.IsNullOrWhiteSpace(cleanInterventionNotes))
+                    noteParts.Add($"Resolution: {cleanInterventionNotes}");
+                ws3.Cell(lRow, 15).SetValue(noteParts.Count > 0 ? string.Join(" | ", noteParts) : "—");
 
                 var lr = ws3.Range(lRow, 1, lRow, ledgerHeaders.Length);
                 lr.Style.Fill.BackgroundColor = bg;
+                lr.Style.Alignment.WrapText = true;
                 lr.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
                 lr.Style.Border.InsideBorderColor = LightBorder;
                 lr.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;

@@ -7,6 +7,7 @@ using ClinicEz.Clinic.Application.Features.Yakap.DTOs;
 using ClinicEz.Clinic.Application.Features.Yakap.Services;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
+using ClinicEz.Shared.Common;
 
 namespace ClinicEz.Clinic.Application.Features.Yakap.WireBuilders;
 
@@ -94,7 +95,9 @@ public sealed class YakapReferralWireBuilder : IYakapWireBuilder<YakapReferralCo
 
         // 5. Conditional Referral Type Rules
         var specialist = refLetter.SpecialistType?.Trim() ?? refLetter.ReferredDepartment?.Trim() ?? string.Empty;
-        var reason = refLetter.ReasonForReferral?.Trim() ?? string.Empty;
+        var reason = MarkdownTextHelper.ToPlainText(refLetter.ReasonForReferral);
+        var specialistOtherSpec = MarkdownTextHelper.ToPlainText(refLetter.SpecialistOtherSpecify);
+        var othersSpec = MarkdownTextHelper.ToPlainText(refLetter.OthersSpecify);
 
         if (typeList.Contains("01"))
         {
@@ -147,7 +150,7 @@ public sealed class YakapReferralWireBuilder : IYakapWireBuilder<YakapReferralCo
             errors.Add("Referral reason is required.");
         }
 
-        var diagnosis = refLetter.ProvisionalDiagnosis?.Trim();
+        var diagnosis = MarkdownTextHelper.ToPlainTextOrNull(refLetter.ProvisionalDiagnosis);
         var icdCode = ResolveIcd10Code(context);
         if (string.IsNullOrWhiteSpace(diagnosis) && string.IsNullOrWhiteSpace(icdCode))
         {
@@ -207,6 +210,11 @@ public sealed class YakapReferralWireBuilder : IYakapWireBuilder<YakapReferralCo
             }
         }
 
+        if (!context.Patient.DateOfBirth.HasValue || context.Patient.DateOfBirth.Value == default)
+        {
+            errors.Add("Patient date of birth is required for PhilHealth referral wire payloads.");
+        }
+
         if (errors.Count > 0)
         {
             return Result<string>.Failure(errors);
@@ -225,7 +233,7 @@ public sealed class YakapReferralWireBuilder : IYakapWireBuilder<YakapReferralCo
         var caseNo = ResolveCaseNo(context, accreNo!, asOfDate);
         var soapTransNo = ResolveSoapTransNo(context, accreNo!, asOfDate);
         var refTransNo = ResolveReferralTransNo(context, accreNo!, asOfDate);
-        var patientAge = FormatPhilHealthAge(context.Patient.DateOfBirth, asOfDate);
+        var patientAge = FormatPhilHealthAge(context.Patient.DateOfBirth!.Value, asOfDate);
         var doctorDesignation = context.DoctorDesignation ?? refLetter.ReferringDoctorDesignation ?? "Attending Physician";
         var serviceDelivery = context.MethodOfServiceDelivery ?? (context.Encounter != null ? ((int)context.Encounter.ServiceDeliveryMethod).ToString() : "1");
 
@@ -245,11 +253,11 @@ public sealed class YakapReferralWireBuilder : IYakapWireBuilder<YakapReferralCo
             ["pReferralTime"] = consultTimeStr,
             ["pReferralType"] = refTypeCodes,
             ["pReferralSpecialist"] = specialist,
-            ["pReferralSpecialistOtherSpec"] = refLetter.SpecialistOtherSpecify?.Trim() ?? string.Empty,
+            ["pReferralSpecialistOtherSpec"] = specialistOtherSpec,
             ["pReferralReason"] = reason,
             ["pReferralPrimaryCareServices"] = refLetter.PrimaryCareServiceCodes?.Trim() ?? string.Empty,
             ["pReferralFacilityService"] = refLetter.FacilityServiceCodes?.Trim() ?? string.Empty,
-            ["pReferralOthersSpec"] = refLetter.OthersSpecify?.Trim() ?? string.Empty,
+            ["pReferralOthersSpec"] = othersSpec,
             ["pReceivingFacilityAccreNo"] = refLetter.ReceivingFacilityAccreditationNo?.Trim() ?? string.Empty,
             ["pReceivingFacilityName"] = refLetter.ReferredToFacility?.Trim() ?? string.Empty,
             ["pReferredDepartment"] = refLetter.ReferredDepartment?.Trim() ?? string.Empty,
@@ -257,7 +265,7 @@ public sealed class YakapReferralWireBuilder : IYakapWireBuilder<YakapReferralCo
             ["pUrgency"] = refLetter.Urgency?.Trim() ?? "Routine",
             ["pProvisionalDiagnosis"] = diagnosis ?? string.Empty,
             ["pDiagnosisIcdCode"] = icdCode ?? string.Empty,
-            ["pClinicalSummary"] = refLetter.ClinicalSummary?.Trim() ?? string.Empty,
+            ["pClinicalSummary"] = MarkdownTextHelper.ToPlainText(refLetter.ClinicalSummary),
             ["pDoctorName"] = doctorName,
             ["pDoctorDesignation"] = doctorDesignation,
             ["pDoctorPrc"] = doctorPrc,
@@ -291,11 +299,11 @@ public sealed class YakapReferralWireBuilder : IYakapWireBuilder<YakapReferralCo
                 ["referral_transaction_no"] = refTransNo,
                 ["referral_type"] = refTypeCodes,
                 ["referral_specialist"] = specialist,
-                ["referral_specialist_other_spec"] = refLetter.SpecialistOtherSpecify?.Trim() ?? string.Empty,
+                ["referral_specialist_other_spec"] = specialistOtherSpec,
                 ["referral_reason"] = reason,
                 ["referral_primary_care_services"] = refLetter.PrimaryCareServiceCodes?.Trim() ?? string.Empty,
                 ["referral_facility_service"] = refLetter.FacilityServiceCodes?.Trim() ?? string.Empty,
-                ["referral_others_spec"] = refLetter.OthersSpecify?.Trim() ?? string.Empty
+                ["referral_others_spec"] = othersSpec
             },
 
             ["physiciansignoff"] = new Dictionary<string, object?>

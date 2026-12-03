@@ -1,18 +1,23 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   View,
   StyleSheet,
   Pressable,
+  Platform,
 } from 'react-native';
 import { theme } from '../../../constants/theme';
+import { ensureChartMotionStyles } from '../chartMotion';
 import {
   ThemedText,
+  Badge,
   Icon,
-  SegmentedControl,
   Button,
 } from '../../ui';
+import Tabs from '../../ui/Tabs';
 import { useBreakpoint } from '../../../utils/useBreakpoint';
-import PatientSummarySpine from '../PatientSummarySpine';
+import { formatLongAge } from '../../../utils/age';
+import PatientSummarySpine, { formatBloodTypeLabel } from '../PatientSummarySpine';
+import { selectLatestMeasuredVitals } from '../vitalsSelector';
 import ChartLayoutSwitcher from '../ChartLayoutSwitcher';
 import ChartTabContentView from '../ChartTabContentView';
 import { CHART_TABS, type ChartLayoutProps } from '../types';
@@ -33,20 +38,34 @@ export default function SlideOverDrawerChartLayout(props: ChartLayoutProps) {
 
   const { isCompact } = useBreakpoint();
 
+  useEffect(() => {
+    ensureChartMotionStyles();
+  }, []);
+
   return (
-    <View style={styles.overlayContainer}>
+    <View
+      style={styles.overlayContainer}
+      {...(Platform.OS === 'web'
+        ? ({ dataSet: { chartOverlayEnter: 'true' } } as Record<string, unknown>)
+        : null)}
+    >
       {/* Backdrop Area on the left: Clicking dismisses drawer back to queue */}
       {!isCompact && (
         <Pressable
           style={styles.backdropDismiss}
           onPress={onClose}
           accessibilityRole="button"
-          accessibilityLabel="Dismiss drawer and return to queue"
+          accessibilityLabel="Dismiss chart drawer"
         >
-          <View style={styles.backdropHint}>
+          <View
+            style={styles.backdropHint}
+            {...(Platform.OS === 'web'
+              ? ({ dataSet: { chartInteractive: 'true' } } as Record<string, unknown>)
+              : null)}
+          >
             <Icon name="arrowRight" size={theme.sizes.iconSm} color={theme.colors.onPrimary} />
             <ThemedText variant="caption" color={theme.colors.onPrimary} style={styles.backdropHintText}>
-              Click to close & return to queue
+              Click to close chart
             </ThemedText>
           </View>
         </Pressable>
@@ -57,53 +76,97 @@ export default function SlideOverDrawerChartLayout(props: ChartLayoutProps) {
         style={[styles.drawerSheet, isCompact && styles.drawerSheetCompact]}
         aria-modal={true}
         accessibilityLabel={`Medical Chart Drawer for ${patient?.fullName || 'Patient'}`}
+        {...(Platform.OS === 'web'
+          ? ({ dataSet: { chartDrawerEnter: 'true' } } as Record<string, unknown>)
+          : null)}
       >
         {/* ========================================================================= */}
         {/* DRAWER HEADER BAR                                                         */}
         {/* ========================================================================= */}
-        <View style={styles.drawerHeader}>
+        <View style={[styles.drawerHeader, isCompact && styles.drawerHeaderCompact]}>
           <View style={styles.headerLeft}>
             <Button
-              variant="subtle"
+              variant="ghost"
               size="sm"
               icon="close"
               iconOnly
+              tooltip="Close drawer"
               accessibilityLabel="Close Drawer"
               onPress={onClose}
             />
 
             <View style={styles.titleBlock}>
-              <ThemedText variant="title">Patient Chart</ThemedText>
               {patient?.fullName ? (
-                <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                  {patient.fullName} {patient.patientCode ? `• ${patient.patientCode}` : ''}
+                <>
+                  <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.headerEyebrow}>
+                    Patient Chart
+                  </ThemedText>
+                  <ThemedText
+                    variant={isCompact ? 'title' : 'h2'}
+                    color={theme.colors.text}
+                    numberOfLines={1}
+                    style={styles.patientHeadline}
+                  >
+                    {patient.fullName}
+                  </ThemedText>
+                </>
+              ) : (
+                <ThemedText variant={isCompact ? 'title' : 'h2'} color={theme.colors.text}>
+                  Patient Chart
                 </ThemedText>
+              )}
+              {patient ? (
+                <View style={[styles.metaRow, isCompact && styles.metaRowCompact]}>
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    {patient.patientCode || '—'}
+                  </ThemedText>
+                  {!isCompact ? (
+                    <ThemedText variant="small" color={theme.colors.borderDark}>•</ThemedText>
+                  ) : null}
+                  <ThemedText variant="small" color={theme.colors.textSecondary}>
+                    {patient.dateOfBirth
+                      ? `${formatLongAge(patient.dateOfBirth)}, ${patient.sex}`
+                      : `${patient.age ? `${patient.age} yrs, ` : ''}${patient.sex}`}
+                  </ThemedText>
+                  {patient.verificationStatus === 'Verified' ? (
+                    <Badge label="Verified" variant="success" size="sm" icon="checkCircle" />
+                  ) : (
+                    <Badge label="Unverified" variant="warning" size="sm" icon="alert" />
+                  )}
+                  {formatBloodTypeLabel(patient.bloodType || patientChart?.demographics?.bloodType) ? (
+                    <Badge label={formatBloodTypeLabel(patient.bloodType || patientChart?.demographics?.bloodType)!} variant="neutral" size="sm" icon="droplet" />
+                  ) : null}
+                </View>
               ) : null}
             </View>
           </View>
 
           {/* Header Controls */}
           <View style={styles.headerActions}>
-            <ChartLayoutSwitcher
-              currentLayout={currentLayout}
-              onSwitchLayout={onSwitchLayout}
-            />
+            {!isCompact ? (
+              <ChartLayoutSwitcher
+                currentLayout={currentLayout}
+                onSwitchLayout={onSwitchLayout}
+              />
+            ) : null}
 
             <Button
-              variant="subtle"
+              variant="ghost"
               size="sm"
               icon="edit"
               iconOnly
+              tooltip="Edit demographics"
               accessibilityLabel="Edit Demographics"
               onPress={onEditDemographics}
             />
 
             {onRefreshChart ? (
               <Button
-                variant="subtle"
+                variant="ghost"
                 size="sm"
                 icon="refresh"
                 iconOnly
+                tooltip="Refresh chart"
                 accessibilityLabel="Refresh patient chart"
                 loading={loadingChart}
                 disabled={loadingChart}
@@ -114,30 +177,42 @@ export default function SlideOverDrawerChartLayout(props: ChartLayoutProps) {
         </View>
 
         {/* ========================================================================= */}
-        {/* COMPACT PATIENT SUMMARY SPINE                                             */}
+        {/* COMPACT PATIENT SUMMARY SPINE (DEDUPLICATED FROM HEADER)                  */}
         {/* ========================================================================= */}
         {patient ? (
-          <View style={styles.spineWrapper}>
+          <View style={[styles.spineWrapper, isCompact && styles.spineWrapperCompact]}>
             <PatientSummarySpine
               patient={patient}
               chart={patientChart}
-              vitals={patientChart?.vitalsHistory?.[0]}
+              vitals={selectLatestMeasuredVitals(patientChart?.vitalsHistory)}
               loading={loadingChart}
-              onPressRefresh={onRefreshChart}
+              hideIdentityHeader
+              defaultCollapsed={isCompact || activeTab === 'summary' || activeTab === 'dental'}
+              onPressRecordVitals={props.onPressRecordVitals}
+              onPressViewVitalsHistory={() =>
+                props.onNavigateToVitalsSection
+                  ? props.onNavigateToVitalsSection('vitals')
+                  : onTabChange('vitals')
+              }
             />
           </View>
         ) : null}
 
         {/* ========================================================================= */}
-        {/* TAB BAR                                                                   */}
+        {/* TAB BAR (CANONICAL UNDERLINE TABS)                                        */}
         {/* ========================================================================= */}
-        <View style={styles.tabBarContainer}>
+        <View style={[styles.tabBarContainer, isCompact && styles.tabBarCompact]}>
           {props.canGoBackTab && props.onBackTab ? (
             <Button
-              variant="subtle"
+              variant="ghost"
               size="sm"
               icon="arrowLeft"
               iconOnly
+              tooltip={
+                props.previousTabLabel
+                  ? `Back to ${props.previousTabLabel}`
+                  : 'Back to previous section'
+              }
               accessibilityLabel={
                 props.previousTabLabel
                   ? `Back to ${props.previousTabLabel}`
@@ -147,7 +222,12 @@ export default function SlideOverDrawerChartLayout(props: ChartLayoutProps) {
             />
           ) : null}
           <View style={styles.tabBarScrollWrap}>
-            <SegmentedControl
+            <Tabs
+              variant="underline"
+              size="md"
+              autoRevealActive
+              edgeFade
+              constantLabelWeight
               options={props.availableTabs || CHART_TABS}
               value={activeTab}
               onChange={onTabChange}
@@ -158,7 +238,7 @@ export default function SlideOverDrawerChartLayout(props: ChartLayoutProps) {
         {/* ========================================================================= */}
         {/* MAIN DRAWER CONTENT VIEWPORT                                              */}
         {/* ========================================================================= */}
-        <View style={styles.viewport}>
+        <View style={[styles.viewport, isCompact && styles.viewportCompact]}>
           <ChartTabContentView {...props} />
         </View>
       </View>
@@ -185,7 +265,7 @@ const styles = StyleSheet.create({
     paddingVertical: theme.spacing.sm,
     paddingHorizontal: theme.spacing.md,
     borderRadius: theme.radii.full,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderDark,
   },
   backdropHintText: {
@@ -200,10 +280,10 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
     shadowColor: theme.colors.shadow,
     shadowOffset: { width: -6, height: 0 },
-    shadowOpacity: 0.25,
-    shadowRadius: 20,
+    shadowOpacity: 0.2,
+    shadowRadius: 18,
     elevation: 16,
-    borderLeftWidth: 1,
+    borderLeftWidth: theme.sizes.borderWidth,
     borderLeftColor: theme.colors.border,
   },
   drawerSheetCompact: {
@@ -217,42 +297,70 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.xl,
     paddingVertical: theme.spacing.sm,
-    borderBottomWidth: 1,
+    borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.borderLight,
     backgroundColor: theme.colors.surface,
+  },
+  drawerHeaderCompact: {
+    paddingHorizontal: theme.spacing.md,
+    alignItems: 'flex-start',
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm,
     flex: 1,
-    marginRight: theme.spacing.md,
+    minWidth: 0,
+    marginRight: theme.spacing.sm,
   },
   titleBlock: {
     flex: 1,
+    minWidth: 0,
+  },
+  headerEyebrow: {
+    letterSpacing: 0.3,
+    marginBottom: 1,
+  },
+  patientHeadline: {
+    fontWeight: '700',
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    marginTop: theme.spacing.xs,
+    flexWrap: 'wrap',
+  },
+  metaRowCompact: {
+    columnGap: theme.spacing.sm,
+    rowGap: 3,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.xs,
+    flexShrink: 0,
   },
   spineWrapper: {
     paddingHorizontal: theme.spacing.xl,
-    paddingTop: theme.spacing.sm,
-    paddingBottom: theme.spacing.xs,
-    borderBottomWidth: 1,
+    paddingVertical: theme.spacing.sm,
+    borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.borderLight,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.surfaceMuted,
+  },
+  spineWrapperCompact: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.xs + 2,
   },
   tabBarContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
     paddingHorizontal: theme.spacing.xl,
-    paddingVertical: theme.spacing.sm,
-    borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.borderLight,
     backgroundColor: theme.colors.surface,
+  },
+  tabBarCompact: {
+    paddingHorizontal: theme.spacing.md,
   },
   tabBarScrollWrap: {
     flex: 1,
@@ -263,6 +371,10 @@ const styles = StyleSheet.create({
     minHeight: 0,
     paddingHorizontal: theme.spacing.xl,
     paddingVertical: theme.spacing.md,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.background,
+  },
+  viewportCompact: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
   },
 });

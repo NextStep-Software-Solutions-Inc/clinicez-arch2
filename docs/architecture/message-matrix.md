@@ -22,7 +22,7 @@ Conventions:
 | `facility.join-settings.updated` | clinic (`ClinicPortalProjectionInterceptor`, `FacilityHeartbeat`) | portal (`FacilityJoinSettingsUpdatedHandler`) | `FacilityJoinSettingsUpdatedPayload` | To `Party.Portal`. Correlation = facility id. | Portal side in progress. |
 | `document.attestation.published` | clinic (`ClinicPortalProjectionInterceptor`), laboratory (`DiagnosticReportPublisher`) | portal (`DocumentAttestationPublishedHandler`) | `DocumentAttestationPublishedPayload` | To `Party.Portal`. Correlation = source document id. | Zero PHI cryptographic attestation. |
 | `facility.queue-board.updated` | clinic (`ClinicPortalProjectionInterceptor`) | portal (`QueueBoardUpdatedHandler`) | `QueueBoardUpdatedPayload` | To `Party.Portal`. Correlation = facility id. | Zero PHI waiting-area TV queue display snapshot. |
-| `notification.email.requested` | portal only today (`NotificationService`, addressed to itself) | portal (`NotificationEmailRequestedHandler`) | `NotificationEmailRequestedPayload` | `Party.Portal` to `Party.Portal`. Correlation chosen by the caller. | OK. The contract says any service may send it; no other service does yet. |
+| `notification.email.requested` | portal (`NotificationService`, `PublicJoinEndpoints`), patient (`SubmitBookingDraftCommandHandler` for appointment confirmations), clinic (`ClinicStaffInvitationNotifier`) | portal (`NotificationEmailRequestedHandler`) | `NotificationEmailRequestedPayload` | `Party.Portal`, `Party.PatientPlane`, or `Party.ForFacility` to `Party.Portal`. Correlation chosen by the caller (booking draft id for appointment summaries). | OK |
 
 ## Hub directory feed
 

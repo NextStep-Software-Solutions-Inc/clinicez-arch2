@@ -2,11 +2,10 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Button from '../ui/Button';
-import Badge from '../ui/Badge';
 import Icon from '../ui/Icon';
+import Switch from '../ui/Switch';
 import { Card, CardContent, CardHeader } from '../ui/Card';
 import { SkeletonList } from '../ui/Skeleton';
-import { ToggleSwitch } from './FacilityReadinessTab';
 import { theme } from '../../constants/theme';
 import { notify } from '../../utils/feedback';
 import { clinicService, ClinicSettingsRecord } from '../../services/clinicService';
@@ -31,9 +30,8 @@ export default function AppointmentReminderSettingsCard({
   const [appointmentReminder2hEnabled, setAppointmentReminder2hEnabled] = useState<boolean>(
     settings?.appointmentReminder2hEnabled ?? true
   );
-  const [enableStaffAppointmentNotifications, setEnableStaffAppointmentNotifications] = useState<boolean>(
-    settings?.enableStaffAppointmentNotifications ?? true
-  );
+  const [enableStaffAppointmentNotifications, setEnableStaffAppointmentNotifications] =
+    useState<boolean>(settings?.enableStaffAppointmentNotifications ?? true);
   const [enableStaffMorningDigest, setEnableStaffMorningDigest] = useState<boolean>(
     settings?.enableStaffMorningDigest ?? true
   );
@@ -46,15 +44,14 @@ export default function AppointmentReminderSettingsCard({
   const [saving, setSaving] = useState<boolean>(false);
 
   useEffect(() => {
-    if (settings) {
-      setEnableAppointmentReminders(settings.enableAppointmentReminders ?? true);
-      setAppointmentReminder24hEnabled(settings.appointmentReminder24hEnabled ?? true);
-      setAppointmentReminder2hEnabled(settings.appointmentReminder2hEnabled ?? true);
-      setEnableStaffAppointmentNotifications(settings.enableStaffAppointmentNotifications ?? true);
-      setEnableStaffMorningDigest(settings.enableStaffMorningDigest ?? true);
-      setEnableStaffPreSlotReminders(settings.enableStaffPreSlotReminders ?? true);
-      setEnableStaffOverdueAlerts(settings.enableStaffOverdueAlerts ?? true);
-    }
+    if (!settings) return;
+    setEnableAppointmentReminders(settings.enableAppointmentReminders ?? true);
+    setAppointmentReminder24hEnabled(settings.appointmentReminder24hEnabled ?? true);
+    setAppointmentReminder2hEnabled(settings.appointmentReminder2hEnabled ?? true);
+    setEnableStaffAppointmentNotifications(settings.enableStaffAppointmentNotifications ?? true);
+    setEnableStaffMorningDigest(settings.enableStaffMorningDigest ?? true);
+    setEnableStaffPreSlotReminders(settings.enableStaffPreSlotReminders ?? true);
+    setEnableStaffOverdueAlerts(settings.enableStaffOverdueAlerts ?? true);
   }, [settings]);
 
   const isDirty = useMemo(() => {
@@ -129,43 +126,37 @@ export default function AppointmentReminderSettingsCard({
       testID="appointment-reminder-settings-card"
     >
       <CardHeader
+        icon="calendarCheck"
         title="Appointment Push Reminders & Alerts"
-        subtitle="Configure automated scheduled 24h/2h patient advance reminders and staff calendar notifications"
-        rightAction={
-          <Badge
-            label={enableAppointmentReminders ? 'Reminders Active' : 'Reminders Disabled'}
-            variant={enableAppointmentReminders ? 'success' : 'neutral'}
-          />
-        }
+        subtitle="Manage automatic 24-hour and 2-hour patient reminders and staff schedule alerts"
       />
       <CardContent>
         {showSkeletons ? (
           <SkeletonList rows={4} />
         ) : (
           <View style={styles.container}>
-            {/* Master Toggle */}
+            {/* Group 1: Patient Reminders */}
             <View style={styles.toggleRow}>
               <View style={styles.toggleInfo}>
                 <View style={styles.titleWithIcon}>
-                  <Icon name="bell" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    Appointment Push Reminders & Alerts
+                  <Icon name="bell" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    Automatic Patient Appointment Reminders
                   </ThemedText>
                 </View>
-                <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.toggleSubtitle}>
-                  Enable automated background reminder scanning and mobile push notifications for scheduled appointments.
+                <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.toggleSubtitle}>
+                  Send automatic appointment reminders and mobile notifications before scheduled visits.
                 </ThemedText>
               </View>
               <View data-testid="switch-master-reminders" testID="switch-master-reminders">
-                <ToggleSwitch
+                <Switch
                   value={enableAppointmentReminders}
                   onValueChange={setEnableAppointmentReminders}
-                  accessibilityLabel="Toggle Automated Appointment Reminders"
+                  accessibilityLabel="Toggle Automatic Appointment Reminders"
                 />
               </View>
             </View>
 
-            {/* Advance Patient Reminders Sub-Group */}
             <View
               style={[
                 styles.subGroup,
@@ -175,30 +166,29 @@ export default function AppointmentReminderSettingsCard({
             >
               <View style={styles.subGroupHeader}>
                 <View style={styles.iconWrap}>
-                  <Icon name="calendar" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
+                  <Icon name="calendar" size={theme.sizes.iconSm} color={theme.colors.primary} />
                 </View>
                 <View style={styles.subGroupInfo}>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    Patient Advance Push Reminders
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    Patient Advance Reminders
                   </ThemedText>
-                  <ThemedText variant="small" color={theme.colors.textSecondary}>
-                    Granular automated alerts dispatched in advance of upcoming clinic visits.
+                  <ThemedText variant="caption" color={theme.colors.textMuted}>
+                    Choose when patients receive automatic reminders before their clinic visit.
                   </ThemedText>
                 </View>
               </View>
 
-              {/* 24-Hour Advance Reminder */}
               <View style={styles.subToggleRow}>
                 <View style={styles.toggleInfo}>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    24-Hour Advance Push Reminder
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    24-Hour Advance Reminder
                   </ThemedText>
-                  <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.toggleSubtitle}>
-                    Notify patients 24 hours prior to their scheduled appointment slot with visit details.
+                  <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.toggleSubtitle}>
+                    Remind patients 24 hours before their scheduled appointment with visit details.
                   </ThemedText>
                 </View>
                 <View data-testid="switch-reminder-24h" testID="switch-reminder-24h">
-                  <ToggleSwitch
+                  <Switch
                     value={appointmentReminder24hEnabled}
                     onValueChange={setAppointmentReminder24hEnabled}
                     disabled={!enableAppointmentReminders}
@@ -207,18 +197,17 @@ export default function AppointmentReminderSettingsCard({
                 </View>
               </View>
 
-              {/* 2-Hour Advance Reminder */}
               <View style={styles.subToggleRow}>
                 <View style={styles.toggleInfo}>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    2-Hour Advance Push Reminder
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    2-Hour Advance Reminder
                   </ThemedText>
-                  <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.toggleSubtitle}>
-                    Deliver an urgent same-day reminder alert 2 hours before the appointment time.
+                  <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.toggleSubtitle}>
+                    Send a same-day reminder 2 hours before the appointment time.
                   </ThemedText>
                 </View>
                 <View data-testid="switch-reminder-2h" testID="switch-reminder-2h">
-                  <ToggleSwitch
+                  <Switch
                     value={appointmentReminder2hEnabled}
                     onValueChange={setAppointmentReminder2hEnabled}
                     disabled={!enableAppointmentReminders}
@@ -228,21 +217,21 @@ export default function AppointmentReminderSettingsCard({
               </View>
             </View>
 
-            {/* Doctor & Staff Calendar Notifications */}
+            {/* Group 2: Clinician & Staff Schedule Alerts */}
             <View style={styles.toggleRow}>
               <View style={styles.toggleInfo}>
                 <View style={styles.titleWithIcon}>
-                  <Icon name="calendar" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    Doctor / Staff Calendar Notifications
+                  <Icon name="calendar" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    Doctor &amp; Staff Schedule Alerts
                   </ThemedText>
                 </View>
-                <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.toggleSubtitle}>
-                  Deliver in-clinic notification center alerts to attending physicians for booking updates, upcoming slots, and overdue appointments.
+                <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.toggleSubtitle}>
+                  Notify clinicians in the workstation for booking updates, upcoming visits, and overdue appointments.
                 </ThemedText>
               </View>
               <View data-testid="switch-staff-notifications" testID="switch-staff-notifications">
-                <ToggleSwitch
+                <Switch
                   value={enableStaffAppointmentNotifications}
                   onValueChange={setEnableStaffAppointmentNotifications}
                   accessibilityLabel="Toggle Doctor / Staff Calendar Notifications"
@@ -250,7 +239,6 @@ export default function AppointmentReminderSettingsCard({
               </View>
             </View>
 
-            {/* Granular Clinician Notification Cadence Sub-Group */}
             <View
               style={[
                 styles.subGroup,
@@ -260,30 +248,29 @@ export default function AppointmentReminderSettingsCard({
             >
               <View style={styles.subGroupHeader}>
                 <View style={styles.iconWrap}>
-                  <Icon name="clock" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
+                  <Icon name="clock" size={theme.sizes.iconSm} color={theme.colors.primary} />
                 </View>
                 <View style={styles.subGroupInfo}>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    Automated Clinician Notification Cadence
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    Clinician Schedule Alert Timing
                   </ThemedText>
-                  <ThemedText variant="small" color={theme.colors.textSecondary}>
-                    Granular alerts for daily schedule digests, pre-slot reminders, and overdue escalations.
+                  <ThemedText variant="caption" color={theme.colors.textMuted}>
+                    Choose which daily summaries, pre-visit prompts, and overdue alerts clinicians receive.
                   </ThemedText>
                 </View>
               </View>
 
-              {/* Day-of Morning Summary */}
               <View style={styles.subToggleRow}>
                 <View style={styles.toggleInfo}>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
                     Day-of Morning Summary (8:00 AM)
                   </ThemedText>
-                  <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.toggleSubtitle}>
-                    Send each physician a morning digest of today&apos;s scheduled visits, teleconsults, and pending confirmations.
+                  <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.toggleSubtitle}>
+                    Send each clinician a morning summary of today&apos;s scheduled visits and online consultations.
                   </ThemedText>
                 </View>
                 <View data-testid="switch-staff-morning-digest" testID="switch-staff-morning-digest">
-                  <ToggleSwitch
+                  <Switch
                     value={enableStaffMorningDigest}
                     onValueChange={setEnableStaffMorningDigest}
                     disabled={!enableStaffAppointmentNotifications}
@@ -292,18 +279,17 @@ export default function AppointmentReminderSettingsCard({
                 </View>
               </View>
 
-              {/* Pre-Appointment Reminder */}
               <View style={styles.subToggleRow}>
                 <View style={styles.toggleInfo}>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
                     Pre-Appointment Reminder (15 min before)
                   </ThemedText>
-                  <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.toggleSubtitle}>
-                    Alert the attending clinician 10–15 minutes before a slot starts so they can prepare or start teleconsultations on time.
+                  <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.toggleSubtitle}>
+                    Remind the attending clinician 10–15 minutes before an appointment starts.
                   </ThemedText>
                 </View>
                 <View data-testid="switch-staff-pre-slot" testID="switch-staff-pre-slot">
-                  <ToggleSwitch
+                  <Switch
                     value={enableStaffPreSlotReminders}
                     onValueChange={setEnableStaffPreSlotReminders}
                     disabled={!enableStaffAppointmentNotifications}
@@ -312,18 +298,17 @@ export default function AppointmentReminderSettingsCard({
                 </View>
               </View>
 
-              {/* Overdue Escalation Alert */}
               <View style={styles.subToggleRow}>
                 <View style={styles.toggleInfo}>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    Overdue Escalation Alert (15 min overdue)
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    Overdue Alert (15 min overdue)
                   </ThemedText>
-                  <ThemedText variant="small" color={theme.colors.textSecondary} style={styles.toggleSubtitle}>
-                    Send an urgent notification when a Pending or Confirmed appointment is 15+ minutes past its scheduled start time.
+                  <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.toggleSubtitle}>
+                    Alert staff when a pending or confirmed appointment is more than 15 minutes past start time.
                   </ThemedText>
                 </View>
                 <View data-testid="switch-staff-overdue" testID="switch-staff-overdue">
-                  <ToggleSwitch
+                  <Switch
                     value={enableStaffOverdueAlerts}
                     onValueChange={setEnableStaffOverdueAlerts}
                     disabled={!enableStaffAppointmentNotifications}
@@ -333,7 +318,6 @@ export default function AppointmentReminderSettingsCard({
               </View>
             </View>
 
-            {/* Save Button */}
             {isDirty || saving ? (
               <View style={styles.saveRow}>
                 <Button
@@ -366,7 +350,7 @@ const styles = StyleSheet.create({
   },
   toggleInfo: {
     flex: 1,
-    gap: 4,
+    gap: theme.spacing.xs,
   },
   titleWithIcon: {
     flexDirection: 'row',
@@ -399,10 +383,11 @@ const styles = StyleSheet.create({
   iconWrap: {
     width: theme.sizes.controlSm,
     height: theme.sizes.controlSm,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.primaryLight,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.primarySubtle,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   subGroupInfo: {
     flex: 1,

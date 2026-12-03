@@ -328,30 +328,24 @@ describe('Milestone 5 Challenger Adversarial Stress Suite', () => {
     test('4.2: Audit AppointmentInspectionModal styles for touch target compliance', async () => {
       const inspectionModalCode = await Bun.file(path.join(appDir, 'components/calendar/AppointmentInspectionModal.tsx')).text();
       
-      const hasPolicyMinHeight = inspectionModalCode.includes('minHeight: theme.sizes.touchTarget');
-      expect(hasPolicyMinHeight).toBe(true);
+      const touchStyleMatch = inspectionModalCode.match(/touchTargetControl:\s*\{[\s\S]*?\}/);
+      expect(touchStyleMatch).not.toBeNull();
+      expect(touchStyleMatch![0]).toContain('minHeight: theme.sizes.touchTarget');
+      expect(touchStyleMatch![0]).toContain('minWidth: theme.sizes.touchTarget');
 
-      const hasTeleconsultBtnStyle = inspectionModalCode.includes('styles.btnTeleconsult');
-      expect(hasTeleconsultBtnStyle).toBe(true);
-      
-      const btnStyleMatch = inspectionModalCode.match(/btn:\s*\{[\s\S]*?\}/);
-      const btnTeleconsultStyleMatch = inspectionModalCode.match(/btnTeleconsult:\s*\{[\s\S]*?\}/);
-      const policySwitchBtnMatch = inspectionModalCode.match(/policySwitchBtn:\s*\{[\s\S]*?\}/);
-      
-      const btnHasMinHeight = btnStyleMatch ? btnStyleMatch[0].includes('touchTarget') || btnStyleMatch[0].includes('minHeight: 44') : false;
-      const btnTeleconsultHasMinHeight = btnTeleconsultStyleMatch ? btnTeleconsultStyleMatch[0].includes('touchTarget') || btnTeleconsultStyleMatch[0].includes('minHeight: 44') : false;
-      const btnTeleconsultHasMinWidth = btnTeleconsultStyleMatch ? btnTeleconsultStyleMatch[0].includes('touchTarget') || btnTeleconsultStyleMatch[0].includes('minWidth: 44') : false;
-      const policyHasMinWidth = policySwitchBtnMatch ? policySwitchBtnMatch[0].includes('touchTarget') || policySwitchBtnMatch[0].includes('minWidth: 44') : false;
+      const teleconsultBtnMatch = inspectionModalCode.match(/<Button[\s\S]*?testID="btn-drawer-teleconsult"[\s\S]*?\/>/);
+      const policyChipMatch = inspectionModalCode.match(/<Chip[\s\S]*?testID=\{`btn-switch-policy-\$\{pol\.toLowerCase\(\)\}`\}[\s\S]*?\/>/);
 
-      // EMPIRICAL VERIFICATION: styles.btn and styles.btnTeleconsult enforce minHeight: theme.sizes.touchTarget (44px)
-      expect(btnHasMinHeight || btnTeleconsultHasMinHeight).toBe(true);
-      expect(btnTeleconsultHasMinWidth).toBe(true);
-      expect(policyHasMinWidth).toBe(true);
+      // EMPIRICAL VERIFICATION: canonical Button and Chip teleconsult controls enforce 44x44px touchTargetControl
+      expect(teleconsultBtnMatch).not.toBeNull();
+      expect(teleconsultBtnMatch![0]).toContain('styles.touchTargetControl');
+      expect(policyChipMatch).not.toBeNull();
+      expect(policyChipMatch![0]).toContain('styles.touchTargetControl');
     });
 
-    test('4.3: Audit TeleconsultSettingsCard styles for touch target compliance', async () => {
+    test('4.3: Audit TeleconsultSettingsCard styles for touch target and segmented policy compliance', async () => {
       const code = await Bun.file(path.join(appDir, 'components/settings/cards/TeleconsultSettingsCard.tsx')).text();
-      expect(code.includes('optionPill: {')).toBe(true);
+      expect(code.includes('variant="segmented"')).toBe(true);
       expect(code.includes('minHeight: theme.sizes.touchTarget')).toBe(true);
       expect(code.includes('minWidth: theme.sizes.touchTarget')).toBe(true);
       expect(code.includes('saveButton:')).toBe(true);

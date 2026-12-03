@@ -19,32 +19,56 @@ public sealed record GetClinicPatientCountsQuery(
     Guid? StaffId = null,
     Guid? DoctorId = null,
     IReadOnlyList<Guid>? RoomIds = null,
-    DateOnly? QueueDate = null) : IRequest<PatientDirectoryCountsDto>;
+    DateOnly? QueueDate = null,
+    int? MinAge = null,
+    int? MaxAge = null,
+    string? Sex = null,
+    string? QueueStatus = null,
+    string? Coverage = null) : IRequest<PatientDirectoryCountsDto>;
 
 public sealed class GetClinicPatientCountsQueryHandler : IRequestHandler<GetClinicPatientCountsQuery, PatientDirectoryCountsDto>
 {
     private readonly IRepository<Patient> _patientRepo;
     private readonly IRepository<QueueItem>? _queueRepo;
     private readonly IRepository<ConsultationEncounter>? _encounterRepo;
+    private readonly IRepository<Invoice>? _invoiceRepo;
 
     public GetClinicPatientCountsQueryHandler(
         IRepository<Patient> patientRepo,
         IRepository<QueueItem>? queueRepo = null,
-        IRepository<ConsultationEncounter>? encounterRepo = null)
+        IRepository<ConsultationEncounter>? encounterRepo = null,
+        IRepository<Invoice>? invoiceRepo = null)
     {
         _patientRepo = patientRepo;
         _queueRepo = queueRepo;
         _encounterRepo = encounterRepo;
+        _invoiceRepo = invoiceRepo;
     }
 
     public async Task<PatientDirectoryCountsDto> Handle(GetClinicPatientCountsQuery request, CancellationToken ct)
     {
+        var tz = ClinicTimeZoneResolver.ResolveTimeZone("Asia/Manila");
+        var localToday = request.QueueDate ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
+
         IQueryable<Patient> baseQuery = _patientRepo.Query().AsNoTracking();
 
         baseQuery = baseQuery.WhereMatchesSearchTerm(request.SearchTerm);
+        baseQuery = GetClinicPatientsQueryHandler.ApplyDemographicAndCoverageFilters(
+            baseQuery,
+            request.MinAge,
+            request.MaxAge,
+            request.Sex,
+            request.Coverage,
+            localToday);
+        baseQuery = await GetClinicPatientsQueryHandler.ApplyQueueStatusFilterAsync(
+            baseQuery,
+            request.QueueStatus,
+            localToday,
+            _queueRepo,
+            _encounterRepo,
+            _invoiceRepo,
+            ct);
 
-        var tz = ClinicTimeZoneResolver.ResolveTimeZone("Asia/Manila");
-        var localToday = request.QueueDate ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
         var seniorCutoff = localToday.AddYears(-60);
         var effectiveStaffId = request.StaffId ?? request.DoctorId;
 
@@ -105,7 +129,7 @@ public sealed class GetClinicPatientCountsQueryHandler : IRequestHandler<GetClin
             var seniorPwdCount = await baseQuery.Where(p =>
                 (!string.IsNullOrWhiteSpace(p.SeniorCitizenId) && p.SeniorCitizenId.Trim().Length > 0) ||
                 (!string.IsNullOrWhiteSpace(p.PwdId) && p.PwdId.Trim().Length > 0) ||
-                p.DateOfBirth <= seniorCutoff)
+                (p.DateOfBirth.HasValue && p.DateOfBirth.Value <= seniorCutoff))
                 .CountAsync(ct);
 
             var list = await baseQuery.Select(p => p.CustomFields).ToListAsync(ct);
@@ -190,7 +214,7 @@ public sealed class GetClinicPatientCountsQueryHandler : IRequestHandler<GetClin
                 g.Count(p =>
                     (!string.IsNullOrWhiteSpace(p.SeniorCitizenId) && p.SeniorCitizenId.Trim().Length > 0) ||
                     (!string.IsNullOrWhiteSpace(p.PwdId) && p.PwdId.Trim().Length > 0) ||
-                    p.DateOfBirth <= seniorCutoff),
+                    (p.DateOfBirth.HasValue && p.DateOfBirth.Value <= seniorCutoff)),
                 !hasStaff ? 0 : g.Count(p =>
                     (relatedPatientIds.Count > 0 && relatedPatientIds.Contains(p.Id)) ||
                     p.Vitals.Any(v => !v.IsDeleted && v.NurseId == staffId) ||

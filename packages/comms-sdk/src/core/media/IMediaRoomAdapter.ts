@@ -11,6 +11,8 @@ export interface RemoteMediaParticipant {
   isAudioEnabled: boolean;
   isVideoEnabled: boolean;
   isScreenSharing: boolean;
+  isSpeaking?: boolean;
+  audioLevel?: number;
   joinedAt?: Date;
   videoTrack?: unknown;
   audioTrack?: unknown;
@@ -37,6 +39,7 @@ export type MediaAdapterEventType =
   | 'trackSubscribed'
   | 'trackUnsubscribed'
   | 'localTrackChanged'
+  | 'activeSpeakersChanged'
   | 'networkQualityChanged'
   | 'dataMessageReceived'
   | 'error';
@@ -59,7 +62,10 @@ export interface IMediaRoomAdapter {
   getRemoteVideoTrack(participantIdentity?: string): unknown | null;
   getRemoteAudioTrack(participantIdentity?: string): unknown | null;
   getRemoteParticipants(): RemoteMediaParticipant[];
+  getActiveSpeakerIdentities?(): string[];
+  isLocalSpeaking?(): boolean;
   getRecordingStream(): MediaStream | null;
+  releaseRecordingStream?(): void;
   getNetworkQuality?(): 'excellent' | 'good' | 'poor' | 'reconnecting';
   sendDataMessage?(payload: string): Promise<void>;
   on(event: MediaAdapterEventType, listener: MediaEventListener): () => void;

@@ -1224,7 +1224,7 @@ describe('Milestone 3: Clinic Workstation Command Palette UX & Deep Navigation',
         }),
       );
 
-      expect(desktopHtml).toContain('Search records...');
+      expect(desktopHtml).toContain('Search patients, visits...');
       expect(desktopHtml).toContain('Search clinic records and settings (Cmd+K)');
     });
 
@@ -1269,7 +1269,9 @@ describe('Milestone 3: Clinic Workstation Command Palette UX & Deep Navigation',
         }),
       );
 
-      expect(html).toContain('data-component="Animated.View"');
+      expect(html).toContain('role="progressbar"');
+      expect(html).toContain('clinicezSkeletonShimmer');
+      expect((html.match(/aria-label="Loading"/g) || []).length).toBe(5);
     });
   });
 
@@ -1408,7 +1410,7 @@ describe('Milestone 3: Clinic Workstation Command Palette UX & Deep Navigation',
         }),
       );
 
-      expect(html).toContain('Search records...');
+      expect(html).toContain('Search patients, visits...');
       expect(html).toContain('Search clinic records and settings (Cmd+K)');
     });
   });

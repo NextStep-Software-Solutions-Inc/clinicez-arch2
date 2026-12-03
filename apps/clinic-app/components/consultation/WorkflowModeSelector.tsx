@@ -1,8 +1,10 @@
 import React from 'react';
-import { View, StyleSheet, TouchableOpacity } from 'react-native';
-import ThemedText from '../ui/ThemedText';
+import { View, StyleSheet } from 'react-native';
+import { Card, CardHeader } from '../ui/Card';
+import Tabs, { type TabOption } from '../ui/Tabs';
+import Badge from '../ui/Badge';
+import Chip from '../ui/Chip';
 import Button from '../ui/Button';
-import Icon from '../ui/Icon';
 import Input from '../ui/Input';
 import { theme } from '../../constants/theme';
 import type { VisitWorkflowMode } from '../../services/clinicService';
@@ -21,6 +23,23 @@ export interface WorkflowModeSelectorProps {
   draftSavedAtLabel?: string | null;
   onRetryDraftSave?: () => void;
 }
+
+const WORKFLOW_MODE_OPTIONS: ReadonlyArray<TabOption<VisitWorkflowMode>> = [
+  {
+    value: 'Regular',
+    label: 'Regular Consultation',
+    icon: 'consultations',
+    tooltip: 'Standard EHR clinical consultation (Cash, HMO, Corporate, Walk-in)',
+    testID: 'workflow-mode-regular',
+  },
+  {
+    value: 'YakapAvailment',
+    label: 'Yakap Availment',
+    icon: 'yakap',
+    tooltip: 'PhilHealth YAKAP 2.0 statutory consultation encounter with full audit trail',
+    testID: 'workflow-mode-yakap',
+  },
+];
 
 export default function WorkflowModeSelector({
   mode,
@@ -43,18 +62,10 @@ export default function WorkflowModeSelector({
     if (draftSaveStatus === 'saving') {
       return (
         <View
-          style={[styles.draftPill, styles.draftPillSaving]}
           testID="workflow-draft-status-indicator"
           accessibilityLiveRegion="polite"
         >
-          <Icon
-            name="clock"
-            size={theme.sizes.iconSm}
-            color={theme.colors.textSecondary}
-          />
-          <ThemedText variant="caption" color={theme.colors.textSecondary}>
-            Saving draft...
-          </ThemedText>
+          <Badge label="Saving draft..." variant="neutral" size="sm" icon="clock" />
         </View>
       );
     }
@@ -65,38 +76,24 @@ export default function WorkflowModeSelector({
         : 'Draft save failed';
       if (onRetryDraftSave) {
         return (
-          <TouchableOpacity
-            onPress={onRetryDraftSave}
-            style={[styles.draftPill, styles.draftPillError]}
+          <Chip
             testID="workflow-draft-status-indicator"
-            accessibilityRole="button"
+            label={label}
+            active
+            tone="danger"
+            size="sm"
+            icon="alertCircle"
+            onPress={onRetryDraftSave}
             accessibilityLabel="Retry saving consultation draft"
-          >
-            <Icon
-              name="alertCircle"
-              size={theme.sizes.iconSm}
-              color={theme.colors.emergency}
-            />
-            <ThemedText variant="caption" color={theme.colors.emergencyText}>
-              {label}
-            </ThemedText>
-          </TouchableOpacity>
+          />
         );
       }
       return (
         <View
-          style={[styles.draftPill, styles.draftPillError]}
           testID="workflow-draft-status-indicator"
           accessibilityLiveRegion="polite"
         >
-          <Icon
-            name="alertCircle"
-            size={theme.sizes.iconSm}
-            color={theme.colors.emergency}
-          />
-          <ThemedText variant="caption" color={theme.colors.emergencyText}>
-            {label}
-          </ThemedText>
+          <Badge label={label} variant="emergency" size="sm" icon="alertCircle" />
         </View>
       );
     }
@@ -106,102 +103,67 @@ export default function WorkflowModeSelector({
       : 'Saved as draft';
     return (
       <View
-        style={[styles.draftPill, styles.draftPillSaved]}
         testID="workflow-draft-status-indicator"
         accessibilityLiveRegion="polite"
       >
-        <Icon
-          name="checkCircle"
-          size={theme.sizes.iconSm}
-          color={theme.colors.success}
-        />
-        <ThemedText variant="caption" color={theme.colors.successText}>
-          {savedText}
-        </ThemedText>
+        <Badge label={savedText} variant="success" size="sm" icon="checkCircle" />
       </View>
     );
   };
 
   return (
-    <View style={styles.container}>
-      <View style={styles.headerRow}>
-        <View style={styles.titleArea}>
-          <ThemedText variant="bodyBold">Clinical Workflow Mode</ThemedText>
-          <ThemedText variant="small" color={theme.colors.textSecondary}>
-            {isYakap
-              ? 'PhilHealth YAKAP 2.0 statutory consultation encounter with full audit trail'
-              : 'Standard EHR clinical consultation (Cash, HMO, Corporate, Walk-in)'}
-          </ThemedText>
-        </View>
-        {showDraftIndicator || onToggleExpand ? (
-          <View style={styles.headerActions}>
-            {renderDraftIndicator()}
-            {onToggleExpand ? (
-              <Button
-                iconOnly
-                icon={isExpanded ? 'layoutSplit' : 'maximize'}
-                variant="secondary"
-                size="sm"
-                onPress={onToggleExpand}
-                accessibilityLabel={
-                  isExpanded
-                    ? 'Switch back to 2-column split pane'
-                    : 'Expand consultation workspace'
-                }
-                testID={
-                  isExpanded
-                    ? 'toggle-split-pane-btn'
-                    : 'expand-consultation-workspace-btn'
-                }
-              />
-            ) : null}
-          </View>
-        ) : null}
-      </View>
+    <Card style={styles.container}>
+      <CardHeader
+        title="Clinical Workflow Mode"
+        icon="workflow"
+        subtitle={
+          isYakap
+            ? 'PhilHealth YAKAP 2.0 statutory consultation encounter with full audit trail'
+            : 'Standard EHR clinical consultation (Cash, HMO, Corporate, Walk-in)'
+        }
+        rightAction={
+          showDraftIndicator || onToggleExpand ? (
+            <View style={styles.headerActions}>
+              {renderDraftIndicator()}
+              {onToggleExpand ? (
+                <Button
+                  iconOnly
+                  icon={isExpanded ? 'layoutSplit' : 'maximize'}
+                  variant="ghost"
+                  size="sm"
+                  onPress={onToggleExpand}
+                  tooltip={
+                    isExpanded
+                      ? 'Switch back to 2-column split pane'
+                      : 'Expand consultation workspace'
+                  }
+                  accessibilityLabel={
+                    isExpanded
+                      ? 'Switch back to 2-column split pane'
+                      : 'Expand consultation workspace'
+                  }
+                  testID={
+                    isExpanded
+                      ? 'toggle-split-pane-btn'
+                      : 'expand-consultation-workspace-btn'
+                  }
+                />
+              ) : null}
+            </View>
+          ) : undefined
+        }
+      />
 
-      <View style={styles.toggleContainer}>
-        <TouchableOpacity
-          disabled={disabled}
-          onPress={() => onChange('Regular')}
-          style={[
-            styles.toggleBtn,
-            !isYakap && styles.activeRegularBtn,
-          ]}
-        >
-          <Icon
-            name="file"
-            size={theme.sizes.iconSm}
-            color={!isYakap ? theme.colors.primary : theme.colors.textSecondary}
-          />
-          <ThemedText
-            variant="smallBold"
-            color={!isYakap ? theme.colors.primary : theme.colors.textSecondary}
-          >
-            Regular Consultation
-          </ThemedText>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          disabled={disabled}
-          onPress={() => onChange('YakapAvailment')}
-          style={[
-            styles.toggleBtn,
-            isYakap && styles.activeYakapBtn,
-          ]}
-        >
-          <Icon
-            name="shield"
-            size={theme.sizes.iconSm}
-            color={isYakap ? theme.colors.onPrimary : theme.colors.textSecondary}
-          />
-          <ThemedText
-            variant="smallBold"
-            color={isYakap ? theme.colors.onPrimary : theme.colors.textSecondary}
-          >
-            Yakap Availment
-          </ThemedText>
-        </TouchableOpacity>
-      </View>
+      <Tabs<VisitWorkflowMode>
+        variant="segmented"
+        fullWidth
+        options={WORKFLOW_MODE_OPTIONS}
+        value={mode}
+        onChange={onChange}
+        disabled={disabled}
+        accessibilityLabel="Clinical Workflow Mode"
+        testID="workflow-mode-tabs"
+      />
 
       {isYakap && onChangeAtc ? (
         <View style={styles.atcSection}>
@@ -214,30 +176,13 @@ export default function WorkflowModeSelector({
           />
         </View>
       ) : null}
-    </View>
+    </Card>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radii.lg,
-    borderWidth: theme.sizes.borderWidth,
-    padding: theme.spacing.md,
-    gap: theme.spacing.sm,
     width: '100%',
-  },
-  headerRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: theme.spacing.sm,
-  },
-  titleArea: {
-    flex: 1,
-    minWidth: 220,
   },
   headerActions: {
     flexDirection: 'row',
@@ -246,55 +191,6 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     gap: theme.spacing.sm,
     flexShrink: 0,
-  },
-  draftPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-  },
-  draftPillSaved: {
-    backgroundColor: theme.colors.successBg,
-    borderColor: theme.colors.successBorder,
-  },
-  draftPillSaving: {
-    backgroundColor: theme.colors.surfaceMuted,
-    borderColor: theme.colors.border,
-  },
-  draftPillError: {
-    backgroundColor: theme.colors.emergencySubtle,
-    borderColor: theme.colors.emergencyBorder,
-  },
-  toggleContainer: {
-    flexDirection: 'row',
-    backgroundColor: theme.colors.surfaceMuted,
-    borderRadius: theme.radii.md,
-    padding: theme.spacing.xs,
-  },
-  toggleBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: theme.spacing.sm,
-    gap: theme.spacing.xs,
-  },
-  activeRegularBtn: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.sm,
-    borderColor: theme.colors.border,
-    borderWidth: theme.sizes.borderWidth,
-    ...theme.shadows.sm,
-  },
-  activeYakapBtn: {
-    backgroundColor: theme.colors.primary,
-    borderRadius: theme.radii.sm,
-    borderColor: theme.colors.primaryDark,
-    borderWidth: theme.sizes.borderWidth,
-    ...theme.shadows.brandSubtle,
   },
   atcSection: {
     paddingTop: theme.spacing.xs,

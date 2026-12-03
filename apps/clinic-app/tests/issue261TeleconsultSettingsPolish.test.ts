@@ -293,6 +293,9 @@ const createMockComponent = (name: string) => {
     placeholderTextColor: _placeholderTextColor,
     numberOfLines: _numberOfLines,
     ellipsizeMode: _ellipsizeMode,
+    hitSlop: _hitSlop,
+    dataSet: _dataSet,
+    ref: _ref,
     ...props
   }: any) => {
     const resolvedStyle = flattenStyle(style);
@@ -454,12 +457,12 @@ describe('Issue #261: TeleconsultSettingsCard Polish & Recording-Disabled State'
   test('1. Recording Policy option metadata formats WorkspaceVaultOnly and Both cleanly while preserving API enum IDs', () => {
     expect(RECORDING_POLICY_OPTIONS.map((o: any) => ({ id: o.id, label: o.label }))).toEqual([
       { id: 'Disabled', label: 'Disabled' },
-      { id: 'WorkspaceVaultOnly', label: 'Workspace Vault Only' },
-      { id: 'Both', label: 'Clinic Vault & Patient' },
+      { id: 'WorkspaceVaultOnly', label: 'Clinic Records Only' },
+      { id: 'Both', label: 'Clinic Records & Patient' },
     ]);
 
     expect(getRecordingPolicyDescription('Disabled')).toContain('not recorded');
-    expect(getRecordingPolicyDescription('WorkspaceVaultOnly')).toContain('workspace vault');
+    expect(getRecordingPolicyDescription('WorkspaceVaultOnly')).toContain('clinic records');
     expect(getRecordingPolicyDescription('Both')).toContain('patient');
   });
 
@@ -468,19 +471,24 @@ describe('Issue #261: TeleconsultSettingsCard Polish & Recording-Disabled State'
       React.createElement(TeleconsultSettingsCard, { settings: baseSettings })
     );
 
-    // Human-readable pill buttons inside setting-recording-policy (while hidden accessibilityValue retains enum)
-    const recordingPolicyPills = markup.match(/<button[^>]*aria-label="Recording policy [^"]+"[\s\S]*?<\/button>/g) || [];
-    expect(recordingPolicyPills.length).toBe(3);
-    const pillsMarkup = recordingPolicyPills.join('\n');
-    expect(pillsMarkup).toContain('>Disabled<');
-    expect(pillsMarkup).toContain('>Workspace Vault Only<');
-    expect(pillsMarkup).toContain('>Clinic Vault &amp; Patient<');
-    expect(pillsMarkup).not.toContain('>WorkspaceVaultOnly<');
-    expect(pillsMarkup).not.toContain('>Both<');
+    // Human-readable segmented tabs inside setting-recording-policy (while hidden accessibilityValue retains enum)
+    const recordingPolicyTabs = markup.match(/<button[^>]*data-testid="recording-policy-[^"]+"[\s\S]*?<\/button>/g) || [];
+    expect(recordingPolicyTabs.length).toBe(3);
+    const tabsMarkup = recordingPolicyTabs.join('\n');
+    expect(tabsMarkup).toContain('>Disabled<');
+    expect(tabsMarkup).toContain('>Clinic Records Only<');
+    expect(tabsMarkup).toContain('>Clinic Records &amp; Patient<');
+    expect(tabsMarkup).not.toContain('>WorkspaceVaultOnly<');
+    expect(tabsMarkup).not.toContain('>Both<');
 
     // Plain-language Recording Policy description & active helper copy
     expect(markup).toContain('Controls encrypted video recording storage during teleconsultations');
     expect(markup).not.toContain('CMK AES-256-GCM');
+    expect(markup).not.toContain('Sovereign Telehealth');
+    expect(markup).not.toContain('Media Vault');
+    expect(markup).toContain('Online Video Consultations');
+    expect(markup).toContain('Both-Party Recording Consent');
+    expect(markup).toContain('Legal Hold Protection');
     expect(markup).toContain('data-testid="recording-policy-helper"');
 
     // Footer uses clean wording
@@ -565,7 +573,7 @@ describe('Issue #261: TeleconsultSettingsCard Polish & Recording-Disabled State'
     }
   });
 
-  test('5. Clicking "Workspace Vault Only" persists WorkspaceVaultOnly enum and toggling Disabled live-mutes dependent controls', async () => {
+  test('5. Clicking "Clinic Records Only" persists WorkspaceVaultOnly enum and toggling Disabled live-mutes dependent controls', async () => {
     const savedPayloads: any[] = [];
     (clinicService as any).updateSettings = async (payload: any) => {
       savedPayloads.push(payload);
@@ -583,12 +591,12 @@ describe('Issue #261: TeleconsultSettingsCard Polish & Recording-Disabled State'
           expect(recGroupBefore?.getAttribute('data-pointer-events')).toBe('none');
           expect(container.querySelector('[data-testid="recording-dependent-disabled-note"]')).not.toBeNull();
 
-          // Click "Workspace Vault Only" pill
-          const vaultPill = container.querySelector('[aria-label="Recording policy Workspace Vault Only"]');
-          expect(vaultPill).not.toBeNull();
+          // Click "Clinic Records Only" segmented tab
+          const vaultTab = container.querySelector('[data-testid="recording-policy-WorkspaceVaultOnly"]');
+          expect(vaultTab).not.toBeNull();
 
           await React.act(async () => {
-            (vaultPill as any)._onPress?.();
+            (vaultTab as any)._onPress?.();
             await flushMicrotasks();
           });
 
@@ -672,12 +680,83 @@ describe('Issue #261: TeleconsultSettingsCard Polish & Recording-Disabled State'
     }
   });
 
-  test('7. Design-token compliance: zero hardcoded hex color literals in TeleconsultSettingsCard.tsx', () => {
-    const source = fs.readFileSync(
-      path.resolve(__dirname, '../components/settings/cards/TeleconsultSettingsCard.tsx'),
-      'utf8'
-    );
-    const hexMatches = source.match(/#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/g) || [];
-    expect(hexMatches).toEqual([]);
+  test('7. Design-token compliance: zero hardcoded hex color literals in TeleconsultSettingsCard and extracted modules', () => {
+    const files = [
+      '../components/settings/cards/TeleconsultSettingsCard.tsx',
+      '../components/settings/cards/teleconsult/teleconsultSettingsConfig.ts',
+      '../components/settings/cards/teleconsult/useTeleconsultAutoSave.ts',
+      '../components/settings/cards/teleconsult/TeleconsultRecordingSection.tsx',
+    ];
+    for (const rel of files) {
+      const source = fs.readFileSync(path.resolve(__dirname, rel), 'utf8');
+      const hexMatches = source.match(/#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/g) || [];
+      expect(hexMatches).toEqual([]);
+    }
+  });
+
+  test('8. Strict validation blocks auto-save on invalid fee (-50, empty, abc) and invalid retention days (-5, 0, empty)', async () => {
+    const savedPayloads: any[] = [];
+    (clinicService as any).updateSettings = async (payload: any) => {
+      savedPayloads.push(payload);
+      return [{ ...baseSettings, ...payload }, null];
+    };
+
+    try {
+      await mountCard(
+        React.createElement(TeleconsultSettingsCard, { settings: baseSettings }),
+        async ({ container }) => {
+          const statusNode = container.querySelector('[data-testid="teleconsult-autosave-status"]');
+          const feeInput = container.querySelector('[aria-label="Default Consultation Fee in Philippine Pesos"]');
+          const retentionInput = container.querySelector('[aria-label="Recording Retention Policy in Days"]');
+          expect(feeInput).not.toBeNull();
+          expect(retentionInput).not.toBeNull();
+
+          for (const badFee of ['-50', '', 'abc', '600000']) {
+            await React.act(async () => {
+              (feeInput as any)._onChangeText?.(badFee);
+              await flushMicrotasks();
+            });
+            expect(statusNode?.textContent).toContain('Fix highlighted fields');
+          }
+
+          await React.act(async () => {
+            await new Promise((r) => setTimeout(r, 700));
+          });
+          expect(savedPayloads.length).toBe(0);
+
+          // Fix fee back to baseline 400 and test invalid retention days
+          await React.act(async () => {
+            (feeInput as any)._onChangeText?.('400');
+            await flushMicrotasks();
+          });
+
+          for (const badDays of ['-5', '0', '', '4000']) {
+            await React.act(async () => {
+              (retentionInput as any)._onChangeText?.(badDays);
+              await flushMicrotasks();
+            });
+            expect(statusNode?.textContent).toContain('Fix highlighted fields');
+          }
+
+          await React.act(async () => {
+            await new Promise((r) => setTimeout(r, 700));
+          });
+          expect(savedPayloads.length).toBe(0);
+
+          // Enter valid retention days (120) -> auto-save fires cleanly
+          await React.act(async () => {
+            (retentionInput as any)._onChangeText?.('120');
+            await flushMicrotasks();
+          });
+          await React.act(async () => {
+            await new Promise((r) => setTimeout(r, 700));
+          });
+          expect(savedPayloads.length).toBe(1);
+          expect(savedPayloads[0].teleconsultRecordingRetentionDays).toBe(120);
+        }
+      );
+    } finally {
+      clinicService.updateSettings = originalUpdateSettings;
+    }
   });
 });

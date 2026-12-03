@@ -5,6 +5,7 @@ using System.Text.Json;
 using ClinicEz.Clinic.Application.Features.Yakap.DTOs;
 using ClinicEz.Clinic.Application.Features.Yakap.Services;
 using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Shared.Common;
 
 namespace ClinicEz.Clinic.Application.Features.Yakap.WireBuilders;
 
@@ -96,7 +97,7 @@ public sealed class YakapDiagnosticResultsWireBuilder : IYakapWireBuilder<YakapD
             {
                 ["pReportId"] = r.ReportId?.ToString() ?? r.Id.ToString(),
                 ["pFileName"] = r.FileName?.Trim() ?? string.Empty,
-                ["pFindingSummary"] = r.ReviewRemarks?.Trim() ?? r.Notes?.Trim() ?? string.Empty,
+                ["pFindingSummary"] = MarkdownTextHelper.ToPlainTextOrNull(r.ReviewRemarks) ?? MarkdownTextHelper.ToPlainText(r.Notes),
                 ["pStatus"] = r.Verification.ToString().ToUpperInvariant()
             }).ToList();
         }

@@ -390,7 +390,7 @@ describe('Adversarial Medical Chart Workstation Layouts Refinement (Round 1)', (
 
       expect(markup).toContain('aria-label="Medical Chart Drawer for Maria Dela Cruz"');
       expect(markup).toContain('aria-label="Close Drawer"');
-      expect(markup).toContain('Click to close &amp; return to queue');
+      expect(markup).toContain('Click to close chart');
     });
 
     test('ADV-R3-2: SplitPaneChartLayout renders canvas header and sidebar rail with quick footer', () => {

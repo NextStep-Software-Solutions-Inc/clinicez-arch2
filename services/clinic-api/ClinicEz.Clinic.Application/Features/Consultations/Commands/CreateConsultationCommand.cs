@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Features.Consultations.DTOs;
 using ClinicEz.Clinic.Application.Features.Prescriptions.DTOs;
 using ClinicEz.Clinic.Domain.Common;
@@ -144,7 +145,18 @@ public sealed class CreateConsultationCommandHandler : IRequestHandler<CreateCon
         _recordingSessionRepository = recordingSessionRepository;
     }
 
-    public async Task<ConsultationEncounterDto> Handle(CreateConsultationCommand request, CancellationToken cancellationToken)
+    public Task<ConsultationEncounterDto> Handle(CreateConsultationCommand request, CancellationToken cancellationToken)
+    {
+        if (!request.QueueItemId.HasValue)
+        {
+            return HandleCoreAsync(request, cancellationToken);
+        }
+
+        var key = ClinicConcurrencyGate.QueueItemWriteKey(_clinicContext.ClinicId, request.QueueItemId.Value);
+        return ClinicConcurrencyGate.ExecuteAsync(key, () => HandleCoreAsync(request, cancellationToken), cancellationToken);
+    }
+
+    private async Task<ConsultationEncounterDto> HandleCoreAsync(CreateConsultationCommand request, CancellationToken cancellationToken)
     {
         string? doctorPrc = NullIfWhiteSpace(request.DoctorPrcLicense);
         string? doctorPtr = NullIfWhiteSpace(request.DoctorPtr);

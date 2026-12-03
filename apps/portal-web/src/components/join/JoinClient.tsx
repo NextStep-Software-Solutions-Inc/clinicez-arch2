@@ -22,6 +22,7 @@ import {
   Smartphone,
 } from "lucide-react";
 import { useUser, SignInButton, useAuth } from "@clerk/nextjs";
+import { publicRoutes } from "@shared/safe";
 import { SelectField } from "@/components/ui/select";
 import {
   type PatientJoinRequestedPayload,
@@ -56,6 +57,7 @@ interface JoinClientProps {
   facilityName: string;
   facilityAddress?: string;
   initialJoinCode?: string;
+  requiresJoinCode?: boolean;
 }
 
 const ALLERGY_QUICK_PICKS: Record<PatientJoinAllergyItem["category"], string[]> = {
@@ -73,12 +75,15 @@ export default function JoinClient({
   facilityName,
   facilityAddress,
   initialJoinCode,
+  requiresJoinCode = true,
 }: JoinClientProps) {
   // Join Code Gating State
   const [joinCode, setJoinCode] = useState<string | undefined>(
     initialJoinCode ? initialJoinCode.toUpperCase() : undefined
   );
-  const [isJoinCodeModalOpen, setIsJoinCodeModalOpen] = useState(!initialJoinCode);
+  const [isJoinCodeModalOpen, setIsJoinCodeModalOpen] = useState(
+    requiresJoinCode && !initialJoinCode
+  );
 
   // Form State: Demographics
   const [firstName, setFirstName] = useState("");
@@ -366,7 +371,7 @@ export default function JoinClient({
     e.preventDefault();
     setFormError(null);
 
-    if (!joinCode) {
+    if (requiresJoinCode && !joinCode) {
       setIsJoinCodeModalOpen(true);
       return;
     }
@@ -434,7 +439,7 @@ export default function JoinClient({
       joinRequestId: crypto.randomUUID(),
       tenantSlug,
       facilitySlug,
-      joinCode,
+      joinCode: joinCode ?? "",
       firstName: firstName.trim(),
       middleName: middleName.trim() || undefined,
       lastName: lastName.trim(),
@@ -576,7 +581,7 @@ export default function JoinClient({
     <div className="min-h-screen bg-background text-foreground flex flex-col justify-between p-4 sm:p-6 lg:p-8">
       {/* Join Code Prompt Modal */}
       <JoinCodeModal
-        isOpen={isJoinCodeModalOpen}
+        isOpen={requiresJoinCode && isJoinCodeModalOpen}
         onUnlock={(code) => {
           setJoinCode(code);
           setIsJoinCodeModalOpen(false);
@@ -636,7 +641,7 @@ export default function JoinClient({
               </div>
             </div>
             <a
-              href={`clinicez://join/${encodeURIComponent(joinCode)}`}
+              href={publicRoutes.mobileJoinDeepLink(joinCode)}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold rounded-xl text-xs transition-colors shrink-0 shadow-sm"
             >
               1-Tap Mobile Check-In

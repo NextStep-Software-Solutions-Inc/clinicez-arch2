@@ -48,9 +48,9 @@ export default function ImagingResultsScreen() {
             <ProfileReadOnlyField label="Imaging Type" value={item.imagingType} />
             <ProfileReadOnlyField label="Body Part" value={item.bodyPart} />
             <ProfileReadOnlyField label="Radiologist" value={item.radiologist} />
-            <ProfileReadOnlyField label="Findings" value={item.findings} />
-            <ProfileReadOnlyField label="Impression" value={item.impression} />
-            <ProfileReadOnlyField label="Recommendation" value={item.recommendation} />
+            <ProfileReadOnlyField label="Findings" value={item.findings} markdown />
+            <ProfileReadOnlyField label="Impression" value={item.impression} markdown />
+            <ProfileReadOnlyField label="Recommendation" value={item.recommendation} markdown />
             <ProfileReadOnlyField label="Clinic Source" value={getClinicName(item.clinicId) ?? item.orderingPhysician ?? null} />
             <ProfileReadOnlyField label="Ordered By" value={item.orderingPhysician} />
           </View>

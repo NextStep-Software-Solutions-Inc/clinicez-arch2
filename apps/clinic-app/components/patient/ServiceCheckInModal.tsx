@@ -27,6 +27,7 @@ import {
 } from '../../services/clinicService';
 import { useClinic } from '../../context/ClinicContext';
 import { notify } from '../../utils/feedback';
+import { useSingleFlight } from '../../hooks/useSingleFlight';
 import { printThermalQueueTicket } from '../../utils/printHelper';
 import {
   formatPatientDemographicsLine,
@@ -195,13 +196,13 @@ export function formatVisitTypeMeta(visitType?: string | null): {
       return { label: 'Routine Checkup', icon: 'stethoscope' };
     case 'AcuteIllnessConsultation':
     case 'Acute Illness Consultation':
-      return { label: 'Acute Illness Consultation', icon: 'activity' };
+      return { label: 'Acute Illness Consultation', icon: 'thermometer' };
     case 'ChronicDiseaseFollowUp':
     case 'Chronic Disease Follow-Up':
-      return { label: 'Chronic Disease Follow-Up', icon: 'refresh' };
+      return { label: 'Chronic Disease Follow-Up', icon: 'calendarSync' };
     case 'PreventiveHealthAssessment':
     case 'Preventive Health Assessment':
-      return { label: 'Preventive Health Assessment', icon: 'heartPulse' };
+      return { label: 'Preventive Health Assessment', icon: 'shieldPlus' };
     case 'UrgentCareVisit':
     case 'Urgent Care Visit':
       return { label: 'Urgent Care Visit', icon: 'emergency' };
@@ -291,7 +292,7 @@ export const VISIT_TYPE_OPTIONS: Array<{
   {
     visitType: 'AcuteIllnessConsultation',
     label: 'Acute Illness Consultation',
-    icon: 'activity',
+    icon: 'thermometer',
     hint: 'New symptoms, fever, cough, pain, or sudden illness',
     defaultPrefixRegular: 'Q',
     defaultPrefixPriority: 'SQ',
@@ -299,7 +300,7 @@ export const VISIT_TYPE_OPTIONS: Array<{
   {
     visitType: 'ChronicDiseaseFollowUp',
     label: 'Chronic Disease Follow-Up',
-    icon: 'refresh',
+    icon: 'calendarSync',
     hint: 'Ongoing condition monitoring, lab review, or refill',
     defaultPrefixRegular: 'F',
     defaultPrefixPriority: 'SF',
@@ -307,7 +308,7 @@ export const VISIT_TYPE_OPTIONS: Array<{
   {
     visitType: 'PreventiveHealthAssessment',
     label: 'Preventive Health Assessment',
-    icon: 'heartPulse',
+    icon: 'shieldPlus',
     hint: 'Standard checkup, APE, pre-employment, PhilHealth Annual Checkup, or vitals monitoring',
     defaultPrefixRegular: 'V',
     defaultPrefixPriority: 'SV',
@@ -335,6 +336,7 @@ export default function ServiceCheckInModal({
   initialConflictWarning,
 }: ServiceCheckInModalProps) {
   const { facilityName, letterhead } = useClinic();
+  const checkInFlight = useSingleFlight();
 
   // Priority series evaluation
   const isSeniorOrPwd = useMemo(() => isSeniorOrPwdEligible(patient), [patient]);
@@ -405,8 +407,14 @@ export default function ServiceCheckInModal({
     );
   }, [issuedTicket, patient, isPrioritySeries, letterhead, facilityName]);
 
-  // Submission handler
+  // Submission handler (synchronous single-flight lock prevents double-click duplicate tickets)
   const handleConfirm = async (overridePayload?: ServiceCheckInPayload, allowDuplicate = false) => {
+    await checkInFlight.run(async () => {
+      await handleConfirmCore(overridePayload, allowDuplicate);
+    });
+  };
+
+  const handleConfirmCore = async (overridePayload?: ServiceCheckInPayload, allowDuplicate = false) => {
     if (!patient || submitting) return;
 
     const visitConfig =
@@ -686,7 +694,7 @@ export default function ServiceCheckInModal({
         <Button
           title="Yes, add new ticket"
           variant="primary"
-          icon="ticket"
+          icon="ticketPlus"
           loading={submitting}
           onPress={() => handleConfirm(conflictWarning.payload, true)}
           testID="conflict-continue-button"

@@ -1,8 +1,11 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
+import { useClinic } from '../../context/ClinicContext';
 import { SkeletonList, ErrorState } from '../ui';
+import { AnimatedChartPanel } from './chartMotion';
 import ExecutiveSummaryTab from './ExecutiveSummaryTab';
+import { VitalsHistoryTab } from './vitals';
 import EncountersTimelineTab from './EncountersTimelineTab';
 import DiagnosticLabTab from './DiagnosticLabTab';
 import NursingProceduresTab from './NursingProceduresTab';
@@ -29,6 +32,7 @@ export default function ChartTabContentView(props: ChartLayoutProps) {
     onRefreshChart,
     onViewPrescriptionSlip,
     onOpenExternalDispense,
+    onResumeDraftConsultation,
     onViewLabSlip,
     onAttachExternalResult,
     onUploadDocument,
@@ -39,7 +43,12 @@ export default function ChartTabContentView(props: ChartLayoutProps) {
     onRecordAefi,
     onOrderProcedure,
     onOrderDiagnostic,
+    initialVitalsSection,
+    onVitalsSectionChange,
+    onNavigateToVitalsSection,
+    onPressRecordVitals,
   } = props;
+  const { letterhead } = useClinic();
 
   if (loadingChart && !patientChart) {
     return (
@@ -62,13 +71,28 @@ export default function ChartTabContentView(props: ChartLayoutProps) {
   }
 
   return (
-    <View style={styles.container}>
+    <AnimatedChartPanel key={activeTab} style={styles.container}>
       {activeTab === 'summary' && (
         <ExecutiveSummaryTab
           patient={patient}
           chart={patientChart}
           onNavigateTab={onTabChange}
+          onNavigateToVitalsSection={onNavigateToVitalsSection}
           onRefreshChart={onRefreshChart}
+        />
+      )}
+      {activeTab === 'vitals' && (
+        <VitalsHistoryTab
+          patient={patient}
+          patientId={patient?.id}
+          patientChart={patientChart}
+          loading={loadingChart}
+          error={chartError}
+          onRetry={onRefreshChart}
+          initialSection={initialVitalsSection}
+          onSectionChange={onVitalsSectionChange}
+          onPressRecordVitals={onPressRecordVitals}
+          letterhead={letterhead}
         />
       )}
       {activeTab === 'encounters' && (
@@ -76,8 +100,17 @@ export default function ChartTabContentView(props: ChartLayoutProps) {
           patient={patient}
           patientId={patient?.id}
           consultations={patientChart?.consultations || []}
+          draftConsultations={patientChart?.draftConsultations || []}
+          vitalsHistory={patientChart?.vitalsHistory}
+          latestNcdAssessment={patientChart?.latestNcdAssessment}
+          onCompareVitalsAndExams={() =>
+            onNavigateToVitalsSection
+              ? onNavigateToVitalsSection('physical_exam')
+              : onTabChange('vitals')
+          }
           onViewPrescriptionSlip={onViewPrescriptionSlip}
           onOpenExternalDispense={onOpenExternalDispense}
+          onResumeDraftConsultation={onResumeDraftConsultation}
           onRefreshChart={onRefreshChart}
         />
       )}
@@ -89,6 +122,11 @@ export default function ChartTabContentView(props: ChartLayoutProps) {
           onViewLabSlip={onViewLabSlip}
           onOpenLabSlip={(order: any) => onViewLabSlip?.(order.id)}
           onAttachExternalResult={onAttachExternalResult}
+          onViewLabTrends={() =>
+            onNavigateToVitalsSection
+              ? onNavigateToVitalsSection('labs_ncd')
+              : onTabChange('vitals')
+          }
           onRefreshChart={onRefreshChart}
           onOrderDiagnostic={onOrderDiagnostic}
         />
@@ -124,6 +162,11 @@ export default function ChartTabContentView(props: ChartLayoutProps) {
           socialHistory={patientChart?.socialHistory}
           reproductiveHistory={patientChart?.reproductiveHistory}
           latestNcdAssessment={patientChart?.latestNcdAssessment}
+          onViewRiskTrends={() =>
+            onNavigateToVitalsSection
+              ? onNavigateToVitalsSection('labs_ncd')
+              : onTabChange('vitals')
+          }
           onRefreshChart={onRefreshChart}
         />
       )}
@@ -163,7 +206,7 @@ export default function ChartTabContentView(props: ChartLayoutProps) {
           onRefreshChart={onRefreshChart}
         />
       )}
-    </View>
+    </AnimatedChartPanel>
   );
 }
 

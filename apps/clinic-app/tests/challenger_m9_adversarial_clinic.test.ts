@@ -423,13 +423,18 @@ describe('Challenger M9: Clinic Workstation UI/UX, Draggable Dock, Native PiP & 
     });
 
     it('3.6: Remote audio track attachment supports both LiveKit attach/detach and MediaStreamTrack', () => {
-      expect(modalSource).toContain('const remoteAudioTrack = mediaAdapter.getRemoteAudioTrack();');
-      expect(modalSource).toContain("typeof attachable.attach === 'function'");
-      expect(modalSource).toContain('attachable.attach(el)');
-      expect(modalSource).toContain('attachable.detach?.(el)');
-      expect(modalSource).toContain('remoteAudioTrack instanceof MediaStreamTrack');
-      expect(modalSource).toContain('el.srcObject = new MediaStream([remoteAudioTrack])');
-      expect(modalSource).toContain('el.srcObject = null');
+      const audioViewMatch = modalSource.match(
+        /const WebAudioTrackView[\s\S]*?return React\.createElement\('audio'[\s\S]*?\}\);/,
+      );
+      expect(audioViewMatch).not.toBeNull();
+      const audioViewBody = audioViewMatch![0];
+      expect(modalSource).toContain('const fallbackAudio = mediaAdapter.getRemoteAudioTrack();');
+      expect(audioViewBody).toContain("typeof attachable.attach === 'function'");
+      expect(audioViewBody).toContain('attachable.attach(el)');
+      expect(audioViewBody).toContain('attachable.detach?.(el)');
+      expect(audioViewBody).toContain('track instanceof MediaStreamTrack');
+      expect(audioViewBody).toContain('el.srcObject = new MediaStream([track])');
+      expect(audioViewBody).toContain('el.srcObject = null');
     });
 
     it('3.7: dockedBarContainer uses fixed positioning on Web so viewport coordinates stay aligned during scroll/drag', () => {
@@ -524,7 +529,7 @@ describe('Challenger M9: Clinic Workstation UI/UX, Draggable Dock, Native PiP & 
       expect(dockedTree![2]).toContain('{confirmEndCallDialog}');
 
       const fullScreenTree = modalSource.match(
-        /if \(isActuallyInCall && !isCallStageDocked\) \{([\s\S]*?)return \(\s*<View[^>]*testID="teleconsult-active-stage-container"[^>]*>([\s\S]*?)<\/View>\s*\);/,
+        /if \(isActuallyInCall && !isCallStageDocked\) \{([\s\S]*?)return \(\s*<View[^>]*testID="teleconsult-active-stage-container"[^>]*>([\s\S]*?)\n\s{6}<\/View>\s*\);/,
       );
       expect(fullScreenTree).not.toBeNull();
       expect(fullScreenTree![2]).toContain('{confirmEndCallDialog}');

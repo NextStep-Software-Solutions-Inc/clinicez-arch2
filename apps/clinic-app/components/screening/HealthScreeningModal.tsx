@@ -7,6 +7,7 @@ import {
   Input,
   Button,
   Badge,
+  Chip,
   Icon,
   ErrorState,
   SkeletonList,
@@ -16,7 +17,11 @@ import {
   validatePhilHealthPinMod11,
   type IconName,
 } from '../ui';
+import MarkdownEditor from '../ui/MarkdownEditor';
+import MarkdownText from '../ui/MarkdownText';
+import { stripMarkdownSingleLine } from '../../utils/markdown';
 import { notify } from '../../utils/feedback';
+import { useSingleFlight } from '../../hooks/useSingleFlight';
 import {
   formatPhilHealthServerError,
   isMissingPhilHealthConnectionUrlKnown,
@@ -98,6 +103,11 @@ import {
   normalizeContraceptiveMethod,
 } from '../../constants/reproductiveHealth';
 import { toIsoDateString } from '../../utils/formatDateTime';
+import {
+  extractStoredPackYearsFallback,
+  normalizeSmokingStatus,
+  resolveSmokingPackYears,
+} from '../../utils/socialHistorySmoking';
 import { openAvailmentSlipPdf } from '../../utils/philhealthSlip';
 import PatientIdentityCheckModal from '../patient/PatientIdentityCheckModal';
 import type { YakapStandingCheckDto } from '../../services/clinicService';
@@ -132,10 +142,10 @@ const STATION_STEPS: Array<{
   roleHint: string;
   icon: IconName;
 }> = [
-  { step: 1, title: 'Vitals & Vision', shortTitle: 'Vitals', roleHint: 'Nurse / Triage', icon: 'activity' },
-  { step: 2, title: 'History & Risk', shortTitle: 'History', roleHint: 'Intake & PhilPEN', icon: 'clipboard' },
-  { step: 3, title: 'Physical Exam & Labs', shortTitle: 'PE & Labs', roleHint: 'Physician', icon: 'stethoscope' },
-  { step: 4, title: 'Summary & Sign-Off', shortTitle: 'Sign-Off', roleHint: 'Disposition', icon: 'file' },
+  { step: 1, title: 'Vitals & Vision', shortTitle: 'Vitals', roleHint: 'Nurse / Triage', icon: 'heartPulse' },
+  { step: 2, title: 'History & Risk', shortTitle: 'History', roleHint: 'Intake & Risk', icon: 'clipboardCheck' },
+  { step: 3, title: 'Physical Exam & Labs', shortTitle: 'Exam & Labs', roleHint: 'Physician Exam', icon: 'stethoscope' },
+  { step: 4, title: 'Summary & Sign-Off', shortTitle: 'Sign-Off', roleHint: 'Outcome & Sign-Off', icon: 'fileBadge' },
 ];
 
 const HEALTH_SCREENING_DRAFT_PREFIX = 'clinicez_health_screening_draft:';
@@ -366,24 +376,67 @@ function parseChronicConditionsToPastMedicalItems(
   return items;
 }
 
-const REGULAR_PURPOSES: Array<{ value: HealthScreeningType; label: string }> = [
-  { value: 'AnnualPhysicalExam', label: 'Annual Physical Exam (APE)' },
-  { value: 'PreEmployment', label: 'Pre-Employment' },
-  { value: 'SchoolPhysical', label: 'School Physical' },
-  { value: 'RoutineWellness', label: 'Routine Wellness / NCD' },
-  { value: 'CommunityScreening', label: 'Community Screening' },
+const REGULAR_PURPOSES: Array<{ value: HealthScreeningType; label: string; icon: IconName }> = [
+  { value: 'AnnualPhysicalExam', label: 'Annual Physical Exam', icon: 'clipboardCheck' },
+  { value: 'PreEmployment', label: 'Pre-Employment', icon: 'briefcase' },
+  { value: 'SchoolPhysical', label: 'School Physical', icon: 'graduation' },
+  { value: 'RoutineWellness', label: 'Routine Wellness', icon: 'heartPulse' },
+  { value: 'CommunityScreening', label: 'Community Screening', icon: 'patients' },
 ];
 
 const DISPOSITION_OPTIONS: Array<{
   value: HealthScreeningDisposition;
   label: string;
   description: string;
+  icon: IconName;
 }> = [
-  { value: 'Cleared', label: 'Cleared', description: 'Fit / cleared with no acute restrictions' },
-  { value: 'ClearedWithAdvice', label: 'Cleared with Advice', description: 'Cleared with preventive lifestyle guidance' },
-  { value: 'ForWorkup', label: 'For Diagnostic Workup', description: 'Pending ordered labs or follow-up review' },
-  { value: 'EscalatedToConsultation', label: 'Escalate to MD Consultation', description: 'Convert visit to full physician consultation' },
+  {
+    value: 'Cleared',
+    label: 'Cleared',
+    description: 'Fit / cleared with no acute restrictions',
+    icon: 'checkCircle',
+  },
+  {
+    value: 'ClearedWithAdvice',
+    label: 'Cleared with Advice',
+    description: 'Cleared with preventive lifestyle guidance',
+    icon: 'heartHandshake',
+  },
+  {
+    value: 'ForWorkup',
+    label: 'For Diagnostic Workup',
+    description: 'Pending ordered labs or follow-up review',
+    icon: 'lab',
+  },
+  {
+    value: 'EscalatedToConsultation',
+    label: 'Escalate to Doctor Consultation',
+    description: 'Convert visit to full physician consultation',
+    icon: 'emergency',
+  },
 ];
+
+function formatDispositionLabel(value?: string | null): string {
+  const match = DISPOSITION_OPTIONS.find((opt) => opt.value === value);
+  return match ? match.label : value || 'Cleared';
+}
+
+function formatRiskBandLabel(band: RiskBandType, scorePercent: number): string {
+  switch (band) {
+    case 'BandA':
+      return `Low Risk (<10% · ${scorePercent}%)`;
+    case 'BandB':
+      return `Moderate Risk (10–19% · ${scorePercent}%)`;
+    case 'BandC':
+      return `High Risk (20–29% · ${scorePercent}%)`;
+    case 'BandD':
+      return `Very High Risk (30–39% · ${scorePercent}%)`;
+    case 'BandE':
+      return `Critical Risk (≥40% · ${scorePercent}%)`;
+    default:
+      return `${band} (${scorePercent}%)`;
+  }
+}
 
 function getDefaultFollowUpDate(): string {
   const next = new Date();
@@ -428,13 +481,13 @@ function createDefaultPeValues(): OrganSystemsExamValues {
 function getScreeningTypeLabel(type: HealthScreeningType): string {
   switch (type) {
     case 'AnnualPhysicalExam':
-      return 'Annual Physical Exam (APE)';
+      return 'Annual Physical Exam';
     case 'PreEmployment':
       return 'Pre-Employment Health Screening';
     case 'SchoolPhysical':
       return 'School Physical Examination';
     case 'RoutineWellness':
-      return 'Routine Wellness & NCD Screening';
+      return 'Routine Wellness Screening';
     case 'CommunityScreening':
       return 'Community Health Screening';
     case 'YakapFpe':
@@ -487,16 +540,12 @@ export default function HealthScreeningModal({
   const { options: cancerScreeningOptions } = useEhrOptions('yakap_cancer_screening', { enabled: visible });
 
   const { items: mdiseasesCatalog } = usePhilHealthCatalog('lib_mdiseases', visible);
-  const { items: ncdQuestionsCatalog } = usePhilHealthCatalog('lib_ncdq', visible);
-  const { items: childVaccines } = usePhilHealthCatalog('lib_immchild', visible);
-  const { items: youngWomanVaccines } = usePhilHealthCatalog('lib_immyoungw', visible);
-  const { items: pregWomanVaccines } = usePhilHealthCatalog('lib_immpregw', visible);
-  const { items: elderlyVaccines } = usePhilHealthCatalog('lib_immelderly', visible);
 
   // Lifecycle & loading state
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const actionFlight = useSingleFlight();
   const [activeStep, setActiveStep] = useState<StationStep>(1);
 
   // Visit & screening identity (zero writes on open)
@@ -564,7 +613,6 @@ export default function HealthScreeningModal({
   const [reproEdited, setReproEdited] = useState(false);
 
   const [immunizations, setImmunizations] = useState<PatientImmunizationRecord[]>([]);
-  const [showAllVaccines, setShowAllVaccines] = useState(false);
   const [adminVaccineOpen, setAdminVaccineOpen] = useState(false);
   const [histVaccineOpen, setHistVaccineOpen] = useState(false);
   const [immunizationsEdited, setImmunizationsEdited] = useState(false);
@@ -667,7 +715,6 @@ export default function HealthScreeningModal({
     setReproEdited(false);
 
     setImmunizations([]);
-    setShowAllVaccines(false);
     setAdminVaccineOpen(false);
     setHistVaccineOpen(false);
     setImmunizationsEdited(false);
@@ -880,7 +927,12 @@ export default function HealthScreeningModal({
         if (chartData) {
           setChart(chartData);
           if (chartData.socialHistory) {
-            setSocialHistory(chartData.socialHistory);
+            const normalizedSmoking = normalizeSmokingStatus(chartData.socialHistory);
+            setSocialHistory({
+              ...chartData.socialHistory,
+              smokingStatus: normalizedSmoking,
+              isSmoker: normalizedSmoking === 'current',
+            });
           } else {
             setSocialHistory(createDefaultSocialHistory());
           }
@@ -1844,12 +1896,26 @@ export default function HealthScreeningModal({
     }
 
     if (socialEdited && !cohort.isPediatric) {
-      const [, socErr] = await clinicService.updateSocialHistory(patient.id, {
-        isSmoker: socialHistory.smokingStatus === 'current' || Boolean(socialHistory.isSmoker),
-        smokingStatus: socialHistory.smokingStatus || 'never',
+      const normalizedSmoking = normalizeSmokingStatus(socialHistory);
+      const hasSmokingHistory = normalizedSmoking === 'current' || normalizedSmoking === 'quit';
+      const resolvedPackYears = resolveSmokingPackYears({
+        smokingStatus: normalizedSmoking,
         packsPerDay: socialHistory.packsPerDay,
         yearsSmoking: socialHistory.yearsSmoking,
-        smokingStoppedDate: socialHistory.smokingStoppedDate,
+        storedPackYears: extractStoredPackYearsFallback(socialHistory),
+      });
+      const [, socErr] = await clinicService.updateSocialHistory(patient.id, {
+        isSmoker: normalizedSmoking === 'current',
+        smokingStatus: normalizedSmoking,
+        packsPerDay: hasSmokingHistory ? socialHistory.packsPerDay : undefined,
+        cigarettesPerDay:
+          hasSmokingHistory && socialHistory.packsPerDay && socialHistory.packsPerDay > 0
+            ? Math.round(socialHistory.packsPerDay * 20)
+            : undefined,
+        yearsSmoking: hasSmokingHistory ? socialHistory.yearsSmoking : undefined,
+        smokingPackYears: resolvedPackYears.value,
+        smokingStoppedDate:
+          normalizedSmoking === 'quit' ? socialHistory.smokingStoppedDate : undefined,
         isAlcoholDrinker:
           socialHistory.alcoholStatus === 'current' || Boolean(socialHistory.isAlcoholDrinker),
         alcoholStatus: socialHistory.alcoholStatus || 'never',
@@ -2083,33 +2149,36 @@ export default function HealthScreeningModal({
   // Save Station 1 & advance
   const handleSaveStation1AndNext = useCallback(async () => {
     if (!patient || saving) return;
-    setSaving(true);
-    try {
-      const qId = await ensureActiveQueueItem();
-      if (!qId) return;
+    await actionFlight.run(async () => {
+      setSaving(true);
+      try {
+        const qId = await ensureActiveQueueItem();
+        if (!qId) return;
 
-      const vitalsId = await persistStation1Vitals(qId);
-      if (vitalsEdited && !vitalsId) return;
+        const vitalsId = await persistStation1Vitals(qId);
+        if (vitalsEdited && !vitalsId) return;
 
-      const progressPayload = buildProgressPayload({
-        queueItemId: qId,
-        patientVitalsId: vitalsId ?? patientVitalsId,
-      });
-      if (!progressPayload) return;
+        const progressPayload = buildProgressPayload({
+          queueItemId: qId,
+          patientVitalsId: vitalsId ?? patientVitalsId,
+        });
+        if (!progressPayload) return;
 
-      const [saved, err] = await clinicService.saveHealthScreeningProgress(progressPayload);
-      if (err || !saved) {
-        notify.error(err?.message || 'Could not save health screening progress.');
-        return;
+        const [saved, err] = await clinicService.saveHealthScreeningProgress(progressPayload);
+        if (err || !saved) {
+          notify.error(err?.message || 'Could not save health screening progress.');
+          return;
+        }
+        setScreeningId(saved.id);
+        setScreeningStatus(saved.status);
+        notify.success('Vitals & screening progress saved.');
+        setActiveStep(2);
+      } finally {
+        setSaving(false);
       }
-      setScreeningId(saved.id);
-      setScreeningStatus(saved.status);
-      notify.success('Vitals & screening progress saved.');
-      setActiveStep(2);
-    } finally {
-      setSaving(false);
-    }
+    });
   }, [
+    actionFlight,
     patient,
     saving,
     ensureActiveQueueItem,
@@ -2123,51 +2192,54 @@ export default function HealthScreeningModal({
   const handleSaveStation2 = useCallback(
     async (sendToDoctor: boolean) => {
       if (!patient || saving) return;
-      setSaving(true);
-      try {
-        const qId = await ensureActiveQueueItem();
-        if (!qId) return;
+      await actionFlight.run(async () => {
+        setSaving(true);
+        try {
+          const qId = await ensureActiveQueueItem();
+          if (!qId) return;
 
-        let latestVitalsId = patientVitalsId;
-        if (vitalsEdited || !latestVitalsId) {
-          latestVitalsId = await persistStation1Vitals(qId);
-          if (vitalsEdited && !latestVitalsId) return;
+          let latestVitalsId = patientVitalsId;
+          if (vitalsEdited || !latestVitalsId) {
+            latestVitalsId = await persistStation1Vitals(qId);
+            if (vitalsEdited && !latestVitalsId) return;
+          }
+
+          const { ncdId, ok } = await persistStation2Histories();
+          if (!ok) return;
+
+          const progressPayload = buildProgressPayload({
+            queueItemId: qId,
+            patientVitalsId: latestVitalsId,
+            ncdRiskAssessmentId: ncdId,
+            sendToDoctor,
+          });
+          if (!progressPayload) return;
+
+          const [saved, err] = await clinicService.saveHealthScreeningProgress(progressPayload);
+          if (err || !saved) {
+            notify.error(err?.message || 'Could not save screening intake.');
+            return;
+          }
+          setScreeningId(saved.id);
+          setScreeningStatus(saved.status);
+          setStep2Saved(true);
+          onSuccess?.(saved);
+
+          if (sendToDoctor) {
+            clearScreeningDraft(patient.id, qId);
+            notify.success('Health screening saved and routed to Physician (Awaiting Physician Exam).');
+            onClose();
+          } else {
+            notify.success('History & risk assessment saved.');
+            setActiveStep(3);
+          }
+        } finally {
+          setSaving(false);
         }
-
-        const { ncdId, ok } = await persistStation2Histories();
-        if (!ok) return;
-
-        const progressPayload = buildProgressPayload({
-          queueItemId: qId,
-          patientVitalsId: latestVitalsId,
-          ncdRiskAssessmentId: ncdId,
-          sendToDoctor,
-        });
-        if (!progressPayload) return;
-
-        const [saved, err] = await clinicService.saveHealthScreeningProgress(progressPayload);
-        if (err || !saved) {
-          notify.error(err?.message || 'Could not save screening intake.');
-          return;
-        }
-        setScreeningId(saved.id);
-        setScreeningStatus(saved.status);
-        setStep2Saved(true);
-        onSuccess?.(saved);
-
-        if (sendToDoctor) {
-          clearScreeningDraft(patient.id, qId);
-          notify.success('Health screening saved and routed to Physician (Awaiting Doctor PE).');
-          onClose();
-        } else {
-          notify.success('History & risk assessment saved.');
-          setActiveStep(3);
-        }
-      } finally {
-        setSaving(false);
-      }
+      });
     },
     [
+      actionFlight,
       patient,
       saving,
       ensureActiveQueueItem,
@@ -2184,34 +2256,37 @@ export default function HealthScreeningModal({
   // Save Station 3 & advance to Station 4
   const handleSaveStation3AndNext = useCallback(async () => {
     if (!patient || saving) return;
-    setSaving(true);
-    try {
-      const qId = await ensureActiveQueueItem();
-      if (!qId) return;
+    await actionFlight.run(async () => {
+      setSaving(true);
+      try {
+        const qId = await ensureActiveQueueItem();
+        if (!qId) return;
 
-      const peId = await persistStation3PhysicalExam();
-      if (!peId) return;
-      setScreeningPhysicalExamId(peId);
+        const peId = await persistStation3PhysicalExam();
+        if (!peId) return;
+        setScreeningPhysicalExamId(peId);
 
-      const progressPayload = buildProgressPayload({
-        queueItemId: qId,
-        patientPhysicalExamId: peId,
-      });
-      if (!progressPayload) return;
+        const progressPayload = buildProgressPayload({
+          queueItemId: qId,
+          patientPhysicalExamId: peId,
+        });
+        if (!progressPayload) return;
 
-      const [saved, err] = await clinicService.saveHealthScreeningProgress(progressPayload);
-      if (err || !saved) {
-        notify.error(err?.message || 'Could not save Physical Exam progress.');
-        return;
+        const [saved, err] = await clinicService.saveHealthScreeningProgress(progressPayload);
+        if (err || !saved) {
+          notify.error(err?.message || 'Could not save physical exam progress.');
+          return;
+        }
+        setScreeningId(saved.id);
+        setScreeningStatus(saved.status);
+        notify.success('Physical exam & preventive screenings saved.');
+        setActiveStep(4);
+      } finally {
+        setSaving(false);
       }
-      setScreeningId(saved.id);
-      setScreeningStatus(saved.status);
-      notify.success('Physical exam & preventive screenings saved.');
-      setActiveStep(4);
-    } finally {
-      setSaving(false);
-    }
+    });
   }, [
+    actionFlight,
     patient,
     saving,
     ensureActiveQueueItem,
@@ -2219,76 +2294,80 @@ export default function HealthScreeningModal({
     buildProgressPayload,
   ]);
 
-  // Escalate to MD Consultation (from Station 1 red flag or Station 4)
+  // Escalate to Doctor Consultation (from Station 1 red flag or Station 4)
   const handleEscalateToConsultation = useCallback(
     async (reason?: string) => {
       if (!patient || saving) return;
-      setSaving(true);
-      try {
-        const qId = await ensureActiveQueueItem();
-        if (!qId) return;
+      await actionFlight.run(async () => {
+        setSaving(true);
+        try {
+          const qId = await ensureActiveQueueItem();
+          if (!qId) return;
 
-        let currentVitalsId = patientVitalsId;
-        if (vitalsEdited || !currentVitalsId) {
-          currentVitalsId = await persistStation1Vitals(qId);
-          if (vitalsEdited && !currentVitalsId) return;
-        }
+          let currentVitalsId = patientVitalsId;
+          if (vitalsEdited || !currentVitalsId) {
+            currentVitalsId = await persistStation1Vitals(qId);
+            if (vitalsEdited && !currentVitalsId) return;
+          }
 
-        let currentScreeningId = screeningId;
-        if (!currentScreeningId) {
-          const progressPayload = buildProgressPayload({
-            queueItemId: qId,
-            patientVitalsId: currentVitalsId,
-          });
-          if (progressPayload) {
-            const [created] = await clinicService.saveHealthScreeningProgress(progressPayload);
-            if (created) {
-              currentScreeningId = created.id;
-              setScreeningId(created.id);
+          let currentScreeningId = screeningId;
+          if (!currentScreeningId) {
+            const progressPayload = buildProgressPayload({
+              queueItemId: qId,
+              patientVitalsId: currentVitalsId,
+            });
+            if (progressPayload) {
+              const [created] = await clinicService.saveHealthScreeningProgress(progressPayload);
+              if (created) {
+                currentScreeningId = created.id;
+                setScreeningId(created.id);
+              }
             }
           }
-        }
 
-        if (currentScreeningId) {
-          const [escalated, escErr] = await clinicService.escalateHealthScreening(
-            currentScreeningId,
-            {
+          if (currentScreeningId) {
+            const [escalated, escErr] = await clinicService.escalateHealthScreening(
+              currentScreeningId,
+              {
+                escalationReason:
+                  stripMarkdownSingleLine(reason) ||
+                  (redFlags.length > 0
+                    ? `Red-flag vitals detected: ${redFlags.join('; ')}`
+                    : stripMarkdownSingleLine(clinicalImpression) || 'Escalated from Health Screening'),
+                isUrgent: redFlags.length > 0,
+              }
+            );
+            if (escErr) {
+              notify.error(escErr.message || 'Could not escalate screening to consultation.');
+              return;
+            }
+            if (escalated) {
+              setScreeningStatus(escalated.status);
+              onSuccess?.(escalated);
+            }
+          } else {
+            await clinicService.escalateToConsultation(qId, {
+              priority: redFlags.length > 0 ? 'Urgent' : 'Routine',
               escalationReason:
-                reason ||
-                (redFlags.length > 0
-                  ? `Red-flag vitals detected: ${redFlags.join('; ')}`
-                  : clinicalImpression.trim() || 'Escalated from Health Screening'),
-              isUrgent: redFlags.length > 0,
-            }
-          );
-          if (escErr) {
-            notify.error(escErr.message || 'Could not escalate screening to consultation.');
-            return;
+                stripMarkdownSingleLine(reason) || redFlags.join('; ') || 'Escalated from Health Screening',
+            });
           }
-          if (escalated) {
-            setScreeningStatus(escalated.status);
-            onSuccess?.(escalated);
-          }
-        } else {
-          await clinicService.escalateToConsultation(qId, {
-            priority: redFlags.length > 0 ? 'Urgent' : 'Routine',
-            escalationReason: reason || redFlags.join('; ') || 'Escalated from Health Screening',
-          });
-        }
 
-        clearScreeningDraft(patient.id, qId);
-        notify.success('Visit escalated to Physician Consultation with recorded vitals intact.');
-        onClose();
-        onEscalateToConsultation?.({
-          patient,
-          queueItemId: qId,
-          workflowMode,
-        });
-      } finally {
-        setSaving(false);
-      }
+          clearScreeningDraft(patient.id, qId);
+          notify.success('Visit escalated to Physician Consultation with recorded vitals intact.');
+          onClose();
+          onEscalateToConsultation?.({
+            patient,
+            queueItemId: qId,
+            workflowMode,
+          });
+        } finally {
+          setSaving(false);
+        }
+      });
     },
     [
+      actionFlight,
       patient,
       saving,
       ensureActiveQueueItem,
@@ -2401,25 +2480,27 @@ export default function HealthScreeningModal({
       notify.error(MISSING_CONNECTION_URL_MESSAGE);
       return;
     }
-    setCheckingStanding(true);
-    try {
-      const [res, err] = await clinicService.validatePatientYakapStanding(patient.id, {
-        effectiveYear: new Date().getFullYear(),
-        consent: true,
-      });
-      if (err || !res) {
-        notify.error(
-          formatPhilHealthServerError(err, clinicSettings, 'Could not check PhilHealth eligibility right now.')
-        );
-        return;
+    await actionFlight.run(async () => {
+      setCheckingStanding(true);
+      try {
+        const [res, err] = await clinicService.validatePatientYakapStanding(patient.id, {
+          effectiveYear: new Date().getFullYear(),
+          consent: true,
+        });
+        if (err || !res) {
+          notify.error(
+            formatPhilHealthServerError(err, clinicSettings, 'Could not check PhilHealth eligibility right now.')
+          );
+          return;
+        }
+        setStandingCheck(res);
+        notify.success(res.summaryMessage || 'PhilHealth eligibility checked.');
+        await refreshPatientCoverage();
+      } finally {
+        setCheckingStanding(false);
       }
-      setStandingCheck(res);
-      notify.success(res.summaryMessage || 'PhilHealth standing checked.');
-      await refreshPatientCoverage();
-    } finally {
-      setCheckingStanding(false);
-    }
-  }, [patient, clinicSettings, refreshPatientCoverage]);
+    });
+  }, [actionFlight, patient, clinicSettings, refreshPatientCoverage]);
 
   const handleAssignClinicYakap = useCallback(async () => {
     if (!patient) return;
@@ -2427,25 +2508,27 @@ export default function HealthScreeningModal({
       notify.error(MISSING_CONNECTION_URL_MESSAGE);
       return;
     }
-    setSubmittingSelection(true);
-    try {
-      const [res, err] = await clinicService.submitPatientYakapSelection(patient.id, { consent: true });
-      if (err || !res) {
-        notify.error(
-          formatPhilHealthServerError(err, clinicSettings, 'Could not assign patient to this clinic.')
-        );
-        return;
+    await actionFlight.run(async () => {
+      setSubmittingSelection(true);
+      try {
+        const [res, err] = await clinicService.submitPatientYakapSelection(patient.id, { consent: true });
+        if (err || !res) {
+          notify.error(
+            formatPhilHealthServerError(err, clinicSettings, 'Could not assign patient to this clinic.')
+          );
+          return;
+        }
+        if (res.queuedForSync) {
+          notify.info(res.message || 'Saved locally and queued for PhilHealth sync.');
+        } else {
+          notify.success(res.message || 'Patient assigned to this clinic.');
+        }
+        await refreshPatientCoverage();
+      } finally {
+        setSubmittingSelection(false);
       }
-      if (res.queuedForSync) {
-        notify.info(res.message || 'Saved locally as a walk-in draft and queued for PhilHealth sync.');
-      } else {
-        notify.success(res.message || 'Patient assigned to this clinic.');
-      }
-      await refreshPatientCoverage();
-    } finally {
-      setSubmittingSelection(false);
-    }
-  }, [patient, clinicSettings, refreshPatientCoverage]);
+    });
+  }, [actionFlight, patient, clinicSettings, refreshPatientCoverage]);
 
   const handlePrintConfirmationSlip = useCallback(async () => {
     if (!patient) return;
@@ -2453,30 +2536,32 @@ export default function HealthScreeningModal({
       notify.error(MISSING_CONNECTION_URL_MESSAGE);
       return;
     }
-    setPrintingSlip(true);
-    try {
-      const year = coverage?.currentYearFpeStatus?.effectiveYear ?? new Date().getFullYear();
-      const [slip, err] = await clinicService.getPatientAvailmentSlip(patient.id, year);
-      if (err || !slip) {
-        notify.error(
-          formatPhilHealthServerError(err, clinicSettings, 'Confirmation slip is not available yet.')
-        );
-        return;
+    await actionFlight.run(async () => {
+      setPrintingSlip(true);
+      try {
+        const year = coverage?.currentYearFpeStatus?.effectiveYear ?? new Date().getFullYear();
+        const [slip, err] = await clinicService.getPatientAvailmentSlip(patient.id, year);
+        if (err || !slip) {
+          notify.error(
+            formatPhilHealthServerError(err, clinicSettings, 'Confirmation slip is not available yet.')
+          );
+          return;
+        }
+        const opened = await openAvailmentSlipPdf(slip);
+        if (!opened) {
+          notify.error('Could not open the PDF confirmation slip.');
+        }
+      } finally {
+        setPrintingSlip(false);
       }
-      const opened = await openAvailmentSlipPdf(slip);
-      if (!opened) {
-        notify.error('Could not open the PDF confirmation slip.');
-      }
-    } finally {
-      setPrintingSlip(false);
-    }
-  }, [patient, clinicSettings, coverage?.currentYearFpeStatus?.effectiveYear]);
+    });
+  }, [actionFlight, patient, clinicSettings, coverage?.currentYearFpeStatus?.effectiveYear]);
 
   // Complete Station 4 Sign-Off
   const handleCompleteSignOff = useCallback(async () => {
     if (!patient || saving) return;
     if (disposition === 'EscalatedToConsultation') {
-      await handleEscalateToConsultation(clinicalImpression.trim() || undefined);
+      await handleEscalateToConsultation(stripMarkdownSingleLine(clinicalImpression) || undefined);
       return;
     }
 
@@ -2485,102 +2570,105 @@ export default function HealthScreeningModal({
       return;
     }
 
-    setSaving(true);
-    try {
-      const qId = await ensureActiveQueueItem();
-      if (!qId) return;
+    await actionFlight.run(async () => {
+      setSaving(true);
+      try {
+        const qId = await ensureActiveQueueItem();
+        if (!qId) return;
 
-      let vitalsId = patientVitalsId;
-      if (vitalsEdited || !vitalsId) {
-        vitalsId = await persistStation1Vitals(qId);
-        if (vitalsEdited && !vitalsId) return;
-      }
+        let vitalsId = patientVitalsId;
+        if (vitalsEdited || !vitalsId) {
+          vitalsId = await persistStation1Vitals(qId);
+          if (vitalsEdited && !vitalsId) return;
+        }
 
-      const { ncdId, ok: histOk } = await persistStation2Histories();
-      if (!histOk) return;
+        const { ncdId, ok: histOk } = await persistStation2Histories();
+        if (!histOk) return;
 
-      let peId = patientPhysicalExamId;
-      if (peEdited || ((canPhysicianSignOff || requiresPhysicianForType) && !peId)) {
-        peId = await persistStation3PhysicalExam();
-        if (!peId && (peEdited || requiresPhysicianForType)) return;
-      }
+        let peId = patientPhysicalExamId;
+        if (peEdited || ((canPhysicianSignOff || requiresPhysicianForType) && !peId)) {
+          peId = await persistStation3PhysicalExam();
+          if (!peId && (peEdited || requiresPhysicianForType)) return;
+        }
 
-      let currentScreeningId = screeningId;
-      const progressPayload = buildProgressPayload({
-        queueItemId: qId,
-        patientVitalsId: vitalsId,
-        patientPhysicalExamId: peId,
-        ncdRiskAssessmentId: ncdId,
-      });
-      if (progressPayload) {
-        const [saved, saveErr] = await clinicService.saveHealthScreeningProgress(progressPayload);
-        if (saveErr || !saved) {
-          notify.error(saveErr?.message || 'Could not save screening before completion.');
+        let currentScreeningId = screeningId;
+        const progressPayload = buildProgressPayload({
+          queueItemId: qId,
+          patientVitalsId: vitalsId,
+          patientPhysicalExamId: peId,
+          ncdRiskAssessmentId: ncdId,
+        });
+        if (progressPayload) {
+          const [saved, saveErr] = await clinicService.saveHealthScreeningProgress(progressPayload);
+          if (saveErr || !saved) {
+            notify.error(saveErr?.message || 'Could not save screening before completion.');
+            return;
+          }
+          currentScreeningId = saved.id;
+          setScreeningId(saved.id);
+        }
+
+        if (!currentScreeningId) return;
+
+        const facilitatorType =
+          workflowMode === 'YakapAvailment'
+            ? canPhysicianSignOff
+              ? 'P'
+              : 'H'
+            : undefined;
+
+        const [completed, compErr] = await clinicService.completeHealthScreening(currentScreeningId, {
+          disposition,
+          clinicalImpression: clinicalImpression.trim() || null,
+          preventiveCounselingNotes: preventiveCounselingNotes.trim() || null,
+          recommendedFollowUpDate: recommendedFollowUpDate.trim() || null,
+          patientVitalsId: vitalsId,
+          patientPhysicalExamId: peId,
+          ncdRiskAssessmentId: ncdId,
+          serviceItemId:
+            workflowMode === 'Regular'
+              ? clinicSettings?.defaultHealthScreeningServiceItemId ?? null
+              : null,
+          adultRoutineScreeningCode: adultRoutineCodes.join(',') || '0',
+          pediatricRoutineScreeningCode: pediatricRoutineCodes.join(',') || '0',
+          prenatalScreeningServicesCode: prenatalRoutineCodes.join(',') || '0',
+          breastCancerScreeningCode: breastCancerSelected ? '11' : null,
+          cervicalCancerScreeningCode: cervicalCancerSelected ? '13' : null,
+          colorectalCancerScreeningCode: colorectalCancerSelected ? '12' : null,
+          prostateCancerScreeningCode: prostateCancerSelected ? '14' : null,
+          philHealthAtc: workflowMode === 'YakapAvailment' ? philHealthAtc.trim() || null : null,
+          isWalkedIn: workflowMode === 'YakapAvailment' ? isWalkedIn : undefined,
+          serviceDeliveryMethod:
+            workflowMode === 'YakapAvailment' ? serviceDeliveryMethod : undefined,
+          facilitatorType,
+          facilitatorName: currentName || undefined,
+        });
+
+        if (compErr || !completed) {
+          notify.error(compErr?.message || 'Could not finalize health screening.');
           return;
         }
-        currentScreeningId = saved.id;
-        setScreeningId(saved.id);
+
+        if (peId) {
+          setScreeningPhysicalExamId(peId);
+        }
+        setStep2Saved(true);
+        clearScreeningDraft(patient.id, qId);
+        setScreeningStatus(completed.status);
+        setProfilingTransNo(completed.profilingTransNo ?? null);
+        setCompletedScreening(completed);
+        notify.success(
+          completed.profilingTransNo
+            ? `PhilHealth Annual Checkup completed (Ref: ${completed.profilingTransNo}).`
+            : 'Health screening completed and signed off.'
+        );
+        onSuccess?.(completed);
+      } finally {
+        setSaving(false);
       }
-
-      if (!currentScreeningId) return;
-
-      const facilitatorType =
-        workflowMode === 'YakapAvailment'
-          ? canPhysicianSignOff
-            ? 'P'
-            : 'H'
-          : undefined;
-
-      const [completed, compErr] = await clinicService.completeHealthScreening(currentScreeningId, {
-        disposition,
-        clinicalImpression: clinicalImpression.trim() || null,
-        preventiveCounselingNotes: preventiveCounselingNotes.trim() || null,
-        recommendedFollowUpDate: recommendedFollowUpDate.trim() || null,
-        patientVitalsId: vitalsId,
-        patientPhysicalExamId: peId,
-        ncdRiskAssessmentId: ncdId,
-        serviceItemId:
-          workflowMode === 'Regular'
-            ? clinicSettings?.defaultHealthScreeningServiceItemId ?? null
-            : null,
-        adultRoutineScreeningCode: adultRoutineCodes.join(',') || '0',
-        pediatricRoutineScreeningCode: pediatricRoutineCodes.join(',') || '0',
-        prenatalScreeningServicesCode: prenatalRoutineCodes.join(',') || '0',
-        breastCancerScreeningCode: breastCancerSelected ? '11' : null,
-        cervicalCancerScreeningCode: cervicalCancerSelected ? '13' : null,
-        colorectalCancerScreeningCode: colorectalCancerSelected ? '12' : null,
-        prostateCancerScreeningCode: prostateCancerSelected ? '14' : null,
-        philHealthAtc: workflowMode === 'YakapAvailment' ? philHealthAtc.trim() || null : null,
-        isWalkedIn: workflowMode === 'YakapAvailment' ? isWalkedIn : undefined,
-        serviceDeliveryMethod:
-          workflowMode === 'YakapAvailment' ? serviceDeliveryMethod : undefined,
-        facilitatorType,
-        facilitatorName: currentName || undefined,
-      });
-
-      if (compErr || !completed) {
-        notify.error(compErr?.message || 'Could not finalize health screening.');
-        return;
-      }
-
-      if (peId) {
-        setScreeningPhysicalExamId(peId);
-      }
-      setStep2Saved(true);
-      clearScreeningDraft(patient.id, qId);
-      setScreeningStatus(completed.status);
-      setProfilingTransNo(completed.profilingTransNo ?? null);
-      setCompletedScreening(completed);
-      notify.success(
-        completed.profilingTransNo
-          ? `PhilHealth Annual Checkup completed (Ref: ${completed.profilingTransNo}).`
-          : 'Health screening completed and signed off.'
-      );
-      onSuccess?.(completed);
-    } finally {
-      setSaving(false);
-    }
+    });
   }, [
+    actionFlight,
     patient,
     saving,
     disposition,
@@ -2824,7 +2912,9 @@ export default function HealthScreeningModal({
     const match = cvdRiskLevelOptions.find(
       (opt) => opt.code === philpenResult.riskBand || opt.philHealthCode === philpenResult.riskBand
     );
-    return match ? match.label : `${philpenResult.riskBand} (${philpenResult.calculatedScorePercent}%)`;
+    return match
+      ? match.label
+      : formatRiskBandLabel(philpenResult.riskBand, philpenResult.calculatedScorePercent);
   })();
 
   const canGoNextFromStep1 = () => handleSaveStation1AndNext();
@@ -2838,14 +2928,8 @@ export default function HealthScreeningModal({
     }
   ) => {
     const current = ncdAnswers[questionKey];
-    const yesStyle = options?.positiveIsHealthy ? styles.chipSuccess : styles.chipWarning;
-    const yesTextColor = options?.positiveIsHealthy
-      ? theme.colors.successText
-      : theme.colors.warningText;
-    const noStyle = options?.positiveIsHealthy ? styles.chipWarning : styles.chipSuccess;
-    const noTextColor = options?.positiveIsHealthy
-      ? theme.colors.warningText
-      : theme.colors.successText;
+    const yesTone = options?.positiveIsHealthy ? 'success' : 'warning';
+    const noTone = options?.positiveIsHealthy ? 'warning' : 'success';
 
     return (
       <View key={questionKey} style={styles.ncdQuestionRow} testID={`ncd-row-${questionKey}`}>
@@ -2853,38 +2937,36 @@ export default function HealthScreeningModal({
           {label}
         </ThemedText>
         <View style={styles.chipRow}>
-          <Pressable
+          <Chip
+            label="No"
+            size="sm"
+            tone={noTone}
+            selected={current === false}
+            icon={current === false ? 'check' : undefined}
+            role="radio"
+            accessibilityRole="radio"
             onPress={() => {
               const extra = options?.onAfterChange ? options.onAfterChange(false) : undefined;
               setNcdAnswers((prev) => ({ ...prev, [questionKey]: false, ...(extra ?? {}) }));
               setNcdEdited(true);
             }}
-            style={[styles.purposeChip, current === false && noStyle]}
             testID={`ncd-${questionKey}-no`}
-          >
-            <ThemedText
-              variant={current === false ? 'smallBold' : 'small'}
-              color={current === false ? noTextColor : theme.colors.textSecondary}
-            >
-              No
-            </ThemedText>
-          </Pressable>
-          <Pressable
+          />
+          <Chip
+            label="Yes"
+            size="sm"
+            tone={yesTone}
+            selected={current === true}
+            icon={current === true ? 'check' : undefined}
+            role="radio"
+            accessibilityRole="radio"
             onPress={() => {
               const extra = options?.onAfterChange ? options.onAfterChange(true) : undefined;
               setNcdAnswers((prev) => ({ ...prev, [questionKey]: true, ...(extra ?? {}) }));
               setNcdEdited(true);
             }}
-            style={[styles.purposeChip, current === true && yesStyle]}
             testID={`ncd-${questionKey}-yes`}
-          >
-            <ThemedText
-              variant={current === true ? 'smallBold' : 'small'}
-              color={current === true ? yesTextColor : theme.colors.textSecondary}
-            >
-              Yes
-            </ThemedText>
-          </Pressable>
+          />
         </View>
       </View>
     );
@@ -2895,9 +2977,7 @@ export default function HealthScreeningModal({
       visible={visible}
       onClose={handleExplicitClose}
       title="Health Screening & Preventive Assessment"
-      subtitle={`${patient.fullName} · ${cohort.label} · ${
-        activeQueueItemId ? `Visit Linked` : 'Direct Visit — creates on save'
-      }`}
+      subtitle={patient.fullName}
       maxWidth={960}
       maxHeight="95%"
       testID="health-screening-modal"
@@ -2910,7 +2990,7 @@ export default function HealthScreeningModal({
             icon={activeQueueItemId ? 'ticket' : 'clock'}
           />
           {screeningStatus === 'AwaitingDoctor' ? (
-            <Badge label="Awaiting Doctor PE" variant="warning" size="sm" icon="stethoscope" />
+            <Badge label="Awaiting Physician Exam" variant="warning" size="sm" icon="stethoscope" />
           ) : screeningStatus === 'Completed' ? (
             <Badge label="Completed" variant="success" size="sm" icon="checkCircle" />
           ) : null}
@@ -2923,7 +3003,7 @@ export default function HealthScreeningModal({
             {activeQueueItemId ? (
               <Button
                 title="Issue Medical Certificate / Fit-to-Work"
-                icon="file"
+                icon="fileBadge"
                 variant="primary"
                 onPress={() => {
                   if (onIssueMedCert) {
@@ -2975,7 +3055,7 @@ export default function HealthScreeningModal({
                     testID="screening-send-to-doctor-btn"
                   />
                   <Button
-                    title="Continue to PE & Labs"
+                    title="Continue to Physical Exam"
                     rightIcon="arrowRight"
                     onPress={() => handleSaveStation2(false)}
                     loading={saving}
@@ -2987,7 +3067,7 @@ export default function HealthScreeningModal({
 
               {activeStep === 3 ? (
                 <Button
-                  title="Save PE & Review Sign-Off"
+                  title="Save Exam & Continue"
                   rightIcon="arrowRight"
                   onPress={handleSaveStation3AndNext}
                   loading={saving}
@@ -3000,7 +3080,7 @@ export default function HealthScreeningModal({
                 disposition === 'EscalatedToConsultation' &&
                 (canCompleteSelectedTrack || canNurseScreen) ? (
                   <Button
-                    title="Escalate to MD Consultation"
+                    title="Escalate to Doctor Consultation"
                     icon="emergency"
                     variant="danger"
                     onPress={handleCompleteSignOff}
@@ -3099,20 +3179,17 @@ export default function HealthScreeningModal({
                   {REGULAR_PURPOSES.map((purpose) => {
                     const active = screeningType === purpose.value;
                     return (
-                      <Pressable
+                      <Chip
                         key={purpose.value}
+                        label={purpose.label}
+                        icon={purpose.icon}
+                        size="md"
+                        tone="primary"
+                        selected={active}
+                        role="radio"
+                        accessibilityRole="radio"
                         onPress={() => setScreeningType(purpose.value)}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: active }}
-                        style={[styles.purposeChip, active && styles.purposeChipActive]}
-                      >
-                        <ThemedText
-                          variant={active ? 'smallBold' : 'small'}
-                          color={active ? theme.colors.primary : theme.colors.textSecondary}
-                        >
-                          {purpose.label}
-                        </ThemedText>
-                      </Pressable>
+                      />
                     );
                   })}
                 </View>
@@ -3136,7 +3213,13 @@ export default function HealthScreeningModal({
                         : 'warning'
                     }
                     size="sm"
-                    icon="shield"
+                    icon={
+                      validatePhilHealthPinMod11(
+                        coverage?.membership?.philHealthPin || patient.philHealthNumber || ''
+                      ).isValid
+                        ? 'shieldCheck'
+                        : 'shield'
+                    }
                   />
                   <Badge
                     label={
@@ -3160,26 +3243,27 @@ export default function HealthScreeningModal({
                       coverage?.currentYearFpeStatus?.hasActiveEnlistment ? 'success' : 'warning'
                     }
                     size="sm"
-                    icon="calendar"
+                    icon="clinic"
                   />
                 </View>
 
                 {(!yakapReadiness.hasValidPin ||
                   !yakapReadiness.hasIdentityVerification ||
                   !yakapReadiness.hasActiveEnlistment) && (
-                  <View style={styles.warningCallout} testID="yakap-onboarding-banner">
-                    <Icon name="info" size={theme.sizes.iconSm} color={theme.colors.infoText} />
+                  <View style={styles.yakapOnboardingCallout} testID="yakap-onboarding-banner">
+                    <Icon name="yakap" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
                     <View style={styles.flexOne}>
                       <ThemedText variant="smallBold" color={theme.colors.text}>
                         Before submitting a free PhilHealth Annual Checkup
                       </ThemedText>
                       <ThemedText variant="caption" color={theme.colors.textSecondary}>
                         {standingCheck?.summaryMessage ||
-                          'Step 1: Verify the patient’s PhilHealth number -> Step 2: Check PhilHealth Eligibility -> Step 3: Confirm Patient Identity -> Step 4: Assign to This Clinic.'}
+                          'Step 1: Verify the patient’s PhilHealth PIN → Step 2: Check Eligibility → Step 3: Confirm Identity → Step 4: Assign to This Clinic.'}
                       </ThemedText>
                       <View style={styles.chipRow}>
                         <Button
                           title={checkingStanding ? 'Checking...' : 'Check PhilHealth Eligibility'}
+                          icon="clipboardCheck"
                           variant="outline"
                           size="xs"
                           onPress={handleCheckYakapStanding}
@@ -3188,6 +3272,7 @@ export default function HealthScreeningModal({
                         />
                         <Button
                           title="Confirm Patient Identity"
+                          icon="patientVerified"
                           variant="outline"
                           size="xs"
                           onPress={() => setIdentityModalOpen(true)}
@@ -3196,6 +3281,7 @@ export default function HealthScreeningModal({
                         />
                         <Button
                           title={submittingSelection ? 'Assigning...' : 'Assign to This Clinic'}
+                          icon="clinic"
                           variant="outline"
                           size="xs"
                           onPress={handleAssignClinicYakap}
@@ -3240,32 +3326,17 @@ export default function HealthScreeningModal({
                   />
                   <View style={styles.walkInGroup}>
                     <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                      Encounter Type
+                      Visit Type
                     </ThemedText>
-                    <View style={styles.chipRow}>
-                      <Pressable
-                        onPress={() => setIsWalkedIn(true)}
-                        style={[styles.purposeChip, isWalkedIn && styles.purposeChipActive]}
-                      >
-                        <ThemedText
-                          variant={isWalkedIn ? 'smallBold' : 'small'}
-                          color={isWalkedIn ? theme.colors.primary : theme.colors.textSecondary}
-                        >
-                          Walk-In
-                        </ThemedText>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => setIsWalkedIn(false)}
-                        style={[styles.purposeChip, !isWalkedIn && styles.purposeChipActive]}
-                      >
-                        <ThemedText
-                          variant={!isWalkedIn ? 'smallBold' : 'small'}
-                          color={!isWalkedIn ? theme.colors.primary : theme.colors.textSecondary}
-                        >
-                          With Visit Code
-                        </ThemedText>
-                      </Pressable>
-                    </View>
+                    <SegmentedControl
+                      size="sm"
+                      options={[
+                        { value: 'walkin', label: 'Walk-In', icon: 'patient' },
+                        { value: 'visitcode', label: 'With Visit Code', icon: 'ticket' },
+                      ]}
+                      value={isWalkedIn ? 'walkin' : 'visitcode'}
+                      onChange={(val) => setIsWalkedIn(val === 'walkin')}
+                    />
                   </View>
                 </View>
               </View>
@@ -3394,7 +3465,7 @@ export default function HealthScreeningModal({
                     </ThemedText>
                   </View>
                   <Button
-                    title="Escalate to MD Consultation"
+                    title="Escalate to Doctor Consultation"
                     variant="danger"
                     size="sm"
                     icon="emergency"
@@ -3431,21 +3502,20 @@ export default function HealthScreeningModal({
             </View>
           ) : null}
 
-          {/* STATION 2: LONGITUDINAL HISTORY & PHILPEN NCD RISK */}
+          {/* STATION 2: LONGITUDINAL HISTORY & CARDIOMETABOLIC RISK */}
           {activeStep === 2 ? (
             <View style={styles.stationBody} testID="screening-station-2">
               {/* Allergies */}
               <View style={styles.sectionCard}>
                 <View style={styles.cardTitleRow}>
                   <View style={styles.titleWithBadge}>
+                    <Icon name="shieldAlert" size={theme.sizes.iconSm} color={theme.colors.primary} />
                     <ThemedText variant="bodyBold" color={theme.colors.text}>
                       Documented Allergies
                     </ThemedText>
-                    <Badge
-                      label={allergyEdited ? 'Edited' : 'Reviewed — No Changes'}
-                      variant={allergyEdited ? 'warning' : 'routine'}
-                      size="sm"
-                    />
+                    {allergyEdited ? (
+                      <Badge label="Edited" variant="warning" size="sm" icon="edit" />
+                    ) : null}
                   </View>
                   <Button
                     title="Add / Manage Allergies"
@@ -3480,7 +3550,7 @@ export default function HealthScreeningModal({
                 ) : hasKnownAllergies(patient.allergies) ? (
                   <View style={styles.infoBanner} testID="screening-legacy-allergies-banner">
                     <ThemedText variant="small" color={theme.colors.infoText}>
-                      Recorded on Patient Profile: {patient.allergies}. Use "Add / Manage Allergies" to formalize into structured allergy entries.
+                      Recorded on Patient Profile: {patient.allergies}. Use &quot;Add / Manage Allergies&quot; to record severity and reactions.
                     </ThemedText>
                   </View>
                 ) : (
@@ -3494,20 +3564,19 @@ export default function HealthScreeningModal({
               <View style={styles.sectionCard}>
                 <View style={styles.cardTitleRow}>
                   <View style={styles.titleWithBadge}>
+                    <Icon name="clipboard" size={theme.sizes.iconSm} color={theme.colors.primary} />
                     <ThemedText variant="bodyBold" color={theme.colors.text}>
                       Past Medical & Family History
                     </ThemedText>
-                    <Badge
-                      label={historyEdited ? 'Edited' : 'Reviewed — No Changes'}
-                      variant={historyEdited ? 'warning' : 'routine'}
-                      size="sm"
-                    />
+                    {historyEdited ? (
+                      <Badge label="Edited" variant="warning" size="sm" icon="edit" />
+                    ) : null}
                     {prefilledHistoryCount > 0 && !historyEdited ? (
                       <Badge
                         label={`Pre-filled from Chart (${prefilledHistoryCount})`}
                         variant="primary"
                         size="sm"
-                        icon="clipboard"
+                        icon="clipboardCheck"
                       />
                     ) : null}
                   </View>
@@ -3523,28 +3592,16 @@ export default function HealthScreeningModal({
                       isLocked ||
                       pastMedicalItems.some((m) => m.philHealthMdiseaseCode === item.code);
                     return (
-                      <Pressable
+                      <Chip
                         key={`pmh-${item.code}`}
+                        label={item.description}
+                        size="md"
+                        tone="success"
+                        selected={selected}
+                        icon={isLocked ? 'lock' : selected ? 'check' : 'plus'}
                         onPress={() => togglePersonalDisease(item.code, item.description)}
-                        style={[
-                          styles.purposeChip,
-                          selected && styles.chipSuccess,
-                          isLocked && styles.chipLocked,
-                        ]}
                         testID={`pmh-chip-${item.code}`}
-                      >
-                        <Icon
-                          name={isLocked ? 'lock' : selected ? 'check' : 'plus'}
-                          size={theme.sizes.iconSm}
-                          color={selected ? theme.colors.successText : theme.colors.textSecondary}
-                        />
-                        <ThemedText
-                          variant={selected ? 'smallBold' : 'small'}
-                          color={selected ? theme.colors.successText : theme.colors.textSecondary}
-                        >
-                          {item.description}
-                        </ThemedText>
-                      </Pressable>
+                      />
                     );
                   })}
                 </View>
@@ -3606,24 +3663,16 @@ export default function HealthScreeningModal({
                       (f) => f.philHealthMdiseaseCode === item.code
                     );
                     return (
-                      <Pressable
+                      <Chip
                         key={`fam-${item.code}`}
+                        label={item.description}
+                        size="md"
+                        tone="success"
+                        selected={selected}
+                        icon={selected ? 'check' : 'plus'}
                         onPress={() => toggleFamilyDisease(item.code, item.description)}
-                        style={[styles.purposeChip, selected && styles.chipSuccess]}
                         testID={`fam-chip-${item.code}`}
-                      >
-                        <Icon
-                          name={selected ? 'check' : 'plus'}
-                          size={theme.sizes.iconSm}
-                          color={selected ? theme.colors.successText : theme.colors.textSecondary}
-                        />
-                        <ThemedText
-                          variant={selected ? 'smallBold' : 'small'}
-                          color={selected ? theme.colors.successText : theme.colors.textSecondary}
-                        >
-                          {item.description}
-                        </ThemedText>
-                      </Pressable>
+                      />
                     );
                   })}
                 </View>
@@ -3665,21 +3714,20 @@ export default function HealthScreeningModal({
               <View style={styles.sectionCard}>
                 <View style={styles.cardTitleRow}>
                   <View style={styles.titleWithBadge}>
+                    <Icon name="activity" size={theme.sizes.iconSm} color={theme.colors.primary} />
                     <ThemedText variant="bodyBold" color={theme.colors.text}>
                       Lifestyle & Social History
                     </ThemedText>
-                    <Badge
-                      label={socialEdited ? 'Edited' : 'Reviewed — No Changes'}
-                      variant={socialEdited ? 'warning' : 'routine'}
-                      size="sm"
-                    />
+                    {socialEdited ? (
+                      <Badge label="Edited" variant="warning" size="sm" icon="edit" />
+                    ) : null}
                   </View>
                 </View>
 
                 {cohort.isPediatric ? (
                   <View style={styles.infoBanner}>
                     <ThemedText variant="small" color={theme.colors.infoText}>
-                      Pediatric patient ({cohort.ageYears} yrs): adult behavioral risk factors (smoking, alcohol, substance use) are auto-suppressed.
+                      Pediatric patient ({cohort.ageYears} yrs): adult lifestyle risk questions are not required for patients under 18.
                     </ThemedText>
                   </View>
                 ) : (
@@ -3691,29 +3739,38 @@ export default function HealthScreeningModal({
                       {(['never', 'current', 'quit'] as const).map((status) => {
                         const active = (socialHistory.smokingStatus || 'never') === status;
                         return (
-                          <Pressable
+                          <Chip
                             key={status}
+                            label={
+                              status === 'never'
+                                ? 'Non-Smoker'
+                                : status === 'current'
+                                  ? 'Current Smoker'
+                                  : 'Former Smoker (Quit)'
+                            }
+                            size="md"
+                            tone={status === 'current' ? 'warning' : 'primary'}
+                            selected={active}
+                            icon={status === 'current' ? 'cigarette' : active ? 'check' : undefined}
+                            role="radio"
+                            accessibilityRole="radio"
                             onPress={() => {
                               setSocialHistory((prev) => ({
                                 ...prev,
                                 smokingStatus: status,
                                 isSmoker: status === 'current',
+                                ...(status === 'never'
+                                  ? {
+                                      packsPerDay: undefined,
+                                      yearsSmoking: undefined,
+                                      smokingPackYears: undefined,
+                                      smokingStoppedDate: undefined,
+                                    }
+                                  : {}),
                               }));
                               setSocialEdited(true);
                             }}
-                            style={[styles.purposeChip, active && styles.purposeChipActive]}
-                          >
-                            <ThemedText
-                              variant={active ? 'smallBold' : 'small'}
-                              color={active ? theme.colors.primary : theme.colors.textSecondary}
-                            >
-                              {status === 'never'
-                                ? 'Non-Smoker'
-                                : status === 'current'
-                                  ? 'Current Smoker'
-                                  : 'Former Smoker (Quit)'}
-                            </ThemedText>
-                          </Pressable>
+                          />
                         );
                       })}
                     </View>
@@ -3749,6 +3806,28 @@ export default function HealthScreeningModal({
                       </View>
                     ) : null}
 
+                    {(() => {
+                      const screeningSmoking = normalizeSmokingStatus(socialHistory);
+                      if (screeningSmoking === 'never') return null;
+                      const screeningPackYears = resolveSmokingPackYears({
+                        smokingStatus: screeningSmoking,
+                        packsPerDay: socialHistory.packsPerDay,
+                        yearsSmoking: socialHistory.yearsSmoking,
+                        storedPackYears: extractStoredPackYearsFallback(socialHistory),
+                      });
+                      if (screeningPackYears.source === 'none') return null;
+                      return (
+                        <View style={styles.packYearsCallout}>
+                          <Icon name="cigarette" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                          <ThemedText variant="smallBold" color={theme.colors.primary} style={styles.flexOne}>
+                            {screeningPackYears.source === 'recorded'
+                              ? `Recorded Smoking Pack-Years: ${screeningPackYears.displayText} pack-years (imported / direct)`
+                              : `Calculated Smoking Pack-Years: ${screeningPackYears.displayText} pack-years`}
+                          </ThemedText>
+                        </View>
+                      );
+                    })()}
+
                     <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                       Alcohol Consumption
                     </ThemedText>
@@ -3756,8 +3835,21 @@ export default function HealthScreeningModal({
                       {(['never', 'current', 'quit'] as const).map((status) => {
                         const active = (socialHistory.alcoholStatus || 'never') === status;
                         return (
-                          <Pressable
+                          <Chip
                             key={status}
+                            label={
+                              status === 'never'
+                                ? 'Non-Drinker'
+                                : status === 'current'
+                                  ? 'Current Drinker'
+                                  : 'Former Drinker'
+                            }
+                            size="md"
+                            tone={status === 'current' ? 'warning' : 'primary'}
+                            selected={active}
+                            icon={active ? 'check' : undefined}
+                            role="radio"
+                            accessibilityRole="radio"
                             onPress={() => {
                               setSocialHistory((prev) => ({
                                 ...prev,
@@ -3766,19 +3858,7 @@ export default function HealthScreeningModal({
                               }));
                               setSocialEdited(true);
                             }}
-                            style={[styles.purposeChip, active && styles.purposeChipActive]}
-                          >
-                            <ThemedText
-                              variant={active ? 'smallBold' : 'small'}
-                              color={active ? theme.colors.primary : theme.colors.textSecondary}
-                            >
-                              {status === 'never'
-                                ? 'Non-Drinker'
-                                : status === 'current'
-                                  ? 'Current Drinker'
-                                  : 'Former Drinker'}
-                            </ThemedText>
-                          </Pressable>
+                          />
                         );
                       })}
                     </View>
@@ -3788,8 +3868,15 @@ export default function HealthScreeningModal({
                         {alcoholOptions.map((opt) => {
                           const active = socialHistory.alcoholFrequency === opt.label;
                           return (
-                            <Pressable
+                            <Chip
                               key={opt.code}
+                              label={opt.label}
+                              size="md"
+                              tone="primary"
+                              selected={active}
+                              icon={active ? 'check' : undefined}
+                              role="radio"
+                              accessibilityRole="radio"
                               onPress={() => {
                                 setSocialHistory((prev) => ({
                                   ...prev,
@@ -3797,15 +3884,7 @@ export default function HealthScreeningModal({
                                 }));
                                 setSocialEdited(true);
                               }}
-                              style={[styles.purposeChip, active && styles.purposeChipActive]}
-                            >
-                              <ThemedText
-                                variant={active ? 'smallBold' : 'small'}
-                                color={active ? theme.colors.primary : theme.colors.textSecondary}
-                              >
-                                {opt.label}
-                              </ThemedText>
-                            </Pressable>
+                            />
                           );
                         })}
                       </View>
@@ -3820,8 +3899,15 @@ export default function HealthScreeningModal({
                           {activityOptions.map((opt) => {
                             const active = socialHistory.physicalActivityFrequency === opt.label;
                             return (
-                              <Pressable
+                              <Chip
                                 key={opt.code}
+                                label={opt.label}
+                                size="md"
+                                tone="primary"
+                                selected={active}
+                                icon={active ? 'check' : undefined}
+                                role="radio"
+                                accessibilityRole="radio"
                                 onPress={() => {
                                   setSocialHistory((prev) => ({
                                     ...prev,
@@ -3829,15 +3915,7 @@ export default function HealthScreeningModal({
                                   }));
                                   setSocialEdited(true);
                                 }}
-                                style={[styles.purposeChip, active && styles.purposeChipActive]}
-                              >
-                                <ThemedText
-                                  variant={active ? 'smallBold' : 'small'}
-                                  color={active ? theme.colors.primary : theme.colors.textSecondary}
-                                >
-                                  {opt.label}
-                                </ThemedText>
-                              </Pressable>
+                              />
                             );
                           })}
                         </View>
@@ -3859,8 +3937,13 @@ export default function HealthScreeningModal({
                               (c) => c.toLowerCase() === opt.label.toLowerCase()
                             );
                             return (
-                              <Pressable
+                              <Chip
                                 key={opt.code}
+                                label={opt.label}
+                                size="md"
+                                tone="success"
+                                selected={active}
+                                icon={active ? 'check' : 'plus'}
                                 onPress={() => {
                                   const next = active
                                     ? current.filter(
@@ -3873,17 +3956,7 @@ export default function HealthScreeningModal({
                                   }));
                                   setSocialEdited(true);
                                 }}
-                                style={[styles.purposeChip, active && styles.chipSuccess]}
-                              >
-                                <ThemedText
-                                  variant={active ? 'smallBold' : 'small'}
-                                  color={
-                                    active ? theme.colors.successText : theme.colors.textSecondary
-                                  }
-                                >
-                                  {opt.label}
-                                </ThemedText>
-                              </Pressable>
+                              />
                             );
                           })}
                         </View>
@@ -3898,59 +3971,26 @@ export default function HealthScreeningModal({
                 <View style={styles.sectionCard} testID="screening-reproductive-section">
                   <View style={styles.cardTitleRow}>
                     <View style={styles.titleWithBadge}>
+                      <Icon name="fileHeart" size={theme.sizes.iconSm} color={theme.colors.primary} />
                       <ThemedText variant="bodyBold" color={theme.colors.text}>
                         Women&apos;s & Reproductive Health
                       </ThemedText>
-                      <Badge
-                        label={reproEdited ? 'Edited' : 'Reviewed — No Changes'}
-                        variant={reproEdited ? 'warning' : 'routine'}
-                        size="sm"
-                      />
+                      {reproEdited ? (
+                        <Badge label="Edited" variant="warning" size="sm" icon="edit" />
+                      ) : null}
                     </View>
-                    <View style={styles.chipRow}>
-                      <Pressable
-                        onPress={() => {
-                          setReproHistory((prev) => ({ ...prev, isApplicable: false }));
-                          setReproEdited(true);
-                        }}
-                        style={[
-                          styles.purposeChip,
-                          !reproHistory.isApplicable && styles.purposeChipActive,
-                        ]}
-                      >
-                        <ThemedText
-                          variant={!reproHistory.isApplicable ? 'smallBold' : 'small'}
-                          color={
-                            !reproHistory.isApplicable
-                              ? theme.colors.primary
-                              : theme.colors.textSecondary
-                          }
-                        >
-                          Not Applicable
-                        </ThemedText>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => {
-                          setReproHistory((prev) => ({ ...prev, isApplicable: true }));
-                          setReproEdited(true);
-                        }}
-                        style={[
-                          styles.purposeChip,
-                          Boolean(reproHistory.isApplicable) && styles.purposeChipActive,
-                        ]}
-                      >
-                        <ThemedText
-                          variant={reproHistory.isApplicable ? 'smallBold' : 'small'}
-                          color={
-                            reproHistory.isApplicable
-                              ? theme.colors.primary
-                              : theme.colors.textSecondary
-                          }
-                        >
-                          Applicable
-                        </ThemedText>
-                      </Pressable>
-                    </View>
+                    <SegmentedControl
+                      size="sm"
+                      options={[
+                        { value: 'na', label: 'Not Applicable' },
+                        { value: 'applicable', label: 'Applicable' },
+                      ]}
+                      value={reproHistory.isApplicable ? 'applicable' : 'na'}
+                      onChange={(val) => {
+                        setReproHistory((prev) => ({ ...prev, isApplicable: val === 'applicable' }));
+                        setReproEdited(true);
+                      }}
+                    />
                   </View>
 
                   {reproHistory.isApplicable ? (
@@ -4020,8 +4060,15 @@ export default function HealthScreeningModal({
                           {deliveryOptions.map((opt) => {
                             const active = reproHistory.deliveryType === opt.label;
                             return (
-                              <Pressable
+                              <Chip
                                 key={opt.code}
+                                label={opt.label}
+                                size="md"
+                                tone="primary"
+                                selected={active}
+                                icon={active ? 'check' : undefined}
+                                role="radio"
+                                accessibilityRole="radio"
                                 onPress={() => {
                                   setReproHistory((prev) => ({
                                     ...prev,
@@ -4029,15 +4076,7 @@ export default function HealthScreeningModal({
                                   }));
                                   setReproEdited(true);
                                 }}
-                                style={[styles.purposeChip, active && styles.purposeChipActive]}
-                              >
-                                <ThemedText
-                                  variant={active ? 'smallBold' : 'small'}
-                                  color={active ? theme.colors.primary : theme.colors.textSecondary}
-                                >
-                                  {opt.label}
-                                </ThemedText>
-                              </Pressable>
+                              />
                             );
                           })}
                         </View>
@@ -4047,8 +4086,15 @@ export default function HealthScreeningModal({
                           {contraceptiveOptions.map((opt) => {
                             const active = reproHistory.contraceptiveMethod === opt.label;
                             return (
-                              <Pressable
+                              <Chip
                                 key={opt.code}
+                                label={opt.label}
+                                size="md"
+                                tone="primary"
+                                selected={active}
+                                icon={active ? 'check' : undefined}
+                                role="radio"
+                                accessibilityRole="radio"
                                 onPress={() => {
                                   setReproHistory((prev) => ({
                                     ...prev,
@@ -4056,15 +4102,7 @@ export default function HealthScreeningModal({
                                   }));
                                   setReproEdited(true);
                                 }}
-                                style={[styles.purposeChip, active && styles.purposeChipActive]}
-                              >
-                                <ThemedText
-                                  variant={active ? 'smallBold' : 'small'}
-                                  color={active ? theme.colors.primary : theme.colors.textSecondary}
-                                >
-                                  {opt.label}
-                                </ThemedText>
-                              </Pressable>
+                              />
                             );
                           })}
                         </View>
@@ -4078,14 +4116,13 @@ export default function HealthScreeningModal({
               <View style={styles.sectionCard}>
                 <View style={styles.cardTitleRow}>
                   <View style={styles.titleWithBadge}>
+                    <Icon name="syringe" size={theme.sizes.iconSm} color={theme.colors.primary} />
                     <ThemedText variant="bodyBold" color={theme.colors.text}>
                       Immunizations ({immunizations.length} recorded)
                     </ThemedText>
-                    <Badge
-                      label={immunizationsEdited ? 'Edited' : 'Reviewed — No Changes'}
-                      variant={immunizationsEdited ? 'warning' : 'routine'}
-                      size="sm"
-                    />
+                    {immunizationsEdited ? (
+                      <Badge label="Edited" variant="warning" size="sm" icon="edit" />
+                    ) : null}
                   </View>
                   <View style={styles.chipRow}>
                     <Button
@@ -4096,10 +4133,10 @@ export default function HealthScreeningModal({
                       onPress={() => setAdminVaccineOpen(true)}
                     />
                     <Button
-                      title="Historical"
+                      title="Log Past Vaccine"
                       variant="ghost"
                       size="xs"
-                      icon="plus"
+                      icon="calendarCheck"
                       onPress={() => setHistVaccineOpen(true)}
                     />
                   </View>
@@ -4122,38 +4159,16 @@ export default function HealthScreeningModal({
                     No vaccines logged on chart yet.
                   </ThemedText>
                 )}
-
-                {(cohort.isPediatric || showAllVaccines) && childVaccines.length > 0 ? (
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Recommended Pediatric EPI catalog items available: {childVaccines.filter((v) => v.description.toLowerCase() !== 'none').length}
-                  </ThemedText>
-                ) : null}
-                {((cohort.isFemale && cohort.ageYears >= 9 && cohort.ageYears <= 49) || showAllVaccines) &&
-                (youngWomanVaccines.length > 0 || pregWomanVaccines.length > 0) ? (
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Women&apos;s / Maternal vaccines catalog loaded ({youngWomanVaccines.length + pregWomanVaccines.length} items)
-                  </ThemedText>
-                ) : null}
-                {(cohort.isSenior || showAllVaccines) && elderlyVaccines.length > 0 ? (
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Senior citizen vaccines catalog loaded ({elderlyVaccines.length} items)
-                  </ThemedText>
-                ) : null}
-                <Button
-                  title={showAllVaccines ? 'Hide Cohort Catalog Summary' : 'Show All Vaccine Cohorts'}
-                  variant="ghost"
-                  size="xs"
-                  onPress={() => setShowAllVaccines((prev) => !prev)}
-                />
               </View>
 
-              {/* PhilPEN Cardiometabolic & NCD Risk (Adults >= 20) */}
+              {/* Cardiometabolic & Chronic Risk Assessment (Adults >= 20) */}
               {cohort.ageYears >= 20 ? (
                 <View style={styles.sectionCard} testID="screening-philpen-section">
                   <View style={styles.cardTitleRow}>
                     <View style={styles.titleWithBadge}>
+                      <Icon name="heartPulse" size={theme.sizes.iconSm} color={theme.colors.primary} />
                       <ThemedText variant="bodyBold" color={theme.colors.text}>
-                        PhilPEN NCD & Cardiometabolic Risk (Adults 20+)
+                        Cardiometabolic Risk Assessment (Adults 20+)
                       </ThemedText>
                       <Badge
                         label={ncdRiskBadgeLabel}
@@ -4165,6 +4180,13 @@ export default function HealthScreeningModal({
                               : 'success'
                         }
                         size="sm"
+                        icon={
+                          philpenResult.riskBand === 'BandD' || philpenResult.riskBand === 'BandE'
+                            ? 'emergency'
+                            : philpenResult.riskBand === 'BandC'
+                              ? 'alert'
+                              : 'checkCircle'
+                        }
                       />
                     </View>
                   </View>
@@ -4250,7 +4272,14 @@ export default function HealthScreeningModal({
                             Currently taking prescribed diabetes medication (oral agents or insulin)?
                           </ThemedText>
                           <View style={styles.chipRow}>
-                            <Pressable
+                            <Chip
+                              label="No"
+                              size="sm"
+                              tone="warning"
+                              selected={ncdAnswers.diabetesMedicationStatus === 'N'}
+                              icon={ncdAnswers.diabetesMedicationStatus === 'N' ? 'check' : undefined}
+                              role="radio"
+                              accessibilityRole="radio"
                               onPress={() => {
                                 setNcdAnswers((prev) => ({
                                   ...prev,
@@ -4258,28 +4287,16 @@ export default function HealthScreeningModal({
                                 }));
                                 setNcdEdited(true);
                               }}
-                              style={[
-                                styles.purposeChip,
-                                ncdAnswers.diabetesMedicationStatus === 'N' && styles.chipWarning,
-                              ]}
                               testID="ncd-diabetesMedicationStatus-no"
-                            >
-                              <ThemedText
-                                variant={
-                                  ncdAnswers.diabetesMedicationStatus === 'N'
-                                    ? 'smallBold'
-                                    : 'small'
-                                }
-                                color={
-                                  ncdAnswers.diabetesMedicationStatus === 'N'
-                                    ? theme.colors.warningText
-                                    : theme.colors.textSecondary
-                                }
-                              >
-                                No
-                              </ThemedText>
-                            </Pressable>
-                            <Pressable
+                            />
+                            <Chip
+                              label="Yes"
+                              size="sm"
+                              tone="success"
+                              selected={ncdAnswers.diabetesMedicationStatus === 'Y'}
+                              icon={ncdAnswers.diabetesMedicationStatus === 'Y' ? 'check' : undefined}
+                              role="radio"
+                              accessibilityRole="radio"
                               onPress={() => {
                                 setNcdAnswers((prev) => ({
                                   ...prev,
@@ -4287,27 +4304,8 @@ export default function HealthScreeningModal({
                                 }));
                                 setNcdEdited(true);
                               }}
-                              style={[
-                                styles.purposeChip,
-                                ncdAnswers.diabetesMedicationStatus === 'Y' && styles.chipSuccess,
-                              ]}
                               testID="ncd-diabetesMedicationStatus-yes"
-                            >
-                              <ThemedText
-                                variant={
-                                  ncdAnswers.diabetesMedicationStatus === 'Y'
-                                    ? 'smallBold'
-                                    : 'small'
-                                }
-                                color={
-                                  ncdAnswers.diabetesMedicationStatus === 'Y'
-                                    ? theme.colors.successText
-                                    : theme.colors.textSecondary
-                                }
-                              >
-                                Yes
-                              </ThemedText>
-                            </Pressable>
+                            />
                           </View>
                         </View>
                       </View>
@@ -4553,21 +4551,16 @@ export default function HealthScreeningModal({
                       'Documented history of stroke or transient ischemic attack (TIA)?'
                     )}
                   </View>
-
-                  {ncdQuestionsCatalog.length > 0 ? (
-                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                      PhilPEN catalog synchronized ({ncdQuestionsCatalog.length} items).
-                    </ThemedText>
-                  ) : null}
                 </View>
               ) : null}
 
-              <Input
+              <MarkdownEditor
+                compact
+                minHeight={84}
                 label="Nurse Screening & Handoff Notes"
                 value={nurseScreeningNotes}
                 onChangeText={setNurseScreeningNotes}
                 placeholder="Key triage observations or nursing remarks for the physician..."
-                multiline
               />
             </View>
           ) : null}
@@ -4579,13 +4572,30 @@ export default function HealthScreeningModal({
               <View style={styles.handoffSummaryCard} testID="nurse-handoff-summary-card">
                 <View style={styles.cardTitleRow}>
                   <View style={styles.titleWithBadge}>
-                    <Icon name="clipboard" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
+                    <Icon name="clipboardCheck" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
                     <ThemedText variant="bodyBold" color={theme.colors.text}>
                       Nurse Handoff Summary
                     </ThemedText>
                   </View>
                   {cohort.ageYears >= 20 ? (
-                    <Badge label={`PhilPEN: ${ncdRiskBadgeLabel}`} variant="info" size="sm" />
+                    <Badge
+                      label={`Risk: ${ncdRiskBadgeLabel}`}
+                      variant={
+                        philpenResult.riskBand === 'BandD' || philpenResult.riskBand === 'BandE'
+                          ? 'emergency'
+                          : philpenResult.riskBand === 'BandC'
+                            ? 'warning'
+                            : 'success'
+                      }
+                      size="sm"
+                      icon={
+                        philpenResult.riskBand === 'BandD' || philpenResult.riskBand === 'BandE'
+                          ? 'emergency'
+                          : philpenResult.riskBand === 'BandC'
+                            ? 'alert'
+                            : 'heartPulse'
+                      }
+                    />
                   ) : null}
                 </View>
                 <ThemedText variant="small" color={theme.colors.textSecondary}>
@@ -4605,23 +4615,31 @@ export default function HealthScreeningModal({
                   {allergies.length > 0 ? allergies.map((a) => a.allergen).join(', ') : 'None'}
                 </ThemedText>
                 {nurseScreeningNotes.trim() ? (
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Nurse Notes: {nurseScreeningNotes.trim()}
-                  </ThemedText>
+                  <View style={styles.handoffNotesRow}>
+                    <ThemedText variant="captionBold" color={theme.colors.textMuted}>
+                      Nurse Notes
+                    </ThemedText>
+                    <MarkdownText size="small" compact color={theme.colors.textMuted}>
+                      {nurseScreeningNotes.trim()}
+                    </MarkdownText>
+                  </View>
                 ) : null}
               </View>
 
               {/* General Survey + 8 Organ Systems Physical Exam */}
               <View style={styles.sectionCard}>
                 <View style={styles.cardTitleRow}>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    General Survey & 9-System Physical Exam
-                  </ThemedText>
+                  <View style={styles.titleWithBadge}>
+                    <Icon name="stethoscope" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                    <ThemedText variant="bodyBold" color={theme.colors.text}>
+                      General Survey & 9-System Physical Exam
+                    </ThemedText>
+                  </View>
                   <Button
                     title="All Essentially Normal"
                     variant="outline"
                     size="sm"
-                    icon="check"
+                    icon="checkCircle"
                     onPress={handleSetAllPeNormal}
                     testID="all-essentially-normal-btn"
                   />
@@ -4636,21 +4654,20 @@ export default function HealthScreeningModal({
                       const code = opt.philHealthCode || opt.code;
                       const active = peValues.genSurveyId === code;
                       return (
-                        <Pressable
+                        <Chip
                           key={opt.code}
+                          label={opt.label}
+                          size="md"
+                          tone="success"
+                          selected={active}
+                          icon={active ? 'check' : undefined}
+                          role="radio"
+                          accessibilityRole="radio"
                           onPress={() => {
                             setPeValues((prev) => ({ ...prev, genSurveyId: code }));
                             setPeEdited(true);
                           }}
-                          style={[styles.purposeChip, active && styles.chipSuccess]}
-                        >
-                          <ThemedText
-                            variant={active ? 'smallBold' : 'small'}
-                            color={active ? theme.colors.successText : theme.colors.textSecondary}
-                          >
-                            {opt.label}
-                          </ThemedText>
-                        </Pressable>
+                        />
                       );
                     })}
                   </View>
@@ -4678,35 +4695,57 @@ export default function HealthScreeningModal({
                     setPeEdited(true);
                   }}
                   onSetAllNormal={handleSetAllPeNormal}
+                  hideNormalSummaryBadge
                   savingStatus={peEdited ? 'idle' : screeningPhysicalExamId ? 'saved' : 'idle'}
                 />
               </View>
 
               {/* Preventive & Cancer Screening Checklist */}
               <View style={styles.sectionCard}>
-                <ThemedText variant="bodyBold" color={theme.colors.text}>
-                  Preventive & Cancer Screening Checklist
-                </ThemedText>
-
-                <View style={styles.chipRow}>
-                  {cohortTabs.map((tab) => {
-                    const active = activeCohortTab === tab.id;
-                    return (
-                      <Pressable
-                        key={tab.id}
-                        onPress={() => setActiveCohortTab(tab.id)}
-                        style={[styles.purposeChip, active && styles.purposeChipActive]}
-                      >
-                        <ThemedText
-                          variant={active ? 'smallBold' : 'small'}
-                          color={active ? theme.colors.primary : theme.colors.textSecondary}
-                        >
-                          {tab.label}
-                        </ThemedText>
-                      </Pressable>
-                    );
-                  })}
+                <View style={styles.titleWithBadge}>
+                  <Icon name="shieldPlus" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                  <ThemedText variant="bodyBold" color={theme.colors.text}>
+                    Preventive & Cancer Screening Checklist
+                  </ThemedText>
                 </View>
+
+                {cohortTabs.length > 1 ? (
+                  <SegmentedControl
+                    size="sm"
+                    options={cohortTabs.map((tab) => ({
+                      value: tab.id,
+                      label: tab.label,
+                      icon:
+                        tab.id === 'pediatric'
+                          ? 'baby'
+                          : tab.id === 'prenatal'
+                            ? 'fileHeart'
+                            : 'patient',
+                    }))}
+                    value={activeCohortTab}
+                    onChange={(val) => setActiveCohortTab(val as 'adult' | 'pediatric' | 'prenatal')}
+                  />
+                ) : (
+                  <View style={styles.chipRow}>
+                    {cohortTabs.map((tab) => (
+                      <Chip
+                        key={tab.id}
+                        label={tab.label}
+                        size="md"
+                        tone="primary"
+                        selected={activeCohortTab === tab.id}
+                        icon={
+                          tab.id === 'pediatric'
+                            ? 'baby'
+                            : tab.id === 'prenatal'
+                              ? 'fileHeart'
+                              : 'patient'
+                        }
+                        onPress={() => setActiveCohortTab(tab.id)}
+                      />
+                    ))}
+                  </View>
+                )}
 
                 {activeCohortTab === 'adult' ? (
                   <View style={styles.chipRow}>
@@ -4714,20 +4753,17 @@ export default function HealthScreeningModal({
                       const code = opt.philHealthCode || opt.code;
                       const active = adultRoutineCodes.includes(code);
                       return (
-                        <Pressable
+                        <Chip
                           key={opt.code}
+                          label={opt.label}
+                          size="md"
+                          tone="success"
+                          selected={active}
+                          icon={active ? 'check' : 'plus'}
                           onPress={() =>
                             setAdultRoutineCodes((prev) => toggleScreeningCode(prev, code))
                           }
-                          style={[styles.purposeChip, active && styles.chipSuccess]}
-                        >
-                          <ThemedText
-                            variant={active ? 'smallBold' : 'small'}
-                            color={active ? theme.colors.successText : theme.colors.textSecondary}
-                          >
-                            {opt.label}
-                          </ThemedText>
-                        </Pressable>
+                        />
                       );
                     })}
                   </View>
@@ -4739,20 +4775,17 @@ export default function HealthScreeningModal({
                       const code = opt.philHealthCode || opt.code;
                       const active = pediatricRoutineCodes.includes(code);
                       return (
-                        <Pressable
+                        <Chip
                           key={opt.code}
+                          label={opt.label}
+                          size="md"
+                          tone="success"
+                          selected={active}
+                          icon={active ? 'check' : 'plus'}
                           onPress={() =>
                             setPediatricRoutineCodes((prev) => toggleScreeningCode(prev, code))
                           }
-                          style={[styles.purposeChip, active && styles.chipSuccess]}
-                        >
-                          <ThemedText
-                            variant={active ? 'smallBold' : 'small'}
-                            color={active ? theme.colors.successText : theme.colors.textSecondary}
-                          >
-                            {opt.label}
-                          </ThemedText>
-                        </Pressable>
+                        />
                       );
                     })}
                   </View>
@@ -4764,20 +4797,17 @@ export default function HealthScreeningModal({
                       const code = opt.philHealthCode || opt.code;
                       const active = prenatalRoutineCodes.includes(code);
                       return (
-                        <Pressable
+                        <Chip
                           key={opt.code}
+                          label={opt.label}
+                          size="md"
+                          tone="success"
+                          selected={active}
+                          icon={active ? 'check' : 'plus'}
                           onPress={() =>
                             setPrenatalRoutineCodes((prev) => toggleScreeningCode(prev, code))
                           }
-                          style={[styles.purposeChip, active && styles.chipSuccess]}
-                        >
-                          <ThemedText
-                            variant={active ? 'smallBold' : 'small'}
-                            color={active ? theme.colors.successText : theme.colors.textSecondary}
-                          >
-                            {opt.label}
-                          </ThemedText>
-                        </Pressable>
+                        />
                       );
                     })}
                   </View>
@@ -4814,23 +4844,20 @@ export default function HealthScreeningModal({
                         (isProstate && prostateCancerSelected);
 
                       return (
-                        <Pressable
+                        <Chip
                           key={opt.code}
+                          label={opt.label}
+                          size="md"
+                          tone="success"
+                          selected={active}
+                          icon={active ? 'check' : 'plus'}
                           onPress={() => {
                             if (isBreast) setBreastCancerSelected((v) => !v);
                             else if (isCervical) setCervicalCancerSelected((v) => !v);
                             else if (isColorectal) setColorectalCancerSelected((v) => !v);
                             else if (isProstate) setProstateCancerSelected((v) => !v);
                           }}
-                          style={[styles.purposeChip, active && styles.chipSuccess]}
-                        >
-                          <ThemedText
-                            variant={active ? 'smallBold' : 'small'}
-                            color={active ? theme.colors.successText : theme.colors.textSecondary}
-                          >
-                            {opt.label}
-                          </ThemedText>
-                        </Pressable>
+                        />
                       );
                     })}
                 </View>
@@ -4839,9 +4866,12 @@ export default function HealthScreeningModal({
               {/* Baseline Screening Labs */}
               <View style={styles.sectionCard}>
                 <View style={styles.cardTitleRow}>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    Baseline Screening Labs ({orderedLabs.length})
-                  </ThemedText>
+                  <View style={styles.titleWithBadge}>
+                    <Icon name="lab" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                    <ThemedText variant="bodyBold" color={theme.colors.text}>
+                      Baseline Screening Labs ({orderedLabs.length})
+                    </ThemedText>
+                  </View>
                   <Button
                     title="Order Screening Labs"
                     variant="outline"
@@ -4862,7 +4892,7 @@ export default function HealthScreeningModal({
                             {order.items.map((i) => i.testName).join(', ')}
                           </ThemedText>
                           <ThemedText variant="caption" color={theme.colors.textMuted}>
-                            Order #{order.orderNumber} · {order.status}
+                            Order #{order.orderNumber}
                           </ThemedText>
                         </View>
                         <Badge label={order.status} variant="info" size="sm" />
@@ -4889,7 +4919,7 @@ export default function HealthScreeningModal({
                       Health Screening Completed
                     </ThemedText>
                     <ThemedText variant="small" color={theme.colors.textSecondary}>
-                      Disposition: {completedScreening.disposition || disposition}
+                      Disposition: {formatDispositionLabel(completedScreening.disposition || disposition)}
                       {profilingTransNo ? ` · PhilHealth Ref No: ${profilingTransNo}` : ''}
                     </ThemedText>
                   </View>
@@ -4910,13 +4940,17 @@ export default function HealthScreeningModal({
               {workflowMode === 'YakapAvailment' ? (
                 <View style={styles.sectionCard} testID="yakap-readiness-checklist">
                   <View style={styles.cardTitleRow}>
-                    <ThemedText variant="bodyBold" color={theme.colors.text}>
-                      PhilHealth Annual Checkup Checklist
-                    </ThemedText>
+                    <View style={styles.titleWithBadge}>
+                      <Icon name="yakap" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                      <ThemedText variant="bodyBold" color={theme.colors.text}>
+                        PhilHealth Annual Checkup Checklist
+                      </ThemedText>
+                    </View>
                     <Badge
                       label={yakapReadiness.isReady ? 'Ready to Submit' : 'Incomplete Requirements'}
                       variant={yakapReadiness.isReady ? 'success' : 'warning'}
                       size="sm"
+                      icon={yakapReadiness.isReady ? 'checkCircle' : 'alert'}
                     />
                   </View>
 
@@ -4928,7 +4962,7 @@ export default function HealthScreeningModal({
                       { label: 'Patient Identity Confirmed Today', ok: yakapReadiness.hasIdentityVerification },
                       { label: 'Vitals & Anthropometrics Recorded', ok: yakapReadiness.hasVitals },
                       { label: '9-System Physical Exam Saved', ok: yakapReadiness.hasPhysicalExam },
-                      { label: 'PhilPEN NCD Risk Assessed (Adults 20+)', ok: yakapReadiness.hasNcdRisk },
+                      { label: 'Cardiometabolic Risk Assessed (Adults 20+)', ok: yakapReadiness.hasNcdRisk },
                     ].map((item) => (
                       <View key={item.label} style={styles.checklistItem}>
                         <Icon
@@ -4954,18 +4988,28 @@ export default function HealthScreeningModal({
                   <ThemedText variant="small" color={theme.colors.warningText} style={styles.flexOne}>
                     {workflowMode === 'YakapAvailment'
                       ? 'Physician sign-off is required for PhilHealth Annual Checkups unless Nurse/Midwife sign-off is enabled in Clinic Settings.'
-                      : 'Physician sign-off is required for APE, Pre-Employment, and School Physical screenings. Save & route this chart to the Physician.'}
+                      : 'Physician sign-off is required for Annual Physical Exam, Pre-Employment, and School Physical screenings. Save & route this chart to the Physician.'}
                   </ThemedText>
                 </View>
               ) : null}
 
               <View style={styles.sectionCard}>
-                <ThemedText variant="bodyBold" color={theme.colors.text}>
-                  Screening Outcome & Disposition
-                </ThemedText>
+                <View style={styles.titleWithBadge}>
+                  <Icon name="clipboardCheck" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                  <ThemedText variant="bodyBold" color={theme.colors.text}>
+                    Screening Outcome & Disposition
+                  </ThemedText>
+                </View>
                 <View style={styles.dispositionGrid}>
                   {DISPOSITION_OPTIONS.map((opt) => {
                     const active = disposition === opt.value;
+                    const isDanger = opt.value === 'EscalatedToConsultation';
+                    const accentColor =
+                      active && isDanger
+                        ? theme.colors.emergencyText
+                        : active
+                          ? theme.colors.primary
+                          : theme.colors.textSecondary;
                     return (
                       <Pressable
                         key={opt.value}
@@ -4973,23 +5017,25 @@ export default function HealthScreeningModal({
                         style={[
                           styles.dispositionCard,
                           active && styles.dispositionCardActive,
-                          active &&
-                            opt.value === 'EscalatedToConsultation' &&
-                            styles.dispositionCardDanger,
+                          active && isDanger && styles.dispositionCardDanger,
                         ]}
                       >
-                        <ThemedText
-                          variant={active ? 'smallBold' : 'small'}
-                          color={
-                            active && opt.value === 'EscalatedToConsultation'
-                              ? theme.colors.emergencyText
-                              : active
-                                ? theme.colors.primary
-                                : theme.colors.text
-                          }
-                        >
-                          {opt.label}
-                        </ThemedText>
+                        <View style={styles.dispositionTitleRow}>
+                          <Icon name={opt.icon} size={theme.sizes.iconSm} color={accentColor} />
+                          <ThemedText
+                            variant={active ? 'smallBold' : 'small'}
+                            color={
+                              active && isDanger
+                                ? theme.colors.emergencyText
+                                : active
+                                  ? theme.colors.primary
+                                  : theme.colors.text
+                            }
+                            style={styles.flexOne}
+                          >
+                            {opt.label}
+                          </ThemedText>
+                        </View>
                         <ThemedText variant="caption" color={theme.colors.textMuted}>
                           {opt.description}
                         </ThemedText>
@@ -4998,20 +5044,22 @@ export default function HealthScreeningModal({
                   })}
                 </View>
 
-                <Input
+                <MarkdownEditor
+                  compact
+                  minHeight={84}
                   label="Clinical Summary / Impression"
                   value={clinicalImpression}
                   onChangeText={setClinicalImpression}
                   placeholder="Summarize screening findings and overall fitness impression..."
-                  multiline
                 />
 
-                <Input
+                <MarkdownEditor
+                  compact
+                  minHeight={84}
                   label="Preventive Counseling & Patient Advice"
                   value={preventiveCounselingNotes}
                   onChangeText={setPreventiveCounselingNotes}
                   placeholder="Diet, exercise, smoking cessation, screening follow-up advice..."
-                  multiline
                 />
 
                 <ValidatedDateInput
@@ -5165,33 +5213,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
-  purposeChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
-    backgroundColor: theme.colors.surface,
-  },
-  purposeChipActive: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primaryLight,
-    ...theme.shadows.brandSubtle,
-  },
-  chipSuccess: {
-    borderColor: theme.colors.success,
-    backgroundColor: theme.colors.successBg,
-  },
-  chipWarning: {
-    borderColor: theme.colors.warning,
-    backgroundColor: theme.colors.warningBg,
-  },
-  chipLocked: {
-    opacity: 0.75,
-  },
   yakapIntakeStrip: {
     padding: theme.spacing.md,
     borderRadius: theme.radii.md,
@@ -5199,6 +5220,16 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.primaryBorder,
     backgroundColor: theme.colors.primarySubtle,
     gap: theme.spacing.sm,
+  },
+  yakapOnboardingCallout: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+    padding: theme.spacing.md,
+    borderRadius: theme.radii.md,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
   },
   yakapBadgesRow: {
     flexDirection: 'row',
@@ -5340,9 +5371,12 @@ const styles = StyleSheet.create({
     padding: theme.spacing.md,
     borderRadius: theme.radii.lg,
     borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.infoBorder,
-    backgroundColor: theme.colors.infoBg,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surfaceMuted,
     gap: theme.spacing.xs,
+  },
+  handoffNotesRow: {
+    gap: 2,
   },
   cardTitleRow: {
     flexDirection: 'row',
@@ -5452,6 +5486,11 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
     gap: theme.spacing.xs,
   },
+  dispositionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
   dispositionCardActive: {
     borderColor: theme.colors.primary,
     backgroundColor: theme.colors.primarySubtle,
@@ -5460,5 +5499,15 @@ const styles = StyleSheet.create({
   dispositionCardDanger: {
     borderColor: theme.colors.emergency,
     backgroundColor: theme.colors.emergencyBg,
+  },
+  packYearsCallout: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    backgroundColor: theme.colors.primaryLight,
+    borderColor: theme.colors.primaryBorder,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.sm,
   },
 });

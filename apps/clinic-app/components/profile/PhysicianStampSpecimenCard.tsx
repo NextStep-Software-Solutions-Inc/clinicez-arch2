@@ -1,15 +1,21 @@
-import React, { useState } from 'react';
-import { View, StyleSheet, Image } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, StyleSheet, Image, useWindowDimensions } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
-import SegmentedControl from '../ui/SegmentedControl';
+import Tabs, { type TabOption } from '../ui/Tabs';
 import { Card, CardContent } from '../ui/Card';
 import { Skeleton, SkeletonList } from '../ui/Skeleton';
-import { theme } from '../../constants/theme';
+import { getActiveThemeState, subscribeActiveTheme, theme } from '../../constants/theme';
 import type { SignatureMode } from '../../services/clinicService';
 import SignatureSpecimenModal from '../settings/SignatureSpecimenModal';
+
+const SIGNING_MODE_OPTIONS: ReadonlyArray<TabOption<SignatureMode>> = [
+  { value: 'ESignatureSpecimen', label: 'E-Signature', icon: 'edit' },
+  { value: 'DigitalSealOnly', label: 'Printed Stamp', icon: 'shield' },
+  { value: 'WetSignature', label: 'Sign by Hand', icon: 'file' },
+];
 
 export interface PhysicianStampSpecimenCardProps {
   title: string;
@@ -52,8 +58,21 @@ export default function PhysicianStampSpecimenCard({
   onSave,
   onReset,
 }: PhysicianStampSpecimenCardProps) {
+  const { width } = useWindowDimensions();
   const [signatureModalVisible, setSignatureModalVisible] = useState(false);
+  const [, setThemeTick] = useState(0);
 
+  useEffect(() => subscribeActiveTheme(() => setThemeTick((t) => t + 1)), []);
+
+  const isDesktopSplit = width >= theme.breakpoints.desktop;
+  const isCompact = width < 640;
+  const isDark = getActiveThemeState().scheme === 'dark';
+
+  // Keep the doctor's ink signature on a crisp light paper frame in both Light and Dark Mode
+  const paperSurfaceBg = isDark ? theme.colors.surfaceInverse : theme.colors.surface;
+  const paperBorderColor = isDark ? theme.colors.borderDark : theme.colors.border;
+
+  const hasSignature = Boolean(signatureSpecimen?.trim());
   const composedName = [title.trim(), firstName.trim(), lastName.trim()]
     .filter(Boolean)
     .join(' ');
@@ -78,22 +97,35 @@ export default function PhysicianStampSpecimenCard({
   return (
     <Card>
       <CardContent style={styles.cardBody}>
-        <View style={styles.specimenSplitRow}>
-          <View style={styles.specimenColumn}>
-            <View style={styles.stampBox}>
+        <View style={isDesktopSplit ? styles.splitRowDesktop : styles.splitRowStacked}>
+          <View style={isDesktopSplit ? styles.previewColumnDesktop : styles.previewColumnFull}>
+            <View style={[styles.stampBox, isCompact && styles.stampBoxCompact]}>
               {defaultSignatureMode === 'ESignatureSpecimen' ? (
-                signatureSpecimen ? (
-                  <View style={styles.stampSignatureOverlay}>
+                hasSignature ? (
+                  <View
+                    style={[
+                      styles.signaturePaperFrame,
+                      {
+                        backgroundColor: paperSurfaceBg,
+                        borderColor: paperBorderColor,
+                      },
+                    ]}
+                    testID="physician-signature-paper-frame"
+                  >
                     <Image
-                      source={{ uri: signatureSpecimen }}
+                      source={{ uri: signatureSpecimen! }}
                       style={styles.stampSignatureImage}
                       resizeMode="contain"
                     />
                   </View>
                 ) : (
                   <View style={styles.stampSignatureEmpty}>
-                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                      No e-signature added yet - click Upload / Draw Signature
+                    <ThemedText
+                      variant="caption"
+                      color={theme.colors.textMuted}
+                      style={styles.centeredText}
+                    >
+                      No e-signature added yet — select Upload / Draw Signature
                     </ThemedText>
                   </View>
                 )
@@ -110,39 +142,59 @@ export default function PhysicianStampSpecimenCard({
                 {stampNameLine || 'Name not configured'}
               </ThemedText>
               {specialty.trim() ? (
-                <ThemedText variant="small" color={theme.colors.textSecondary}>
+                <ThemedText
+                  variant="small"
+                  color={theme.colors.textSecondary}
+                  style={styles.centeredText}
+                >
                   {specialty.trim()}
                 </ThemedText>
               ) : null}
               <View style={styles.stampDivider} />
-              <ThemedText variant="small" color={theme.colors.text}>
+              <ThemedText variant="small" color={theme.colors.text} style={styles.centeredText}>
                 {prc ? `PRC License No. ${prc}` : 'PRC License No. [Required for Prescriptions]'}
               </ThemedText>
               {ptr ? (
-                <ThemedText variant="caption" color={theme.colors.textMuted}>
+                <ThemedText
+                  variant="caption"
+                  color={theme.colors.textMuted}
+                  style={styles.centeredText}
+                >
                   {ptr}
                 </ThemedText>
               ) : null}
               {pan ? (
-                <ThemedText variant="caption" color={theme.colors.textMuted}>
+                <ThemedText
+                  variant="caption"
+                  color={theme.colors.textMuted}
+                  style={styles.centeredText}
+                >
                   {`PhilHealth PAN: ${pan}`}
                 </ThemedText>
               ) : null}
               {s2 ? (
-                <ThemedText variant="captionBold" color={theme.colors.emergency}>
+                <ThemedText
+                  variant="captionBold"
+                  color={theme.colors.emergency}
+                  style={styles.centeredText}
+                >
                   {s2}
                 </ThemedText>
               ) : null}
             </View>
           </View>
 
-          <View style={styles.controlsColumn}>
+          <View style={isDesktopSplit ? styles.controlsColumnDesktop : styles.controlsColumnFull}>
             <View style={styles.stampHeaderRow}>
               <ThemedText variant="h3" color={theme.colors.text}>
                 Prescription Stamp & Signature
               </ThemedText>
               {defaultSignatureMode === 'ESignatureSpecimen' ? (
-                <Badge label="E-Signature Ready" variant="success" size="sm" icon="check" />
+                hasSignature ? (
+                  <Badge label="E-Signature Ready" variant="success" size="sm" icon="check" />
+                ) : (
+                  <Badge label="Not Set Up" variant="warning" size="sm" icon="alertCircle" />
+                )
               ) : defaultSignatureMode === 'DigitalSealOnly' ? (
                 <Badge label="Printed Stamp" variant="primary" size="sm" icon="shield" />
               ) : (
@@ -158,20 +210,20 @@ export default function PhysicianStampSpecimenCard({
               <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                 HOW YOU SIGN PRESCRIPTIONS
               </ThemedText>
-              <SegmentedControl<SignatureMode>
+              <Tabs<SignatureMode>
+                variant="segmented"
+                size="sm"
                 value={defaultSignatureMode}
                 onChange={onChangeSignatureMode}
-                options={[
-                  { value: 'ESignatureSpecimen', label: 'E-Signature' },
-                  { value: 'DigitalSealOnly', label: 'Printed Stamp' },
-                  { value: 'WetSignature', label: 'Sign by Hand' },
-                ]}
+                options={SIGNING_MODE_OPTIONS}
+                accessibilityLabel="How you sign prescriptions"
+                testID="signature-mode-tabs"
               />
             </View>
 
             <View style={styles.signatureActionsRow}>
               <Button
-                title={signatureSpecimen ? 'Edit Signature' : 'Upload / Draw Signature'}
+                title={hasSignature ? 'Edit Signature' : 'Upload / Draw Signature'}
                 variant="outline"
                 size="sm"
                 icon="edit"
@@ -200,7 +252,13 @@ export default function PhysicianStampSpecimenCard({
         />
 
         {isDirty || saving ? (
-          <View style={[styles.dirtyBar, styles.dirtyBarActive]}>
+          <View
+            style={[
+              styles.dirtyBar,
+              styles.dirtyBarActive,
+              isCompact && styles.dirtyBarStacked,
+            ]}
+          >
             <View style={styles.dirtyInfo}>
               <Icon
                 name="alertCircle"
@@ -210,6 +268,7 @@ export default function PhysicianStampSpecimenCard({
               <ThemedText
                 variant="captionBold"
                 color={theme.colors.warningText}
+                style={styles.flex1}
               >
                 You have unsaved license or signature changes.
               </ThemedText>
@@ -245,20 +304,35 @@ const styles = StyleSheet.create({
   cardBody: {
     gap: theme.spacing.lg,
   },
-  specimenSplitRow: {
+  splitRowDesktop: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: theme.spacing.xl,
     alignItems: 'stretch',
   },
-  specimenColumn: {
+  splitRowStacked: {
+    flexDirection: 'column',
+    gap: theme.spacing.lg,
+    alignItems: 'stretch',
+  },
+  previewColumnDesktop: {
     flex: 1,
-    minWidth: 260,
+    minWidth: 0,
     justifyContent: 'center',
   },
-  controlsColumn: {
+  previewColumnFull: {
+    width: '100%',
+    minWidth: 0,
+    justifyContent: 'center',
+  },
+  controlsColumnDesktop: {
     flex: 1,
-    minWidth: 260,
+    minWidth: 0,
+    gap: theme.spacing.md,
+    justifyContent: 'center',
+  },
+  controlsColumnFull: {
+    width: '100%',
+    minWidth: 0,
     gap: theme.spacing.md,
     justifyContent: 'center',
   },
@@ -275,27 +349,37 @@ const styles = StyleSheet.create({
   signatureActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
   stampBox: {
-    borderWidth: 2,
+    borderWidth: theme.sizes.borderWidth * 2,
     borderStyle: 'dashed',
     borderColor: theme.colors.primary,
     borderRadius: theme.radii.md,
     padding: theme.spacing.lg,
     alignItems: 'center',
     backgroundColor: theme.colors.surfaceMuted,
-    gap: 4,
+    gap: theme.spacing.xs,
   },
-  stampSignatureOverlay: {
+  stampBoxCompact: {
+    padding: theme.spacing.md,
+  },
+  signaturePaperFrame: {
     width: '100%',
-    height: 56,
+    maxWidth: 260,
+    minHeight: 62,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.xs,
+    borderRadius: theme.radii.sm,
+    borderWidth: theme.sizes.borderWidth,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: theme.spacing.xs,
   },
   stampSignatureImage: {
-    width: 220,
+    width: '100%',
+    maxWidth: 220,
     height: 54,
   },
   stampSignatureEmpty: {
@@ -312,7 +396,8 @@ const styles = StyleSheet.create({
     gap: theme.spacing.xs,
   },
   stampWetLine: {
-    width: 200,
+    width: '75%',
+    maxWidth: 200,
     height: theme.sizes.borderWidth,
     backgroundColor: theme.colors.textMuted,
   },
@@ -320,9 +405,12 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     letterSpacing: 0.5,
   },
+  centeredText: {
+    textAlign: 'center',
+  },
   stampDivider: {
     width: '60%',
-    height: 1,
+    height: theme.sizes.borderWidth,
     backgroundColor: theme.colors.border,
     marginVertical: theme.spacing.xs,
   },
@@ -335,6 +423,10 @@ const styles = StyleSheet.create({
     paddingTop: theme.spacing.md,
     borderTopWidth: theme.sizes.borderWidth,
     borderTopColor: theme.colors.borderLight,
+  },
+  dirtyBarStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
   },
   dirtyBarActive: {
     backgroundColor: theme.colors.warningBg,
@@ -349,11 +441,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.xs,
     flex: 1,
-    minWidth: 200,
+    minWidth: 0,
   },
   dirtyActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
     gap: theme.spacing.sm,
+  },
+  flex1: {
+    flex: 1,
   },
 });

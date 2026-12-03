@@ -173,4 +173,42 @@ public class DocumentAttestationPublishedHandlerTests : IDisposable
         var stored = await _context.DocumentAttestations.AsNoTracking().FirstOrDefaultAsync(d => d.SourceDocumentId == docId);
         Assert.Null(stored);
     }
+
+    [Fact]
+    public async Task HandleAsync_IngestsMigratedV1CertificateWithCanonicalGuid_AndRejectsNonGuidTenantSlug()
+    {
+        var docId = Guid.NewGuid();
+        var slugFrom = Party.ForFacility("ustp-cdo", _facility.Id.ToString(), FacilityType.Clinic);
+
+        await HandleAsync(new DocumentAttestationPublishedPayload
+        {
+            SourceDocumentId = docId,
+            TenantId = "ustp-cdo",
+            FacilityId = _facility.Id,
+            DocumentKind = "medical-certificate",
+            DocumentNumber = "EZC470QH5-V1-5",
+            SecurityDigest = "0e2af9d2a26b44556677889900aabbccddeeff00112233445566778899aabbcc",
+            ClinicName = "USTP CDO Clinic",
+            Status = "VALID"
+        }, slugFrom);
+
+        Assert.Null(await _context.DocumentAttestations.AsNoTracking().FirstOrDefaultAsync(d => d.SourceDocumentId == docId));
+
+        var canonicalFrom = Party.ForFacility(_tenant.Id.ToString(), _facility.Id.ToString(), FacilityType.Clinic);
+        await HandleAsync(new DocumentAttestationPublishedPayload
+        {
+            SourceDocumentId = docId,
+            TenantId = _tenant.Id.ToString(),
+            FacilityId = _facility.Id,
+            DocumentKind = "medical-certificate",
+            DocumentNumber = "EZC470QH5-V1-5",
+            SecurityDigest = "0e2af9d2a26b44556677889900aabbccddeeff00112233445566778899aabbcc",
+            ClinicName = "USTP CDO Clinic",
+            Status = "VALID"
+        }, canonicalFrom);
+
+        var inserted = await _context.DocumentAttestations.AsNoTracking().SingleAsync(d => d.SourceDocumentId == docId);
+        Assert.Equal("EZC470QH5-V1-5", inserted.DocumentNumber);
+        Assert.Equal("0e2af9d2a26b44556677889900aabbccddeeff00112233445566778899aabbcc", inserted.SecurityDigest);
+    }
 }

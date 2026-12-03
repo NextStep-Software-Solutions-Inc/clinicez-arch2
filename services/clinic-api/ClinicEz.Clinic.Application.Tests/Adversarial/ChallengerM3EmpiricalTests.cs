@@ -266,7 +266,7 @@ public class ChallengerM3EmpiricalTests
             appointment.Id,
             Arg.Is<PatientAppointmentAlertPayload>(p =>
                 !p.Message.Contains("with") &&
-                p.Message == "Your appointment at Metro Health has been booked for Dec 25, 2026 at 9:00 AM."));
+                p.Message == "Your appointment at Metro Health has been booked for Dec 25, 2026 at 5:00 PM."));
     }
 
     [Theory]

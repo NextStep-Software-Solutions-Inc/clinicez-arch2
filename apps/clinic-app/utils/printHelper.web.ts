@@ -1,13 +1,32 @@
-import type { PrintLetterhead, ReceiptData, InvoicePdfData, ReceiptItem } from './printHelper';
+import type {
+  PrintLetterhead,
+  ReceiptData,
+  InvoicePdfData,
+  ReceiptItem,
+  ThermalQueueTicketData,
+  VitalsFlowsheetPdfData,
+  VitalsFlowsheetPdfMode,
+} from './printHelper';
 import {
   buildReceiptHtml,
   buildThermalReceiptHtml,
+  buildThermalQueueTicketHtml,
   buildProfessionalReceiptHtml,
   buildInvoicePdfHtml,
 } from './receiptHtml';
+import { buildVitalsFlowsheetPdfHtml } from './vitalsFlowsheetHtml';
 import { openDocument } from '../services/documentOpener';
+import { notify } from './feedback';
 
-export type { PrintLetterhead, ReceiptData, InvoicePdfData, ReceiptItem } from './printHelper';
+export type {
+  PrintLetterhead,
+  ReceiptData,
+  InvoicePdfData,
+  ReceiptItem,
+  ThermalQueueTicketData,
+  VitalsFlowsheetPdfData,
+  VitalsFlowsheetPdfMode,
+} from './printHelper';
 
 export async function openPrintableUrl(url: string): Promise<boolean> {
   // Clinic API documents need the session token, so they are fetched and shown through a blob URL.
@@ -19,7 +38,13 @@ function openWebPrintWindow(html: string, width = 800, height = 900) {
 
   const printWindow = window.open('', '_blank', `width=${width},height=${height}`);
   if (!printWindow) {
-    window.print();
+    notify.warning('Pop-up blocked', {
+      description:
+        'Allow pop-ups for this site to open printable receipts and Statements of Account.',
+    });
+    if (typeof window.print === 'function') {
+      window.print();
+    }
     return;
   }
 
@@ -40,10 +65,21 @@ export function printThermalReceipt(data: ReceiptData, letterhead?: PrintLetterh
   openWebPrintWindow(buildThermalReceiptHtml(data, letterhead), 380, 650);
 }
 
+export function printThermalQueueTicket(data: ThermalQueueTicketData, letterhead?: PrintLetterhead) {
+  openWebPrintWindow(buildThermalQueueTicketHtml(data, letterhead), 380, 650);
+}
+
 export function printProfessionalReceipt(data: ReceiptData, letterhead?: PrintLetterhead) {
   openWebPrintWindow(buildProfessionalReceiptHtml(data, letterhead), 820, 950);
 }
 
 export function printInvoicePdf(invoice: InvoicePdfData, letterhead?: PrintLetterhead) {
   openWebPrintWindow(buildInvoicePdfHtml(invoice, letterhead), 820, 950);
+}
+
+export async function printVitalsFlowsheetPdf(
+  data: VitalsFlowsheetPdfData,
+  letterhead?: PrintLetterhead
+): Promise<void> {
+  openWebPrintWindow(buildVitalsFlowsheetPdfHtml(data, letterhead), 1080, 860);
 }

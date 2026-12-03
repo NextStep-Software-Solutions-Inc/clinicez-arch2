@@ -163,7 +163,7 @@ describe('Adversarial Stress Suite — Milestone M2: Features 10 & 11', () => {
     test('2.2 Full mathematical coverage of all 11 remainder cases (R = 0..10)', () => {
       // We empirically construct canonical PINs for every single remainder value:
       const canonicalPins = [
-        { remainder: 0, checkDigit: 0, pin: '00-000000000-0' }, // S = 0 -> R = 0 -> C = 0
+        { remainder: 0, checkDigit: 0, pin: '01-000000003-0' }, // S = 1*5 + 3*2 = 11 -> R = 0 -> C = 0 (non-zero)
         { remainder: 1, checkDigit: 0, pin: '00-000000006-0' }, // S = 12 -> R = 1 -> C = 10 -> maps to 0
         { remainder: 2, checkDigit: 9, pin: '00-000000001-9' }, // S = 2 -> R = 2 -> C = 9
         { remainder: 3, checkDigit: 8, pin: '00-000000007-8' }, // S = 14 -> R = 3 -> C = 8

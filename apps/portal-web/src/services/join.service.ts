@@ -10,6 +10,7 @@ export interface JoinCodeValidationResult {
   facilityAddress?: string;
   operatingHours?: string;
   expiresAt?: string;
+  requiresJoinCode?: boolean;
   message?: string;
   errorCode?: string;
   statusCode?: number;
@@ -77,6 +78,8 @@ export const joinService = {
           facilityAddress: d.facilityAddress,
           operatingHours: d.operatingHours,
           expiresAt: d.expiresAt,
+          requiresJoinCode:
+            typeof d.requiresJoinCode === "boolean" ? d.requiresJoinCode : undefined,
         };
       }
 
@@ -154,6 +157,8 @@ export const joinService = {
           facilityAddress: d.facilityAddress,
           operatingHours: d.operatingHours,
           expiresAt: d.expiresAt,
+          requiresJoinCode:
+            typeof d.requiresJoinCode === "boolean" ? d.requiresJoinCode : undefined,
         };
       }
 

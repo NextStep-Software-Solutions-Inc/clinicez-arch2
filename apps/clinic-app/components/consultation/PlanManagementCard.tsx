@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
+import Chip from '../ui/Chip';
+import Tabs, { type TabOption } from '../ui/Tabs';
 import Icon from '../ui/Icon';
 import Input from '../ui/Input';
 import { theme } from '../../constants/theme';
@@ -425,34 +427,17 @@ export default function PlanManagementCard({
     onPress: () => void,
     testID?: string
   ) => (
-    <Pressable
+    <Chip
       key={key}
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked: selected, disabled }}
+      label={label}
+      selected={selected}
       disabled={disabled}
+      tone="primary"
+      size="sm"
+      icon={selected ? 'check' : 'plus'}
       onPress={onPress}
       testID={testID}
-      style={[
-        styles.chip,
-        selected ? styles.chipSelected : styles.chipIdle,
-        disabled ? styles.chipDisabled : null,
-      ]}
-    >
-      <Icon
-        name={selected ? 'check' : 'plus'}
-        size={13}
-        color={selected ? theme.colors.primaryDark : theme.colors.textSecondary}
-      />
-      <ThemedText
-        variant="small"
-        style={{
-          color: selected ? theme.colors.primaryDark : theme.colors.text,
-          fontWeight: selected ? '600' : '500',
-        }}
-      >
-        {label}
-      </ThemedText>
-    </Pressable>
+    />
   );
 
   const countSelectedTests = (codes: string[]) => codes.filter((c) => c !== '0').length;
@@ -497,6 +482,15 @@ export default function PlanManagementCard({
       : effectiveActiveCohort === 'pediatric'
         ? value.pediatricScreeningCodes
         : value.prenatalScreeningCodes;
+
+  const activeCohortMeta = cohortTabs.find((t) => t.id === effectiveActiveCohort);
+  const cohortTabOptions: ReadonlyArray<TabOption<ScreeningCohortTab>> = cohortTabs.map((tab) => ({
+    value: tab.id,
+    label: tab.label,
+    count: tab.count,
+    badgeVariant: tab.count > 0 || tab.isRecommended ? 'primary' : 'neutral',
+    testID: `screening-tab-${tab.id}`,
+  }));
 
   const followUpScheduleValue = value.followUpDate || value.followUpScheduleText;
 
@@ -572,55 +566,17 @@ export default function PlanManagementCard({
         </View>
 
         <View style={styles.cohortTabBar}>
-          {cohortTabs.map((tab) => {
-            const active = effectiveActiveCohort === tab.id;
-            return (
-              <Pressable
-                key={tab.id}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                onPress={() => setActiveCohort(tab.id)}
-                testID={`screening-tab-${tab.id}`}
-                style={[styles.cohortTab, active ? styles.cohortTabActive : styles.cohortTabIdle]}
-              >
-                <ThemedText
-                  variant="small"
-                  style={{
-                    color:
-                      active || tab.isRecommended
-                        ? theme.colors.primaryDark
-                        : theme.colors.textSecondary,
-                    fontWeight: active || tab.isRecommended ? '600' : '500',
-                  }}
-                >
-                  {tab.label}
-                </ThemedText>
-                {tab.isRecommended ? (
-                  <Badge
-                    variant={active ? 'primary' : 'routine'}
-                    size="xs"
-                    label="Recommended"
-                  />
-                ) : null}
-                <View
-                  style={[
-                    styles.cohortCountPill,
-                    tab.count > 0 ? styles.cohortCountPillActive : styles.cohortCountPillNeutral,
-                  ]}
-                >
-                  <ThemedText
-                    variant="caption"
-                    style={{
-                      color: tab.count > 0 ? theme.colors.primaryDark : theme.colors.textMuted,
-                      fontWeight: '600',
-                    }}
-                  >
-                    {`${tab.count}`}
-                  </ThemedText>
-                </View>
-              </Pressable>
-            );
-          })}
+          <Tabs<ScreeningCohortTab>
+            variant="segmented"
+            size="sm"
+            options={cohortTabOptions}
+            value={effectiveActiveCohort}
+            onChange={setActiveCohort}
+            accessibilityLabel="Screening cohort"
+          />
+          {activeCohortMeta?.isRecommended ? (
+            <Badge variant="routine" size="xs" label="Recommended" />
+          ) : null}
         </View>
 
         <View style={styles.chipGrid}>
@@ -647,44 +603,25 @@ export default function PlanManagementCard({
                 : 'Early detection screening tests (FOBT/FIT, Pap Smear, AFP, Colonoscopy, Imaging)'}
             </ThemedText>
           </View>
-          <View style={styles.segmentedGroup}>
-            {[
-              { flag: false, label: 'No' },
-              { flag: true, label: 'Yes' },
-            ].map((choice) => {
-              const selected = value.hasCancerScreening === choice.flag;
-              return (
-                <Pressable
-                  key={choice.label}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: selected, disabled }}
-                  disabled={disabled}
-                  onPress={() =>
-                    onChange({
-                      ...value,
-                      hasCancerScreening: choice.flag,
-                      cancerScreeningCodes: choice.flag ? value.cancerScreeningCodes : [],
-                    })
-                  }
-                  testID={`cancer-screening-${choice.flag ? 'yes' : 'no'}`}
-                  style={[
-                    styles.segmentBtn,
-                    selected ? styles.segmentBtnActive : styles.segmentBtnIdle,
-                  ]}
-                >
-                  <ThemedText
-                    variant="small"
-                    style={{
-                      color: selected ? theme.colors.primaryDark : theme.colors.textSecondary,
-                      fontWeight: selected ? '600' : '500',
-                    }}
-                  >
-                    {choice.label}
-                  </ThemedText>
-                </Pressable>
-              );
-            })}
-          </View>
+          <Tabs<'no' | 'yes'>
+            variant="segmented"
+            size="sm"
+            disabled={disabled}
+            value={value.hasCancerScreening ? 'yes' : 'no'}
+            onChange={(next) => {
+              const flag = next === 'yes';
+              onChange({
+                ...value,
+                hasCancerScreening: flag,
+                cancerScreeningCodes: flag ? value.cancerScreeningCodes : [],
+              });
+            }}
+            options={[
+              { value: 'no', label: 'No', testID: 'cancer-screening-no' },
+              { value: 'yes', label: 'Yes', testID: 'cancer-screening-yes' },
+            ]}
+            accessibilityLabel="Cancer screening"
+          />
         </View>
 
         {value.hasCancerScreening ? (
@@ -726,35 +663,19 @@ export default function PlanManagementCard({
               </View>
             </View>
             <View style={styles.dispositionControls}>
-              <View style={styles.segmentedGroup}>
-                {diagnosticServiceChoices.map((choice) => {
-                  const selected = effectiveDiagOption === choice.code;
-                  return (
-                    <Pressable
-                      key={choice.code}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked: selected, disabled }}
-                      disabled={disabled}
-                      onPress={() => onChange({ ...value, diagnosticServicesOption: choice.code })}
-                      testID={`diag-option-${choice.code}`}
-                      style={[
-                        styles.segmentBtn,
-                        selected ? styles.segmentBtnActive : styles.segmentBtnIdle,
-                      ]}
-                    >
-                      <ThemedText
-                        variant="small"
-                        style={{
-                          color: selected ? theme.colors.primaryDark : theme.colors.textSecondary,
-                          fontWeight: selected ? '600' : '500',
-                        }}
-                      >
-                        {choice.label}
-                      </ThemedText>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <Tabs<DiagnosticPlanFlag>
+                variant="segmented"
+                size="sm"
+                disabled={disabled}
+                value={effectiveDiagOption}
+                onChange={(code) => onChange({ ...value, diagnosticServicesOption: code })}
+                options={diagnosticServiceChoices.map((choice) => ({
+                  value: choice.code,
+                  label: choice.label,
+                  testID: `diag-option-${choice.code}`,
+                }))}
+                accessibilityLabel="Diagnostic services plan"
+              />
               {!disabled && onOpenOrderDiagnostics && effectiveDiagOption === 'Y' ? (
                 <Button
                   title="Order labs"
@@ -781,40 +702,20 @@ export default function PlanManagementCard({
               </View>
             </View>
             <View style={styles.dispositionControls}>
-              <View style={styles.segmentedGroup}>
-                {[
-                  { flag: false, label: 'No' },
-                  { flag: true, label: 'Yes' },
-                ].map((choice) => {
-                  const selected = effectiveHasRx === choice.flag;
-                  return (
-                    <Pressable
-                      key={choice.label}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked: selected, disabled }}
-                      disabled={disabled}
-                      onPress={() =>
-                        onChange({ ...value, hasMedicationPrescription: choice.flag })
-                      }
-                      testID={`rx-flag-${choice.flag ? 'yes' : 'no'}`}
-                      style={[
-                        styles.segmentBtn,
-                        selected ? styles.segmentBtnActive : styles.segmentBtnIdle,
-                      ]}
-                    >
-                      <ThemedText
-                        variant="small"
-                        style={{
-                          color: selected ? theme.colors.primaryDark : theme.colors.textSecondary,
-                          fontWeight: selected ? '600' : '500',
-                        }}
-                      >
-                        {choice.label}
-                      </ThemedText>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <Tabs<'no' | 'yes'>
+                variant="segmented"
+                size="sm"
+                disabled={disabled}
+                value={effectiveHasRx ? 'yes' : 'no'}
+                onChange={(next) =>
+                  onChange({ ...value, hasMedicationPrescription: next === 'yes' })
+                }
+                options={[
+                  { value: 'no', label: 'No', testID: 'rx-flag-no' },
+                  { value: 'yes', label: 'Yes', testID: 'rx-flag-yes' },
+                ]}
+                accessibilityLabel="Medication prescription"
+              />
               {!disabled && onOpenAddMedication && effectiveHasRx && prescriptionsCount === 0 ? (
                 <Button
                   title="Add Rx"
@@ -841,42 +742,22 @@ export default function PlanManagementCard({
               </View>
             </View>
             <View style={styles.dispositionControls}>
-              <View style={styles.segmentedGroup}>
-                {[
-                  { flag: false, label: 'No' },
-                  { flag: true, label: 'Yes' },
-                ].map((choice) => {
-                  const selected = effectiveHasReferral === choice.flag;
-                  return (
-                    <Pressable
-                      key={choice.label}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked: selected, disabled }}
-                      disabled={disabled}
-                      onPress={() => onChange({ ...value, hasReferral: choice.flag })}
-                      testID={`referral-flag-${choice.flag ? 'yes' : 'no'}`}
-                      style={[
-                        styles.segmentBtn,
-                        selected ? styles.segmentBtnActive : styles.segmentBtnIdle,
-                      ]}
-                    >
-                      <ThemedText
-                        variant="small"
-                        style={{
-                          color: selected ? theme.colors.primaryDark : theme.colors.textSecondary,
-                          fontWeight: selected ? '600' : '500',
-                        }}
-                      >
-                        {choice.label}
-                      </ThemedText>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <Tabs<'no' | 'yes'>
+                variant="segmented"
+                size="sm"
+                disabled={disabled}
+                value={effectiveHasReferral ? 'yes' : 'no'}
+                onChange={(next) => onChange({ ...value, hasReferral: next === 'yes' })}
+                options={[
+                  { value: 'no', label: 'No', testID: 'referral-flag-no' },
+                  { value: 'yes', label: 'Yes', testID: 'referral-flag-yes' },
+                ]}
+                accessibilityLabel="Facility or specialist referral"
+              />
               {!disabled && onOpenIssueReferral && effectiveHasReferral && !hasIssuedReferral ? (
                 <Button
                   title="Issue referral"
-                  icon="file"
+                  icon="send"
                   variant="outline"
                   size="sm"
                   onPress={onOpenIssueReferral}
@@ -907,38 +788,18 @@ export default function PlanManagementCard({
               Return visit date, clinical reason, and next immunization schedule if applicable
             </ThemedText>
           </View>
-          <View style={styles.segmentedGroup}>
-            {[
-              { flag: false, label: 'No' },
-              { flag: true, label: 'Yes' },
-            ].map((choice) => {
-              const selected = value.hasFollowUp === choice.flag;
-              return (
-                <Pressable
-                  key={choice.label}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: selected, disabled }}
-                  disabled={disabled}
-                  onPress={() => onChange({ ...value, hasFollowUp: choice.flag })}
-                  testID={`followup-flag-${choice.flag ? 'yes' : 'no'}`}
-                  style={[
-                    styles.segmentBtn,
-                    selected ? styles.segmentBtnActive : styles.segmentBtnIdle,
-                  ]}
-                >
-                  <ThemedText
-                    variant="small"
-                    style={{
-                      color: selected ? theme.colors.primaryDark : theme.colors.textSecondary,
-                      fontWeight: selected ? '600' : '500',
-                    }}
-                  >
-                    {choice.label}
-                  </ThemedText>
-                </Pressable>
-              );
-            })}
-          </View>
+          <Tabs<'no' | 'yes'>
+            variant="segmented"
+            size="sm"
+            disabled={disabled}
+            value={value.hasFollowUp ? 'yes' : 'no'}
+            onChange={(next) => onChange({ ...value, hasFollowUp: next === 'yes' })}
+            options={[
+              { value: 'no', label: 'No', testID: 'followup-flag-no' },
+              { value: 'yes', label: 'Yes', testID: 'followup-flag-yes' },
+            ]}
+            accessibilityLabel="Follow-up schedule"
+          />
         </View>
 
         {value.hasFollowUp ? (
@@ -1035,81 +896,11 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
   },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.full,
-    borderWidth: 1,
-  },
-  chipIdle: {
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.borderDark,
-  },
-  chipSelected: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-  },
-  chipDisabled: {
-    opacity: 0.6,
-  },
   cohortTabBar: {
     flexDirection: 'row',
+    alignItems: 'center',
     flexWrap: 'wrap',
-    gap: theme.spacing.xs,
-  },
-  cohortTab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    borderWidth: 1,
-  },
-  cohortTabIdle: {
-    backgroundColor: theme.colors.surfaceMuted,
-    borderColor: theme.colors.border,
-  },
-  cohortTabActive: {
-    backgroundColor: theme.colors.primarySubtle,
-    borderColor: theme.colors.primary,
-    ...theme.shadows.brandSubtle,
-  },
-  cohortCountPill: {
-    paddingHorizontal: theme.spacing.xs,
-    paddingVertical: 2,
-    borderRadius: theme.radii.full,
-  },
-  cohortCountPillActive: {
-    backgroundColor: theme.colors.primaryLight,
-  },
-  cohortCountPillNeutral: {
-    backgroundColor: theme.colors.surfaceSubtle,
-  },
-  segmentedGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.colors.surfaceMuted,
-    borderRadius: theme.radii.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    padding: 2,
-    gap: 2,
-  },
-  segmentBtn: {
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
-    borderRadius: theme.radii.sm,
-  },
-  segmentBtnIdle: {
-    backgroundColor: 'transparent',
-  },
-  segmentBtnActive: {
-    backgroundColor: theme.colors.primaryLight,
-    ...theme.shadows.brandSubtle,
+    gap: theme.spacing.sm,
   },
   dispositionList: {
     gap: theme.spacing.xs,

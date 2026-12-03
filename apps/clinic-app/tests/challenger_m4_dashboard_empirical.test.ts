@@ -137,8 +137,8 @@ describe('Milestone 4 Challenger Empirical Suite — Dashboard.screen.tsx', () =
       expect(dashboardContent.includes('resolveTenantContext')).toBe(false);
     });
 
-    test('1.4 queueButtonsWrap container contains zero button elements', () => {
-      const match = dashboardContent.match(/<View style=\{styles\.queueButtonsWrap\}[\s\S]*?<\/View>/);
+    test('1.4 queue toolbar contains zero legacy toolbar button elements', () => {
+      const match = dashboardContent.match(/<View style=\{styles\.queueActionsRow\}[\s\S]*?<\/View>\s*\n\s*\{showSkeleton/);
       expect(match).not.toBeNull();
       const wrapBlock = match![0];
       expect(wrapBlock).not.toContain('<Button');

@@ -50,7 +50,14 @@ public sealed record ClinicDispensingLogDto(
     string? ReviewedByDoctorName = null,
     DateTime? ReviewedAt = null,
     string? DoctorReviewNotes = null,
-    bool InterventionFlagged = false);
+    bool InterventionFlagged = false,
+    DateTime? InterventionResolvedAt = null,
+    Guid? InterventionResolvedByStaffId = null,
+    string? InterventionResolvedByName = null,
+    string? InterventionResolutionNotes = null)
+{
+    public bool IsInterventionOpen => InterventionFlagged && InterventionResolvedAt == null;
+}
 
 public static class ClinicDispensingLogMapper
 {
@@ -94,6 +101,10 @@ public static class ClinicDispensingLogMapper
             log.ReviewedByDoctorName,
             log.ReviewedAt,
             log.DoctorReviewNotes,
-            log.InterventionFlagged);
+            log.InterventionFlagged,
+            log.InterventionResolvedAt,
+            log.InterventionResolvedByStaffId,
+            log.InterventionResolvedByName,
+            log.InterventionResolutionNotes);
     }
 }

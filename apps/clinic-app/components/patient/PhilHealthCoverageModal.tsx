@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
 import {
   Modal,
   Input,
   Button,
   Badge,
+  Chip,
   Icon,
+  ProgressBar,
   ErrorState,
   SkeletonList,
   ThemedText,
@@ -18,6 +20,7 @@ import {
   formatPhilHealthPin,
 } from '../ui';
 import { notify } from '../../utils/feedback';
+import { useSingleFlight } from '../../hooks/useSingleFlight';
 import { useClinic } from '../../context/ClinicContext';
 import {
   formatPhilHealthServerError,
@@ -72,11 +75,11 @@ function resolveCoverageEnlistmentBadge(status?: string | null): {
     case 'Active':
       return { label: 'Assigned & Active', variant: 'success', icon: 'shieldCheck' };
     case 'Draft':
-      return { label: 'Walk-In Draft (Sync Pending)', variant: 'warning', icon: 'clock' };
+      return { label: 'Pending PhilHealth Sync', variant: 'warning', icon: 'clock' };
     case 'Registered':
-      return { label: 'Clinic Assigned', variant: 'info', icon: 'check' };
+      return { label: 'Clinic Assigned', variant: 'info', icon: 'clinic' };
     case 'Verified':
-      return { label: 'Identity Confirmed', variant: 'success', icon: 'shieldCheck' };
+      return { label: 'Identity Confirmed', variant: 'success', icon: 'patientVerified' };
     case 'ProfilingCompleted':
       return { label: 'Checkup Completed', variant: 'success', icon: 'checkCircle' };
     case 'Transmitted':
@@ -112,6 +115,30 @@ function resolveCoverageEnlistmentSourceLabel(source?: string | null): string {
     default:
       return source || 'Clinic Assignment';
   }
+}
+
+function formatSubmissionStatusLabel(status?: string | null): string {
+  switch (status) {
+    case 'Accepted':
+      return 'Accepted';
+    case 'Completed':
+      return 'Completed';
+    case 'Queued':
+      return 'Queued for Sync';
+    case 'Processing':
+    case 'Submitted':
+      return 'In Progress';
+    case 'Rejected':
+      return 'Rejected';
+    case 'Failed':
+      return 'Delivery Failed';
+    default:
+      return (status || 'Pending').replace(/([a-z])([A-Z])/g, '$1 $2');
+  }
+}
+
+function formatRelationshipLabel(label: string): string {
+  return label.replace(/\s*\([A-Z]\)\s*$/, '').trim() || label;
 }
 
 export interface PhilHealthCoverageModalProps {
@@ -467,6 +494,13 @@ export default function PhilHealthCoverageModal({
   const [submittingSelection, setSubmittingSelection] = useState(false);
   const [printingSlip, setPrintingSlip] = useState(false);
   const [refreshingSubmission, setRefreshingSubmission] = useState(false);
+  const saveMembershipFlight = useSingleFlight();
+  const verifyPinFlight = useSingleFlight();
+  const verifyPrincipalFlight = useSingleFlight();
+  const standingFlight = useSingleFlight();
+  const assignClinicFlight = useSingleFlight();
+  const printSlipFlight = useSingleFlight();
+  const submissionFlight = useSingleFlight();
 
   const guardianSponsor = useMemo(() => {
     const primaryGuardian =
@@ -639,6 +673,7 @@ export default function PhilHealthCoverageModal({
   }, [visible, patient, hasValidPin, currentPinDigitsForCheck, checkClinicPinUniqueness]);
 
   const handleVerifyPin = useCallback(async () => {
+    await verifyPinFlight.run(async () => {
     const mod11 = validatePhilHealthPinMod11(pin);
     if (!mod11.isComplete) {
       setPinFeedback({
@@ -650,7 +685,7 @@ export default function PhilHealthCoverageModal({
     if (!mod11.isValid) {
       setPinFeedback({
         status: 'invalid',
-        message: mod11.errorMessage || 'PhilHealth PIN check digit is invalid.',
+        message: 'Invalid PhilHealth PIN — please check the 12 digits on the patient’s card.',
       });
       return;
     }
@@ -695,12 +730,14 @@ export default function PhilHealthCoverageModal({
       setDbVerifiedPinDigits(null);
       setPinFeedback({
         status: 'server_error',
-        message: 'Unable to reach PhilHealth verification server. Retry Verify PIN or defer verification to continue.',
+        message: 'Unable to reach PhilHealth right now. Retry Verify PIN or choose Save & Verify Later.',
       });
     }
-  }, [pin, patient?.id, checkClinicPinUniqueness, clinicSettings]);
+    });
+  }, [pin, patient?.id, checkClinicPinUniqueness, clinicSettings, verifyPinFlight]);
 
   const handleVerifyPrincipalPin = useCallback(async () => {
+    await verifyPrincipalFlight.run(async () => {
     const mod11 = validatePhilHealthPinMod11(principalMemberPin);
     if (!mod11.isComplete) {
       setDbVerifiedPrincipalPinDigits(null);
@@ -714,7 +751,7 @@ export default function PhilHealthCoverageModal({
       setDbVerifiedPrincipalPinDigits(null);
       setPrincipalPinFeedback({
         status: 'invalid',
-        message: mod11.errorMessage || 'Principal Member PIN check digit is invalid.',
+        message: 'Invalid Principal Member PIN — please check the 12 digits on the sponsor’s card.',
       });
       return;
     }
@@ -759,10 +796,11 @@ export default function PhilHealthCoverageModal({
       setDbVerifiedPrincipalPinDigits(null);
       setPrincipalPinFeedback({
         status: 'server_error',
-        message: 'Unable to reach PhilHealth verification server. Retry Verify PIN or defer verification to continue.',
+        message: 'Unable to reach PhilHealth right now. Retry Verify PIN or choose Save & Verify Later.',
       });
     }
-  }, [principalMemberPin, pin, clinicSettings]);
+    });
+  }, [principalMemberPin, pin, clinicSettings, verifyPrincipalFlight]);
 
   const handleApplyGuardianSponsor = useCallback(() => {
     if (!guardianSponsor) return;
@@ -784,6 +822,7 @@ export default function PhilHealthCoverageModal({
 
   const handleSaveMembership = useCallback(
     async (requirePinEntry = false) => {
+      await saveMembershipFlight.run(async () => {
       if (
         !patient ||
         pinFeedback.status === 'checking' ||
@@ -903,11 +942,13 @@ export default function PhilHealthCoverageModal({
       }
     } catch (e: any) {
       notify.error(e?.message || 'Failed to save PhilHealth coverage.');
-    } finally {
-      setSavingMembership(false);
-    }
+      } finally {
+        setSavingMembership(false);
+      }
+      });
     },
     [
+      saveMembershipFlight,
       patient,
       pin,
       pinFeedback.status,
@@ -977,6 +1018,7 @@ export default function PhilHealthCoverageModal({
   }, [patient, onSaved]);
 
   const handleCheckStanding = useCallback(async () => {
+    await standingFlight.run(async () => {
     if (!patient) return;
     if (!step1Done) {
       notify.error('Save a valid 12-digit PhilHealth number in Step 1 first.');
@@ -1005,9 +1047,11 @@ export default function PhilHealthCoverageModal({
     } finally {
       setCheckingStanding(false);
     }
-  }, [patient, step1Done, clinicSettings, normalizedSavedPinDigits, refreshCoverage]);
+    });
+  }, [standingFlight, patient, step1Done, clinicSettings, normalizedSavedPinDigits, refreshCoverage]);
 
   const handleAssignToClinic = useCallback(async () => {
+    await assignClinicFlight.run(async () => {
     if (!patient) return;
     if (isMissingPhilHealthConnectionUrlKnown(clinicSettings)) {
       notify.error(MISSING_CONNECTION_URL_MESSAGE);
@@ -1035,7 +1079,7 @@ export default function PhilHealthCoverageModal({
           : prev
       );
       if (res.queuedForSync) {
-        notify.info(res.message || 'Saved locally as a walk-in draft and queued for PhilHealth sync.');
+        notify.info(res.message || 'Saved locally and queued for PhilHealth sync.');
       } else {
         notify.success(res.message || 'Patient assigned to this clinic under PhilHealth YAKAP.');
       }
@@ -1043,9 +1087,11 @@ export default function PhilHealthCoverageModal({
     } finally {
       setSubmittingSelection(false);
     }
-  }, [patient, clinicSettings, refreshCoverage]);
+    });
+  }, [assignClinicFlight, patient, clinicSettings, refreshCoverage]);
 
   const handlePrintSlip = useCallback(async () => {
+    await printSlipFlight.run(async () => {
     if (!patient) return;
     if (isMissingPhilHealthConnectionUrlKnown(clinicSettings)) {
       notify.error(MISSING_CONNECTION_URL_MESSAGE);
@@ -1068,9 +1114,11 @@ export default function PhilHealthCoverageModal({
     } finally {
       setPrintingSlip(false);
     }
-  }, [patient, coverage?.currentYearFpeStatus?.effectiveYear]);
+    });
+  }, [printSlipFlight, patient, clinicSettings, coverage?.currentYearFpeStatus?.effectiveYear]);
 
   const handlePollSubmission = useCallback(async (submissionId: string) => {
+    await submissionFlight.run(async () => {
     setRefreshingSubmission(true);
     try {
       const [res, err] = await clinicService.pollYakapSubmissionStatus(submissionId);
@@ -1078,14 +1126,16 @@ export default function PhilHealthCoverageModal({
         notify.error(err?.message || 'Could not check submission status.');
         return;
       }
-      notify.info(`PhilHealth status: ${res.processingStatus}`);
+      notify.info(`PhilHealth status: ${formatSubmissionStatusLabel(res.processingStatus)}`);
       await refreshCoverage();
     } finally {
       setRefreshingSubmission(false);
     }
-  }, [refreshCoverage]);
+    });
+  }, [submissionFlight, refreshCoverage]);
 
   const handleRetrySubmission = useCallback(async (submissionId: string) => {
+    await submissionFlight.run(async () => {
     setRefreshingSubmission(true);
     try {
       const [res, err] = await clinicService.retryYakapSubmission(submissionId);
@@ -1093,12 +1143,13 @@ export default function PhilHealthCoverageModal({
         notify.error(err?.message || 'Could not retry submission.');
         return;
       }
-      notify.success(`Resubmitted to PhilHealth (${res.processingStatus}).`);
+      notify.success(`Resubmitted to PhilHealth (${formatSubmissionStatusLabel(res.processingStatus)}).`);
       await refreshCoverage();
     } finally {
       setRefreshingSubmission(false);
     }
-  }, [refreshCoverage]);
+    });
+  }, [submissionFlight, refreshCoverage]);
 
   if (!visible || !patient) {
     return null;
@@ -1266,12 +1317,19 @@ export default function PhilHealthCoverageModal({
   const step4State: VerticalStepState = step4Done ? 'completed' : step4Unlocked ? 'active' : 'locked';
   const step5State: VerticalStepState = step5Done ? 'completed' : step5Unlocked ? 'active' : 'locked';
 
+  const hasAnyEnlistmentRef = Boolean(
+    activeEnlistment?.caseNo ||
+      activeEnlistment?.selectionControlNumber ||
+      activeEnlistment?.yesReferenceNo ||
+      activeEnlistment?.profilingTransNo
+  );
+
   return (
     <Modal
       visible={visible}
       onClose={onClose}
       title="PhilHealth Coverage & Clinic Assignment"
-      subtitle={`${patient.fullName} · ${patient.sex} · ${patient.age} yrs · Administrative Coverage (No Visit Created)`}
+      subtitle={`${patient.fullName} · ${patient.sex} · ${patient.age} yrs`}
       maxWidth={680}
       maxHeight="95%"
       testID="philhealth-coverage-modal"
@@ -1297,24 +1355,32 @@ export default function PhilHealthCoverageModal({
         />
       ) : (
         <View style={styles.sectionsContainer}>
-          {/* Step Progress Header */}
+          {/* Brand-Cohesive Step Progress Header with Canonical ProgressBar */}
           <View style={styles.stepProgressBar} testID="yakap-step-progress-bar">
-            <View style={styles.stepProgressInfo}>
-              <ThemedText variant="smallBold" color={theme.colors.text}>
-                {isFpeCompleted
-                  ? `${fpeStatus?.effectiveYear ?? new Date().getFullYear()} PhilHealth Onboarding Complete`
-                  : `PhilHealth Onboarding · Step ${currentStepNumber} of 5`}
-              </ThemedText>
-              <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                {isFpeCompleted
-                  ? 'All annual checkup requirements are complete.'
-                  : 'Complete each step in order below to unlock the PhilHealth Annual Checkup.'}
-              </ThemedText>
+            <View style={styles.stepProgressTopRow}>
+              <View style={styles.stepProgressInfo}>
+                <ThemedText variant="smallBold" color={theme.colors.text}>
+                  {isFpeCompleted
+                    ? `${fpeStatus?.effectiveYear ?? new Date().getFullYear()} Annual Checkup Complete`
+                    : `Step ${currentStepNumber} of 5`}
+                </ThemedText>
+                <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                  {isFpeCompleted
+                    ? 'All annual checkup requirements are verified.'
+                    : 'Complete each step in order to unlock the Annual Checkup.'}
+                </ThemedText>
+              </View>
+              <Badge
+                label={`${completedStepsCount} / 5 Done`}
+                variant={completedStepsCount === 5 ? 'success' : 'primary'}
+                size="sm"
+                icon={completedStepsCount === 5 ? 'checkCircle' : 'yakap'}
+              />
             </View>
-            <Badge
-              label={`${completedStepsCount} / 5 Done`}
-              variant={completedStepsCount === 5 ? 'success' : 'primary'}
-              size="sm"
+            <ProgressBar
+              progress={(completedStepsCount / 5) * 100}
+              height={6}
+              color={completedStepsCount === 5 ? theme.colors.success : theme.colors.primary}
             />
           </View>
 
@@ -1323,7 +1389,7 @@ export default function PhilHealthCoverageModal({
             <VerticalStepRow
               stepNumber={1}
               title="PhilHealth Number & Membership"
-              subtitle="Enter a valid 12-digit PhilHealth PIN, verify with PhilHealth, pick Member or Dependent, and save."
+              subtitle="Enter and verify the 12-digit PIN, choose Member or Dependent, and save."
               statusLabel={
                 step1Done
                   ? isPinDbVerified
@@ -1349,7 +1415,7 @@ export default function PhilHealthCoverageModal({
                   setAssignedResult(false);
                 }}
                 label="Patient PhilHealth PIN"
-                helperText="12-digit PhilHealth Identification Number (XX-XXXXXXXXX-X)"
+                helperText="12-digit number on the patient’s PhilHealth ID"
                 error={pinFeedback.status === 'invalid' ? pinFeedback.message : undefined}
                 requireVerification
                 verificationStatus={
@@ -1396,15 +1462,15 @@ export default function PhilHealthCoverageModal({
                 </View>
               ) : null}
 
-            {/* MM / DD Segmented Control */}
+            {/* Member / Dependent Segmented Control */}
             <View style={styles.fieldGroup}>
               <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                 Membership Type
               </ThemedText>
               <SegmentedControl
                 options={[
-                  { value: 'MM', label: 'Member (MM)', icon: 'patient' },
-                  { value: 'DD', label: 'Dependent (DD)', icon: 'patients' },
+                  { value: 'MM', label: 'Member', icon: 'patient' },
+                  { value: 'DD', label: 'Dependent', icon: 'patients' },
                 ]}
                 value={memberType}
                 onChange={(val) => {
@@ -1417,12 +1483,12 @@ export default function PhilHealthCoverageModal({
               />
             </View>
 
-            {/* Conditional Principal Sponsor Card (DD) */}
+            {/* Conditional Principal Sponsor Card (Dependent) */}
             {memberType === 'DD' ? (
               <View style={styles.sponsorCard} testID="principal-sponsor-card">
                 <View style={styles.sponsorHeaderRow}>
                   <View style={styles.sectionTitleGroup}>
-                    <Icon name="patientVerified" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
+                    <Icon name="heartHandshake" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
                     <ThemedText variant="bodyBold" color={theme.colors.text}>
                       Principal Member / Sponsor
                     </ThemedText>
@@ -1441,28 +1507,27 @@ export default function PhilHealthCoverageModal({
 
                 <View style={styles.fieldGroup}>
                   <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                    Dependent Relationship *
+                    Dependent Relationship
+                    <ThemedText variant="captionBold" color={theme.colors.emergency}> *</ThemedText>
                   </ThemedText>
                   <View style={styles.chipRow}>
                     {relationshipOptions.length > 0 ? (
                       relationshipOptions.map((opt) => {
                         const code = (opt.philHealthCode || opt.code) as PrincipalRelationship;
                         const isSelected = dependentRelationship === code;
+                        const cleanLabel = formatRelationshipLabel(opt.label);
                         return (
-                          <Pressable
+                          <Chip
                             key={opt.code}
+                            label={cleanLabel}
+                            selected={isSelected}
+                            tone="primary"
+                            size="md"
+                            role="radio"
+                            accessibilityRole="radio"
+                            accessibilityLabel={`Dependent Relationship: ${cleanLabel}`}
                             onPress={() => setDependentRelationship(code)}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected: isSelected }}
-                            style={[styles.chip, isSelected && styles.chipActive]}
-                          >
-                            <ThemedText
-                              variant={isSelected ? 'smallBold' : 'small'}
-                              color={isSelected ? theme.colors.primary : theme.colors.textSecondary}
-                            >
-                              {opt.label}
-                            </ThemedText>
-                          </Pressable>
+                          />
                         );
                       })
                     ) : (
@@ -1483,7 +1548,7 @@ export default function PhilHealthCoverageModal({
                     setDbVerifiedPrincipalPinDigits(null);
                   }}
                   label="Principal Member PIN"
-                  helperText="12-digit PhilHealth PIN of the Principal Member / Sponsor (XX-XXXXXXXXX-X)"
+                  helperText="12-digit number of the principal member or sponsor"
                   error={
                     principalPinSameAsPatientError ||
                     (principalPinFeedback.status === 'invalid' ? principalPinFeedback.message : undefined)
@@ -1582,12 +1647,12 @@ export default function PhilHealthCoverageModal({
               </View>
             ) : null}
 
-            {/* Optional Category, Employer & Default Walk-In ATC */}
+            {/* Optional Category, Employer & Default Walk-In Visit Code */}
             <View style={styles.optionalToggleRow}>
               <Button
-                title={showEmployerFields ? 'Hide Membership Category & Employer' : 'Membership Category & Employer (Optional)'}
+                title={showEmployerFields ? 'Hide Employer & Category Details' : 'Employer & Category Details (Optional)'}
                 variant="ghost"
-                size="xs"
+                size="sm"
                 icon={showEmployerFields ? 'chevronUp' : 'chevronDown'}
                 onPress={() => setShowEmployerFields((prev) => !prev)}
               />
@@ -1598,14 +1663,14 @@ export default function PhilHealthCoverageModal({
                 <View style={[styles.formRow, isCompact && styles.stackCol]}>
                   <Input
                     containerStyle={styles.fieldCol}
-                    label="Membership Category Code"
+                    label="Category Code"
                     value={membershipCategoryCode}
                     onChangeText={setMembershipCategoryCode}
-                    placeholder="e.g. F, I, S"
+                    placeholder="e.g. Formal, Indigent, Senior"
                   />
                   <Input
                     containerStyle={styles.fieldCol}
-                    label="Membership Category Description"
+                    label="Membership Category"
                     value={membershipCategoryDesc}
                     onChangeText={setMembershipCategoryDesc}
                     placeholder="e.g. Formal Economy, Indigent"
@@ -1614,7 +1679,7 @@ export default function PhilHealthCoverageModal({
                 <View style={[styles.formRow, isCompact && styles.stackCol]}>
                   <Input
                     containerStyle={styles.fieldCol}
-                    label="Employer PEN / PIN"
+                    label="Employer PhilHealth Number"
                     value={employerPin}
                     onChangeText={setEmployerPin}
                     placeholder="Employer PhilHealth number"
@@ -1643,7 +1708,7 @@ export default function PhilHealthCoverageModal({
                       isClearingSavedPin
                         ? 'Clear Saved PIN'
                         : step1CanDeferOnServerError
-                          ? 'Defer PIN Verification & Continue'
+                          ? 'Save & Verify Later'
                           : step1Done
                             ? 'Save Membership Changes'
                             : 'Save Membership & Continue'
@@ -1676,9 +1741,9 @@ export default function PhilHealthCoverageModal({
             <VerticalStepRow
               stepNumber={2}
               title="Check PhilHealth Eligibility"
-              subtitle="Confirm this year's PhilHealth YAKAP standing before checking identity or assigning."
+              subtitle="Confirm this year's PhilHealth YAKAP standing before verifying identity or assigning."
               statusLabel={
-                step2Done ? 'Eligibility Checked' : step2Unlocked ? 'Current Step' : 'Finish Step 1 First'
+                step2Done ? 'Eligibility Checked' : step2Unlocked ? 'Current Step' : 'Locked'
               }
               statusVariant={step2Done ? 'success' : step2Unlocked ? 'primary' : 'neutral'}
               state={step2State}
@@ -1689,16 +1754,11 @@ export default function PhilHealthCoverageModal({
                   title={checkingStanding ? 'Checking...' : 'Check PhilHealth Eligibility'}
                   variant={step2Done ? 'outline' : step2Unlocked ? 'primary' : 'outline'}
                   size="sm"
-                  icon="refresh"
+                  icon="clipboardCheck"
                   onPress={handleCheckStanding}
                   disabled={!step2Unlocked || checkingStanding}
                   testID="check-yakap-standing-btn"
                 />
-                {!step2Unlocked ? (
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Complete Step 1 (save a valid 12-digit PIN) to unlock.
-                  </ThemedText>
-                ) : null}
               </View>
 
               {standingCheck ? (
@@ -1717,9 +1777,9 @@ export default function PhilHealthCoverageModal({
             <VerticalStepRow
               stepNumber={3}
               title="Confirm Patient Identity"
-              subtitle="Complete Face Scan, Text Code (OTP), or Photo ID verification for today."
+              subtitle="Complete Face Scan, Text Code, or Photo ID verification for today."
               statusLabel={
-                step3Done ? 'Identity Confirmed' : step3Unlocked ? 'Current Step' : 'Finish Step 2 First'
+                step3Done ? 'Identity Confirmed' : step3Unlocked ? 'Current Step' : 'Locked'
               }
               statusVariant={step3Done ? 'success' : step3Unlocked ? 'primary' : 'neutral'}
               state={step3State}
@@ -1737,11 +1797,6 @@ export default function PhilHealthCoverageModal({
                   }}
                   testID="open-identity-check-btn"
                 />
-                {!step3Unlocked ? (
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Complete Step 2 (Check PhilHealth Eligibility) to unlock.
-                  </ThemedText>
-                ) : null}
               </View>
 
               {latestIdentity ? (
@@ -1754,6 +1809,7 @@ export default function PhilHealthCoverageModal({
                       label={latestIdentity.isVerifiedForToday ? 'Confirmed Today' : `Checked ${latestIdentity.verificationDate}`}
                       variant={latestIdentity.isVerifiedForToday ? 'success' : 'warning'}
                       size="sm"
+                      icon={latestIdentity.isVerifiedForToday ? 'patientVerified' : 'clock'}
                     />
                   </View>
                   {latestIdentity.pcuTransactionId ? (
@@ -1771,7 +1827,7 @@ export default function PhilHealthCoverageModal({
               title="Assign Patient to This Clinic"
               subtitle="Link this verified patient to your clinic under PhilHealth YAKAP."
               statusLabel={
-                step4Unlocked ? enlistmentBadge.label : 'Finish Step 3 First'
+                step4Unlocked ? enlistmentBadge.label : 'Locked'
               }
               statusVariant={
                 step4Done ? 'success' : step4Unlocked ? enlistmentBadge.variant : 'neutral'
@@ -1785,27 +1841,11 @@ export default function PhilHealthCoverageModal({
                     title={submittingSelection ? 'Assigning...' : 'Assign to This Clinic'}
                     variant={step4Unlocked ? 'primary' : 'outline'}
                     size="sm"
-                    icon="shieldCheck"
+                    icon="clinic"
                     onPress={handleAssignToClinic}
                     disabled={!step4Unlocked || submittingSelection}
                     testID="assign-clinic-yakap-btn"
                   />
-                ) : null}
-                {(fpeStatus?.isCompleted || activeEnlistment?.yesReferenceNo) ? (
-                  <Button
-                    title={printingSlip ? 'Preparing PDF...' : 'Print Confirmation Slip'}
-                    variant="outline"
-                    size="sm"
-                    icon="printer"
-                    onPress={handlePrintSlip}
-                    disabled={printingSlip}
-                    testID="print-confirmation-slip-btn"
-                  />
-                ) : null}
-                {!step4Unlocked ? (
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Complete Step 3 (Confirm Patient Identity) to unlock.
-                  </ThemedText>
                 ) : null}
               </View>
 
@@ -1839,52 +1879,50 @@ export default function PhilHealthCoverageModal({
                     </View>
                   </View>
 
-                  <View style={styles.refGrid}>
-                    <View style={styles.refBox}>
-                      <ThemedText variant="caption" color={theme.colors.textMuted}>
-                        Visit Reference
-                      </ThemedText>
-                      <ThemedText
-                        variant="captionBold"
-                        color={activeEnlistment.caseNo ? theme.colors.primaryDark : theme.colors.textMuted}
-                      >
-                        {activeEnlistment.caseNo || 'Pending'}
-                      </ThemedText>
+                  {hasAnyEnlistmentRef ? (
+                    <View style={styles.refGrid}>
+                      {activeEnlistment.caseNo ? (
+                        <View style={styles.refBox}>
+                          <ThemedText variant="caption" color={theme.colors.textMuted}>
+                            Visit Reference
+                          </ThemedText>
+                          <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
+                            {activeEnlistment.caseNo}
+                          </ThemedText>
+                        </View>
+                      ) : null}
+                      {activeEnlistment.selectionControlNumber ? (
+                        <View style={styles.refBox}>
+                          <ThemedText variant="caption" color={theme.colors.textMuted}>
+                            Clinic Selection Ref
+                          </ThemedText>
+                          <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
+                            {activeEnlistment.selectionControlNumber}
+                          </ThemedText>
+                        </View>
+                      ) : null}
+                      {activeEnlistment.yesReferenceNo ? (
+                        <View style={styles.refBox}>
+                          <ThemedText variant="caption" color={theme.colors.textMuted}>
+                            PhilHealth Assignment No.
+                          </ThemedText>
+                          <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
+                            {activeEnlistment.yesReferenceNo}
+                          </ThemedText>
+                        </View>
+                      ) : null}
+                      {activeEnlistment.profilingTransNo ? (
+                        <View style={styles.refBox}>
+                          <ThemedText variant="caption" color={theme.colors.textMuted}>
+                            Checkup Reference
+                          </ThemedText>
+                          <ThemedText variant="captionBold" color={theme.colors.successText}>
+                            {activeEnlistment.profilingTransNo}
+                          </ThemedText>
+                        </View>
+                      ) : null}
                     </View>
-                    <View style={styles.refBox}>
-                      <ThemedText variant="caption" color={theme.colors.textMuted}>
-                        Clinic Selection Ref
-                      </ThemedText>
-                      <ThemedText
-                        variant="captionBold"
-                        color={activeEnlistment.selectionControlNumber ? theme.colors.primaryDark : theme.colors.textMuted}
-                      >
-                        {activeEnlistment.selectionControlNumber || 'Pending'}
-                      </ThemedText>
-                    </View>
-                    <View style={styles.refBox}>
-                      <ThemedText variant="caption" color={theme.colors.textMuted}>
-                        PhilHealth Assignment No.
-                      </ThemedText>
-                      <ThemedText
-                        variant="captionBold"
-                        color={activeEnlistment.yesReferenceNo ? theme.colors.primaryDark : theme.colors.textMuted}
-                      >
-                        {activeEnlistment.yesReferenceNo || 'Pending Checkup'}
-                      </ThemedText>
-                    </View>
-                    <View style={styles.refBox}>
-                      <ThemedText variant="caption" color={theme.colors.textMuted}>
-                        Checkup Reference
-                      </ThemedText>
-                      <ThemedText
-                        variant="captionBold"
-                        color={activeEnlistment.profilingTransNo ? theme.colors.successText : theme.colors.textMuted}
-                      >
-                        {activeEnlistment.profilingTransNo || 'Pending Checkup'}
-                      </ThemedText>
-                    </View>
-                  </View>
+                  ) : null}
                 </View>
               ) : (
                 <ThemedText variant="caption" color={theme.colors.textSecondary}>
@@ -1899,7 +1937,7 @@ export default function PhilHealthCoverageModal({
                       Latest Checkup Submission
                     </ThemedText>
                     <Badge
-                      label={latestSubmission.processingStatus}
+                      label={formatSubmissionStatusLabel(latestSubmission.processingStatus)}
                       variant={
                         latestSubmission.processingStatus === 'Accepted' || latestSubmission.processingStatus === 'Completed'
                           ? 'success'
@@ -1920,6 +1958,7 @@ export default function PhilHealthCoverageModal({
                       title="Check Status"
                       variant="outline"
                       size="xs"
+                      icon="refresh"
                       onPress={() => handlePollSubmission(latestSubmission.id)}
                       disabled={refreshingSubmission}
                     />
@@ -1930,6 +1969,7 @@ export default function PhilHealthCoverageModal({
                         title="Retry Submission"
                         variant="outline"
                         size="xs"
+                        icon="send"
                         onPress={() => handleRetrySubmission(latestSubmission.id)}
                         disabled={refreshingSubmission}
                       />
@@ -1944,6 +1984,7 @@ export default function PhilHealthCoverageModal({
                     title={historyOpen ? 'Hide Previous Years' : `View Previous Years (${sortedEnlistments.length})`}
                     variant="ghost"
                     size="sm"
+                    icon={historyOpen ? 'chevronUp' : 'chevronDown'}
                     onPress={() => setHistoryOpen((prev) => !prev)}
                   />
                 </View>
@@ -1957,7 +1998,7 @@ export default function PhilHealthCoverageModal({
                         {item.effectiveYear}
                       </ThemedText>
                       <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.flexOne}>
-                        {item.enlistmentDate} to {item.validUntil || `${item.effectiveYear}-12-31`} · {item.status} · Case: {item.caseNo || 'None'}
+                        {item.enlistmentDate} to {item.validUntil || `${item.effectiveYear}-12-31`} · {resolveCoverageEnlistmentBadge(item.status).label}{item.caseNo ? ` · Ref: ${item.caseNo}` : ''}
                       </ThemedText>
                     </View>
                   ))}
@@ -1979,7 +2020,7 @@ export default function PhilHealthCoverageModal({
                       : 'Enter and verify a 12-digit PhilHealth number first.'
               }
               statusLabel={
-                isFpeCompleted ? 'Checkup Completed' : step5Unlocked ? 'Ready to Start' : 'Finish Step 4 First'
+                isFpeCompleted ? 'Checkup Completed' : step5Unlocked ? 'Ready to Start' : 'Locked'
               }
               statusVariant={isFpeCompleted ? 'success' : step5Unlocked ? 'info' : 'neutral'}
               state={step5State}
@@ -2045,16 +2086,20 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
   },
   stepProgressBar: {
+    flexDirection: 'column',
+    gap: theme.spacing.sm,
+    padding: theme.spacing.md,
+    borderRadius: theme.radii.lg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surfaceMuted,
+  },
+  stepProgressTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
-    padding: theme.spacing.md,
-    borderRadius: theme.radii.lg,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.infoBorder,
-    backgroundColor: theme.colors.infoBg,
   },
   stepProgressInfo: {
     flex: 1,
@@ -2182,19 +2227,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
-  },
-  chip: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
-    backgroundColor: theme.colors.surface,
-  },
-  chipActive: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primaryLight,
-    ...theme.shadows.brandSubtle,
   },
   formRow: {
     flexDirection: 'row',

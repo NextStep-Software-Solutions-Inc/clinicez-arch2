@@ -18,6 +18,7 @@ import {
   patientTravelHistory,
   patientPregnancies,
   vitalSigns,
+  patientVitalTelemetry,
   consultations,
   prescriptions,
   labResults,
@@ -28,14 +29,19 @@ import {
   patientNcdQuestionnaire,
 } from '@db/schema/index';
 import { isNull, count, and, eq } from 'drizzle-orm';
+import { normalizePatientVitalsTimeline } from '@shared/safe';
 import ProfileCard from 'components/ProfileCard';
+import ReproductiveHealthSection from 'components/profile/ReproductiveHealthSection';
 import { SettingsSection, SettingsRow } from '@ui/SettingsItem';
 import { useContentInsets } from 'hooks/useContentInsets';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { useAuth } from 'contexts/AuthContext';
 import { useOfflineAlert } from 'contexts/OfflineAlertContext';
 import { syncFullProfile } from 'services/api/syncService';
+import { loadPatientSex, type PatientSexLookupResult } from 'services/profile/patientSex';
 import { useProfileSync } from 'hooks/useProfileSync';
+import { dialog } from '@utils/dialog';
+import { pluralizeCount as plural } from '@utils/pluralize';
 
 type Counts = {
   addresses: number;
@@ -51,6 +57,11 @@ type Counts = {
   family: number;
   travel: number;
   pregnancies: number;
+  vitalSigns: number;
+  labResults: number;
+  physicalExams: number;
+  clinicalAssessments: number;
+  ncdQuestionnaire: number;
 };
 
 async function loadCounts(patientId: string): Promise<Counts> {
@@ -69,6 +80,11 @@ async function loadCounts(patientId: string): Promise<Counts> {
       family: 0,
       travel: 0,
       pregnancies: 0,
+      vitalSigns: 0,
+      labResults: 0,
+      physicalExams: 0,
+      clinicalAssessments: 0,
+      ncdQuestionnaire: 0,
     };
   }
 
@@ -76,6 +92,8 @@ async function loadCounts(patientId: string): Promise<Counts> {
     addressCount, emergencyCount, providerCount, allergyCount, medicationCount,
     surgeryCount, illnessCount, chronicCount, disabilityCount, immunizationCount,
     familyCount, travelCount, pregnancyCount,
+    vitalSignRows, telemetryRows, labResultCount, physicalExamCount,
+    clinicalAssessmentCount, ncdCount,
   ] = await Promise.all([
     db.select({ c: count() }).from(patientAddresses).where(and(eq(patientAddresses.patientId, patientId), isNull(patientAddresses.deletedAt))),
     db.select({ c: count() }).from(emergencyContacts).where(and(eq(emergencyContacts.patientId, patientId), isNull(emergencyContacts.deletedAt))),
@@ -90,7 +108,18 @@ async function loadCounts(patientId: string): Promise<Counts> {
     db.select({ c: count() }).from(patientFamilyHistory).where(and(eq(patientFamilyHistory.patientId, patientId), isNull(patientFamilyHistory.deletedAt))),
     db.select({ c: count() }).from(patientTravelHistory).where(and(eq(patientTravelHistory.patientId, patientId), isNull(patientTravelHistory.deletedAt))),
     db.select({ c: count() }).from(patientPregnancies).where(and(eq(patientPregnancies.patientId, patientId), isNull(patientPregnancies.deletedAt))),
+    db.select().from(vitalSigns).where(eq(vitalSigns.patientId, patientId)),
+    db.select().from(patientVitalTelemetry).where(eq(patientVitalTelemetry.patientId, patientId)),
+    db.select({ c: count() }).from(labResults).where(eq(labResults.patientId, patientId)),
+    db.select({ c: count() }).from(patientPhysicalExamProfile).where(eq(patientPhysicalExamProfile.patientId, patientId)),
+    db.select({ c: count() }).from(clinicalAssessments).where(eq(clinicalAssessments.patientId, patientId)),
+    db.select({ c: count() }).from(patientNcdQuestionnaire).where(eq(patientNcdQuestionnaire.patientId, patientId)),
   ]);
+
+  const mergedVitalsCount = normalizePatientVitalsTimeline(
+    vitalSignRows as any[],
+    telemetryRows as any[],
+  ).length;
 
   return {
     addresses: addressCount[0]?.c ?? 0,
@@ -106,29 +135,41 @@ async function loadCounts(patientId: string): Promise<Counts> {
     family: familyCount[0]?.c ?? 0,
     travel: travelCount[0]?.c ?? 0,
     pregnancies: pregnancyCount[0]?.c ?? 0,
+    vitalSigns: mergedVitalsCount,
+    labResults: labResultCount[0]?.c ?? 0,
+    physicalExams: physicalExamCount[0]?.c ?? 0,
+    clinicalAssessments: clinicalAssessmentCount[0]?.c ?? 0,
+    ncdQuestionnaire: ncdCount[0]?.c ?? 0,
   };
-}
-
-function plural(n: number, noun: string) {
-  if (n === 0) return 'None';
-  return `${n} ${noun}${n !== 1 ? 's' : ''}`;
 }
 
 export default function ProfileScreen() {
   const navigation = useNavigation();
-  const { internalPatientId, getToken } = useAuth();
+  const { internalPatientId, getToken, isSessionExpired, startReauth } = useAuth();
   const { showOfflineAlert } = useOfflineAlert();
   const [counts, setCounts] = useState<Counts | null>(null);
+  const [patientSex, setPatientSex] = useState<PatientSexLookupResult>({ sex: null, loaded: false });
   const [isRefreshing, setIsRefreshing] = useState(false);
   // Track whether a background full-record fetch has been attempted this session
   const hasBackgroundFetchedRef = useRef(false);
+  const loadSeqRef = useRef(0);
 
   // ── helpers ──────────────────────────────────────────────────────────────
 
-  const reloadCounts = useCallback(() => {
-    if (internalPatientId) {
-      loadCounts(internalPatientId).then(setCounts).catch(console.error);
+  const reloadProfileData = useCallback(() => {
+    const seq = ++loadSeqRef.current;
+    if (!internalPatientId) {
+      setCounts(null);
+      setPatientSex({ sex: null, loaded: false });
+      return;
     }
+    Promise.all([loadCounts(internalPatientId), loadPatientSex(internalPatientId)])
+      .then(([nextCounts, nextSex]) => {
+        if (seq !== loadSeqRef.current) return;
+        setCounts(nextCounts);
+        setPatientSex(nextSex);
+      })
+      .catch(console.error);
   }, [internalPatientId]);
 
   /**
@@ -136,31 +177,37 @@ export default function ProfileScreen() {
    * Returns true if the fetch succeeded, false otherwise.
    */
   const fetchAndHydrateFullRecord = useCallback(async (): Promise<boolean> => {
-    if (!internalPatientId) return false;
+    if (!internalPatientId || isSessionExpired) return false;
     const res = await syncFullProfile(internalPatientId, getToken);
     return res.success;
-  }, [internalPatientId, getToken]);
+  }, [internalPatientId, getToken, isSessionExpired]);
 
-  // Keep counts in sync on navigation focus and whenever a background sync completes
-  useProfileSync(reloadCounts);
+  // Keep counts and patient sex in sync on navigation focus and whenever a background sync completes
+  useProfileSync(reloadProfileData);
+
+  useEffect(() => {
+    if (isSessionExpired) {
+      hasBackgroundFetchedRef.current = false;
+    }
+  }, [isSessionExpired]);
 
   // ── initial mount: load local counts + background full-record fetch ───────
 
   useEffect(() => {
-    reloadCounts();
+    reloadProfileData();
 
     // Background full-record fetch — runs once per session when the screen
     // is first mounted. Does NOT block the UI; counts are refreshed afterward.
-    if (!hasBackgroundFetchedRef.current) {
+    if (!isSessionExpired && !hasBackgroundFetchedRef.current) {
       hasBackgroundFetchedRef.current = true;
       NetInfo.fetch().then(async (state) => {
         if (state.isConnected) {
           const ok = await fetchAndHydrateFullRecord();
-          if (ok) reloadCounts();
+          if (ok) reloadProfileData();
         }
       }).catch(() => { /* offline or error — silent */ });
     }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fetchAndHydrateFullRecord, isSessionExpired, reloadProfileData]);
 
   // ── pull-to-refresh ────────────────────────────────────────────────────────
 
@@ -175,12 +222,23 @@ export default function ProfileScreen() {
         );
         return;
       }
+      if (isSessionExpired) {
+        dialog.alert(
+          'Session Expired',
+          'Please sign in again to refresh your profile from the server.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Sign In', onPress: startReauth },
+          ],
+        );
+        return;
+      }
       const ok = await fetchAndHydrateFullRecord();
-      if (ok) reloadCounts();
+      if (ok) reloadProfileData();
     } finally {
       setIsRefreshing(false);
     }
-  }, [fetchAndHydrateFullRecord, reloadCounts, showOfflineAlert]);
+  }, [fetchAndHydrateFullRecord, isSessionExpired, reloadProfileData, showOfflineAlert, startReauth]);
 
   // ── render ────────────────────────────────────────────────────────────────
 
@@ -347,23 +405,13 @@ export default function ProfileScreen() {
         />
       </SettingsSection>
 
-      <SettingsSection title="Reproductive Health">
-        <SettingsRow
-          title="Obstetric Profile"
-          subtitle="Menstrual history, pregnancies"
-          icon={{ android: 'pregnant_woman', ios: 'waveform.path.ecg' }}
-          iconColor={colors.purple}
-          right={c ? { type: 'value', label: plural(c.pregnancies, 'pregnancy') } : { type: 'loading' }}
-          onPress={() => navigation.navigate('Main', { screen: 'ObstetricProfileScreen' })}
-        />
-        <SettingsRow
-          title="Male Reproductive Health"
-          icon={{ android: 'male', ios: 'person.fill' }}
-          iconColor={colors.primary}
-          right={{ type: 'chevron' }}
-          onPress={() => navigation.navigate('Main', { screen: 'MaleReproductiveScreen' })}
-        />
-      </SettingsSection>
+      <ReproductiveHealthSection
+        sex={patientSex.sex}
+        hasLoadedSex={patientSex.loaded}
+        pregnancyCount={c ? c.pregnancies : null}
+        onPressObstetricProfile={() => navigation.navigate('Main', { screen: 'ObstetricProfileScreen' })}
+        onPressMaleReproductive={() => navigation.navigate('Main', { screen: 'MaleReproductiveScreen' })}
+      />
 
       <SettingsSection title="Specialized Care">
         <SettingsRow
@@ -379,6 +427,53 @@ export default function ProfileScreen() {
           iconColor={colors.purple}
           right={{ type: 'chevron' }}
           onPress={() => navigation.navigate('Main', { screen: 'MentalHealthScreen' })}
+        />
+      </SettingsSection>
+
+      <SettingsSection title="Clinical Records & Trends">
+        <SettingsRow
+          title="Vital Signs & Trends"
+          subtitle="BP, heart rate, glucose, sleep & checkups"
+          icon={{ android: 'monitor_heart', ios: 'heart.text.clipboard.fill' }}
+          iconColor={colors.primary}
+          right={c ? { type: 'value', label: plural(c.vitalSigns, 'reading') } : { type: 'loading' }}
+          onPress={() => navigation.navigate('Main', { screen: 'VitalSignsScreen' })}
+        />
+        <SettingsRow
+          title="Lab Results & Trends"
+          subtitle="Verified diagnostic reports & biomarker trends"
+          icon={{ android: 'science', ios: 'flask.fill' }}
+          iconColor={colors.success}
+          right={c ? { type: 'value', label: plural(c.labResults, 'result') } : { type: 'loading' }}
+          onPress={() => navigation.navigate('Main', { screen: 'LabResultsScreen' })}
+        />
+        <SettingsRow
+          title="Physical Examinations"
+          subtitle="Decoded clinic checkup summaries"
+          icon={{ android: 'stethoscope', ios: 'stethoscope' }}
+          iconColor={colors.info}
+          right={c ? { type: 'value', label: plural(c.physicalExams, 'exam') } : { type: 'loading' }}
+          onPress={() => navigation.navigate('Main', { screen: 'PhysicalExamScreen' })}
+        />
+        <SettingsRow
+          title="Clinical Assessments"
+          subtitle="Screenings, mental health & preventive checks"
+          icon={{ android: 'assignment_turned_in', ios: 'checklist.checked' }}
+          iconColor={colors.purple}
+          right={c ? { type: 'value', label: plural(c.clinicalAssessments, 'assessment') } : { type: 'loading' }}
+          onPress={() => navigation.navigate('Main', { screen: 'ClinicalAssessmentsScreen' })}
+        />
+        <SettingsRow
+          title="NCD Risk Profile"
+          subtitle="Cardiometabolic & PhilPEN risk questionnaire"
+          icon={{ android: 'assignment', ios: 'list.clipboard.fill' }}
+          iconColor={colors.warning}
+          right={
+            c
+              ? { type: 'value', label: c.ncdQuestionnaire > 0 ? 'Completed' : 'Not started' }
+              : { type: 'loading' }
+          }
+          onPress={() => navigation.navigate('Main', { screen: 'NcdQuestionnaireScreen' })}
         />
       </SettingsSection>
     </ScrollView>

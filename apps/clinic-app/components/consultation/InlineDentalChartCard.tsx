@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { View, StyleSheet, Pressable, ScrollView } from 'react-native';
+import { Platform, View, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { theme } from '../../constants/theme';
 import {
   Card,
@@ -10,10 +10,12 @@ import {
   Button,
   Icon,
   Input,
-  SegmentedControl,
   SkeletonList,
   ErrorState,
 } from '../ui';
+import Tabs from '../ui/Tabs';
+import Chip, { type ChipTone } from '../ui/Chip';
+import { CollapsibleSection } from '../chart/chartMotion';
 import {
   ToothSurfaceDiagram,
   DentalToothRecord,
@@ -141,6 +143,29 @@ function getStatusBadgeVariant(
   }
 }
 
+function getStatusChipTone(status: ToothStatus): ChipTone {
+  switch (status) {
+    case 'Healthy':
+    case 'Sealant':
+      return 'success';
+    case 'Decayed':
+    case 'Fractured':
+    case 'Impacted':
+      return 'warning';
+    case 'Filled':
+    case 'Implant':
+      return 'info';
+    case 'Missing':
+      return 'neutral';
+    case 'Crowned':
+    case 'RootCanal':
+      return 'primary';
+    case 'ForExtraction':
+    default:
+      return 'danger';
+  }
+}
+
 export function InlineDentalChartCard({
   teeth,
   chart,
@@ -171,6 +196,10 @@ export function InlineDentalChartCard({
   const [selectedToothNumber, setSelectedToothNumber] = useState<number | null>(
     initialToothNumber ?? null
   );
+  const [odontogramViewportWidth, setOdontogramViewportWidth] = useState(0);
+  const [odontogramContentWidth, setOdontogramContentWidth] = useState(0);
+  const isOdontogramNarrow =
+    odontogramViewportWidth > 0 && odontogramContentWidth > odontogramViewportWidth + 4;
 
   const [localTeethOverride, setLocalTeethOverride] = useState<Record<number, DentalToothRecord[]> | null>(null);
 
@@ -510,6 +539,7 @@ export function InlineDentalChartCard({
       <Card style={styles.card} testID={`${testID}-loading`}>
         <CardHeader
           title="Dental Chart"
+          icon="tooth"
           subtitle="Loading patient odontogram and tooth records..."
         />
         <CardContent>
@@ -627,6 +657,7 @@ export function InlineDentalChartCard({
     <Card style={styles.card} testID={testID}>
       <CardHeader
         title="Dental Chart"
+        icon="tooth"
         subtitle="Interactive odontogram and tooth condition examination"
         rightAction={
           <View style={styles.headerActions}>
@@ -636,10 +667,13 @@ export function InlineDentalChartCard({
                 variant="warning"
               />
             ) : null}
-            <SegmentedControl<DentitionMode>
+            <Tabs<DentitionMode>
+              variant="segmented"
+              size="sm"
               options={DENTITION_OPTIONS}
               value={dentitionMode}
               onChange={setDentitionMode}
+              accessibilityLabel="Dentition mode"
             />
           </View>
         }
@@ -652,7 +686,19 @@ export function InlineDentalChartCard({
         {/* Odontogram Grid Viewport */}
         <ScrollView
           horizontal
-          showsHorizontalScrollIndicator={false}
+          showsHorizontalScrollIndicator={Platform.OS === 'web'}
+          onLayout={(event) => {
+            const nextWidth = Math.round(event.nativeEvent.layout.width);
+            if (nextWidth > 0 && Math.abs(nextWidth - odontogramViewportWidth) > 2) {
+              setOdontogramViewportWidth(nextWidth);
+            }
+          }}
+          onContentSizeChange={(contentWidth) => {
+            const nextWidth = Math.round(contentWidth);
+            if (nextWidth > 0 && Math.abs(nextWidth - odontogramContentWidth) > 2) {
+              setOdontogramContentWidth(nextWidth);
+            }
+          }}
           style={styles.gridScrollViewport}
           contentContainerStyle={styles.gridScroll}
           testID="odontogram-scroll-viewport"
@@ -705,333 +751,306 @@ export function InlineDentalChartCard({
           </View>
         </ScrollView>
 
+        {isOdontogramNarrow ? (
+          <View style={styles.scrollHintRow} testID={`${testID}-scroll-hint`}>
+            <Icon name="arrowRight" size={12} color={theme.colors.textMuted} />
+            <ThemedText variant="caption" color={theme.colors.textMuted}>
+              Scroll horizontally to view full arch or expand workspace
+            </ThemedText>
+          </View>
+        ) : null}
+
         {/* Tooth Detail Inspector Card */}
-        {selectedToothNumber ? (
-          <View style={styles.inspector} testID={`${testID}-inspector`}>
-            <View style={styles.inspectorHeader}>
-              <View style={styles.inspectorTitleGroup}>
-                <ThemedText variant="bodyBold" color={theme.colors.text}>
-                  Tooth #{selectedToothNumber}
-                </ThemedText>
-                <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                  {getToothDescription(selectedToothNumber)}
-                </ThemedText>
-              </View>
-              {selectedToothState?.status ? (
-                <Badge
-                  label={getToothStatusLabel(selectedToothState.status)}
-                  variant={getStatusBadgeVariant(selectedToothState.status)}
-                  size="sm"
-                />
-              ) : null}
-            </View>
-
-            {/* Side-by-Side /generative_ui Inspector Body: Left 5-Surface Trapezoid SVG, Right Controls */}
-            <View style={styles.inspectorMainGrid}>
-              {/* Left Column: Interactive 5-Surface Trapezoid Diagram */}
-              <View style={styles.diagramColumn}>
-                <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                  5-Surface Schematic:
-                </ThemedText>
-                <View style={styles.diagramWrapper}>
-                  <ToothSurfaceDiagram
-                    toothNumber={selectedToothNumber}
-                    conditions={activeConditions}
-                    interactive={!disabled && !isWholeToothStaged && !lockState.isWholeToothLocked}
-                    selectedSurfaces={isWholeToothStaged ? '' : stagedSurfaces}
-                    stagedStatus={stagedStatus}
-                    onToggleSurface={handleToggleSurface}
-                    size={96}
-                    testID="inspector-tooth-surface-diagram"
-                  />
-                  {isWholeToothStaged ? (
-                    <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.diagramHint}>
-                      {`Whole tooth status (${getToothStatusLabel(stagedStatus)}) — surfaces disabled`}
-                    </ThemedText>
-                  ) : null}
-                </View>
-              </View>
-
-              {/* Right Column: Condition Status, Surface Chips, Clinical Notes & Actions */}
-              <View style={styles.controlsColumn}>
-                {/* Status Pills Selector (excludes Healthy — Healthy is the implicit default when 0 conditions exist) */}
-                <View style={styles.sectionBlock}>
-                  <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                    Condition Status:
+        <CollapsibleSection expanded={Boolean(selectedToothNumber)}>
+          {selectedToothNumber ? (
+            <View style={styles.inspector} testID={`${testID}-inspector`}>
+              <View style={styles.inspectorHeader}>
+                <View style={styles.inspectorTitleGroup}>
+                  <ThemedText variant="bodyBold" color={theme.colors.text}>
+                    Tooth #{selectedToothNumber}
                   </ThemedText>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={styles.pillsScroll}
-                    contentContainerStyle={styles.pillsRow}
-                  >
-                    {SELECTABLE_TOOTH_STATUS_OPTIONS.map((status) => {
-                      const isStatusSelected = stagedStatus === status;
-                      const check = canApplyConditionToTooth(
-                        selectedToothRecords,
-                        status,
-                        undefined,
-                        consultationId
-                      );
-                      const isStatusDisabled = disabled || !check.allowed;
-                      return (
-                        <Pressable
-                          key={status}
-                          disabled={isStatusDisabled}
-                          onPress={() => handleUpdateStatus(status)}
-                          style={({ pressed }) => [
-                            styles.statusPill,
-                            isStatusSelected && styles.statusPillSelected,
-                            isStatusSelected && (status === 'Decayed' || status === 'Fractured') && styles.statusPillDecayed,
-                            isStatusSelected && (status === 'Filled' || status === 'Sealant' || status === 'Implant') && styles.statusPillFilled,
-                            isStatusSelected && status === 'Missing' && styles.statusPillMissing,
-                            isStatusSelected && (status === 'Crowned' || status === 'RootCanal') && styles.statusPillCrowned,
-                            isStatusSelected && (status === 'ForExtraction' || status === 'Impacted') && styles.statusPillForExtraction,
-                            pressed && styles.statusPillPressed,
-                            isStatusDisabled && styles.disabledElement,
-                          ]}
-                          accessibilityRole="radio"
-                          accessibilityLabel={`${getToothStatusLabel(status)} status`}
-                          accessibilityState={{ selected: isStatusSelected, disabled: isStatusDisabled }}
-                          testID={`status-pill-${status.toLowerCase()}`}
-                        >
-                          <ThemedText
-                            variant="captionBold"
-                            color={
-                              isStatusSelected
-                                ? theme.colors.primaryDark
-                                : theme.colors.textSecondary
-                            }
-                          >
-                            {getToothStatusLabel(status)}
-                          </ThemedText>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
+                  <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                    {getToothDescription(selectedToothNumber)}
+                  </ThemedText>
                 </View>
+                {selectedToothState?.status ? (
+                  <Badge
+                    label={getToothStatusLabel(selectedToothState.status)}
+                    variant={getStatusBadgeVariant(selectedToothState.status)}
+                    size="sm"
+                  />
+                ) : null}
+              </View>
 
-                {/* Tooth Surface Chips */}
-                <View style={styles.sectionBlock}>
-                  <View style={styles.surfaceHeader}>
-                    <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                      Surfaces (Canonical MODBL):
-                    </ThemedText>
+              {/* Side-by-Side /generative_ui Inspector Body: Left 5-Surface Trapezoid SVG, Right Controls */}
+              <View style={styles.inspectorMainGrid}>
+                {/* Left Column: Interactive 5-Surface Trapezoid Diagram */}
+                <View style={styles.diagramColumn}>
+                  <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                    5-Surface Schematic:
+                  </ThemedText>
+                  <View style={styles.diagramWrapper}>
+                    <ToothSurfaceDiagram
+                      toothNumber={selectedToothNumber}
+                      conditions={activeConditions}
+                      interactive={!disabled && !isWholeToothStaged && !lockState.isWholeToothLocked}
+                      selectedSurfaces={isWholeToothStaged ? '' : stagedSurfaces}
+                      stagedStatus={stagedStatus}
+                      onToggleSurface={handleToggleSurface}
+                      size={96}
+                      testID="inspector-tooth-surface-diagram"
+                    />
                     {isWholeToothStaged ? (
-                      <ThemedText variant="captionBold" color={theme.colors.textMuted}>
-                        Whole Tooth (Surfaces Disabled)
-                      </ThemedText>
-                    ) : stagedSurfaces ? (
-                      <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
-                        Selected: {stagedSurfaces}
+                      <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.diagramHint}>
+                        {`Whole tooth status (${getToothStatusLabel(stagedStatus)}) — surfaces disabled`}
                       </ThemedText>
                     ) : null}
                   </View>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={styles.surfacesScroll}
-                    contentContainerStyle={styles.chipsRow}
-                    testID="surfaces-chips-scroll"
-                  >
-                    {CANONICAL_SURFACES.map((code) => {
-                      const isSelected = !isWholeToothStaged && stagedSurfaces.includes(code);
-                      const isSurfaceLockedInEncounter = lockState.lockedSurfaces.has(code);
-                      const isChipDisabled =
-                        disabled || isWholeToothStaged || isSurfaceLockedInEncounter;
-                      const labelMap: Record<ToothSurfaceCode, string> = {
-                        M: 'M (Mesial)',
-                        O: 'O (Occlusal)',
-                        D: 'D (Distal)',
-                        B: 'B (Buccal)',
-                        L: 'L (Lingual)',
-                      };
-                      return (
-                        <Pressable
-                          key={code}
-                          disabled={isChipDisabled}
-                          onPress={() => handleToggleSurface(code)}
-                          style={({ pressed }) => [
-                            styles.surfaceChip,
-                            isSelected && styles.surfaceChipSelected,
-                            pressed && styles.surfaceChipPressed,
-                            isChipDisabled && styles.disabledElement,
-                          ]}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Surface ${code}`}
-                          accessibilityState={{ selected: isSelected, disabled: isChipDisabled }}
-                          testID={`surface-chip-${code.toLowerCase()}`}
-                        >
-                          <ThemedText
-                            variant="captionBold"
-                            color={
-                              isChipDisabled
-                                ? theme.colors.textMuted
-                                : isSelected
-                                  ? theme.colors.primaryDark
-                                  : theme.colors.text
-                            }
-                          >
-                            {labelMap[code]}
-                          </ThemedText>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-                  {!disabled && !lockState.isWholeToothLocked && !saveCheck.allowed && saveCheck.reason ? (
-                    <ThemedText
-                      variant="caption"
-                      color={theme.colors.warningText}
-                      testID="same-encounter-lock-notice"
-                    >
-                      {saveCheck.reason}
+                </View>
+
+                {/* Right Column: Condition Status, Surface Chips, Clinical Notes & Actions */}
+                <View style={styles.controlsColumn}>
+                  {/* Status Pills Selector (excludes Healthy — Healthy is the implicit default when 0 conditions exist) */}
+                  <View style={styles.sectionBlock}>
+                    <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                      Condition Status:
                     </ThemedText>
-                  ) : null}
-                </View>
-
-                {/* Clinical Notes */}
-                <View style={styles.sectionBlock}>
-                  <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                    Clinical Findings & Remarks:
-                  </ThemedText>
-                  <Input
-                    placeholder="Enter clinical observations, caries depth, or treatment plan..."
-                    value={stagedNotes}
-                    onChangeText={handleNotesChange}
-                    editable={!disabled}
-                    multiline
-                    numberOfLines={2}
-                    containerStyle={styles.notesInputContainer}
-                    testID={`${testID}-notes-input`}
-                  />
-                </View>
-
-                {/* Action Buttons Row */}
-                <View style={styles.actionButtonsRow}>
-                  {!disabled ? (
-                    <Pressable
-                      style={styles.addConditionRow}
-                      onPress={handleAddCondition}
-                      disabled={!saveCheck.allowed}
-                      testID={`${testID}-save-condition-trigger`}
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      style={styles.pillsScroll}
+                      contentContainerStyle={styles.pillsRow}
                     >
-                      <Button
-                        title="Save Condition"
-                        variant="outline"
-                        size="sm"
-                        icon="plus"
-                        disabled={!saveCheck.allowed}
-                        onPress={handleAddCondition}
-                        testID={`${testID}-save-condition-btn`}
-                      />
-                    </Pressable>
-                  ) : null}
+                      {SELECTABLE_TOOTH_STATUS_OPTIONS.map((status) => {
+                        const isStatusSelected = stagedStatus === status;
+                        const check = canApplyConditionToTooth(
+                          selectedToothRecords,
+                          status,
+                          undefined,
+                          consultationId
+                        );
+                        const isStatusDisabled = disabled || !check.allowed;
+                        return (
+                          <Chip
+                            key={status}
+                            label={getToothStatusLabel(status)}
+                            selected={isStatusSelected}
+                            disabled={isStatusDisabled}
+                            tone={getStatusChipTone(status)}
+                            size="sm"
+                            onPress={() => handleUpdateStatus(status)}
+                            accessibilityRole="radio"
+                            accessibilityLabel={`${getToothStatusLabel(status)} status`}
+                            testID={`status-pill-${status.toLowerCase()}`}
+                          />
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
 
-                  {!disabled && effectiveOrderProcedure ? (
-                    <View style={styles.actionsRow}>
-                      <Button
-                        title={`Order Procedure for Tooth #${selectedToothNumber}${
-                          selectedToothState?.surface ? ` (${selectedToothState.surface})` : ''
-                        }`}
-                        variant="primary"
-                        size="sm"
-                        icon="plus"
-                        onPress={handleOrderProcedure}
-                        testID={`${testID}-order-proc-btn`}
-                      />
+                  {/* Tooth Surface Chips */}
+                  <View style={styles.sectionBlock}>
+                    <View style={styles.surfaceHeader}>
+                      <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                        Surfaces (Canonical MODBL):
+                      </ThemedText>
+                      {isWholeToothStaged ? (
+                        <ThemedText variant="captionBold" color={theme.colors.textMuted}>
+                          Whole Tooth (Surfaces Disabled)
+                        </ThemedText>
+                      ) : stagedSurfaces ? (
+                        <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
+                          Selected: {stagedSurfaces}
+                        </ThemedText>
+                      ) : null}
                     </View>
-                  ) : null}
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      style={styles.surfacesScroll}
+                      contentContainerStyle={styles.chipsRow}
+                      testID="surfaces-chips-scroll"
+                    >
+                      {CANONICAL_SURFACES.map((code) => {
+                        const isSelected = !isWholeToothStaged && stagedSurfaces.includes(code);
+                        const isSurfaceLockedInEncounter = lockState.lockedSurfaces.has(code);
+                        const isChipDisabled =
+                          disabled || isWholeToothStaged || isSurfaceLockedInEncounter;
+                        const labelMap: Record<ToothSurfaceCode, string> = {
+                          M: 'M (Mesial)',
+                          O: 'O (Occlusal)',
+                          D: 'D (Distal)',
+                          B: 'B (Buccal)',
+                          L: 'L (Lingual)',
+                        };
+                        return (
+                          <Chip
+                            key={code}
+                            label={labelMap[code]}
+                            selected={isSelected}
+                            disabled={isChipDisabled}
+                            tone="primary"
+                            size="sm"
+                            onPress={() => handleToggleSurface(code)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Surface ${code}`}
+                            testID={`surface-chip-${code.toLowerCase()}`}
+                          />
+                        );
+                      })}
+                    </ScrollView>
+                    {!disabled && !lockState.isWholeToothLocked && !saveCheck.allowed && saveCheck.reason ? (
+                      <ThemedText
+                        variant="caption"
+                        color={theme.colors.warningText}
+                        testID="same-encounter-lock-notice"
+                      >
+                        {saveCheck.reason}
+                      </ThemedText>
+                    ) : null}
+                  </View>
+
+                  {/* Clinical Notes */}
+                  <View style={styles.sectionBlock}>
+                    <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                      Clinical Findings & Remarks:
+                    </ThemedText>
+                    <Input
+                      placeholder="Enter clinical observations, caries depth, or treatment plan..."
+                      value={stagedNotes}
+                      onChangeText={handleNotesChange}
+                      editable={!disabled}
+                      multiline
+                      numberOfLines={2}
+                      containerStyle={styles.notesInputContainer}
+                      testID={`${testID}-notes-input`}
+                    />
+                  </View>
+
+                  {/* Action Buttons Row */}
+                  <View style={styles.actionButtonsRow}>
+                    {!disabled ? (
+                      <View style={styles.addConditionRow}>
+                        <Button
+                          title="Save Condition"
+                          variant="outline"
+                          size="sm"
+                          icon="save"
+                          disabled={!saveCheck.allowed}
+                          onPress={handleAddCondition}
+                          testID={`${testID}-save-condition-btn`}
+                        />
+                      </View>
+                    ) : null}
+
+                    {!disabled && effectiveOrderProcedure ? (
+                      <View style={styles.actionsRow}>
+                        <Button
+                          title={`Order Procedure for Tooth #${selectedToothNumber}${
+                            selectedToothState?.surface ? ` (${selectedToothState.surface})` : ''
+                          }`}
+                          variant="primary"
+                          size="sm"
+                          icon="plus"
+                          onPress={handleOrderProcedure}
+                          testID={`${testID}-order-proc-btn`}
+                        />
+                      </View>
+                    ) : null}
+                  </View>
                 </View>
               </View>
-            </View>
 
-            {/* Recorded Conditions on Tooth #XX (Right Screen: Latest/Current Status Only; Prior Visit Records Untouchable) */}
-            <View style={styles.sectionBlock} testID="recorded-conditions-section">
-              <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                Recorded Conditions on Tooth #{selectedToothNumber}:
-              </ThemedText>
-              {activeConditions.length === 0 ? (
-                <View style={styles.healthyConditionBox}>
-                  <ThemedText variant="small" color={theme.colors.textSecondary}>
-                    Healthy — No abnormal conditions or restorations recorded
-                  </ThemedText>
-                </View>
-              ) : (
-                <View style={styles.conditionsList}>
-                  {activeConditions.map((cond, idx) => {
-                    const origSurf = cond.surface ? sortToothSurfaces(cond.surface) : '';
-                    const actSurf =
-                      cond.activeSurface !== undefined && cond.activeSurface !== null
-                        ? sortToothSurfaces(cond.activeSurface)
-                        : origSurf;
-                    const isCurrentEncounterRecord =
-                      cond.isCurrentEncounter === true ||
-                      Boolean(
-                        consultationId &&
-                          cond.consultationId &&
-                          cond.consultationId === consultationId
-                      );
+              {/* Recorded Conditions on Tooth #XX (Right Screen: Latest/Current Status Only; Prior Visit Records Untouchable) */}
+              <View style={styles.sectionBlock} testID="recorded-conditions-section">
+                <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                  Recorded Conditions on Tooth #{selectedToothNumber}:
+                </ThemedText>
+                {activeConditions.length === 0 ? (
+                  <View style={styles.healthyConditionBox}>
+                    <ThemedText variant="small" color={theme.colors.textSecondary}>
+                      Healthy — No abnormal conditions or restorations recorded
+                    </ThemedText>
+                  </View>
+                ) : (
+                  <View style={styles.conditionsList}>
+                    {activeConditions.map((cond, idx) => {
+                      const origSurf = cond.surface ? sortToothSurfaces(cond.surface) : '';
+                      const actSurf =
+                        cond.activeSurface !== undefined && cond.activeSurface !== null
+                          ? sortToothSurfaces(cond.activeSurface)
+                          : origSurf;
+                      const isCurrentEncounterRecord =
+                        cond.isCurrentEncounter === true ||
+                        Boolean(
+                          consultationId &&
+                            cond.consultationId &&
+                            cond.consultationId === consultationId
+                        );
 
-                    return (
-                      <View
-                        key={cond.id || `${cond.status}-${cond.surface}-${idx}`}
-                        style={styles.conditionCard}
-                        testID={`condition-item-${cond.id || cond.status.toLowerCase()}`}
-                      >
-                        <View style={styles.conditionHeader}>
-                          <View style={styles.conditionBadgeRow}>
-                            <Badge
-                              label={getToothStatusLabel(cond.status)}
-                              variant={getStatusBadgeVariant(cond.status)}
-                              size="sm"
-                            />
-                            <Badge
-                              label={isCurrentEncounterRecord ? 'Current Visit' : 'Prior Visit'}
-                              variant={isCurrentEncounterRecord ? 'success' : 'neutral'}
-                              size="sm"
-                            />
-                            <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-                              {actSurf ? `Surfaces: ${actSurf}` : 'Full Tooth / Intact'}
-                            </ThemedText>
+                      return (
+                        <View
+                          key={cond.id || `${cond.status}-${cond.surface}-${idx}`}
+                          style={styles.conditionCard}
+                          testID={`condition-item-${cond.id || cond.status.toLowerCase()}`}
+                        >
+                          <View style={styles.conditionHeader}>
+                            <View style={styles.conditionBadgeRow}>
+                              <Badge
+                                label={getToothStatusLabel(cond.status)}
+                                variant={getStatusBadgeVariant(cond.status)}
+                                size="sm"
+                              />
+                              <Badge
+                                label={isCurrentEncounterRecord ? 'Current Visit' : 'Prior Visit'}
+                                variant={isCurrentEncounterRecord ? 'success' : 'neutral'}
+                                size="sm"
+                              />
+                              <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                                {actSurf ? `Surfaces: ${actSurf}` : 'Full Tooth / Intact'}
+                              </ThemedText>
+                            </View>
+
+                            {!disabled && isCurrentEncounterRecord ? (
+                              <Button
+                                title="Remove"
+                                variant="dangerGhost"
+                                size="xs"
+                                icon="trash"
+                                accessibilityLabel={`Remove ${getToothStatusLabel(cond.status)} from Tooth #${selectedToothNumber}`}
+                                onPress={() => handleRemoveCondition(selectedToothNumber, cond.id || cond.status)}
+                                testID={`remove-condition-${cond.id || cond.status.toLowerCase()}`}
+                              />
+                            ) : null}
                           </View>
 
-                          {!disabled && isCurrentEncounterRecord ? (
-                            <Button
-                              title="Remove"
-                              variant="dangerGhost"
-                              size="xs"
-                              icon="trash"
-                              accessibilityLabel={`Remove ${getToothStatusLabel(cond.status)} from Tooth #${selectedToothNumber}`}
-                              onPress={() => handleRemoveCondition(selectedToothNumber, cond.id || cond.status)}
-                              testID={`remove-condition-${cond.id || cond.status.toLowerCase()}`}
-                            />
+                          {cond.notes ? (
+                            <ThemedText variant="small" color={theme.colors.text} style={styles.conditionNotes}>
+                              {cond.notes}
+                            </ThemedText>
                           ) : null}
-                        </View>
 
-                        {cond.notes ? (
-                          <ThemedText variant="small" color={theme.colors.text} style={styles.conditionNotes}>
-                            {cond.notes}
+                          <ThemedText variant="caption" color={theme.colors.textMuted}>
+                            Recorded: {formatRecordedDate(cond.createdAt)} • By: {cond.recordedBy || 'Attending Clinician'}
                           </ThemedText>
-                        ) : null}
-
-                        <ThemedText variant="caption" color={theme.colors.textMuted}>
-                          Recorded: {formatRecordedDate(cond.createdAt)} • By: {cond.recordedBy || 'Attending Clinician'}
-                        </ThemedText>
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+              </View>
             </View>
-          </View>
-        ) : (
+          ) : null}
+        </CollapsibleSection>
+
+        <CollapsibleSection expanded={!selectedToothNumber}>
           <View style={styles.emptyInspector}>
-            <Icon name="consultations" size={theme.sizes.iconMd} color={theme.colors.textMuted} />
+            <Icon name="tooth" size={theme.sizes.iconMd} color={theme.colors.textMuted} />
             <ThemedText variant="caption" color={theme.colors.textSecondary}>
               Click any tooth in the odontogram above to view details and record findings.
             </ThemedText>
           </View>
-        )}
+        </CollapsibleSection>
       </CardContent>
     </Card>
   );
@@ -1055,6 +1074,12 @@ const styles = StyleSheet.create({
   },
   hint: {
     marginBottom: theme.spacing.xs,
+  },
+  scrollHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.xs,
   },
   gridScrollViewport: {
     width: '100%',
@@ -1266,40 +1291,6 @@ const styles = StyleSheet.create({
     gap: theme.spacing.xs,
     paddingVertical: 2,
   },
-  statusPill: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 6,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface,
-  },
-  statusPillSelected: {
-    borderWidth: 1.5,
-  },
-  statusPillDecayed: {
-    backgroundColor: theme.colors.urgentBg,
-    borderColor: theme.colors.urgent,
-  },
-  statusPillFilled: {
-    backgroundColor: theme.colors.routineBg,
-    borderColor: theme.colors.routine,
-  },
-  statusPillMissing: {
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderColor: theme.colors.borderDark,
-  },
-  statusPillCrowned: {
-    backgroundColor: theme.colors.purpleBg,
-    borderColor: theme.colors.purple,
-  },
-  statusPillForExtraction: {
-    backgroundColor: theme.colors.emergencyBg,
-    borderColor: theme.colors.emergency,
-  },
-  statusPillPressed: {
-    opacity: 0.7,
-  },
   surfaceHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1314,21 +1305,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.xs,
     paddingVertical: 2,
-  },
-  surfaceChip: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 5,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface,
-  },
-  surfaceChipSelected: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primaryLight,
-  },
-  surfaceChipPressed: {
-    opacity: 0.7,
   },
   notesInputContainer: {
     marginTop: 2,
@@ -1351,9 +1327,6 @@ const styles = StyleSheet.create({
     padding: theme.spacing.md,
     borderRadius: theme.radii.md,
     backgroundColor: theme.colors.surfaceSubtle,
-  },
-  disabledElement: {
-    opacity: 0.6,
   },
 });
 

@@ -1,8 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { View, StyleSheet, ViewStyle, Pressable } from 'react-native';
+import { View, StyleSheet, ViewStyle, Pressable, Platform } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Icon, { IconName } from '../ui/Icon';
 import Button, { ButtonVariant, ButtonSize } from '../ui/Button';
+import { buildWebTooltipProps } from '../ui/textUtils';
 import UserMenu from './UserMenu';
 import ClinicNotificationCenterModal from '../notifications/ClinicNotificationCenterModal';
 import { useClinicNotifications } from '../../hooks/useClinicNotifications';
@@ -10,6 +11,12 @@ import { theme, subscribeActiveTheme } from '../../constants/theme';
 import { useBreakpoint } from '../../utils/useBreakpoint';
 import { useSafeInsets } from '../../utils/useSafeInsets';
 import { useUiDensity } from '../../context/UiDensityContext';
+import { useThemeMode } from '../../context/ThemeModeContext';
+import { SidebarMode } from '../../context/SidebarContext';
+import {
+  getActiveAudioPreferences,
+  setActiveAudioPreferences,
+} from '../../utils/alertSounds';
 import { CommsContext, useConversations, useTriageQueue, useCommsContext } from '@clinicez/comms-sdk/react';
 import { useClinicComms } from '../../context/ClinicCommsContext';
 import { useAuth } from '../../context/AuthContext';
@@ -40,13 +47,81 @@ export interface ClinicHeaderBarProps {
   rightAction?: React.ReactNode;
   style?: ViewStyle;
   onOpenSearch?: () => void;
+  /** Current workstation sidebar mode (used to label the integrated sidebar toggle button). */
+  sidebarMode?: SidebarMode;
+  /** Toggles the workstation sidebar between expanded and icon-rail modes. */
+  onToggleSidebar?: () => void;
 }
 
-function CommsChatButtonContent() {
-  const { toggleChatDrawer } = useClinicComms();
-  const { conversations, unreadCount } = useConversations();
-  const { user, can } = useAuth();
-  const { facilityId } = useCommsContext();
+interface HeaderGhostIconButtonProps {
+  icon: IconName;
+  onPress: () => void;
+  accessibilityLabel: string;
+  tooltip: string;
+  tooltipSlot: string;
+  testID?: string;
+}
+
+function HeaderGhostIconButton({
+  icon,
+  onPress,
+  accessibilityLabel,
+  tooltip,
+  tooltipSlot,
+  testID,
+}: HeaderGhostIconButtonProps) {
+  const [isHovered, setIsHovered] = useState(false);
+
+  return (
+    <Pressable
+      testID={testID}
+      onPress={onPress}
+      onHoverIn={() => setIsHovered(true)}
+      onHoverOut={() => setIsHovered(false)}
+      style={({ hovered, pressed }: any) => [
+        styles.ghostIconButton,
+        (hovered || isHovered) &&
+          !pressed && {
+            backgroundColor: theme.colors.surfaceSubtle,
+          },
+        pressed && [
+          styles.ghostIconButtonPressed,
+          {
+            backgroundColor: theme.colors.surfaceHighlight,
+          },
+        ],
+      ]}
+      hitSlop={theme.spacing.xs}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      {...buildWebTooltipProps({
+        slot: tooltipSlot,
+        tooltipText: tooltip,
+        triggerMode: 'always',
+      })}
+    >
+      <Icon
+        name={icon}
+        size={theme.sizes.iconSm + 2}
+        color={isHovered ? theme.colors.text : theme.colors.textSecondary}
+      />
+    </Pressable>
+  );
+}
+
+interface CommsChatButtonViewProps {
+  toggleChatDrawer: () => void;
+  activeUnreadCount: number;
+  triageCount: number;
+  hasUrgent: boolean;
+}
+
+function CommsChatButtonView({
+  toggleChatDrawer,
+  activeUnreadCount,
+  triageCount,
+  hasUrgent,
+}: CommsChatButtonViewProps) {
   const [isHovered, setIsHovered] = useState(false);
   const [, setThemeTick] = useState(0);
 
@@ -56,22 +131,7 @@ function CommsChatButtonContent() {
     });
   }, []);
 
-  const canViewTriage = can(PERMISSIONS.triageRead) || can('messaging:triage') || user?.role === 'Admin';
-  const { pendingCount, urgentCount } = useTriageQueue(facilityId);
-
-  const triageCount = canViewTriage ? pendingCount : 0;
-  const hasUrgent = canViewTriage && urgentCount > 0;
-
-  const activeUnreadCount = useMemo(() => {
-    if (!Array.isArray(conversations) || conversations.length === 0) {
-      return unreadCount;
-    }
-    return conversations.reduce((sum, c) => {
-      if (c.status === 'Closed') return sum;
-      if (c.scope === 'StaffContext' && c.contextType === 'TeleconsultCall') return sum;
-      return sum + (c.unreadCount ?? 0);
-    }, 0);
-  }, [conversations, unreadCount]);
+  const hasActiveAttention = activeUnreadCount > 0 || triageCount > 0;
 
   const a11yLabel = useMemo(() => {
     const parts = ['Communications'];
@@ -87,43 +147,81 @@ function CommsChatButtonContent() {
       onHoverOut={() => setIsHovered(false)}
       style={({ hovered, pressed }: any) => [
         styles.chatButton,
-        {
-          backgroundColor: theme.colors.primarySubtle,
-          borderColor: theme.colors.primaryBorder,
-        },
-        theme.shadows.brandSubtle,
-        (hovered || isHovered) &&
-          !pressed && [
-            styles.chatButtonHovered,
-            {
-              backgroundColor: theme.colors.primaryLight,
-              borderColor: theme.colors.primary,
+        hasActiveAttention
+          ? [
+              {
+                backgroundColor: theme.colors.primarySubtle,
+                borderColor: theme.colors.primaryBorder,
+              },
+              theme.shadows.brandSubtle,
+            ]
+          : {
+              backgroundColor: theme.colors.transparent,
+              borderColor: theme.colors.transparent,
             },
-            theme.shadows.brandSm,
-          ],
-        pressed && [
-          styles.chatButtonPressed,
-          {
-            backgroundColor: theme.colors.primaryLight,
-            borderColor: theme.colors.primaryDark,
-          },
-          theme.shadows.none,
-        ],
+        (hovered || isHovered) &&
+          !pressed &&
+          (hasActiveAttention
+            ? [
+                styles.chatButtonHovered,
+                {
+                  backgroundColor: theme.colors.primaryLight,
+                  borderColor: theme.colors.primary,
+                },
+                theme.shadows.brandSm,
+              ]
+            : {
+                backgroundColor: theme.colors.surfaceSubtle,
+                borderColor: theme.colors.transparent,
+              }),
+        pressed &&
+          (hasActiveAttention
+            ? [
+                styles.chatButtonPressed,
+                {
+                  backgroundColor: theme.colors.primaryLight,
+                  borderColor: theme.colors.primaryDark,
+                },
+                theme.shadows.none,
+              ]
+            : [
+                styles.ghostIconButtonPressed,
+                {
+                  backgroundColor: theme.colors.surfaceHighlight,
+                  borderColor: theme.colors.transparent,
+                },
+              ]),
       ]}
       hitSlop={theme.spacing.xs}
       accessibilityRole="button"
       accessibilityLabel={a11yLabel}
+      {...buildWebTooltipProps({
+        slot: 'header-comms',
+        tooltipText: a11yLabel,
+        triggerMode: 'always',
+      })}
     >
       <Icon
         name="message"
-        size={theme.sizes.iconMd}
-        color={isHovered ? theme.colors.primaryHover : theme.colors.primary}
+        size={theme.sizes.iconSm + 2}
+        color={
+          hasActiveAttention
+            ? isHovered
+              ? theme.colors.primaryHover
+              : theme.colors.primary
+            : isHovered
+            ? theme.colors.text
+            : theme.colors.textSecondary
+        }
       />
       {triageCount > 0 ? (
         <View
           style={[
             styles.triagePip,
-            hasUrgent ? styles.triagePipUrgent : styles.triagePipRoutine,
+            { borderColor: theme.colors.surface },
+            hasUrgent
+              ? [styles.triagePipUrgent, { backgroundColor: theme.colors.emergency }]
+              : [styles.triagePipRoutine, { backgroundColor: theme.colors.urgent }],
           ]}
         />
       ) : null}
@@ -138,10 +236,81 @@ function CommsChatButtonContent() {
   );
 }
 
+function CommsChatButtonShared({
+  toggleChatDrawer,
+  activeUnreadCount,
+  pendingCount,
+  urgentCount,
+}: {
+  toggleChatDrawer: () => void;
+  activeUnreadCount: number;
+  pendingCount: number;
+  urgentCount: number;
+}) {
+  const { user, can } = useAuth();
+  const canViewTriage =
+    can(PERMISSIONS.triageRead) || can('messaging:triage') || user?.role === 'Admin';
+  const triageCount = canViewTriage ? pendingCount : 0;
+  const hasUrgent = canViewTriage && urgentCount > 0;
+
+  return (
+    <CommsChatButtonView
+      toggleChatDrawer={toggleChatDrawer}
+      activeUnreadCount={activeUnreadCount}
+      triageCount={triageCount}
+      hasUrgent={hasUrgent}
+    />
+  );
+}
+
+function CommsChatButtonContent() {
+  const { toggleChatDrawer } = useClinicComms();
+  const { conversations, unreadCount } = useConversations();
+  const { user, can } = useAuth();
+  const { facilityId } = useCommsContext();
+
+  const canViewTriage =
+    can(PERMISSIONS.triageRead) || can('messaging:triage') || user?.role === 'Admin';
+  const { pendingCount, urgentCount } = useTriageQueue(facilityId);
+
+  const triageCount = canViewTriage ? pendingCount : 0;
+  const hasUrgent = canViewTriage && urgentCount > 0;
+
+  const activeUnreadCount = useMemo(() => {
+    if (!Array.isArray(conversations) || conversations.length === 0) {
+      return unreadCount;
+    }
+    return conversations.reduce((sum, c) => {
+      if (c.status === 'Closed' || Boolean((c as any).closedAtUtc)) return sum;
+      if (c.scope === 'StaffContext' && c.contextType === 'TeleconsultCall') return sum;
+      return sum + (c.unreadCount ?? 0);
+    }, 0);
+  }, [conversations, unreadCount]);
+
+  return (
+    <CommsChatButtonView
+      toggleChatDrawer={toggleChatDrawer}
+      activeUnreadCount={activeUnreadCount}
+      triageCount={triageCount}
+      hasUrgent={hasUrgent}
+    />
+  );
+}
+
 function CommsChatButton() {
   const commsCtx = React.useContext(CommsContext);
-  const { isCommsEnabled } = useClinicComms();
-  if (!commsCtx || isCommsEnabled === false) return null;
+  const clinicComms = useClinicComms();
+  if (!commsCtx || clinicComms.isCommsEnabled === false) return null;
+  if (clinicComms.hasSharedBadgeMetrics) {
+    return (
+      <CommsChatButtonShared
+        toggleChatDrawer={clinicComms.toggleChatDrawer}
+        activeUnreadCount={clinicComms.headerUnreadCount ?? 0}
+        pendingCount={clinicComms.headerTriagePendingCount ?? 0}
+        urgentCount={clinicComms.headerTriageUrgentCount ?? 0}
+      />
+    );
+  }
   return <CommsChatButtonContent />;
 }
 
@@ -152,10 +321,15 @@ export default function ClinicHeaderBar({
   rightAction,
   style,
   onOpenSearch,
+  sidebarMode,
+  onToggleSidebar,
 }: ClinicHeaderBarProps) {
   const insets = useSafeInsets();
   const { isCompact, width } = useBreakpoint();
+  const isNarrowPhone = isCompact && width < 430;
+  const isNarrowWorkstation = !isCompact && width < 1040;
   const { multiplier, headerHeight } = useUiDensity();
+  const { isDark, toggleDarkMode } = useThemeMode();
   const [modalVisible, setModalVisible] = useState(false);
   const [isBellHovered, setIsBellHovered] = useState(false);
   const [, setThemeTick] = useState(0);
@@ -171,37 +345,59 @@ export default function ClinicHeaderBar({
     unreadCount,
     hasStatAlert,
     loading,
+    refreshing,
+    error,
     refresh,
     markAsRead,
     markAllAsRead,
+    openDrawer,
+    isHostedDrawer,
   } = useClinicNotifications();
 
-  const currentDate = new Date().toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
+  const handleOpenNotifications = () => {
+    if (isHostedDrawer && typeof openDrawer === 'function') {
+      openDrawer();
+    } else {
+      setModalVisible(true);
+    }
+  };
+
+  const handleToggleDarkMode = () => {
+    const nextMode = isDark ? 'light' : 'dark';
+    setActiveAudioPreferences({
+      ...getActiveAudioPreferences(),
+      themeMode: nextMode,
+    });
+    toggleDarkMode();
+  };
+
+  const themeToggleLabel = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+  const themeToggleIcon: IconName = isDark ? 'sun' : 'moon';
+  const isSidebarCollapsed = sidebarMode === 'icon';
 
   const padV = Math.max(
     isCompact ? 6 : 8,
-    Math.round((isCompact ? theme.spacing.sm : theme.spacing.md) * multiplier)
+    Math.round((isCompact ? theme.spacing.sm : theme.spacing.sm) * multiplier)
   );
   const padH = Math.max(
-    isCompact ? 12 : 16,
-    Math.round((isCompact ? theme.spacing.md : theme.spacing['2xl']) * multiplier)
+    isCompact ? 12 : 14,
+    Math.round((isCompact ? theme.spacing.md : theme.spacing.lg) * multiplier)
   );
   const minH = isCompact ? 56 : headerHeight;
 
   const isMac =
     typeof navigator !== 'undefined' &&
     /Mac|iPhone|iPod|iPad/i.test(navigator.platform || (navigator as any).userAgentData?.platform || '');
+  const searchShortcutLabel = isMac ? '⌘K' : 'Ctrl+K';
+  const hasScreenActions = Boolean((actions && actions.length > 0) || rightAction);
+  const bellTooltip = unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications';
 
   return (
     <View
       style={[
         styles.container,
         isCompact && styles.containerCompact,
+        isNarrowPhone && styles.containerNarrowPhone,
         multiplier !== 1 && {
           minHeight: minH,
           paddingHorizontal: padH,
@@ -220,12 +416,28 @@ export default function ClinicHeaderBar({
           isCompact && styles.leftSectionCompact,
         ]}
       >
+        {!isCompact && onToggleSidebar ? (
+          <HeaderGhostIconButton
+            icon="layoutSplit"
+            testID="header-sidebar-toggle"
+            tooltip={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            tooltipSlot="header-sidebar-toggle"
+            accessibilityLabel={
+              isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar to icon rail'
+            }
+            onPress={onToggleSidebar}
+          />
+        ) : null}
+
         <View style={styles.titleBlock}>
           <ThemedText
-            variant={isCompact ? 'title' : 'h2'}
-            color={theme.colors.primary}
-            numberOfLines={1}
-            style={isCompact && styles.titleTextCompact}
+            variant={isCompact ? 'h3' : 'title'}
+            color={theme.colors.text}
+            truncate
+            style={[
+              isCompact && styles.titleTextCompact,
+              isNarrowPhone && styles.titleTextNarrowPhone,
+            ]}
           >
             {title || 'Clinic EZ'}
           </ThemedText>
@@ -233,7 +445,7 @@ export default function ClinicHeaderBar({
             <ThemedText
               variant={isCompact ? 'caption' : 'small'}
               color={theme.colors.textMuted}
-              numberOfLines={1}
+              truncate
             >
               {subtitle}
             </ThemedText>
@@ -247,46 +459,48 @@ export default function ClinicHeaderBar({
           isCompact && styles.rightSectionCompact,
         ]}
       >
-        {!isCompact && onOpenSearch && (
+        {!isCompact && !isNarrowWorkstation && onOpenSearch && (
           <Pressable
             onPress={() => onOpenSearch()}
             style={({ pressed, hovered }: any) => [
               styles.searchTriggerPill,
               {
-                backgroundColor: theme.colors.primarySubtle,
-                borderColor: theme.colors.primaryBorder,
+                backgroundColor: theme.colors.surfaceMuted,
+                borderColor: theme.colors.border,
               },
-              theme.shadows.brandSubtle,
               hovered &&
                 !pressed && [
                   styles.searchTriggerPillHovered,
                   {
-                    backgroundColor: theme.colors.primaryLight,
-                    borderColor: theme.colors.primary,
+                    backgroundColor: theme.colors.primarySubtle,
+                    borderColor: theme.colors.primaryBorder,
                   },
-                  theme.shadows.brandSm,
                 ],
               pressed && [
                 styles.searchTriggerPillPressed,
                 {
                   backgroundColor: theme.colors.primaryLight,
-                  borderColor: theme.colors.primaryDark,
+                  borderColor: theme.colors.primary,
                 },
-                theme.shadows.none,
               ],
             ]}
             accessibilityRole="button"
             accessibilityLabel="Search clinic records and settings (Cmd+K)"
+            {...buildWebTooltipProps({
+              slot: 'header-search',
+              tooltipText: `Search patients, visits, or settings (${searchShortcutLabel})`,
+              triggerMode: 'always',
+            })}
           >
             <View style={styles.searchTriggerContent}>
-              <Icon name="search" size={theme.sizes.iconSm} color={theme.colors.primary} />
+              <Icon name="search" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
               <ThemedText
-                variant="small"
-                color={theme.colors.primaryDark}
+                variant="caption"
+                color={theme.colors.textMuted}
                 numberOfLines={1}
                 style={styles.searchPlaceholderText}
               >
-                Search records...
+                Search patients, visits...
               </ThemedText>
             </View>
             <View
@@ -294,24 +508,15 @@ export default function ClinicHeaderBar({
                 styles.shortcutBadge,
                 {
                   backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.primaryBorder,
+                  borderColor: theme.colors.border,
                 },
               ]}
             >
-              <ThemedText variant="code" color={theme.colors.primary} style={styles.shortcutText}>
-                {isMac ? '⌘K' : 'Ctrl+K'}
+              <ThemedText variant="code" color={theme.colors.textMuted} style={styles.shortcutText}>
+                {searchShortcutLabel}
               </ThemedText>
             </View>
           </Pressable>
-        )}
-
-        {!isCompact && width >= 1150 && (
-          <View style={styles.dateBadge}>
-            <Icon name="calendar" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-            <ThemedText variant="small" color={theme.colors.textSecondary}>
-              {currentDate}
-            </ThemedText>
-          </View>
         )}
 
         {/* Structured actions if provided */}
@@ -328,7 +533,7 @@ export default function ClinicHeaderBar({
                     title={displayTitle}
                     icon={act.icon}
                     iconOnly={useIconOnly}
-                    variant={act.variant || (act.primary ? 'primary' : 'outline')}
+                    variant={act.variant || (act.primary ? 'primary' : 'secondary')}
                     size={act.size || 'sm'}
                     loading={act.loading}
                     disabled={act.disabled}
@@ -340,9 +545,9 @@ export default function ClinicHeaderBar({
               return (
                 <Button
                   key={act.id}
-                  title={act.label}
+                  title={isNarrowWorkstation && act.shortLabel ? act.shortLabel : act.label}
                   icon={act.icon}
-                  variant={act.variant || (act.primary ? 'primary' : 'outline')}
+                  variant={act.variant || (act.primary ? 'primary' : 'secondary')}
                   size={act.size || 'sm'}
                   loading={act.loading}
                   disabled={act.disabled}
@@ -361,24 +566,35 @@ export default function ClinicHeaderBar({
           </View>
         ) : null}
 
-        {/* Utility cluster: Search (mobile) + Bell + User avatar */}
+        {!isCompact && hasScreenActions ? <View style={styles.utilityDivider} /> : null}
+
+        {/* Utility cluster: Search (mobile/narrow workstation) + Theme + Comms + Bell + Mobile User avatar */}
         <View style={styles.utilityCluster}>
-          {isCompact && onOpenSearch ? (
-            <Button
-              variant="secondary"
-              size="sm"
+          {(isCompact || isNarrowWorkstation) && onOpenSearch ? (
+            <HeaderGhostIconButton
               icon="search"
-              iconOnly
               accessibilityLabel="Search clinic records"
-              tooltip="Search clinic records"
+              tooltip={`Search records (${searchShortcutLabel})`}
+              tooltipSlot="header-search-icon"
               onPress={() => onOpenSearch()}
+            />
+          ) : null}
+
+          {!isCompact ? (
+            <HeaderGhostIconButton
+              icon={themeToggleIcon}
+              testID="header-theme-toggle"
+              accessibilityLabel={themeToggleLabel}
+              tooltip={themeToggleLabel}
+              tooltipSlot="header-theme-toggle"
+              onPress={handleToggleDarkMode}
             />
           ) : null}
 
           <CommsChatButton />
 
           <Pressable
-            onPress={() => setModalVisible(true)}
+            onPress={handleOpenNotifications}
             onHoverIn={() => setIsBellHovered(true)}
             onHoverOut={() => setIsBellHovered(false)}
             style={({ hovered, pressed }: any) => [
@@ -396,42 +612,45 @@ export default function ClinicHeaderBar({
                   ]
                 : [
                     {
-                      backgroundColor: theme.colors.primarySubtle,
-                      borderColor: theme.colors.primaryBorder,
+                      backgroundColor: theme.colors.transparent,
+                      borderColor: theme.colors.transparent,
                     },
-                    theme.shadows.brandSubtle,
                     (hovered || isBellHovered) &&
                       !pressed && [
                         styles.bellButtonHovered,
                         {
-                          backgroundColor: theme.colors.primaryLight,
-                          borderColor: theme.colors.primary,
+                          backgroundColor: theme.colors.surfaceSubtle,
+                          borderColor: theme.colors.transparent,
                         },
-                        theme.shadows.brandSm,
                       ],
                     pressed && [
                       styles.bellButtonPressed,
+                      styles.ghostIconButtonPressed,
                       {
-                        backgroundColor: theme.colors.primaryLight,
-                        borderColor: theme.colors.primaryDark,
+                        backgroundColor: theme.colors.surfaceHighlight,
+                        borderColor: theme.colors.transparent,
                       },
-                      theme.shadows.none,
                     ],
                   ],
             ]}
             hitSlop={theme.spacing.xs}
             accessibilityRole="button"
             accessibilityLabel={`Notifications (${unreadCount} unread)`}
+            {...buildWebTooltipProps({
+              slot: 'header-notifications',
+              tooltipText: bellTooltip,
+              triggerMode: 'always',
+            })}
           >
             <Icon
               name="bell"
-              size={theme.sizes.iconMd}
+              size={theme.sizes.iconSm + 2}
               color={
                 hasStatAlert
                   ? theme.colors.emergencyText
                   : isBellHovered
-                  ? theme.colors.primaryHover
-                  : theme.colors.primary
+                  ? theme.colors.text
+                  : theme.colors.textSecondary
               }
             />
             {unreadCount > 0 ? (
@@ -456,16 +675,20 @@ export default function ClinicHeaderBar({
           {isCompact ? <UserMenu compact /> : null}
         </View>
 
-        <ClinicNotificationCenterModal
-          visible={modalVisible}
-          onClose={() => setModalVisible(false)}
-          notifications={notifications}
-          unreadCount={unreadCount}
-          loading={loading}
-          onMarkRead={markAsRead}
-          onMarkAllRead={markAllAsRead}
-          onRefresh={refresh}
-        />
+        {!isHostedDrawer ? (
+          <ClinicNotificationCenterModal
+            visible={modalVisible}
+            onClose={() => setModalVisible(false)}
+            notifications={notifications}
+            unreadCount={unreadCount}
+            loading={loading}
+            refreshing={refreshing}
+            error={error}
+            onMarkRead={markAsRead}
+            onMarkAllRead={markAllAsRead}
+            onRefresh={refresh}
+          />
+        ) : null}
       </View>
     </View>
   );
@@ -476,12 +699,12 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
     borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.border,
-    paddingHorizontal: theme.spacing['2xl'],
-    paddingVertical: theme.spacing.md,
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: theme.spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: theme.spacing.lg,
+    gap: theme.spacing.md,
     minHeight: theme.sizes.headerHeight,
   },
   containerCompact: {
@@ -490,12 +713,16 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
     minHeight: 56,
   },
+  containerNarrowPhone: {
+    paddingHorizontal: theme.spacing.sm,
+    gap: theme.spacing.xs,
+  },
   leftSection: {
     flex: 1,
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
   leftSectionCompact: {
     gap: theme.spacing.xs,
@@ -508,10 +735,14 @@ const styles = StyleSheet.create({
     fontSize: theme.fontSizes.lg,
     lineHeight: 22,
   },
+  titleTextNarrowPhone: {
+    fontSize: theme.fontSizes.md,
+    lineHeight: 20,
+  },
   rightSection: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
   rightSectionCompact: {
     flexShrink: 0,
@@ -534,34 +765,54 @@ const styles = StyleSheet.create({
   customRightActionCompact: {
     flexShrink: 0,
   },
+  utilityDivider: {
+    width: theme.sizes.borderWidth,
+    height: theme.sizes.iconMd,
+    backgroundColor: theme.colors.border,
+  },
   utilityCluster: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.xs,
     flexShrink: 0,
   },
-  dateBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs + 2,
-    backgroundColor: theme.colors.surfaceMuted,
-    borderRadius: theme.radii.full,
+  ghostIconButton: {
+    width: theme.sizes.controlSm,
+    height: theme.sizes.controlSm,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.transparent,
     borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
+    borderColor: theme.colors.transparent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web'
+      ? ({
+          cursor: 'pointer',
+          outlineStyle: 'none',
+          transition: 'background-color 120ms cubic-bezier(0.2, 0, 0, 1), transform 100ms cubic-bezier(0.2, 0, 0, 1)',
+        } as any)
+      : {}),
+  },
+  ghostIconButtonPressed: {
+    transform: [{ scale: 0.96 }],
   },
   chatButton: {
     position: 'relative',
     width: theme.sizes.controlSm,
     height: theme.sizes.controlSm,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.primarySubtle,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.transparent,
     borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
+    borderColor: theme.colors.transparent,
     alignItems: 'center',
     justifyContent: 'center',
-    ...theme.shadows.brandSubtle,
+    ...(Platform.OS === 'web'
+      ? ({
+          cursor: 'pointer',
+          outlineStyle: 'none',
+          transition: 'background-color 120ms cubic-bezier(0.2, 0, 0, 1), border-color 120ms cubic-bezier(0.2, 0, 0, 1), transform 100ms cubic-bezier(0.2, 0, 0, 1)',
+        } as any)
+      : {}),
   },
   chatButtonHovered: {
     backgroundColor: theme.colors.primaryLight,
@@ -576,18 +827,23 @@ const styles = StyleSheet.create({
     position: 'relative',
     width: theme.sizes.controlSm,
     height: theme.sizes.controlSm,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.primarySubtle,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.transparent,
     borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
+    borderColor: theme.colors.transparent,
     alignItems: 'center',
     justifyContent: 'center',
-    ...theme.shadows.brandSubtle,
+    ...(Platform.OS === 'web'
+      ? ({
+          cursor: 'pointer',
+          outlineStyle: 'none',
+          transition: 'background-color 120ms cubic-bezier(0.2, 0, 0, 1), border-color 120ms cubic-bezier(0.2, 0, 0, 1), transform 100ms cubic-bezier(0.2, 0, 0, 1)',
+        } as any)
+      : {}),
   },
   bellButtonHovered: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
-    ...theme.shadows.brandSm,
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderColor: theme.colors.transparent,
   },
   bellButtonStat: {
     backgroundColor: theme.colors.emergencyBg,
@@ -595,8 +851,8 @@ const styles = StyleSheet.create({
     ...theme.shadows.dangerSm,
   },
   bellButtonPressed: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primaryDark,
+    backgroundColor: theme.colors.surfaceHighlight,
+    borderColor: theme.colors.transparent,
   },
   badgePill: {
     position: 'absolute',
@@ -633,28 +889,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: theme.colors.primarySubtle,
+    backgroundColor: theme.colors.surfaceMuted,
     borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
-    borderRadius: theme.radii.full,
+    borderColor: theme.colors.border,
+    borderRadius: theme.radii.md,
     paddingHorizontal: theme.spacing.md,
     paddingVertical: theme.spacing.xs,
-    width: 240,
-    minWidth: 160,
+    width: 256,
+    minWidth: 168,
     maxWidth: 280,
     flexShrink: 1,
-    minHeight: 34,
+    minHeight: theme.sizes.controlSm,
     gap: theme.spacing.sm,
-    ...theme.shadows.brandSubtle,
   },
   searchTriggerPillHovered: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primaryLight,
-    ...theme.shadows.brandSm,
+    borderColor: theme.colors.primaryBorder,
+    backgroundColor: theme.colors.primarySubtle,
   },
   searchTriggerPillPressed: {
     backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primaryDark,
+    borderColor: theme.colors.primary,
   },
   searchTriggerContent: {
     flexDirection: 'row',
@@ -669,7 +923,7 @@ const styles = StyleSheet.create({
   shortcutBadge: {
     backgroundColor: theme.colors.surface,
     borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
+    borderColor: theme.colors.border,
     borderRadius: theme.radii.sm,
     paddingHorizontal: theme.spacing.xs,
     paddingVertical: 1,

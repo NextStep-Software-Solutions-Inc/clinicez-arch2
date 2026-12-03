@@ -90,8 +90,72 @@ public sealed class ConsentCommandHandler :
         var existing = await _sessionRepo.Query()
             .FirstOrDefaultAsync(s => s.CallId == request.CallId && s.ClinicId == _clinicContext.ClinicId, ct);
 
+        var now = DateTime.UtcNow;
+        var consentRequired = settings == null || settings.TeleconsultRecordingConsentRequired;
+
         if (existing != null)
         {
+            var isTerminalOrClosed =
+                string.Equals(existing.ConsentStatus, "Revoked", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(existing.ConsentStatus, "Rejected", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(existing.RecordingState, "Completed", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(existing.RecordingState, "Stopped", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(existing.RecordingState, "Blocked", StringComparison.OrdinalIgnoreCase);
+
+            if (isTerminalOrClosed && !existing.IsPurged)
+            {
+                existing.ConsentStatus = consentRequired ? "ConsentPending" : "Consented";
+                existing.RecordingState = consentRequired ? "PendingConsent" : "ReadyToRecord";
+                existing.RejectionReason = null;
+                existing.ClinicianConsentAtUtc = now;
+                if (request.AppointmentId.HasValue && existing.AppointmentId == null)
+                {
+                    existing.AppointmentId = request.AppointmentId;
+                }
+                if (request.ConsultationId.HasValue && existing.ConsultationId == null)
+                {
+                    existing.ConsultationId = request.ConsultationId;
+                }
+                if (!string.IsNullOrWhiteSpace(request.ContainerFormat))
+                {
+                    existing.ContainerFormat = request.ContainerFormat;
+                }
+
+                var reRequestAudit = new AuditEntry
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = _clinicContext.TenantId,
+                    ClinicId = _clinicContext.ClinicId,
+                    Timestamp = now,
+                    Category = ClinicAuditCategories.Clinical,
+                    Severity = ClinicAuditSeverities.Routine,
+                    Action = "teleconsult.recording.consent.requested",
+                    ActorStaffId = _clinicContext.StaffId,
+                    ActorName = _clinicContext.StaffName ?? "Attending Doctor",
+                    ActorRole = _clinicContext.StaffRole ?? "Doctor",
+                    TargetEntityType = "TeleconsultRecordingSession",
+                    TargetEntityId = existing.Id.ToString(),
+                    PatientId = existing.PatientId,
+                    PatientNameMasked = MaskName(existing.PatientName),
+                    Outcome = ClinicAuditOutcomes.Success,
+                    Description = $"Recording consent re-requested for teleconsult call {request.CallId} with patient {MaskName(existing.PatientName)}.",
+                    MetadataJson = JsonSerializer.Serialize(new
+                    {
+                        SessionId = existing.Id,
+                        existing.CallId,
+                        ReRequested = true,
+                        ExistingSegmentCount = existing.SegmentCount
+                    })
+                };
+
+                await _auditRepo.AddAsync(reRequestAudit, ct);
+                await _unitOfWork.SaveChangesAsync(ct);
+
+                _logger.LogInformation(
+                    "[RecordingVault] Consent re-requested for existing session {SessionId}, CallId {CallId} (existing segments: {SegmentCount})",
+                    existing.Id, existing.CallId, existing.SegmentCount);
+            }
+
             return MapToDto(existing);
         }
 
@@ -105,8 +169,6 @@ public sealed class ConsentCommandHandler :
         var doctorName = doctor != null ? $"{doctor.FirstName} {doctor.LastName}" : (_clinicContext.StaffName ?? "Attending Doctor");
         var patientName = $"{patient.FirstName} {patient.LastName}";
 
-        var now = DateTime.UtcNow;
-        var consentRequired = settings == null || settings.TeleconsultRecordingConsentRequired;
         var session = new TeleconsultRecordingSession
         {
             Id = Guid.NewGuid(),
@@ -256,8 +318,11 @@ public sealed class ConsentCommandHandler :
 
         var now = DateTime.UtcNow;
         session.ConsentStatus = "Revoked";
-        session.RecordingState = "Stopped";
-        session.StoppedAtUtc = now;
+        if (!string.Equals(session.RecordingState, "Completed", StringComparison.OrdinalIgnoreCase))
+        {
+            session.RecordingState = "Stopped";
+        }
+        session.StoppedAtUtc ??= now;
 
         var audit = new AuditEntry
         {
@@ -310,7 +375,9 @@ public sealed class ConsentCommandHandler :
             s.ExpiresAtUtc,
             s.IsLegalHold,
             s.LegalHoldReason,
-            s.IsPurged
+            s.IsPurged,
+            s.StartedAtUtc ?? s.CreatedAt,
+            s.StoppedAtUtc
         );
 
     private static string MaskName(string name)

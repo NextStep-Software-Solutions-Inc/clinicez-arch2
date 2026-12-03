@@ -121,7 +121,8 @@ public record CreateInvoiceRequest(
     bool AllowDuplicate = false,
     bool IsWalkInRetail = false,
     string? WalkInCustomerName = null,
-    VisitType? VisitType = null
+    VisitType? VisitType = null,
+    decimal? DiscountAmountCap = null
 )
 {
     public CreateInvoiceRequest(
@@ -152,6 +153,7 @@ public record CreateInvoiceRequest(
             allowDuplicate,
             false,
             null,
+            null,
             null)
     {
     }
@@ -172,5 +174,7 @@ public record InvoicePreviewRequest(
     DiscountType DiscountType,
     string? DiscountIdNumber,
     List<CreateInvoiceLineItemRequest> LineItems,
-    string? Notes
+    string? Notes,
+    decimal? CustomDiscountPercentage = null,
+    decimal? DiscountAmountCap = null
 );

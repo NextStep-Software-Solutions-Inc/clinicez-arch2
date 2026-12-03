@@ -7,12 +7,158 @@ import { humanizeEnum, type StatusTone } from './labResultReview';
  */
 
 export const DEFAULT_SHARE_PURPOSE = 'Consultation';
+export const SHARE_PURPOSE_PRESETS = [
+  'Consultation',
+  'Follow-Up',
+  'Health Screening',
+  'Lab / Diagnostics',
+  'Vaccination',
+  'Medical Certificate',
+] as const;
 export const POLL_INTERVAL_MS = 2000;
 export const POLL_TIMEOUT_MS = 60_000;
 
 const MIN_TOKEN_LENGTH = 8;
 const MAX_TOKEN_LENGTH = 1024;
 const TOKEN_QUERY_KEYS = ['shareToken', 'sharetoken', 'token', 't'];
+const BASE64URL_SEGMENT_RE = /^[A-Za-z0-9_-]+$/;
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function decodeBase64UrlUtf8(segment: string): string | null {
+  if (!segment || !BASE64URL_SEGMENT_RE.test(segment)) return null;
+  const standard = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (standard.length % 4)) % 4;
+  const padded = standard + '='.repeat(padLen);
+
+  try {
+    if (typeof atob === 'function') {
+      const binary = atob(padded);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      if (typeof TextDecoder === 'function') {
+        return new TextDecoder().decode(bytes);
+      }
+      return binary;
+    }
+
+    // Pure-JS fallback for environments without global atob
+    const bytes: number[] = [];
+    for (let i = 0; i < padded.length; i += 4) {
+      const a = BASE64_ALPHABET.indexOf(padded[i]);
+      const b = BASE64_ALPHABET.indexOf(padded[i + 1]);
+      const c = padded[i + 2] === '=' ? -1 : BASE64_ALPHABET.indexOf(padded[i + 2]);
+      const d = padded[i + 3] === '=' ? -1 : BASE64_ALPHABET.indexOf(padded[i + 3]);
+      if (a < 0 || b < 0 || (padded[i + 2] !== '=' && c < 0) || (padded[i + 3] !== '=' && d < 0)) {
+        return null;
+      }
+      bytes.push((a << 2) | (b >> 4));
+      if (c >= 0) bytes.push(((b & 15) << 4) | (c >> 2));
+      if (d >= 0) bytes.push(((c & 3) << 6) | d);
+    }
+    if (typeof TextDecoder === 'function') {
+      return new TextDecoder().decode(new Uint8Array(bytes));
+    }
+    return String.fromCharCode(...bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Strictly validates Clinic EZ's signed share token wire format (`base64url(jsonPayload).base64url(hmacSha256)`),
+ * matching `ShareTokenService` on `patient-api` (`{ v, jti, pid, sc, exp }`).
+ */
+export function isValidSignedShareToken(token: string | null | undefined): boolean {
+  if (!token) return false;
+  const trimmed = token.trim();
+  if (trimmed.length < 32 || trimmed.length > MAX_TOKEN_LENGTH) return false;
+  const parts = trimmed.split('.');
+  if (parts.length !== 2) return false;
+  const [payloadSegment, sigSegment] = parts;
+  if (!payloadSegment || !sigSegment) return false;
+  // HMAC-SHA256 is 32 bytes => 43 base64url characters (accept >= 32 for forward compatibility)
+  if (sigSegment.length < 32 || !BASE64URL_SEGMENT_RE.test(sigSegment)) return false;
+
+  const decoded = decodeBase64UrlUtf8(payloadSegment);
+  if (!decoded) return false;
+
+  try {
+    const parsed: unknown = JSON.parse(decoded);
+    if (!parsed || typeof parsed !== 'object') return false;
+    const record = parsed as Record<string, unknown>;
+    return (
+      typeof record.v === 'number' &&
+      record.v >= 1 &&
+      typeof record.jti === 'string' &&
+      record.jti.length >= 8 &&
+      typeof record.pid === 'string' &&
+      record.pid.length >= 8 &&
+      typeof record.sc === 'number' &&
+      record.sc > 0 &&
+      typeof record.exp === 'number' &&
+      record.exp > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns true only when `input` is a strictly valid Clinic EZ share token, Clinic EZ share link,
+ * or JSON share payload suitable for automatic verification without clicking a button.
+ * Prevents arbitrary URLs (e.g. https://google.com) or random pasted text from triggering backend requests.
+ */
+export function isAutoVerifyShareToken(input: string | null | undefined): boolean {
+  if (!input) return false;
+  const trimmed = input.trim();
+  if (!trimmed) return false;
+
+  // 1. Direct signed Clinic EZ token: base64url(payload).base64url(hmac)
+  if (isValidSignedShareToken(trimmed)) return true;
+
+  // 2. Explicit JSON payload carrying a valid share token
+  if (trimmed.startsWith('{')) {
+    const fromJsonToken = fromJson(trimmed)?.trim() ?? null;
+    if (!fromJsonToken) return false;
+    return isValidSignedShareToken(fromJsonToken) || /^tok_[A-Za-z0-9_-]{8,}$/.test(fromJsonToken);
+  }
+
+  // 3. Explicit Clinic EZ share link (`clinicez://...` or `http(s)://...` with share token query or `/share/<token>` path)
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      const protocol = url.protocol.toLowerCase();
+
+      // Custom app scheme: clinicez://share/<token> or clinicez://<token>
+      if (protocol === 'clinicez:') {
+        const extracted = fromUrl(trimmed)?.trim() ?? null;
+        return Boolean(
+          extracted && (isValidSignedShareToken(extracted) || /^tok_[A-Za-z0-9_-]{8,}$/.test(extracted))
+        );
+      }
+
+      // HTTP(S) link: must either carry a recognized share token query param or `/share/<token>` path
+      if (protocol === 'http:' || protocol === 'https:') {
+        for (const key of TOKEN_QUERY_KEYS) {
+          const val = url.searchParams.get(key)?.trim();
+          if (val && (isValidSignedShareToken(val) || /^tok_[A-Za-z0-9_-]{8,}$/.test(val))) {
+            return true;
+          }
+        }
+        const segments = url.pathname.split('/').filter(Boolean);
+        if (segments.length >= 2 && segments[segments.length - 2].toLowerCase() === 'share') {
+          const last = decodeURIComponent(segments[segments.length - 1]).trim();
+          return isValidSignedShareToken(last) || /^tok_[A-Za-z0-9_-]{8,}$/.test(last);
+        }
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
 
 function isPlausibleToken(value: string): boolean {
   // Visible ASCII only: keyboard-wedge scanners can append Enter/Tab, and pastes pick up stray whitespace.
@@ -101,6 +247,39 @@ export function normalizeClinicEzId(input: string | null | undefined): string | 
 }
 
 /**
+ * Canonical 31-character alphabet used by `patient-api` `ShareCodeService.cs`.
+ * Excludes visually ambiguous characters (`0`, `O`, `1`, `I`, `L`).
+ */
+export const SHARE_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+/**
+ * Returns the deduplicated list of ambiguous characters (`0`, `O`, `1`, `I`, `L`)
+ * found in a share code input, or an empty array when every character belongs to
+ * the `ShareCodeService` alphabet.
+ */
+export function findAmbiguousShareCodeChars(input: string | null | undefined): string[] {
+  if (!input) return [];
+  const clean = input.trim().toUpperCase().replace(/[^0-9A-Z]/g, '');
+  const found: string[] = [];
+  for (const ch of clean) {
+    if (!SHARE_CODE_ALPHABET.includes(ch) && !found.includes(ch)) {
+      found.push(ch);
+    }
+  }
+  return found;
+}
+
+/**
+ * Builds an actionable warning message when a typed share code includes
+ * excluded ambiguous characters (`0`, `O`, `1`, `I`, `L`), or returns `null`.
+ */
+export function formatAmbiguousShareCodeWarning(input: string | null | undefined): string | null {
+  const ambiguous = findAmbiguousShareCodeChars(input);
+  if (ambiguous.length === 0) return null;
+  return `One-time codes never use ${ambiguous.join(', ')} (0, O, 1, I, L are excluded to avoid typos). Check the code on the patient's screen.`;
+}
+
+/**
  * Normalizes an 8-character one-time share code (e.g. "ABCD-EFGH", "abcd-efgh", "abcdefgh", "abcd efgh")
  * to the canonical format "XXXX-XXXX".
  */
@@ -114,6 +293,17 @@ export function normalizeShareCode(input: string | null | undefined): string | n
     return `${clean.slice(0, 4)}-${clean.slice(4, 8)}`;
   }
   return null;
+}
+
+/**
+ * Returns true only when `input` is a complete 8-character share code AND every
+ * character belongs to the `ShareCodeService` alphabet (no ambiguous 0/O/1/I/L).
+ * Guards automatic verification so typos do not burn facility rate-limit slots.
+ */
+export function isAutoVerifyShareCode(input: string | null | undefined): boolean {
+  const normalized = normalizeShareCode(input);
+  if (!normalized) return false;
+  return findAmbiguousShareCodeChars(normalized).length === 0;
 }
 
 export interface SmartShareInputResult {
@@ -196,7 +386,9 @@ export function parseSmartShareInput(input: string | null | undefined): SmartSha
   }
 
   // 4. Check if the entire string is an 8-character Share Code (e.g. "WXYZ-5678" or "CE42-7890")
-  const directCode = normalizeShareCode(trimmed);
+  // Do NOT misclassify an explicit "CE-" / "CE " prefixed partial Clinic EZ ID (e.g. "CE-ABCD-12") as a share code.
+  const hasExplicitCePrefix = /^CE[\s-]/i.test(trimmed);
+  const directCode = hasExplicitCePrefix ? null : normalizeShareCode(trimmed);
   if (directCode && !trimmed.includes('.')) {
     return { code: directCode };
   }
@@ -298,6 +490,62 @@ export type RedeemRequestResult =
       };
     }
   | { ok: false; error: string };
+
+/**
+ * Live input mask for Clinic EZ ID while staff type: uppercases and auto-inserts hyphens
+ * toward "CE-XXXX-XXXX" without fighting backspace.
+ */
+export function formatClinicEzIdInput(raw: string): string {
+  const clean = raw.toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (!clean) return '';
+
+  if (clean.startsWith('CE')) {
+    const body = clean.slice(2, 10);
+    if (body.length === 0) {
+      return raw.trim().endsWith('-') ? 'CE-' : 'CE';
+    }
+    if (body.length <= 4) {
+      return `CE-${body}`;
+    }
+    return `CE-${body.slice(0, 4)}-${body.slice(4, 8)}`;
+  }
+
+  if (clean === 'C') return 'C';
+
+  // User typed the 8-character body without the CE prefix
+  const body = clean.slice(0, 8);
+  if (body.length <= 4) return body;
+  return `${body.slice(0, 4)}-${body.slice(4, 8)}`;
+}
+
+/**
+ * Live input mask for 8-character one-time share code: uppercases, caps at 8 alphanumeric chars,
+ * and auto-inserts a hyphen into "XXXX-XXXX".
+ */
+export function formatShareCodeInput(raw: string): string {
+  const clean = raw.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 8);
+  if (clean.length <= 4) return clean;
+  return `${clean.slice(0, 4)}-${clean.slice(4, 8)}`;
+}
+
+/**
+ * Returns true only when the active mode has enough valid input to redeem without a client validation error.
+ */
+export function isRedeemReady(input: {
+  mode: RedeemMode;
+  token: string;
+  clinicEzId: string;
+  code: string;
+}): boolean {
+  if (input.mode === 'code') {
+    return normalizeClinicEzId(input.clinicEzId) !== null && normalizeShareCode(input.code) !== null;
+  }
+  if (normalizeShareToken(input.token) !== null) {
+    return true;
+  }
+  const parsed = parseSmartShareInput(input.token);
+  return Boolean(parsed?.token || (parsed?.clinicEzId && parsed?.code));
+}
 
 /** Validates form input and builds the redeem request body. The chief complaint only applies when queuing. */
 export function buildRedeemRequest(input: RedeemInput): RedeemRequestResult {

@@ -13,6 +13,7 @@ import { useUser } from '@clerk/expo';
 import { desc, eq } from 'drizzle-orm';
 import { differenceInCalendarDays, parseISO } from 'date-fns';
 import { useAuth } from '../../contexts/AuthContext';
+import { useResolvedAvatarUri } from '../../hooks/useResolvedAvatarUri';
 import { useNotificationContext } from '../../contexts/NotificationContext';
 import { useContentInsets } from '../../hooks/useContentInsets';
 import { usePatientId } from '../../hooks/usePatientId';
@@ -23,6 +24,7 @@ import AfterVisitSummaryCard from '../../components/records/AfterVisitSummaryCar
 import HomeHeader from '../../components/home/HomeHeader';
 import HomeSearchBar from '../../components/home/HomeSearchBar';
 import HealthPassCard from '../../components/home/HealthPassCard';
+import LegacyRecordsLinkedBanner from '../../components/home/LegacyRecordsLinkedBanner';
 import WelcomeChecklistBanner from '../../components/home/WelcomeChecklistBanner';
 import QuickActionsGrid, { type QuickActionKey } from '../../components/home/QuickActionsGrid';
 import AppointmentCarouselSection from '../../components/home/AppointmentCarouselSection';
@@ -35,6 +37,11 @@ import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 import { db } from '../../db/index';
 import { consultations, type Consultation } from '../../db/schema/consultations';
 import { vitalSigns, type VitalSign } from '../../db/schema/vitalSigns';
+import {
+  dismissLegacyWelcomeBanner,
+  getLegacyWelcomeBannerState,
+  shouldShowLegacyRecordsLinkedBanner,
+} from '../../services/home/legacyWelcomeBanner';
 import {
   checkInPatientAppointment,
   fetchAndCacheHomeDashboard,
@@ -55,7 +62,7 @@ import type { DirectorySearchRouteParams } from './Search.screen';
 export default function HomeScreen() {
   const { colors, spacing } = useClinicalEmpathyTheme();
   const navigation = useNavigation<any>();
-  const { getToken } = useAuth();
+  const { getToken, isSessionExpired } = useAuth();
   const { user } = useUser();
   const patientId = usePatientId();
   const { unreadCount } = useNotificationContext();
@@ -73,6 +80,34 @@ export default function HomeScreen() {
   const [isSavingVitals, setIsSavingVitals] = useState<boolean>(false);
   const [checkingInId, setCheckingInId] = useState<string | null>(null);
   const [loggingMedicationId, setLoggingMedicationId] = useState<string | null>(null);
+  const [legacyBannerState, setLegacyBannerState] = useState<{
+    isPending: boolean;
+    isDismissed: boolean;
+  }>({ isPending: false, isDismissed: false });
+
+  useEffect(() => {
+    let active = true;
+    void getLegacyWelcomeBannerState(patientId).then((state) => {
+      if (active) setLegacyBannerState(state);
+    });
+    return () => {
+      active = false;
+    };
+  }, [patientId]);
+
+  const showLegacyBanner = shouldShowLegacyRecordsLinkedBanner({
+    patientId,
+    isLegacyAccountReclaimed: dashboard?.healthPass.isLegacyAccountReclaimed,
+    isPendingFromAuth: legacyBannerState.isPending,
+    isDismissed: legacyBannerState.isDismissed,
+  });
+
+  const handleDismissLegacyBanner = useCallback(async () => {
+    if (patientId) {
+      await dismissLegacyWelcomeBanner(patientId);
+    }
+    setLegacyBannerState({ isPending: false, isDismissed: true });
+  }, [patientId]);
 
   const fallbackUser = useMemo(
     () => ({
@@ -127,19 +162,23 @@ export default function HomeScreen() {
             setRecentConsultation(null);
           }
 
-          const { data: liveData } = await fetchAndCacheHomeDashboard(
-            getToken,
-            patientId,
-            fallbackUser,
-          );
-          setDashboard(liveData);
+          if (!isSessionExpired) {
+            const { data: liveData } = await fetchAndCacheHomeDashboard(
+              getToken,
+              patientId,
+              fallbackUser,
+            );
+            setDashboard(liveData);
+          } else {
+            setDashboard(localSnapshot);
+          }
         }
       } finally {
         setIsLoading(false);
         setIsRefreshing(false);
       }
     },
-    [fallbackUser, getToken, patientId],
+    [fallbackUser, getToken, isSessionExpired, patientId],
   );
 
   useEffect(() => {
@@ -353,6 +392,10 @@ export default function HomeScreen() {
     unreadCount,
     dashboard?.healthPass.unreadNotificationsCount ?? 0,
   );
+  const resolvedAvatarUrl = useResolvedAvatarUri(
+    dashboard?.healthPass.avatarUrl ?? user?.imageUrl ?? null,
+    getToken,
+  );
 
   return (
     <SafeAreaView
@@ -364,7 +407,7 @@ export default function HomeScreen() {
         title={headerTitle}
         subtitle={headerSubtitle}
         fullName={dashboard?.healthPass.fullName ?? user?.fullName ?? 'Patient'}
-        avatarUrl={dashboard?.healthPass.avatarUrl ?? user?.imageUrl ?? null}
+        avatarUrl={resolvedAvatarUrl}
         unreadCount={effectiveUnreadCount}
         onNotificationsPress={() => navigateToMainRoute('NotificationScreen')}
         onAvatarPress={() => navigateToMainRoute('ProfileScreen')}
@@ -414,6 +457,15 @@ export default function HomeScreen() {
               onViewCardPress={() => navigateToMainRoute('ShareRecordsScreen')}
             />
 
+            <LegacyRecordsLinkedBanner
+              visible={showLegacyBanner}
+              onViewRecords={() => {
+                void handleDismissLegacyBanner();
+                navigateToTab('RecordsScreen');
+              }}
+              onDismiss={() => void handleDismissLegacyBanner()}
+            />
+
             <WelcomeChecklistBanner
               checklist={dashboard.welcomeChecklist}
               onStepPress={(stepKey) => void handleWelcomeStepPress(stepKey)}
@@ -458,6 +510,12 @@ export default function HomeScreen() {
             <RecentVitalsGrid
               vitals={dashboard.recentVitals}
               onHistoryPress={() => navigateToMainRoute('VitalSignsScreen')}
+              onMetricPress={(metric) =>
+                navigateToMainRoute('VitalSignsScreen', {
+                  initialView: 'trends',
+                  initialMetric: metric,
+                })
+              }
               onConnectOrLogPress={() => setVitalsModalVisible(true)}
             />
 

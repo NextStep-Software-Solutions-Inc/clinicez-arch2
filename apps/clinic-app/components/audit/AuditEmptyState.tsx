@@ -1,7 +1,5 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
-import { theme } from '../../constants/theme';
-import EmptyState from '../ui/EmptyState';
+import { EmptyState } from '../ui';
 
 export interface AuditEmptyStateProps {
   onResetFilters: () => void;
@@ -14,27 +12,14 @@ export function AuditEmptyState({ onResetFilters, filterSummary }: AuditEmptySta
     : 'Try adjusting your search keywords, category pills, or date range filters.';
 
   return (
-    <View style={styles.container}>
-      <EmptyState
-        icon="search"
-        title="No audit records found"
-        description={description}
-        actionTitle="Reset Filters"
-        onAction={onResetFilters}
-      />
-    </View>
+    <EmptyState
+      icon="search"
+      title="No audit records found"
+      description={description}
+      actionTitle="Reset Filters"
+      onAction={onResetFilters}
+    />
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.lg,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    padding: theme.spacing.xl,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
 export default AuditEmptyState;

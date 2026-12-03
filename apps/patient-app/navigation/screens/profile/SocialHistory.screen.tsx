@@ -21,8 +21,65 @@ import { useProfileSync } from 'hooks/useProfileSync';
 import { useSafeHeaderHeight } from 'hooks/useSafeHeaderHeight';
 import { useEhrOptions } from 'hooks/useEhrOptions';
 
-type TobaccoStatus = 'Never' | 'Former' | 'Current';
-type SleepQuality = 'Good' | 'Fair' | 'Poor';
+type TobaccoStatus = 'Never' | 'Former' | 'Current' | string;
+type SleepQuality = 'Good' | 'Fair' | 'Poor' | string;
+
+function parseOptionalInt(val: string): number | null {
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  const parsed = parseInt(trimmed, 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function parseOptionalFloat(val: string): number | null {
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  const parsed = parseFloat(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function normalizeTobaccoForStorage(val: string): 'Never' | 'Former' | 'Current' | null {
+  const lower = val.trim().toLowerCase();
+  if (!lower) return null;
+  if (lower.includes('never')) return 'Never';
+  if (lower.includes('former') || lower.includes('quit')) return 'Former';
+  if (lower.includes('current')) return 'Current';
+  return null;
+}
+
+function resolveOptionLabel(
+  options: Array<{ label: string; value: string }>,
+  value: string,
+  kind?: 'tobacco' | 'activity' | 'sleep',
+): string {
+  if (!value) return '';
+  const lower = value.trim().toLowerCase();
+  const exact = options.find(
+    (o) =>
+      o.value === value ||
+      o.label === value ||
+      o.value.toLowerCase() === lower ||
+      o.label.toLowerCase() === lower,
+  );
+  if (exact) return exact.label;
+
+  if (kind === 'tobacco') {
+    if (lower.includes('never')) return options.find((o) => o.label.toLowerCase().includes('never'))?.label ?? value;
+    if (lower.includes('former') || lower.includes('quit')) return options.find((o) => o.label.toLowerCase().includes('former'))?.label ?? value;
+    if (lower.includes('current')) return options.find((o) => o.label.toLowerCase().includes('current'))?.label ?? value;
+  } else if (kind === 'activity') {
+    if (lower === 'sedentary') return options.find((o) => o.label.toLowerCase().includes('sedentary'))?.label ?? value;
+    if (lower === 'lightlyactive') return options.find((o) => o.label.toLowerCase().includes('light'))?.label ?? value;
+    if (lower === 'moderatelyactive') return options.find((o) => o.label.toLowerCase().includes('moderate'))?.label ?? value;
+    if (lower === 'veryactive') return options.find((o) => o.label.toLowerCase().includes('vigorous') || o.label.toLowerCase().includes('very'))?.label ?? value;
+  } else if (kind === 'sleep') {
+    if (lower === 'good') return options.find((o) => o.label.toLowerCase().includes('restful') || o.label.toLowerCase().includes('adequate'))?.label ?? value;
+    if (lower === 'fair') return options.find((o) => o.label.toLowerCase().includes('irregular') || o.label.toLowerCase().includes('short'))?.label ?? value;
+    if (lower === 'poor') return options.find((o) => o.label.toLowerCase().includes('disturbed') || o.label.toLowerCase().includes('insomnia'))?.label ?? value;
+  }
+
+  return value;
+}
 
 type FormValues = {
   tobaccoStatus: TobaccoStatus | '';
@@ -78,17 +135,41 @@ export default function SocialHistoryScreen() {
   const substanceUse = watch('substanceUse');
   const alcoholUseLevel = watch('alcoholUseLevel');
 
+  const normalizedTobacco = (tobaccoStatus || '').trim().toLowerCase();
+  const isCurrentSmoker = normalizedTobacco === 'current' || normalizedTobacco.includes('current');
+  const isFormerSmoker = normalizedTobacco === 'former' || normalizedTobacco.includes('former') || normalizedTobacco.includes('quit');
+  const isNeverSmoker = normalizedTobacco === 'never' || normalizedTobacco.includes('never');
+
   const [hasRecord, setHasRecord] = useState(false);
   const isDirtyRef = useRef(isDirty);
   isDirtyRef.current = isDirty;
+  const isSavingRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const subscription = watch((_value, { type }) => {
+      if (type === 'change') {
+        isDirtyRef.current = true;
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, [watch]);
 
   const load = useCallback(async () => {
     if (!patientId || isDirtyRef.current) return;
+    if (isSavingRef.current) return;
     try {
       const row = await db.query.patientSocialHistory.findFirst({
         where: eq(patientSocialHistory.patientId, patientId),
       });
-      if (row && !isDirtyRef.current) {
+      if (row && isMountedRef.current && !isDirtyRef.current && !isSavingRef.current) {
         setHasRecord(true);
         reset({
           tobaccoStatus: row.tobaccoStatus ?? '',
@@ -127,18 +208,33 @@ export default function SocialHistoryScreen() {
   useProfileSync(load, { isDirtyRef });
 
   const onSave = handleSubmit(async (data) => {
+    isSavingRef.current = true;
     setSaving(true);
     try {
       const payload = {
-        ...data,
         patientId,
-        tobaccoStatus: data.tobaccoStatus || null,
-        cigsPerDay: data.cigsPerDay ? parseInt(data.cigsPerDay) : null,
-        alcoholFrequencyDaysPerWeek: data.alcoholFrequencyDaysPerWeek ? parseInt(data.alcoholFrequencyDaysPerWeek) : null,
-        alcoholQuantityPerOccasion: data.alcoholQuantityPerOccasion ? parseInt(data.alcoholQuantityPerOccasion, 10) : null,
-        exerciseFrequencyDaysPerWeek: data.exerciseFrequencyDaysPerWeek ? parseInt(data.exerciseFrequencyDaysPerWeek) : null,
-        sleepAvgHours: data.sleepAvgHours ? parseFloat(data.sleepAvgHours) : null,
-        sleepQuality: data.sleepQuality || null,
+        tobaccoStatus: normalizeTobaccoForStorage(data.tobaccoStatus),
+        cigsPerDay: parseOptionalInt(data.cigsPerDay),
+        quitDate: data.quitDate.trim() || null,
+        otherTobaccoProducts: data.otherTobaccoProducts.trim() || null,
+        alcoholUseLevel: data.alcoholUseLevel.trim() || null,
+        alcoholType: data.alcoholType.trim() || null,
+        alcoholFrequencyDaysPerWeek: parseOptionalInt(data.alcoholFrequencyDaysPerWeek),
+        alcoholQuantityPerOccasion: parseOptionalInt(data.alcoholQuantityPerOccasion),
+        substanceUse: data.substanceUse,
+        substanceName: data.substanceName.trim() || null,
+        substanceRoute: data.substanceRoute.trim() || null,
+        substanceFrequency: data.substanceFrequency.trim() || null,
+        activityLevel: data.activityLevel.trim() || null,
+        exerciseType: data.exerciseType.trim() || null,
+        exerciseFrequencyDaysPerWeek: parseOptionalInt(data.exerciseFrequencyDaysPerWeek),
+        dietPattern: data.dietPattern.trim() || null,
+        foodRestrictions: data.foodRestrictions.trim() || null,
+        sleepAvgHours: parseOptionalFloat(data.sleepAvgHours),
+        sleepQuality: (data.sleepQuality.trim() || null) as 'Good' | 'Fair' | 'Poor' | null,
+        waterIntake: data.waterIntake.trim() || null,
+        caffeineUse: data.caffeineUse.trim() || null,
+        dailyScreenTime: data.dailyScreenTime.trim() || null,
         updatedAt: new Date(),
       };
       const existingRows = await db
@@ -166,11 +262,13 @@ export default function SocialHistoryScreen() {
 
       if (syncResult.isOffline) {
         reset(data);
+        isDirtyRef.current = false;
         dialog.alert('Saved Offline', 'Your social history has been saved locally and will sync when you are back online.', [
           { text: 'OK', onPress: () => navigation.goBack() },
         ]);
-      } else if (!syncResult.success && syncResult.failed > 0) {
+      } else if (!syncResult.success) {
         reset(data);
+        isDirtyRef.current = false;
         dialog.alert(
           'Sync Warning',
           `Saved locally, but server sync failed: ${syncResult.reason || 'Server conflict or validation error'}. Changes will retry automatically.`,
@@ -178,6 +276,7 @@ export default function SocialHistoryScreen() {
         );
       } else {
         reset(data);
+        isDirtyRef.current = false;
         dialog.alert('Saved', 'Your social history has been updated successfully.', [
           { text: 'OK', onPress: () => navigation.goBack() },
         ]);
@@ -186,6 +285,7 @@ export default function SocialHistoryScreen() {
       console.error(e);
       dialog.alert('Error', e?.message || 'Failed to save social history.');
     } finally {
+      isSavingRef.current = false;
       setSaving(false);
     }
   });
@@ -206,19 +306,19 @@ export default function SocialHistoryScreen() {
         >
           <ProfileSectionHeader title="Tobacco Use" />
         <Controller control={control} name="tobaccoStatus" render={({ field }) => (
-          <ProfileFormField label="Tobacco Status" value={tobaccoOptions.find(o => o.value === field.value || o.label === field.value)?.label || field.value || ''} onPressIn={() => setModal('tobacco')} placeholder="Select status" picker />
+          <ProfileFormField label="Tobacco Status" value={resolveOptionLabel(tobaccoOptions, field.value, 'tobacco')} onPressIn={() => setModal('tobacco')} placeholder="Select status" picker />
         )} />
-        {tobaccoStatus === 'Current' && (
+        {isCurrentSmoker && (
           <Controller control={control} name="cigsPerDay" render={({ field }) => (
             <ProfileFormField label="Cigarettes Per Day" value={field.value} onChangeText={field.onChange} keyboardType="numeric" />
           )} />
         )}
-        {tobaccoStatus === 'Former' && (
+        {isFormerSmoker && (
           <Controller control={control} name="quitDate" render={({ field }) => (
             <ProfileFormField label="Quit Date / Year" value={field.value} onChangeText={field.onChange} placeholder="e.g. 2020" />
           )} />
         )}
-        {tobaccoStatus !== 'Never' && tobaccoStatus !== '' && (
+        {!isNeverSmoker && normalizedTobacco !== '' && (
           <Controller control={control} name="otherTobaccoProducts" render={({ field }) => (
             <ProfileFormField label="Other Tobacco Products" value={field.value} onChangeText={field.onChange} placeholder="e.g. Vape, Chewing tobacco" />
           )} />
@@ -226,7 +326,7 @@ export default function SocialHistoryScreen() {
 
         <ProfileSectionHeader title="Alcohol Use" />
         <Controller control={control} name="alcoholUseLevel" render={({ field }) => (
-          <ProfileFormField label="Alcohol Use Level" value={alcoholOptions.find(o => o.value === field.value || o.label === field.value)?.label || field.value || ''} onPressIn={() => setModal('alcohol')} placeholder="Select level" picker />
+          <ProfileFormField label="Alcohol Use Level" value={resolveOptionLabel(alcoholOptions, field.value)} onPressIn={() => setModal('alcohol')} placeholder="Select level" picker />
         )} />
         {alcoholUseLevel !== 'None' && alcoholUseLevel !== '' && (
           <>
@@ -262,7 +362,7 @@ export default function SocialHistoryScreen() {
 
         <ProfileSectionHeader title="Physical Activity" />
         <Controller control={control} name="activityLevel" render={({ field }) => (
-          <ProfileFormField label="Activity Level" value={activityOptions.find(o => o.value === field.value || o.label === field.value)?.label || field.value || ''} onPressIn={() => setModal('activity')} placeholder="Select level" picker />
+          <ProfileFormField label="Activity Level" value={resolveOptionLabel(activityOptions, field.value, 'activity')} onPressIn={() => setModal('activity')} placeholder="Select level" picker />
         )} />
         <Controller control={control} name="exerciseType" render={({ field }) => (
           <ProfileFormField label="Exercise Type" value={field.value} onChangeText={field.onChange} placeholder="e.g. Walking, Swimming, Gym" />
@@ -284,7 +384,7 @@ export default function SocialHistoryScreen() {
           <ProfileFormField label="Average Sleep Hours" value={field.value} onChangeText={field.onChange} keyboardType="decimal-pad" placeholder="e.g. 7.5" />
         )} />
         <Controller control={control} name="sleepQuality" render={({ field }) => (
-          <ProfileFormField label="Sleep Quality" value={sleepQualityOptions.find(o => o.value === field.value || o.label === field.value)?.label || field.value || ''} onPressIn={() => setModal('sleep')} placeholder="Select quality" picker />
+          <ProfileFormField label="Sleep Quality" value={resolveOptionLabel(sleepQualityOptions, field.value, 'sleep')} onPressIn={() => setModal('sleep')} placeholder="Select quality" picker />
         )} />
         <Controller control={control} name="waterIntake" render={({ field }) => (
           <ProfileFormField label="Daily Water Intake" value={field.value} onChangeText={field.onChange} placeholder="e.g. 8 glasses" />

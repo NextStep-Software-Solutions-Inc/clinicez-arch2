@@ -51,6 +51,7 @@ export function findPortalContainer(node: any): any {
     curr = curr.parentNode;
   }
   if (!curr || curr.parentNode !== document.body) return null;
+  if (curr.id === 'root' || curr.id === 'app' || curr.id === '__next') return null;
   if (isTopLayerPortalElement(curr)) return null;
   return curr;
 }
@@ -64,6 +65,15 @@ function safeAppendChildToBody(el: any): void {
     typeof document.body.appendChild !== 'function' ||
     !el
   ) {
+    return;
+  }
+
+  // Per W3C Fullscreen API, re-inserting any ancestor of document.fullscreenElement exits fullscreen immediately.
+  const fsEl =
+    (document as unknown as { fullscreenElement?: Element | null; webkitFullscreenElement?: Element | null })
+      .fullscreenElement ||
+    (document as unknown as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement;
+  if (fsEl && (el === fsEl || (typeof el.contains === 'function' && el.contains(fsEl)))) {
     return;
   }
 

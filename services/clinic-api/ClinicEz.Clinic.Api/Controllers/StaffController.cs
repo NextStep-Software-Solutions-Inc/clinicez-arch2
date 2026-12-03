@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Authorization;
 using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Features.Settings.Commands;
+using ClinicEz.Clinic.Application.Features.Staff;
 using ClinicEz.Clinic.Application.Features.Staff.Commands;
 using ClinicEz.Clinic.Application.Features.Staff.DTOs;
 using ClinicEz.Clinic.Application.Features.Staff.Queries;
@@ -14,6 +15,7 @@ using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Documents.Configuration;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -80,6 +82,68 @@ public sealed class StaffController : ControllerBase
 
         var result = await _sender.Send(command, ct);
         return Ok(ApiResponse<StaffMemberDto>.Success(result, "Profile updated successfully."));
+    }
+
+    [HttpPost("me/avatar")]
+    [Authorize]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(3 * 1024 * 1024)]
+    public async Task<ActionResult<ApiResponse<StaffMemberDto>>> UploadMyAvatar(
+        [FromForm] IFormFile? file,
+        CancellationToken ct)
+    {
+        if (!_clinicContext.StaffId.HasValue)
+        {
+            return Unauthorized(ApiResponse<StaffMemberDto>.Fail("No authenticated staff member associated with the current session."));
+        }
+
+        var (fileName, contentType, length, bytes) = await StaffAvatarUrlResolver.ReadAvatarFormFileAsync(file, ct);
+        var result = await _sender.Send(
+            new UploadMyStaffAvatarCommand(_clinicContext.StaffId.Value, fileName, contentType, length, bytes),
+            ct);
+        return Ok(ApiResponse<StaffMemberDto>.Success(result, "Profile picture updated successfully."));
+    }
+
+    [HttpDelete("me/avatar")]
+    [Authorize]
+    public async Task<ActionResult<ApiResponse<StaffMemberDto>>> DeleteMyAvatar(CancellationToken ct)
+    {
+        if (!_clinicContext.StaffId.HasValue)
+        {
+            return Unauthorized(ApiResponse<StaffMemberDto>.Fail("No authenticated staff member associated with the current session."));
+        }
+
+        var result = await _sender.Send(new DeleteMyStaffAvatarCommand(_clinicContext.StaffId.Value), ct);
+        return Ok(ApiResponse<StaffMemberDto>.Success(result, "Profile picture removed successfully."));
+    }
+
+    [HttpGet("{id:guid}/avatar")]
+    [Authorize]
+    public async Task<IActionResult> GetStaffAvatar(Guid id, CancellationToken ct)
+    {
+        var result = await _sender.Send(new DownloadStaffAvatarQuery(id), ct);
+        if (result == null)
+        {
+            return NotFound(ApiResponse<object>.Fail("Staff avatar not found."));
+        }
+
+        if (!string.IsNullOrWhiteSpace(result.ExternalRedirectUrl))
+        {
+            return Redirect(result.ExternalRedirectUrl);
+        }
+
+        Response.Headers.CacheControl = "private, max-age=3600";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        if (!string.IsNullOrWhiteSpace(result.ETag))
+        {
+            Response.Headers.ETag = $"\"{result.ETag}\"";
+            if (StaffAvatarUrlResolver.IsETagMatch(Request.Headers.IfNoneMatch, result.ETag))
+            {
+                return StatusCode(StatusCodes.Status304NotModified);
+            }
+        }
+
+        return File(result.FileBytes, result.ContentType);
     }
 
     [HttpGet]

@@ -487,9 +487,17 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
         path.resolve(__dirname, '../components/profile/ProfileTabBar.tsx'),
         'utf8',
       );
-      expect(tabBarSource).toContain('bounces={false}');
-      expect(tabBarSource).toContain('alwaysBounceHorizontal={false}');
-      expect(tabBarSource).toContain('overScrollMode="never"');
+      const canonicalTabsSource = fs.readFileSync(
+        path.resolve(__dirname, '../components/ui/Tabs.tsx'),
+        'utf8',
+      );
+      expect(tabBarSource).toContain('<Tabs');
+      expect(tabBarSource).toContain('variant="underline"');
+      expect(tabBarSource).toContain('autoRevealActive');
+      expect(tabBarSource).toContain('edgeFade');
+      expect(canonicalTabsSource).toContain('bounces={false}');
+      expect(canonicalTabsSource).toContain('alwaysBounceHorizontal={false}');
+      expect(canonicalTabsSource).toContain('overScrollMode="never"');
       expect(tabBarSource).not.toContain('chevronLeft');
       expect(tabBarSource).not.toContain('chevronRight');
       expect(tabBarSource).not.toContain('scrollTo');
@@ -725,12 +733,17 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
       const screenMarkup = renderToStaticMarkup(React.createElement(ProfileScreen));
       expect(screenMarkup).toContain('&quot;scrollbarGutter&quot;:&quot;stable&quot;');
 
-      // Verify constant fontWeight ('smallBold' / '600') on ProfileTabBar labels so width never jitters
+      // Verify constant fontWeight ('smallBold' / '600') via canonical <Tabs constantLabelWeight /> so width never jitters
       const tabBarSource = fs.readFileSync(
         path.resolve(__dirname, '../components/profile/ProfileTabBar.tsx'),
         'utf8',
       );
-      expect(tabBarSource).toContain('variant="smallBold"');
+      const canonicalTabsSource = fs.readFileSync(
+        path.resolve(__dirname, '../components/ui/Tabs.tsx'),
+        'utf8',
+      );
+      expect(tabBarSource).toContain('constantLabelWeight');
+      expect(canonicalTabsSource).toContain("'smallBold'");
       expect(tabBarSource).not.toContain("isActive ? 'smallBold' : 'small'");
     });
   });
@@ -810,7 +823,7 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
       expect(markup).not.toContain('Licenses &amp; Signature');
       expect(markup).not.toContain('Prescription Stamp &amp; Signature');
       expect(markup).not.toContain('Required for Prescriptions');
-      expect(markup).toContain('Signed-In Account');
+      expect(markup).toContain('End Session');
       expect(markup).toContain('Sign Out');
     });
 
@@ -899,10 +912,9 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
       const markup = renderToStaticMarkup(
         React.createElement(ProfileScreen, { route: { params: { tab: 'preferences' } } }),
       );
-      expect(markup).toContain('Appearance, Text Size &amp; Screen Layout');
-      expect(markup).toContain(
-        'Choose light or dark mode, adjust text size and spacing, and pick how patient charts open',
-      );
+      expect(markup).toContain('Appearance &amp; Theme');
+      expect(markup).toContain('Layout &amp; Readability');
+      expect(markup).toContain('Patient Chart View');
       expect(markup).toContain('COLOR THEME &amp; DARK MODE');
       expect(markup).toContain('Dark Mode');
       expect(markup).toContain('Light');
@@ -923,7 +935,7 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
       expect(markup).toContain('Choose alert sounds for patient queue calls and messages.');
       expect(markup).toContain('Test Sound');
       expect(markup).toContain('Saved');
-      expect(markup).toContain('Signed-In Account');
+      expect(markup).toContain('End Session');
       expect(markup).toContain('Sign Out');
       expect(markup).not.toContain('UI Layout Density');
       expect(markup).not.toContain('Ergonomics');
@@ -969,7 +981,7 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
       expect(markup).toContain('Change Password');
       expect(markup).not.toContain('Update Password');
       expect(markup).toContain('Server Connection');
-      expect(markup).toContain('Signed-In Account');
+      expect(markup).toContain('End Session');
       expect(markup).toContain('Sign Out');
       expect(markup).not.toContain('Workstation Password');
       expect(markup).not.toContain('Active Server Node');
@@ -1193,9 +1205,7 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
         path.resolve(__dirname, '../components/profile/ProfileTabBar.tsx'),
         'utf8',
       );
-      expect(tabBarSource).toContain('theme.colors.primary');
-      expect(tabBarSource).toContain('theme.colors.primarySubtle');
-      expect(tabBarSource).toContain('theme.colors.primaryBorder');
+      expect(tabBarSource).toContain('<Tabs');
       expect(tabBarSource).toContain('dark mode');
       expect(tabBarSource).toContain('light mode');
       expect(tabBarSource).toContain('appearance');
@@ -1357,14 +1367,13 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
       }
 
       const shadowTargetFiles = [
-        '../components/profile/ProfileTabBar.tsx',
         '../components/profile/DisplayErgonomicsCard.tsx',
         '../components/profile/AlertChimesCard.tsx',
         '../components/layout/UserMenu.tsx',
         '../components/layout/WorkstationSidebar.tsx',
         '../components/layout/MobileBottomTabBar.tsx',
         '../components/layout/ClinicHeaderBar.tsx',
-        '../components/consultation/PlanManagementCard.tsx',
+        '../components/ui/Tabs.tsx',
         '../components/patient/PhilHealthCoverageModal.tsx',
         '../components/screening/HealthScreeningModal.tsx',
       ];
@@ -1372,6 +1381,16 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
         const src = fs.readFileSync(path.resolve(__dirname, rel), 'utf8');
         expect(src).toContain('theme.shadows.brandSubtle');
       }
+      const profileTabBarSrc = fs.readFileSync(
+        path.resolve(__dirname, '../components/profile/ProfileTabBar.tsx'),
+        'utf8',
+      );
+      expect(profileTabBarSrc).toContain('<Tabs');
+      const planMgmtSrc = fs.readFileSync(
+        path.resolve(__dirname, '../components/consultation/PlanManagementCard.tsx'),
+        'utf8',
+      );
+      expect(planMgmtSrc).toContain('<Tabs');
 
       // Verify ClinicHeaderBar (#72): subscribes to subscribeActiveTheme, tints Header Title ONLY (not subtitle),
       // and tints Search Bar + Message & Bell icons with brand shadows
@@ -1403,11 +1422,12 @@ describe('Profile & Workstation Preferences Modular Redesign', () => {
           title: 'My Profile & Preferences',
           subtitle: 'Subtitle stays neutral',
           onOpenSearch: () => {},
+          actions: [{ id: 'save', label: 'Save', primary: true, onPress: () => {} }],
         }),
       );
       expect(headerMarkup).toContain('My Profile &amp; Preferences');
       expect(headerMarkup).toContain('Subtitle stays neutral');
-      expect(headerMarkup).toContain('Search records...');
+      expect(headerMarkup).toContain('Search patients, visits...');
       expect(headerMarkup).toContain(rosePreset.color);
       expect(headerMarkup).toContain(getActiveThemeState().resolvedColors.textMuted);
     });

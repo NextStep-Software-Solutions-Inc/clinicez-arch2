@@ -1,7 +1,10 @@
-import React, { useState, useMemo } from 'react';
-import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
+import React, { useState, useMemo, useCallback } from 'react';
+import { View, StyleSheet, ScrollView, type LayoutChangeEvent } from 'react-native';
 import { theme } from '../../constants/theme';
-import { ThemedText, Badge, Icon, EmptyState, Button } from '../ui';
+import { useBreakpoint } from '../../utils/useBreakpoint';
+import { ThemedText, Icon, EmptyState, Button } from '../ui';
+import Badge from '../ui/Badge';
+import Tabs, { type TabOption } from '../ui/Tabs';
 import RejectionReasonModal from './RejectionReasonModal';
 import type {
   ClinicPatient,
@@ -15,7 +18,7 @@ export interface ExternalDocumentVaultTabProps {
   onUploadDocument?: () => void;
   onUploadDoc?: () => void;
   onVerifyAttachment?: (attachmentId: string, isApproved: boolean, rejectionReason?: string) => Promise<void>;
-  onDownloadAttachment?: (attachmentId: string) => Promise<void>;
+  onDownloadAttachment?: (attachmentId: string, contentType?: string, fileName?: string) => Promise<void>;
   onRefreshChart?: () => void;
 }
 
@@ -51,6 +54,16 @@ export default function ExternalDocumentVaultTab({
   onDownloadAttachment,
   onRefreshChart,
 }: ExternalDocumentVaultTabProps) {
+  const { isCompact } = useBreakpoint();
+  const [headerWidth, setHeaderWidth] = useState(0);
+  const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextWidth = Math.round(event.nativeEvent.layout.width);
+    if (nextWidth > 0 && Math.abs(nextWidth - headerWidth) > 2) {
+      setHeaderWidth(nextWidth);
+    }
+  }, [headerWidth]);
+  const isNarrowHeader = isCompact || (headerWidth > 0 && headerWidth < 620);
+
   const [statusFilter, setStatusFilter] = useState<VaultStatusFilter>('ALL');
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [rejectingAttachment, setRejectingAttachment] = useState<ClinicRecordAttachmentRecord | null>(null);
@@ -102,6 +115,20 @@ export default function ExternalDocumentVaultTab({
     }
   };
 
+  const statusFilterOptions = useMemo<TabOption<VaultStatusFilter>[]>(
+    () => [
+      { value: 'ALL', label: `All (${attachments.length})` },
+      {
+        value: 'PENDING',
+        label: `Pending Review (${pendingCount})`,
+        icon: pendingCount > 0 ? 'alert' : undefined,
+      },
+      { value: 'VERIFIED', label: `Verified (${verifiedCount})` },
+      { value: 'REJECTED', label: `Rejected (${rejectedCount})` },
+    ],
+    [attachments.length, pendingCount, verifiedCount, rejectedCount],
+  );
+
   const filteredAttachments = useMemo(() => {
     return attachments.filter((att) => {
       const isVerified = att.verificationStatus === 'Verified';
@@ -121,90 +148,34 @@ export default function ExternalDocumentVaultTab({
       {/* ========================================================================= */}
       {/* INLINE STATUS FILTERS (LEFT, NO-WRAP SCROLL) + ATTACH BUTTON (RIGHT)      */}
       {/* ========================================================================= */}
-      <View style={styles.topBar}>
-            <View style={styles.filterScrollWrap}>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.statusFilterRow}
-                style={styles.filterScrollView}
-              >
-                <Pressable
-                  onPress={() => setStatusFilter('ALL')}
-                  style={[styles.statusChip, statusFilter === 'ALL' && styles.statusChip_active]}
-                >
-                  <ThemedText
-                    variant="captionBold"
-                    numberOfLines={1}
-                    color={statusFilter === 'ALL' ? theme.colors.primaryDark : theme.colors.textSecondary}
-                  >
-                    All ({attachments.length})
-                  </ThemedText>
-                </Pressable>
+      <View
+        onLayout={handleHeaderLayout}
+        style={[styles.topBar, isNarrowHeader && styles.topBarCompact]}
+      >
+        <View style={[styles.filterScrollWrap, isNarrowHeader && styles.filterScrollWrapCompact]}>
+          <Tabs<VaultStatusFilter>
+            variant="segmented"
+            size="sm"
+            edgeFade
+            autoRevealActive
+            options={statusFilterOptions}
+            value={statusFilter}
+            onChange={setStatusFilter}
+            accessibilityLabel="Document verification status filter"
+          />
+        </View>
 
-                <Pressable
-                  onPress={() => setStatusFilter('PENDING')}
-                  style={[
-                    styles.statusChip,
-                    statusFilter === 'PENDING' && styles.statusChip_active,
-                    pendingCount > 0 && styles.statusChip_pendingAlert,
-                  ]}
-                >
-                  {pendingCount > 0 && <Icon name="alert" size={theme.sizes.iconSm} color={theme.colors.warningText} />}
-                  <ThemedText
-                    variant="captionBold"
-                    numberOfLines={1}
-                    color={
-                      statusFilter === 'PENDING'
-                        ? theme.colors.primaryDark
-                        : pendingCount > 0
-                        ? theme.colors.warningText
-                        : theme.colors.textSecondary
-                    }
-                  >
-                    Pending Review ({pendingCount})
-                  </ThemedText>
-                </Pressable>
-
-                <Pressable
-                  onPress={() => setStatusFilter('VERIFIED')}
-                  style={[styles.statusChip, statusFilter === 'VERIFIED' && styles.statusChip_active]}
-                >
-                  <ThemedText
-                    variant="captionBold"
-                    numberOfLines={1}
-                    color={statusFilter === 'VERIFIED' ? theme.colors.primaryDark : theme.colors.textSecondary}
-                  >
-                    Verified ({verifiedCount})
-                  </ThemedText>
-                </Pressable>
-
-                <Pressable
-                  onPress={() => setStatusFilter('REJECTED')}
-                  style={[styles.statusChip, statusFilter === 'REJECTED' && styles.statusChip_active]}
-                >
-                  <ThemedText
-                    variant="captionBold"
-                    numberOfLines={1}
-                    color={statusFilter === 'REJECTED' ? theme.colors.primaryDark : theme.colors.textSecondary}
-                  >
-                    Rejected ({rejectedCount})
-                  </ThemedText>
-                </Pressable>
-              </ScrollView>
-            </View>
-
-            <Button
-              testID="attach-external-document-btn"
-              variant="primary"
-              size="sm"
-              icon="upload"
-              title="Attach External Document"
-              numberOfLines={1}
-              onPress={handleUpload}
-              style={styles.uploadBtn}
-            />
-          </View>
+        <Button
+          testID="attach-external-document-btn"
+          variant="primary"
+          size="sm"
+          icon="upload"
+          title="Attach External Document"
+          numberOfLines={1}
+          onPress={handleUpload}
+          style={styles.uploadBtn}
+        />
+      </View>
 
           {/* ========================================================================= */}
           {/* ATTACHMENT CARDS LIST                                                     */}
@@ -249,11 +220,11 @@ export default function ExternalDocumentVaultTab({
                       <View style={styles.quarantineBanner}>
                         <View style={styles.quarantineBannerHeader}>
                           <Icon name="alert" size={14} color={theme.colors.warningText} />
-                          <ThemedText variant="captionBold" color={theme.colors.warningText}>
+                          <ThemedText variant="smallBold" color={theme.colors.warningText}>
                             Self-Enrolled Outside Document - Requires Clinical Verification
                           </ThemedText>
                         </View>
-                        <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                        <ThemedText variant="small" color={theme.colors.textSecondary}>
                           Uploaded by patient during registration. Review film/document clarity, patient identification, and clinical validity before approving into patient EMR chart.
                         </ThemedText>
                       </View>
@@ -264,11 +235,11 @@ export default function ExternalDocumentVaultTab({
                       <View style={styles.cxrStatutoryBox}>
                         <View style={styles.cxrStatutoryTop}>
                           <Icon name="scan" size={14} color={theme.colors.purpleText} />
-                          <ThemedText variant="captionBold" color={theme.colors.purpleText}>
+                          <ThemedText variant="smallBold" color={theme.colors.purpleText}>
                             PhilHealth Chest X-Ray Conformance
                           </ThemedText>
                         </View>
-                        <ThemedText variant="caption" color={theme.colors.text}>
+                        <ThemedText variant="small" color={theme.colors.text}>
                           Findings: Essentially Normal • Observation: No acute infiltrate
                         </ThemedText>
                       </View>
@@ -279,11 +250,11 @@ export default function ExternalDocumentVaultTab({
                       <View style={styles.rejectionNoticeBox}>
                         <View style={styles.rejectionNoticeHeader}>
                           <Icon name="alert" size={14} color={theme.colors.emergencyText} />
-                          <ThemedText variant="captionBold" color={theme.colors.emergencyText}>
+                          <ThemedText variant="smallBold" color={theme.colors.emergencyText}>
                             Rejected Document
                           </ThemedText>
                         </View>
-                        <ThemedText variant="caption" color={theme.colors.emergencyText}>
+                        <ThemedText variant="small" color={theme.colors.emergencyText}>
                           Reason: {att.rejectionReason || 'Document did not meet clinical verification criteria.'}
                         </ThemedText>
                         {att.verifiedByStaffName ? (
@@ -296,12 +267,12 @@ export default function ExternalDocumentVaultTab({
 
                     {/* Security & Audit Trail */}
                     <View style={styles.metaRow}>
-                      <View style={styles.metaPill}>
-                        <Icon name="lock" size={12} color={theme.colors.routineText} />
-                        <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                          {att.encryptionAlgorithm || 'AES-256-GCM Encrypted'}
-                        </ThemedText>
-                      </View>
+                      <Badge
+                        label={att.encryptionAlgorithm || 'AES-256-GCM Encrypted'}
+                        icon="lock"
+                        variant="neutral"
+                        size="sm"
+                      />
 
                       {att.uploadedByStaffName ? (
                         <ThemedText variant="caption" color={theme.colors.textMuted}>
@@ -318,7 +289,7 @@ export default function ExternalDocumentVaultTab({
 
                     {/* Notes */}
                     {att.notes ? (
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={{ fontStyle: 'italic' }}>
+                      <ThemedText variant="small" color={theme.colors.textSecondary} style={{ fontStyle: 'italic' }}>
                         Notes: {att.notes}
                       </ThemedText>
                     ) : null}
@@ -327,11 +298,11 @@ export default function ExternalDocumentVaultTab({
                     <View style={styles.cardFooter}>
                       {onDownloadAttachment ? (
                         <Button
-                          variant="subtle"
+                          variant="secondary"
                           size="xs"
                           icon="download"
                           title="View / Download"
-                          onPress={() => onDownloadAttachment(att.id)}
+                          onPress={() => onDownloadAttachment(att.id, att.contentType, att.fileName)}
                         />
                       ) : null}
 
@@ -362,7 +333,7 @@ export default function ExternalDocumentVaultTab({
             </View>
           ) : (
             <EmptyState
-              icon="file"
+              icon="folderOpen"
               title="No external documents in vault"
               description="Zero uploaded medical clearances, outside films, or scanned certificates for this patient."
             />
@@ -398,42 +369,17 @@ const styles = StyleSheet.create({
     width: '100%',
     minWidth: 0,
   },
+  topBarCompact: {
+    flexWrap: 'wrap',
+  },
+  filterScrollWrapCompact: {
+    flexBasis: '100%',
+    width: '100%',
+  },
   filterScrollWrap: {
-    flexDirection: 'row',
     flex: 1,
     minWidth: 0,
-  },
-  filterScrollView: {
-    flexGrow: 0,
-    flexShrink: 1,
-    minWidth: 0,
-    maxWidth: '100%',
-  },
-  statusFilterRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'nowrap',
-    gap: theme.spacing.xs,
-  },
-  statusChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 0,
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-  },
-  statusChip_active: {
-    backgroundColor: theme.colors.primarySubtle,
-    borderColor: theme.colors.primaryBorder,
-  },
-  statusChip_pendingAlert: {
-    borderColor: theme.colors.warningBorder,
-    backgroundColor: theme.colors.warningBg,
+    overflow: 'hidden',
   },
   uploadBtn: {
     flexShrink: 0,
@@ -458,12 +404,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    paddingBottom: 4,
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    paddingBottom: 6,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.borderLight,
   },
   cardHeaderLeft: {
     flex: 1,
+    minWidth: 180,
+    maxWidth: '100%',
     gap: 2,
   },
   titleRow: {
@@ -493,25 +443,19 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
     marginTop: 2,
   },
-  metaPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: theme.colors.surfaceSubtle,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: theme.radii.xs,
-  },
   cardFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.xs,
     paddingTop: 6,
-    borderTopWidth: 1,
+    borderTopWidth: theme.sizes.borderWidth,
     borderTopColor: theme.colors.borderLight,
   },
   reviewActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: theme.spacing.xs,
   },

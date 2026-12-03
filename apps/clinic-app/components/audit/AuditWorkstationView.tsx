@@ -1,27 +1,33 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   StyleSheet,
   ScrollView,
   RefreshControl,
+  Pressable,
+  Platform,
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
 import { theme } from '../../constants/theme';
-import ThemedText from '../ui/ThemedText';
-import ErrorState from '../ui/ErrorState';
-import Button from '../ui/Button';
+import {
+  ErrorState,
+  StatCard,
+  SkeletonStat,
+  AnimatedChartPanel,
+  DateRangePickerModal,
+} from '../ui';
 import { useAuth, usePermission } from '../../context/AuthContext';
 import { useClinic } from '../../context/ClinicContext';
 import { PERMISSIONS } from '../../constants/permissions';
 import { useAuditLogs } from '../../hooks/useAuditLogs';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
-import AuditFilterBar from './AuditFilterBar';
+import { useBreakpoint } from '../../utils/useBreakpoint';
+import AuditFilterBar, { DATE_PRESETS } from './AuditFilterBar';
 import AuditTable from './AuditTable';
 import AuditInspectionDrawer from './AuditInspectionDrawer';
 import AuditExportModal from './AuditExportModal';
 import AuditFilterMoreSheet from './AuditFilterMoreSheet';
-import DateRangePickerModal from '../ui/DateRangePickerModal';
 import type { ClinicAuditEntryDto, AuditDatePreset } from '../../services/clinicService';
 
 export interface AuditWorkstationViewProps {
@@ -35,6 +41,7 @@ export function AuditWorkstationView({
 }: AuditWorkstationViewProps) {
   const { user } = useAuth();
   const { dateFormat, timeFormat, timeZoneId } = useClinic();
+  const { isCompact, isDesktop } = useBreakpoint();
   const canRead = usePermission(PERMISSIONS.auditRead) || user?.role === 'Admin';
   const canExport = usePermission(PERMISSIONS.auditExport) || user?.role === 'Admin';
 
@@ -54,7 +61,16 @@ export function AuditWorkstationView({
   // Unified Persistence & Deep Linking for Audit Filters
   const [persistedCategory, setPersistedCategory] = usePersistedTab<string>({
     storageKey: 'clinicez_audit_category',
-    allowedValues: ['All', 'Security', 'Operations', 'Billing', 'Clinical Access', 'PhilHealth Yakap', 'Clinical', 'PhilHealth'],
+    allowedValues: [
+      'All',
+      'Security',
+      'Operations',
+      'Billing',
+      'Clinical Access',
+      'PhilHealth Yakap',
+      'Clinical',
+      'PhilHealth',
+    ],
     defaultValue: 'All',
     queryParam: 'category',
     pathnameMatcher: (p) => (p || '').includes('audit') || (p || '').includes('settings'),
@@ -146,6 +162,7 @@ export function AuditWorkstationView({
     refresh,
     selectedDetail,
     loadingDetail,
+    detailError,
     openDetail,
     closeDetail,
     isExporting,
@@ -155,20 +172,10 @@ export function AuditWorkstationView({
     initialCategory: persistedCategory,
     initialSeverity: persistedSeverity,
     initialDatePreset: persistedDatePreset,
+    initialSearch: persistedSearch,
+    initialStartDate: persistedDatePreset === 'custom' ? persistedStartDate || undefined : undefined,
+    initialEndDate: persistedDatePreset === 'custom' ? persistedEndDate || undefined : undefined,
   });
-
-  const didSyncDatesRef = useRef(false);
-  useEffect(() => {
-    if (didSyncDatesRef.current) return;
-    didSyncDatesRef.current = true;
-    if (persistedDatePreset === 'custom') {
-      if (persistedStartDate) setStartDate(persistedStartDate);
-      if (persistedEndDate) setEndDate(persistedEndDate);
-    }
-    if (persistedSearch && persistedSearch !== search) {
-      setSearch(persistedSearch);
-    }
-  }, []);
 
   const handleSelectCategory = useCallback(
     (cat: string) => {
@@ -224,6 +231,30 @@ export function AuditWorkstationView({
     [setEndDate, setPersistedDatePreset, setPersistedEndDate],
   );
 
+  const handleApplyDateRange = useCallback(
+    (start: string, end: string) => {
+      if (!start && !end) {
+        handleDatePresetChange('all');
+        return;
+      }
+      applyDatePreset('custom');
+      setPersistedDatePreset('custom');
+      setStartDate(start);
+      setEndDate(end);
+      setPersistedStartDate(start);
+      setPersistedEndDate(end);
+    },
+    [
+      handleDatePresetChange,
+      applyDatePreset,
+      setPersistedDatePreset,
+      setStartDate,
+      setEndDate,
+      setPersistedStartDate,
+      setPersistedEndDate,
+    ],
+  );
+
   const handleResetFilters = useCallback(() => {
     resetFilters();
     setPersistedCategory('All');
@@ -252,7 +283,10 @@ export function AuditWorkstationView({
         lastScrollYRef.current = currentY;
         setScrollY(currentY);
       }
-      if (layoutMeasurement.height > 0 && Math.abs(layoutMeasurement.height - viewportHeightRef.current) >= 50) {
+      if (
+        layoutMeasurement.height > 0 &&
+        Math.abs(layoutMeasurement.height - viewportHeightRef.current) >= 50
+      ) {
         viewportHeightRef.current = layoutMeasurement.height;
         setViewportHeight(layoutMeasurement.height);
       }
@@ -263,8 +297,122 @@ export function AuditWorkstationView({
         loadEarlierStream();
       }
     },
-    [hasMore, loadingEarlier, loading, loadEarlierStream]
+    [hasMore, loadingEarlier, loading, loadEarlierStream],
   );
+
+  const handleInspect = useCallback(
+    (entry: ClinicAuditEntryDto) => {
+      setSelectedEntry(entry);
+      openDetail(entry);
+    },
+    [openDetail],
+  );
+
+  const handleCloseDrawer = useCallback(() => {
+    setSelectedEntry(null);
+    closeDetail();
+  }, [closeDetail]);
+
+  const selectedIndex = useMemo(() => {
+    if (!selectedEntry) return -1;
+    return items.findIndex((item) => item.id === selectedEntry.id);
+  }, [items, selectedEntry]);
+
+  const hasPrev = selectedIndex > 0;
+  const hasNext = selectedIndex >= 0 && selectedIndex < items.length - 1;
+
+  const handleSelectPrev = useCallback(() => {
+    if (selectedIndex > 0) {
+      const prevEntry = items[selectedIndex - 1];
+      setSelectedEntry(prevEntry);
+      openDetail(prevEntry);
+    }
+  }, [selectedIndex, items, openDetail]);
+
+  const handleSelectNext = useCallback(() => {
+    if (selectedIndex >= 0 && selectedIndex < items.length - 1) {
+      const nextEntry = items[selectedIndex + 1];
+      setSelectedEntry(nextEntry);
+      openDetail(nextEntry);
+    }
+  }, [selectedIndex, items, openDetail]);
+
+  const handleRetryDetail = useCallback(() => {
+    if (selectedEntry) {
+      openDetail(selectedEntry);
+    }
+  }, [selectedEntry, openDetail]);
+
+  const activeFiltersCount = useMemo(() => {
+    let count = 0;
+    if (category.toLowerCase() !== 'all') count++;
+    if (severity.toLowerCase() !== 'all') count++;
+    if (search.trim().length > 0) count++;
+    const isDateFiltered =
+      datePreset === 'custom'
+        ? Boolean(startDate || endDate)
+        : Boolean(datePreset && datePreset !== '7d');
+    if (isDateFiltered) count++;
+    return count;
+  }, [category, severity, search, datePreset, startDate, endDate]);
+
+  const activeDateWindowLabel = useMemo(() => {
+    if (datePreset === 'custom') {
+      if (startDate && endDate) {
+        return startDate === endDate ? startDate : `${startDate} → ${endDate}`;
+      }
+      if (startDate) return `From ${startDate}`;
+      if (endDate) return `Until ${endDate}`;
+    }
+    const preset = DATE_PRESETS.find((p) => p.key === datePreset);
+    return preset ? preset.label : 'Last 7 Days';
+  }, [datePreset, startDate, endDate]);
+
+  const filterSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (search.trim()) parts.push(search.trim());
+    if (category !== 'All') parts.push(category);
+    if (severity !== 'All') parts.push(severity === 'Emergency' ? 'STAT' : severity);
+    if (datePreset === 'custom' && (startDate || endDate)) {
+      parts.push(
+        startDate && endDate
+          ? startDate === endDate
+            ? startDate
+            : `${startDate} → ${endDate}`
+          : startDate || endDate,
+      );
+    } else if (datePreset && datePreset !== '7d' && datePreset !== 'all') {
+      const preset = DATE_PRESETS.find((p) => p.key === datePreset);
+      if (preset) parts.push(preset.label);
+    }
+    return parts.join(' · ');
+  }, [search, category, severity, datePreset, startDate, endDate]);
+
+  const kpiMetrics = useMemo(() => {
+    let statCount = 0;
+    let failureCount = 0;
+    let warningCount = 0;
+    let patientEventsCount = 0;
+    const actors = new Set<string>();
+
+    for (const entry of items) {
+      if (entry.severity === 'Emergency') statCount++;
+      if (entry.outcome === 'Failure') failureCount++;
+      else if (entry.outcome !== 'Success') warningCount++;
+      if (entry.patientNameMasked) patientEventsCount++;
+      const actorKey = (entry.actorStaffId || entry.actorName || '').trim();
+      if (actorKey) actors.add(actorKey);
+    }
+
+    return {
+      statCount,
+      failureCount,
+      warningCount,
+      nonSuccessCount: failureCount + warningCount,
+      uniqueActorsCount: actors.size,
+      patientEventsCount,
+    };
+  }, [items]);
 
   if (!canRead) {
     return (
@@ -277,139 +425,250 @@ export function AuditWorkstationView({
     );
   }
 
-  const handleInspect = (entry: ClinicAuditEntryDto) => {
-    setSelectedEntry(entry);
-    openDetail(entry);
-  };
+  const isStatFiltered = severity === 'Emergency';
+  const kpiCardLayoutStyle = isDesktop ? styles.kpiItemDesktop : styles.kpiItemGrid;
+  const resolvedDetailError =
+    typeof detailError === 'string' ? detailError : detailError?.message ?? null;
 
-  const handleCloseDrawer = () => {
-    setSelectedEntry(null);
-    closeDetail();
-  };
+  const workstationContent = (
+    <>
+      {/* Executive 4-Card KPI Summary Strip */}
+      <AnimatedChartPanel>
+        <View style={isDesktop ? styles.kpiRowDesktop : styles.kpiGridCompact}>
+          {loading && items.length === 0 ? (
+            <>
+              <SkeletonStat style={kpiCardLayoutStyle} />
+              <SkeletonStat style={kpiCardLayoutStyle} />
+              <SkeletonStat style={kpiCardLayoutStyle} />
+              <SkeletonStat style={kpiCardLayoutStyle} />
+            </>
+          ) : (
+            <>
+              <StatCard
+                label="Total Events"
+                value={(totalCount > 0 ? totalCount : items.length).toLocaleString('en-US')}
+                subtext={activeDateWindowLabel}
+                icon="scroll"
+                animated
+                compact={isCompact}
+                style={kpiCardLayoutStyle}
+              />
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  isStatFiltered
+                    ? 'Clear Critical STAT severity filter'
+                    : 'Filter audit trail by Critical STAT severity'
+                }
+                onPress={() => handleSeverityFilterChange(isStatFiltered ? 'All' : 'Emergency')}
+                style={({ hovered, pressed }: any) => [
+                  kpiCardLayoutStyle,
+                  styles.kpiInteractiveWrapper,
+                  hovered && styles.kpiInteractiveHovered,
+                  pressed && styles.kpiInteractivePressed,
+                ]}
+              >
+                <StatCard
+                  label="Critical (STAT)"
+                  value={kpiMetrics.statCount}
+                  valueColor={kpiMetrics.statCount > 0 ? theme.colors.emergency : undefined}
+                  subtext={
+                    isStatFiltered
+                      ? 'STAT filter active · Tap to clear'
+                      : kpiMetrics.statCount > 0
+                        ? 'Tap to filter STAT events'
+                        : 'No STAT alerts in view'
+                  }
+                  icon="emergency"
+                  animated
+                  compact={isCompact}
+                  style={[
+                    styles.kpiInteractiveCard,
+                    isStatFiltered && styles.kpiStatActiveCard,
+                  ]}
+                />
+              </Pressable>
+
+              <StatCard
+                label="Failures & Warnings"
+                value={kpiMetrics.nonSuccessCount}
+                valueColor={kpiMetrics.nonSuccessCount > 0 ? theme.colors.warning : undefined}
+                subtext={
+                  kpiMetrics.nonSuccessCount > 0
+                    ? `${kpiMetrics.failureCount} failed · ${kpiMetrics.warningCount} warning`
+                    : 'All events succeeded'
+                }
+                icon="alertCircle"
+                animated
+                compact={isCompact}
+                style={kpiCardLayoutStyle}
+              />
+
+              <StatCard
+                label="Active Staff"
+                value={kpiMetrics.uniqueActorsCount}
+                subtext={
+                  kpiMetrics.patientEventsCount > 0
+                    ? `${kpiMetrics.patientEventsCount} masked patient ${kpiMetrics.patientEventsCount === 1 ? 'event' : 'events'}`
+                    : 'No patient-linked events'
+                }
+                icon="staff"
+                animated
+                compact={isCompact}
+                style={kpiCardLayoutStyle}
+              />
+            </>
+          )}
+        </View>
+      </AnimatedChartPanel>
+
+      {/* Filter Controls Bar */}
+      <AuditFilterBar
+        selectedCategory={category}
+        onSelectCategory={handleSelectCategory}
+        search={search}
+        onSearchChange={handleSearchChange}
+        startDate={startDate}
+        onStartDateChange={handleStartDateChange}
+        endDate={endDate}
+        onEndDateChange={handleEndDateChange}
+        severityFilter={severity}
+        onSeverityFilterChange={handleSeverityFilterChange}
+        datePreset={datePreset}
+        onDatePresetChange={handleDatePresetChange}
+        dateRangeError={dateRangeError}
+        onResetFilters={handleResetFilters}
+        onOpenExport={canExport ? () => setIsExportModalOpen(true) : undefined}
+        isExporting={isExporting}
+        onRefresh={refresh}
+        isRefreshing={refreshing}
+        onOpenDateRangePicker={() => setIsDateRangeModalOpen(true)}
+        onOpenMoreFilters={() => setIsMoreFiltersSheetOpen(true)}
+      />
+
+      {/* API Error Alert */}
+      {error && (
+        <ErrorState
+          title="Unable to load audit logs"
+          message={error.message || 'The server returned an error while querying audit records.'}
+          onRetry={refresh}
+          retryLabel="Retry Query"
+        />
+      )}
+
+      {/* Audit Log Table with Virtualization & Infinite Scroll */}
+      <View
+        onLayout={(e) => {
+          const layoutY = e.nativeEvent.layout.y;
+          if (layoutY > 0 && Math.abs(layoutY - listTopOffset) > 10) {
+            setListTopOffset(layoutY);
+          }
+        }}
+      >
+        <AuditTable
+          items={items}
+          loading={loading}
+          loadingEarlier={loadingEarlier}
+          hasMore={hasMore}
+          hasPreviousPage={hasPreviousPage}
+          hasNextPage={hasNextPage}
+          pageNumber={pageNumber}
+          totalCount={totalCount}
+          selectedEntryId={selectedEntry?.id}
+          onInspect={handleInspect}
+          onNextPage={goToNextPage}
+          onPreviousPage={goToPreviousPage}
+          onLoadEarlier={loadEarlierStream}
+          onResetFilters={handleResetFilters}
+          filterSummary={filterSummary}
+          scrollY={scrollY}
+          viewportHeight={viewportHeight}
+          listTopOffset={listTopOffset}
+          dateFormat={dateFormat}
+          timeFormat={timeFormat}
+          timeZoneId={timeZoneId}
+        />
+      </View>
+    </>
+  );
+
+  const overlays = (
+    <>
+      {/* Persistent Desktop Slide-Over Drawer / Mobile Modal */}
+      <AuditInspectionDrawer
+        entry={selectedEntry}
+        detail={selectedDetail}
+        loadingDetail={loadingDetail}
+        detailError={resolvedDetailError}
+        onRetryDetail={handleRetryDetail}
+        onSelectPrev={handleSelectPrev}
+        onSelectNext={handleSelectNext}
+        hasPrev={hasPrev}
+        hasNext={hasNext}
+        onClose={handleCloseDrawer}
+        dateFormat={dateFormat}
+        timeFormat={timeFormat}
+        timeZoneId={timeZoneId}
+      />
+
+      {/* Export Dialog Modal */}
+      {canExport && (
+        <AuditExportModal
+          visible={isExportModalOpen}
+          onClose={() => setIsExportModalOpen(false)}
+          onExport={exportLogs}
+          isExporting={isExporting}
+          activeCategory={category}
+          activeSeverity={severity}
+          activeSearch={search}
+          startDate={startDate}
+          endDate={endDate}
+          activeFilters={{
+            category,
+            severity,
+            startDate,
+            endDate,
+            search,
+          }}
+        />
+      )}
+
+      {/* Date Range Calendar Picker Modal */}
+      <DateRangePickerModal
+        visible={isDateRangeModalOpen}
+        onClose={() => setIsDateRangeModalOpen(false)}
+        startDate={startDate}
+        endDate={endDate}
+        onApply={handleApplyDateRange}
+        boundaryMode="pastOrToday"
+      />
+
+      {/* Mobile More Filters Sheet */}
+      <AuditFilterMoreSheet
+        visible={isMoreFiltersSheetOpen}
+        onClose={() => setIsMoreFiltersSheetOpen(false)}
+        selectedCategory={category}
+        onSelectCategory={handleSelectCategory}
+        severityFilter={severity}
+        onSeverityFilterChange={handleSeverityFilterChange}
+        datePreset={datePreset}
+        onDatePresetChange={handleDatePresetChange}
+        startDate={startDate}
+        endDate={endDate}
+        onOpenDateRangePicker={() => setIsDateRangeModalOpen(true)}
+        onResetFilters={handleResetFilters}
+        activeFiltersCount={activeFiltersCount}
+      />
+    </>
+  );
 
   // When embedded in Settings tab, inherit outer Settings ScrollView
   if (embeddedInSettings) {
     return (
       <View style={[styles.root, styles.rootEmbedded]}>
-        {/* Filter Controls Bar */}
-        <AuditFilterBar
-          selectedCategory={category}
-          onSelectCategory={handleSelectCategory}
-          search={search}
-          onSearchChange={handleSearchChange}
-          startDate={startDate}
-          onStartDateChange={handleStartDateChange}
-          endDate={endDate}
-          onEndDateChange={handleEndDateChange}
-          severityFilter={severity}
-          onSeverityFilterChange={handleSeverityFilterChange}
-          datePreset={datePreset}
-          onDatePresetChange={handleDatePresetChange}
-          dateRangeError={dateRangeError}
-          onResetFilters={handleResetFilters}
-          onOpenExport={canExport ? () => setIsExportModalOpen(true) : undefined}
-          isExporting={isExporting}
-          onRefresh={refresh}
-          isRefreshing={refreshing}
-          onOpenDateRangePicker={() => setIsDateRangeModalOpen(true)}
-          onOpenMoreFilters={() => setIsMoreFiltersSheetOpen(true)}
-        />
-
-        {/* API Error Alert */}
-        {error && (
-          <ErrorState
-            title="Unable to load audit logs"
-            message={error.message || 'The server returned an error while querying audit records.'}
-            onRetry={refresh}
-            retryLabel="Retry Query"
-          />
-        )}
-
-        {/* Audit Log Table */}
-        <View
-          onLayout={(e) => {
-            const layoutY = e.nativeEvent.layout.y;
-            if (layoutY > 0 && Math.abs(layoutY - listTopOffset) > 10) {
-              setListTopOffset(layoutY);
-            }
-          }}
-        >
-          <AuditTable
-            items={items}
-            loading={loading}
-            loadingEarlier={loadingEarlier}
-            hasMore={hasMore}
-            hasPreviousPage={hasPreviousPage}
-            hasNextPage={hasNextPage}
-            pageNumber={pageNumber}
-            totalCount={totalCount}
-            onInspect={handleInspect}
-            onNextPage={goToNextPage}
-            onPreviousPage={goToPreviousPage}
-            onLoadEarlier={loadEarlierStream}
-            onResetFilters={resetFilters}
-            filterSummary={search || (category !== 'All' ? category : '')}
-            scrollY={scrollY}
-            viewportHeight={viewportHeight}
-            listTopOffset={listTopOffset}
-            dateFormat={dateFormat}
-            timeFormat={timeFormat}
-            timeZoneId={timeZoneId}
-          />
-        </View>
-
-        {/* Persistent Desktop Slide-Over Drawer / Mobile Modal */}
-        <AuditInspectionDrawer
-          entry={selectedEntry}
-          detail={selectedDetail}
-          loadingDetail={loadingDetail}
-          onClose={handleCloseDrawer}
-          dateFormat={dateFormat}
-          timeFormat={timeFormat}
-          timeZoneId={timeZoneId}
-        />
-
-        {/* Export Dialog Modal */}
-        {canExport && (
-          <AuditExportModal
-            visible={isExportModalOpen}
-            onClose={() => setIsExportModalOpen(false)}
-            onExport={exportLogs}
-            isExporting={isExporting}
-            activeCategory={category}
-            activeSeverity={severity}
-            activeSearch={search}
-            startDate={startDate}
-            endDate={endDate}
-          />
-        )}
-
-        {/* Date Range Calendar Picker Modal */}
-        <DateRangePickerModal
-          visible={isDateRangeModalOpen}
-          onClose={() => setIsDateRangeModalOpen(false)}
-          startDate={startDate}
-          endDate={endDate}
-          onApply={(start, end) => {
-            handleStartDateChange(start);
-            handleEndDateChange(end);
-          }}
-          boundaryMode="pastOrToday"
-        />
-
-        {/* Mobile More Filters Sheet */}
-        <AuditFilterMoreSheet
-          visible={isMoreFiltersSheetOpen}
-          onClose={() => setIsMoreFiltersSheetOpen(false)}
-          selectedCategory={category}
-          onSelectCategory={handleSelectCategory}
-          severityFilter={severity}
-          onSeverityFilterChange={handleSeverityFilterChange}
-          startDate={startDate}
-          endDate={endDate}
-          onOpenDateRangePicker={() => setIsDateRangeModalOpen(true)}
-          onResetFilters={handleResetFilters}
-        />
+        {workstationContent}
+        {overlays}
       </View>
     );
   }
@@ -431,126 +690,10 @@ export function AuditWorkstationView({
           />
         }
       >
-        {/* Filter Controls Bar */}
-        <AuditFilterBar
-          selectedCategory={category}
-          onSelectCategory={handleSelectCategory}
-          search={search}
-          onSearchChange={handleSearchChange}
-          startDate={startDate}
-          onStartDateChange={handleStartDateChange}
-          endDate={endDate}
-          onEndDateChange={handleEndDateChange}
-          severityFilter={severity}
-          onSeverityFilterChange={handleSeverityFilterChange}
-          datePreset={datePreset}
-          onDatePresetChange={handleDatePresetChange}
-          dateRangeError={dateRangeError}
-          onResetFilters={handleResetFilters}
-          onOpenExport={canExport ? () => setIsExportModalOpen(true) : undefined}
-          isExporting={isExporting}
-          onRefresh={refresh}
-          isRefreshing={refreshing}
-          onOpenDateRangePicker={() => setIsDateRangeModalOpen(true)}
-          onOpenMoreFilters={() => setIsMoreFiltersSheetOpen(true)}
-        />
-
-        {/* API Error Alert */}
-        {error && (
-          <ErrorState
-            title="Unable to load audit logs"
-            message={error.message || 'The server returned an error while querying audit records.'}
-            onRetry={refresh}
-            retryLabel="Retry Query"
-          />
-        )}
-
-        {/* Audit Log Table with Virtualization & Infinite Scroll */}
-        <View
-          onLayout={(e) => {
-            const layoutY = e.nativeEvent.layout.y;
-            if (layoutY > 0 && Math.abs(layoutY - listTopOffset) > 10) {
-              setListTopOffset(layoutY);
-            }
-          }}
-        >
-          <AuditTable
-            items={items}
-            loading={loading}
-            loadingEarlier={loadingEarlier}
-            hasMore={hasMore}
-            hasPreviousPage={hasPreviousPage}
-            hasNextPage={hasNextPage}
-            pageNumber={pageNumber}
-            totalCount={totalCount}
-            onInspect={handleInspect}
-            onNextPage={goToNextPage}
-            onPreviousPage={goToPreviousPage}
-            onLoadEarlier={loadEarlierStream}
-            onResetFilters={resetFilters}
-            filterSummary={search || (category !== 'All' ? category : '')}
-            scrollY={scrollY}
-            viewportHeight={viewportHeight}
-            listTopOffset={listTopOffset}
-            dateFormat={dateFormat}
-            timeFormat={timeFormat}
-            timeZoneId={timeZoneId}
-          />
-        </View>
+        {workstationContent}
       </ScrollView>
 
-      {/* Persistent Desktop Slide-Over Drawer / Mobile Modal */}
-      <AuditInspectionDrawer
-        entry={selectedEntry}
-        detail={selectedDetail}
-        loadingDetail={loadingDetail}
-        onClose={handleCloseDrawer}
-        dateFormat={dateFormat}
-        timeFormat={timeFormat}
-        timeZoneId={timeZoneId}
-      />
-
-      {/* Export Dialog Modal */}
-      {canExport && (
-        <AuditExportModal
-          visible={isExportModalOpen}
-          onClose={() => setIsExportModalOpen(false)}
-          onExport={exportLogs}
-          isExporting={isExporting}
-          activeCategory={category}
-          activeSeverity={severity}
-          activeSearch={search}
-          startDate={startDate}
-          endDate={endDate}
-        />
-      )}
-
-      {/* Date Range Calendar Picker Modal */}
-      <DateRangePickerModal
-        visible={isDateRangeModalOpen}
-        onClose={() => setIsDateRangeModalOpen(false)}
-        startDate={startDate}
-        endDate={endDate}
-        onApply={(start, end) => {
-          handleStartDateChange(start);
-          handleEndDateChange(end);
-        }}
-        boundaryMode="pastOrToday"
-      />
-
-      {/* Mobile More Filters Sheet */}
-      <AuditFilterMoreSheet
-        visible={isMoreFiltersSheetOpen}
-        onClose={() => setIsMoreFiltersSheetOpen(false)}
-        selectedCategory={category}
-        onSelectCategory={handleSelectCategory}
-        severityFilter={severity}
-        onSeverityFilterChange={handleSeverityFilterChange}
-        startDate={startDate}
-        endDate={endDate}
-        onOpenDateRangePicker={() => setIsDateRangeModalOpen(true)}
-        onResetFilters={handleResetFilters}
-      />
+      {overlays}
     </View>
   );
 }
@@ -578,5 +721,47 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: theme.spacing.xl,
   },
+  kpiRowDesktop: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: theme.spacing.md,
+  },
+  kpiGridCompact: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
+  },
+  kpiItemDesktop: {
+    flex: 1,
+    minWidth: 0,
+  },
+  kpiItemGrid: {
+    flexBasis: '47%',
+    flexGrow: 1,
+    minWidth: 0,
+  },
+  kpiInteractiveWrapper: {
+    borderRadius: theme.radii.lg,
+    ...(Platform.OS === 'web'
+      ? ({
+          cursor: 'pointer',
+          transition: 'transform 120ms ease, opacity 120ms ease',
+        } as any)
+      : {}),
+  },
+  kpiInteractiveHovered: {
+    opacity: 0.96,
+  },
+  kpiInteractivePressed: {
+    opacity: 0.9,
+  },
+  kpiInteractiveCard: {
+    flex: 1,
+  },
+  kpiStatActiveCard: {
+    borderColor: theme.colors.emergency,
+    backgroundColor: theme.colors.emergencySubtle,
+  },
 });
+
 export default AuditWorkstationView;

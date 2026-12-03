@@ -367,4 +367,323 @@ public sealed class PatientSharingFlowTests
         snapshot.Demographics.DateOfBirth.Should().Be("1994-08-20");
         snapshot.Demographics.Sex.Should().Be("Male");
     }
+
+    [Fact]
+    public async Task Redeeming_all_scopes_populates_blood_type_full_demographics_and_all_clinical_histories()
+    {
+        using var h = new PatientInteropHarness();
+        var patientId = Guid.NewGuid();
+        var reportId = Guid.NewGuid();
+        var rxId = Guid.NewGuid();
+        await h.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Patient
+            {
+                Id = patientId,
+                ClerkUserId = "clerk_full",
+                FirstName = "Ana",
+                MiddleName = "Reyes",
+                LastName = "Villanueva",
+                DateOfBirth = new DateOnly(1992, 5, 14),
+                Sex = SexType.Female,
+                BloodType = BloodType.BPositive,
+                CivilStatus = CivilStatus.Married,
+                Nationality = "Filipino",
+                Religion = "Roman Catholic",
+                EducationLevel = EducationLevel.College,
+                Mobile = "+639171112222",
+                AltPhone = "+639189998888",
+                Email = "ana@example.test",
+                Occupation = new PatientOccupation { Occupation = "Software Engineer", Industry = "Technology" },
+                Addresses =
+                [
+                    new PatientAddress
+                    {
+                        Type = AddressType.Home,
+                        IsPrimary = true,
+                        HouseStreet = "45 Mabini St.",
+                        Barangay = "San Isidro",
+                        CityMunicipality = "Makati City",
+                        Province = "Metro Manila",
+                        Region = "NCR",
+                        ZipCode = "1234",
+                        BarangayPsgc = "1376020260"
+                    }
+                ],
+                EmergencyContacts =
+                [
+                    new EmergencyContact { FullName = "Carlos Villanueva", Relationship = "Spouse", Mobile = "+639175554444", IsPrimary = true }
+                ],
+                GovernmentIds =
+                [
+                    new PatientGovernmentId
+                    {
+                        IdType = GovernmentIdType.PhilHealth,
+                        IdNumber = "12-345678901-2",
+                        PhilhealthCategory = "Employed Private",
+                        SponsorPin = "09-876543210-1",
+                        SponsorFirstName = "Carlos",
+                        SponsorLastName = "Villanueva",
+                        SponsorRelationship = "Spouse"
+                    },
+                    new PatientGovernmentId { IdType = GovernmentIdType.SeniorCitizen, IdNumber = "SC-2026-001" },
+                    new PatientGovernmentId { IdType = GovernmentIdType.PWD, IdNumber = "PWD-2026-009" }
+                ],
+                Allergies =
+                [
+                    new PatientAllergy
+                    {
+                        AllergenName = "Penicillin",
+                        AllergyType = AllergyType.Drug,
+                        Severity = AllergySeverity.LifeThreatening,
+                        Reaction = "Anaphylaxis",
+                        OnsetDate = new DateOnly(2015, 3, 10),
+                        Notes = "Carry epinephrine"
+                    }
+                ],
+                Medications =
+                [
+                    new PatientMedication
+                    {
+                        MedicationName = "Paracetamol",
+                        GenericName = "Acetaminophen",
+                        Dosage = "500 mg",
+                        Frequency = "Every 6 hours PRN",
+                        Route = "Oral",
+                        StartDate = new DateOnly(2026, 1, 10),
+                        PrescribedBy = "Dr. Lim",
+                        Purpose = "Fever",
+                        IsCurrentlyTaking = true
+                    },
+                    new PatientMedication
+                    {
+                        MedicationName = "OldAntibiotic",
+                        Dosage = "250 mg",
+                        IsCurrentlyTaking = false
+                    }
+                ],
+                ChronicConditions =
+                [
+                    new PatientChronicCondition
+                    {
+                        ConditionName = "Hypertension",
+                        DiagnosedAt = new DateOnly(2021, 6, 1),
+                        IsControlled = true,
+                        TreatmentNotes = "Low salt diet"
+                    }
+                ],
+                PastIllnesses =
+                [
+                    new PatientPastIllness
+                    {
+                        IllnessName = "Chickenpox",
+                        DiagnosedAt = new DateOnly(2001, 4, 5),
+                        ResolvedAt = new DateOnly(2001, 4, 20),
+                        TreatmentReceived = "Supportive care"
+                    }
+                ],
+                SurgicalHistories =
+                [
+                    new PatientSurgicalHistory
+                    {
+                        ProcedureName = "Appendectomy",
+                        SurgeonName = "Dr. Cruz",
+                        Hospital = "Makati Medical Center",
+                        SurgeryDate = new DateOnly(2018, 9, 12),
+                        AnesthesiaType = "General"
+                    }
+                ],
+                FamilyHistories =
+                [
+                    new PatientFamilyHistory
+                    {
+                        Relation = FamilyRelation.Mother,
+                        ConditionName = "Type 2 Diabetes",
+                        AgeOfOnset = 52,
+                        IsDeceased = false
+                    }
+                ],
+                SocialHistory = new PatientSocialHistory
+                {
+                    SmokingStatus = SmokingStatus.NeverSmoked,
+                    AlcoholUse = AlcoholUse.Occasional,
+                    ActivityLevel = ActivityLevel.ModeratelyActive,
+                    ExerciseType = "Jogging",
+                    ExerciseFrequencyDaysPerWeek = 3,
+                    SleepAvgHours = 7.5m,
+                    IsSexuallyActive = true
+                },
+                ObstetricProfile = new PatientObstetricProfile
+                {
+                    Gravida = 2,
+                    Para = 2,
+                    LivingChildren = 2,
+                    LastMenstrualPeriod = new DateOnly(2026, 10, 15),
+                    IsPregnant = false,
+                    MenstrualCycleLengthDays = 28
+                },
+                ImmunizationsSelf =
+                [
+                    new PatientImmunizationSelf
+                    {
+                        VaccineName = "Hepatitis B",
+                        DoseNumber = "2",
+                        LotNumber = "HB-992",
+                        Date = new DateOnly(2024, 2, 10),
+                        AdministeredBy = "City Health Office"
+                    }
+                ]
+            });
+
+            db.VitalSigns.Add(new VitalSigns
+            {
+                PatientId = patientId,
+                ClinicId = Guid.NewGuid(),
+                RecordedAt = new DateTime(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc),
+                SystolicBp = 118,
+                DiastolicBp = 76,
+                HeartRateBpm = 72,
+                WeightKg = 58.5m,
+                HeightCm = 162m,
+                Source = "HomeMonitor"
+            });
+
+            var labReport = new LabResultReport
+            {
+                PatientId = patientId,
+                ReportId = reportId,
+                LaboratoryName = "Hi-Precision Diagnostics",
+                Title = "Complete Blood Count",
+                Impression = "Within normal limits",
+                ResultedAt = new DateTime(2026, 10, 20, 8, 0, 0, DateTimeKind.Utc),
+                Source = ResultProvenance.ClinicEzLab,
+                Verification = ResultVerification.Verified,
+                Observations =
+                [
+                    new LabResult
+                    {
+                        PatientId = patientId,
+                        ClinicId = Guid.NewGuid(),
+                        TestName = "Hemoglobin",
+                        Category = LabResultCategory.Hematology,
+                        Result = "13.8",
+                        Unit = "g/dL",
+                        ReferenceRange = "12.0-16.0",
+                        Flag = "Normal",
+                        Status = LabResultStatus.Final
+                    }
+                ]
+            };
+            db.LabResultReports.Add(labReport);
+
+            db.PrescriptionDocuments.Add(new PrescriptionDocument
+            {
+                PatientId = patientId,
+                PrescriptionId = rxId,
+                PrescriptionNumber = "RX-2026-0099",
+                OrderingFacilityName = "St. Luke's Clinic",
+                PrescriberName = "Dr. Tan",
+                Diagnosis = "Acute Pharyngitis",
+                IssuedAt = new DateTime(2026, 10, 25, 10, 0, 0, DateTimeKind.Utc),
+                Stage = PrescriptionStage.Issued,
+                Lines =
+                [
+                    new Prescription
+                    {
+                        PatientId = patientId,
+                        ClinicId = Guid.NewGuid(),
+                        MedicationName = "Amoxicillin",
+                        GenericName = "Amoxicillin",
+                        Dosage = "500 mg",
+                        Frequency = "TID",
+                        Duration = "7 days",
+                        Quantity = 21,
+                        IssuedAt = new DateTime(2026, 10, 25, 10, 0, 0, DateTimeKind.Utc)
+                    }
+                ]
+            });
+
+            await db.SaveChangesAsync();
+        });
+
+        var clinicId = Guid.NewGuid();
+        var request = Redeem(PatientInteropHarness.Clinic(clinicId), patientId, IssueToken(h, patientId, SharingScopes.All));
+        await h.DeliverAsync(request);
+        var snapshot = await SingleSnapshotAsync(h, request);
+
+        snapshot.Granted.Should().BeTrue();
+        var demo = snapshot.Demographics!;
+        demo.BloodType.Should().Be("B+");
+        demo.CivilStatus.Should().Be("Married");
+        demo.Nationality.Should().Be("Filipino");
+        demo.Religion.Should().Be("Roman Catholic");
+        demo.EducationLevel.Should().Be("College");
+        demo.Occupation.Should().Be("Software Engineer");
+        demo.AlternatePhone.Should().Be("+639189998888");
+        demo.PhilHealthPin.Should().Be("12-345678901-2");
+        demo.PhilHealthCategory.Should().Be("Employed Private");
+        demo.PhilHealthSponsorPin.Should().Be("09-876543210-1");
+        demo.SeniorCitizenId.Should().Be("SC-2026-001");
+        demo.PersonWithDisabilityId.Should().Be("PWD-2026-009");
+        demo.Addresses.Should().ContainSingle(a => a.StreetAddress == "45 Mabini St." && a.BarangayPsgc == "1376020260");
+        demo.EmergencyContacts.Should().ContainSingle(e => e.FullName == "Carlos Villanueva" && e.Relationship == "Spouse");
+
+        snapshot.Items.Should().ContainSingle(i => i.Kind == "allergy" && i.Name == "Penicillin" && i.Category == "Drug" && i.Severity == "LifeThreatening");
+        snapshot.Items.Should().ContainSingle(i => i.Kind == "medication" && i.Name == "Paracetamol" && i.Attributes!["dosage"] == "500 mg");
+        snapshot.Items.Should().NotContain(i => i.Kind == "medication" && i.Name == "OldAntibiotic");
+        snapshot.Items.Should().Contain(i => i.Kind == "condition" && i.Name == "Hypertension" && i.Attributes!["isChronic"] == "true");
+        snapshot.Items.Should().Contain(i => i.Kind == "condition" && i.Name == "Chickenpox" && i.Status == "Resolved");
+        snapshot.Items.Should().ContainSingle(i => i.Kind == "surgicalHistory" && i.Name == "Appendectomy");
+        snapshot.Items.Should().ContainSingle(i => i.Kind == "familyHistory" && i.Name == "Type 2 Diabetes" && i.Category == "Mother");
+        snapshot.Items.Should().ContainSingle(i => i.Kind == "socialHistory" && i.Attributes!["smokingStatus"] == "NeverSmoked");
+        snapshot.Items.Should().ContainSingle(i => i.Kind == "obstetricProfile" && i.Attributes!["gravida"] == "2");
+        snapshot.Items.Should().ContainSingle(i => i.Kind == "immunization" && i.Name == "Hepatitis B");
+        snapshot.Items.Should().ContainSingle(i => i.Kind == "vital" && i.Attributes!["systolicBp"] == "118");
+        snapshot.Items.Should().ContainSingle(i => i.Kind == "labResult" && i.Name == "Complete Blood Count" && i.Children!.Count == 1);
+        snapshot.Items.Should().ContainSingle(i => i.Kind == "prescription" && i.Children!.Count == 1 && i.Children[0].Name == "Amoxicillin");
+    }
+
+    [Fact]
+    public async Task Redeeming_conditions_emits_menarche_age_and_period_duration_from_obstetric_profile_notes()
+    {
+        using var h = new PatientInteropHarness();
+        var patientId = Guid.NewGuid();
+        await h.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Patient
+            {
+                Id = patientId,
+                ClerkUserId = "clerk_obs_336",
+                FirstName = "Clara",
+                LastName = "Reyes",
+                DateOfBirth = new DateOnly(1996, 4, 12),
+                Sex = SexType.Female,
+                ObstetricProfile = new PatientObstetricProfile
+                {
+                    LastMenstrualPeriod = new DateOnly(2026, 10, 29),
+                    MenstrualCycleLengthDays = 28,
+                    HasDysmenorrhea = false,
+                    Notes = "Age at menarche: 12; Cycle duration: 5; Dysmenorrhea: None"
+                }
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var request = Redeem(
+            PatientInteropHarness.Clinic(Guid.NewGuid()),
+            patientId,
+            IssueToken(h, patientId, SharingScopes.Demographics | SharingScopes.Conditions));
+
+        await h.DeliverAsync(request);
+        var snapshot = await SingleSnapshotAsync(h, request);
+
+        var obs = snapshot.Items.Should().ContainSingle(i => i.Kind == "obstetricProfile").Subject;
+        obs.Attributes.Should().NotBeNull();
+        obs.Attributes!["lastMenstrualPeriod"].Should().Be("2026-10-29");
+        obs.Attributes["menstrualCycleLengthDays"].Should().Be("28");
+        obs.Attributes["menarcheAge"].Should().Be("12");
+        obs.Attributes["periodDurationDays"].Should().Be("5");
+        obs.Attributes["dysmenorrheaSeverity"].Should().Be("None");
+        obs.Attributes["hasDysmenorrhea"].Should().Be("false");
+    }
 }

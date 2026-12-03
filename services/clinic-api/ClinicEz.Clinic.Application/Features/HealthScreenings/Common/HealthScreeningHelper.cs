@@ -252,9 +252,13 @@ internal static class HealthScreeningHelper
             warnings.Add("Complete Step 3: Physical Exam before doctor sign-off.");
         }
 
-        int ageYears = referenceDate.Year - patient.DateOfBirth.Year;
-        if (patient.DateOfBirth > referenceDate.AddYears(-ageYears)) ageYears--;
-        bool isAdult = ageYears >= 20;
+        bool isAdult = false;
+        if (patient.DateOfBirth is { } dob)
+        {
+            int ageYears = referenceDate.Year - dob.Year;
+            if (dob > referenceDate.AddYears(-ageYears)) ageYears--;
+            isAdult = ageYears >= 20;
+        }
         bool hasNcdAssessment = !isAdult || ncdAssessment != null;
         if (isAdult && ncdAssessment == null)
         {
@@ -419,48 +423,7 @@ internal static class HealthScreeningHelper
     public static TriageVitalsDto? MapVitals(PatientVitals? v, QueueItem? queueItem = null)
     {
         if (v == null) return null;
-        return new TriageVitalsDto(
-            Id: v.Id,
-            TenantId: v.TenantId,
-            ClinicId: v.ClinicId,
-            QueueItemId: v.QueueItemId,
-            PatientId: v.PatientId,
-            NurseId: v.NurseId,
-            RecordedByNurseName: v.RecordedByNurseName,
-            RecordedAt: v.RecordedAt,
-            SystolicBp: v.SystolicBp,
-            DiastolicBp: v.DiastolicBp,
-            HeartRateBpm: v.HeartRateBpm,
-            TemperatureCelsius: v.TemperatureCelsius,
-            RespiratoryRateBreathsPerMin: v.RespiratoryRateBreathsPerMin,
-            OxygenSaturationPercent: v.OxygenSaturationPercent,
-            HeightCm: v.HeightCm,
-            WeightKg: v.WeightKg,
-            Bmi: v.Bmi,
-            PainScore: v.PainScore,
-            Notes: v.Notes,
-            VisualAcuityLeft: v.VisualAcuityLeft,
-            VisualAcuityRight: v.VisualAcuityRight,
-            HeadCircumferenceCm: v.HeadCircumferenceCm,
-            MidUpperArmCircumferenceCm: v.MidUpperArmCircumferenceCm,
-            IsMeasuredRecumbent: v.IsMeasuredRecumbent,
-            ZScoreWeightForAge: v.ZScoreWeightForAge,
-            ZScoreLengthForAge: v.ZScoreLengthForAge,
-            ZScoreWeightForLength: v.ZScoreWeightForLength,
-            GrowthZScoreCategory: v.GrowthZScoreCategory,
-            GrowthZScoreCode: v.GrowthZScoreCode,
-            WaistCircumferenceCm: v.WaistCircumferenceCm,
-            HipCircumferenceCm: v.HipCircumferenceCm,
-            BodyLengthCm: v.BodyLengthCm,
-            SkinfoldThicknessMm: v.SkinfoldThicknessMm,
-            LimbsCircumferenceCm: v.LimbsCircumferenceCm,
-            PreAssessmentNotes: v.PreAssessmentNotes,
-            PreAssessmentRemarks: v.PreAssessmentRemarks,
-            TriageAcuityReason: v.TriageAcuityReason,
-            HomeInstructions: v.HomeInstructions,
-            RosCategory: v.RosCategory?.ToString(),
-            RosCategoryLabel: v.RosCategory.HasValue ? RosCategoryHelper.ToDisplayLabel(v.RosCategory.Value) : null,
-            ChiefComplaint: queueItem?.ChiefComplaint);
+        return TriageVitalsMapper.ToDto(v, queueItem);
     }
 
     public static PatientPhysicalExamProfileDto? MapPhysicalExam(PatientPhysicalExam? exam)

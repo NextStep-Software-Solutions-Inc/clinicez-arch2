@@ -5,11 +5,18 @@ import { formatDistanceToNow, parseISO } from 'date-fns';
 import { AppIcon } from '../ui/Icon';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 import type { HomeRecentVitalsDto, VitalSparklinePointDto } from '../../services/api/homeApi';
+import type { VitalTrendMetricKey } from '@shared/safe';
+
+export type HomeRecentVitalMetricKey = Extract<
+  VitalTrendMetricKey,
+  'heartRateBpm' | 'bloodPressure' | 'bloodGlucoseMgDl' | 'sleepDurationMinutes'
+>;
 
 export interface RecentVitalsGridProps {
   vitals: HomeRecentVitalsDto;
   onHistoryPress: () => void;
   onConnectOrLogPress: () => void;
+  onMetricPress?: (metric: HomeRecentVitalMetricKey) => void;
 }
 
 function buildPolylinePoints(series: VitalSparklinePointDto[], width = 56, height = 20): string {
@@ -110,8 +117,21 @@ function RecentVitalsGridComponent({
   vitals,
   onHistoryPress,
   onConnectOrLogPress,
+  onMetricPress,
 }: RecentVitalsGridProps) {
   const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
+
+  const handleTilePress = (metric: HomeRecentVitalMetricKey) => {
+    if (!vitals.hasAnyReadings) {
+      onConnectOrLogPress();
+      return;
+    }
+    if (onMetricPress) {
+      onMetricPress(metric);
+      return;
+    }
+    onHistoryPress();
+  };
 
   const updatedSubtitle = useMemo(() => {
     if (!vitals.hasAnyReadings) return 'No readings logged yet';
@@ -171,7 +191,7 @@ function RecentVitalsGridComponent({
         <View style={[styles.bentoRow, { gap: spacing.md }]}>
           {/* 1. Heart Rate */}
           <Pressable
-            onPress={vitals.hasAnyReadings ? onHistoryPress : onConnectOrLogPress}
+            onPress={() => handleTilePress('heartRateBpm')}
             accessibilityRole="button"
             accessibilityLabel="Heart Rate telemetry"
             style={({ pressed }) => [
@@ -257,7 +277,7 @@ function RecentVitalsGridComponent({
 
           {/* 2. Blood Pressure */}
           <Pressable
-            onPress={vitals.hasAnyReadings ? onHistoryPress : onConnectOrLogPress}
+            onPress={() => handleTilePress('bloodPressure')}
             accessibilityRole="button"
             accessibilityLabel="Blood Pressure telemetry"
             style={({ pressed }) => [
@@ -340,7 +360,7 @@ function RecentVitalsGridComponent({
         <View style={[styles.bentoRow, { gap: spacing.md }]}>
           {/* 3. Blood Glucose */}
           <Pressable
-            onPress={vitals.hasAnyReadings ? onHistoryPress : onConnectOrLogPress}
+            onPress={() => handleTilePress('bloodGlucoseMgDl')}
             accessibilityRole="button"
             accessibilityLabel="Blood Glucose telemetry"
             style={({ pressed }) => [
@@ -416,7 +436,7 @@ function RecentVitalsGridComponent({
 
           {/* 4. Sleep Total */}
           <Pressable
-            onPress={vitals.hasAnyReadings ? onHistoryPress : onConnectOrLogPress}
+            onPress={() => handleTilePress('sleepDurationMinutes')}
             accessibilityRole="button"
             accessibilityLabel="Sleep Total telemetry"
             style={({ pressed }) => [
@@ -598,14 +618,19 @@ const styles = StyleSheet.create({
   },
   bentoGrid: {
     width: '100%',
+    minWidth: 0,
   },
   bentoRow: {
+    width: '100%',
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'stretch',
   },
   tile: {
     flex: 1,
+    flexBasis: 0,
     minWidth: 0,
+    overflow: 'hidden',
     borderWidth: 1,
     justifyContent: 'space-between',
   },

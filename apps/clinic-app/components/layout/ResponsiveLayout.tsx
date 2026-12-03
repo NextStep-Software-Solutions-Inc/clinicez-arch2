@@ -32,6 +32,7 @@ export default function ResponsiveLayout({
 }: ResponsiveLayoutProps) {
   const insets = useSafeInsets();
   const { isWorkstation } = useBreakpoint();
+  const { sidebarWidth: densitySidebarWidth } = useUiDensity();
   const navigation = useNavigation<any>();
   const route = useRoute();
   const { mode, cycleMode } = useSidebar();
@@ -102,7 +103,6 @@ export default function ResponsiveLayout({
 
   // Workstation View (Tablet / Desktop):
   // WorkstationSidebar is always rendered in either 'open' or 'icon' mode
-  const { sidebarWidth: densitySidebarWidth } = useUiDensity();
   const sidebarWidth =
     mode === 'icon' ? theme.sizes.sidebarCollapsedWidth : densitySidebarWidth;
 
@@ -129,6 +129,8 @@ export default function ResponsiveLayout({
             actions={actions}
             rightAction={rightAction}
             onOpenSearch={openSearch ? handleOpenSearch : undefined}
+            sidebarMode={mode}
+            onToggleSidebar={cycleMode}
           />
         )}
         <View style={[styles.content, insets.bottom > 0 && { paddingBottom: insets.bottom }]}>{children}</View>
@@ -140,6 +142,9 @@ export default function ResponsiveLayout({
 const styles = StyleSheet.create({
   mobileContainer: {
     flex: 1,
+    width: '100%',
+    maxWidth: '100%',
+    minWidth: 0,
     backgroundColor: theme.colors.background,
   },
   desktopContainer: {
@@ -147,9 +152,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: theme.colors.background,
     height: '100%',
+    width: '100%',
   },
   mainColumn: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'column',
     height: '100%',
     overflow: 'hidden',
@@ -157,5 +164,9 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
+    width: '100%',
+    minWidth: 0,
+    minHeight: 0,
+    overflow: 'hidden',
   },
 });

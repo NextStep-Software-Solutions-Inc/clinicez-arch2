@@ -294,12 +294,11 @@ describe('Empirical Verification: State Machine & SLA Parity', () => {
       const text = getTextContent(tree);
 
       expect(text).toContain('Queue Clear - All caught up!');
+      expect(text).toContain('Inbound patient inquiries for ClinicEZ Central');
       expect(text).toContain('0');
       expect(text).toContain('Pending');
-      expect(text).toContain('100%');
-      expect(text).toContain('SLA Met');
-      expect(text).toContain('< 5m');
-      expect(text).toContain('Avg Response');
+      expect(text).not.toContain('100%');
+      expect(text).not.toContain('< 5m');
 
       // Checkmark rotated border element exists
       const checkmark = findElement(
@@ -341,12 +340,11 @@ describe('Empirical Verification: State Machine & SLA Parity', () => {
       const text = getTextContent(tree);
 
       expect(text).toContain('Queue Clear - All caught up!');
+      expect(text).toContain('Inbound patient inquiries for ClinicEZ Central');
       expect(text).toContain('0');
       expect(text).toContain('Pending');
-      expect(text).toContain('100%');
-      expect(text).toContain('SLA Met');
-      expect(text).toContain('< 5m');
-      expect(text).toContain('Avg Response');
+      expect(text).not.toContain('100%');
+      expect(text).not.toContain('< 5m');
 
       const svg = findElement(tree, (el) => el.type === 'svg');
       expect(svg).toBeDefined();

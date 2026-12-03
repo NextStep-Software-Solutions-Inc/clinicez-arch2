@@ -40,6 +40,7 @@ public sealed class ReferralLetter : ClinicScopedEntity
     public bool IsSigned { get; set; }
     public DateTime? SignedAt { get; set; }
     public string? SecurityDigest { get; set; }
+    public DateTime? PortalAttestedAt { get; set; }
 
     public string? ReferringDoctorPrcNumber { get; set; }
 

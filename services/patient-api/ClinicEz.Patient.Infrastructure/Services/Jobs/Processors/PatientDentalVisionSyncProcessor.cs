@@ -23,23 +23,38 @@ internal sealed class PatientDentalVisionSyncProcessor
 {
     public PatientDentalVisionSyncProcessor(ApplicationDbContext ctx) : base(ctx) { }
     public override string EntityType => SyncableEntityTypes.PatientDentalVision;
+    protected override bool UpsertOnMissingUpdate => true;
 
-    protected override async Task<PatientDentalVision?> FindExistingAsync(DentalVisionPayload p, Guid? id, CancellationToken ct)
-        => id.HasValue ? await Context.PatientDentalVisions.FindAsync([id.Value], ct)
-            : await Context.PatientDentalVisions.FirstOrDefaultAsync(e => e.PatientId == p.PatientId || e.ClientId == p.ClientId, ct);
+    protected override Task<PatientDentalVision?> FindExistingAsync(DentalVisionPayload p, Guid? id, CancellationToken ct)
+        => FindByIdOrAsync(id, e => e.PatientId == p.PatientId || (p.ClientId != Guid.Empty && e.ClientId == p.ClientId), ct);
 
     protected override PatientDentalVision CreateFromPayload(DentalVisionPayload p) => new()
     {
         ClientId = p.ClientId, PatientId = p.PatientId, DentistName = p.DentistName, DentistClinic = p.DentistClinic,
         OrthodonticDevice = p.OrthodonticDevice, EyeDoctorName = p.EyeDoctorName,
-        CorrectiveLenses = Enum.TryParse<CorrectiveLenses>(p.CorrectiveLenses, true, out var cl) ? cl : null,
+        CorrectiveLenses = ParseCorrectiveLenses(p.CorrectiveLenses),
     };
 
     protected override void ApplyUpdate(PatientDentalVision e, DentalVisionPayload p)
     {
         e.DentistName = p.DentistName; e.DentistClinic = p.DentistClinic; e.OrthodonticDevice = p.OrthodonticDevice;
         e.EyeDoctorName = p.EyeDoctorName;
-        e.CorrectiveLenses = Enum.TryParse<CorrectiveLenses>(p.CorrectiveLenses, true, out var cl) ? cl : e.CorrectiveLenses;
+        e.CorrectiveLenses = ParseCorrectiveLenses(p.CorrectiveLenses) ?? e.CorrectiveLenses;
+    }
+
+    private static CorrectiveLenses? ParseCorrectiveLenses(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var normalized = value.Trim();
+        if (Enum.TryParse<CorrectiveLenses>(normalized, true, out var parsed)) return parsed;
+        return normalized.ToLowerInvariant() switch
+        {
+            "none" => Domain.Enums.CorrectiveLenses.None,
+            "glasses" or "eyeglasses" => Domain.Enums.CorrectiveLenses.Glasses,
+            "contacts" or "contact lenses" => Domain.Enums.CorrectiveLenses.Contacts,
+            "both" => Domain.Enums.CorrectiveLenses.Both,
+            _ => null,
+        };
     }
 
     protected override DateTime GetPayloadTimestamp(DentalVisionPayload p) => p.UpdatedAt;

@@ -7,11 +7,13 @@ import {
 } from 'react-native';
 import Modal from '../ui/Modal';
 import Input from '../ui/Input';
+import SearchBar from '../ui/SearchBar';
 import Button from '../ui/Button';
 import Badge from '../ui/Badge';
+import Chip from '../ui/Chip';
 import Icon from '../ui/Icon';
 import ThemedText from '../ui/ThemedText';
-import { TextInput } from '../ui/Text';
+import MarkdownText from '../ui/MarkdownText';
 import { theme } from '../../constants/theme';
 
 export interface MedicalHistoryItem {
@@ -188,9 +190,14 @@ export const MedicalHistoryPillList: React.FC<MedicalHistoryPillListProps> = ({
               </ThemedText>
 
               {item.clinicalNotes ? (
-                <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.notesText}>
+                <MarkdownText
+                  size="small"
+                  compact
+                  color={theme.colors.textSecondary}
+                  style={styles.notesText}
+                >
                   {item.clinicalNotes}
-                </ThemedText>
+                </MarkdownText>
               ) : null}
             </View>
 
@@ -323,23 +330,33 @@ export default function StructuredMedicalHistoryModal({
   };
 
   return (
-    <Modal visible={visible} onClose={onClose} title={title}>
-      <View style={styles.modalBody}>
-        <View style={styles.headerInfo}>
-          <ThemedText variant="caption" color={theme.colors.textSecondary}>
-            Document patient's chronic conditions, medical history, and diagnoses.
-          </ThemedText>
+    <Modal
+      visible={visible}
+      onClose={onClose}
+      title={title}
+      subtitle="Select existing medical conditions or add another diagnosis"
+      maxWidth={620}
+      footer={
+        <View style={styles.modalFooter}>
+          <Button
+            title="Done"
+            variant="primary"
+            size="md"
+            onPress={onClose}
+          />
         </View>
-
+      }
+    >
+      <View style={styles.modalBody}>
         {/* Selected Conditions Pills View */}
         <View style={styles.sectionHeaderRow}>
           <ThemedText variant="captionBold" color={theme.colors.text}>
-            Documented Conditions ({selectedConditions.length})
+            Recorded Conditions ({selectedConditions.length})
           </ThemedText>
           {selectedConditions.length > 0 ? (
             <Button
               title="Clear All"
-              variant="outline"
+              variant="ghost"
               size="sm"
               onPress={handleClearAll}
             />
@@ -350,35 +367,24 @@ export default function StructuredMedicalHistoryModal({
           {selectedConditions.length === 0 ? (
             <View style={styles.emptyPillContainer}>
               <ThemedText variant="caption" color={theme.colors.textMuted}>
-                No conditions selected yet. Tap standard conditions below or add a custom diagnosis.
+                No conditions selected yet. Select common conditions below or add another diagnosis.
               </ThemedText>
             </View>
           ) : (
             <View style={styles.compactChipsWrap}>
               {selectedConditions.map((item, index) => {
-                const title = item.specificDescription?.trim() || item.conditionTitle;
+                const label = item.specificDescription?.trim() || item.conditionTitle;
                 return (
-                  <View key={`${item.conditionTitle}-${index}`} style={styles.compactSelectedChip}>
-                    <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
-                      {title}
-                    </ThemedText>
-                    {item.icd10Code ? (
-                      <Badge
-                        label={`ICD: ${item.icd10Code}`}
-                        variant="neutral"
-                        size="sm"
-                      />
-                    ) : null}
-                    <Button
-                      icon="close"
-                      iconOnly
-                      variant="ghost"
-                      size="xs"
-                      accessibilityLabel={`Remove ${title}`}
-                      onPress={() => handleRemoveCondition(index)}
-                      style={styles.compactRemoveBtn}
-                    />
-                  </View>
+                  <Chip
+                    key={`${item.conditionTitle}-${index}`}
+                    label={item.icd10Code ? `${label} (${item.icd10Code})` : label}
+                    selected
+                    tone="primary"
+                    size="md"
+                    rightIcon="close"
+                    accessibilityLabel={`Remove ${label}`}
+                    onPress={() => handleRemoveCondition(index)}
+                  />
                 );
               })}
             </View>
@@ -387,45 +393,33 @@ export default function StructuredMedicalHistoryModal({
 
         {/* Search Bar */}
         <View style={styles.searchContainer}>
-          <Input
+          <SearchBar
             placeholder="Search conditions (e.g. Hypertension, Asthma)..."
             value={searchQuery}
             onChangeText={setSearchQuery}
-            leftIcon="search"
+            size="md"
           />
         </View>
 
         {/* Catalog Selector Grid */}
         <ScrollView style={styles.catalogScroll} showsVerticalScrollIndicator={true}>
           <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.catalogSubtitle}>
-            Standard Medical Conditions
+            Common Conditions
           </ThemedText>
 
           <View style={styles.catalogGrid}>
             {filteredStatutory.map((item) => {
               const active = isConditionSelected(item.code, item.description);
               return (
-                <Pressable
+                <Chip
                   key={item.code}
-                  style={[
-                    styles.catalogItem,
-                    active && styles.catalogItemActive,
-                  ]}
+                  label={item.description}
+                  selected={active}
+                  tone="primary"
+                  size="md"
+                  rightIcon={active ? 'check' : undefined}
                   onPress={() => toggleStatutoryCondition(item)}
-                >
-                  <View style={styles.catalogItemContent}>
-                    <ThemedText
-                      variant={active ? 'bodyBold' : 'body'}
-                      color={active ? theme.colors.primary : theme.colors.text}
-                      style={styles.catalogItemTitle}
-                    >
-                      {item.description}
-                    </ThemedText>
-                  </View>
-                  {active ? (
-                    <Icon name="check" size={16} color={theme.colors.primary} />
-                  ) : null}
-                </Pressable>
+                />
               );
             })}
           </View>
@@ -433,42 +427,37 @@ export default function StructuredMedicalHistoryModal({
           {/* Custom Condition Intake Section */}
           <View style={styles.customIntakeSection}>
             <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.customSectionTitle}>
-              + Add Custom Diagnosis / Other Condition
+              Add Another Condition
             </ThemedText>
 
             <View style={styles.customInputRow}>
               <View style={styles.customTitleInput}>
-                <TextInput
-                  style={styles.textInput}
-                  placeholder="Condition Name / Diagnosis (e.g. Chronic Kidney Disease Stage 3)"
-                  placeholderTextColor={theme.colors.textMuted}
+                <Input
+                  placeholder="Condition name (e.g. Chronic Kidney Disease)"
                   value={customTitle}
                   onChangeText={setCustomTitle}
                 />
               </View>
               <View style={styles.customIcdInput}>
-                <TextInput
-                  style={styles.textInput}
+                <Input
                   placeholder="ICD-10 (e.g. N18.3)"
-                  placeholderTextColor={theme.colors.textMuted}
                   value={customIcd10}
                   onChangeText={setCustomIcd10}
                 />
               </View>
             </View>
 
-            <TextInput
-              style={[styles.textInput, styles.notesInput]}
-              placeholder="Clinical notes, medication control, or severity details..."
-              placeholderTextColor={theme.colors.textMuted}
+            <Input
+              placeholder="Notes, medications, or severity details..."
               value={customNotes}
               onChangeText={setCustomNotes}
+              containerStyle={styles.notesInput}
             />
 
             <View style={styles.customBtnRow}>
               <Button
-                title="+ Add Custom Diagnosis"
-                variant="outline"
+                title="Add Condition"
+                variant="secondary"
                 size="sm"
                 icon="plus"
                 onPress={handleAddCustomCondition}
@@ -477,16 +466,6 @@ export default function StructuredMedicalHistoryModal({
             </View>
           </View>
         </ScrollView>
-
-        {/* Modal Footer */}
-        <View style={styles.modalFooter}>
-          <Button
-            title="Done"
-            variant="primary"
-            size="md"
-            onPress={onClose}
-          />
-        </View>
       </View>
     </Modal>
   );
@@ -612,12 +591,9 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   modalFooter: {
-    marginTop: theme.spacing.md,
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
-    paddingTop: theme.spacing.sm,
+    width: '100%',
   },
   emptyPillContainer: {
     paddingVertical: theme.spacing.xs,

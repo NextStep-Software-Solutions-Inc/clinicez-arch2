@@ -1,24 +1,27 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
+  Platform,
   View,
   StyleSheet,
-  ScrollView,
   Pressable,
-  ActivityIndicator,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { useBreakpoint } from '../../utils/useBreakpoint';
 import {
   ThemedText,
   Button,
   Badge,
+  Chip,
   Icon,
   Modal,
   Card,
   Input,
+  Skeleton,
   ValidatedDateInput,
   validateDateString,
 } from '../ui';
+import { VISIT_TYPE_OPTIONS } from './ServiceCheckInModal';
 import { theme } from '../../constants/theme';
 import {
   extractAppointmentScheduleError,
@@ -39,6 +42,7 @@ import {
 import { useStaff, formatStaffName } from '../../context/StaffContext';
 import { useClinic } from '../../context/ClinicContext';
 import { notify } from '../../utils/feedback';
+import { useSingleFlight, useLatestRequest } from '../../hooks/useSingleFlight';
 
 export interface ScheduledVisitDetails {
   appointmentId: string;
@@ -66,12 +70,23 @@ export interface ScheduleVisitModalProps {
   style?: StyleProp<ViewStyle>;
 }
 
-const VISIT_PURPOSE_OPTIONS = [
-  'Consultation',
-  'Routine Follow-up',
-  'Chronic Disease Review',
-  'Post-Op Check',
-] as const;
+const VISIT_PURPOSE_OPTIONS = VISIT_TYPE_OPTIONS;
+
+function normalizeInitialVisitPurpose(raw?: string | null): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return VISIT_PURPOSE_OPTIONS[0].label;
+  const match = VISIT_PURPOSE_OPTIONS.find(
+    (opt) =>
+      opt.label.toLowerCase() === trimmed.toLowerCase() ||
+      opt.visitType.toLowerCase() === trimmed.toLowerCase()
+  );
+  if (match) return match.label;
+  if (/follow[- ]?up|chronic/i.test(trimmed)) return 'Chronic Disease Follow-Up';
+  if (/acute|illness|sick/i.test(trimmed)) return 'Acute Illness Consultation';
+  if (/prevent|screen|ape|wellness/i.test(trimmed)) return 'Preventive Health Assessment';
+  if (/urgent|emerg/i.test(trimmed)) return 'Urgent Care Visit';
+  return VISIT_PURPOSE_OPTIONS[0].label;
+}
 
 const STANDARD_INTERVAL_SLOTS = [
   '08:00',
@@ -216,6 +231,10 @@ export default function ScheduleVisitModal({
 }: ScheduleVisitModalProps) {
   const { staff } = useStaff();
   const clinic = useClinic();
+  const { isCompact } = useBreakpoint();
+  const scheduleFlight = useSingleFlight();
+  const notifyFlight = useSingleFlight();
+  const slotRequest = useLatestRequest();
 
   const effectiveTeleconsultEnabled = isEffectiveTeleconsultEnabledProp ?? Boolean(
     clinic.settings?.isWorkspaceTeleconsultEntitled && clinic.settings?.enableTeleconsultation
@@ -245,7 +264,9 @@ export default function ScheduleVisitModal({
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>(() => initialDoctorId ?? '');
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIsoDate());
   const [selectedSlotTime, setSelectedSlotTime] = useState<string>('');
-  const [purpose, setPurpose] = useState<string>(() => visitPurposeProp ?? initialVisitPurpose ?? 'Consultation');
+  const [purpose, setPurpose] = useState<string>(() =>
+    normalizeInitialVisitPurpose(visitPurposeProp ?? initialVisitPurpose)
+  );
   const [clinicalNotes, setClinicalNotes] = useState<string>('');
 
   // Doctor dynamic slots state
@@ -279,9 +300,9 @@ export default function ScheduleVisitModal({
   // Synchronize initial visit purpose if prop updates
   useEffect(() => {
     if (visitPurposeProp) {
-      setPurpose(visitPurposeProp);
+      setPurpose(normalizeInitialVisitPurpose(visitPurposeProp));
     } else if (initialVisitPurpose) {
-      setPurpose(initialVisitPurpose);
+      setPurpose(normalizeInitialVisitPurpose(initialVisitPurpose));
     }
   }, [visitPurposeProp, initialVisitPurpose]);
 
@@ -302,6 +323,7 @@ export default function ScheduleVisitModal({
 
   // Fetch doctor availability slots dynamically when doctor or date changes
   const fetchDoctorSlots = useCallback(async (docId: string, date: string) => {
+    const reqToken = slotRequest.nextToken();
     if (!docId) {
       // "Any available doctor": standard 30-minute intervals
       setIsDoctorOnDuty(true);
@@ -316,6 +338,7 @@ export default function ScheduleVisitModal({
     try {
       setLoadingSlots(true);
       const [data, err] = await clinicService.getDoctorAvailableSlots(docId, date);
+      if (!slotRequest.isLatest(reqToken)) return;
       if (err) {
         notify.warning('Could not retrieve schedule slots. Showing standard intervals.');
         setIsDoctorOnDuty(true);
@@ -340,15 +363,18 @@ export default function ScheduleVisitModal({
         }
       }
     } catch {
+      if (!slotRequest.isLatest(reqToken)) return;
       setIsDoctorOnDuty(true);
       setNonAvailabilityReason('');
       setDoctorSlots(
         STANDARD_INTERVAL_SLOTS.map((time) => createStandardSlot(time, date))
       );
     } finally {
-      setLoadingSlots(false);
+      if (slotRequest.isLatest(reqToken)) {
+        setLoadingSlots(false);
+      }
     }
-  }, []);
+  }, [slotRequest]);
 
   useEffect(() => {
     if (visible && patient) {
@@ -382,6 +408,12 @@ export default function ScheduleVisitModal({
   };
 
   const handleConfirmSchedule = async () => {
+    await scheduleFlight.run(async () => {
+      await handleConfirmScheduleCore();
+    });
+  };
+
+  const handleConfirmScheduleCore = async () => {
     if (!patient) return;
 
     setScheduleError(null);
@@ -489,6 +521,12 @@ export default function ScheduleVisitModal({
   };
 
   const handleNotifyPatient = async () => {
+    await notifyFlight.run(async () => {
+      await handleNotifyPatientCore();
+    });
+  };
+
+  const handleNotifyPatientCore = async () => {
     if (!patient || !scheduledDetails) return;
 
     if (!patient.contactNumber) {
@@ -533,607 +571,443 @@ export default function ScheduleVisitModal({
   const tomorrowIso = getRelativeIsoDate(1);
   const nextWeekIso = getRelativeIsoDate(7);
 
-  return (
-    <Modal raw visible={visible} animationType="slide" transparent onClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <View style={[styles.modalCard, style]} testID="schedule-visit-modal">
-          {/* Header */}
-          <View style={styles.modalHeader}>
-            <View style={styles.headerTitleRow}>
-              <View style={styles.headerIconCircle}>
-                <Icon name="calendar" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
-              </View>
-              <View>
-                <ThemedText variant="h3" color={theme.colors.text}>
-                  Schedule visit
-                </ThemedText>
-                <ThemedText variant="caption" color={theme.colors.textMuted}>
-                  {patient.fullName}
-                </ThemedText>
-              </View>
+  // 1. Post-Appointment Setup Confirmation Dialog (canonical Modal with sticky footer)
+  if (scheduledDetails) {
+    const postSetupFooter = (
+      <View style={styles.postSetupFooter}>
+        <Button
+          title="Notify patient (SMS / App)"
+          variant="secondary"
+          size="sm"
+          icon="bell"
+          loading={notifying}
+          onPress={handleNotifyPatient}
+          style={styles.postActionBtn}
+        />
+        <Button
+          title="Set new"
+          variant="secondary"
+          size="sm"
+          icon="plus"
+          onPress={handleResetForm}
+          style={styles.postActionBtn}
+        />
+        <Button
+          title="Close"
+          variant="ghost"
+          size="sm"
+          icon="close"
+          onPress={onClose}
+          style={styles.postActionBtn}
+        />
+        <Button
+          title="Open appointment screen"
+          variant="primary"
+          size="sm"
+          icon="calendar"
+          onPress={handleOpenAppointmentsScreen}
+          style={styles.postActionBtn}
+        />
+      </View>
+    );
+
+    return (
+      <Modal
+        visible={visible}
+        onClose={onClose}
+        title="Schedule visit"
+        subtitle={scheduledDetails.patientName}
+        maxWidth={540}
+        footer={postSetupFooter}
+        testID="schedule-visit-modal"
+        contentStyle={style as ViewStyle}
+      >
+        <View style={styles.postSetupContainer}>
+          {/* Success Banner */}
+          <View style={styles.successBanner}>
+            <Icon name="checkCircle" size={theme.sizes.iconLg} color={theme.colors.successText} />
+            <View style={styles.successBannerTextWrap}>
+              <ThemedText variant="bodyBold" color={theme.colors.successText}>
+                Visit successfully scheduled for {scheduledDetails.patientName}
+              </ThemedText>
+              <ThemedText variant="small" color={theme.colors.textSecondary}>
+                Appointment confirmed and queued in the clinic calendar.
+              </ThemedText>
             </View>
-            <Button
-              icon="close"
-              iconOnly
-              variant="ghost"
-              size="sm"
-              accessibilityLabel="Close schedule visit dialog"
-              onPress={onClose}
+          </View>
+
+          {/* Confirmation Details Card */}
+          <Card style={styles.detailsCard}>
+            <View style={styles.detailsRow}>
+              <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailsLabel}>
+                PATIENT
+              </ThemedText>
+              <ThemedText variant="smallBold" color={theme.colors.text}>
+                {scheduledDetails.patientName}
+              </ThemedText>
+            </View>
+
+            <View style={styles.detailsDivider} />
+
+            <View style={styles.detailsRow}>
+              <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailsLabel}>
+                DATE & TIME
+              </ThemedText>
+              <ThemedText variant="smallBold" color={theme.colors.primaryDark}>
+                {scheduledDetails.dateTime}
+              </ThemedText>
+            </View>
+
+            <View style={styles.detailsDivider} />
+
+            <View style={styles.detailsRow}>
+              <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailsLabel}>
+                ATTENDING DOCTOR
+              </ThemedText>
+              <ThemedText variant="small" color={theme.colors.text}>
+                {scheduledDetails.doctorName}
+              </ThemedText>
+            </View>
+
+            <View style={styles.detailsDivider} />
+
+            <View style={styles.detailsRow}>
+              <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailsLabel}>
+                PURPOSE
+              </ThemedText>
+              <ThemedText variant="small" color={theme.colors.text}>
+                {scheduledDetails.purpose}
+              </ThemedText>
+            </View>
+
+            <View style={styles.detailsDivider} />
+
+            <View style={styles.detailsRow}>
+              <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailsLabel}>
+                REFERENCE CODE
+              </ThemedText>
+              <Badge label={scheduledDetails.reference} variant="neutral" />
+            </View>
+          </Card>
+        </View>
+      </Modal>
+    );
+  }
+
+  // 2. Primary Schedule Visit Form Dialog (canonical Modal shell + sticky footer)
+  const bookingFooter = (
+    <View style={styles.modalFooter}>
+      <Button
+        title="Cancel"
+        variant="ghost"
+        disabled={scheduling}
+        onPress={onClose}
+      />
+      <Button
+        testID="btn-confirm-booking"
+        title="Confirm and schedule"
+        variant="primary"
+        icon="calendarCheck"
+        loading={scheduling}
+        disabled={!selectedSlotTime || !isDoctorOnDuty}
+        onPress={handleConfirmSchedule}
+      />
+    </View>
+  );
+
+  return (
+    <Modal
+      visible={visible}
+      onClose={onClose}
+      title="Schedule visit"
+      subtitle={patient.fullName}
+      maxWidth={600}
+      footer={bookingFooter}
+      testID="schedule-visit-modal"
+      contentStyle={style as ViewStyle}
+    >
+      <View style={styles.formBody}>
+        {/* Visit Modality Selector */}
+        <View style={styles.formSection}>
+          <ThemedText variant="smallBold" color={theme.colors.text}>
+            Visit Modality
+          </ThemedText>
+          <View style={styles.modalityToggleGroup} testID="modality-toggle-group">
+            <Chip
+              testID="btn-modality-in-person"
+              label="In-Person"
+              icon="clinic"
+              size="md"
+              selected={modality === 'InPerson'}
+              accessibilityLabel="In-Person Consultation"
+              onPress={() => setModality('InPerson')}
+              style={Platform.OS !== 'web' ? styles.modalityBtn : undefined}
+            />
+
+            <Chip
+              testID="btn-modality-teleconsult"
+              label={!effectiveTeleconsultEnabled ? 'Teleconsult (Disabled)' : 'Teleconsultation'}
+              icon={!effectiveTeleconsultEnabled ? 'lock' : 'video'}
+              size="md"
+              selected={modality === 'Teleconsult'}
+              accessibilityLabel="Virtual Teleconsultation"
+              disabled={!effectiveTeleconsultEnabled}
+              onPress={() => {
+                if (effectiveTeleconsultEnabled) {
+                  setModality('Teleconsult');
+                } else {
+                  notify.warning('Teleconsultation is disabled for this clinic.');
+                }
+              }}
+              style={Platform.OS !== 'web' ? styles.modalityBtn : undefined}
+            />
+          </View>
+        </View>
+
+        {/* Teleconsultation Payment Policy Picker */}
+        {modality === 'Teleconsult' && (
+          <View style={styles.formSection}>
+            <ThemedText variant="smallBold" color={theme.colors.text}>
+              Payment Policy
+            </ThemedText>
+            <View style={styles.chipsRow} testID="teleconsult-policy-picker">
+              {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((pol) => (
+                <Chip
+                  key={pol}
+                  testID={`btn-policy-option-${pol.toLowerCase()}`}
+                  label={pol}
+                  size="md"
+                  selected={paymentPolicy === pol}
+                  accessibilityLabel={`${pol} Policy`}
+                  onPress={() => setPaymentPolicy(pol)}
+                  style={Platform.OS !== 'web' ? styles.policyOptionBtn : undefined}
+                />
+              ))}
+            </View>
+          </View>
+        )}
+
+        {/* Attending Physician Section */}
+        <View style={styles.formSection}>
+          <ThemedText variant="smallBold" color={theme.colors.text}>
+            Attending Physician
+          </ThemedText>
+          <View style={styles.chipsRow}>
+            <Chip
+              label="Any available doctor"
+              icon="staff"
+              size="md"
+              selected={!selectedDoctorId}
+              accessibilityLabel="Any available doctor"
+              onPress={() => handleSelectDoctor('')}
+            />
+
+            {clinicDoctors.map((doc) => {
+              const isSelected = selectedDoctorId === doc.id;
+              const name = formatStaffName(doc);
+              return (
+                <Chip
+                  key={doc.id}
+                  label={name}
+                  icon="stethoscope"
+                  size="md"
+                  selected={isSelected}
+                  accessibilityLabel={name}
+                  onPress={() => handleSelectDoctor(doc.id)}
+                />
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Date Selector Section */}
+        <View style={styles.formSection}>
+          <ThemedText variant="smallBold" color={theme.colors.text}>
+            Date
+          </ThemedText>
+          <View style={styles.quickDatesRow}>
+            <Chip
+              label="Today"
+              size="md"
+              selected={selectedDate === todayIso}
+              accessibilityLabel="Today"
+              onPress={() => handleSelectQuickDate(todayIso)}
+            />
+            <Chip
+              label="Tomorrow"
+              size="md"
+              selected={selectedDate === tomorrowIso}
+              accessibilityLabel="Tomorrow"
+              onPress={() => handleSelectQuickDate(tomorrowIso)}
+            />
+            <Chip
+              label="Next Week"
+              size="md"
+              selected={selectedDate === nextWeekIso}
+              accessibilityLabel="Next Week"
+              onPress={() => handleSelectQuickDate(nextWeekIso)}
             />
           </View>
 
-          {/* Conditional View: Post-Appointment Setup Dialog vs Initial Booking Form */}
-          {scheduledDetails ? (
-            <View style={styles.postSetupContainer}>
-              {/* Success Banner */}
-              <View style={styles.successBanner}>
-                <Icon name="checkCircle" size={theme.sizes.iconLg} color={theme.colors.successText} />
-                <View style={styles.successBannerTextWrap}>
-                  <ThemedText variant="h3" color={theme.colors.successText}>
-                    Visit successfully scheduled for {scheduledDetails.patientName}
-                  </ThemedText>
-                  <ThemedText variant="small" color={theme.colors.textSecondary}>
-                    Appointment confirmed and queued in the clinic calendar.
-                  </ThemedText>
-                </View>
-              </View>
+          <View style={styles.dateInputWrapper}>
+            <ValidatedDateInput
+              label="Scheduled Date (YYYY-MM-DD)"
+              placeholder="YYYY-MM-DD"
+              value={selectedDate}
+              onChangeText={(val) => {
+                setSelectedDate(val);
+                setSelectedSlotTime('');
+                setScheduleError(null);
+              }}
+              boundaryMode="futureOrToday"
+              testID="schedule-visit-date-input"
+            />
+          </View>
+        </View>
 
-              {/* Confirmation Details Card */}
-              <Card style={styles.detailsCard}>
-                <View style={styles.detailsRow}>
-                  <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailsLabel}>
-                    PATIENT
-                  </ThemedText>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    {scheduledDetails.patientName}
-                  </ThemedText>
-                </View>
+        {/* Time Slots Section */}
+        <View style={styles.formSection}>
+          <View style={styles.sectionHeaderRow}>
+            <ThemedText variant="smallBold" color={theme.colors.text}>
+              Available Time Slot
+            </ThemedText>
+            {selectedSlotTime ? (
+              <Badge label={`Selected: ${selectedSlotTime}`} variant="primary" size="sm" icon="clock" />
+            ) : null}
+          </View>
 
-                <View style={styles.detailsDivider} />
-
-                <View style={styles.detailsRow}>
-                  <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailsLabel}>
-                    DATE & TIME
-                  </ThemedText>
-                  <ThemedText variant="bodyBold" color={theme.colors.primaryDark}>
-                    {scheduledDetails.dateTime}
-                  </ThemedText>
-                </View>
-
-                <View style={styles.detailsDivider} />
-
-                <View style={styles.detailsRow}>
-                  <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailsLabel}>
-                    ATTENDING DOCTOR
-                  </ThemedText>
-                  <ThemedText variant="body" color={theme.colors.text}>
-                    {scheduledDetails.doctorName}
-                  </ThemedText>
-                </View>
-
-                <View style={styles.detailsDivider} />
-
-                <View style={styles.detailsRow}>
-                  <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailsLabel}>
-                    PURPOSE
-                  </ThemedText>
-                  <ThemedText variant="body" color={theme.colors.text}>
-                    {scheduledDetails.purpose}
-                  </ThemedText>
-                </View>
-
-                <View style={styles.detailsDivider} />
-
-                <View style={styles.detailsRow}>
-                  <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailsLabel}>
-                    REFERENCE CODE
-                  </ThemedText>
-                  <Badge label={scheduledDetails.reference} variant="neutral" />
-                </View>
-              </Card>
-
-              {/* 4 Distinct Action Buttons */}
-              <View style={styles.postSetupActions}>
-                <Button
-                  title="Notify patient (SMS / App)"
-                  variant="secondary"
-                  icon="bell"
-                  loading={notifying}
-                  onPress={handleNotifyPatient}
-                  style={styles.postActionBtn}
+          {loadingSlots ? (
+            <View style={styles.slotsGrid} testID="schedule-slots-skeleton">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <Skeleton
+                  key={idx}
+                  width={82}
+                  height={44}
+                  radius={theme.radii.md}
+                  style={styles.slotSkeletonItem}
                 />
-                <Button
-                  title="Set new"
-                  variant="secondary"
-                  icon="plus"
-                  onPress={handleResetForm}
-                  style={styles.postActionBtn}
-                />
-                <Button
-                  title="Close"
-                  variant="outline"
-                  icon="close"
-                  onPress={onClose}
-                  style={styles.postActionBtn}
-                />
-                <Button
-                  title="Open appointment screen"
-                  variant="primary"
-                  icon="calendar"
-                  onPress={handleOpenAppointmentsScreen}
-                  style={styles.postActionBtn}
-                />
-              </View>
+              ))}
+            </View>
+          ) : !isDoctorOnDuty ? (
+            <View style={styles.offDutyNotice}>
+              <Icon name="clock" size={theme.sizes.iconSm} color={theme.colors.warningText} />
+              <ThemedText variant="small" color={theme.colors.warningText} style={styles.noticeText}>
+                Doctor is not on duty on this date{nonAvailabilityReason ? `: ${nonAvailabilityReason}` : ''}. Please pick another date or doctor.
+              </ThemedText>
+            </View>
+          ) : doctorSlots.length === 0 ? (
+            <View style={styles.emptySlotsNotice}>
+              <Icon name="info" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
+              <ThemedText variant="small" color={theme.colors.textMuted} style={styles.noticeText}>
+                No available slots found for this schedule.
+              </ThemedText>
             </View>
           ) : (
-            <ScrollView
-              style={styles.formScroll}
-              contentContainerStyle={styles.formScrollContent}
-              showsVerticalScrollIndicator
-            >
-              {/* Visit Modality Selector */}
-              <View style={styles.formSection}>
-                <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.sectionTitle}>
-                  Visit Modality
-                </ThemedText>
-                <View style={styles.modalityToggleGroup} testID="modality-toggle-group">
+            <View style={styles.slotsGrid}>
+              {doctorSlots.map((slot, index) => {
+                const slotTime = slot.startTime || slot.time || '';
+                const isAvailable = Boolean(slot.isAvailable);
+                const isSelected = selectedSlotTime === slotTime;
+
+                const slotStyle = [
+                  styles.slotChip,
+                  isCompact && styles.slotChipCompact,
+                  !isAvailable && styles.slotChipDisabled,
+                  isAvailable && !isSelected && styles.slotChipAvailable,
+                  isAvailable && isSelected && styles.slotChipSelected,
+                ];
+
+                const textVariantColor = !isAvailable
+                  ? theme.colors.textLight
+                  : isSelected
+                  ? theme.colors.primaryDark
+                  : theme.colors.text;
+
+                return (
                   <Pressable
-                    testID="btn-modality-in-person"
+                    key={`${slotTime}-${index}`}
                     accessibilityRole="button"
-                    accessibilityLabel="In-Person Consultation"
-                    onPress={() => setModality('InPerson')}
-                    style={[
-                      styles.modalityBtn,
-                      modality === 'InPerson' ? styles.chipSelected : styles.chipUnselected,
-                    ]}
+                    accessibilityState={{ selected: isSelected, disabled: !isAvailable }}
+                    accessibilityLabel={`Time slot ${slotTime}${!isAvailable ? ' - Unavailable' : ''}`}
+                    disabled={!isAvailable}
+                    onPress={() => handleSlotSelect(slotTime, isAvailable)}
+                    style={slotStyle}
                   >
-                    <Icon
-                      name="patient"
-                      size={theme.sizes.iconSm}
-                      color={modality === 'InPerson' ? theme.colors.routineText : theme.colors.textMuted}
-                    />
-                    <ThemedText
-                      variant="smallBold"
-                      color={modality === 'InPerson' ? theme.colors.routineText : theme.colors.text}
-                    >
-                      In-Person
+                    <ThemedText variant="smallBold" color={textVariantColor}>
+                      {slotTime}
                     </ThemedText>
+                    {!isAvailable ? (
+                      <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.slotSubLabel}>
+                        {slot.notes ?? slot.reason ?? (slot.status !== 'Available' ? slot.status : 'Booked')}
+                      </ThemedText>
+                    ) : null}
                   </Pressable>
-
-                  <Pressable
-                    testID="btn-modality-teleconsult"
-                    accessibilityRole="button"
-                    accessibilityLabel="Virtual Teleconsultation"
-                    accessibilityState={{ disabled: !effectiveTeleconsultEnabled }}
-                    disabled={!effectiveTeleconsultEnabled}
-                    onPress={() => {
-                      if (effectiveTeleconsultEnabled) {
-                        setModality('Teleconsult');
-                      } else {
-                        notify.warning('Teleconsultation is disabled for this clinic.');
-                      }
-                    }}
-                    style={[
-                      styles.modalityBtn,
-                      modality === 'Teleconsult' ? styles.chipSelected : styles.chipUnselected,
-                      !effectiveTeleconsultEnabled && styles.modalityBtnDisabled,
-                    ]}
-                  >
-                    <Icon
-                      name={!effectiveTeleconsultEnabled ? 'lock' : 'consultations'}
-                      size={theme.sizes.iconSm}
-                      color={
-                        !effectiveTeleconsultEnabled
-                          ? theme.colors.textMuted
-                          : modality === 'Teleconsult'
-                          ? theme.colors.routineText
-                          : theme.colors.textMuted
-                      }
-                    />
-                    <ThemedText
-                      variant="smallBold"
-                      color={
-                        !effectiveTeleconsultEnabled
-                          ? theme.colors.textMuted
-                          : modality === 'Teleconsult'
-                          ? theme.colors.routineText
-                          : theme.colors.text
-                      }
-                    >
-                      {!effectiveTeleconsultEnabled ? 'Teleconsult (Disabled)' : 'Teleconsultation'}
-                    </ThemedText>
-                  </Pressable>
-                </View>
-              </View>
-
-              {/* Teleconsultation Payment Policy Picker */}
-              {modality === 'Teleconsult' && (
-                <View style={styles.formSection}>
-                  <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.sectionTitle}>
-                    Payment Policy
-                  </ThemedText>
-                  <View style={styles.chipsRow} testID="teleconsult-policy-picker">
-                    {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((pol) => {
-                      const isSelected = paymentPolicy === pol;
-                      return (
-                        <Pressable
-                          key={pol}
-                          testID={`btn-policy-option-${pol.toLowerCase()}`}
-                          accessibilityRole="button"
-                          accessibilityLabel={`${pol} Policy`}
-                          onPress={() => setPaymentPolicy(pol)}
-                          style={[
-                            styles.policyOptionBtn,
-                            isSelected ? styles.chipSelected : styles.chipUnselected,
-                          ]}
-                        >
-                          <ThemedText
-                            variant="smallBold"
-                            color={isSelected ? theme.colors.routineText : theme.colors.text}
-                          >
-                            {pol}
-                          </ThemedText>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-
-              {/* Attending Physician Section */}
-              <View style={styles.formSection}>
-                <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.sectionTitle}>
-                  Attending Physician
-                </ThemedText>
-                <View style={styles.chipsRow}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Any available doctor"
-                    onPress={() => handleSelectDoctor('')}
-                    style={[
-                      styles.chip,
-                      !selectedDoctorId ? styles.chipSelected : styles.chipUnselected,
-                    ]}
-                  >
-                    <Icon
-                      name="staff"
-                      size={theme.sizes.iconSm}
-                      color={!selectedDoctorId ? theme.colors.routineText : theme.colors.textMuted}
-                    />
-                    <ThemedText
-                      variant="smallBold"
-                      color={!selectedDoctorId ? theme.colors.routineText : theme.colors.text}
-                    >
-                      Any available doctor
-                    </ThemedText>
-                  </Pressable>
-
-                  {clinicDoctors.map((doc) => {
-                    const isSelected = selectedDoctorId === doc.id;
-                    const name = formatStaffName(doc);
-                    return (
-                      <Pressable
-                        key={doc.id}
-                        accessibilityRole="button"
-                        accessibilityLabel={name}
-                        onPress={() => handleSelectDoctor(doc.id)}
-                        style={[
-                          styles.chip,
-                          isSelected ? styles.chipSelected : styles.chipUnselected,
-                        ]}
-                      >
-                        <Icon
-                          name="stethoscope"
-                          size={theme.sizes.iconSm}
-                          color={isSelected ? theme.colors.routineText : theme.colors.textMuted}
-                        />
-                        <ThemedText
-                          variant="smallBold"
-                          color={isSelected ? theme.colors.routineText : theme.colors.text}
-                        >
-                          {name}
-                        </ThemedText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              {/* Date Selector Section */}
-              <View style={styles.formSection}>
-                <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.sectionTitle}>
-                  Date
-                </ThemedText>
-                <View style={styles.quickDatesRow}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Today"
-                    onPress={() => handleSelectQuickDate(todayIso)}
-                    style={[
-                      styles.dateChip,
-                      selectedDate === todayIso ? styles.chipSelected : styles.chipUnselected,
-                    ]}
-                  >
-                    <ThemedText
-                      variant="smallBold"
-                      color={selectedDate === todayIso ? theme.colors.routineText : theme.colors.text}
-                    >
-                      Today
-                    </ThemedText>
-                  </Pressable>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Tomorrow"
-                    onPress={() => handleSelectQuickDate(tomorrowIso)}
-                    style={[
-                      styles.dateChip,
-                      selectedDate === tomorrowIso ? styles.chipSelected : styles.chipUnselected,
-                    ]}
-                  >
-                    <ThemedText
-                      variant="smallBold"
-                      color={selectedDate === tomorrowIso ? theme.colors.routineText : theme.colors.text}
-                    >
-                      Tomorrow
-                    </ThemedText>
-                  </Pressable>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Next Week"
-                    onPress={() => handleSelectQuickDate(nextWeekIso)}
-                    style={[
-                      styles.dateChip,
-                      selectedDate === nextWeekIso ? styles.chipSelected : styles.chipUnselected,
-                    ]}
-                  >
-                    <ThemedText
-                      variant="smallBold"
-                      color={selectedDate === nextWeekIso ? theme.colors.routineText : theme.colors.text}
-                    >
-                      Next Week
-                    </ThemedText>
-                  </Pressable>
-                </View>
-
-                <View style={styles.dateInputWrapper}>
-                  <ValidatedDateInput
-                    label="Scheduled Date (YYYY-MM-DD)"
-                    placeholder="YYYY-MM-DD"
-                    value={selectedDate}
-                    onChangeText={(val) => {
-                      setSelectedDate(val);
-                      setSelectedSlotTime('');
-                      setScheduleError(null);
-                    }}
-                    boundaryMode="futureOrToday"
-                    testID="schedule-visit-date-input"
-                  />
-                </View>
-              </View>
-
-              {/* Time Slots Section */}
-              <View style={styles.formSection}>
-                <View style={styles.sectionHeaderRow}>
-                  <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.sectionTitle}>
-                    Available Time Slot
-                  </ThemedText>
-                  {selectedSlotTime ? (
-                    <Badge label={`Selected: ${selectedSlotTime}`} variant="primary" size="sm" />
-                  ) : null}
-                </View>
-
-                {loadingSlots ? (
-                  <View style={styles.slotLoadingContainer}>
-                    <ActivityIndicator size="small" color={theme.colors.primary} />
-                    <ThemedText variant="small" color={theme.colors.textMuted}>
-                      Loading doctor shift slots...
-                    </ThemedText>
-                  </View>
-                ) : !isDoctorOnDuty ? (
-                  <View style={styles.offDutyNotice}>
-                    <Icon name="clock" size={theme.sizes.iconSm} color={theme.colors.warningText} />
-                    <ThemedText variant="small" color={theme.colors.warningText}>
-                      Doctor is not on duty on this date{nonAvailabilityReason ? `: ${nonAvailabilityReason}` : ''}. Please pick another date or doctor.
-                    </ThemedText>
-                  </View>
-                ) : doctorSlots.length === 0 ? (
-                  <View style={styles.offDutyNotice}>
-                    <Icon name="info" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-                    <ThemedText variant="small" color={theme.colors.textMuted}>
-                      No available slots found for this schedule.
-                    </ThemedText>
-                  </View>
-                ) : (
-                  <View style={styles.slotsGrid}>
-                    {doctorSlots.map((slot, index) => {
-                      const slotTime = slot.startTime || slot.time || '';
-                      const isAvailable = Boolean(slot.isAvailable);
-                      const isSelected = selectedSlotTime === slotTime;
-
-                      const slotStyle = [
-                        styles.slotChip,
-                        !isAvailable && styles.slotChipDisabled,
-                        isAvailable && !isSelected && styles.slotChipAvailable,
-                        isAvailable && isSelected && styles.slotChipSelected,
-                      ];
-
-                      const textVariantColor = !isAvailable
-                        ? theme.colors.textLight
-                        : isSelected
-                        ? theme.colors.routineText
-                        : theme.colors.text;
-
-                      return (
-                        <Pressable
-                          key={`${slotTime}-${index}`}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Time slot ${slotTime}${!isAvailable ? ' - Unavailable' : ''}`}
-                          disabled={!isAvailable}
-                          onPress={() => handleSlotSelect(slotTime, isAvailable)}
-                          style={slotStyle}
-                        >
-                          <ThemedText variant="smallBold" color={textVariantColor}>
-                            {slotTime}
-                          </ThemedText>
-                          {!isAvailable ? (
-                            <ThemedText variant="caption" color={theme.colors.textMuted}>
-                              {slot.notes ?? slot.reason ?? (slot.status !== 'Available' ? slot.status : 'Booked')}
-                            </ThemedText>
-                          ) : null}
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                )}
-              </View>
-
-              {/* Visit Purpose Section */}
-              <View style={styles.formSection}>
-                <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.sectionTitle}>
-                  Visit Purpose
-                </ThemedText>
-                <View style={styles.chipsRow}>
-                  {VISIT_PURPOSE_OPTIONS.map((item) => {
-                    const isSelected = purpose === item;
-                    return (
-                      <Pressable
-                        key={item}
-                        accessibilityRole="button"
-                        accessibilityLabel={item}
-                        onPress={() => setPurpose(item)}
-                        style={[
-                          styles.chip,
-                          isSelected ? styles.chipSelected : styles.chipUnselected,
-                        ]}
-                      >
-                        <ThemedText
-                          variant="smallBold"
-                          color={isSelected ? theme.colors.routineText : theme.colors.text}
-                        >
-                          {item}
-                        </ThemedText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              {/* Notes / Reason Section */}
-              <View style={styles.formSection}>
-                <Input
-                  label="Notes / Reason for visit"
-                  placeholder="Reason for visit or notes (optional)"
-                  value={clinicalNotes}
-                  onChangeText={setClinicalNotes}
-                  multiline
-                />
-              </View>
-
-              {scheduleError ? (
-                <View
-                  testID="schedule-visit-error-alert"
-                  role="alert"
-                  style={styles.scheduleErrorAlert}
-                >
-                  <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergency} />
-                  <ThemedText variant="small" color={theme.colors.emergencyText} style={styles.scheduleErrorText}>
-                    {scheduleError}
-                  </ThemedText>
-                </View>
-              ) : null}
-
-              {/* Booking Form Footer Actions */}
-              <View style={styles.modalFooter}>
-                <Button
-                  title="Cancel"
-                  variant="secondary"
-                  disabled={scheduling}
-                  onPress={onClose}
-                  style={styles.footerBtn}
-                />
-                <Button
-                  testID="btn-confirm-booking"
-                  title="Confirm and schedule"
-                  variant="primary"
-                  loading={scheduling}
-                  disabled={!selectedSlotTime || !isDoctorOnDuty}
-                  onPress={handleConfirmSchedule}
-                  style={styles.footerBtn}
-                />
-              </View>
-            </ScrollView>
+                );
+              })}
+            </View>
           )}
         </View>
+
+        {/* Visit Purpose Section */}
+        <View style={styles.formSection}>
+          <ThemedText variant="smallBold" color={theme.colors.text}>
+            Visit Purpose
+          </ThemedText>
+          <View style={styles.chipsRow}>
+            {VISIT_PURPOSE_OPTIONS.map((item) => (
+              <Chip
+                key={item.label}
+                label={item.label}
+                icon={item.icon}
+                size="md"
+                selected={purpose === item.label}
+                accessibilityLabel={item.label}
+                onPress={() => setPurpose(item.label)}
+              />
+            ))}
+          </View>
+        </View>
+
+        {/* Notes / Reason Section */}
+        <View style={styles.formSection}>
+          <Input
+            label="Notes / Reason for visit"
+            placeholder="Reason for visit or notes (optional)"
+            value={clinicalNotes}
+            onChangeText={setClinicalNotes}
+            multiline
+          />
+        </View>
+
+        {scheduleError ? (
+          <View
+            testID="schedule-visit-error-alert"
+            role="alert"
+            style={styles.scheduleErrorAlert}
+          >
+            <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergency} />
+            <ThemedText variant="small" color={theme.colors.emergencyText} style={styles.scheduleErrorText}>
+              {scheduleError}
+            </ThemedText>
+          </View>
+        ) : null}
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: theme.colors.overlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: theme.spacing.md,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 640,
-    maxHeight: '92%',
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.xl,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    overflow: 'hidden',
-    shadowColor: theme.colors.shadow,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: theme.spacing.xl,
-    paddingVertical: theme.spacing.lg,
-    borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.border,
-  },
-  headerTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.md,
-  },
-  headerIconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  formScroll: {
-    flex: 1,
-  },
-  formScrollContent: {
-    padding: theme.spacing.xl,
+  formBody: {
     gap: theme.spacing.lg,
   },
   formSection: {
     gap: theme.spacing.sm,
   },
-  sectionTitle: {
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.sm,
   },
   chipsRow: {
     flexDirection: 'row',
@@ -1141,42 +1015,14 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.lg,
-    borderWidth: theme.sizes.borderWidth,
-  },
-  chipUnselected: {
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border,
-  },
-  chipSelected: {
-    backgroundColor: theme.colors.routineBg,
-    borderColor: theme.colors.routineBorder,
-  },
   quickDatesRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: theme.spacing.sm,
-  },
-  dateChip: {
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.lg,
-    borderRadius: theme.radii.lg,
-    borderWidth: theme.sizes.borderWidth,
   },
   dateInputWrapper: {
     marginTop: theme.spacing.xs,
-  },
-  slotLoadingContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingVertical: theme.spacing.md,
   },
   offDutyNotice: {
     flexDirection: 'row',
@@ -1185,52 +1031,72 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.warningBg,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.warningBorder,
-    borderRadius: theme.radii.lg,
+    borderRadius: theme.radii.md,
     padding: theme.spacing.md,
+  },
+  emptySlotsNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.md,
+  },
+  noticeText: {
+    flex: 1,
   },
   slotsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
+  slotSkeletonItem: {
+    flexGrow: 0,
+    flexShrink: 0,
+    width: '15.3%',
+    minWidth: 78,
+  },
   slotChip: {
-    minWidth: 80,
+    flexGrow: 0,
+    flexShrink: 0,
+    width: '15.3%',
+    minWidth: 78,
+    height: theme.sizes.touchTarget,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
+    paddingHorizontal: theme.spacing.xs,
     borderRadius: theme.radii.md,
     borderWidth: theme.sizes.borderWidth,
+  },
+  slotChipCompact: {
+    width: '31.4%',
+  },
+  slotSubLabel: {
+    lineHeight: 13,
   },
   slotChipAvailable: {
     backgroundColor: theme.colors.surface,
     borderColor: theme.colors.border,
   },
   slotChipSelected: {
-    backgroundColor: theme.colors.routineBg,
-    borderColor: theme.colors.routineBorder,
+    backgroundColor: theme.colors.primaryLight,
+    borderColor: theme.colors.primary,
   },
   slotChipDisabled: {
     backgroundColor: theme.colors.surfaceMuted,
     borderColor: theme.colors.borderLight,
-    opacity: 0.6,
+    opacity: 0.65,
   },
   modalFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: theme.spacing.md,
-    marginTop: theme.spacing.md,
-    paddingTop: theme.spacing.lg,
-    borderTopWidth: theme.sizes.borderWidth,
-    borderTopColor: theme.colors.border,
-  },
-  footerBtn: {
-    minWidth: 120,
+    gap: theme.spacing.sm,
   },
   postSetupContainer: {
-    padding: theme.spacing.xl,
-    gap: theme.spacing.xl,
+    gap: theme.spacing.lg,
   },
   successBanner: {
     flexDirection: 'row',
@@ -1239,81 +1105,56 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.successBg,
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.successBorder,
-    borderRadius: theme.radii.xl,
-    padding: theme.spacing.lg,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.md,
   },
   successBannerTextWrap: {
     flex: 1,
-    gap: theme.spacing.xs,
+    gap: 2,
   },
   detailsCard: {
-    padding: theme.spacing.lg,
+    padding: theme.spacing.md,
     gap: theme.spacing.sm,
-    backgroundColor: theme.colors.surfaceMuted,
+    backgroundColor: theme.colors.surfaceSubtle,
   },
   detailsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.sm,
     paddingVertical: theme.spacing.xs,
   },
   detailsLabel: {
-    minWidth: 140,
+    minWidth: 120,
   },
   detailsDivider: {
     height: theme.sizes.borderWidth,
     backgroundColor: theme.colors.borderLight,
   },
-  postSetupActions: {
+  postSetupFooter: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: theme.spacing.md,
-    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+    justifyContent: 'flex-end',
   },
   postActionBtn: {
-    flexBasis: '48%',
     flexGrow: 1,
+    minWidth: 130,
   },
   modalityToggleGroup: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: theme.spacing.sm,
   },
   modalityBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.lg,
-    borderRadius: theme.radii.lg,
-    borderWidth: theme.sizes.borderWidth,
     minHeight: theme.sizes.touchTarget,
     minWidth: theme.sizes.touchTarget,
-  },
-  modalityBtnDisabled: {
-    opacity: 0.5,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderColor: theme.colors.borderLight,
+    paddingHorizontal: theme.spacing.md,
   },
   policyOptionBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.xl,
-    borderRadius: theme.radii.lg,
-    borderWidth: theme.sizes.borderWidth,
     minHeight: theme.sizes.touchTarget,
     minWidth: theme.sizes.touchTarget,
-  },
-  yakapInfoBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    backgroundColor: theme.colors.infoBg,
-    borderColor: theme.colors.infoBorder,
-    borderWidth: theme.sizes.borderWidth,
-    borderRadius: theme.radii.lg,
-    padding: theme.spacing.md,
-    marginTop: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.lg,
   },
   scheduleErrorAlert: {
     flexDirection: 'row',

@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Badge from '../../ui/Badge';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
 import Select, { type SelectOption } from '../../ui/Select';
 import { Card, CardContent, CardHeader } from '../../ui/Card';
 import { SkeletonList } from '../../ui/Skeleton';
+import Switch from '../../ui/Switch';
 import ThemedText from '../../ui/ThemedText';
 import { theme } from '../../../constants/theme';
 import { useAuth } from '../../../context/AuthContext';
@@ -38,7 +38,7 @@ export interface WorkstationSessionPolicyCardProps {
 }
 
 /**
- * Clinic administrator controls for workstation inactivity lock, hard shift-end expiry,
+ * Clinic administrator controls for workstation inactivity lock, shift-end sign-out,
  * and staff 6-digit Quick-Unlock PIN eligibility.
  */
 export default function WorkstationSessionPolicyCard({
@@ -97,7 +97,7 @@ export default function WorkstationSessionPolicyCard({
     setSaving(false);
 
     if (err || !updated) {
-      notify.error(err?.message || 'Failed to save workstation session policy.');
+      notify.error(err?.message || 'Could not save workstation session policy.');
       return;
     }
 
@@ -116,13 +116,6 @@ export default function WorkstationSessionPolicyCard({
         icon="lock"
         title="Workstation Inactivity Lock & Quick-Unlock"
         subtitle="Protect unattended clinic screens without forcing staff to re-type full passwords on every brief step-away"
-        rightAction={
-          <Badge
-            label={idleMinutes > 0 ? `Locks at ${idleMinutes}m` : 'Auto-lock off'}
-            variant={idleMinutes > 0 ? 'primary' : 'neutral'}
-            size="sm"
-          />
-        }
       />
       <CardContent style={styles.body}>
         {showSkeletons ? (
@@ -170,27 +163,24 @@ export default function WorkstationSessionPolicyCard({
             <View style={styles.pinPolicyBox}>
               <View style={styles.pinPolicyInfo}>
                 <View style={styles.pinTitleRow}>
-                  <Icon name="key" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                  <Icon
+                    name="key"
+                    size={theme.sizes.iconSm}
+                    color={allowPin ? theme.colors.primary : theme.colors.textMuted}
+                  />
                   <ThemedText variant="smallBold" color={theme.colors.text}>
                     Allow 6-digit staff Quick-Unlock PIN
                   </ThemedText>
-                  <Badge
-                    label={allowPin ? 'Enabled' : 'Password only'}
-                    variant={allowPin ? 'success' : 'neutral'}
-                    size="xs"
-                  />
                 </View>
                 <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                  When enabled, staff can configure a personal 6-digit PIN in My Profile → Security to unlock within {maxHours} hour{maxHours === 1 ? '' : 's'}. Five incorrect attempts revoke the session and require a password.
+                  When enabled, staff can configure a personal 6-digit PIN in My Profile → Security to unlock within {maxHours} hour{maxHours === 1 ? '' : 's'}. Five incorrect attempts end the session and require a password.
                 </ThemedText>
               </View>
 
-              <Button
-                title={allowPin ? 'Enabled' : 'Disabled'}
-                variant={allowPin ? 'primary' : 'outline'}
-                size="sm"
-                icon={allowPin ? 'check' : 'lock'}
-                onPress={() => setAllowPin((v) => !v)}
+              <Switch
+                value={allowPin}
+                onValueChange={setAllowPin}
+                accessibilityLabel="Allow 6-digit staff Quick-Unlock PIN"
                 testID="workstation-policy-pin-toggle"
               />
             </View>
@@ -202,6 +192,7 @@ export default function WorkstationSessionPolicyCard({
                   icon="save"
                   size="sm"
                   loading={saving}
+                  disabled={saving}
                   onPress={() => void handleSave()}
                   testID="workstation-policy-save"
                 />

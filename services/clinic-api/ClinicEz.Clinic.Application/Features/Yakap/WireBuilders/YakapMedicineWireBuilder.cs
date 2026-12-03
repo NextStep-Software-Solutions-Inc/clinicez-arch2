@@ -6,6 +6,7 @@ using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Yakap.DTOs;
 using ClinicEz.Clinic.Application.Features.Yakap.Services;
 using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Shared.Common;
 
 namespace ClinicEz.Clinic.Application.Features.Yakap.WireBuilders;
 
@@ -81,7 +82,7 @@ public sealed class YakapMedicineWireBuilder : IYakapWireBuilder<YakapMedicineCo
                     ["pQuantity"] = item.Quantity,
                     ["pFrequency"] = item.Frequency?.Trim() ?? "OD",
                     ["pDurationDays"] = item.DurationDays,
-                    ["pInstructions"] = item.Sig?.Trim() ?? item.Remarks?.Trim() ?? string.Empty,
+                    ["pInstructions"] = MarkdownTextHelper.ToPlainTextOrNull(item.Sig) ?? MarkdownTextHelper.ToPlainText(item.Remarks),
                     ["pDispensedQuantity"] = item.DispensedQuantity ?? item.Quantity,
                     ["pIsSpecialOrder"] = item.IsDangerousDrug
                 });

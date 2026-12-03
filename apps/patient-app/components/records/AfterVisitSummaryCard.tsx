@@ -5,6 +5,7 @@ import Card from '../ui/Card';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import ThemedText from '../ui/ThemedText';
+import MarkdownText from '../ui/MarkdownText';
 import { AppIcon, type IconName } from '../ui/Icon';
 import { useAppTheme } from '../../contexts/ThemeContext';
 
@@ -156,10 +157,14 @@ export default function AfterVisitSummaryCard({
         <ThemedText variant="captionBold" color="textMuted">
           CLINICAL DIAGNOSIS & ASSESSMENT
         </ThemedText>
-        <ThemedText variant="bodyBold" style={{ color: colors.text }}>
+        <MarkdownText size="body" compact color="text" textStyle={styles.diagnosisText}>
           {consultation.primaryDiagnosis || 'Clinical consultation review'}
-          {consultation.icd10Code ? ` (${consultation.icd10Code})` : ''}
-        </ThemedText>
+        </MarkdownText>
+        {consultation.icd10Code ? (
+          <ThemedText variant="captionBold" color="textMuted">
+            ICD-10: {consultation.icd10Code}
+          </ThemedText>
+        ) : null}
         {consultation.secondaryDiagnoses ? (
           <ThemedText variant="small" color="textSecondary">
             Secondary: {consultation.secondaryDiagnoses}
@@ -186,9 +191,9 @@ export default function AfterVisitSummaryCard({
             Home Care & Discharge Instructions
           </ThemedText>
         </View>
-        <ThemedText variant="small" style={{ color: colors.text, lineHeight: 20 }}>
+        <MarkdownText size="small" compact color="text">
           {instructions}
-        </ThemedText>
+        </MarkdownText>
       </View>
 
       {/* Treatment Plan if available */}
@@ -197,9 +202,9 @@ export default function AfterVisitSummaryCard({
           <ThemedText variant="captionBold" color="textMuted">
             TREATMENT PLAN
           </ThemedText>
-          <ThemedText variant="small" style={{ color: colors.text, lineHeight: 18 }}>
+          <MarkdownText size="small" compact color="text">
             {consultation.treatmentPlan}
-          </ThemedText>
+          </MarkdownText>
         </View>
       ) : null}
 
@@ -400,6 +405,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
+  },
+  diagnosisText: {
+    fontWeight: '600',
   },
   instructionsBox: {
     borderWidth: 1,

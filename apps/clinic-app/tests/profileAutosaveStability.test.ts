@@ -429,6 +429,30 @@ function findFirstPressableWithText(node: any, targetText: string): (() => void)
       return node.props.onPress;
     }
   }
+  // Support canonical <Tabs> segmented controls where options & onChange are passed as props
+  if (Array.isArray(node.props?.options) && typeof node.props?.onChange === 'function') {
+    const matchedOpt = node.props.options.find(
+      (opt: any) => typeof opt?.label === 'string' && opt.label.includes(targetText)
+    );
+    if (matchedOpt) {
+      return () => node.props.onChange(matchedOpt.value);
+    }
+  }
+  if (typeof node.type === 'function') {
+    const internals = (React as any)
+      .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    const prev = internals ? internals.H : null;
+    if (internals) internals.H = statelessReadDispatcher;
+    try {
+      const rendered = node.type(node.props || {});
+      const foundInFn = findFirstPressableWithText(rendered, targetText);
+      if (foundInFn) return foundInFn;
+    } catch {
+      // Fallback to direct children traversal below
+    } finally {
+      if (internals) internals.H = prev;
+    }
+  }
   const children = node.props?.children;
   if (children) {
     return findFirstPressableWithText(children, targetText);

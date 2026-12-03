@@ -754,16 +754,17 @@ describe('Adversarial Stress Test: Milestone M3 Immunization Modals (challenger_
         })
       );
 
+      const plainText = html.replace(/<[^>]+>/g, '');
       expect(html).toContain('1. Vaccine Category *');
       expect(html).toContain('2. Select Vaccine');
-      expect(html).toContain('Lot / Batch Number *');
-      expect(html).toContain('Expiration Date *');
+      expect(plainText).toContain('Lot / Batch Number *');
+      expect(plainText).toContain('Expiration Date *');
       expect(html).toContain('Brand Name (Optional)');
       expect(html).toContain('Manufacturer (Optional)');
-      expect(html).toContain('Dose Sequence Number *');
+      expect(plainText).toContain('Dose Sequence Number *');
       expect(html).toContain('Administration Route *');
       expect(html).toContain('Injection Site *');
-      expect(html).toContain('Administering Staff Name *');
+      expect(plainText).toContain('Administering Staff Name *');
       expect(html).toContain('PRC License Number');
       expect(html).toContain('Clinical Remarks (Optional)');
 
@@ -794,10 +795,11 @@ describe('Adversarial Stress Test: Milestone M3 Immunization Modals (challenger_
         })
       );
 
+      const plainText = html.replace(/<[^>]+>/g, '');
       expect(html).toContain('Add Historical Vaccine');
       expect(html).toContain('1. Vaccine Category *');
-      expect(html).toContain('Date Administered *');
-      expect(html).toContain('Dose Sequence Number *');
+      expect(plainText).toContain('Date Administered *');
+      expect(plainText).toContain('Dose Sequence Number *');
       expect(html).toContain('Outside Clinic / Facility Name');
       expect(html).toContain('Lot / Batch Number (If documented on card)');
       expect(html).toContain('Administration Route (Optional)');

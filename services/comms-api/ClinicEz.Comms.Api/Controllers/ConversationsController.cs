@@ -7,11 +7,14 @@ using System.Threading.Tasks;
 using ClinicEz.Comms.Application.Features.Conversations.Commands;
 using ClinicEz.Comms.Application.Features.Conversations.Queries;
 using ClinicEz.Comms.Application.Features.Messages.Commands;
+using ClinicEz.Comms.Application.Features.Messages.Queries;
 using ClinicEz.Comms.Application.Features.Triage.Commands;
 using ClinicEz.Comms.Application.Models;
 using ClinicEz.Shared.Interop.Contracts;
+using ClinicEz.Shared.Security;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 
@@ -67,9 +70,38 @@ public class ConversationsController : ControllerBase
         CancellationToken ct)
     {
         var tenantId = User.FindFirstValue("tenant_id") ?? User.FindFirstValue("TenantId") ?? string.Empty;
+        var jwtFacilityId = User.FindFirstValue("facility_id") ?? User.FindFirstValue("FacilityId");
         var staffId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        var hasTriagePerm = User.HasClaim("permissions", "messaging:triage") || User.IsInRole("Admin");
-        var query = new GetConversationsQuery(tenantId, facilityId, participantId, scope, IncludeUnassignedTriage: hasTriagePerm, StaffId: staffId);
+        var hasTriagePerm = User.HasClaim("permission", CommsPermissions.MessagingTriage)
+            || User.HasClaim("permissions", CommsPermissions.MessagingTriage)
+            || User.IsInRole("Admin");
+
+        string? effectiveFacilityId;
+        if (!string.IsNullOrWhiteSpace(jwtFacilityId))
+        {
+            if (!string.IsNullOrWhiteSpace(facilityId) &&
+                !string.Equals(facilityId.Trim(), jwtFacilityId.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = "Forbidden: cannot query conversations outside your authenticated facility."
+                });
+            }
+
+            effectiveFacilityId = jwtFacilityId;
+        }
+        else
+        {
+            effectiveFacilityId = facilityId;
+        }
+
+        var query = new GetConversationsQuery(
+            tenantId,
+            effectiveFacilityId,
+            participantId,
+            scope,
+            IncludeUnassignedTriage: hasTriagePerm,
+            StaffId: staffId);
         var result = await _mediator.Send(query, ct);
         return Ok(result);
     }
@@ -78,8 +110,50 @@ public class ConversationsController : ControllerBase
     public async Task<ActionResult<ConversationDto>> GetById(Guid id, CancellationToken ct)
     {
         var tenantId = User.FindFirstValue("tenant_id") ?? User.FindFirstValue("TenantId") ?? string.Empty;
+        var facilityId = User.FindFirstValue("facility_id") ?? User.FindFirstValue("FacilityId");
+        var branchId = User.FindFirstValue("branch_id") ?? User.FindFirstValue("BranchId");
         var staffId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        var query = new GetConversationByIdQuery(id, tenantId, staffId);
+        var hasTriagePerm = User.HasClaim("permission", CommsPermissions.MessagingTriage)
+            || User.HasClaim("permissions", CommsPermissions.MessagingTriage)
+            || User.IsInRole("Admin");
+
+        var query = new GetConversationByIdQuery(
+            id,
+            tenantId,
+            staffId,
+            FacilityId: facilityId,
+            BranchId: branchId,
+            IncludeUnassignedTriage: hasTriagePerm);
+        var result = await _mediator.Send(query, ct);
+        if (result == null) return NotFound();
+        return Ok(result);
+    }
+
+    [HttpGet("{id:guid}/messages")]
+    public async Task<ActionResult<PaginatedMessagesDto>> GetMessages(
+        Guid id,
+        [FromQuery] long? beforeSeq = null,
+        [FromQuery] int limit = 30,
+        CancellationToken ct = default)
+    {
+        var tenantId = User.FindFirstValue("tenant_id") ?? User.FindFirstValue("TenantId") ?? string.Empty;
+        var facilityId = User.FindFirstValue("facility_id") ?? User.FindFirstValue("FacilityId");
+        var branchId = User.FindFirstValue("branch_id") ?? User.FindFirstValue("BranchId");
+        var staffId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        var hasTriagePerm = User.HasClaim("permission", CommsPermissions.MessagingTriage)
+            || User.HasClaim("permissions", CommsPermissions.MessagingTriage)
+            || User.IsInRole("Admin");
+
+        var query = new GetConversationMessagesQuery(
+            id,
+            tenantId,
+            BeforeSeq: beforeSeq,
+            Limit: limit,
+            StaffId: staffId,
+            FacilityId: facilityId,
+            BranchId: branchId,
+            IncludeUnassignedTriage: hasTriagePerm);
+
         var result = await _mediator.Send(query, ct);
         if (result == null) return NotFound();
         return Ok(result);
@@ -149,17 +223,28 @@ public class ConversationsController : ControllerBase
     [HttpPost("{id:guid}/reopen")]
     public async Task<ActionResult<ConversationDto>> Reopen(
         Guid id,
-        [FromBody] ReopenConversationApiRequest request,
+        [FromBody] ReopenConversationApiRequest? request,
         CancellationToken ct)
     {
         var tenantId = User.FindFirstValue("tenant_id") ?? User.FindFirstValue("TenantId") ?? string.Empty;
+        var facilityId = User.FindFirstValue("facility_id") ?? User.FindFirstValue("FacilityId");
+        var isStaffReopen = request?.IsStaffReopen ?? true;
+        var staffId = isStaffReopen
+            ? (User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub") ?? "staff")
+            : null;
+        var staffName = isStaffReopen
+            ? (User.FindFirstValue(ClaimTypes.Name) ?? User.FindFirstValue("name") ?? "Staff Member")
+            : null;
 
         var command = new ReopenConversationCommand(
             id,
             tenantId,
-            request.PatientId,
-            request.IsEmergencyConfirmed,
-            request.Reason);
+            request?.PatientId ?? Guid.Empty,
+            request?.IsEmergencyConfirmed ?? false,
+            request?.Reason ?? string.Empty,
+            staffId,
+            staffName,
+            facilityId);
 
         var result = await _mediator.Send(command, ct);
         return Ok(result);

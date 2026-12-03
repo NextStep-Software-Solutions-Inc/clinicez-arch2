@@ -11,7 +11,7 @@
  */
 
 import { originalDb, flushDatabaseSnapshot, ensureDatabaseReady } from './index';
-import { and, eq, ne, or } from 'drizzle-orm';
+import { and, eq, ne, notInArray, or } from 'drizzle-orm';
 import {
   patients,
   patientHomeCache,
@@ -45,6 +45,7 @@ import {
   type PatientSummary,
   type PatientNcdQuestionnaireDto,
 } from '../services/api/patientApi';
+import { normalizeAddressType } from '../utils/addressValidation';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -52,6 +53,27 @@ function toDate(iso: string | null | undefined): Date | null {
   if (!iso) return null;
   const d = new Date(iso);
   return isNaN(d.getTime()) ? null : d;
+}
+
+function parseStructuredNoteToken(notes: string | null | undefined, prefix: string): string | null {
+  if (!notes) return null;
+  const segments = notes.split(';');
+  const lowerPrefix = prefix.toLowerCase();
+  for (const segment of segments) {
+    const trimmed = segment.trim();
+    if (trimmed.toLowerCase().startsWith(lowerPrefix)) {
+      const value = trimmed.slice(prefix.length).trim();
+      return value.length > 0 ? value : null;
+    }
+  }
+  return null;
+}
+
+function parseStructuredNoteInt(notes: string | null | undefined, prefix: string): number | null {
+  const raw = parseStructuredNoteToken(notes, prefix);
+  if (!raw) return null;
+  const parsed = parseInt(raw, 10);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function now(): Date {
@@ -233,6 +255,76 @@ export async function reconcileListEntity<TItem extends { id: string; clientId?:
   }
 }
 
+const INACTIVE_SYNC_STATUSES = ['synced', 'rejected', 'dead'] as const;
+const INACTIVE_SYNC_STATUS_SET = new Set<string>(INACTIVE_SYNC_STATUSES);
+
+export interface SyncQueueScopeRow {
+  entityId?: string | null;
+  entityType?: string | null;
+  status?: string | null;
+  payloadJson?: string | null;
+}
+
+/**
+ * Computes active sync protection sets from `sync_queue` rows:
+ * - Ignores terminal/inactive rows (`synced`, `rejected`, `dead`).
+ * - Populates `pendingEntityIds` only with record-level IDs (`entityId`, `payload.id`,
+ *   `payload.clientId`), never child records' `payload.patientId`.
+ * - Tracks active `entityType`s belonging to `patientId` in `pendingEntityTypesForPatient`
+ *   so demographics and singleton protection are scoped strictly to matching mutations.
+ */
+export function computePendingSyncScope(
+  rows: SyncQueueScopeRow[],
+  patientId: string,
+): {
+  pendingEntityIds: Set<string>;
+  pendingEntityTypesForPatient: Set<string>;
+} {
+  const pendingEntityIds = new Set<string>();
+  const pendingEntityTypesForPatient = new Set<string>();
+
+  for (const q of rows) {
+    if (q.status && INACTIVE_SYNC_STATUS_SET.has(q.status)) {
+      continue;
+    }
+    if (q.entityId) {
+      pendingEntityIds.add(q.entityId);
+    }
+
+    let payload: Record<string, any> | null = null;
+    if (q.payloadJson) {
+      try {
+        payload = JSON.parse(q.payloadJson);
+      } catch {
+        payload = null;
+      }
+    }
+
+    if (payload) {
+      if (typeof payload.id === 'string' && payload.id) {
+        pendingEntityIds.add(payload.id);
+      }
+      if (typeof payload.clientId === 'string' && payload.clientId) {
+        pendingEntityIds.add(payload.clientId);
+      }
+    }
+
+    if (q.entityType) {
+      const matchesPatient =
+        q.entityId === patientId ||
+        payload?.patientId === patientId ||
+        payload?.id === patientId ||
+        payload?.clientId === patientId ||
+        !payload?.patientId;
+      if (matchesPatient) {
+        pendingEntityTypesForPatient.add(q.entityType);
+      }
+    }
+  }
+
+  return { pendingEntityIds, pendingEntityTypesForPatient };
+}
+
 /**
  * Hydrates all 22 ISyncable entity categories from a full-record API response
  * into local SQLite. Existing rows are reconciled; pending offline writes
@@ -250,36 +342,20 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       status: syncQueue.status,
       payloadJson: syncQueue.payloadJson,
     })
-    .from(syncQueue);
-  const pendingEntityIds = new Set<string>();
-  for (const q of pendingQueue) {
-    if (q.entityId) pendingEntityIds.add(q.entityId);
-    if (q.payloadJson) {
-      try {
-        const payload = JSON.parse(q.payloadJson);
-        if (payload.id) pendingEntityIds.add(payload.id);
-        if (payload.clientId) pendingEntityIds.add(payload.clientId);
-        if (payload.patientId) pendingEntityIds.add(payload.patientId);
-      } catch {
-        // ignore parse error
-      }
-    }
-  }
-  const hasPendingGovIds = pendingQueue.some(
-    (q) =>
-      q.entityType === 'patient_government_ids' &&
-      q.status !== 'synced' &&
-      q.status !== 'rejected' &&
-      q.status !== 'dead',
+    .from(syncQueue)
+    .where(notInArray(syncQueue.status, [...INACTIVE_SYNC_STATUSES]));
+  const { pendingEntityIds, pendingEntityTypesForPatient } = computePendingSyncScope(
+    pendingQueue,
+    patientId,
   );
 
   // 1. demographics
-  if (!pendingEntityIds.has(patientId)) {
+  if (!pendingEntityTypesForPatient.has('patient')) {
     await upsertPatientSummary(record.demographics);
   }
 
   // 2. government IDs: map the list of typed ID items into the singleton row
-  if (!pendingEntityIds.has(patientId) && !hasPendingGovIds) {
+  if (!pendingEntityTypesForPatient.has('patient_government_ids')) {
     const govIds = record.governmentIds || [];
     const existingRows = await originalDb
       .select()
@@ -385,7 +461,7 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
     (addr) => ({
       id: addr.id,
       patientId,
-      type: (['primary', 'secondary'].includes(addr.type) ? addr.type : 'primary') as 'primary' | 'secondary',
+      type: normalizeAddressType(addr.type, addr.isPrimary),
       houseStreet: addr.houseStreet ?? addr.street ?? null,
       barangay: addr.barangay ?? null,
       cityMunicipality: addr.cityMunicipality ?? addr.city ?? null,
@@ -611,7 +687,7 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
 
   // 13. social history (singleton)
   //     Local schema differs significantly — map best-effort
-  if (record.socialHistory && !pendingEntityIds.has(patientId)) {
+  if (record.socialHistory && !pendingEntityTypesForPatient.has('patient_social_history')) {
     const sh = record.socialHistory;
     let existingSh: any = null;
     try {
@@ -633,15 +709,19 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       else if (s.includes('current')) mappedSmokingStatus = 'Current';
     }
 
+    const parsedCaffeineUse = parseStructuredNoteToken(sh.occupationalHazards, 'Caffeine:');
+    const parsedDailyScreenTime = parseStructuredNoteToken(sh.occupationalHazards, 'Screen time:');
+    const parsedAlcoholLevel = parseStructuredNoteToken(sh.occupationalHazards, 'Alcohol level:');
+
     const row = {
       id: sh.id,
       patientId,
-      tobaccoStatus: mappedSmokingStatus ?? existingSh?.tobaccoStatus ?? 'Never',
+      tobaccoStatus: mappedSmokingStatus ?? existingSh?.tobaccoStatus ?? null,
       cigsPerDay: sh.cigsPerDay ?? existingSh?.cigsPerDay ?? null,
       packYears: sh.packYears ?? existingSh?.packYears ?? null,
       quitDate: sh.quitDate ?? existingSh?.quitDate ?? null,
       otherTobaccoProducts: sh.otherTobaccoProducts ?? existingSh?.otherTobaccoProducts ?? null,
-      alcoholUseLevel: sh.alcoholUse ?? existingSh?.alcoholUseLevel ?? null,
+      alcoholUseLevel: sh.alcoholUse ?? parsedAlcoholLevel ?? existingSh?.alcoholUseLevel ?? null,
       alcoholType: sh.alcoholType ?? existingSh?.alcoholType ?? null,
       alcoholFrequencyDaysPerWeek: sh.alcoholFrequencyDaysPerWeek ?? existingSh?.alcoholFrequencyDaysPerWeek ?? null,
       alcoholQuantityPerOccasion: sh.alcoholQuantityPerOccasion ?? existingSh?.alcoholQuantityPerOccasion ?? null,
@@ -658,8 +738,8 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       sleepQuality: (sh.sleepQuality as any) ?? existingSh?.sleepQuality ?? null,
       isSexuallyActive: sh.isSexuallyActive ?? existingSh?.isSexuallyActive ?? null,
       waterIntake: sh.waterIntake ?? existingSh?.waterIntake ?? null,
-      caffeineUse: existingSh?.caffeineUse ?? null,
-      dailyScreenTime: existingSh?.dailyScreenTime ?? null,
+      caffeineUse: parsedCaffeineUse ?? existingSh?.caffeineUse ?? null,
+      dailyScreenTime: parsedDailyScreenTime ?? existingSh?.dailyScreenTime ?? null,
       createdAt: existingSh?.createdAt ?? ts,
       updatedAt: toDate(sh.updatedAt) ?? ts,
       syncedAt: ts,
@@ -696,7 +776,7 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
   );
 
   // 15. occupation (singleton)  (local: occupation, employer, industry, workEnvironment, yearsInOccupation, hazardExposure)
-  if (record.occupation && !pendingEntityIds.has(patientId)) {
+  if (record.occupation && !pendingEntityTypesForPatient.has('patient_occupation')) {
     const occ = record.occupation;
     let existingOcc: any = null;
     try {
@@ -754,7 +834,7 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
 
   // 17. obstetric profile (singleton)
   //     Local schema uses: gravida, para, abortion, livingChildren, lmp, cycleLength, etc.
-  if (record.obstetricProfile && !pendingEntityIds.has(patientId)) {
+  if (record.obstetricProfile && !pendingEntityTypesForPatient.has('patient_obstetric_profile')) {
     const op = record.obstetricProfile;
     let existingOp: any = null;
     try {
@@ -768,8 +848,10 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       // Ignore query error
     }
 
-    let ageAtMenarche: number | null = null;
-    if (op.menarche) {
+    let ageAtMenarche: number | null =
+      parseStructuredNoteInt(op.notes, 'Age at menarche:')
+      ?? parseStructuredNoteInt(op.notes, 'Menarche age:');
+    if (ageAtMenarche === null && op.menarche) {
       const parsed = parseInt(op.menarche, 10);
       if (!isNaN(parsed)) {
         if (parsed > 0 && parsed < 100) {
@@ -786,6 +868,21 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       ageAtMenarche = existingOp.ageAtMenarche;
     }
 
+    const parsedCycleDuration = parseStructuredNoteInt(op.notes, 'Cycle duration:');
+    const parsedAgeAtMenopause = parseStructuredNoteInt(op.notes, 'Age at menopause:');
+    const parsedDysmenorrhea = parseStructuredNoteToken(op.notes, 'Dysmenorrhea:') as
+      | 'None'
+      | 'Mild'
+      | 'Moderate'
+      | 'Severe'
+      | null;
+    const resolvedDysmenorrhea = parsedDysmenorrhea
+      ?? (op.hasDysmenorrhea
+        ? ((existingOp?.dysmenorrheaSeverity && existingOp.dysmenorrheaSeverity !== 'None'
+            ? existingOp.dysmenorrheaSeverity
+            : 'Mild') as 'None' | 'Mild' | 'Moderate' | 'Severe')
+        : (existingOp?.dysmenorrheaSeverity ?? null));
+
     const row = {
       id: op.id,
       patientId,
@@ -796,11 +893,11 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       lmp: op.lastMenstrualPeriod ?? existingOp?.lmp ?? null,
       ageAtMenarche,
       cycleLength: op.menstrualCycleLengthDays ?? existingOp?.cycleLength ?? null,
-      cycleDuration: existingOp?.cycleDuration ?? null,
+      cycleDuration: parsedCycleDuration ?? existingOp?.cycleDuration ?? null,
       regularity: existingOp?.regularity ?? null,
-      dysmenorrheaSeverity: op.hasDysmenorrhea ? ('Mild' as const) : (existingOp?.dysmenorrheaSeverity ?? ('None' as const)),
+      dysmenorrheaSeverity: resolvedDysmenorrhea,
       menopausalStatus: existingOp?.menopausalStatus ?? null,
-      ageAtMenopause: existingOp?.ageAtMenopause ?? null,
+      ageAtMenopause: parsedAgeAtMenopause ?? existingOp?.ageAtMenopause ?? null,
       padsPerDay: existingOp?.padsPerDay ?? null,
       ageAtOnsetSexualActivity: existingOp?.ageAtOnsetSexualActivity ?? null,
       currentContraceptiveMethod: existingOp?.currentContraceptiveMethod ?? null,
@@ -867,7 +964,7 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
   );
 
   // 20. male reproductive (singleton)  (local: hasVasectomy, vasectomyDate, conditions)
-  if (record.maleReproductive && !pendingEntityIds.has(patientId)) {
+  if (record.maleReproductive && !pendingEntityTypesForPatient.has('patient_male_reproductive')) {
     const mr = record.maleReproductive;
     const row = {
       id: mr.id,
@@ -887,7 +984,7 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
   }
 
   // 21. dental & vision (singleton)  (local: dentistName, dentistClinic, orthodonticDevice, eyeDoctorName, correctiveLenses)
-  if (record.dentalVision && !pendingEntityIds.has(patientId)) {
+  if (record.dentalVision && !pendingEntityTypesForPatient.has('patient_dental_vision')) {
     const dv = record.dentalVision;
     const row = {
       id: dv.id,
@@ -911,16 +1008,17 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
   // 22. mental health profile (singleton)
   //     Local schema: hasPriorDiagnosis, providerName, providerSpecialty, providerClinic, psychotherapyStatus
   //     API DTO has more fields — map best-effort
-  if (record.mentalHealthProfile && !pendingEntityIds.has(patientId)) {
+  if (record.mentalHealthProfile && !pendingEntityTypesForPatient.has('patient_mental_health_profile')) {
     const mh = record.mentalHealthProfile;
     const statusMap: Record<string, 'Active' | 'Inactive' | 'None'> = {
       active: 'Active',
       inactive: 'Inactive',
       none: 'None',
     };
-    const mappedPsychotherapyStatus = mh.sessionFrequency?.toLowerCase() && statusMap[mh.sessionFrequency.toLowerCase()]
-      ? statusMap[mh.sessionFrequency.toLowerCase()]
-      : mh.therapistName ? 'Active' : 'None';
+    const rawSessionFreq = mh.sessionFrequency?.trim() || null;
+    const mappedPsychotherapyStatus = rawSessionFreq
+      ? (statusMap[rawSessionFreq.toLowerCase()] ?? rawSessionFreq)
+      : null;
 
     const row = {
       id: mh.id,
@@ -942,7 +1040,7 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
   }
 
   // 23. NCD Questionnaire (PhilHealth Yakap)
-  if (record.ncdQuestionnaire && !pendingEntityIds.has(patientId)) {
+  if (record.ncdQuestionnaire && !pendingEntityTypesForPatient.has('patient_ncd_questionnaire')) {
     await hydrateNcdQuestionnaire(patientId, record.ncdQuestionnaire);
   }
 

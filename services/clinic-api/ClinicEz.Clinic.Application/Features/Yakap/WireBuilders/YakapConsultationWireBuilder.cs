@@ -5,6 +5,7 @@ using System.Text.Json;
 using ClinicEz.Clinic.Application.Features.Yakap.DTOs;
 using ClinicEz.Clinic.Application.Features.Yakap.Services;
 using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Shared.Common;
 
 namespace ClinicEz.Clinic.Application.Features.Yakap.WireBuilders;
 
@@ -79,11 +80,11 @@ public sealed class YakapConsultationWireBuilder : IYakapWireBuilder<YakapConsul
             ["pConsultTime"] = enc.EncounterDate.ToString("HH:mm:ss"),
             ["pDoctorPan"] = context.DoctorPan ?? enc.DoctorPhilHealthPan ?? string.Empty,
             ["pDoctorPrc"] = context.DoctorPrc ?? enc.DoctorPrcLicense ?? string.Empty,
-            ["pChiefComplaint"] = !string.IsNullOrWhiteSpace(enc.Subjective) ? enc.Subjective.Trim() : (enc.PhilHealthOtherComplaint?.Trim() ?? string.Empty),
-            ["pSubjective"] = enc.Subjective?.Trim() ?? string.Empty,
-            ["pObjective"] = enc.Objective?.Trim() ?? string.Empty,
-            ["pAssessment"] = enc.Assessment?.Trim() ?? string.Empty,
-            ["pPlan"] = enc.Plan?.Trim() ?? string.Empty,
+            ["pChiefComplaint"] = MarkdownTextHelper.ToPlainTextOrNull(enc.Subjective) ?? MarkdownTextHelper.ToPlainText(enc.PhilHealthOtherComplaint),
+            ["pSubjective"] = MarkdownTextHelper.ToPlainText(enc.Subjective),
+            ["pObjective"] = MarkdownTextHelper.ToPlainText(enc.Objective),
+            ["pAssessment"] = MarkdownTextHelper.ToPlainText(enc.Assessment),
+            ["pPlan"] = MarkdownTextHelper.ToPlainText(enc.Plan),
             ["pDiagnoses"] = diagnoses!.Select(d => new Dictionary<string, object?>
             {
                 ["pIcdCode"] = d.Icd10Code?.Trim() ?? string.Empty,
@@ -149,10 +150,10 @@ public sealed class YakapConsultationWireBuilder : IYakapWireBuilder<YakapConsul
             ["diagnostic_services_flag"] = !string.IsNullOrWhiteSpace(enc.DiagnosticServicesOption) ? enc.DiagnosticServicesOption.Trim() : "N",
             ["medication_prescription_flag"] = hasPrescription ? "Y" : "N",
             ["referral_flag"] = enc.HasReferral ? "Y" : "N",
-            ["other_medical_advice_spec"] = enc.OtherMedicalAdviceSpec?.Trim(),
+            ["other_medical_advice_spec"] = MarkdownTextHelper.ToPlainTextOrNull(enc.OtherMedicalAdviceSpec),
             ["follow_up_flag"] = enc.HasFollowUp ? "Y" : "N",
             ["follow_up_on"] = enc.HasFollowUp ? followUpOn : null,
-            ["follow_up_reason"] = enc.HasFollowUp ? enc.FollowUpReason?.Trim() : null,
+            ["follow_up_reason"] = enc.HasFollowUp ? MarkdownTextHelper.ToPlainTextOrNull(enc.FollowUpReason) : null,
             ["follow_up_vaccine_name"] = enc.HasFollowUp ? enc.FollowUpVaccineName?.Trim() : null,
             ["follow_up_next_vaccine_date"] = enc.HasFollowUp ? enc.FollowUpVaccineNextDate?.ToString("MM/dd/yyyy") : null
         };

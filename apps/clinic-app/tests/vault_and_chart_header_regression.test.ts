@@ -187,8 +187,8 @@ describe('Consultation Chart Header & Vault Regression Tests', () => {
       path.resolve(__dirname, '../navigation/screens/Consultations.screen.tsx'),
       'utf8',
     );
-    expect(consultationsSource).toContain("{ id: 'vault', label: 'Doc Vault', icon: 'folder' }");
-    expect(consultationsSource).toContain("{ id: 'documents', label: 'Admin Vault', icon: 'scroll' }");
+    expect(consultationsSource).toContain("{ value: 'vault', label: 'Doc Vault', icon: 'folderOpen' }");
+    expect(consultationsSource).toContain("{ value: 'documents', label: 'Admin Vault', icon: 'fileBadge' }");
     expect(consultationsSource).toContain("activeChartTab === 'documents'");
     expect(consultationsSource).toContain('<AdministrativeDocumentsTab');
 

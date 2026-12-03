@@ -98,7 +98,8 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
     expect(reviewStepSrc.includes('Estimated Cost Breakdown')).toBe(true);
     expect(reviewStepSrc.includes('Total Patient Responsibility')).toBe(true);
     expect(reviewStepSrc.includes('Clinic EZ Guarantees')).toBe(true);
-    expect(reviewStepSrc.includes('SMS &amp; Calendar reminders')).toBe(true);
+    expect(reviewStepSrc.includes('Appointment reminders')).toBe(true);
+    expect(reviewStepSrc.includes('SMS')).toBe(false);
     expect(reviewStepSrc.includes('setInterval')).toBe(true);
   });
 
@@ -106,6 +107,7 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
     const confirmStepSrc = readAppFile('components/booking/BookingConfirmationStep.tsx');
     expect(confirmStepSrc.includes('STEP 3 OF 3 • COMPLETED')).toBe(true);
     expect(confirmStepSrc.includes('Appointment Confirmed!')).toBe(true);
+    expect(confirmStepSrc.includes('via SMS')).toBe(false);
     expect(confirmStepSrc.includes('Booking Ref')).toBe(true);
     expect(confirmStepSrc.includes('setStringAsync')).toBe(true);
     expect(confirmStepSrc.includes('Before Your Visit')).toBe(true);
@@ -246,8 +248,9 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
       // Newly introduced Instant Connect button is a no-op
       expect(src.includes("buttonLabel: 'Instant Connect'")).toBe(true);
       expect(src.includes('onPress: () => {}')).toBe(true);
-      // Prep Guide & Quick Connect are omitted (no-op) and Reschedule passes full params
-      expect(src.includes('onPrepGuidePress')).toBe(false);
+      // Prep Guide opens VisitPrepGuideModal; Quick Connect stays omitted; Reschedule passes full params
+      expect(src.includes('onPrepGuidePress={() => setPrepGuideAppointment(item)}')).toBe(true);
+      expect(src.includes('<VisitPrepGuideModal')).toBe(true);
       expect(src.includes('onQuickConnectPress')).toBe(false);
       expect(src.includes('clinicId: item.clinic.id')).toBe(true);
       expect(src.includes('currentScheduledAt: item.scheduledAt')).toBe(true);

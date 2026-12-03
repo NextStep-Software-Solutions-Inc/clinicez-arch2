@@ -1,8 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { Badge, ThemedText } from '@ui';
 import type { BadgeVariant } from '@ui';
-import { theme } from '@constants/theme';
+import { subscribeActiveTheme, theme } from '@constants/theme';
 import type { ClinicLabOrderRecord, RxPharmacyStatus } from '../../services/clinicService';
 import {
   describeLabOrderStage,
@@ -10,6 +10,11 @@ import {
   type StatusTone,
 } from '../../services/labResultReview';
 import { describeRxStage } from '../../services/rxStatus';
+
+function useActiveThemeSync() {
+  const [, setThemeVersion] = useState(0);
+  useEffect(() => subscribeActiveTheme(() => setThemeVersion((v) => v + 1)), []);
+}
 
 const TONE_VARIANTS: Record<StatusTone, BadgeVariant> = {
   neutral: 'neutral',
@@ -31,6 +36,7 @@ export interface ResultProvenanceBadgesProps {
 
 /** Source + verification badges for a lab result (e.g. "External lab" + "Unverified"). */
 export function ResultProvenanceBadges({ source, verificationState }: ResultProvenanceBadgesProps) {
+  useActiveThemeSync();
   const provenance = getResultProvenance(source, verificationState);
   const variant = toneToVariant(provenance.tone);
   return (
@@ -58,6 +64,7 @@ export interface LabOrderStageChipProps {
  * Renders nothing for legacy orders that have no stage, so callers keep showing the legacy `status`.
  */
 export function LabOrderStageChip({ order }: LabOrderStageChipProps) {
+  useActiveThemeSync();
   const display = describeLabOrderStage(order);
   if (!display) return null;
 
@@ -90,6 +97,7 @@ export interface RxStageChipProps {
  * Renders nothing until a pharmacy has reported a stage.
  */
 export function RxStageChip({ status }: RxStageChipProps) {
+  useActiveThemeSync();
   const display = describeRxStage(status);
   if (!display) return null;
 

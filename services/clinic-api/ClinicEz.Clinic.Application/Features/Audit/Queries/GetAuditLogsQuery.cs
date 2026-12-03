@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Features.Audit.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Interfaces;
@@ -111,6 +112,9 @@ public sealed class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery
                 (e.PatientPinMasked != null && e.PatientPinMasked.ToLower().Contains(term)));
         }
 
+        // Capture true filtered total BEFORE backward cursor pagination and page slicing
+        var totalCount = await query.CountAsync(cancellationToken);
+
         // 8. Backward Cursor Pagination using Before timestamp
         if (!string.IsNullOrWhiteSpace(request.Before))
         {
@@ -143,7 +147,7 @@ public sealed class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery
             Items: dtos,
             HasMore: hasMore,
             NextCursor: nextCursor,
-            TotalCount: dtos.Count);
+            TotalCount: totalCount);
     }
 
     public static ClinicAuditEntryDto MapToDto(AuditEntry entry) => new(
@@ -165,7 +169,7 @@ public sealed class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery
         PatientNameMasked: entry.PatientNameMasked,
         PatientPinMasked: entry.PatientPinMasked,
         Outcome: entry.Outcome,
-        Description: entry.Description,
+        Description: AuditRequestMetadataRegistry.SanitizeDescription(entry.Description, entry.PatientNameMasked),
         MetadataJson: entry.MetadataJson ?? "{}",
         CreatedAt: entry.CreatedAt);
 }

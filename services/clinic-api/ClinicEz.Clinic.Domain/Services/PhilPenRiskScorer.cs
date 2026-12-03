@@ -70,7 +70,7 @@ public static class PhilPenRiskScorer
         else if (input.AgeYears >= 40) points += 2;
 
         // Biological Sex & Smoking
-        if (input.Sex.Equals("Male", StringComparison.OrdinalIgnoreCase)) points += 1;
+        if (!string.IsNullOrWhiteSpace(input.Sex) && input.Sex.Trim().StartsWith("m", StringComparison.OrdinalIgnoreCase)) points += 1;
         if (input.IsSmoker) points += 3;
 
         // Diabetes / Glycemia
@@ -84,15 +84,15 @@ public static class PhilPenRiskScorer
         else if (input.SystolicBp >= 140) points += 3;
         else if (input.SystolicBp >= 130) points += 1;
 
-        // Cholesterol or BMI Fallback
+        // Cholesterol or BMI Fallback (treat <= 0 cholesterol as missing/unrecorded and fall back to BMI)
         bool usedBmiFallback = false;
-        if (input.TotalCholesterolMgDl.HasValue)
+        if (input.TotalCholesterolMgDl is > 0m)
         {
             if (input.TotalCholesterolMgDl.Value >= 280m) points += 5;
             else if (input.TotalCholesterolMgDl.Value >= 240m) points += 4;
             else if (input.TotalCholesterolMgDl.Value >= 200m) points += 2;
         }
-        else if (input.BodyMassIndex.HasValue)
+        else if (input.BodyMassIndex is > 0m)
         {
             usedBmiFallback = true;
             if (input.BodyMassIndex.Value >= 30m) points += 3;

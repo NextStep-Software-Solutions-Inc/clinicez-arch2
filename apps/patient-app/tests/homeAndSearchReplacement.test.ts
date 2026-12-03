@@ -43,6 +43,8 @@ describe('Patient Home & Dedicated Search Replacement Suite', () => {
     expect(extractInitials('Sarah Jenkins')).toBe('SJ');
     expect(extractInitials('David Chen')).toBe('DC');
     expect(extractInitials('Cher')).toBe('CH');
+    expect(extractInitials('Dr. Justine Mae Tabasan')).toBe('JT');
+    expect(extractInitials('Dr. Evelyn Reed, MD')).toBe('ER');
 
     const headerSrc = readAppFile('components/home/HomeHeader.tsx');
     expect(headerSrc.includes('outputRange: [0, 1]')).toBe(true);

@@ -81,6 +81,7 @@ public sealed class UpdateTriageVitalsCommandHandler : IRequestHandler<UpdateTri
     private readonly IUnitOfWork _unitOfWork;
     private readonly IClinicContext _clinicContext;
     private readonly IRepository<ClinicDispensingLog>? _dispensingLogRepository;
+    private readonly IRepository<StaffMember>? _staffRepository;
 
     public UpdateTriageVitalsCommandHandler(
         IRepository<QueueItem> queueRepository,
@@ -89,7 +90,8 @@ public sealed class UpdateTriageVitalsCommandHandler : IRequestHandler<UpdateTri
         IUnitOfWork unitOfWork,
         IClinicContext clinicContext,
         Application.Common.Interfaces.IWhoZScoreCalculator? zScoreCalculator = null,
-        IRepository<ClinicDispensingLog>? dispensingLogRepository = null)
+        IRepository<ClinicDispensingLog>? dispensingLogRepository = null,
+        IRepository<StaffMember>? staffRepository = null)
     {
         _queueRepository = queueRepository;
         _vitalsRepository = vitalsRepository;
@@ -98,6 +100,7 @@ public sealed class UpdateTriageVitalsCommandHandler : IRequestHandler<UpdateTri
         _clinicContext = clinicContext;
         _zScoreCalculator = zScoreCalculator;
         _dispensingLogRepository = dispensingLogRepository;
+        _staffRepository = staffRepository;
     }
 
     public async Task<TriageVitalsDto> Handle(UpdateTriageVitalsCommand request, CancellationToken cancellationToken)
@@ -242,10 +245,10 @@ public sealed class UpdateTriageVitalsCommandHandler : IRequestHandler<UpdateTri
                 {
                     var patient = await _patientRepository.Query(p => p.Id == queueItem.PatientId && p.ClinicId == _clinicContext.ClinicId)
                         .FirstOrDefaultAsync(cancellationToken);
-                    if (patient != null)
+                    if (patient?.DateOfBirth is { } dob)
                     {
                         var evaluation = _zScoreCalculator.Calculate(
-                            patient.DateOfBirth,
+                            dob,
                             patient.Sex.ToString(),
                             effectiveLengthHeight.Value,
                             effectiveWeight.Value,
@@ -333,11 +336,12 @@ public sealed class UpdateTriageVitalsCommandHandler : IRequestHandler<UpdateTri
             queueItem,
             vitals,
             request.DispensedItems,
-            cancellationToken);
+            cancellationToken,
+            _staffRepository ?? (_unitOfWork as IRepositoryProvider)?.GetRepository<StaffMember>());
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        return RecordTriageVitalsCommandHandler.MapToDto(vitals, queueItem, dispensedDtos);
+        return TriageVitalsMapper.ToDto(vitals, queueItem, dispensedDtos);
     }
 
     private static string? UpdateTextField(string? requestValue, string? existingValue)

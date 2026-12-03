@@ -6,13 +6,14 @@ import {
   Pressable,
   ViewStyle,
   StyleProp,
+  Platform,
 } from 'react-native';
 import Svg, {
   Path,
   G,
 } from 'react-native-svg';
-import { lightColors } from '@clinicez/design-tokens';
-import { theme } from '../../constants/theme';
+import { theme, type ThemeColor } from '../../constants/theme';
+import { useResolvedThemeColors } from '../../hooks/useResolvedThemeColors';
 import { TenderShare } from '../../services/clinicService';
 import ThemedText from '../ui/ThemedText';
 import Skeleton from '../ui/Skeleton';
@@ -38,30 +39,34 @@ export const formatPeso = (value: number | undefined | null): string => {
   })}`;
 };
 
-export const getTenderColor = (method: string): string => {
+export const getTenderColor = (
+  method: string,
+  paletteColors?: Record<ThemeColor, string>
+): string => {
+  const c = paletteColors ?? theme.colors;
   const normalized = (method || '').replace(/[\s_-]+/g, '').toLowerCase();
   if (normalized.includes('cash') && !normalized.includes('gcash')) {
-    return lightColors.success;
+    return c.success;
   }
   if (normalized.includes('gcash')) {
-    return lightColors.info;
+    return c.info;
   }
   if (normalized.includes('maya')) {
-    return lightColors.purple;
+    return c.purple;
   }
   if (normalized.includes('credit')) {
-    return lightColors.warning;
+    return c.warning;
   }
   if (normalized.includes('debit')) {
-    return lightColors.urgent;
+    return c.urgent;
   }
   if (normalized.includes('philhealth') || normalized.includes('konsulta')) {
-    return lightColors.routine;
+    return c.routine;
   }
   if (normalized.includes('hmo') || normalized.includes('insurance')) {
-    return lightColors.primaryDark;
+    return c.primaryDark;
   }
-  return lightColors.primary;
+  return c.primary;
 };
 
 function describeDonutSlice(
@@ -123,6 +128,7 @@ export default function TenderDonutChart({
   style,
 }: TenderDonutChartProps) {
   const { isCompact } = useBreakpoint();
+  const resolvedColors = useResolvedThemeColors();
   const [activeSliceIndex, setActiveSliceIndex] = useState<number | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(560);
 
@@ -180,7 +186,7 @@ export default function TenderDonutChart({
     return (
       <View testID={`${testID}-empty`} style={[styles.card, style]}>
         <EmptyState
-          icon="creditCard"
+          icon="billing"
           title="No Collections Recorded"
           description="No collections or payments recorded in this period"
           actionTitle={onRetry ? 'Refresh' : undefined}
@@ -214,7 +220,7 @@ export default function TenderDonutChart({
     const offset = isActive ? 6 : 0;
     const sliceCx = cx + Math.cos(midAngle) * offset;
     const sliceCy = cy + Math.sin(midAngle) * offset;
-    const color = getTenderColor(item.method);
+    const color = getTenderColor(item.method, resolvedColors);
 
     const path = describeDonutSlice(
       sliceCx,
@@ -275,10 +281,14 @@ export default function TenderDonutChart({
                   key={`slice-${s.index}`}
                   d={s.path}
                   fill={s.color}
-                  stroke={lightColors.surface}
+                  stroke={resolvedColors.surface}
                   strokeWidth={2}
-                  onPress={() => setActiveSliceIndex(s.index)}
-                  onPressIn={() => setActiveSliceIndex(s.index)}
+                  {...(Platform.OS === 'web'
+                    ? ({ onClick: () => setActiveSliceIndex(s.index) } as Record<string, unknown>)
+                    : {
+                        onPress: () => setActiveSliceIndex(s.index),
+                        onPressIn: () => setActiveSliceIndex(s.index),
+                      })}
                 />
               ))}
             </G>

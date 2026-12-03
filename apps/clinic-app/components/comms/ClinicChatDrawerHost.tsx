@@ -1,12 +1,27 @@
 import React, { useCallback, useMemo, useState, useEffect, useRef, useSyncExternalStore } from 'react';
-import { View, StyleSheet, Pressable, Platform, Modal, Animated, useWindowDimensions, type ViewStyle } from 'react-native';
+import {
+  View,
+  StyleSheet,
+  Pressable,
+  ScrollView,
+  Platform,
+  Animated,
+  KeyboardAvoidingView,
+  useWindowDimensions,
+  type ViewStyle,
+} from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import {
   useComms,
   useConversations,
   useTriageQueue,
 } from '@clinicez/comms-sdk/react';
-import { resolveConversationDisplayTitle } from '@clinicez/comms-sdk/core';
+import {
+  formatMessageCategory,
+  isConversationClosed,
+  resolveConversationDisplayTitle,
+  resolvePatientFacilityDisplayTitle,
+} from '@clinicez/comms-sdk/core';
 import {
   ChatDrawer,
   TriageQueueView,
@@ -14,8 +29,9 @@ import {
 import type {
   ChatDrawerItem,
   ConversationScopeFilter,
-  TriageDispositionPayload,
+  TriageDispositionExtendedPayload,
   TriageQueueItem,
+  TriageStaffOption,
 } from '@clinicez/comms-sdk/native-ui';
 import ClinicActiveThread from './ClinicActiveThread';
 import NewConversationModal from './NewConversationModal';
@@ -26,16 +42,136 @@ import { useStaff, formatStaffName } from '../../context/StaffContext';
 import { useClinic } from '../../context/ClinicContext';
 import { useBreakpoint } from '../../utils/useBreakpoint';
 import { getActiveThemeState, subscribeActiveTheme, theme } from '../../constants/theme';
+import { prefersReducedMotion } from '../../constants/motion';
 import { PERMISSIONS } from '../../constants/permissions';
 import { notify } from '../../utils/feedback';
 import { playMessageChime } from '../../utils/alertSounds';
 import ThemedText from '../ui/ThemedText';
 import Icon from '../ui/Icon';
 import Button from '../ui/Button';
+import Badge, { type BadgeVariant } from '../ui/Badge';
+import Chip, { type ChipTone } from '../ui/Chip';
+import Tabs, { type TabOption } from '../ui/Tabs';
+import SearchBar from '../ui/SearchBar';
+import Input from '../ui/Input';
+import Modal from '../ui/Modal';
+import EmptyState from '../ui/EmptyState';
+import ErrorState from '../ui/ErrorState';
+import {
+  ModalStackContext,
+  getActiveModalCount,
+  getTopModal,
+  useModalStack,
+} from '../ui/modalStack';
+import StaffAvatar, { findStaffAvatarUrl } from '../profile/StaffAvatar';
 
 function getActiveThemeSnapshot(): string {
   const s = getActiveThemeState();
   return `${s.brandColorHex}|${s.clinicBrandColorHex}|${s.userBrandColorHex ?? ''}|${s.scheme}`;
+}
+
+const ZERO_SAFE_INSETS = { top: 0, bottom: 0, left: 0, right: 0 };
+let useSafeInsetsHook: () => { top: number; bottom: number; left: number; right: number } = () => ZERO_SAFE_INSETS;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const safeInsetsMod = require('../../utils/useSafeInsets') as {
+    useSafeInsets?: () => { top: number; bottom: number; left: number; right: number };
+  };
+  if (typeof safeInsetsMod?.useSafeInsets === 'function') {
+    useSafeInsetsHook = safeInsetsMod.useSafeInsets;
+  }
+} catch {
+  // Fallback in headless unit tests where react-native-safe-area-context is not mocked
+}
+
+function LiveStatusRippleDot({
+  wrapStyle,
+  ringStyle,
+  dotStyle,
+}: {
+  wrapStyle: ViewStyle;
+  ringStyle: ViewStyle;
+  dotStyle: ViewStyle;
+}) {
+  const rippleAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (
+      prefersReducedMotion() ||
+      typeof Animated.loop !== 'function' ||
+      typeof Animated.sequence !== 'function' ||
+      typeof Animated.timing !== 'function'
+    ) {
+      return;
+    }
+
+    const animation = Animated.loop(
+      Animated.sequence([
+        Animated.timing(rippleAnim, {
+          toValue: 1,
+          duration: 1800,
+          useNativeDriver: Platform.OS !== 'web',
+        }),
+        Animated.timing(rippleAnim, {
+          toValue: 0,
+          duration: 0,
+          useNativeDriver: Platform.OS !== 'web',
+        }),
+        Animated.delay(500),
+      ]),
+    );
+    animation.start();
+    return () => {
+      animation.stop();
+    };
+  }, [rippleAnim]);
+
+  const canInterpolate = typeof rippleAnim.interpolate === 'function';
+  const ringScale = canInterpolate
+    ? rippleAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0.9, 2.2],
+      })
+    : 1;
+  const ringOpacity = canInterpolate
+    ? rippleAnim.interpolate({
+        inputRange: [0, 0.2, 1],
+        outputRange: [0.55, 0.4, 0],
+      })
+    : 0;
+
+  return (
+    <View
+      style={wrapStyle}
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel="Connected — live messaging active"
+      testID="comms-connected-dot"
+      {...(Platform.OS === 'web'
+        ? ({
+            title: 'Live messaging connected',
+            dataSet: {
+              slot: 'status-dot',
+              uiTooltip: 'Live messaging connected',
+              tooltipTrigger: 'always',
+              tooltipPlacement: 'bottom',
+            },
+          } as Record<string, unknown>)
+        : {})}
+    >
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          ringStyle,
+          {
+            opacity: ringOpacity as any,
+            transform: [{ scale: ringScale as any }],
+          },
+        ]}
+      />
+      <View style={dotStyle} />
+    </View>
+  );
 }
 
 export default function ClinicChatDrawerHost() {
@@ -52,6 +188,7 @@ export default function ClinicChatDrawerHost() {
   const { staff } = useStaff();
   const { facilityName, license } = useClinic();
   const { isWorkstation } = useBreakpoint();
+  const insets = useSafeInsetsHook();
   const comms = useComms();
   const status = comms?.status || 'connected';
   const reconnect = comms?.reconnect;
@@ -103,11 +240,23 @@ export default function ClinicChatDrawerHost() {
     }
     return conversations.reduce((sum, c) => {
       if (removedConversationIds.has(c.id)) return sum;
-      if (locallyArchivedIds.has(c.id) || c.status === 'Closed') return sum;
+      if (locallyArchivedIds.has(c.id) || isConversationClosed(c)) return sum;
       if (c.scope === 'StaffContext' && c.contextType === 'TeleconsultCall') return sum;
       return sum + (c.unreadCount ?? 0);
     }, 0);
   }, [conversations, unreadCount, removedConversationIds, locallyArchivedIds]);
+
+  const unreadConversationCount = useMemo(() => {
+    if (!Array.isArray(conversations) || conversations.length === 0) {
+      return 0;
+    }
+    return conversations.reduce((count, c) => {
+      if (removedConversationIds.has(c.id)) return count;
+      if (locallyArchivedIds.has(c.id) || isConversationClosed(c)) return count;
+      if (c.scope === 'StaffContext' && c.contextType === 'TeleconsultCall') return count;
+      return (c.unreadCount ?? 0) > 0 ? count + 1 : count;
+    }, 0);
+  }, [conversations, removedConversationIds, locallyArchivedIds]);
 
   const mutedConversationIds = useMemo(() => {
     const ids = new Set<string>();
@@ -142,12 +291,35 @@ export default function ClinicChatDrawerHost() {
     };
   }, [comms?.client, user?.id]);
 
-  // Mark active conversation read whenever it becomes selected in an open drawer
+  // Mark active conversation read once per (conversationId, lastMessageSeq) when selected in an open drawer
+  const lastMarkedReadRef = useRef<{ conversationId: string; lastMessageSeq: number } | null>(null);
+  const activeConversationLastSeq = useMemo(() => {
+    if (!activeConversationId) return 0;
+    const active = conversations.find((c) => c.id === activeConversationId);
+    return active?.lastSeq ?? 0;
+  }, [conversations, activeConversationId]);
+
   useEffect(() => {
-    if (isChatDrawerOpen && activeConversationId && typeof markConversationRead === 'function') {
+    if (!isChatDrawerOpen || !activeConversationId) {
+      lastMarkedReadRef.current = null;
+      return;
+    }
+    const prev = lastMarkedReadRef.current;
+    if (
+      prev &&
+      prev.conversationId === activeConversationId &&
+      prev.lastMessageSeq === activeConversationLastSeq
+    ) {
+      return;
+    }
+    lastMarkedReadRef.current = {
+      conversationId: activeConversationId,
+      lastMessageSeq: activeConversationLastSeq,
+    };
+    if (typeof markConversationRead === 'function') {
       void Promise.resolve(markConversationRead(activeConversationId)).catch(() => {});
     }
-  }, [isChatDrawerOpen, activeConversationId, markConversationRead]);
+  }, [isChatDrawerOpen, activeConversationId, activeConversationLastSeq, markConversationRead]);
 
   const {
     items: triageItems,
@@ -181,28 +353,35 @@ export default function ClinicChatDrawerHost() {
               // ignore
             }
           }
+          const headers = {
+            'Content-Type': 'application/json',
+            ...(ticket ? { Authorization: `Bearer ${ticket}` } : {}),
+          };
           const deleteRes = await fetch(`${cleanBase}/api/v1/comms/conversations/${id}`, {
             method: 'DELETE',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(ticket ? { Authorization: `Bearer ${ticket}` } : {}),
-            },
+            headers,
           });
           if (!deleteRes.ok) {
             // Fallback to close if DELETE is rejected
-            await fetch(`${cleanBase}/api/v1/comms/conversations/${id}/close`, {
+            const closeRes = await fetch(`${cleanBase}/api/v1/comms/conversations/${id}/close`, {
               method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(ticket ? { Authorization: `Bearer ${ticket}` } : {}),
-              },
+              headers,
               body: JSON.stringify({ notes: 'Deleted by clinician', tenantId: facilityId }),
             });
+            if (!closeRes.ok) {
+              throw new Error(`Server returned HTTP ${closeRes.status}`);
+            }
           }
         }
         await refreshConversations();
         notify.success('Conversation deleted.');
       } catch (err) {
+        setRemovedConversationIds((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
         console.warn('Failed to delete/close conversation on server:', err);
         notify.error('Failed to delete conversation on server.');
       }
@@ -265,9 +444,12 @@ export default function ClinicChatDrawerHost() {
       .filter((c) => {
         if (removedConversationIds.has(c.id)) return false;
         if (c.scope === 'StaffContext' && c.contextType === 'TeleconsultCall') return false;
-        const isArchived = c.status === 'Closed' || locallyArchivedIds.has(c.id);
+        const isArchived = isConversationClosed(c) || locallyArchivedIds.has(c.id);
         if (selectedScope === 'Archived') {
           if (!isArchived) return false;
+        } else if (selectedScope === 'Unread') {
+          if (isArchived) return false;
+          if ((c.unreadCount ?? 0) <= 0) return false;
         } else {
           if (isArchived) return false;
           if (selectedScope !== 'All' && c.scope !== selectedScope) return false;
@@ -284,8 +466,13 @@ export default function ClinicChatDrawerHost() {
               return match ? formatStaffName(match) : null;
             },
           ).toLowerCase();
+          const categoryLabel =
+            c.scope === 'PatientFacility' && c.category
+              ? formatMessageCategory(c.category, 'clinical').toLowerCase()
+              : '';
           return (
             displayTitle.includes(q) ||
+            Boolean(categoryLabel && categoryLabel.includes(q)) ||
             Boolean(c.title && c.title.toLowerCase().includes(q)) ||
             Boolean(c.lastMessageSnippet && c.lastMessageSnippet.toLowerCase().includes(q))
           );
@@ -293,7 +480,7 @@ export default function ClinicChatDrawerHost() {
         return true;
       })
       .map((c) => {
-        const isArchived = c.status === 'Closed' || locallyArchivedIds.has(c.id);
+        const isArchived = isConversationClosed(c) || locallyArchivedIds.has(c.id);
         return {
           id: c.id,
           scope: c.scope as ChatDrawerItem['scope'],
@@ -307,6 +494,10 @@ export default function ClinicChatDrawerHost() {
               return match ? formatStaffName(match) : null;
             },
           ),
+          subtitle:
+            c.scope === 'PatientFacility' && c.category
+              ? formatMessageCategory(c.category, 'clinical')
+              : undefined,
           lastMessageSnippet: c.lastMessageSnippet ?? undefined,
           lastMessageAtUtc: c.lastMessageAtUtc ?? undefined,
           unreadCount: c.unreadCount ?? 0,
@@ -329,15 +520,43 @@ export default function ClinicChatDrawerHost() {
     mutedConversationIds,
   ]);
 
+  const directPeerLookup = useMemo(() => {
+    const map = new Map<string, { staffId?: string | null; displayName?: string | null }>();
+    for (const c of conversations) {
+      if (c.scope !== 'Direct') continue;
+      const peer = c.participants?.find((p) => {
+        const pid = p.participantId || p.userId || p.id;
+        return Boolean(pid && pid !== user?.id);
+      });
+      map.set(c.id, {
+        staffId: peer?.participantId || peer?.userId || peer?.id || null,
+        displayName: peer?.displayName || c.title || null,
+      });
+    }
+    return map;
+  }, [conversations, user?.id]);
+
+  const triageStaffOptions: TriageStaffOption[] = useMemo(() => {
+    return staff
+      .filter((s) => s.isActive !== false)
+      .map((s) => ({
+        id: s.id,
+        name: formatStaffName(s),
+        role: s.roleName || s.role || null,
+        avatarUrl: s.avatarUrl ?? null,
+      }));
+  }, [staff]);
+
   const mappedTriageItems: TriageQueueItem[] = useMemo(() => {
     return triageItems.map((i) => ({
       conversationId: i.id,
       requestId: i.id,
       patientId: i.contextId || i.id,
-      patientNameMasked: i.patientFullName || i.title || 'Patient Inquiry',
+      patientNameMasked:
+        i.patientFullName || resolvePatientFacilityDisplayTitle(i, 'Patient Inquiry'),
       patientDobMasked: '',
       patientAgeGender: `${i.patientAge || 'Adult'} • ${i.patientSex || 'Patient'}`,
-      category: i.category || 'General',
+      category: formatMessageCategory(i.category || 'General', 'clinical'),
       contentText: i.lastMessageSnippet || 'Patient inquiry pending triage review.',
       priority: (i.priority as 'Emergency' | 'Urgent' | 'Routine') || 'Routine',
       status: (i.status as 'Submitted' | 'WithTriage' | 'Routed') || 'Submitted',
@@ -353,7 +572,7 @@ export default function ClinicChatDrawerHost() {
   }, [triageItems]);
 
   const handleExecuteDisposition = useCallback(
-    async (payload: TriageDispositionPayload) => {
+    async (payload: TriageDispositionExtendedPayload) => {
       try {
         if (payload.disposition === 'Answered') {
           await answerRequest(
@@ -375,24 +594,71 @@ export default function ClinicChatDrawerHost() {
           );
           notify.success('Inquiry disposition recorded: Declined.');
         } else if (payload.disposition === 'Routed') {
+          const routedStaffId = payload.routedStaffId || user?.id || 'staff';
+          const matchedStaff = staff.find((s) => s.id === routedStaffId);
+          const routedStaffName =
+            payload.routedStaffName ||
+            (matchedStaff ? formatStaffName(matchedStaff) : undefined) ||
+            (routedStaffId === user?.id ? user?.name : undefined) ||
+            'Attending Clinician';
           await routeToStaff(
             payload.conversationId,
-            payload.routedStaffId || user?.id || 'staff',
-            'Attending Clinician',
+            routedStaffId,
+            routedStaffName,
             payload.routedPriority || 'Routine',
             payload.replyText,
           );
-          notify.success('Inquiry routed to attending clinician.');
+          if (payload.routedStaffName || matchedStaff) {
+            notify.success(`Inquiry routed to ${routedStaffName}.`);
+          } else {
+            notify.success('Inquiry routed to attending clinician.');
+          }
         }
       } catch (err) {
         notify.error(err instanceof Error ? err.message : 'Failed to record triage disposition.');
       }
     },
-    [answerRequest, requestVisit, declineRequest, routeToStaff, user?.id],
+    [answerRequest, requestVisit, declineRequest, routeToStaff, staff, user?.id, user?.name],
   );
 
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: rawWindowHeight } = useWindowDimensions();
+  const windowHeight = Math.max(600, rawWindowHeight || 844);
   const [isMounted, setIsMounted] = useState(isChatDrawerOpen);
+  const [scopeScrollMetrics, setScopeScrollMetrics] = useState({
+    scrollX: 0,
+    viewportWidth: 0,
+    contentWidth: 0,
+  });
+
+  const drawerTabOptions = useMemo<ReadonlyArray<TabOption<'conversations' | 'triage'>>>(
+    () => [
+      {
+        value: 'conversations',
+        label: 'Conversations',
+        icon: 'message',
+        count:
+          activeUnreadCount > 0
+            ? activeUnreadCount > 99
+              ? '99+'
+              : activeUnreadCount
+            : undefined,
+        badgeVariant: 'primary',
+      },
+      {
+        value: 'triage',
+        label: 'Triage Requests',
+        icon: 'heartPulse',
+        count:
+          pendingTriageCount > 0
+            ? pendingTriageCount > 99
+              ? '99+'
+              : pendingTriageCount
+            : undefined,
+        badgeVariant: urgentTriageCount > 0 ? 'emergency' : 'primary',
+      },
+    ],
+    [activeUnreadCount, pendingTriageCount, urgentTriageCount],
+  );
 
   const slideAnim = useRef(new Animated.Value(isChatDrawerOpen ? 0 : 1)).current;
   const opacityAnim = useRef(new Animated.Value(isChatDrawerOpen ? 1 : 0)).current;
@@ -457,6 +723,45 @@ export default function ClinicChatDrawerHost() {
     });
   }, [closeChatDrawer, opacityAnim, slideAnim]);
 
+  const handleCloseRef = useRef(handleClose);
+  handleCloseRef.current = handleClose;
+
+  // Coordinate desktop drawer z-index and Escape priority with child modals via modalStack
+  const {
+    modalId: drawerModalId,
+    depth: drawerDepth,
+    zIndex: drawerZIndex,
+  } = useModalStack(Boolean(isWorkstation && isChatDrawerOpen), {
+    id: 'clinic-comms-drawer',
+    onClose: () => handleCloseRef.current(),
+  });
+
+  // Clean web Escape dismissal that respects open child modals (NewConversationModal, Rename, Action Menu, etc.)
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !isChatDrawerOpen || typeof window === 'undefined') {
+      return;
+    }
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+      if (isWorkstation) {
+        const top = getTopModal();
+        if (top && top.id !== drawerModalId) return;
+      } else if (getActiveModalCount() > 0) {
+        return;
+      }
+      if (typeof document !== 'undefined') {
+        const doc = document as Document & { webkitFullscreenElement?: Element | null };
+        if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+          return;
+        }
+      }
+      ev.preventDefault();
+      handleCloseRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isChatDrawerOpen, isWorkstation, drawerModalId]);
+
   const handleOpenPatientChart = useCallback(
     (patientId: string) => {
       handleClose();
@@ -508,7 +813,32 @@ export default function ClinicChatDrawerHost() {
     setIsNewConvModalOpen(true);
   }, []);
 
-  const handleToggleMaximize = useCallback(() => {
+  const handleToggleMaximize = useCallback((event?: any) => {
+    if (Platform.OS === 'web') {
+      const dismissFocusAndTooltip = () => {
+        try {
+          const target = event?.currentTarget as HTMLElement | undefined;
+          if (target && typeof target.blur === 'function') {
+            target.blur();
+          }
+          if (target && typeof target.dispatchEvent === 'function' && typeof Event === 'function') {
+            target.dispatchEvent(new Event('pointerout', { bubbles: true }));
+          }
+          if (typeof document !== 'undefined') {
+            const active = document.activeElement as HTMLElement | null;
+            if (active && typeof active.blur === 'function') {
+              active.blur();
+            }
+          }
+        } catch {
+          // Ignore web focus/tooltip cleanup edge cases
+        }
+      };
+      dismissFocusAndTooltip();
+      if (typeof setTimeout === 'function') {
+        setTimeout(dismissFocusAndTooltip, 0);
+      }
+    }
     setIsMaximized((prev) => !prev);
   }, []);
 
@@ -516,157 +846,127 @@ export default function ClinicChatDrawerHost() {
     return null;
   }
 
+  const connectionBadgeLabel =
+    status === 'connected'
+      ? 'Connected'
+      : status === 'connecting' || status === 'acquiring_ticket'
+      ? 'Connecting...'
+      : status === 'reconnecting' || isReconnecting || isManualReconnecting
+      ? 'Reconnecting...'
+      : 'Offline';
+
+  const connectionBadgeVariant: BadgeVariant =
+    status === 'connected'
+      ? 'success'
+      : isSpinning || status === 'reconnecting'
+      ? 'warning'
+      : 'emergency';
+
+  const connectionBadgeIcon =
+    status === 'connected'
+      ? 'checkCircle'
+      : isSpinning || status === 'reconnecting'
+      ? 'clock'
+      : 'alertCircle';
+
+  const canScrollScopesLeft = scopeScrollMetrics.scrollX > 4;
+  const canScrollScopesRight =
+    scopeScrollMetrics.contentWidth > scopeScrollMetrics.viewportWidth + 4
+      ? scopeScrollMetrics.contentWidth -
+          scopeScrollMetrics.viewportWidth -
+          scopeScrollMetrics.scrollX >
+        4
+      : scopeScrollMetrics.viewportWidth === 0;
+  const scopesFadeMask =
+    Platform.OS === 'web'
+      ? canScrollScopesLeft && canScrollScopesRight
+        ? 'linear-gradient(to right, transparent 0, black 20px, black calc(100% - 28px), transparent 100%)'
+        : canScrollScopesRight
+          ? 'linear-gradient(to right, black 0, black calc(100% - 28px), transparent 100%)'
+          : canScrollScopesLeft
+            ? 'linear-gradient(to right, transparent 0, black 20px, black 100%)'
+            : undefined
+      : undefined;
+  const scopesFadeStyle = scopesFadeMask
+    ? ({ maskImage: scopesFadeMask, WebkitMaskImage: scopesFadeMask } as unknown as ViewStyle)
+    : null;
+
   const drawerContent = (
     <View style={styles.drawerPane}>
       {/* Top Header Control Row */}
       <View style={styles.topControlRow}>
         <View style={styles.headerLeftGroup}>
-          <ThemedText variant="title" color={theme.colors.primary}>
+          <ThemedText variant="title" color={theme.colors.text}>
             Messages
           </ThemedText>
 
-          {/* Live Connection Indicator Pill & Manual Reconnect */}
-          <View style={styles.connectionGroup}>
-            <View
-              style={[
-                styles.connectionPill,
-                status === 'connected'
-                  ? styles.connectionPillConnected
-                  : isSpinning || status === 'reconnecting'
-                  ? styles.connectionPillReconnecting
-                  : styles.connectionPillOffline,
-              ]}
-            >
-              <View
-                style={[
-                  styles.connectionDot,
-                  status === 'connected'
-                    ? styles.connectionDotConnected
-                    : isSpinning || status === 'reconnecting'
-                    ? styles.connectionDotReconnecting
-                    : styles.connectionDotOffline,
-                ]}
-              />
-              <ThemedText
-                variant="captionBold"
-                color={
-                  status === 'connected'
-                    ? theme.colors.successText
-                    : status === 'reconnecting' || isReconnecting || isManualReconnecting || status === 'connecting' || status === 'acquiring_ticket'
-                    ? theme.colors.warningText
-                    : theme.colors.textMuted
-                }
-              >
-                {status === 'connected'
-                  ? 'Connected'
-                  : status === 'reconnecting' || isReconnecting || isManualReconnecting || status === 'connecting' || status === 'acquiring_ticket'
-                  ? 'Reconnecting...'
-                  : 'Offline'}
-              </ThemedText>
-            </View>
-
-            {/* Manual Reconnect Icon Button positioned right beside connection pill */}
-            <Button
-              variant="secondary"
+          {/* Quiet live green dot with ripple pulse when healthy; full semantic Badge when degraded */}
+          {status === 'connected' && !isSpinning ? (
+            <LiveStatusRippleDot
+              wrapStyle={styles.connectedStatusDotWrap}
+              ringStyle={styles.connectedStatusRipple}
+              dotStyle={styles.connectedStatusDot}
+            />
+          ) : (
+            <Badge
+              label={connectionBadgeLabel}
+              variant={connectionBadgeVariant}
               size="sm"
-              icon="refresh"
-              iconOnly
-              spinIcon={isSpinning}
-              loading={isManualReconnecting}
-              disabled={isManualReconnecting}
-              onPress={handleManualReconnect}
-              accessibilityLabel="Manual reconnect to clinic communications"
-            >
-              <Icon name="refresh" size={theme.sizes.iconSm} color={theme.colors.textSecondary} spin={isSpinning} />
-            </Button>
-          </View>
+              icon={connectionBadgeIcon}
+              tooltip={false}
+            />
+          )}
         </View>
 
         <View style={styles.headerActionsGroup}>
           <Button
-            variant="secondary"
+            variant="ghost"
+            size="sm"
+            icon="refresh"
+            iconOnly
+            spinIcon={isSpinning}
+            loading={isManualReconnecting}
+            disabled={isManualReconnecting}
+            onPress={handleManualReconnect}
+            tooltip="Reconnect & refresh messages"
+            tooltipPlacement="bottom"
+            accessibilityLabel="Manual reconnect to clinic communications"
+          />
+          <View style={styles.headerActionSeparator} accessible={false} />
+          <Button
+            variant="ghost"
             size="sm"
             icon={isMaximized ? 'minimize' : 'maximize'}
             iconOnly
+            tooltipPlacement="bottom"
             onPress={handleToggleMaximize}
             accessibilityLabel={isMaximized ? 'Collapse side panel' : 'Expand side panel'}
-          >
-            <Icon name={isMaximized ? 'minimize' : 'maximize'} size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-          </Button>
+          />
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
             icon="close"
             iconOnly
+            tooltipPlacement="bottom"
             onPress={handleClose}
             accessibilityLabel="Close communications panel"
-          >
-            <Icon name="close" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-          </Button>
+          />
         </View>
       </View>
 
-      {/* Segmented Dual-Tab Bar (rendered when no active thread and staff has triage permission) */}
+      {/* Canonical Segmented Dual-Tab Bar with Smooth Sliding Indicator */}
       {!activeConversationId && canViewTriage && (
-        <View style={styles.tabSegmentBar}>
-          <Pressable
-            onPress={() => setDrawerTab('conversations')}
-            style={[
-              styles.tabButton,
-              drawerTab === 'conversations' && styles.tabButtonActive,
-            ]}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: drawerTab === 'conversations' }}
-            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-          >
-            <View style={styles.tabBadgeRow}>
-              <ThemedText
-                variant="smallBold"
-                color={drawerTab === 'conversations' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                Conversations
-              </ThemedText>
-              {activeUnreadCount > 0 ? (
-                <View style={styles.tabUnreadBadge}>
-                  <ThemedText variant="badge" color={theme.colors.onPrimary}>
-                    {activeUnreadCount > 99 ? '99+' : activeUnreadCount}
-                  </ThemedText>
-                </View>
-              ) : null}
-            </View>
-          </Pressable>
-
-          <Pressable
-            onPress={() => setDrawerTab('triage')}
-            style={[
-              styles.tabButton,
-              drawerTab === 'triage' && styles.tabButtonActive,
-            ]}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: drawerTab === 'triage' }}
-            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-          >
-            <View style={styles.tabBadgeRow}>
-              <ThemedText
-                variant="smallBold"
-                color={drawerTab === 'triage' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                Triage Requests
-              </ThemedText>
-              {pendingTriageCount > 0 ? (
-                <View
-                  style={[
-                    styles.triageCountPill,
-                    urgentTriageCount > 0 && styles.triageCountPillUrgent,
-                  ]}
-                >
-                  <ThemedText variant="badge" color={theme.colors.onPrimary}>
-                    {pendingTriageCount > 99 ? '99+' : pendingTriageCount}
-                  </ThemedText>
-                </View>
-              ) : null}
-            </View>
-          </Pressable>
+        <View style={styles.drawerTabsContainer}>
+          <Tabs
+            variant="segmented"
+            size="md"
+            fullWidth
+            options={drawerTabOptions}
+            value={drawerTab}
+            onChange={setDrawerTab}
+            accessibilityLabel="Messaging sections"
+            testID="comms-drawer-section-tabs"
+          />
         </View>
       )}
 
@@ -677,11 +977,24 @@ export default function ClinicChatDrawerHost() {
             conversationId={activeConversationId}
             initialConversation={(() => {
               const found = conversations.find((c) => c.id === activeConversationId);
-              if (found && locallyArchivedIds.has(found.id) && found.status !== 'Closed') {
-                return { ...found, status: 'Closed' as const };
+              if (found && locallyArchivedIds.has(found.id) && !isConversationClosed(found)) {
+                return {
+                  ...found,
+                  status: 'Closed' as const,
+                  closedAtUtc: found.closedAtUtc ?? new Date().toISOString(),
+                };
               }
               return found;
             })()}
+            onReopenConversation={async (reopened) => {
+              setLocallyArchivedIds((prev) => {
+                if (!prev.has(reopened.id)) return prev;
+                const next = new Set(prev);
+                next.delete(reopened.id);
+                return next;
+              });
+              await Promise.allSettled([refreshConversations?.(), refreshTriage?.()]);
+            }}
             isMuted={mutedConversationIds.has(activeConversationId)}
             onToggleMute={async (nextMuted) => {
               if (nextMuted) {
@@ -700,11 +1013,263 @@ export default function ClinicChatDrawerHost() {
             currentUserId={user?.id || ''}
             onDeleteConversation={handleDeleteConversation}
             onCloseAndArchive={handleCloseAndArchive}
+            onConversationRenamed={() => {
+              void refreshConversations?.();
+            }}
+            skipAutoMarkRead
           />
         ) : drawerTab === 'triage' && canViewTriage ? (
           <TriageQueueView
             items={mappedTriageItems}
-            facilityName={facilityName || 'Clinic EZ'}
+            facilityName={facilityName}
+            staffOptions={triageStaffOptions}
+            renderStaffAvatar={(member) => (
+              <StaffAvatar
+                name={member.name}
+                avatarUrl={member.avatarUrl}
+                size={theme.sizes.controlSm}
+                tone="subtle"
+              />
+            )}
+            renderFilterBar={({ filters, activeFilter: currentFilter, onFilterChange: onSelectFilter, counts }) => (
+              <View style={styles.triageFilterBar}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.triageFilterScroll}
+                >
+                  {filters.map((filter) => {
+                    const chipTone: ChipTone =
+                      filter === 'Emergency'
+                        ? 'danger'
+                        : filter === 'Urgent'
+                          ? 'warning'
+                          : 'primary';
+                    const filterCount = counts[filter];
+                    return (
+                      <Chip
+                        key={filter}
+                        label={filter}
+                        size="sm"
+                        tone={chipTone}
+                        selected={currentFilter === filter}
+                        count={filter !== 'All' && filterCount > 0 ? filterCount : undefined}
+                        onPress={() => onSelectFilter(filter)}
+                        testID={`triage-filter-chip-${filter}`}
+                      />
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
+            renderEmptyState={({ facilityName: resolvedClinic, onRefresh: onTriageRefresh }) => (
+              <View style={styles.triageEmptyWrap}>
+                <EmptyState
+                  icon="checkCircle"
+                  title="Queue Clear - All caught up!"
+                  description={`Inbound patient inquiries for ${resolvedClinic} will appear here with live SLA countdowns.`}
+                  actionTitle="Refresh Queue"
+                  onAction={onTriageRefresh}
+                  style={styles.emptyStateCard}
+                />
+              </View>
+            )}
+            renderErrorState={({ error: errMessage, onRefresh: onTriageRefresh }) => (
+              <View style={styles.triageEmptyWrap}>
+                <ErrorState
+                  compact
+                  title="Triage Connection Error"
+                  message={errMessage}
+                  onRetry={onTriageRefresh}
+                  style={styles.emptyStateCard}
+                />
+              </View>
+            )}
+            renderCardActions={({ onAnswer, onNeedsVisit, onRoute, onDecline }) => (
+              <View style={styles.triageCardActions}>
+                <Button
+                  title="Answer"
+                  variant="primary"
+                  size="xs"
+                  onPress={onAnswer}
+                  accessibilityLabel="Answer inquiry"
+                  style={styles.triageActionBtn}
+                />
+                <Button
+                  title="Needs Visit"
+                  variant="outline"
+                  size="xs"
+                  onPress={onNeedsVisit}
+                  accessibilityLabel="Flag as needs visit"
+                  style={styles.triageActionBtn}
+                />
+                <Button
+                  title="Route"
+                  variant="secondary"
+                  size="xs"
+                  onPress={onRoute}
+                  accessibilityLabel="Route to provider"
+                  style={styles.triageActionBtn}
+                />
+                <Button
+                  title="Decline"
+                  variant="dangerGhost"
+                  size="xs"
+                  onPress={onDecline}
+                  accessibilityLabel="Decline inquiry"
+                  style={styles.triageActionBtn}
+                />
+              </View>
+            )}
+            renderDispositionModal={(m) => (
+              <Modal
+                visible={m.visible}
+                onClose={m.onClose}
+                title={
+                  m.mode === 'Answer'
+                    ? 'Answer Patient Inquiry'
+                    : m.mode === 'Decline'
+                      ? 'Decline Inquiry'
+                      : 'Route Inquiry to Care Team'
+                }
+                subtitle={
+                  m.mode === 'Answer'
+                    ? 'Send a direct clinical reply to the patient.'
+                    : m.mode === 'Decline'
+                      ? 'Select a mandatory reason code before declining this request.'
+                      : 'Assign this triage inquiry to a colleague on your care team.'
+                }
+                maxWidth={520}
+                footer={
+                  <View style={styles.modalFooterRow}>
+                    <Button
+                      title="Cancel"
+                      variant="outline"
+                      onPress={m.onClose}
+                      disabled={m.isSubmitting}
+                    />
+                    <Button
+                      title={m.isSubmitting ? 'Submitting...' : 'Confirm Decision'}
+                      variant={m.mode === 'Decline' ? 'danger' : 'primary'}
+                      loading={m.isSubmitting}
+                      disabled={m.isSubmitting}
+                      onPress={() => {
+                        void m.onSubmit();
+                      }}
+                    />
+                  </View>
+                }
+              >
+                <View style={styles.dispositionModalBody}>
+                  {m.mode === 'Answer' ? (
+                    <Input
+                      label="Clinical Response"
+                      value={m.replyText}
+                      onChangeText={m.onChangeReplyText}
+                      placeholder="Type public clinical response..."
+                      multiline
+                      numberOfLines={4}
+                    />
+                  ) : null}
+
+                  {m.mode === 'Decline' ? (
+                    <View style={styles.dispositionSection}>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>
+                        Reason Code
+                      </ThemedText>
+                      <View style={styles.declineChipsWrap}>
+                        {m.declineReasons.map((reason) => (
+                          <Chip
+                            key={reason.code}
+                            label={reason.label}
+                            size="sm"
+                            tone="danger"
+                            selected={m.declineReason === reason.code}
+                            onPress={() => m.onChangeDeclineReason(reason.code)}
+                          />
+                        ))}
+                      </View>
+                      <Input
+                        label="Internal Notes (Optional)"
+                        value={m.declineNotes}
+                        onChangeText={m.onChangeDeclineNotes}
+                        placeholder="Optional internal decline notes..."
+                        multiline
+                        numberOfLines={2}
+                      />
+                    </View>
+                  ) : null}
+
+                  {m.mode === 'Route' ? (
+                    m.staffOptions.length > 0 ? (
+                      <View style={styles.dispositionSection}>
+                        <ThemedText variant="smallBold" color={theme.colors.text}>
+                          Select Colleague
+                        </ThemedText>
+                        {m.staffOptions.length > 5 ? (
+                          <SearchBar
+                            size="sm"
+                            value={m.routeStaffSearch}
+                            onChangeText={m.onChangeRouteStaffSearch}
+                            placeholder="Filter colleagues by name or role..."
+                            accessibilityLabel="Filter colleagues"
+                          />
+                        ) : null}
+                        <ScrollView style={styles.routeColleagueList} nestedScrollEnabled>
+                          {m.filteredStaffOptions.length === 0 ? (
+                            <View style={styles.routeEmptyColleague}>
+                              <ThemedText variant="small" color={theme.colors.textMuted}>
+                                No matching colleagues found.
+                              </ThemedText>
+                            </View>
+                          ) : (
+                            m.filteredStaffOptions.map((member) => {
+                              const isSelected = m.selectedRouteStaffId === member.id;
+                              return (
+                                <Pressable
+                                  key={member.id}
+                                  testID={`route-staff-option-${member.id}`}
+                                  onPress={() => m.onSelectRouteStaffId(member.id)}
+                                  style={[
+                                    styles.routeColleagueRow,
+                                    isSelected && styles.routeColleagueRowSelected,
+                                  ]}
+                                  accessibilityRole="button"
+                                  accessibilityState={{ selected: isSelected }}
+                                  accessibilityLabel={`Route to ${member.name}${member.role ? `, ${member.role}` : ''}`}
+                                >
+                                  <StaffAvatar
+                                    name={member.name}
+                                    avatarUrl={member.avatarUrl}
+                                    size={theme.sizes.controlSm}
+                                    tone="subtle"
+                                  />
+                                  <View style={styles.routeColleagueInfo}>
+                                    <ThemedText variant="bodyBold" color={theme.colors.text} numberOfLines={1}>
+                                      {member.name}
+                                    </ThemedText>
+                                    {member.role ? (
+                                      <Badge label={member.role} size="xs" variant="neutral" />
+                                    ) : null}
+                                  </View>
+                                  {isSelected ? (
+                                    <Icon name="check" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                                  ) : null}
+                                </Pressable>
+                              );
+                            })
+                          )}
+                        </ScrollView>
+                      </View>
+                    ) : (
+                      <ThemedText variant="body" color={theme.colors.textSecondary}>
+                        This inquiry will be assigned to the facility care team queue with priority.
+                      </ThemedText>
+                    )
+                  ) : null}
+                </View>
+              </Modal>
+            )}
             onExecuteDisposition={handleExecuteDisposition}
             onRefresh={refreshTriage}
             onSelectCard={(conversationId) => setActiveConversationId(conversationId)}
@@ -721,6 +1286,7 @@ export default function ClinicChatDrawerHost() {
             onSelectConversation={(id) => setActiveConversationId(id)}
             selectedScope={selectedScope}
             onSelectScope={(scope) => setSelectedScope(scope)}
+            unreadFilterCount={unreadConversationCount}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             connectionState={connectionStateDisplay}
@@ -728,13 +1294,124 @@ export default function ClinicChatDrawerHost() {
             error={error ? error.message : null}
             onNewConversation={handleNewConversation}
             colors={resolvedCommsColors}
+            style={styles.embeddedDrawer}
+            renderSearchBar={({ value, onChangeText, placeholder }) => (
+              <SearchBar
+                size="sm"
+                value={value}
+                onChangeText={onChangeText}
+                placeholder={placeholder}
+                accessibilityLabel="Search conversations"
+                containerStyle={styles.drawerSearchBar}
+              />
+            )}
+            renderNewButton={({ onPress }) => (
+              <Button
+                title="New"
+                icon="plus"
+                variant="primary"
+                size="sm"
+                onPress={onPress}
+                accessibilityLabel="New conversation"
+              />
+            )}
+            renderScopeFilters={({ scopes, selectedScope: activeScope, onSelectScope: selectScope, unreadCount: unreadTotal }) => (
+              <View
+                style={[styles.scopesFadeWrap, scopesFadeStyle]}
+                onLayout={(event) => {
+                  const w = event?.nativeEvent?.layout?.width ?? 0;
+                  if (w > 0) {
+                    setScopeScrollMetrics((prev) =>
+                      Math.abs(prev.viewportWidth - w) < 1 ? prev : { ...prev, viewportWidth: w },
+                    );
+                  }
+                }}
+              >
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.scopeChipsScroll}
+                  scrollEventThrottle={16}
+                  onScroll={(event) => {
+                    const nextX = Math.max(0, event?.nativeEvent?.contentOffset?.x ?? 0);
+                    setScopeScrollMetrics((prev) =>
+                      Math.abs(prev.scrollX - nextX) < 1 ? prev : { ...prev, scrollX: nextX },
+                    );
+                  }}
+                  onContentSizeChange={(w) => {
+                    if (w > 0) {
+                      setScopeScrollMetrics((prev) =>
+                        Math.abs(prev.contentWidth - w) < 1 ? prev : { ...prev, contentWidth: w },
+                      );
+                    }
+                  }}
+                >
+                  {scopes.map((scope) => {
+                    const isSelected = activeScope === scope;
+                    const displayUnread = unreadTotal > 99 ? '99+' : unreadTotal;
+                    const label =
+                      scope === 'PatientFacility'
+                        ? 'Triage'
+                        : scope === 'StaffContext'
+                          ? 'Care Team'
+                          : scope;
+                    const a11yLabel =
+                      scope === 'Unread' && unreadTotal > 0
+                        ? `Unread (${displayUnread})`
+                        : label;
+                    return (
+                      <Chip
+                        key={scope}
+                        label={label}
+                        size="sm"
+                        selected={isSelected}
+                        count={scope === 'Unread' && unreadTotal > 0 ? displayUnread : undefined}
+                        onPress={() => selectScope(scope)}
+                        testID={`scope-chip-${scope}`}
+                        accessibilityLabel={a11yLabel}
+                      />
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
+            renderErrorState={({ error: errMessage }) => (
+              <View style={styles.triageEmptyWrap}>
+                <ErrorState
+                  compact
+                  title="Unable to Load Conversations"
+                  message={errMessage}
+                  onRetry={() => {
+                    void refreshConversations?.();
+                  }}
+                  style={styles.emptyStateCard}
+                />
+              </View>
+            )}
             renderSearchIcon={() => (
               <Icon name="search" size={16} color={theme.colors.textMuted} />
             )}
+            renderAvatar={(item) => {
+              if (item.scope !== 'Direct') return null;
+              const peer = directPeerLookup.get(item.id);
+              const avatarUrl = findStaffAvatarUrl(
+                staff,
+                peer?.staffId,
+                peer?.displayName || item.title,
+              );
+              return (
+                <StaffAvatar
+                  name={item.title}
+                  avatarUrl={avatarUrl}
+                  size={36}
+                  tone="subtle"
+                />
+              );
+            }}
             renderScopeIcon={(scope) => {
               switch (scope) {
                 case 'Direct':
-                  return null; // Monogram initials rendered by ChatDrawer
+                  return null; // Handled by renderAvatar with StaffAvatar
                 case 'StaffContext':
                   return <Icon name="users" size={16} color={theme.colors.primary} />;
                 case 'Facility':
@@ -747,37 +1424,36 @@ export default function ClinicChatDrawerHost() {
             }}
             renderEmptyState={() =>
               selectedScope === 'Archived' ? (
-                <View style={styles.emptyContainer}>
-                  <View style={styles.emptyArchivedIconBadge}>
-                    <Icon name="archive" size={28} color={theme.colors.textMuted} />
-                  </View>
-                  <ThemedText variant="bodyBold" style={styles.emptyTitle}>
-                    No Archived Conversations
-                  </ThemedText>
-                  <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.emptySubtitle}>
-                    {searchQuery.trim()
+                <EmptyState
+                  icon="archive"
+                  title="No Archived Conversations"
+                  description={
+                    searchQuery.trim()
                       ? 'No archived conversations match your search.'
-                      : 'Closed and archived conversations will appear here.'}
-                  </ThemedText>
-                </View>
+                      : 'Closed and archived conversations will appear here.'
+                  }
+                  style={styles.emptyStateCard}
+                />
+              ) : selectedScope === 'Unread' ? (
+                <EmptyState
+                  icon="checkCircle"
+                  title="No Unread Conversations"
+                  description={
+                    searchQuery.trim()
+                      ? 'No unread conversations match your search.'
+                      : 'You are all caught up. No unread conversations.'
+                  }
+                  style={styles.emptyStateCard}
+                />
               ) : (
-                <View style={styles.emptyContainer}>
-                  <View style={styles.emptyIconBadge}>
-                    <Icon name="message" size={28} color={theme.colors.primary} />
-                  </View>
-                  <ThemedText variant="bodyBold" style={styles.emptyTitle}>
-                    No Conversations
-                  </ThemedText>
-                  <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.emptySubtitle}>
-                    No messages match your selected filter.
-                  </ThemedText>
-                  <Button
-                    title="Start Conversation"
-                    variant="primary"
-                    onPress={handleNewConversation}
-                    style={styles.emptyButton}
-                  />
-                </View>
+                <EmptyState
+                  icon="message"
+                  title="No Conversations"
+                  description="No messages match your selected filter."
+                  actionTitle="Start Conversation"
+                  onAction={handleNewConversation}
+                  style={styles.emptyStateCard}
+                />
               )
             }
           />
@@ -827,50 +1503,93 @@ export default function ClinicChatDrawerHost() {
   });
   const slideX = slideAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, Math.min(windowWidth, 500)],
+    outputRange: [0, isMaximized ? windowWidth : Math.min(windowWidth, 500)],
   });
 
   // If workstation, render as an overlay docked to the right edge with slide and width expansion
   if (isWorkstation) {
     return (
-      <View style={styles.desktopOverlay}>
-        <Animated.View style={[styles.backdrop, { opacity: opacityAnim }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
-        </Animated.View>
-        <Animated.View
-          style={[
-            styles.dockedPanel,
-            {
-              width: animatedWidth,
-              transform: [{ translateX: slideX }],
-            },
-          ]}
-        >
-          {drawerContent}
-        </Animated.View>
-      </View>
+      <ModalStackContext.Provider
+        value={{
+          parentDepth: drawerDepth,
+          parentModalId: drawerModalId,
+          parentZIndex: drawerZIndex,
+        }}
+      >
+        <View style={[styles.desktopOverlay, { zIndex: drawerZIndex }]}>
+          <Animated.View style={[styles.backdrop, { opacity: opacityAnim }]}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={handleClose}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss messages backdrop"
+            />
+          </Animated.View>
+          <Animated.View
+            accessibilityRole={'dialog' as any}
+            accessibilityLabel="Clinic Messages"
+            {...(Platform.OS === 'web'
+              ? ({ role: 'dialog', 'aria-modal': true, 'aria-label': 'Clinic Messages' } as Record<string, unknown>)
+              : {})}
+            style={[
+              styles.dockedPanel,
+              {
+                width: animatedWidth,
+                transform: [{ translateX: slideX }],
+              },
+            ]}
+          >
+            {drawerContent}
+          </Animated.View>
+        </View>
+      </ModalStackContext.Provider>
     );
   }
 
-  // Mobile / compact: use modal
+  // Mobile / compact: canonical raw Modal bottom sheet with 85% <-> 100% expand and safe-area / keyboard ergonomics
+  const slideY = slideAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, windowHeight],
+  });
+
   return (
-    <Modal visible={isChatDrawerOpen} animationType="slide" transparent onRequestClose={handleClose}>
-      <View style={styles.mobileModalContainer}>
+    <Modal
+      raw
+      visible={isMounted || isChatDrawerOpen}
+      onClose={handleClose}
+      animationType="none"
+      transparent
+      zIndex={10000}
+    >
+      <KeyboardAvoidingView
+        style={styles.mobileModalContainer}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
         <Animated.View style={[styles.backdrop, { opacity: opacityAnim }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={handleClose}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss messages backdrop"
+          />
         </Animated.View>
         <Animated.View
+          accessibilityRole={'dialog' as any}
+          accessibilityLabel="Clinic Messages"
+          {...(Platform.OS === 'web'
+            ? ({ role: 'dialog', 'aria-modal': true, 'aria-label': 'Clinic Messages' } as Record<string, unknown>)
+            : {})}
           style={[
             styles.mobilePanel,
-            {
-              width: animatedWidth,
-              transform: [{ translateX: slideX }],
-            },
+            isMaximized && styles.mobilePanelMaximized,
+            isMaximized && insets.top > 0 && { paddingTop: insets.top },
+            insets.bottom > 0 && { paddingBottom: insets.bottom },
+            { transform: [{ translateY: slideY }] },
           ]}
         >
           {drawerContent}
         </Animated.View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -911,11 +1630,17 @@ function createStyles() {
       justifyContent: 'flex-end',
     },
     mobilePanel: {
+      width: '100%',
       height: '85%',
       backgroundColor: theme.colors.surface,
       borderTopLeftRadius: theme.radii.lg,
       borderTopRightRadius: theme.radii.lg,
       overflow: 'hidden',
+      ...(Platform.OS === 'web'
+        ? ({
+            transition: 'height 240ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 240ms ease',
+          } as unknown as ViewStyle)
+        : {}),
     },
     mobilePanelMaximized: {
       height: '100%',
@@ -932,10 +1657,12 @@ function createStyles() {
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
+      paddingTop: theme.spacing.md,
+      paddingBottom: theme.spacing.md,
+      minHeight: 56,
       borderBottomWidth: theme.sizes.borderWidth,
       borderBottomColor: theme.colors.border,
-      backgroundColor: theme.colors.surfaceSubtle,
+      backgroundColor: theme.colors.surface,
       gap: theme.spacing.xs,
     },
     headerLeftGroup: {
@@ -945,146 +1672,144 @@ function createStyles() {
       flex: 1,
       flexWrap: 'wrap',
     },
-    connectionGroup: {
-      flexDirection: 'row',
+    connectedStatusDotWrap: {
+      width: 20,
+      height: 20,
       alignItems: 'center',
-      gap: theme.spacing.xs,
+      justifyContent: 'center',
+      position: 'relative',
     },
-    connectionPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 10,
-      paddingVertical: 3,
+    connectedStatusRipple: {
+      position: 'absolute',
+      width: 10,
+      height: 10,
       borderRadius: theme.radii.full,
-      borderWidth: theme.sizes.borderWidth,
-      gap: 6,
+      backgroundColor: theme.colors.success,
     },
-    connectionPillConnected: {
-      backgroundColor: theme.colors.surface,
-      borderColor: theme.colors.borderLight,
-    },
-    connectionPillReconnecting: {
-      backgroundColor: theme.colors.surface,
-      borderColor: theme.colors.warningBorder,
-    },
-    connectionPillOffline: {
-      backgroundColor: theme.colors.surface,
-      borderColor: theme.colors.emergencyBorder,
-    },
-    connectionDot: {
-      width: 7,
-      height: 7,
+    connectedStatusDot: {
+      width: 8,
+      height: 8,
       borderRadius: theme.radii.full,
-    },
-    connectionDotConnected: {
-      backgroundColor: theme.colors.successText,
-    },
-    connectionDotReconnecting: {
-      backgroundColor: theme.colors.warning,
-    },
-    connectionDotOffline: {
-      backgroundColor: theme.colors.emergency,
+      backgroundColor: theme.colors.success,
     },
     headerActionsGroup: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
     },
-    tabSegmentBar: {
+    headerActionSeparator: {
+      width: theme.sizes.borderWidth,
+      height: 18,
+      backgroundColor: theme.colors.border,
+      marginHorizontal: 2,
+    },
+    drawerTabsContainer: {
+      paddingHorizontal: theme.spacing.md,
+      paddingTop: theme.spacing.sm,
+      paddingBottom: theme.spacing.xs,
+      backgroundColor: theme.colors.surface,
+    },
+    embeddedDrawer: {
+      borderRightWidth: 0,
+    },
+    drawerSearchBar: {
+      flex: 1,
+    },
+    scopesFadeWrap: {
+      width: '100%',
+      overflow: 'hidden',
+    },
+    scopeChipsScroll: {
       flexDirection: 'row',
       alignItems: 'center',
-      marginHorizontal: theme.spacing.md,
-      marginVertical: theme.spacing.xs,
-      padding: 3,
-      backgroundColor: theme.colors.surfaceSubtle,
-      borderRadius: theme.radii.lg,
-      borderWidth: theme.sizes.borderWidth,
-      borderColor: theme.colors.borderLight,
+      gap: theme.spacing.xs,
+      paddingRight: theme.spacing.lg,
+      paddingVertical: 2,
+    },
+    triageFilterBar: {
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.sm,
+      backgroundColor: theme.colors.surface,
+      borderBottomWidth: theme.sizes.borderWidth,
+      borderBottomColor: theme.colors.border,
+    },
+    triageFilterScroll: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+      paddingRight: theme.spacing.md,
+    },
+    triageEmptyWrap: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: theme.spacing.lg,
+      gap: theme.spacing.sm,
+    },
+    triageCardActions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+      marginTop: theme.spacing.sm,
+    },
+    triageActionBtn: {
+      flexGrow: 1,
+    },
+    modalFooterRow: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      alignItems: 'center',
+      gap: theme.spacing.sm,
+    },
+    dispositionModalBody: {
+      gap: theme.spacing.md,
+    },
+    dispositionSection: {
+      gap: theme.spacing.sm,
+    },
+    declineChipsWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
       gap: theme.spacing.xs,
     },
-    tabButton: {
-      flex: 1,
-      paddingVertical: theme.spacing.xs,
-      paddingHorizontal: theme.spacing.md,
-      minHeight: 38,
-      justifyContent: 'center',
-      alignItems: 'center',
-      borderRadius: theme.radii.md,
-      backgroundColor: theme.colors.transparent,
+    routeColleagueList: {
+      maxHeight: 220,
       borderWidth: theme.sizes.borderWidth,
-      borderColor: theme.colors.transparent,
+      borderColor: theme.colors.border,
+      borderRadius: theme.radii.md,
+      backgroundColor: theme.colors.surface,
+    },
+    routeEmptyColleague: {
+      padding: theme.spacing.md,
+      alignItems: 'center',
+    },
+    routeColleagueRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.sm,
+      borderBottomWidth: theme.sizes.borderWidth,
+      borderBottomColor: theme.colors.borderLight,
       ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as ViewStyle) : {}),
     },
-    tabButtonActive: {
-      backgroundColor: theme.colors.primaryLight,
-      borderColor: theme.colors.primaryBorder,
-      ...theme.shadows.brandSubtle,
+    routeColleagueRowSelected: {
+      backgroundColor: theme.colors.primarySubtle,
     },
-    tabBadgeRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: theme.spacing.xs,
-    },
-    tabUnreadBadge: {
-      backgroundColor: theme.colors.primary,
-      paddingHorizontal: 5,
-      minWidth: 16,
-      height: 16,
-      borderRadius: theme.radii.full,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    triageCountPill: {
-      backgroundColor: theme.colors.urgent,
-      paddingHorizontal: 5,
-      minWidth: 16,
-      height: 16,
-      borderRadius: theme.radii.full,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    triageCountPillUrgent: {
-      backgroundColor: theme.colors.emergency,
+    routeColleagueInfo: {
+      flex: 1,
+      minWidth: 0,
+      gap: 2,
+      alignItems: 'flex-start',
     },
     drawerBody: {
       flex: 1,
     },
-    emptyContainer: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: theme.spacing.xl,
-    },
-    emptyIconBadge: {
-      width: 56,
-      height: 56,
-      borderRadius: theme.radii.full,
-      backgroundColor: theme.colors.primaryLight,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: theme.spacing.md,
-    },
-    emptyArchivedIconBadge: {
-      width: 56,
-      height: 56,
-      borderRadius: theme.radii.full,
-      backgroundColor: theme.colors.surfaceSubtle,
-      borderWidth: theme.sizes.borderWidth,
-      borderColor: theme.colors.border,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: theme.spacing.md,
-    },
-    emptyTitle: {
-      marginBottom: theme.spacing.xs,
-      textAlign: 'center',
-    },
-    emptySubtitle: {
-      textAlign: 'center',
-      marginBottom: theme.spacing.lg,
-    },
-    emptyButton: {
-      minWidth: 160,
+    emptyStateCard: {
+      width: '100%',
+      borderStyle: 'solid',
+      borderColor: theme.colors.borderLight,
     },
   });
 }

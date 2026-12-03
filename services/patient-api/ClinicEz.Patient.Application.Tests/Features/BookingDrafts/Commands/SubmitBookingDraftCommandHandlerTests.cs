@@ -9,6 +9,7 @@ using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interoperability;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 
@@ -60,6 +61,9 @@ public sealed class SubmitBookingDraftCommandHandlerTests
             Options.Create(new SharingOptions { BookingGrantDays = 30 }),
             new PatientShareSnapshotBuilder(_patientRepo, Substitute.For<IPatientDocumentRepository>()), _fileRepo);
 
+    private static readonly DateOnly FuturePreferredDate =
+        DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8).AddDays(7));
+
     private BookingDraft ArrangeDraft(
         string shareFieldsJson = "[]", string attachedFileIdsJson = "[]", string? clinicTenant = "tenant-a", AccessScopes shareSections = AccessScopes.None)
     {
@@ -69,7 +73,7 @@ public sealed class SubmitBookingDraftCommandHandlerTests
             PatientId = _patientId,
             ClinicId = _clinicId,
             Status = BookingDraftStatus.Draft,
-            PreferredDate = new DateOnly(2026, 10, 15),
+            PreferredDate = FuturePreferredDate,
             PreferredTime = "14:00",
             Reason = "General Checkup",
             ShareFieldsJson = shareFieldsJson,
@@ -131,7 +135,7 @@ public sealed class SubmitBookingDraftCommandHandlerTests
         _published.PatientId.Should().Be(_patientId);
         _published.ClinicId.Should().Be(_clinicId);
         _published.TenantId.Should().Be("tenant-a");
-        _published.PreferredDate.Should().Be(new DateOnly(2026, 10, 15));
+        _published.PreferredDate.Should().Be(FuturePreferredDate);
         _published.PreferredTime.Should().Be("14:00");
         _published.Reason.Should().Be("General Checkup");
         _published.PatientFirstName.Should().Be("Juan");
@@ -521,5 +525,186 @@ public sealed class SubmitBookingDraftCommandHandlerTests
         _published!.ProviderId.Should().Be(providerId);
         _published.ProviderName.Should().Be("Dr. Maria Santos");
         _published.CanonicalProviderId.Should().Be(canonicalId);
+    }
+
+    [Fact]
+    public async Task Handle_ValidDraftWithPatientEmail_EnqueuesBookingConfirmationEmailBeforeSaving()
+    {
+        var draft = ArrangeDraft();
+        draft.ProviderName = "Dr. Maria Santos";
+        draft.Notes = "Provider: Dr. Maria Santos\nMode: Telehealth Video";
+
+        var clinic = new Clinic
+        {
+            Id = _clinicId,
+            Name = "Nextstep OPD",
+            Address = "123 Ayala Ave, Makati",
+            TenantId = "tenant-a",
+            IsPublic = true,
+            SupportsAppointments = true
+        };
+        _clinicRepo.GetByIdAsync(_clinicId, Arg.Any<CancellationToken>()).Returns(clinic);
+
+        NotificationEmailRequestedPayload? capturedEmail = null;
+        Party? emailFrom = null;
+        Party? emailTo = null;
+        _publisher.Enqueue(
+                InteropTypes.NotificationEmailRequested,
+                Arg.Any<Party>(),
+                Arg.Any<Party>(),
+                _draftId,
+                Arg.Any<NotificationEmailRequestedPayload>(),
+                Arg.Any<int>(),
+                Arg.Any<TimeSpan?>())
+            .Returns(call =>
+            {
+                emailFrom = call.ArgAt<Party>(1);
+                emailTo = call.ArgAt<Party>(2);
+                capturedEmail = call.ArgAt<NotificationEmailRequestedPayload>(4);
+                return InteropEnvelope.Create(InteropTypes.NotificationEmailRequested, emailFrom, emailTo, _draftId, capturedEmail);
+            });
+
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Facility:BaseDomain"] = "dev.clinicez.net"
+            })
+            .Build();
+
+        var handler = new SubmitBookingDraftCommandHandler(
+            _draftRepo, _clinicRepo, _uow, _membershipRepo, _publisher, _patientRepo, _accessRepo, _storage,
+            Options.Create(new SharingOptions { BookingGrantDays = 30 }),
+            new PatientShareSnapshotBuilder(_patientRepo, Substitute.For<IPatientDocumentRepository>()),
+            _fileRepo,
+            configuration: config);
+
+        await handler.Handle(new SubmitBookingDraftCommand(_patientId, _draftId), CancellationToken.None);
+
+        var expectedRef = $"EZ-{_draftId.ToString("N")[..7].ToUpperInvariant()}";
+        emailFrom.Should().Be(Party.PatientPlane);
+        emailTo.Should().Be(Party.Portal);
+        capturedEmail.Should().NotBeNull();
+        capturedEmail!.To.Should().Be("juan@example.test");
+        capturedEmail.TemplateKey.Should().Be(NotificationEmailTemplates.AppointmentBookingConfirmation);
+        capturedEmail.Subject.Should().Contain(expectedRef).And.Contain("Nextstep OPD");
+        capturedEmail.FromFacilityName.Should().Be("Nextstep OPD");
+        capturedEmail.Model["patientName"].Should().Be("Juan Dela Cruz");
+        capturedEmail.Model["bookingReference"].Should().Be(expectedRef);
+        capturedEmail.Model["clinicName"].Should().Be("Nextstep OPD");
+        capturedEmail.Model["clinicAddress"].Should().Be("123 Ayala Ave, Makati");
+        capturedEmail.Model["doctorName"].Should().Be("Dr. Maria Santos");
+        capturedEmail.Model["scheduledTime"].Should().Be("2:00 PM PHT");
+        capturedEmail.Model["consultationMode"].Should().Be("Telehealth Video");
+        capturedEmail.Model["reason"].Should().Be("General Checkup");
+        capturedEmail.Model["appointmentsUrl"].Should().Be("https://my.dev.clinicez.net/appointments");
+
+        Received.InOrder(() =>
+        {
+            _publisher.Enqueue(
+                InteropTypes.NotificationEmailRequested, Arg.Any<Party>(), Arg.Any<Party>(), _draftId,
+                Arg.Any<NotificationEmailRequestedPayload>(), Arg.Any<int>(), Arg.Any<TimeSpan?>());
+            _uow.SaveChangesAsync(Arg.Any<CancellationToken>());
+        });
+    }
+
+    [Fact]
+    public async Task Handle_WhenPatientProfileEmailMissing_FallsBackToVerifiedJwtEmail()
+    {
+        ArrangeDraft();
+        _patientRepo.GetWithProfileAsync(_patientId, Arg.Any<CancellationToken>()).Returns(new Patient
+        {
+            Id = _patientId,
+            FirstName = "Justine",
+            LastName = "Tabasan",
+            Mobile = "+639171234567",
+            Email = null
+        });
+
+        await CreateHandler().Handle(
+            new SubmitBookingDraftCommand(_patientId, _draftId, "justinemae.tabasan@nextstep-software.com"),
+            CancellationToken.None);
+
+        _publisher.Received(1).Enqueue(
+            InteropTypes.NotificationEmailRequested,
+            Party.PatientPlane,
+            Party.Portal,
+            _draftId,
+            Arg.Is<NotificationEmailRequestedPayload>(p =>
+                p.To == "justinemae.tabasan@nextstep-software.com" &&
+                p.TemplateKey == NotificationEmailTemplates.AppointmentBookingConfirmation),
+            Arg.Any<int>(),
+            Arg.Any<TimeSpan?>());
+    }
+
+    [Fact]
+    public async Task Handle_WhenNoValidEmailExists_SkipsConfirmationEmailWithoutFailingBooking()
+    {
+        ArrangeDraft();
+        _patientRepo.GetWithProfileAsync(_patientId, Arg.Any<CancellationToken>()).Returns(new Patient
+        {
+            Id = _patientId,
+            FirstName = "NoEmail",
+            LastName = "Patient",
+            Mobile = "+639171234567",
+            Email = "   "
+        });
+
+        var result = await CreateHandler().Handle(
+            new SubmitBookingDraftCommand(_patientId, _draftId, "not-an-email"),
+            CancellationToken.None);
+
+        result.Should().Be($"PENDING-{_draftId:N}");
+        _publisher.DidNotReceiveWithAnyArgs().Enqueue<NotificationEmailRequestedPayload>(default!, default!, default!, default, default!);
+    }
+
+    [Theory]
+    [InlineData("https://my.clinicez.net", "https://my.clinicez.net/appointments")]
+    [InlineData("https://my.clinicez.net/", "https://my.clinicez.net/appointments")]
+    [InlineData("https://my.clinicez.net/appointments", "https://my.clinicez.net/appointments")]
+    [InlineData("https://my.clinicez.net/appointments/", "https://my.clinicez.net/appointments")]
+    public async Task Handle_WithExplicitPatientAppBaseUrl_DeepLinksDirectlyToAppointments(
+        string configuredBaseUrl,
+        string expectedAppointmentsUrl)
+    {
+        ArrangeDraft();
+
+        NotificationEmailRequestedPayload? capturedEmail = null;
+        _publisher.Enqueue(
+                InteropTypes.NotificationEmailRequested,
+                Arg.Any<Party>(),
+                Arg.Any<Party>(),
+                _draftId,
+                Arg.Any<NotificationEmailRequestedPayload>(),
+                Arg.Any<int>(),
+                Arg.Any<TimeSpan?>())
+            .Returns(call =>
+            {
+                capturedEmail = call.ArgAt<NotificationEmailRequestedPayload>(4);
+                return InteropEnvelope.Create(
+                    InteropTypes.NotificationEmailRequested,
+                    call.ArgAt<Party>(1),
+                    call.ArgAt<Party>(2),
+                    _draftId,
+                    capturedEmail);
+            });
+
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["PatientApp:BaseUrl"] = configuredBaseUrl
+            })
+            .Build();
+
+        var handler = new SubmitBookingDraftCommandHandler(
+            _draftRepo, _clinicRepo, _uow, _membershipRepo, _publisher, _patientRepo, _accessRepo, _storage,
+            Options.Create(new SharingOptions { BookingGrantDays = 30 }),
+            new PatientShareSnapshotBuilder(_patientRepo, Substitute.For<IPatientDocumentRepository>()),
+            _fileRepo,
+            configuration: config);
+
+        await handler.Handle(new SubmitBookingDraftCommand(_patientId, _draftId), CancellationToken.None);
+
+        capturedEmail.Should().NotBeNull();
+        capturedEmail!.Model["appointmentsUrl"].Should().Be(expectedAppointmentsUrl);
     }
 }

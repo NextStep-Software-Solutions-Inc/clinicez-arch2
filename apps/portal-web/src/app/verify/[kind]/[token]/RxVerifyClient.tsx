@@ -2,10 +2,11 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import { joinApiUrl, type EhrOptionDescriptor } from '@shared/safe';
+import { joinApiUrl, stripMarkdownSingleLine, type EhrOptionDescriptor } from '@shared/safe';
 import { getPortalApiUrl } from '@/utils/domain';
 import { useEhrOptions } from '@/hooks/useEhrOptions';
 import { SelectField } from '@/components/ui/select';
+import { ClinicEzMark } from '@/components/ClinicEzLogo';
 import {
   CheckCircle,
   AlertTriangle,
@@ -327,17 +328,19 @@ export default function RxVerifyClient({
     <div className="min-h-screen bg-background text-foreground py-8 px-4 sm:px-6 lg:px-8">
       <div className="max-w-4xl mx-auto space-y-6">
         {/* Top Header */}
-        <header className="bg-card rounded-xl shadow-sm border border-border p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center text-primary-foreground font-black text-2xl shadow-sm">
-              ℞
-            </div>
+        <header className="bg-card rounded-2xl shadow-sm border border-border p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <ClinicEzMark
+              variant="squircle"
+              data-testid="clinicez-brand-mark"
+              className="w-11 h-11 shrink-0 shadow-sm"
+            />
             <div>
               <h1 className="text-xl font-extrabold text-foreground tracking-tight">
-                Prescription Verification
+                Clinic EZ Prescription Verification
               </h1>
               <p className="text-xs text-muted-foreground font-medium">
-                Official electronic prescription verification • ClinicEZ
+                Official electronic prescription verification portal
               </p>
             </div>
           </div>
@@ -606,7 +609,9 @@ export default function RxVerifyClient({
                   </div>
                   <div className="sm:col-span-2">
                     <p className="text-xs text-muted-foreground font-medium">Diagnosis</p>
-                    <p className="text-sm font-semibold text-foreground">{data.clinicalDiagnosis || 'Outpatient Consultation'}</p>
+                    <p className="text-sm font-semibold text-foreground">
+                      {stripMarkdownSingleLine(data.clinicalDiagnosis) || 'Outpatient Consultation'}
+                    </p>
                   </div>
                 </div>
 
@@ -671,7 +676,9 @@ export default function RxVerifyClient({
                           <span><strong>Dosage & Form:</strong> {item.dosage} • {item.form}</span>
                           <span><strong>Refills Allowed:</strong> {item.refills}</span>
                           {item.durationDays && <span><strong>Duration:</strong> {item.durationDays} days</span>}
-                          {item.remarks && <span className="italic">Note: {item.remarks}</span>}
+                          {item.remarks && stripMarkdownSingleLine(item.remarks) && (
+                            <span className="italic">Note: {stripMarkdownSingleLine(item.remarks)}</span>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -926,7 +933,7 @@ export default function RxVerifyClient({
 
         {/* Footer */}
         <footer className="text-center text-xs text-muted-foreground py-4 border-t border-border">
-          Official prescription verification powered by ClinicEZ. Compliant with Department of Health (DOH) and FDA guidelines.
+          Official prescription verification powered by Clinic EZ. Compliant with Department of Health (DOH) and FDA guidelines.
         </footer>
       </div>
     </div>

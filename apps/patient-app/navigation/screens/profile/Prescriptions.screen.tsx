@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { FlatList, StyleSheet, View, Pressable, Modal, ScrollView, TextInput, Image, Platform } from 'react-native';
 import ThemedText from '@ui/ThemedText';
+import MarkdownText from '@ui/MarkdownText';
 import Badge from '@ui/Badge';
 import { AppIcon } from '@ui/Icon';
 import Screen from 'components/layout/Screen';
@@ -373,7 +374,7 @@ export default function PrescriptionsScreen() {
                   label="Refills Remaining"
                   value={item.refillsAllowed !== null && item.refillsAllowed !== undefined ? String(item.refillsAllowed) : '0'}
                 />
-                <ProfileReadOnlyField label="Special Instructions" value={item.specialInstructions} />
+                <ProfileReadOnlyField label="Special Instructions" value={item.specialInstructions} markdown />
               </View>
 
               {/* Receipt Attachment Banner if attached */}
@@ -593,9 +594,14 @@ export default function PrescriptionsScreen() {
                   Duration: {selectedRx?.duration} • Refills: {selectedRx?.refillsAllowed ?? 0}
                 </ThemedText>
                 {selectedRx?.specialInstructions && (
-                  <ThemedText variant="caption" style={{ color: colors.textSecondary, fontStyle: 'italic' }}>
-                    Note: {selectedRx.specialInstructions}
-                  </ThemedText>
+                  <View style={{ marginTop: spacing.xs, gap: spacing.xxs }}>
+                    <ThemedText variant="captionBold" color="textMuted">
+                      Note:
+                    </ThemedText>
+                    <MarkdownText size="small" compact color="textSecondary">
+                      {selectedRx.specialInstructions}
+                    </MarkdownText>
+                  </View>
                 )}
               </View>
 

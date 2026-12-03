@@ -520,9 +520,9 @@ describe('Challenger 2 Empirical Adversarial Stress Test Suite', () => {
         })
       );
 
-      // Must render modality badge as InPerson
+      // Must render modality badge as In-Person
       expect(markup).toContain('data-testid="appointment-modality-badge"');
-      expect(markup).toContain('InPerson');
+      expect(markup).toContain('In-Person');
 
       // MUST NOT render Enter Waiting Room button
       expect(markup).not.toContain('data-testid="btn-drawer-teleconsult"');
@@ -935,7 +935,7 @@ describe('Challenger 2 Empirical Adversarial Stress Test Suite', () => {
       }
     });
 
-    test('5.3: ClinicRecordingPlayerModal renders encrypted badge, 15-min expiry, scrubber, and legal hold section', () => {
+    test('5.3: ClinicRecordingPlayerModal renders ticket expiry, inline speed control, scrubber, and legal hold section', () => {
       const markup = renderToStaticMarkup(
         React.createElement(ClinicRecordingPlayerModal, {
           visible: true,
@@ -946,10 +946,9 @@ describe('Challenger 2 Empirical Adversarial Stress Test Suite', () => {
       );
 
       expect(markup).toContain('data-testid="clinic-recording-player-modal"');
-      expect(markup).toContain('data-testid="badge-vault-encrypted"');
-      expect(markup).toContain('CMK AES-256-GCM Vault Encrypted');
       expect(markup).toContain('data-testid="badge-ticket-expiry"');
       expect(markup).toContain('data-testid="playback-timeline-scrubber"');
+      expect(markup).toContain('data-testid="btn-player-speed-trigger"');
       expect(markup).toContain('data-testid="medico-legal-hold-section"');
       expect(markup).toContain('data-testid="btn-toggle-legal-hold"');
     });
@@ -965,7 +964,7 @@ describe('Challenger 2 Empirical Adversarial Stress Test Suite', () => {
         })
       );
       expect(markup).toContain('No Hold');
-      expect(markup).toContain('Place Medico-Legal Hold');
+      expect(markup).toContain('Place Legal Hold');
 
       // 2. Active Hold session
       const activeHoldSession = {

@@ -1,5 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import type { StaticScreenProps } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import ThemedText from '@ui/ThemedText';
 import Card from '@ui/Card';
@@ -16,17 +17,39 @@ import type { SharingScope } from 'services/api/wireEnums';
 import {
   SHARING_SCOPES,
   countSelectedScopes,
-  defaultScopeSelection,
+  resolveScopeSelection,
   scopeLabel,
+  stringifyShareScopesParam,
   toApiScopes,
   type ScopeSelection,
 } from 'services/sharing/scopes';
 import { formatCountdown } from 'services/sharing/shareCode';
 
-export default function ShareCodeScreen() {
+export type ShareCodeRouteParams = {
+  scopes?: readonly SharingScope[] | string;
+};
+
+type Props = StaticScreenProps<ShareCodeRouteParams | undefined>;
+
+export default function ShareCodeScreen({ route }: Props) {
+  const routeScopes = route?.params?.scopes;
+  const routeScopesKey = routeScopes === undefined ? undefined : stringifyShareScopesParam(routeScopes);
+  const lastRouteScopesKeyRef = useRef<string | undefined>(routeScopesKey);
+
   const patientId = usePatientId();
   const { colors, spacing } = useAppTheme();
-  const [selection, setSelection] = useState<ScopeSelection>(defaultScopeSelection);
+  const [selection, setSelection] = useState<ScopeSelection>(() => resolveScopeSelection(routeScopes));
+
+  useEffect(() => {
+    if (routeScopesKey === undefined) {
+      lastRouteScopesKeyRef.current = undefined;
+      return;
+    }
+    if (lastRouteScopesKeyRef.current !== routeScopesKey) {
+      lastRouteScopesKeyRef.current = routeScopesKey;
+      setSelection(resolveScopeSelection(routeScopes));
+    }
+  }, [routeScopes, routeScopesKey]);
 
   const scopes = toApiScopes(selection);
   const { code, secondsLeft, expired, error, isGenerating, generate } = useShareCode(patientId, scopes);

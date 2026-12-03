@@ -21,6 +21,8 @@ public sealed class ClinicDispensingLogConfiguration : IEntityTypeConfiguration<
         entity.Property(e => e.DispensedByRole).IsRequired().HasMaxLength(50);
         entity.Property(e => e.ReviewedByDoctorName).HasMaxLength(150);
         entity.Property(e => e.DoctorReviewNotes).HasMaxLength(1000);
+        entity.Property(e => e.InterventionResolvedByName).HasMaxLength(150);
+        entity.Property(e => e.InterventionResolutionNotes).HasMaxLength(1000);
 
         entity.HasOne(e => e.Patient)
             .WithMany()
@@ -51,5 +53,6 @@ public sealed class ClinicDispensingLogConfiguration : IEntityTypeConfiguration<
         entity.HasIndex(e => new { e.ClinicId, e.QueueItemId });
         entity.HasIndex(e => new { e.ClinicId, e.ConsultationEncounterId });
         entity.HasIndex(e => new { e.ClinicId, e.RequiresDoctorReview, e.ReviewedAt });
+        entity.HasIndex(e => new { e.ClinicId, e.RequiresDoctorReview, e.InterventionFlagged, e.InterventionResolvedAt });
     }
 }

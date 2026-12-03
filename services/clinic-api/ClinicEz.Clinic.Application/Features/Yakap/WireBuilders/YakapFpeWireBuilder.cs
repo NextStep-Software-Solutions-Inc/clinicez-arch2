@@ -6,6 +6,7 @@ using ClinicEz.Clinic.Application.Features.Yakap.DTOs;
 using ClinicEz.Clinic.Application.Features.Yakap.Services;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Options;
 
 namespace ClinicEz.Clinic.Application.Features.Yakap.WireBuilders;
@@ -80,7 +81,7 @@ public sealed class YakapFpeWireBuilder : IYakapWireBuilder<YakapFpeContext, str
             errors.Add("Patient first name is required.");
         }
 
-        if (context.Patient.DateOfBirth == default || context.Patient.DateOfBirth > DateOnly.FromDateTime(DateTime.UtcNow))
+        if (!context.Patient.DateOfBirth.HasValue || context.Patient.DateOfBirth.Value == default || context.Patient.DateOfBirth.Value > DateOnly.FromDateTime(DateTime.UtcNow))
         {
             errors.Add("Patient date of birth must be a valid past date.");
         }
@@ -103,7 +104,7 @@ public sealed class YakapFpeWireBuilder : IYakapWireBuilder<YakapFpeContext, str
             ["pPatientFName"] = p.FirstName.Trim(),
             ["pPatientMName"] = p.MiddleName?.Trim() ?? string.Empty,
             ["pPatientExtName"] = p.Suffix?.Trim() ?? string.Empty,
-            ["pPatientDob"] = p.DateOfBirth.ToString("yyyy-MM-dd"),
+            ["pPatientDob"] = p.DateOfBirth?.ToString("yyyy-MM-dd") ?? string.Empty,
             ["pPatientSex"] = MapSexToStatutory(p.Sex),
             ["pCivilStatus"] = MapCivilStatusToStatutory(p.CivilStatus),
             ["pContactNo"] = p.ContactNumber?.Trim() ?? p.AlternateContactNumber?.Trim() ?? string.Empty,
@@ -140,7 +141,7 @@ public sealed class YakapFpeWireBuilder : IYakapWireBuilder<YakapFpeContext, str
         {
             wireDict["pPastMedHistory"] = context.MedicalHistory.Select(m => new Dictionary<string, object?>
             {
-                ["pCondition"] = m.ConditionTitle?.Trim() ?? m.SpecificDescription?.Trim() ?? string.Empty,
+                ["pCondition"] = MarkdownTextHelper.ToPlainTextOrNull(m.ConditionTitle) ?? MarkdownTextHelper.ToPlainText(m.SpecificDescription),
                 ["pIcd10Code"] = m.Icd10Code?.Trim() ?? string.Empty,
                 ["pDiseaseCode"] = m.PhilHealthMdiseaseCode?.Trim() ?? string.Empty,
                 ["pDiagnosedYear"] = m.OnsetDate?.Year,
@@ -153,7 +154,7 @@ public sealed class YakapFpeWireBuilder : IYakapWireBuilder<YakapFpeContext, str
         {
             wireDict["pFamilyHistory"] = context.FamilyHistory.Select(f => new Dictionary<string, object?>
             {
-                ["pCondition"] = f.ConditionTitle?.Trim() ?? f.SpecificDescription?.Trim() ?? string.Empty,
+                ["pCondition"] = MarkdownTextHelper.ToPlainTextOrNull(f.ConditionTitle) ?? MarkdownTextHelper.ToPlainText(f.SpecificDescription),
                 ["pRelationship"] = f.Relationship.ToString()
             }).ToList();
         }
@@ -164,7 +165,7 @@ public sealed class YakapFpeWireBuilder : IYakapWireBuilder<YakapFpeContext, str
             wireDict["pAllergies"] = context.Allergies.Select(a => new Dictionary<string, object?>
             {
                 ["pAllergen"] = a.Allergen?.Trim() ?? string.Empty,
-                ["pReaction"] = a.ReactionManifestation?.Trim() ?? string.Empty,
+                ["pReaction"] = MarkdownTextHelper.ToPlainText(a.ReactionManifestation),
                 ["pSeverity"] = a.Severity.ToString()
             }).ToList();
         }
@@ -238,23 +239,23 @@ public sealed class YakapFpeWireBuilder : IYakapWireBuilder<YakapFpeContext, str
             wireDict["pPhysicalExam"] = new Dictionary<string, object?>
             {
                 ["pGeneralSurveyId"] = FirstNonEmpty(pe.GenSurveyId) ?? (pe.GeneralSurveyStatus == GeneralSurveyStatus.Normal ? "1" : "2"),
-                ["pGeneralSurveyRemarks"] = pe.GeneralSurveyRemarks?.Trim() ?? string.Empty,
+                ["pGeneralSurveyRemarks"] = MarkdownTextHelper.ToPlainText(pe.GeneralSurveyRemarks),
                 ["pSkinId"] = FirstNonEmpty(pe.SkinId) ?? "1",
-                ["pSkinRemarks"] = pe.SkinRemarks?.Trim() ?? string.Empty,
+                ["pSkinRemarks"] = MarkdownTextHelper.ToPlainText(pe.SkinRemarks),
                 ["pHeentId"] = FirstNonEmpty(pe.HeentId) ?? "11",
-                ["pHeentRemarks"] = pe.HeentRemarks?.Trim() ?? string.Empty,
+                ["pHeentRemarks"] = MarkdownTextHelper.ToPlainText(pe.HeentRemarks),
                 ["pChestId"] = FirstNonEmpty(pe.ChestId) ?? "6",
-                ["pChestRemarks"] = pe.ChestLungsRemarks?.Trim() ?? string.Empty,
+                ["pChestRemarks"] = MarkdownTextHelper.ToPlainText(pe.ChestLungsRemarks),
                 ["pHeartId"] = FirstNonEmpty(pe.HeartId) ?? "5",
-                ["pHeartRemarks"] = pe.HeartRemarks?.Trim() ?? string.Empty,
+                ["pHeartRemarks"] = MarkdownTextHelper.ToPlainText(pe.HeartRemarks),
                 ["pAbdomenId"] = FirstNonEmpty(pe.AbdomenId) ?? "7",
-                ["pAbdomenRemarks"] = pe.AbdomenRemarks?.Trim() ?? string.Empty,
+                ["pAbdomenRemarks"] = MarkdownTextHelper.ToPlainText(pe.AbdomenRemarks),
                 ["pNeuroId"] = FirstNonEmpty(pe.NeuroId) ?? "6",
-                ["pNeuroRemarks"] = pe.NeurologicalRemarks?.Trim() ?? string.Empty,
+                ["pNeuroRemarks"] = MarkdownTextHelper.ToPlainText(pe.NeurologicalRemarks),
                 ["pRectalId"] = FirstNonEmpty(pe.RectalId) ?? "1",
-                ["pRectalRemarks"] = pe.DigitalRectalRemarks?.Trim() ?? string.Empty,
+                ["pRectalRemarks"] = MarkdownTextHelper.ToPlainText(pe.DigitalRectalRemarks),
                 ["pGuId"] = FirstNonEmpty(pe.GuId) ?? "1",
-                ["pGuRemarks"] = pe.GenitourinaryRemarks?.Trim() ?? string.Empty
+                ["pGuRemarks"] = MarkdownTextHelper.ToPlainText(pe.GenitourinaryRemarks)
             };
         }
 

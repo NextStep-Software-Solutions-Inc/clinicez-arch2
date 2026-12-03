@@ -240,8 +240,8 @@ describe('Challenger M4 — Adversarial Two-Tier Governance UI Stress Harness', 
     // 1. Workspace warning banner is NOT rendered (since workspace eligibility is granted)
     expect(markup).not.toContain('Workspace Eligibility Pending');
 
-    // 2. Lock reason must cite operational pre-flight checklist, NOT workspace approval
-    expect(markup).toContain('Publishing locked: Complete all mandatory pre-flight checks above.');
+    // 2. Lock reason must cite operational opening checklist, NOT workspace approval
+    expect(markup).toContain('Publishing locked: Complete all mandatory opening checks above.');
 
     // 3. Switch must remain disabled
     expect(markup).toContain('data-disabled="true"');
@@ -268,7 +268,7 @@ describe('Challenger M4 — Adversarial Two-Tier Governance UI Stress Harness', 
       })
     );
 
-    expect(markup).toContain('Publishing locked: Complete all mandatory pre-flight checks above.');
+    expect(markup).toContain('Publishing locked: Complete all mandatory opening checks above.');
     expect(markup).toContain('data-disabled="true"');
   });
 

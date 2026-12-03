@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   countActiveUnreadConversations,
+  countUnreadConversations,
   filterConversationsByScopeAndQuery,
   type ConversationDto,
 } from '../../../packages/comms-sdk/src/core';
@@ -75,6 +76,29 @@ describe('Cashier Comms Archived Scope & Unread Exclusion (#212)', () => {
 
   it('excludes Closed conversations from totalUnread count', () => {
     expect(countActiveUnreadConversations(sampleConversations)).toBe(5);
+  });
+
+  it('filters active unread conversations under Unread scope and counts unread threads (#330)', () => {
+    const withRead = [
+      ...sampleConversations,
+      {
+        id: 'cashier-open-read',
+        scope: 'Facility' as const,
+        status: 'Submitted' as const,
+        title: 'Reconciled Shift',
+        lastMessageSnippet: 'All caught up',
+        unreadCount: 0,
+        participants: [],
+      },
+    ];
+    expect(filterConversationsByScopeAndQuery(withRead, 'Unread', '').map((c) => c.id)).toEqual([
+      'cashier-open-fac',
+      'cashier-open-direct',
+    ]);
+    expect(filterConversationsByScopeAndQuery(withRead, 'Unread', 'HMO').map((c) => c.id)).toEqual([
+      'cashier-open-direct',
+    ]);
+    expect(countUnreadConversations(withRead)).toBe(2);
   });
 
   it('CashierChatModal & CashierChatTrigger wire Archived filtering, read-only Closed threads, and semantic tokens', () => {

@@ -42,7 +42,8 @@ public sealed class GuestTeleconsultInviteIssuedHandler(
             clinicSupportPhone: payload.ClinicSupportPhone,
             clinicianName: payload.ClinicianName,
             scheduledAtUtc: payload.ScheduledAtUtc,
-            encryptedGuestContext: payload.EncryptedGuestContext);
+            encryptedGuestContext: payload.EncryptedGuestContext,
+            isClinicianAdmitted: payload.IsClinicianAdmitted);
 
         return Task.CompletedTask;
     }

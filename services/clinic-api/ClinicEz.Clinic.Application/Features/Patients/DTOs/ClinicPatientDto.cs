@@ -24,8 +24,8 @@ public sealed record ClinicPatientDto(
     string? MiddleName,
     string? Suffix,
     string FullName,
-    DateOnly DateOfBirth,
-    int Age,
+    DateOnly? DateOfBirth,
+    int? Age,
     string Sex,
     string? CivilStatus,
     string ContactNumber,
@@ -60,7 +60,9 @@ public sealed record ClinicPatientDto(
     List<PatientAddressDto>? Addresses = null,
     List<PatientGuardianDto>? Guardians = null,
     List<PatientActiveQueueTicketDto>? ActiveQueueTickets = null,
-    List<PatientAllergyDto>? StructuredAllergies = null
+    List<PatientAllergyDto>? StructuredAllergies = null,
+    DateTime? UpdatedAt = null,
+    string? AvatarUrl = null
 );
 
 public sealed record PatientActiveQueueTicketDto(

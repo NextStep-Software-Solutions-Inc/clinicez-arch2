@@ -28,7 +28,9 @@ public sealed class UpdateClinicPatientCommandValidator : AbstractValidator<Upda
 
         RuleFor(x => x.ContactNumber)
             .NotEmpty().WithMessage("Contact number is required.")
-            .MaximumLength(30).WithMessage("Contact number must not exceed 30 characters.");
+            .MaximumLength(30).WithMessage("Contact number must not exceed 30 characters.")
+            .Must(RegisterClinicPatientCommandValidator.BeValidPhoneNumber)
+            .WithMessage("Enter a valid phone number (7–15 digits).");
 
         RuleFor(x => x.Sex)
             .NotEmpty().WithMessage("Sex is required.")
@@ -55,7 +57,8 @@ public sealed class UpdateClinicPatientCommandValidator : AbstractValidator<Upda
         When(x => !string.IsNullOrWhiteSpace(x.Email), () =>
         {
             RuleFor(x => x.Email!)
-                .MaximumLength(255).WithMessage("Email must not exceed 255 characters.");
+                .MaximumLength(255).WithMessage("Email must not exceed 255 characters.")
+                .EmailAddress().WithMessage("Enter a valid email address (e.g. patient@example.com).");
         });
 
         When(x => !string.IsNullOrWhiteSpace(x.BloodType), () =>

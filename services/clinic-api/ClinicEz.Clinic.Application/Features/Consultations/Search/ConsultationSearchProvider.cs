@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ClinicEz.Clinic.Domain.Constants;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Interfaces;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Search;
 using Microsoft.EntityFrameworkCore;
 
@@ -59,13 +60,15 @@ public sealed class ConsultationSearchProvider : ISearchProvider
             var badgeText = c.IsSigned ? "Signed" : "In Progress";
             var badgeVariant = c.IsSigned ? SearchBadgeVariant.Routine : SearchBadgeVariant.Urgent;
 
-            var titleSnippet = string.IsNullOrWhiteSpace(c.Subjective)
+            var cleanSubjective = MarkdownTextHelper.ToSingleLinePlainText(c.Subjective);
+            var titleSnippet = string.IsNullOrWhiteSpace(cleanSubjective)
                 ? "Consultation"
-                : (c.Subjective.Length > 30 ? c.Subjective.Substring(0, 27) + "..." : c.Subjective);
+                : (cleanSubjective.Length > 30 ? cleanSubjective.Substring(0, 27) + "..." : cleanSubjective);
 
-            var assessmentSnippet = string.IsNullOrWhiteSpace(c.Assessment)
+            var cleanAssessment = MarkdownTextHelper.ToSingleLinePlainText(c.Assessment);
+            var assessmentSnippet = string.IsNullOrWhiteSpace(cleanAssessment)
                 ? string.Empty
-                : " • " + (c.Assessment.Length > 40 ? c.Assessment.Substring(0, 37) + "..." : c.Assessment);
+                : " • " + (cleanAssessment.Length > 40 ? cleanAssessment.Substring(0, 37) + "..." : cleanAssessment);
 
             return new SearchResultItemDto(
                 id: c.Id.ToString(),

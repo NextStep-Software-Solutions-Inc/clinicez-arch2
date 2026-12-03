@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { View, StyleSheet, Pressable, ScrollView, Platform } from 'react-native';
+import { View, StyleSheet, ScrollView } from 'react-native';
 import { theme } from '@constants/theme';
 import {
   ThemedText,
@@ -14,6 +14,8 @@ import {
   Icd10AutocompleteInput,
   validateDateString,
 } from '@ui';
+import Chip from '../ui/Chip';
+import MarkdownText from '../ui/MarkdownText';
 import { Alert, notify } from '@utils/feedback';
 import { usePhilHealthCatalog } from '@utils/usePhilHealthCatalog';
 import { useClinic } from '../../context/ClinicContext';
@@ -1633,7 +1635,7 @@ export default function ClinicalHistoryTab({
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
           <View style={styles.iconTitleRow}>
-            <Icon name="activity" size={theme.sizes.iconMd} color={theme.colors.primary} />
+            <Icon name="clipboard" size={theme.sizes.iconMd} color={theme.colors.primary} />
             <ThemedText variant="h3">Structured Problem List</ThemedText>
           </View>
           <Button
@@ -1701,9 +1703,9 @@ export default function ClinicalHistoryTab({
                   />
                 </View>
                 {prob.clinicalNotes ? (
-                  <ThemedText variant="small" color={theme.colors.textSecondary}>
+                  <MarkdownText size="small" compact color={theme.colors.textSecondary}>
                     {prob.clinicalNotes}
-                  </ThemedText>
+                  </MarkdownText>
                 ) : null}
               </View>
             ))}
@@ -1715,7 +1717,7 @@ export default function ClinicalHistoryTab({
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
           <View style={styles.iconTitleRow}>
-            <Icon name="alertCircle" size={theme.sizes.iconMd} color={theme.colors.emergencyText} />
+            <Icon name="shieldAlert" size={theme.sizes.iconMd} color={theme.colors.emergencyText} />
             <ThemedText variant="h3">Documented Allergies &amp; Sensitivities</ThemedText>
           </View>
           <Button
@@ -1825,7 +1827,7 @@ export default function ClinicalHistoryTab({
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
           <View style={styles.iconTitleRow}>
-            <Icon name="check" size={theme.sizes.iconMd} color={theme.colors.primary} />
+            <Icon name="fileClock" size={theme.sizes.iconMd} color={theme.colors.primary} />
             <ThemedText variant="h3">Personal Medical History</ThemedText>
             {personalSavingStatus === 'saving' ? (
               <Badge label="Saving..." variant="warning" size="sm" icon="clock" />
@@ -1867,46 +1869,24 @@ export default function ClinicalHistoryTab({
             const isLocked = Boolean(lockReason && isSelected);
 
             return (
-              <Pressable
+              <Chip
                 key={`personal-${cond.code}`}
+                label={cond.description}
+                selected={isSelected}
                 disabled={!canWritePatients}
+                icon={isSelected ? 'check' : 'plus'}
+                rightIcon={isLocked ? 'lock' : undefined}
+                tone="primary"
+                size="sm"
                 onPress={() => toggleMedicalCondition(cond.code)}
-                accessibilityRole="button"
                 accessibilityLabel={
                   isLocked
                     ? `Toggle personal ${cond.description} (locked)`
                     : `Toggle personal ${cond.description}`
                 }
-                accessibilityHint={isLocked ? lockReason : undefined}
-                accessibilityState={{ selected: isSelected, disabled: !canWritePatients }}
-                {...(Platform.OS === 'web' && isLocked && lockReason
-                  ? ({ title: lockReason } as Record<string, unknown>)
-                  : {})}
-                style={[
-                  styles.toggleChip,
-                  isSelected && styles.toggleChip_active,
-                  isLocked && styles.toggleChip_locked,
-                ]}
-              >
-                <Icon
-                  name={isSelected ? 'check' : 'plus'}
-                  size={theme.fontSizes.sm}
-                  color={isSelected ? theme.colors.primaryDark : theme.colors.textSecondary}
-                />
-                <ThemedText
-                  variant="smallBold"
-                  color={isSelected ? theme.colors.primaryDark : theme.colors.textSecondary}
-                >
-                  {cond.description}
-                </ThemedText>
-                {isLocked ? (
-                  <Icon
-                    name="lock"
-                    size={theme.fontSizes.xs}
-                    color={theme.colors.primaryDark}
-                  />
-                ) : null}
-              </Pressable>
+                tooltip={isLocked && lockReason ? lockReason : undefined}
+                style={isLocked ? styles.toggleChip_locked : undefined}
+              />
             );
           })}
         </View>
@@ -1940,7 +1920,7 @@ export default function ClinicalHistoryTab({
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
           <View style={styles.iconTitleRow}>
-            <Icon name="heartPulse" size={theme.sizes.iconMd} color={theme.colors.primary} />
+            <Icon name="dna" size={theme.sizes.iconMd} color={theme.colors.primary} />
             <ThemedText variant="h3">Family Medical History</ThemedText>
             {familySavingStatus === 'saving' ? (
               <Badge label="Saving..." variant="warning" size="sm" icon="clock" />
@@ -1979,30 +1959,17 @@ export default function ClinicalHistoryTab({
           {availableConditions.map((cond) => {
             const isSelected = selectedFamilyCodes.has(cond.code);
             return (
-              <Pressable
+              <Chip
                 key={`family-${cond.code}`}
+                label={cond.description}
+                selected={isSelected}
                 disabled={!canWritePatients}
+                icon={isSelected ? 'check' : 'plus'}
+                tone="primary"
+                size="sm"
                 onPress={() => toggleFamilyCondition(cond.code)}
-                accessibilityRole="button"
                 accessibilityLabel={`Toggle family ${cond.description}`}
-                accessibilityState={{ selected: isSelected, disabled: !canWritePatients }}
-                style={[
-                  styles.toggleChip,
-                  isSelected && styles.toggleChip_active,
-                ]}
-              >
-                <Icon
-                  name={isSelected ? 'check' : 'plus'}
-                  size={theme.fontSizes.sm}
-                  color={isSelected ? theme.colors.primaryDark : theme.colors.textSecondary}
-                />
-                <ThemedText
-                  variant="smallBold"
-                  color={isSelected ? theme.colors.primaryDark : theme.colors.textSecondary}
-                >
-                  {cond.description}
-                </ThemedText>
-              </Pressable>
+              />
             );
           })}
         </View>
@@ -2063,7 +2030,7 @@ export default function ClinicalHistoryTab({
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
           <View style={styles.iconTitleRow}>
-            <Icon name="file" size={theme.sizes.iconMd} color={theme.colors.primary} />
+            <Icon name="scissors" size={theme.sizes.iconMd} color={theme.colors.primary} />
             <ThemedText variant="h3">Surgical Procedures History</ThemedText>
           </View>
           <Button
@@ -2169,8 +2136,27 @@ export default function ClinicalHistoryTab({
         visible={modalVisible}
         onClose={() => !saving && setModalVisible(false)}
         title={editingItem ? 'Edit Surgical Procedure' : 'Record Surgical Procedure'}
+        footer={
+          <View style={styles.modalFooter}>
+            <Button
+              title="Cancel"
+              variant="outline"
+              size="md"
+              disabled={saving}
+              onPress={() => setModalVisible(false)}
+            />
+            <Button
+              title={saving ? 'Saving…' : editingItem ? 'Save Changes' : 'Record Procedure'}
+              variant="primary"
+              size="md"
+              loading={saving}
+              disabled={saving}
+              onPress={handleSave}
+            />
+          </View>
+        }
       >
-        <ScrollView contentContainerStyle={styles.modalFormContent}>
+        <View style={styles.modalFormContent}>
           {formError ? (
             <View style={styles.formErrorBanner}>
               <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
@@ -2181,7 +2167,8 @@ export default function ClinicalHistoryTab({
           ) : null}
 
           <Input
-            label="Procedure Name *"
+            label="Procedure Name"
+            required
             value={procedureName}
             onChangeText={setProcedureName}
             placeholder="e.g. Appendectomy, Cesarean Section"
@@ -2227,25 +2214,7 @@ export default function ClinicalHistoryTab({
             multiline
             numberOfLines={2}
           />
-
-          <View style={styles.modalFooter}>
-            <Button
-              title="Cancel"
-              variant="outline"
-              size="md"
-              disabled={saving}
-              onPress={() => setModalVisible(false)}
-            />
-            <Button
-              title={saving ? 'Saving…' : editingItem ? 'Save Changes' : 'Record Procedure'}
-              variant="primary"
-              size="md"
-              loading={saving}
-              disabled={saving}
-              onPress={handleSave}
-            />
-          </View>
-        </ScrollView>
+        </View>
       </Modal>
 
       {/* Modal for Add Structured Problem */}
@@ -2253,8 +2222,27 @@ export default function ClinicalHistoryTab({
         visible={problemModalVisible}
         onClose={() => !savingProblem && setProblemModalVisible(false)}
         title="Record Clinical Problem"
+        footer={
+          <View style={styles.modalFooter}>
+            <Button
+              title="Cancel"
+              variant="outline"
+              size="md"
+              disabled={savingProblem}
+              onPress={() => setProblemModalVisible(false)}
+            />
+            <Button
+              title={savingProblem ? 'Saving…' : 'Record Problem'}
+              variant="primary"
+              size="md"
+              loading={savingProblem}
+              disabled={savingProblem}
+              onPress={handleSaveProblem}
+            />
+          </View>
+        }
       >
-        <ScrollView contentContainerStyle={styles.modalFormContent}>
+        <View style={styles.modalFormContent}>
           {problemFormError ? (
             <View style={styles.formErrorBanner}>
               <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
@@ -2295,28 +2283,15 @@ export default function ClinicalHistoryTab({
               Condition Classification
             </ThemedText>
             <View style={styles.chipsWrap}>
-              <Pressable
+              <Chip
+                label="Chronic Condition / NCD"
+                selected={problemIsChronic}
+                icon={problemIsChronic ? 'check' : 'plus'}
+                tone="primary"
+                size="sm"
                 onPress={() => setProblemIsChronic((prev) => !prev)}
-                accessibilityRole="button"
                 accessibilityLabel="Toggle Chronic NCD"
-                accessibilityState={{ selected: problemIsChronic }}
-                style={[
-                  styles.toggleChip,
-                  problemIsChronic && styles.toggleChip_active,
-                ]}
-              >
-                <Icon
-                  name={problemIsChronic ? 'check' : 'plus'}
-                  size={theme.fontSizes.sm}
-                  color={problemIsChronic ? theme.colors.primaryDark : theme.colors.textSecondary}
-                />
-                <ThemedText
-                  variant="smallBold"
-                  color={problemIsChronic ? theme.colors.primaryDark : theme.colors.textSecondary}
-                >
-                  Chronic Condition / NCD
-                </ThemedText>
-              </Pressable>
+              />
             </View>
           </View>
 
@@ -2328,25 +2303,7 @@ export default function ClinicalHistoryTab({
             multiline
             numberOfLines={2}
           />
-
-          <View style={styles.modalFooter}>
-            <Button
-              title="Cancel"
-              variant="outline"
-              size="md"
-              disabled={savingProblem}
-              onPress={() => setProblemModalVisible(false)}
-            />
-            <Button
-              title={savingProblem ? 'Saving…' : 'Record Problem'}
-              variant="primary"
-              size="md"
-              loading={savingProblem}
-              disabled={savingProblem}
-              onPress={handleSaveProblem}
-            />
-          </View>
-        </ScrollView>
+        </View>
       </Modal>
 
       {/* Structured Allergy Intake Dialog */}
@@ -2409,7 +2366,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: theme.spacing.sm,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    gap: theme.spacing.xs,
   },
   badgeRow: {
     flexDirection: 'row',
@@ -2424,21 +2384,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
-  },
-  toggleChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderColor: theme.colors.borderLight,
-    borderWidth: 1,
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-  },
-  toggleChip_active: {
-    backgroundColor: theme.colors.primaryLight,
-    borderColor: theme.colors.primary,
   },
   toggleChip_locked: {
     borderColor: theme.colors.primaryDark,
@@ -2497,7 +2442,6 @@ const styles = StyleSheet.create({
   },
   modalFormContent: {
     gap: theme.spacing.md,
-    paddingBottom: theme.spacing.lg,
   },
   modalFieldGroup: {
     gap: theme.spacing.xs,
@@ -2508,14 +2452,15 @@ const styles = StyleSheet.create({
     gap: theme.spacing.xs,
     backgroundColor: theme.colors.emergencyBg,
     borderColor: theme.colors.emergencyBorder,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderRadius: theme.radii.md,
     padding: theme.spacing.sm,
   },
   modalFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
+    alignItems: 'center',
     gap: theme.spacing.sm,
-    marginTop: theme.spacing.sm,
   },
 });

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Comms.Application.Common.Helpers;
 using ClinicEz.Comms.Application.Common.Interfaces;
 using ClinicEz.Comms.Application.Models;
 using ClinicEz.Comms.Domain.Entities;
@@ -25,7 +26,8 @@ public sealed record SubmitPatientRequestCommand(
     string ContentText,
     bool? IsEmergencyConfirmed,
     IReadOnlyList<CommsAttachmentReference>? Attachments = null,
-    DateTime? SubmittedAtUtc = null) : IRequest<SubmitPatientRequestResult>;
+    DateTime? SubmittedAtUtc = null,
+    string? PatientDisplayName = null) : IRequest<SubmitPatientRequestResult>;
 
 public sealed record SubmitPatientRequestResult(
     bool IsEmergencyRedirect,
@@ -36,11 +38,19 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
 {
     private readonly ICommsDbContext _db;
     private readonly ICommsRealtimeNotifier _notifier;
+    private readonly ICommsStorageService? _storage;
+    private readonly IAttachmentCryptoService? _crypto;
 
-    public SubmitPatientRequestCommandHandler(ICommsDbContext db, ICommsRealtimeNotifier notifier)
+    public SubmitPatientRequestCommandHandler(
+        ICommsDbContext db,
+        ICommsRealtimeNotifier notifier,
+        ICommsStorageService? storage = null,
+        IAttachmentCryptoService? crypto = null)
     {
         _db = db;
         _notifier = notifier;
+        _storage = storage;
+        _crypto = crypto;
     }
 
     public async Task<SubmitPatientRequestResult> Handle(SubmitPatientRequestCommand request, CancellationToken ct)
@@ -96,13 +106,11 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
         // 4. Volume Caps & Rate Limiting
         var openConversations = await _db.Conversations
             .Where(c => c.TenantId == request.TenantId
-                     && c.PatientId == request.PatientId
-                     && c.Status != RequestStatus.Closed
-                     && c.Status != RequestStatus.Declined
-                     && c.Status != RequestStatus.Resolved)
+                     && c.PatientId == request.PatientId)
+            .Where(ConversationStatusRules.IsOpenExpression)
             .ToListAsync(ct);
 
-        if (openConversations.Any(c => c.Category == request.Category))
+        if (openConversations.Any(c => c.FacilityId == request.FacilityId && c.Category == request.Category))
         {
             throw new ValidationException("CAP_EXCEEDED: Only 1 active open inquiry is allowed per category.");
         }
@@ -146,6 +154,9 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
             triageDueUtc = now.AddHours(2); // Standard 2-hour SLA during operating hours
         }
 
+        var resolvedPatientDisplayName = CommsInquiryDisplayHelper.ResolvePatientDisplayName(request.PatientDisplayName);
+        var resolvedTitle = CommsInquiryDisplayHelper.ResolveInitialConversationTitle(request.PatientDisplayName, request.Category);
+
         var conversation = new Conversation
         {
             Id = Guid.NewGuid(),
@@ -161,7 +172,7 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
             ContextType = activeGrant.ContextType,
             ContextId = activeGrant.ContextId,
             Category = request.Category,
-            Title = $"{request.Category} Inquiry",
+            Title = resolvedTitle,
             Status = RequestStatus.WithTriage,
             IsEmergencyConfirmed = false,
             IsOffHoursSubmission = isOffHours,
@@ -182,7 +193,7 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
             TenantId = request.TenantId,
             ParticipantType = "Patient",
             ParticipantId = request.PatientId.ToString(),
-            DisplayName = "Patient",
+            DisplayName = resolvedPatientDisplayName,
             Role = "Patient",
             JoinedAtUtc = now
         };
@@ -197,7 +208,7 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
             Seq = 1,
             SenderType = "Patient",
             SenderId = request.PatientId.ToString(),
-            SenderDisplayName = "Patient",
+            SenderDisplayName = resolvedPatientDisplayName,
             ContentText = request.ContentText,
             Visibility = MessageVisibility.Public,
             State = DeliveryState.Received,
@@ -210,14 +221,32 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
         {
             foreach (var att in request.Attachments)
             {
-                message.Attachments.Add(new MessageAttachment
+                var existingAtt = await _db.MessageAttachments
+                    .FirstOrDefaultAsync(a =>
+                        a.TenantId == request.TenantId &&
+                        a.FacilityId == request.FacilityId &&
+                        a.MessageId == null &&
+                        ((att.AttachmentId.HasValue && a.Id == att.AttachmentId.Value) ||
+                         a.StoragePath == att.FileKey ||
+                         a.Id.ToString() == att.FileKey), ct);
+
+                if (existingAtt != null)
+                {
+                    existingAtt.MessageId = message.Id;
+                    message.Attachments.Add(existingAtt);
+                    continue;
+                }
+
+                var safeFileName = CommsAttachmentTransferHelper.SanitizeInboundFileName(att.FileName, maxLength: 120);
+                var originalFileName = CommsAttachmentTransferHelper.SanitizeInboundFileName(att.FileName, maxLength: 255);
+                var attEntity = new MessageAttachment
                 {
                     Id = Guid.NewGuid(),
                     TenantId = request.TenantId,
                     FacilityId = request.FacilityId,
                     MessageId = message.Id,
-                    OriginalFileName = att.FileName,
-                    SafeFileName = att.FileName,
+                    OriginalFileName = originalFileName,
+                    SafeFileName = safeFileName,
                     ContentType = att.ContentType,
                     OriginalSizeBytes = att.SizeBytes,
                     SanitizedSizeBytes = att.SizeBytes,
@@ -225,7 +254,17 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
                     SHA256Checksum = att.HashSha256 ?? string.Empty,
                     Status = AttachmentStatus.Clean,
                     CreatedAtUtc = now
-                });
+                };
+
+                await CommsAttachmentTransferHelper.TryMaterializeFromStagedChunksAsync(
+                    attEntity,
+                    att.FileKey,
+                    maxProbeChunks: 8,
+                    _storage,
+                    _crypto,
+                    ct);
+
+                message.Attachments.Add(attEntity);
             }
         }
 
@@ -278,7 +317,8 @@ public sealed class SubmitPatientRequestCommandHandler : IRequestHandler<SubmitP
             conversation.TriagedByStaffName,
             conversation.IdleDeadlineUtc,
             conversation.SlaBreached,
-            conversation.SupervisorAlertedAtUtc);
+            conversation.SupervisorAlertedAtUtc,
+            LastMessageSenderId: message.SenderId);
 
         await _notifier.NotifyConversationCreatedAsync(dto, ct);
 

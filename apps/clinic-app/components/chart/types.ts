@@ -1,4 +1,4 @@
-import type { SegmentedOption } from '../ui/SegmentedControl';
+import type { TabOption } from '../ui/Tabs';
 import type { IconName } from '../ui/Icon';
 import type {
   ClinicPatient,
@@ -10,8 +10,16 @@ import type {
   ConsultationRecord,
 } from '../../services/clinicService';
 
+export type VitalsHistorySection =
+  | 'vitals'
+  | 'physical_exam'
+  | 'ros'
+  | 'labs_ncd'
+  | 'specialty';
+
 export type ChartTab =
   | 'summary'
+  | 'vitals'
   | 'encounters'
   | 'diagnostics'
   | 'procedures'
@@ -21,24 +29,27 @@ export type ChartTab =
   | 'documents'
   | 'dental';
 
-export const CHART_TABS: SegmentedOption<ChartTab>[] = [
-  { value: 'summary', label: 'Summary' },
-  { value: 'encounters', label: 'Encounters' },
-  { value: 'diagnostics', label: 'Diagnostics' },
-  { value: 'procedures', label: 'Procedures' },
-  { value: 'immunizations', label: 'Vaccines' },
-  { value: 'profiles', label: 'Health Profiles' },
-  { value: 'vault', label: 'Doc Vault' },
-  { value: 'documents', label: 'Admin Vault' },
+export const CHART_TABS: TabOption<ChartTab>[] = [
+  { value: 'summary', label: 'Summary', icon: 'dashboard' },
+  { value: 'vitals', label: 'Vitals & Exams', icon: 'heartPulse' },
+  { value: 'encounters', label: 'Encounters', icon: 'calendarClock' },
+  { value: 'diagnostics', label: 'Diagnostics', icon: 'lab' },
+  { value: 'procedures', label: 'Procedures', icon: 'bandage' },
+  { value: 'immunizations', label: 'Vaccines', icon: 'syringe' },
+  { value: 'profiles', label: 'Health Profiles', icon: 'fileHeart' },
+  { value: 'vault', label: 'Doc Vault', icon: 'folderOpen' },
+  { value: 'documents', label: 'Admin Vault', icon: 'fileBadge' },
 ];
 
-export const DENTAL_CHART_TAB: SegmentedOption<ChartTab> = {
+export const DENTAL_CHART_TAB: TabOption<ChartTab> = {
   value: 'dental',
   label: 'Dental Chart',
+  icon: 'tooth',
 };
 
 export const CHART_TAB_LABELS: Record<ChartTab, string> = {
   summary: 'Summary',
+  vitals: 'Vitals & Exams',
   encounters: 'Encounters',
   diagnostics: 'Diagnostics',
   procedures: 'Procedures',
@@ -85,7 +96,7 @@ export function popChartTabHistory<T extends string>(
 export function getAvailableChartTabs(
   enableDentalModule?: boolean,
   hasDentalRecords?: boolean
-): SegmentedOption<ChartTab>[] {
+): TabOption<ChartTab>[] {
   if (enableDentalModule || hasDentalRecords) {
     return [...CHART_TABS, DENTAL_CHART_TAB];
   }
@@ -160,20 +171,25 @@ export interface ChartLayoutProps {
   // Clinical Tab Action Handlers
   onViewPrescriptionSlip?: (consultation: ConsultationRecord) => void;
   onOpenExternalDispense?: (consultation: ConsultationRecord) => void;
+  onResumeDraftConsultation?: (consultation: ConsultationRecord) => void;
   onViewLabSlip?: (orderId: string) => void;
   onAttachExternalResult?: (orderId: string) => void;
   onUploadDocument?: () => void;
   onVerifyAttachment?: (attachmentId: string, isApproved: boolean, rejectionReason?: string) => Promise<void>;
-  onDownloadAttachment?: (attachmentId: string) => Promise<void>;
+  onDownloadAttachment?: (attachmentId: string, contentType?: string, fileName?: string) => Promise<void>;
   onAdministerVaccine?: (payload: AdministerVaccinePayload) => Promise<void>;
   onRecordHistoricalVaccine?: (payload: RecordHistoricalImmunizationPayload) => Promise<void>;
   onRecordAefi?: (immId: string, payload: RecordAefiPayload) => Promise<void>;
-  availableTabs?: SegmentedOption<ChartTab>[];
+  availableTabs?: TabOption<ChartTab>[];
   focusToothNumber?: number;
   onOrderDentalProcedure?: (toothNumber: number, toothSurface?: string) => void;
   onVoidDentalCondition?: (toothNumber: number, recordId: string, reason?: string) => void | Promise<void>;
   onOrderProcedure?: () => void;
   onOrderDiagnostic?: () => void;
+  initialVitalsSection?: VitalsHistorySection;
+  onVitalsSectionChange?: (section: VitalsHistorySection) => void;
+  onNavigateToVitalsSection?: (section: VitalsHistorySection) => void;
+  onPressRecordVitals?: () => void;
   queueItemId?: string | null;
   allowDuplicateActive?: boolean;
 }
@@ -194,23 +210,28 @@ export interface PatientChartModalProps {
   onPressEdit?: () => void;
   /** Override layout mode; falls back to clinic setting or 'modal' */
   preferredLayout?: ChartLayoutMode;
-  availableTabs?: SegmentedOption<ChartTab>[];
+  availableTabs?: TabOption<ChartTab>[];
   focusToothNumber?: number;
   onOrderDentalProcedure?: (toothNumber: number, toothSurface?: string) => void;
   onVoidDentalCondition?: (toothNumber: number, recordId: string, reason?: string) => void | Promise<void>;
   onOrderProcedure?: () => void;
   onOrderDiagnostic?: () => void;
+  initialVitalsSection?: VitalsHistorySection;
+  onVitalsSectionChange?: (section: VitalsHistorySection) => void;
+  onNavigateToVitalsSection?: (section: VitalsHistorySection) => void;
+  onPressRecordVitals?: () => void;
   queueItemId?: string | null;
   allowDuplicateActive?: boolean;
 
   // Tab Action Handlers
   onViewPrescriptionSlip?: (consultation: ConsultationRecord) => void;
   onOpenExternalDispense?: (consultation: ConsultationRecord) => void;
+  onResumeDraftConsultation?: (consultation: ConsultationRecord) => void;
   onViewLabSlip?: (orderId: string) => void;
   onAttachExternalResult?: (orderId: string) => void;
   onUploadDocument?: () => void;
   onVerifyAttachment?: (attachmentId: string, isApproved: boolean, rejectionReason?: string) => Promise<void>;
-  onDownloadAttachment?: (attachmentId: string) => Promise<void>;
+  onDownloadAttachment?: (attachmentId: string, contentType?: string, fileName?: string) => Promise<void>;
   onAdministerVaccine?: (payload: AdministerVaccinePayload) => Promise<void>;
   onRecordHistoricalVaccine?: (payload: RecordHistoricalImmunizationPayload) => Promise<void>;
   onRecordAefi?: (immId: string, payload: RecordAefiPayload) => Promise<void>;

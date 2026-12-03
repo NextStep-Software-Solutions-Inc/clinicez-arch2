@@ -307,17 +307,16 @@ describe('Adversarial Stress Test: TriageQueueView State Machine & SLA Parity', 
       const tree = harness.result.current;
       const allText = getTextContent(tree);
 
-      // Verify title and subtitle
+      // Verify title and dynamic facility subtitle (never hardcoded Nextstep OPD)
       expect(allText).toContain('Queue Clear - All caught up!');
-      expect(allText).toContain('Inbound patient inquiries from Nextstep OPD will appear here');
+      expect(allText).toContain('Inbound patient inquiries for ClinicEZ Central will appear here');
+      expect(allText).not.toContain('Nextstep OPD');
 
-      // Verify SLA metrics strip: 0 Pending, 100% SLA Met, < 5m Avg Response
+      // Verify honest Pending metric only (no fabricated static 100% SLA / < 5m metrics)
       expect(allText).toContain('0');
       expect(allText).toContain('Pending');
-      expect(allText).toContain('100%');
-      expect(allText).toContain('SLA Met');
-      expect(allText).toContain('< 5m');
-      expect(allText).toContain('Avg Response');
+      expect(allText).not.toContain('100%');
+      expect(allText).not.toContain('< 5m');
 
       // Verify Refresh CTA button
       const refreshBtn = findElement(
@@ -353,22 +352,21 @@ describe('Adversarial Stress Test: TriageQueueView State Machine & SLA Parity', 
       const tree = harness.result.current;
       const allText = getTextContent(tree);
 
-      // Verify title and subtitle
+      // Verify title and subtitle use actual facilityName (never hardcoded clinic name)
       expect(allText).toContain('Queue Clear - All caught up!');
-      expect(allText).toContain('Inbound patient inquiries from Nextstep OPD will appear here');
+      expect(allText).toContain('Inbound patient inquiries for ClinicEZ Central will appear here');
+      expect(allText).not.toContain('Nextstep OPD');
 
       // Verify SVG check-shield icon
       const svgIcon = findElement(tree, (el) => el.type === 'svg');
       expect(svgIcon).toBeDefined();
       expect(svgIcon.props.xmlns).toBe('http://www.w3.org/2000/svg');
 
-      // Verify SLA metrics: 0 Pending, 100% SLA Met, < 5m Avg Response
+      // Verify honest Pending metric only (no fabricated SLA percentages or response times)
       expect(allText).toContain('0');
       expect(allText).toContain('Pending');
-      expect(allText).toContain('100%');
-      expect(allText).toContain('SLA Met');
-      expect(allText).toContain('< 5m');
-      expect(allText).toContain('Avg Response');
+      expect(allText).not.toContain('100%');
+      expect(allText).not.toContain('< 5m');
 
       // Verify Refresh CTA button
       const refreshBtn = findElement(

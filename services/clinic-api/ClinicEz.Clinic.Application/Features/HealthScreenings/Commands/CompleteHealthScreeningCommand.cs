@@ -11,6 +11,7 @@ using ClinicEz.Clinic.Application.Features.HealthScreenings.Queries;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Workspace;
 using FluentValidation;
@@ -540,8 +541,9 @@ public sealed class CompleteHealthScreeningCommandHandler
             queueItem.CompletedTime = nowUtc;
         }
 
-        var dischargeNotes = !string.IsNullOrWhiteSpace(screening.ClinicalImpression)
-            ? screening.ClinicalImpression
+        var cleanImpression = MarkdownTextHelper.ToSingleLinePlainTextOrNull(screening.ClinicalImpression);
+        var dischargeNotes = !string.IsNullOrWhiteSpace(cleanImpression)
+            ? cleanImpression
             : $"Health Screening Completed ({request.Disposition})";
         queueItem.DischargeNotes = dischargeNotes.Length <= 1000
             ? dischargeNotes

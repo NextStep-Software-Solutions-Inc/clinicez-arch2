@@ -430,10 +430,11 @@ describe('CHALLENGER R1 CLINIC OPTIONS - Suite 3: Zero Static Option Arrays Inva
 
     expect(patientsScreenSrc).toContain("useEhrOptions('gender_identity')");
     expect(patientsScreenSrc).toContain('label="Gender Identity"');
-    expect(patientsScreenSrc).toContain('style={styles.horizontalPillScroll}');
+    expect(patientsScreenSrc).toContain('style={styles.wrappingPillRow}');
+    expect(patientsScreenSrc).toContain('civilStatusOptions.map');
 
     expect(editModalSrc).toContain("clinicService.getOptionSet('gender_identity')");
     expect(editModalSrc).toContain('label="Gender Identity"');
-    expect(editModalSrc).toContain('style={styles.pillScroll}');
+    expect(editModalSrc).toContain('style={styles.wrappingChipRow}');
   });
 });

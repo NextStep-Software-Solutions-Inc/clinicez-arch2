@@ -126,9 +126,9 @@ describe('Milestone 5 Iteration 2 Challenger Adversarial Re-Verification', () =>
       expect(theme.sizes.touchTarget).toBe(44);
     });
 
-    test('2.2: styles.btn enforces >= 44x44px touch target', async () => {
+    test('2.2: styles.touchTargetControl enforces >= 44x44px touch target', async () => {
       const code = await Bun.file(path.join(appDir, 'components/calendar/AppointmentInspectionModal.tsx')).text();
-      const match = code.match(/btn:\s*\{[\s\S]*?\n\s*\},/);
+      const match = code.match(/touchTargetControl:\s*\{[\s\S]*?\n\s*\},/);
       expect(match).not.toBeNull();
       const styleBlock = match![0];
 
@@ -136,31 +136,25 @@ describe('Milestone 5 Iteration 2 Challenger Adversarial Re-Verification', () =>
       expect(styleBlock).toContain('minWidth: theme.sizes.touchTarget');
     });
 
-    test('2.3: styles.btnTeleconsult enforces >= 44x44px touch target', async () => {
+    test('2.3: btn-drawer-teleconsult uses canonical Button primitive with touchTargetControl on compact viewports', async () => {
       const code = await Bun.file(path.join(appDir, 'components/calendar/AppointmentInspectionModal.tsx')).text();
-      const match = code.match(/btnTeleconsult:\s*\{[\s\S]*?\n\s*\},/);
+      const match = code.match(/<Button[\s\S]*?testID="btn-drawer-teleconsult"[\s\S]*?\/>/);
       expect(match).not.toBeNull();
-      const styleBlock = match![0];
-
-      expect(styleBlock).toContain('minHeight: theme.sizes.touchTarget');
-      expect(styleBlock).toContain('minWidth: theme.sizes.touchTarget');
+      expect(match![0]).toContain('styles.touchTargetControl');
     });
 
-    test('2.4: styles.policySwitchBtn enforces >= 44x44px touch target', async () => {
+    test('2.4: inline policy switcher Chips enforce >= 44x44px touch target on compact viewports', async () => {
       const code = await Bun.file(path.join(appDir, 'components/calendar/AppointmentInspectionModal.tsx')).text();
-      const match = code.match(/policySwitchBtn:\s*\{[\s\S]*?\n\s*\},/);
+      const match = code.match(/<Chip[\s\S]*?testID=\{`btn-switch-policy-\$\{pol\.toLowerCase\(\)\}`\}[\s\S]*?\/>/);
       expect(match).not.toBeNull();
-      const styleBlock = match![0];
-
-      expect(styleBlock).toContain('minHeight: theme.sizes.touchTarget');
-      expect(styleBlock).toContain('minWidth: theme.sizes.touchTarget');
+      expect(match![0]).toContain('styles.touchTargetControl');
     });
 
-    test('2.5: btn-drawer-teleconsult references both styles.btn and styles.btnTeleconsult', async () => {
+    test('2.5: btn-drawer-teleconsult exposes both testID and data-testid on canonical Button primitive', async () => {
       const code = await Bun.file(path.join(appDir, 'components/calendar/AppointmentInspectionModal.tsx')).text();
-      expect(code).toContain('data-testid="btn-drawer-teleconsult"');
-      expect(code).toContain('styles.btn');
-      expect(code).toContain('styles.btnTeleconsult');
+      expect(code).toContain('testID="btn-drawer-teleconsult"');
+      expect(code).toContain("'data-testid': 'btn-drawer-teleconsult'");
+      expect(code).toContain('styles.touchTargetControl');
     });
   });
 

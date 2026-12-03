@@ -38,24 +38,57 @@ export const CommsProvider: React.FC<CommsProviderProps> = ({
 
   const activeTicketRef = useRef<CommsTicketResponse | null>(null);
   activeTicketRef.current = activeTicket;
+  const pendingTicketPromiseRef = useRef<Promise<CommsTicketResponse> | null>(null);
+  const lastTicketFetchedAtRef = useRef<number>(0);
 
   const ticketProviderRef = useRef(getCommsTicket);
   useEffect(() => {
     ticketProviderRef.current = getCommsTicket;
   }, [getCommsTicket]);
 
+  const acquireTicket = useCallback(async (allowRecentCache: boolean): Promise<CommsTicketResponse> => {
+    if (
+      allowRecentCache &&
+      activeTicketRef.current?.ticket &&
+      Date.now() - lastTicketFetchedAtRef.current < 3000
+    ) {
+      return activeTicketRef.current;
+    }
+    if (pendingTicketPromiseRef.current) {
+      return pendingTicketPromiseRef.current;
+    }
+    const promise = Promise.resolve()
+      .then(() => ticketProviderRef.current())
+      .then((resp) => {
+        activeTicketRef.current = resp;
+        lastTicketFetchedAtRef.current = Date.now();
+        setActiveTicket((prev) =>
+          prev?.ticket === resp.ticket && prev?.expiresAtUtc === resp.expiresAtUtc ? prev : resp
+        );
+        return resp;
+      })
+      .finally(() => {
+        if (pendingTicketPromiseRef.current === promise) {
+          pendingTicketPromiseRef.current = null;
+        }
+      });
+    pendingTicketPromiseRef.current = promise;
+    return promise;
+  }, []);
+
   const ticketProvider = useCallback(async (): Promise<string> => {
-    setConnectionState((prev) => ({ ...prev, status: 'acquiring_ticket' }));
+    setConnectionState((prev) =>
+      prev.status === 'connected' ? prev : { ...prev, status: 'acquiring_ticket' }
+    );
     try {
-      const resp = await ticketProviderRef.current();
-      setActiveTicket(resp);
+      const resp = await acquireTicket(true);
       return resp.ticket;
     } catch (err: any) {
       const error = err instanceof Error ? err : new Error(String(err));
       setConnectionState((prev) => ({ ...prev, status: 'failed', error }));
       throw error;
     }
-  }, []);
+  }, [acquireTicket]);
 
   const client = useMemo<ICommsClient>(() => {
     if (externalClient) return externalClient;
@@ -147,10 +180,8 @@ export const CommsProvider: React.FC<CommsProviderProps> = ({
   }, [client, connect, disconnect]);
 
   const refreshTicket = useCallback(async (): Promise<CommsTicketResponse> => {
-    const resp = await ticketProviderRef.current();
-    setActiveTicket(resp);
-    return resp;
-  }, []);
+    return acquireTicket(true);
+  }, [acquireTicket]);
 
   const autoReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptRef = useRef<number>(0);
@@ -208,10 +239,18 @@ export const CommsProvider: React.FC<CommsProviderProps> = ({
     });
 
     const unsubTicket = client.events.on('ticketRenewed', (rawTicket) => {
-      setActiveTicket((prev) => ({
-        ticket: rawTicket,
-        expiresAtUtc: prev?.expiresAtUtc ?? new Date(Date.now() + 300000).toISOString()
-      }));
+      setActiveTicket((prev) => {
+        if (prev?.ticket === rawTicket) {
+          return prev;
+        }
+        const next = {
+          ticket: rawTicket,
+          expiresAtUtc: prev?.expiresAtUtc ?? new Date(Date.now() + 300000).toISOString()
+        };
+        activeTicketRef.current = next;
+        lastTicketFetchedAtRef.current = Date.now();
+        return next;
+      });
     });
 
     const unsubMsg = client.events.on('messageReceived', (msg) => {

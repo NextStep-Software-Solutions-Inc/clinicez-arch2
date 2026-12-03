@@ -1,14 +1,20 @@
 import React from 'react';
-import { View, StyleSheet, Pressable, ScrollView } from 'react-native';
+import { View, StyleSheet, Pressable, Platform } from 'react-native';
 import { theme } from '../../constants/theme';
-import ThemedText from '../ui/ThemedText';
-import Button from '../ui/Button';
-import { IconSlot } from '../ui/Icon';
-import Modal from '../ui/Modal';
+import { ThemedText, Button, Chip, IconSlot, Modal } from '../ui';
 import {
   CATEGORY_PILLS,
   SEVERITY_OPTIONS,
+  getSeverityChipTone,
 } from './AuditFilterBar';
+import type { AuditDatePreset } from '../../services/clinicService';
+
+const QUICK_DATE_PRESETS: Array<{ key: AuditDatePreset; label: string }> = [
+  { key: 'today', label: 'Today' },
+  { key: '7d', label: 'Last 7 Days' },
+  { key: '30d', label: 'Last 30 Days' },
+  { key: 'all', label: 'All Time' },
+];
 
 export interface AuditFilterMoreSheetProps {
   visible: boolean;
@@ -17,6 +23,8 @@ export interface AuditFilterMoreSheetProps {
   onSelectCategory: (category: string) => void;
   severityFilter: string;
   onSeverityFilterChange: (sev: string) => void;
+  datePreset?: AuditDatePreset;
+  onDatePresetChange?: (preset: AuditDatePreset) => void;
   startDate: string;
   endDate: string;
   onOpenDateRangePicker: () => void;
@@ -32,6 +40,8 @@ export default function AuditFilterMoreSheet({
   onSelectCategory,
   severityFilter,
   onSeverityFilterChange,
+  datePreset = '7d',
+  onDatePresetChange,
   startDate,
   endDate,
   onOpenDateRangePicker,
@@ -39,20 +49,27 @@ export default function AuditFilterMoreSheet({
   activeFiltersCount = 0,
   testID = 'audit-filter-more-sheet',
 }: AuditFilterMoreSheetProps) {
-  const dateSummary = startDate && endDate
-    ? `${startDate}  →  ${endDate}`
-    : startDate
-    ? `From ${startDate}`
-    : endDate
-    ? `Until ${endDate}`
-    : 'All Time (No date restrictions)';
+  const dateSummary =
+    startDate && endDate
+      ? startDate === endDate
+        ? startDate
+        : `${startDate} → ${endDate}`
+      : startDate
+        ? `From ${startDate}`
+        : endDate
+          ? `Until ${endDate}`
+          : 'All Time (No date restrictions)';
 
   return (
     <Modal
       visible={visible}
       onClose={onClose}
       title="Filter Audit Trail"
-      subtitle={activeFiltersCount > 0 ? `${activeFiltersCount} active filter criteria` : 'Configure forensic search criteria'}
+      subtitle={
+        activeFiltersCount > 0
+          ? `${activeFiltersCount} active filter ${activeFiltersCount === 1 ? 'criterion' : 'criteria'}`
+          : 'Configure forensic search criteria'
+      }
       maxWidth={460}
       testID={testID}
       footer={
@@ -61,9 +78,8 @@ export default function AuditFilterMoreSheet({
             title="Reset All"
             variant="ghost"
             size="sm"
-            onPress={() => {
-              onResetFilters();
-            }}
+            icon="rotateCcw"
+            onPress={onResetFilters}
           />
           <Button
             title="Done"
@@ -74,74 +90,49 @@ export default function AuditFilterMoreSheet({
         </View>
       }
     >
-      <ScrollView
-        style={styles.scrollContainer}
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
-      >
+      <View style={styles.sheetBody}>
         {/* Severity / Clinical Urgency Section */}
         <View style={styles.section}>
           <ThemedText style={styles.sectionTitle}>CLINICAL SEVERITY</ThemedText>
-          <View style={styles.severityGrid}>
+          <View style={styles.chipGrid}>
             {SEVERITY_OPTIONS.map((opt) => {
               const isSelected = severityFilter.toLowerCase() === opt.key.toLowerCase();
-              const isStat = opt.key === 'Emergency';
-              const isUrgent = opt.key === 'Urgent';
-              const isRoutine = opt.key === 'Routine';
-
-              const badgeBg = isSelected
-                ? isStat
-                  ? theme.colors.emergencyBg
-                  : isUrgent
-                  ? theme.colors.urgentBg
-                  : isRoutine
-                  ? theme.colors.routineBg
-                  : theme.colors.primaryLight
-                : theme.colors.surfaceSubtle;
-
-              const badgeBorder = isSelected
-                ? isStat
-                  ? theme.colors.emergencyBorder
-                  : isUrgent
-                  ? theme.colors.urgentBorder
-                  : isRoutine
-                  ? theme.colors.routineBorder
-                  : theme.colors.primary
-                : theme.colors.borderLight;
-
-              const textColor = isSelected
-                ? isStat
-                  ? theme.colors.emergencyText
-                  : isUrgent
-                  ? theme.colors.urgentText
-                  : isRoutine
-                  ? theme.colors.routineText
-                  : theme.colors.primary
-                : theme.colors.textSecondary;
-
               return (
-                <Pressable
+                <Chip
                   key={opt.key}
-                  accessibilityRole="button"
+                  label={opt.label}
+                  size="md"
+                  dot={opt.key !== 'All'}
+                  tone={getSeverityChipTone(opt.key)}
+                  selected={isSelected}
                   accessibilityLabel={`Filter by severity ${opt.label}`}
                   onPress={() => onSeverityFilterChange(opt.key)}
-                  style={[
-                    styles.severityOption,
-                    { backgroundColor: badgeBg, borderColor: badgeBorder },
-                  ]}
-                >
-                  <ThemedText style={[styles.severityLabel, { color: textColor }]}>
-                    {opt.label}
-                  </ThemedText>
-                </Pressable>
+                />
               );
             })}
           </View>
         </View>
 
-        {/* Date Range Section */}
+        {/* Date Span Section */}
         <View style={styles.section}>
           <ThemedText style={styles.sectionTitle}>DATE SPAN</ThemedText>
+
+          {onDatePresetChange && (
+            <View style={styles.chipGrid}>
+              {QUICK_DATE_PRESETS.map((preset) => (
+                <Chip
+                  key={preset.key}
+                  label={preset.label}
+                  size="sm"
+                  tone="primary"
+                  selected={datePreset === preset.key}
+                  accessibilityLabel={`Date preset ${preset.label}`}
+                  onPress={() => onDatePresetChange(preset.key)}
+                />
+              ))}
+            </View>
+          )}
+
           <View style={styles.dateRangeBox}>
             <View style={styles.dateSummaryRow}>
               <IconSlot value="calendar" size={theme.sizes.iconSm} color={theme.colors.primary} />
@@ -149,7 +140,7 @@ export default function AuditFilterMoreSheet({
             </View>
             <Button
               title="Change Date Range"
-              variant="outline"
+              variant="secondary"
               size="sm"
               icon="calendar"
               onPress={() => {
@@ -162,7 +153,7 @@ export default function AuditFilterMoreSheet({
 
         {/* Category Section */}
         <View style={styles.section}>
-          <ThemedText style={styles.sectionTitle}>CATEGORY & SYSTEM DOMAIN</ThemedText>
+          <ThemedText style={styles.sectionTitle}>CATEGORY &amp; SYSTEM DOMAIN</ThemedText>
           <View style={styles.categoryList}>
             {CATEGORY_PILLS.map((cat) => {
               const isSelected = selectedCategory.toLowerCase() === cat.key.toLowerCase();
@@ -172,12 +163,19 @@ export default function AuditFilterMoreSheet({
                   accessibilityRole="button"
                   accessibilityLabel={`Category ${cat.label}`}
                   onPress={() => onSelectCategory(cat.key)}
-                  style={[
+                  style={({ hovered, pressed }: any) => [
                     styles.categoryRow,
                     isSelected ? styles.categoryRowSelected : styles.categoryRowUnselected,
+                    !isSelected && hovered && styles.categoryRowHovered,
+                    pressed && styles.categoryRowPressed,
                   ]}
                 >
-                  <View style={styles.categoryIconWrap}>
+                  <View
+                    style={[
+                      styles.categoryIconWrap,
+                      isSelected ? styles.categoryIconWrapSelected : styles.categoryIconWrapIdle,
+                    ]}
+                  >
                     <IconSlot
                       value={cat.icon}
                       size={theme.sizes.iconSm}
@@ -203,42 +201,27 @@ export default function AuditFilterMoreSheet({
             })}
           </View>
         </View>
-      </ScrollView>
+      </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  scrollContainer: {
-    maxHeight: 460,
-  },
-  scrollContent: {
+  sheetBody: {
     gap: theme.spacing.lg,
-    paddingVertical: theme.spacing.xs,
   },
   section: {
-    gap: theme.spacing.xs,
+    gap: theme.spacing.sm,
   },
   sectionTitle: {
     ...theme.typography.captionBold,
     color: theme.colors.textMuted,
     letterSpacing: 0.5,
   },
-  severityGrid: {
+  chipGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.xs,
-  },
-  severityOption: {
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    borderWidth: theme.sizes.borderWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  severityLabel: {
-    ...theme.typography.captionBold,
   },
   dateRangeBox: {
     backgroundColor: theme.colors.surfaceMuted,
@@ -256,6 +239,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.xs,
+    flexShrink: 1,
   },
   dateSummaryText: {
     ...theme.typography.smallBold,
@@ -271,6 +255,12 @@ const styles = StyleSheet.create({
     borderRadius: theme.radii.md,
     borderWidth: theme.sizes.borderWidth,
     gap: theme.spacing.sm,
+    ...(Platform.OS === 'web'
+      ? ({
+          cursor: 'pointer',
+          transition: 'background-color 120ms ease, border-color 120ms ease',
+        } as any)
+      : {}),
   },
   categoryRowSelected: {
     backgroundColor: theme.colors.primaryLight,
@@ -280,18 +270,36 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
     borderColor: theme.colors.borderLight,
   },
+  categoryRowHovered: {
+    backgroundColor: theme.colors.surfaceMuted,
+    borderColor: theme.colors.borderDark,
+  },
+  categoryRowPressed: {
+    opacity: 0.88,
+  },
   categoryIconWrap: {
-    width: 28,
+    width: 32,
+    height: 32,
+    borderRadius: theme.radii.md,
     alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  categoryIconWrapSelected: {
+    backgroundColor: theme.colors.surface,
+  },
+  categoryIconWrapIdle: {
+    backgroundColor: theme.colors.surfaceSubtle,
   },
   categoryTextWrap: {
     flex: 1,
+    minWidth: 0,
   },
   categoryTitle: {
     ...theme.typography.smallBold,
   },
   categoryTitleSelected: {
-    color: theme.colors.primary,
+    color: theme.colors.primaryDark,
   },
   categoryTitleUnselected: {
     color: theme.colors.text,

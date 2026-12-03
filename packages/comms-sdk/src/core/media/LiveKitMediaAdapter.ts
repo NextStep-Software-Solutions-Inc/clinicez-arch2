@@ -7,6 +7,10 @@ import {
   MediaEventListener,
   RemoteMediaParticipant
 } from './IMediaRoomAdapter';
+import {
+  CompositeRecordingMixer,
+  type RecordingParticipantSource
+} from './CompositeRecordingMixer';
 
 const ZERO_PHI_ROOM_REGEX = /^call-[0-9a-fA-F\-]{32,36}$/;
 const ZERO_PHI_IDENTITY_REGEX = /^(staff|patient|guest|participant)(:|-)[0-9a-zA-Z\-_]{1,64}$/;
@@ -31,9 +35,11 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
   private state: MediaConnectionState = 'disconnected';
   private networkQuality: 'excellent' | 'good' | 'poor' | 'reconnecting' = 'good';
   private participantQualities: Map<string, 'excellent' | 'good' | 'poor'> = new Map();
+  private activeSpeakerIdentities: Set<string> = new Set();
   private listeners: Map<MediaAdapterEventType, Set<MediaEventListener>> = new Map();
   private endedListenersAttached: WeakSet<object> = new WeakSet();
   private activeVideoDeviceId?: string;
+  private recordingMixer: CompositeRecordingMixer | null = null;
   private isSupported: boolean;
 
   constructor(options?: LiveKitMediaAdapterOptions) {
@@ -125,6 +131,7 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
   }
 
   async disconnect(): Promise<void> {
+    this.releaseRecordingStream();
     if (this.room) {
       await this.room.disconnect();
     }
@@ -221,11 +228,11 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
   private isPublicationRenderableVideo(pub: {
     track?: unknown;
     isMuted?: boolean;
-    isEnabled?: boolean;
+    isSubscribed?: boolean;
   }): boolean {
     if (!pub?.track) return false;
+    if (pub.isSubscribed === false) return false;
     if (pub.isMuted === true) return false;
-    if (pub.isEnabled === false) return false;
     const trackObj = pub.track as {
       isMuted?: boolean;
       mediaStreamTrack?: { readyState?: string };
@@ -343,28 +350,143 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
     return pub?.track || null;
   }
 
-  getRemoteParticipants(): RemoteMediaParticipant[] {
-    if (!this.room) return [];
-    return Array.from(this.room.remoteParticipants.values()).map((p) => ({
+  private buildRemoteParticipantSnapshot(p: {
+    identity: string;
+    name?: string;
+    isMicrophoneEnabled?: boolean;
+    isCameraEnabled?: boolean;
+    isScreenShareEnabled?: boolean;
+    isSpeaking?: boolean;
+    audioLevel?: number;
+    joinedAt?: Date;
+    videoTrackPublications?: Map<string, { source?: string; track?: unknown; isMuted?: boolean; isEnabled?: boolean }>;
+    audioTrackPublications?: Map<
+      string,
+      { track?: unknown; trackSid?: string; isMuted?: boolean; isEnabled?: boolean; isSubscribed?: boolean }
+    >;
+  }): RemoteMediaParticipant {
+    const videoPubs = p.videoTrackPublications ? Array.from(p.videoTrackPublications.values()) : [];
+    const screenPub = videoPubs.find(
+      (pub) => (pub as { source?: string }).source === 'screen_share' && this.isPublicationRenderableVideo(pub)
+    );
+    const camPub =
+      p.isCameraEnabled === false
+        ? undefined
+        : videoPubs.find(
+            (pub) => (pub as { source?: string }).source !== 'screen_share' && this.isPublicationRenderableVideo(pub)
+          );
+    const audioPubs = p.audioTrackPublications ? Array.from(p.audioTrackPublications.values()) : [];
+    const activeAudioPub = audioPubs.find((pub) => Boolean(pub?.track));
+    const hasUnmutedAudioPub = audioPubs.some(
+      (pub) => pub && pub.isSubscribed !== false && pub.isMuted !== true && Boolean(pub.track || pub.trackSid)
+    );
+
+    const videoTrack = camPub?.track || null;
+    const screenShareTrack = screenPub?.track || null;
+    const audioTrack = activeAudioPub?.track || null;
+
+    const isAudioEnabled =
+      typeof p.isMicrophoneEnabled === 'boolean'
+        ? p.isMicrophoneEnabled || hasUnmutedAudioPub
+        : hasUnmutedAudioPub;
+    const isVideoEnabled =
+      p.isCameraEnabled === false ? false : Boolean(p.isCameraEnabled || videoTrack);
+    const isScreenSharing = Boolean(p.isScreenShareEnabled || screenShareTrack);
+    const isSpeaking = Boolean(p.isSpeaking || this.activeSpeakerIdentities.has(p.identity));
+    const audioLevel = typeof p.audioLevel === 'number' ? p.audioLevel : undefined;
+
+    return {
       identity: p.identity,
       name: p.name,
-      isAudioEnabled: p.isMicrophoneEnabled,
-      isVideoEnabled: p.isCameraEnabled,
-      isScreenSharing: p.isScreenShareEnabled,
-      joinedAt: p.joinedAt
-    }));
+      isAudioEnabled,
+      isVideoEnabled,
+      isScreenSharing,
+      isSpeaking,
+      audioLevel,
+      joinedAt: p.joinedAt,
+      videoTrack,
+      audioTrack,
+      screenShareTrack
+    };
+  }
+
+  getRemoteParticipants(): RemoteMediaParticipant[] {
+    if (!this.room) return [];
+    return Array.from(this.room.remoteParticipants.values()).map((p) =>
+      this.buildRemoteParticipantSnapshot(
+        p as unknown as Parameters<LiveKitMediaAdapter['buildRemoteParticipantSnapshot']>[0]
+      )
+    );
+  }
+
+  getActiveSpeakerIdentities(): string[] {
+    return Array.from(this.activeSpeakerIdentities);
+  }
+
+  isLocalSpeaking(): boolean {
+    const local = this.room?.localParticipant as { identity?: string; isSpeaking?: boolean } | undefined;
+    if (!local) return false;
+    return Boolean(local.isSpeaking || (local.identity && this.activeSpeakerIdentities.has(local.identity)));
+  }
+
+  private extractMediaStreamTrack(track: unknown): MediaStreamTrack | null {
+    if (!track || typeof track !== 'object') return null;
+    const raw = (track as { mediaStreamTrack?: MediaStreamTrack }).mediaStreamTrack;
+    return raw ?? null;
+  }
+
+  private collectRecordingSources(): RecordingParticipantSource[] {
+    const sources: RecordingParticipantSource[] = [];
+    const local = this.room?.localParticipant as
+      | { identity?: string; name?: string }
+      | undefined;
+
+    if (local) {
+      sources.push({
+        identity: local.identity || 'local',
+        label: local.name?.trim() || 'Clinician',
+        isLocal: true,
+        videoTrack: this.extractMediaStreamTrack(this.getLocalCameraTrack()),
+        screenShareTrack: this.extractMediaStreamTrack(this.getLocalScreenShareTrack()),
+        audioTrack: this.extractMediaStreamTrack(this.getLocalAudioTrack())
+      });
+    }
+
+    for (const rp of this.getRemoteParticipants()) {
+      sources.push({
+        identity: rp.identity,
+        label: rp.name?.trim() || rp.identity || 'Participant',
+        isLocal: false,
+        videoTrack: this.extractMediaStreamTrack(rp.videoTrack),
+        screenShareTrack: this.extractMediaStreamTrack(rp.screenShareTrack),
+        audioTrack: this.extractMediaStreamTrack(rp.audioTrack)
+      });
+    }
+
+    return sources;
+  }
+
+  private syncRecordingMixer(): void {
+    if (!this.recordingMixer || this.recordingMixer.isDisposed()) return;
+    this.recordingMixer.updateSources(this.collectRecordingSources());
   }
 
   getRecordingStream(): MediaStream | null {
     if (typeof MediaStream === 'undefined' || !this.room?.localParticipant) {
       return null;
     }
-    const stream = new MediaStream();
-    const vTrack = this.getLocalVideoTrack() as { mediaStreamTrack?: MediaStreamTrack } | null;
-    const aTrack = this.getLocalAudioTrack() as { mediaStreamTrack?: MediaStreamTrack } | null;
-    if (vTrack?.mediaStreamTrack) stream.addTrack(vTrack.mediaStreamTrack);
-    if (aTrack?.mediaStreamTrack) stream.addTrack(aTrack.mediaStreamTrack);
-    return stream.getTracks().length > 0 ? stream : null;
+    if (!this.recordingMixer || this.recordingMixer.isDisposed()) {
+      this.recordingMixer = new CompositeRecordingMixer();
+    }
+    this.syncRecordingMixer();
+    return this.recordingMixer.getStream();
+  }
+
+  releaseRecordingStream(): void {
+    if (this.recordingMixer) {
+      this.recordingMixer.dispose();
+      this.recordingMixer = null;
+    }
   }
 
   on(event: MediaAdapterEventType, listener: MediaEventListener): () => void {
@@ -417,6 +539,7 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
     room.on(RoomEvent.Disconnected, () => {
       this.state = 'disconnected';
       this.participantQualities.clear();
+      this.activeSpeakerIdentities.clear();
       this.emit('disconnected');
     });
     room.on(RoomEvent.Reconnecting, () => {
@@ -428,24 +551,52 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
     room.on(RoomEvent.Reconnected, () => {
       this.state = 'connected';
       this.updateOverallNetworkQuality();
+      this.syncRecordingMixer();
       this.emit('reconnected');
     });
     room.on(RoomEvent.ParticipantConnected, (p) => {
-      this.emit('participantJoined', {
-        identity: p.identity,
-        name: p.name,
-        isAudioEnabled: p.isMicrophoneEnabled,
-        isVideoEnabled: p.isCameraEnabled,
-        isScreenSharing: p.isScreenShareEnabled,
-        joinedAt: p.joinedAt
-      });
+      this.syncRecordingMixer();
+      this.emit(
+        'participantJoined',
+        this.buildRemoteParticipantSnapshot(
+          p as unknown as Parameters<LiveKitMediaAdapter['buildRemoteParticipantSnapshot']>[0]
+        )
+      );
     });
     room.on(RoomEvent.ParticipantDisconnected, (p) => {
       this.participantQualities.delete(p.identity);
+      if (this.activeSpeakerIdentities.delete(p.identity)) {
+        this.emit('activeSpeakersChanged', Array.from(this.activeSpeakerIdentities));
+      }
       this.updateOverallNetworkQuality();
+      this.syncRecordingMixer();
       this.emit('participantLeft', p.identity);
     });
+    if (RoomEvent.ActiveSpeakersChanged) {
+      room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+        const ids = Array.isArray(speakers)
+          ? speakers
+              .map((s) => (s as { identity?: string })?.identity)
+              .filter((id): id is string => Boolean(id))
+          : [];
+        this.activeSpeakerIdentities = new Set(ids);
+        this.emit('activeSpeakersChanged', ids);
+      });
+    }
+    if (RoomEvent.TrackPublished) {
+      room.on(RoomEvent.TrackPublished, (pub, p) => {
+        this.emit(
+          'trackSubscribed',
+          (pub as { track?: unknown })?.track,
+          pub,
+          this.buildRemoteParticipantSnapshot(
+            p as unknown as Parameters<LiveKitMediaAdapter['buildRemoteParticipantSnapshot']>[0]
+          )
+        );
+      });
+    }
     room.on(RoomEvent.TrackSubscribed, (track, pub, p) => {
+      this.syncRecordingMixer();
       this.emit('trackSubscribed', track, pub, {
         identity: p.identity,
         name: p.name,
@@ -455,6 +606,7 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
       });
     });
     room.on(RoomEvent.TrackUnsubscribed, (track, pub, p) => {
+      this.syncRecordingMixer();
       this.emit('trackUnsubscribed', track, pub, {
         identity: p.identity,
         name: p.name,
@@ -465,6 +617,7 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
     });
     if (RoomEvent.TrackUnpublished) {
       room.on(RoomEvent.TrackUnpublished, (pub, p) => {
+        this.syncRecordingMixer();
         this.emit('trackUnsubscribed', (pub as { track?: unknown })?.track, pub, {
           identity: (p as { identity?: string })?.identity || '',
           name: (p as { name?: string })?.name,
@@ -476,6 +629,7 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
     }
     if (RoomEvent.TrackMuted) {
       room.on(RoomEvent.TrackMuted, (pub, p) => {
+        this.syncRecordingMixer();
         this.emit('trackUnsubscribed', (pub as { track?: unknown })?.track, pub, {
           identity: (p as { identity?: string })?.identity || '',
           name: (p as { name?: string })?.name,
@@ -487,6 +641,7 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
     }
     if (RoomEvent.TrackUnmuted) {
       room.on(RoomEvent.TrackUnmuted, (pub, p) => {
+        this.syncRecordingMixer();
         this.emit('trackSubscribed', (pub as { track?: unknown })?.track, pub, {
           identity: (p as { identity?: string })?.identity || '',
           name: (p as { name?: string })?.name,
@@ -524,6 +679,7 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
     }
     if (RoomEvent.LocalTrackPublished) {
       room.on(RoomEvent.LocalTrackPublished, (pub) => {
+        this.syncRecordingMixer();
         if ((pub as { source?: string })?.source === 'screen_share') {
           const track = (pub as { track?: unknown })?.track;
           if (track) {
@@ -535,6 +691,7 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
     }
     if (RoomEvent.LocalTrackUnpublished) {
       room.on(RoomEvent.LocalTrackUnpublished, (pub) => {
+        this.syncRecordingMixer();
         if ((pub as { source?: string })?.source === 'screen_share') {
           this.emit('localTrackChanged', 'screen', false);
         }

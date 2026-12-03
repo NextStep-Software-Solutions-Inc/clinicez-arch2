@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -124,13 +125,28 @@ public sealed class CreateCustomFieldDefinitionCommandHandler : IRequestHandler<
             throw new ValidationException("FieldKey cannot exceed 100 characters.");
         }
 
-        var conflict = await _repo.Query().AnyAsync(f =>
-            f.EntityType == targetEntityType &&
-            f.FieldKey == normalizedKey, ct);
+        var isPatientEntity = CustomFieldDefinitionHelper.IsPatientEntityType(targetEntityType);
+        var trimmedLabel = request.Label.Trim();
+        var normalizedLabel = CustomFieldDefinitionHelper.NormalizeLabelForComparison(trimmedLabel);
 
-        if (conflict)
+        var existingInScope = await _repo.Query()
+            .Where(f => isPatientEntity
+                ? (f.EntityType == "Patient" || f.EntityType == "ClinicPatient")
+                : f.EntityType == targetEntityType)
+            .Select(f => new { f.FieldKey, f.Label, f.IsActive })
+            .ToListAsync(ct);
+
+        if (existingInScope.Any(f => string.Equals(f.FieldKey, normalizedKey, StringComparison.OrdinalIgnoreCase)))
         {
             throw new ConflictException("A custom field with this machine key already exists.");
+        }
+
+        if (!string.IsNullOrEmpty(normalizedLabel) &&
+            existingInScope.Any(f =>
+                f.IsActive &&
+                string.Equals(CustomFieldDefinitionHelper.NormalizeLabelForComparison(f.Label), normalizedLabel, StringComparison.Ordinal)))
+        {
+            throw new ConflictException($"A custom field with the label '{trimmedLabel}' already exists.");
         }
 
         var normalizedVisibilityRule = await CustomFieldVisibilityRuleNormalizer.NormalizeAndValidateAsync(

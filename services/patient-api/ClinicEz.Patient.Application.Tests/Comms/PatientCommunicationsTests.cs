@@ -17,6 +17,7 @@ using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Contracts;
+using ClinicEz.Shared.Interop.Handling;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -755,6 +756,100 @@ public class PatientCommunicationsTests
             envelope.To.FacilityId.Should().Be(facilityId);
             envelope.To.FacilityType.Should().Be(expectedFacilityType);
             envelope.To.Service.Should().Be(InteropServices.Comms);
+
+            var submitPayload = envelope.GetPayload<CommsRequestSubmitPayload>();
+            submitPayload.PatientDisplayName.Should().Be("Clara Santos");
+            conversation.Subject.Should().BeEmpty();
+        });
+    }
+
+    [Fact]
+    public async Task SubmitPatientInquiry_ForManagedDependent_SendsDependentNameAndPreservesCustomSubject()
+    {
+        using var harness = new PatientInteropHarness();
+        var parentId = Guid.NewGuid();
+        var dependentId = Guid.NewGuid();
+        const string clerkUserId = "user_parent_inquiry_284";
+        const string tenantId = "tenant-nextstep";
+        const string facilityId = "fac-clinic-284";
+
+        await harness.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Domain.Entities.Patient
+            {
+                Id = parentId,
+                ClerkUserId = clerkUserId,
+                FirstName = "Maria",
+                LastName = "Tabasan",
+                ClinicEzId = "CE-PARENT-284"
+            });
+
+            db.Patients.Add(new Domain.Entities.Patient
+            {
+                Id = dependentId,
+                ManagedByPatientId = parentId,
+                RelationshipToManager = "Mother",
+                FirstName = "Justine Mae",
+                LastName = "Tabasan",
+                ClinicEzId = "CE-DEP-284"
+            });
+
+            db.PatientEligibilityGrants.Add(new PatientEligibilityGrant
+            {
+                Id = Guid.NewGuid(),
+                GrantId = Guid.NewGuid(),
+                PatientId = dependentId,
+                TenantId = tenantId,
+                FacilityId = facilityId,
+                FacilityType = "Clinic",
+                FacilityName = "Nextstep OPD",
+                ContextType = "Appointment",
+                ContextId = "appt-284",
+                IsActive = true,
+                WindowStartUtc = DateTime.UtcNow.AddDays(-1),
+                WindowEndUtc = DateTime.UtcNow.AddDays(7)
+            });
+
+            await db.SaveChangesAsync();
+        });
+
+        var handler = new SubmitPatientInquiryCommandHandler(
+            harness.Provider.GetRequiredService<IPatientRepository>(),
+            harness.Provider.GetRequiredService<IPatientCommunicationsRepository>(),
+            harness.Provider.GetRequiredService<IUnitOfWork>(),
+            harness.Provider.GetRequiredService<IInteropPublisher>());
+
+        var response = await handler.Handle(
+            new SubmitPatientInquiryCommand(
+                ClerkUserId: clerkUserId,
+                PatientId: dependentId,
+                TenantId: tenantId,
+                FacilityId: facilityId,
+                FacilityType: "Clinic",
+                FacilityName: "Nextstep OPD",
+                Category: MessageCategory.PostVisitFollowUp,
+                ContentText: "Follow-up after checkup.",
+                IsEmergencyConfirmed: false,
+                Subject: "Blood pressure check"),
+            CancellationToken.None);
+
+        response.ConversationId.Should().NotBeNull();
+
+        await harness.WithDbAsync(async db =>
+        {
+            var conversation = await db.PatientConversations.FindAsync(response.ConversationId);
+            conversation.Should().NotBeNull();
+            conversation!.Subject.Should().Be("Blood pressure check");
+
+            var outbox = await db.InteropOutbox
+                .Where(o => o.Type == InteropTypes.CommsRequestSubmit)
+                .SingleAsync();
+            var envelope = System.Text.Json.JsonSerializer.Deserialize<InteropEnvelope>(
+                outbox.EnvelopeJson,
+                InteropJson.Options);
+            var payload = envelope!.GetPayload<CommsRequestSubmitPayload>();
+            payload.PatientDisplayName.Should().Be("Justine Mae Tabasan");
+            payload.SubmittingAccountId.Should().Be(parentId);
         });
     }
 
@@ -1017,6 +1112,500 @@ public class PatientCommunicationsTests
                 env!.To.FacilityType.Should().Be(FacilityType.Pharmacy);
                 env.To.FacilityId.Should().Be("pharmacy-9");
             }
+        });
+    }
+
+    [Fact]
+    public async Task CommsEligibilitySynced_PopulatesGrantForCanonicalPatient_AndIgnoresUnknownPatientSafely()
+    {
+        using var harness = new PatientInteropHarness();
+        var patientId = Guid.NewGuid();
+        var clinicId = Guid.NewGuid();
+        const string clerkUserId = "user_issue_272_sync";
+        const string tenantId = "tenant-nextstep";
+
+        await harness.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Domain.Entities.Patient
+            {
+                Id = patientId,
+                ClerkUserId = clerkUserId,
+                FirstName = "Justine Mae",
+                LastName = "Tabasan",
+                ClinicEzId = "CE-JUSTINE-272"
+            });
+            db.Clinics.Add(new Domain.Entities.Clinic
+            {
+                Id = clinicId,
+                TenantId = tenantId,
+                Name = "Nextstep OPD",
+                IsPublic = true,
+                SupportsAppointments = true
+            });
+            await db.SaveChangesAsync();
+        });
+
+        await harness.WithDbAsync(async db =>
+        {
+            var notifier = Substitute.For<ISyncNotificationService>();
+            var handler = new Infrastructure.Interop.CommsEligibilitySyncedInteropHandler(
+                db, notifier, NullLogger<Infrastructure.Interop.CommsEligibilitySyncedInteropHandler>.Instance);
+
+            var validGrantId = CommsGrantIdGenerator.Create(tenantId, clinicId.ToString(), "Appointment", Guid.NewGuid().ToString());
+            var ctx = new InteropMessageContext(InteropEnvelope.Create(
+                InteropTypes.CommsEligibilitySynced,
+                Party.ForFacility(tenantId, clinicId.ToString(), FacilityType.Clinic, InteropServices.Comms),
+                Party.ForPatient(patientId.ToString()),
+                validGrantId,
+                new CommsEligibilitySyncedPayload(
+                    validGrantId, tenantId, clinicId.ToString(), "Clinic", patientId,
+                    "Appointment", "appt-1", true, DateTime.UtcNow.AddDays(7), 1)));
+
+            await handler.HandleAsync(
+                new CommsEligibilitySyncedPayload(
+                    validGrantId, tenantId, clinicId.ToString(), "Clinic", patientId,
+                    "Appointment", "appt-1", true, DateTime.UtcNow.AddDays(7), 1),
+                ctx,
+                CancellationToken.None);
+
+            // Unknown local patient ID must NOT throw an FK exception or crash the inbox poller
+            var unknownPatientId = Guid.NewGuid();
+            var unknownGrantId = CommsGrantIdGenerator.Create(tenantId, clinicId.ToString(), "Appointment", Guid.NewGuid().ToString());
+            await handler.HandleAsync(
+                new CommsEligibilitySyncedPayload(
+                    unknownGrantId, tenantId, clinicId.ToString(), "Clinic", unknownPatientId,
+                    "Appointment", "appt-unknown", true, DateTime.UtcNow.AddDays(7), 1),
+                ctx,
+                CancellationToken.None);
+        });
+
+        var queryHandler = new GetPatientEligibilityGrantsQueryHandler(
+            harness.Provider.GetRequiredService<IPatientRepository>(),
+            harness.Provider.GetRequiredService<IPatientCommunicationsRepository>());
+
+        var grants = await queryHandler.Handle(new GetPatientEligibilityGrantsQuery(clerkUserId), CancellationToken.None);
+        grants.Should().ContainSingle();
+        grants[0].FacilityName.Should().Be("Nextstep OPD");
+        grants[0].PatientId.Should().Be(patientId);
+        grants[0].WindowStartUtc.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task CommsMessageReceived_MatchesInitialInquiryMessageByConversationIdFallback()
+    {
+        using var harness = new PatientInteropHarness();
+        var patientId = Guid.NewGuid();
+        var conversationId = Guid.NewGuid();
+        var initialMessageId = Guid.NewGuid();
+
+        await harness.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Domain.Entities.Patient
+            {
+                Id = patientId,
+                ClerkUserId = "user_ack_272",
+                FirstName = "Justine",
+                LastName = "Tabasan",
+                ClinicEzId = "CE-ACK-272"
+            });
+            db.PatientConversations.Add(new PatientConversation
+            {
+                Id = conversationId,
+                PatientId = patientId,
+                HomeTenantId = "tenant-nextstep",
+                HomeFacilityId = Guid.NewGuid().ToString(),
+                HomeFacilityType = "Clinic",
+                FacilityName = "Nextstep OPD",
+                Category = MessageCategory.Scheduling,
+                Subject = "Scheduling",
+                Status = RequestStatus.Submitted
+            });
+            db.PatientMessages.Add(new PatientMessage
+            {
+                Id = initialMessageId,
+                ConversationId = conversationId,
+                Seq = 1,
+                ClientMessageId = Guid.NewGuid(),
+                SenderType = "Patient",
+                SenderId = patientId,
+                SenderName = "Justine Tabasan",
+                ContentText = "Initial inquiry",
+                DeliveryState = DeliveryState.Waiting,
+                RetentionDeadlineUtc = DateTime.UtcNow.AddDays(7)
+            });
+            await db.SaveChangesAsync();
+        });
+
+        await harness.WithDbAsync(async db =>
+        {
+            var notifier = Substitute.For<ISyncNotificationService>();
+            var handler = new Infrastructure.Interop.CommsMessageReceivedInteropHandler(
+                db, notifier, NullLogger<Infrastructure.Interop.CommsMessageReceivedInteropHandler>.Instance);
+
+            var ackTime = DateTime.UtcNow;
+            var payload = new CommsMessageReceivedPayload(conversationId, conversationId, "cloud:comms", ackTime);
+            var ctx = new InteropMessageContext(InteropEnvelope.Create(
+                InteropTypes.CommsMessageReceived,
+                Party.ForFacility("tenant-nextstep", Guid.NewGuid().ToString(), FacilityType.Clinic, InteropServices.Comms),
+                Party.ForPatient(patientId.ToString()),
+                conversationId,
+                payload));
+
+            await handler.HandleAsync(payload, ctx, CancellationToken.None);
+
+            var msg = await db.PatientMessages.FindAsync(initialMessageId);
+            msg.Should().NotBeNull();
+            msg!.DeliveryState.Should().Be(DeliveryState.Received);
+            msg.ReceivedAtUtc.Should().Be(ackTime);
+        });
+    }
+
+    [Fact]
+    public async Task SubmitPatientInquiry_AllowsNewPostVisitFollowUpAfterAnsweredOrLegacyDecline02_AndRejectsDuplicateOpenOrStaffDeclineCooldown()
+    {
+        using var harness = new PatientInteropHarness();
+        var patientId = Guid.NewGuid();
+        const string clerkUserId = "user_issue_322_intake";
+        const string tenantId = "tenant-nextstep";
+        const string facilityId = "45f95f27-6231-4183-ac0b-1b5a76e22901";
+        var now = DateTime.UtcNow;
+
+        await harness.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Domain.Entities.Patient
+            {
+                Id = patientId,
+                ClerkUserId = clerkUserId,
+                FirstName = "Justine Mae",
+                LastName = "Tabasan",
+                ClinicEzId = "CE-JMT-322"
+            });
+
+            db.PatientEligibilityGrants.Add(new PatientEligibilityGrant
+            {
+                Id = Guid.NewGuid(),
+                GrantId = Guid.NewGuid(),
+                PatientId = patientId,
+                TenantId = tenantId,
+                FacilityId = facilityId,
+                FacilityType = "Clinic",
+                FacilityName = "Nextstep OPD",
+                ContextType = "Appointment",
+                ContextId = "appt-322",
+                IsActive = true,
+                WindowStartUtc = now.AddDays(-1),
+                WindowEndUtc = now.AddDays(7)
+            });
+
+            // Prior Answered + legacy auto-declined DECLINE-02 PostVisitFollowUp rows must NOT block new submission (#322)
+            db.PatientConversations.AddRange(
+                new PatientConversation
+                {
+                    Id = Guid.NewGuid(),
+                    PatientId = patientId,
+                    HomeTenantId = tenantId,
+                    HomeFacilityId = facilityId,
+                    HomeFacilityType = "Clinic",
+                    FacilityName = "Nextstep OPD",
+                    Category = MessageCategory.PostVisitFollowUp,
+                    Subject = "Previous consult",
+                    Status = RequestStatus.Answered,
+                    TriageDisposition = TriageDisposition.Answered,
+                    OpenedAtUtc = now.AddHours(-3),
+                    LastMessageAtUtc = now.AddHours(-2),
+                    LastMessagePreview = "Answered."
+                },
+                new PatientConversation
+                {
+                    Id = Guid.NewGuid(),
+                    PatientId = patientId,
+                    HomeTenantId = tenantId,
+                    HomeFacilityId = facilityId,
+                    HomeFacilityType = "Clinic",
+                    FacilityName = "Nextstep OPD",
+                    Category = MessageCategory.PostVisitFollowUp,
+                    Subject = "Legacy phantom decline",
+                    Status = RequestStatus.Declined,
+                    TriageDisposition = TriageDisposition.Declined,
+                    DeclineReasonCode = "DECLINE-02",
+                    OpenedAtUtc = now.AddMinutes(-15),
+                    LastMessageAtUtc = now.AddMinutes(-15),
+                    LastMessagePreview = "Sample"
+                });
+
+            await db.SaveChangesAsync();
+        });
+
+        var handler = new SubmitPatientInquiryCommandHandler(
+            harness.Provider.GetRequiredService<IPatientRepository>(),
+            harness.Provider.GetRequiredService<IPatientCommunicationsRepository>(),
+            harness.Provider.GetRequiredService<IUnitOfWork>(),
+            harness.Provider.GetRequiredService<IInteropPublisher>());
+
+        // 1. Succeeds because prior rows are Answered / legacy DECLINE-02
+        var first = await handler.Handle(
+            new SubmitPatientInquiryCommand(
+                ClerkUserId: clerkUserId,
+                PatientId: null,
+                TenantId: tenantId,
+                FacilityId: facilityId,
+                FacilityType: "Clinic",
+                FacilityName: "Nextstep OPD",
+                Category: MessageCategory.PostVisitFollowUp,
+                ContentText: "Checking follow-up schedule",
+                IsEmergencyConfirmed: false,
+                Subject: "Follow-up"),
+            CancellationToken.None);
+
+        first.ConversationId.Should().NotBeNull();
+
+        // 2. Second concurrent open inquiry in the same (facility, category) is synchronously rejected with CAP_EXCEEDED
+        var duplicateAct = async () => await handler.Handle(
+            new SubmitPatientInquiryCommand(
+                ClerkUserId: clerkUserId,
+                PatientId: null,
+                TenantId: tenantId,
+                FacilityId: facilityId,
+                FacilityType: "Clinic",
+                FacilityName: "Nextstep OPD",
+                Category: MessageCategory.PostVisitFollowUp,
+                ContentText: "Second open follow-up",
+                IsEmergencyConfirmed: false),
+            CancellationToken.None);
+
+        await duplicateAct.Should().ThrowAsync<ValidationException>()
+            .WithMessage("*CAP_EXCEEDED*");
+
+        // 3. Genuine staff-declined inquiry (OUT_OF_SCOPE) in another category enforces 24h COOLDOWN_ACTIVE
+        await harness.WithDbAsync(async db =>
+        {
+            db.PatientConversations.Add(new PatientConversation
+            {
+                Id = Guid.NewGuid(),
+                PatientId = patientId,
+                HomeTenantId = tenantId,
+                HomeFacilityId = facilityId,
+                HomeFacilityType = "Clinic",
+                FacilityName = "Nextstep OPD",
+                Category = MessageCategory.Billing,
+                Subject = "Billing",
+                Status = RequestStatus.Declined,
+                TriageDisposition = TriageDisposition.Declined,
+                DeclineReasonCode = "OUT_OF_SCOPE",
+                ClosedAtUtc = now.AddHours(-2),
+                OpenedAtUtc = now.AddHours(-3),
+                LastMessageAtUtc = now.AddHours(-2),
+                LastMessagePreview = "Out of scope"
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var cooldownAct = async () => await handler.Handle(
+            new SubmitPatientInquiryCommand(
+                ClerkUserId: clerkUserId,
+                PatientId: null,
+                TenantId: tenantId,
+                FacilityId: facilityId,
+                FacilityType: "Clinic",
+                FacilityName: "Nextstep OPD",
+                Category: MessageCategory.Billing,
+                ContentText: "Retry billing inquiry",
+                IsEmergencyConfirmed: false),
+            CancellationToken.None);
+
+        await cooldownAct.Should().ThrowAsync<ValidationException>()
+            .WithMessage("*COOLDOWN_ACTIVE*");
+    }
+
+    [Theory]
+    [InlineData(RequestStatus.Declined)]
+    [InlineData(RequestStatus.Answered)]
+    [InlineData(RequestStatus.NeedsVisit)]
+    [InlineData(RequestStatus.Resolved)]
+    [InlineData(RequestStatus.Closed)]
+    public async Task SubmitPatientMessage_RejectsAllTerminalStatuses(RequestStatus terminalStatus)
+    {
+        using var harness = new PatientInteropHarness();
+        var patientId = Guid.NewGuid();
+        var convId = Guid.NewGuid();
+        const string clerkUserId = "user_issue_322_closed_msg";
+
+        await harness.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Domain.Entities.Patient
+            {
+                Id = patientId,
+                ClerkUserId = clerkUserId,
+                FirstName = "Justine",
+                LastName = "Tabasan",
+                ClinicEzId = $"CE-322-{terminalStatus}"
+            });
+            db.PatientConversations.Add(new PatientConversation
+            {
+                Id = convId,
+                PatientId = patientId,
+                HomeTenantId = "tenant-nextstep",
+                HomeFacilityId = "fac-1",
+                HomeFacilityType = "Clinic",
+                FacilityName = "Nextstep OPD",
+                Category = MessageCategory.PostVisitFollowUp,
+                Subject = "Sample",
+                Status = terminalStatus
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var handler = new SubmitPatientMessageCommandHandler(
+            harness.Provider.GetRequiredService<IPatientRepository>(),
+            harness.Provider.GetRequiredService<IPatientCommunicationsRepository>(),
+            harness.Provider.GetRequiredService<IUnitOfWork>(),
+            harness.Provider.GetRequiredService<IInteropPublisher>());
+
+        var act = async () => await handler.Handle(
+            new SubmitPatientMessageCommand(convId, clerkUserId, "Hello"),
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<ValidationException>()
+            .WithMessage("*Cannot send a message to a closed conversation*");
+    }
+
+    [Fact]
+    public async Task SubmitPatientMessage_WithSameClientMessageId_IsIdempotentOnRetry()
+    {
+        using var harness = new PatientInteropHarness();
+        var patientId = Guid.NewGuid();
+        var convId = Guid.NewGuid();
+        var clientMsgId = Guid.NewGuid();
+        const string clerkUserId = "user_issue_322_idempotent";
+
+        await harness.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Domain.Entities.Patient
+            {
+                Id = patientId,
+                ClerkUserId = clerkUserId,
+                FirstName = "Justine",
+                LastName = "Tabasan",
+                ClinicEzId = "CE-322-IDEMP"
+            });
+            db.PatientConversations.Add(new PatientConversation
+            {
+                Id = convId,
+                PatientId = patientId,
+                HomeTenantId = "tenant-nextstep",
+                HomeFacilityId = "fac-1",
+                HomeFacilityType = "Clinic",
+                FacilityName = "Nextstep OPD",
+                Category = MessageCategory.PostVisitFollowUp,
+                Subject = "Follow-up",
+                Status = RequestStatus.Routed
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var handler = new SubmitPatientMessageCommandHandler(
+            harness.Provider.GetRequiredService<IPatientRepository>(),
+            harness.Provider.GetRequiredService<IPatientCommunicationsRepository>(),
+            harness.Provider.GetRequiredService<IUnitOfWork>(),
+            harness.Provider.GetRequiredService<IInteropPublisher>());
+
+        var first = await handler.Handle(
+            new SubmitPatientMessageCommand(convId, clerkUserId, "Retried hello", clientMsgId),
+            CancellationToken.None);
+
+        var second = await handler.Handle(
+            new SubmitPatientMessageCommand(convId, clerkUserId, "Retried hello", clientMsgId),
+            CancellationToken.None);
+
+        second.Id.Should().Be(first.Id);
+        second.ClientMessageId.Should().Be(clientMsgId);
+
+        await harness.WithDbAsync(async db =>
+        {
+            (await db.PatientMessages.CountAsync(m => m.ConversationId == convId)).Should().Be(1);
+            (await db.InteropOutbox.CountAsync(o => o.Type == InteropTypes.CommsMessageSubmit)).Should().Be(1);
+        });
+    }
+
+    [Fact]
+    public async Task CommsThreadStateChanged_SetsClosedAtUtcOnTerminalStatuses_AndClearsOnReopen()
+    {
+        using var harness = new PatientInteropHarness();
+        var patientId = Guid.NewGuid();
+        var convId = Guid.NewGuid();
+
+        await harness.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Domain.Entities.Patient
+            {
+                Id = patientId,
+                ClerkUserId = "user_issue_322_state_sync",
+                FirstName = "Justine",
+                LastName = "Tabasan",
+                ClinicEzId = "CE-322-SYNC"
+            });
+            db.PatientConversations.Add(new PatientConversation
+            {
+                Id = convId,
+                PatientId = patientId,
+                HomeTenantId = "tenant-nextstep",
+                HomeFacilityId = "fac-1",
+                HomeFacilityType = "Clinic",
+                FacilityName = "Nextstep OPD",
+                Category = MessageCategory.PostVisitFollowUp,
+                Subject = "Follow-up",
+                Status = RequestStatus.Submitted,
+                Version = 1
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var declinedAt = DateTime.UtcNow;
+        await harness.WithDbAsync(async db =>
+        {
+            var notifier = Substitute.For<ISyncNotificationService>();
+            var handler = new Infrastructure.Interop.CommsThreadStateChangedInteropHandler(
+                db, notifier, NullLogger<Infrastructure.Interop.CommsThreadStateChangedInteropHandler>.Instance);
+
+            var declinePayload = new CommsThreadStateChangedPayload(
+                ConversationId: convId,
+                TenantId: "tenant-nextstep",
+                FacilityId: "fac-1",
+                NewStatus: RequestStatus.Declined,
+                Disposition: TriageDisposition.Declined,
+                DeclineReasonCode: "OUT_OF_SCOPE",
+                AssignedStaffId: null,
+                AssignedStaffName: null,
+                Version: 2,
+                ChangedAtUtc: declinedAt);
+
+            var ctx = new InteropMessageContext(InteropEnvelope.Create(
+                InteropTypes.CommsThreadStateChanged,
+                Party.ForFacility("tenant-nextstep", "fac-1", FacilityType.Clinic, InteropServices.Comms),
+                Party.ForPatient(patientId.ToString()),
+                convId,
+                declinePayload));
+
+            await handler.HandleAsync(declinePayload, ctx, CancellationToken.None);
+
+            var conv = await db.PatientConversations.FindAsync(convId);
+            conv!.Status.Should().Be(RequestStatus.Declined);
+            conv.ClosedAtUtc.Should().Be(declinedAt);
+
+            var reopenPayload = declinePayload with
+            {
+                NewStatus = RequestStatus.WithTriage,
+                Disposition = null,
+                DeclineReasonCode = null,
+                Version = 3,
+                ChangedAtUtc = declinedAt.AddMinutes(5)
+            };
+
+            await handler.HandleAsync(reopenPayload, ctx, CancellationToken.None);
+
+            var reopened = await db.PatientConversations.FindAsync(convId);
+            reopened!.Status.Should().Be(RequestStatus.WithTriage);
+            reopened.ClosedAtUtc.Should().BeNull();
         });
     }
 }

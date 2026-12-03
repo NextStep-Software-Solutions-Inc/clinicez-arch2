@@ -7,7 +7,7 @@ import Badge from '../ui/Badge';
 import Icon from '../ui/Icon';
 import Input from '../ui/Input';
 import { theme } from '../../constants/theme';
-import { Alert, notify } from '../../utils/feedback';
+import { notify } from '../../utils/feedback';
 import { openDocument } from '../../services/documentOpener';
 import { clinicService, getManilaTodayStr, ReconcileEodResult } from '../../services/clinicService';
 
@@ -48,21 +48,16 @@ export function ForceEodConfirmationModal({
 
   const handleFailure = (msg: string) => {
     setErrorMessage(msg);
-    notify.error(msg);
-    Alert.alert('EOD Reconciliation Failed', msg, [
-      {
-        text: 'Close',
-        style: 'cancel',
-        onPress: () => {
-          setErrorMessage(null);
-          onClose();
-        },
-      },
-      {
-        text: 'Retry',
+    notify.error(msg, {
+      title: 'Could not close clinic day',
+      description: msg,
+      action: {
+        label: 'Retry',
+        icon: 'refresh',
+        variant: 'secondary',
         onPress: () => handleConfirm(),
       },
-    ]);
+    });
   };
 
   const handleConfirm = async () => {
@@ -74,7 +69,7 @@ export function ForceEodConfirmationModal({
     try {
       const [res, err] = await clinicService.reconcileEod(
         targetDate,
-        reason.trim() || 'Manual Force EOD triggered from workstation'
+        reason.trim() || 'Manual clinic day closure triggered from workstation'
       );
       if (err) {
         const errMsg = err?.message || 'Failed to reconcile end-of-day queue.';
@@ -87,20 +82,24 @@ export function ForceEodConfirmationModal({
         const summaryMsg =
           res.summary || `Clinic day closed: ${res.reconciledCount} ticket(s) reconciled.`;
         const reportDate = res.reconciliationDate || targetDate;
-        const dialogMessage = `${summaryMsg}\n\nReconciliation Date: ${reportDate}\nTickets Reconciled: ${res.reconciledCount}`;
-        notify.success(summaryMsg);
-        onSuccess?.(res);
-        onClose();
-        Alert.alert('End-of-Day Reconciliation Complete', dialogMessage, [
-          {
-            text: 'Close',
-            style: 'cancel',
-          },
-          {
-            text: 'Download Report',
+        const description = res.summary
+          ? res.summary.includes(reportDate)
+            ? res.summary
+            : `${res.summary} (${reportDate})`
+          : `${res.reconciledCount} ticket${res.reconciledCount === 1 ? '' : 's'} reconciled for ${reportDate}.`;
+        notify.success(summaryMsg, {
+          title: 'Clinic day closed',
+          description,
+          durationMs: 8000,
+          action: {
+            label: 'Download Report',
+            icon: 'download',
+            variant: 'secondary',
             onPress: () => handleDownloadReport(reportDate),
           },
-        ]);
+        });
+        onSuccess?.(res);
+        onClose();
         return;
       }
       onClose();
@@ -119,27 +118,26 @@ export function ForceEodConfirmationModal({
     <Modal
       visible={visible}
       onClose={handleClose}
-      title="Close Clinic Day (Force EOD)"
+      title="Close Clinic Day"
+      subtitle="Review active waiting tickets before closing the clinic day"
       maxWidth={520}
       footer={
         <View style={styles.footerRow}>
           <Button
             title="Cancel"
-            variant="outline"
+            variant="ghost"
             size="md"
             disabled={submitting}
             onPress={handleClose}
-            style={styles.actionBtn}
           />
           <Button
             title={submitting ? 'Reconciling...' : 'Confirm & Close Day'}
             variant="danger"
             size="md"
-            icon="clock"
+            icon="overdue"
             loading={submitting}
             disabled={submitting}
             onPress={handleConfirm}
-            style={styles.actionBtn}
           />
         </View>
       }
@@ -150,7 +148,7 @@ export function ForceEodConfirmationModal({
             <Icon name="alertCircle" size={theme.sizes.iconMd} color={theme.colors.emergencyText} />
             <View style={styles.bannerText}>
               <ThemedText variant="bodyBold" style={styles.bannerTitle}>
-                EOD Reconciliation Failed
+                Could not close clinic day
               </ThemedText>
               <ThemedText variant="small" style={styles.bannerMessage}>
                 {errorMessage}
@@ -158,7 +156,7 @@ export function ForceEodConfirmationModal({
               <View style={styles.footerRow}>
                 <Button
                   title="Close"
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   disabled={submitting}
                   onPress={handleClose}
@@ -209,14 +207,14 @@ export function ForceEodConfirmationModal({
             <ThemedText variant="small" color={theme.colors.textSecondary}>
               Audit Trail
             </ThemedText>
-            <Badge label="EOD Reconciliation Audit" variant="primary" />
+            <Badge label="Logged in audit trail" variant="primary" />
           </View>
         </View>
 
         <View style={styles.reassuranceCard}>
           <Icon name="checkCircle" size={theme.sizes.iconSm} color={theme.colors.successText} />
           <ThemedText variant="small" color={theme.colors.successText} style={styles.reassuranceText}>
-            Clinical Invariant: Consultations currently in progress (In Consultation) and Completed encounters will NOT be altered or invalidated.
+            Safe to run: Active consultations and completed visits won&apos;t be affected.
           </ThemedText>
         </View>
 
@@ -268,8 +266,10 @@ const styles = StyleSheet.create({
   },
   detailRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: theme.spacing.xs,
   },
   reassuranceCard: {
     flexDirection: 'row',
@@ -287,10 +287,8 @@ const styles = StyleSheet.create({
   },
   footerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     gap: theme.spacing.sm,
-  },
-  actionBtn: {
-    minWidth: 120,
   },
 });

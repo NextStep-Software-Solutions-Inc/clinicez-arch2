@@ -1,7 +1,10 @@
 import React, { useState, useMemo } from 'react';
-import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { View, StyleSheet, ScrollView } from 'react-native';
 import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Icon, EmptyState, Button } from '../ui';
+import Tabs, { type TabOption } from '../ui/Tabs';
+import { SkeletonList } from '../ui/Skeleton';
+import MarkdownText from '../ui/MarkdownText';
 import { useClinic } from '../../context/ClinicContext';
 import {
   clinicService,
@@ -117,62 +120,33 @@ export default function AdministrativeDocumentsTab({
     handleOpenPdf(url, letter.id);
   };
 
+  const filterOptions = useMemo<TabOption<DocumentFilterType>[]>(
+    () => [
+      { value: 'ALL', label: `All (${totalDocuments})` },
+      { value: 'CERTIFICATES', label: `Certificates (${totalCerts})` },
+      { value: 'REFERRALS', label: `Referrals (${totalReferrals})` },
+    ],
+    [totalDocuments, totalCerts, totalReferrals],
+  );
+
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <Icon name="refresh" size={24} color={theme.colors.primary} />
-        <ThemedText variant="body" color={theme.colors.textSecondary} style={styles.loadingText}>
-          Loading issued clinical documents...
-        </ThemedText>
+        <SkeletonList rows={3} />
       </View>
     );
   }
 
   const renderFilterChips = () => (
     <View style={styles.filterScrollWrap}>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.filterScroll}
-        contentContainerStyle={styles.filterGroup}
-      >
-        <Pressable
-          style={[styles.filterPill, filterType === 'ALL' && styles.filterPillActive]}
-          onPress={() => setFilterType('ALL')}
-        >
-          <ThemedText
-            variant="captionBold"
-            numberOfLines={1}
-            color={filterType === 'ALL' ? theme.colors.primaryDark : theme.colors.textSecondary}
-          >
-            All ({totalDocuments})
-          </ThemedText>
-        </Pressable>
-        <Pressable
-          style={[styles.filterPill, filterType === 'CERTIFICATES' && styles.filterPillActive]}
-          onPress={() => setFilterType('CERTIFICATES')}
-        >
-          <ThemedText
-            variant="captionBold"
-            numberOfLines={1}
-            color={filterType === 'CERTIFICATES' ? theme.colors.primaryDark : theme.colors.textSecondary}
-          >
-            Certificates ({totalCerts})
-          </ThemedText>
-        </Pressable>
-        <Pressable
-          style={[styles.filterPill, filterType === 'REFERRALS' && styles.filterPillActive]}
-          onPress={() => setFilterType('REFERRALS')}
-        >
-          <ThemedText
-            variant="captionBold"
-            numberOfLines={1}
-            color={filterType === 'REFERRALS' ? theme.colors.primaryDark : theme.colors.textSecondary}
-          >
-            Referrals ({totalReferrals})
-          </ThemedText>
-        </Pressable>
-      </ScrollView>
+      <Tabs<DocumentFilterType>
+        variant="segmented"
+        size="sm"
+        options={filterOptions}
+        value={filterType}
+        onChange={setFilterType}
+        accessibilityLabel="Administrative document filter"
+      />
     </View>
   );
 
@@ -181,7 +155,7 @@ export default function AdministrativeDocumentsTab({
       return (
         <View style={styles.tabEmptyContainer}>
           <EmptyState
-            icon="file"
+            icon="fileOutput"
             title="No Referral Letters"
             description="No referral letters have been issued for this patient yet."
             actionTitle="Issue Referral Letter"
@@ -196,7 +170,7 @@ export default function AdministrativeDocumentsTab({
       return (
         <View style={styles.tabEmptyContainer}>
           <EmptyState
-            icon="file"
+            icon="fileBadge"
             title="No Medical Certificates"
             description="No medical certificates have been issued for this patient yet."
             actionTitle="Issue Medical Certificate"
@@ -213,8 +187,8 @@ export default function AdministrativeDocumentsTab({
       {filteredCerts.length > 0 && (
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Icon name="file" size={theme.sizes.iconSm} color={theme.colors.primary} />
-            <ThemedText variant="small" color={theme.colors.primaryDark} style={styles.sectionTitle}>
+            <Icon name="fileBadge" size={theme.sizes.iconSm} color={theme.colors.primary} />
+            <ThemedText variant="h3" color={theme.colors.text}>
               Medical Certificates ({filteredCerts.length})
             </ThemedText>
           </View>
@@ -237,7 +211,7 @@ export default function AdministrativeDocumentsTab({
                         </>
                       ) : null}
                     </View>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                    <ThemedText variant="small" color={theme.colors.textSecondary}>
                       {cert.isSigned === false ? 'Drafted on ' : 'Issued on '}
                       {formatClinicDate(cert.issueDate, { dateFormat, timeZoneId, fallback: cert.issueDate })} • Attending: {formatDoctorName(cert.doctorName)}
                       {cert.prcLicenseNumber ? ` (PRC #${cert.prcLicenseNumber})` : ''}
@@ -274,30 +248,30 @@ export default function AdministrativeDocumentsTab({
                     <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
                       Diagnosis:
                     </ThemedText>
-                    <ThemedText variant="body" color={theme.colors.text} style={styles.detailValue}>
+                    <MarkdownText compact style={styles.detailValue}>
                       {cert.diagnosis}
-                    </ThemedText>
+                    </MarkdownText>
                   </View>
 
                   {cert.clinicalFindings ? (
                     <View style={styles.detailRow}>
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                      <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailLabel}>
                         Findings:
                       </ThemedText>
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailValue}>
+                      <MarkdownText size="small" compact color={theme.colors.textSecondary} style={styles.detailValue}>
                         {cert.clinicalFindings}
-                      </ThemedText>
+                      </MarkdownText>
                     </View>
                   ) : null}
 
                   {cert.remarks ? (
                     <View style={styles.detailRow}>
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                      <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailLabel}>
                         Remarks:
                       </ThemedText>
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailValue}>
+                      <MarkdownText size="small" compact color={theme.colors.textSecondary} style={styles.detailValue}>
                         {cert.remarks}
-                      </ThemedText>
+                      </MarkdownText>
                     </View>
                   ) : null}
                 </View>
@@ -311,8 +285,8 @@ export default function AdministrativeDocumentsTab({
       {filteredReferrals.length > 0 && (
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Icon name="file" size={theme.sizes.iconSm} color={theme.colors.primary} />
-            <ThemedText variant="small" color={theme.colors.primaryDark} style={styles.sectionTitle}>
+            <Icon name="fileOutput" size={theme.sizes.iconSm} color={theme.colors.primary} />
+            <ThemedText variant="h3" color={theme.colors.text}>
               Referral Letters ({filteredReferrals.length})
             </ThemedText>
           </View>
@@ -340,7 +314,7 @@ export default function AdministrativeDocumentsTab({
                         size="sm"
                       />
                     </View>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                    <ThemedText variant="small" color={theme.colors.textSecondary}>
                       {letter.isSigned === false ? 'Drafted on ' : 'Referred on '}
                       {formatClinicDate(letter.referralDate, { dateFormat, timeZoneId, fallback: letter.referralDate })} • Referring: {formatDoctorName(letter.referringDoctorName)}
                     </ThemedText>
@@ -374,28 +348,28 @@ export default function AdministrativeDocumentsTab({
                     <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
                       Provisional Dx:
                     </ThemedText>
-                    <ThemedText variant="body" color={theme.colors.text} style={styles.detailValue}>
+                    <MarkdownText compact style={styles.detailValue}>
                       {letter.provisionalDiagnosis}
-                    </ThemedText>
+                    </MarkdownText>
                   </View>
 
                   <View style={styles.detailRow}>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                    <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailLabel}>
                       Reason:
                     </ThemedText>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailValue}>
+                    <MarkdownText size="small" compact color={theme.colors.textSecondary} style={styles.detailValue}>
                       {letter.reasonForReferral}
-                    </ThemedText>
+                    </MarkdownText>
                   </View>
 
                   {letter.clinicalSummary ? (
                     <View style={styles.detailRow}>
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                      <ThemedText variant="captionBold" color={theme.colors.textMuted} style={styles.detailLabel}>
                         Summary:
                       </ThemedText>
-                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailValue}>
+                      <MarkdownText size="small" compact color={theme.colors.textSecondary} style={styles.detailValue}>
                         {letter.clinicalSummary}
-                      </ThemedText>
+                      </MarkdownText>
                     </View>
                   ) : null}
                 </View>
@@ -412,7 +386,7 @@ export default function AdministrativeDocumentsTab({
     return (
       <View style={styles.emptyContainer}>
         <EmptyState
-          icon="file"
+          icon="fileBadge"
           title="No Issued Administrative Documents"
           description="Medical certificates and referral letters issued to this patient will appear here for viewing or reprinting."
           actionTitle="Issue Medical Certificate"
@@ -445,10 +419,10 @@ export default function AdministrativeDocumentsTab({
       {/* HEADER SUMMARY STRIP */}
       <View style={styles.headerStrip}>
         <View style={styles.headerInfo}>
-          <ThemedText variant="title" color={theme.colors.text}>
+          <ThemedText variant="h3" color={theme.colors.text}>
             Administrative Certificate Vault
           </ThemedText>
-          <ThemedText variant="caption" color={theme.colors.textSecondary}>
+          <ThemedText variant="small" color={theme.colors.textSecondary}>
             Issued medical certificates and referral letters available to view or reprint
           </ThemedText>
         </View>
@@ -505,12 +479,7 @@ const styles = StyleSheet.create({
     gap: theme.spacing.lg,
   },
   loadingContainer: {
-    padding: theme.spacing.xl,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  loadingText: {
-    marginTop: theme.spacing.sm,
+    paddingVertical: theme.spacing.md,
   },
   emptyContainer: {
     paddingVertical: theme.spacing.md,
@@ -545,31 +514,6 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     minWidth: 0,
     maxWidth: '100%',
-  },
-  filterScroll: {
-    flexGrow: 0,
-    flexShrink: 1,
-    minWidth: 0,
-    maxWidth: '100%',
-  },
-  filterGroup: {
-    flexDirection: 'row',
-    flexWrap: 'nowrap',
-    gap: theme.spacing.xs,
-    alignItems: 'center',
-  },
-  filterPill: {
-    flexShrink: 0,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radii.full,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderLight,
-  },
-  filterPillActive: {
-    backgroundColor: theme.colors.primarySubtle,
-    borderColor: theme.colors.primaryBorder,
   },
   section: {
     gap: theme.spacing.sm,

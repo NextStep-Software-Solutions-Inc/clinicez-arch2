@@ -91,7 +91,7 @@ public class EhrOptionVersionHelperTests
             "headsss_relationship_status", "headsss_living_arrangement", "bp_location", "recommendation_consent",
             "diagnostic_test_status", "diagnostic_test_location", "qualitative_test_result", "medicine_drug_grouping",
             "referral_type", "referral_primary_care_service", "referral_facility_service", "guardian_relationship",
-            "medicine_route", "medicine_frequency", "pcu_status", "otp_status", "valid_id_type"
+            "medicine_route", "medicine_frequency", "pcu_status", "otp_status", "valid_id_type", "address_type"
         });
 
         EhrStaticOptions.StaticManifestVersion.Should().NotBeNullOrWhiteSpace();
@@ -104,5 +104,27 @@ public class EhrOptionVersionHelperTests
         var sexOptions = EhrStaticOptions.GetOptions("sex");
         sexOptions.Select(o => o.Code).Should().BeEquivalentTo(new[] { "MALE", "FEMALE" });
         sexOptions.Select(o => o.PhilHealthCode).Should().BeEquivalentTo(new[] { "M", "F" });
+    }
+
+    [Fact]
+    public void EhrStaticOptions_AddressType_ContainsPrimaryAndSecondaryWithValidVersion()
+    {
+        var addressTypeOptions = EhrStaticOptions.GetOptions("address_type");
+        addressTypeOptions.Should().HaveCount(2);
+        addressTypeOptions.Select(o => (o.Code, o.Label)).Should().ContainInOrder(
+            ("primary", "Primary"),
+            ("secondary", "Secondary"));
+
+        var version = EhrStaticOptions.GetOptionSetVersion("address_type");
+        version.Should().NotBeNullOrWhiteSpace();
+        version.Length.Should().Be(64);
+
+        EhrStaticOptions.TryGetOption("address_type", "PRIMARY", out var primary).Should().BeTrue();
+        primary!.Code.Should().Be("primary");
+        primary.Label.Should().Be("Primary");
+
+        EhrStaticOptions.TryGetOption("address_type", "secondary", out var secondary).Should().BeTrue();
+        secondary!.Code.Should().Be("secondary");
+        secondary.Label.Should().Be("Secondary");
     }
 }

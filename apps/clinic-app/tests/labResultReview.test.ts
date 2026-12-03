@@ -1,17 +1,30 @@
 import { describe, expect, test } from 'bun:test';
 import {
   belongsInReviewFilter,
+  buildReviewQueryOptions,
   canReviewResult,
   describeLabOrderStage,
+  extractPanicCriticalSummary,
   formatFileSize,
+  formatObservationReferenceRange,
+  formatPathologistAttribution,
   formatQuote,
+  formatReviewerAttribution,
+  getObservationFlagBadge,
+  getPanicAlertState,
   getResultProvenance,
   getStageChip,
+  hasResultAttachment,
   humanizeEnum,
+  isImageContentType,
+  mergeReviewItemWithPanicOrder,
+  panicOrderToReviewItem,
+  parseOrderObservations,
   resultOriginName,
+  REVIEW_REMARKS_MAX_LENGTH,
   validateReviewDecision,
 } from '../services/labResultReview';
-import type { LabOrderStage } from '../services/clinicService';
+import type { ClinicLabOrderRecord, LabOrderStage, LabResultReviewItem } from '../services/clinicService';
 
 describe('getResultProvenance', () => {
   test('Clinic EZ lab results are verified with a success tone', () => {
@@ -186,5 +199,184 @@ describe('describeLabOrderStage', () => {
     expect(result?.laboratoryName).toBeNull();
     expect(result?.reason).toBe('Sample hemolyzed');
     expect(result?.chip.tone).toBe('danger');
+  });
+});
+
+describe('validateReviewDecision max length', () => {
+  test('rejects remarks exceeding 1000 characters', () => {
+    const overLimit = 'a'.repeat(REVIEW_REMARKS_MAX_LENGTH + 1);
+    const acceptCheck = validateReviewDecision(true, overLimit);
+    expect(acceptCheck.ok).toBe(false);
+    const rejectCheck = validateReviewDecision(false, overLimit);
+    expect(rejectCheck.ok).toBe(false);
+    const exactLimit = 'b'.repeat(REVIEW_REMARKS_MAX_LENGTH);
+    expect(validateReviewDecision(true, exactLimit)).toEqual({ ok: true, remarks: exactLimit });
+  });
+});
+
+describe('buildReviewQueryOptions', () => {
+  test('maps quick filters, search, orderId, and pagination cleanly', () => {
+    expect(buildReviewQueryOptions({ quickFilter: 'all', search: '   ' })).toEqual({});
+    expect(buildReviewQueryOptions({ quickFilter: 'panic', search: ' Dela Cruz ', page: 2, pageSize: 25 })).toEqual({
+      search: 'Dela Cruz',
+      panicOnly: true,
+      page: 2,
+      pageSize: 25,
+    });
+    expect(buildReviewQueryOptions({ quickFilter: 'external' })).toEqual({ source: 'ExternalLab' });
+    expect(buildReviewQueryOptions({ quickFilter: 'patient', orderId: ' ord-1 ' })).toEqual({
+      source: 'PatientUploaded',
+      orderId: 'ord-1',
+    });
+  });
+});
+
+describe('hasResultAttachment and isImageContentType', () => {
+  test('prefers explicit hasFile boolean and never relies on fileName alone', () => {
+    expect(hasResultAttachment({ hasFile: true, fileSizeBytes: null })).toBe(true);
+    expect(hasResultAttachment({ hasFile: false, fileSizeBytes: 4096 })).toBe(false);
+    expect(hasResultAttachment({ hasFile: undefined, fileSizeBytes: 2048 })).toBe(true);
+    expect(hasResultAttachment({ hasFile: undefined, fileSizeBytes: 0 })).toBe(false);
+    expect(hasResultAttachment({ hasFile: undefined, fileSizeBytes: null })).toBe(false);
+  });
+
+  test('detects image MIME types case-insensitively', () => {
+    expect(isImageContentType('image/png')).toBe(true);
+    expect(isImageContentType('IMAGE/JPEG')).toBe(true);
+    expect(isImageContentType('application/pdf')).toBe(false);
+    expect(isImageContentType(null)).toBe(false);
+  });
+});
+
+describe('getPanicAlertState', () => {
+  test('distinguishes none, unacknowledged, and acknowledged panic alerts', () => {
+    expect(getPanicAlertState({ hasPanicAlert: false, panicAcknowledgedAtUtc: null })).toBe('none');
+    expect(getPanicAlertState({ hasPanicAlert: true, panicAcknowledgedAtUtc: null })).toBe('unacknowledged');
+    expect(
+      getPanicAlertState({ hasPanicAlert: true, panicAcknowledgedAtUtc: '2026-12-01T10:00:00Z' }),
+    ).toBe('acknowledged');
+  });
+});
+
+describe('observation formatting and flags', () => {
+  test('formats explicit referenceRangeText before numeric bounds', () => {
+    expect(
+      formatObservationReferenceRange({
+        referenceRangeText: '3.5 - 5.1 mmol/L',
+        referenceRangeLow: 3.5,
+        referenceRangeHigh: 5.1,
+        unit: 'mmol/L',
+      }),
+    ).toBe('3.5 - 5.1 mmol/L');
+    expect(
+      formatObservationReferenceRange({
+        referenceRangeText: null,
+        referenceRangeLow: 3.5,
+        referenceRangeHigh: 5.1,
+        unit: 'mmol/L',
+      }),
+    ).toBe('3.5\u20135.1 mmol/L');
+    expect(
+      formatObservationReferenceRange({ referenceRangeLow: 60, referenceRangeHigh: null, unit: 'mL/min' }),
+    ).toBe('>= 60 mL/min');
+    expect(
+      formatObservationReferenceRange({ referenceRangeLow: null, referenceRangeHigh: 200, unit: 'mg/dL' }),
+    ).toBe('<= 200 mg/dL');
+    expect(formatObservationReferenceRange({})).toBe('--');
+  });
+
+  test('maps critical panic and H/L abnormal flags accurately', () => {
+    expect(getObservationFlagBadge({ isCriticalPanic: true, abnormalFlag: 'H' })).toEqual({
+      label: 'Critical',
+      tone: 'danger',
+    });
+    expect(getObservationFlagBadge({ isCriticalPanic: false, abnormalFlag: 'HH' })).toEqual({
+      label: 'Critical',
+      tone: 'danger',
+    });
+    expect(getObservationFlagBadge({ isCriticalPanic: false, abnormalFlag: 'H' })).toEqual({
+      label: 'H',
+      tone: 'warning',
+    });
+    expect(getObservationFlagBadge({ isCriticalPanic: false, abnormalFlag: 'L' })).toEqual({
+      label: 'L',
+      tone: 'warning',
+    });
+    expect(getObservationFlagBadge({ isCriticalPanic: false, abnormalFlag: 'N' })).toBeNull();
+    expect(getObservationFlagBadge({ isCriticalPanic: false, abnormalFlag: null })).toBeNull();
+  });
+});
+
+describe('attributions and panic order adapters', () => {
+  test('formats pathologist and reviewer PRC attributions cleanly', () => {
+    expect(
+      formatPathologistAttribution({ verifiedByPathologist: 'Dr. Elena Cruz', pathologistPrcLicense: '0099123' }),
+    ).toBe('Dr. Elena Cruz · PRC 0099123');
+    expect(formatPathologistAttribution({ verifiedByPathologist: null, pathologistPrcLicense: null })).toBeNull();
+    expect(
+      formatReviewerAttribution({ verifiedByName: 'Dr. Jose Reyes', verifiedByPrc: '0123456' }, 'Dec 1, 2026'),
+    ).toBe('Dr. Jose Reyes · PRC 0123456 · Dec 1, 2026');
+  });
+
+  test('parses order observations, extracts critical summary, and converts panic orders to review items', () => {
+    const panicOrder: ClinicLabOrderRecord = {
+      id: 'order-panic-1',
+      tenantId: 't1',
+      clinicId: 'c1',
+      orderNumber: 'LAB-2026-0099',
+      patientId: 'pat-1',
+      patientName: 'Maria Santos',
+      orderedByDoctorName: 'Dr. Jose Reyes',
+      orderDate: '2026-12-01T08:00:00Z',
+      status: 'Completed',
+      items: [{ id: 'i1', testName: 'Serum Potassium', category: 'Chemistry', status: 'Completed' }],
+      hasCriticalPanicAlert: true,
+      panicAlertTriggeredAt: '2026-12-01T09:15:00Z',
+      observationsJson: JSON.stringify([
+        {
+          analyteCode: 'K',
+          analyteName: 'Potassium',
+          valueText: '6.8',
+          unit: 'mmol/L',
+          referenceRangeLow: 3.5,
+          referenceRangeHigh: 5.1,
+          abnormalFlag: 'HH',
+          isCriticalPanic: true,
+        },
+      ]),
+      pathologistImpression: 'Severe hyperkalemia; repeat sample ruled out hemolysis.',
+      verifiedByPathologist: 'Dr. Elena Cruz',
+      pathologistPrcLicense: '0099123',
+    };
+
+    const obs = parseOrderObservations(panicOrder);
+    expect(obs).toHaveLength(1);
+    expect(obs[0].analyteName).toBe('Potassium');
+    expect(obs[0].isCriticalPanic).toBe(true);
+
+    expect(extractPanicCriticalSummary(panicOrder)).toBe('Potassium: 6.8 mmol/L');
+
+    const adapted = panicOrderToReviewItem(panicOrder);
+    expect(adapted.labOrderId).toBe('order-panic-1');
+    expect(adapted.hasPanicAlert).toBe(true);
+    expect(adapted.hasFile).toBe(false);
+    expect(adapted.observations).toHaveLength(1);
+    expect(adapted.verifiedByPathologist).toBe('Dr. Elena Cruz');
+
+    const baseReviewItem: LabResultReviewItem = {
+      id: 'res-1',
+      labOrderId: 'order-panic-1',
+      orderNumber: 'LAB-2026-0099',
+      patientId: 'pat-1',
+      patientName: 'Maria Santos',
+      testNames: ['Serum Potassium'],
+      source: 'ExternalLab',
+      verificationState: 'Unverified',
+      submittedAtUtc: '2026-12-01T09:15:00Z',
+      hasPanicAlert: true,
+    };
+    const merged = mergeReviewItemWithPanicOrder(baseReviewItem, panicOrder);
+    expect(merged.observations).toHaveLength(1);
+    expect(merged.panicAlertTriggeredAtUtc).toBe('2026-12-01T09:15:00Z');
   });
 });

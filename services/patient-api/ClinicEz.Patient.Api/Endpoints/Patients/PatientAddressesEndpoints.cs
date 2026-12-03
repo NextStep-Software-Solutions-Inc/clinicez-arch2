@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Patient.Api.Abstractions;
 using ClinicEz.Patient.Application.Common.DTOs;
+using ClinicEz.Patient.Application.Common.Helpers;
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.Patient.Infrastructure.Persistence;
@@ -21,7 +22,7 @@ public sealed record CreatePatientAddressRequest(
     string? Type,
     string? HouseStreet,
     string? Barangay,
-    string CityMunicipality,
+    string? CityMunicipality,
     string? Province,
     string? Region,
     string? ZipCode,
@@ -42,7 +43,7 @@ public sealed record UpdatePatientAddressRequest(
     string? Type,
     string? HouseStreet,
     string? Barangay,
-    string CityMunicipality,
+    string? CityMunicipality,
     string? Province,
     string? Region,
     string? ZipCode,
@@ -75,8 +76,9 @@ public sealed class PatientAddressesEndpoints : IEndpoint
 
         group.MapPost("/", CreateAddress)
             .WithName("CreatePatientAddress")
-            .WithSummary("Add a new address for a patient")
+            .WithSummary("Add or update a patient's primary or secondary address (max 1 primary + 1 secondary)")
             .Produces<ApiResponse<PatientAddressDto>>(StatusCodes.Status201Created)
+            .Produces<ApiResponse<PatientAddressDto>>(StatusCodes.Status200OK)
             .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
             .ProducesValidationProblem()
             .RequireAuthorization();
@@ -86,6 +88,7 @@ public sealed class PatientAddressesEndpoints : IEndpoint
             .WithSummary("Update an existing address for a patient")
             .Produces<ApiResponse<PatientAddressDto>>(StatusCodes.Status200OK)
             .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
+            .Produces<ApiResponse<object>>(StatusCodes.Status409Conflict)
             .ProducesValidationProblem()
             .RequireAuthorization();
 
@@ -103,36 +106,18 @@ public sealed class PatientAddressesEndpoints : IEndpoint
         if (!patientExists)
             return Results.NotFound(ApiResponse<object>.Fail($"Patient '{id}' was not found."));
 
-        var addresses = await db.PatientAddresses
+        var entities = await db.PatientAddresses
             .Where(a => a.PatientId == id && !a.IsDeleted)
             .OrderByDescending(a => a.IsPrimary)
             .ThenByDescending(a => a.UpdatedAt ?? a.CreatedAt)
-            .Select(a => new PatientAddressDto(
-                a.Id,
-                a.ClientId,
-                a.Type.ToString(),
-                a.HouseStreet,
-                a.Barangay,
-                a.CityMunicipality,
-                a.Province,
-                a.Region,
-                a.ZipCode,
-                a.Country,
-                a.IsPrimary,
-                a.UpdatedAt,
-                a.StreetAddress,
-                a.RegionPsgc,
-                a.ProvincePsgc,
-                a.CityMunicipalityPsgc,
-                a.BarangayPsgc,
-                a.RegionName,
-                a.ProvinceName,
-                a.CityMunicipalityName,
-                a.BarangayName,
-                a.IsSameAsPermanent))
             .ToListAsync(ct);
 
-        return Results.Ok(ApiResponse<IReadOnlyList<PatientAddressDto>>.Success(addresses.AsReadOnly()));
+        var addresses = entities
+            .Select(PatientAddressHelper.ToDto)
+            .ToList()
+            .AsReadOnly();
+
+        return Results.Ok(ApiResponse<IReadOnlyList<PatientAddressDto>>.Success(addresses));
     }
 
     private static async Task<IResult> CreateAddress(
@@ -146,77 +131,111 @@ public sealed class PatientAddressesEndpoints : IEndpoint
             return Results.NotFound(ApiResponse<object>.Fail($"Patient '{id}' was not found."));
 
         var now = DateTime.UtcNow;
-        var isPrimary = string.Equals(request.Type, "primary", StringComparison.OrdinalIgnoreCase) || request.IsPrimary;
+        var isPrimary = PatientAddressHelper.ResolveIsPrimary(request.Type, request.IsPrimary);
+        var effectiveSameAsPermanent = !isPrimary && request.IsSameAsPermanent;
 
-        if (isPrimary)
+        var activeAddresses = await db.PatientAddresses
+            .Where(a => a.PatientId == id && !a.IsDeleted)
+            .OrderByDescending(a => a.UpdatedAt ?? a.CreatedAt)
+            .ToListAsync(ct);
+
+        PatientAddress? primaryAddress = null;
+        if (effectiveSameAsPermanent)
         {
-            var existingPrimaries = await db.PatientAddresses
-                .Where(a => a.PatientId == id && a.IsPrimary && !a.IsDeleted)
-                .ToListAsync(ct);
-            foreach (var p in existingPrimaries)
+            primaryAddress = activeAddresses.FirstOrDefault(a => a.IsPrimary);
+            if (!PatientAddressHelper.HasLocationDetails(primaryAddress))
             {
-                p.IsPrimary = false;
-                p.UpdatedAt = now;
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["isSameAsPermanent"] = ["A primary home address is required before using Same as Permanent Address."],
+                });
             }
         }
+        else if (!PatientAddressHelper.HasLocationDetails(
+                     request.RegionPsgc,
+                     request.RegionName,
+                     request.Region,
+                     request.CityMunicipalityPsgc,
+                     request.CityMunicipalityName,
+                     request.CityMunicipality,
+                     request.BarangayPsgc,
+                     request.BarangayName,
+                     request.Barangay,
+                     request.HouseStreet,
+                     request.StreetAddress))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["address"] = ["Address must include at least region, city/municipality, barangay, or street details."],
+            });
+        }
 
-        var entity = new PatientAddress
+        // Upsert the matching Primary or Secondary slot (max 1 Primary + 1 Secondary per patient)
+        var existingInSlot = activeAddresses.FirstOrDefault(a => a.IsPrimary == isPrimary);
+        var wasUpdated = existingInSlot is not null;
+        var entity = existingInSlot ?? new PatientAddress
         {
             PatientId = id,
             ClientId = request.ClientId ?? Guid.NewGuid(),
             Type = AddressType.Home,
-            IsPrimary = isPrimary,
-            IsSameAsPermanent = request.IsSameAsPermanent,
-            HouseStreet = request.HouseStreet?.Trim(),
-            StreetAddress = request.StreetAddress?.Trim() ?? request.HouseStreet?.Trim(),
-            Barangay = request.Barangay?.Trim() ?? request.BarangayName?.Trim(),
-            CityMunicipality = !string.IsNullOrWhiteSpace(request.CityMunicipality) ? request.CityMunicipality.Trim() : (request.CityMunicipalityName?.Trim() ?? string.Empty),
-            Province = request.Province?.Trim() ?? request.ProvinceName?.Trim(),
-            Region = request.Region?.Trim() ?? request.RegionName?.Trim(),
-            ZipCode = request.ZipCode?.Trim(),
-            Country = request.Country?.Trim() ?? "Philippines",
-            RegionPsgc = request.RegionPsgc?.Trim(),
-            ProvincePsgc = request.ProvincePsgc?.Trim(),
-            CityMunicipalityPsgc = request.CityMunicipalityPsgc?.Trim(),
-            BarangayPsgc = request.BarangayPsgc?.Trim(),
-            RegionName = request.RegionName?.Trim() ?? request.Region?.Trim(),
-            ProvinceName = request.ProvinceName?.Trim() ?? request.Province?.Trim(),
-            CityMunicipalityName = request.CityMunicipalityName?.Trim() ?? request.CityMunicipality.Trim(),
-            BarangayName = request.BarangayName?.Trim() ?? request.Barangay?.Trim(),
             CreatedAt = now,
-            UpdatedAt = now,
         };
 
-        await db.PatientAddresses.AddAsync(entity, ct);
+        ApplyAddressFields(
+            entity,
+            isPrimary,
+            effectiveSameAsPermanent,
+            primaryAddress,
+            request.HouseStreet,
+            request.StreetAddress,
+            request.Barangay,
+            request.BarangayName,
+            request.CityMunicipality,
+            request.CityMunicipalityName,
+            request.Province,
+            request.ProvinceName,
+            request.Region,
+            request.RegionName,
+            request.ZipCode,
+            request.Country,
+            request.RegionPsgc,
+            request.ProvincePsgc,
+            request.CityMunicipalityPsgc,
+            request.BarangayPsgc,
+            now);
+
+        if (!wasUpdated)
+        {
+            await db.PatientAddresses.AddAsync(entity, ct);
+        }
+
+        // Soft-delete any surplus legacy duplicate rows in the same slot
+        foreach (var duplicate in activeAddresses.Where(a => a.Id != entity.Id && a.IsPrimary == isPrimary))
+        {
+            duplicate.IsDeleted = true;
+            duplicate.DeletedAt = now;
+            duplicate.UpdatedAt = now;
+        }
+
+        // Sync linked Secondary address when Primary is created or updated
+        if (isPrimary)
+        {
+            foreach (var linkedSecondary in activeAddresses.Where(a => a.Id != entity.Id && !a.IsPrimary && !a.IsDeleted && a.IsSameAsPermanent))
+            {
+                PatientAddressHelper.CopyLocationFrom(linkedSecondary, entity);
+                linkedSecondary.UpdatedAt = now;
+            }
+        }
+
         await db.SaveChangesAsync(ct);
 
-        var dto = new PatientAddressDto(
-            entity.Id,
-            entity.ClientId,
-            entity.Type.ToString(),
-            entity.HouseStreet,
-            entity.Barangay,
-            entity.CityMunicipality,
-            entity.Province,
-            entity.Region,
-            entity.ZipCode,
-            entity.Country,
-            entity.IsPrimary,
-            entity.UpdatedAt,
-            entity.StreetAddress,
-            entity.RegionPsgc,
-            entity.ProvincePsgc,
-            entity.CityMunicipalityPsgc,
-            entity.BarangayPsgc,
-            entity.RegionName,
-            entity.ProvinceName,
-            entity.CityMunicipalityName,
-            entity.BarangayName,
-            entity.IsSameAsPermanent);
+        var dto = PatientAddressHelper.ToDto(entity);
 
-        return Results.Created(
-            $"/api/v1/patients/{id}/addresses/{entity.Id}",
-            ApiResponse<PatientAddressDto>.Success(dto, "Address created successfully."));
+        return wasUpdated
+            ? Results.Ok(ApiResponse<PatientAddressDto>.Success(dto, "Address updated successfully."))
+            : Results.Created(
+                $"/api/v1/patients/{id}/addresses/{entity.Id}",
+                ApiResponse<PatientAddressDto>.Success(dto, "Address created successfully."));
     }
 
     private static async Task<IResult> UpdateAddress(
@@ -226,74 +245,95 @@ public sealed class PatientAddressesEndpoints : IEndpoint
         ApplicationDbContext db,
         CancellationToken ct)
     {
-        var entity = await db.PatientAddresses
-            .FirstOrDefaultAsync(a => a.Id == addressId && a.PatientId == id && !a.IsDeleted, ct);
+        var activeAddresses = await db.PatientAddresses
+            .Where(a => a.PatientId == id && !a.IsDeleted)
+            .OrderByDescending(a => a.UpdatedAt ?? a.CreatedAt)
+            .ToListAsync(ct);
 
+        var entity = activeAddresses.FirstOrDefault(a => a.Id == addressId);
         if (entity is null)
             return Results.NotFound(ApiResponse<object>.Fail($"Address '{addressId}' was not found."));
 
         var now = DateTime.UtcNow;
-        var isPrimary = string.Equals(request.Type, "primary", StringComparison.OrdinalIgnoreCase) || request.IsPrimary;
+        var isPrimary = PatientAddressHelper.ResolveIsPrimary(request.Type, request.IsPrimary);
+        var effectiveSameAsPermanent = !isPrimary && request.IsSameAsPermanent;
 
-        if (isPrimary && !entity.IsPrimary)
+        if (entity.IsPrimary != isPrimary && activeAddresses.Any(a => a.Id != addressId && a.IsPrimary == isPrimary))
         {
-            var existingPrimaries = await db.PatientAddresses
-                .Where(a => a.PatientId == id && a.Id != addressId && a.IsPrimary && !a.IsDeleted)
-                .ToListAsync(ct);
-            foreach (var p in existingPrimaries)
+            return Results.Conflict(ApiResponse<object>.Fail(
+                isPrimary
+                    ? "A primary address already exists. Edit the existing primary address instead."
+                    : "A secondary address already exists. Edit the existing secondary address instead."));
+        }
+
+        PatientAddress? primaryAddress = null;
+        if (effectiveSameAsPermanent)
+        {
+            primaryAddress = activeAddresses.FirstOrDefault(a => a.IsPrimary && a.Id != addressId);
+            if (!PatientAddressHelper.HasLocationDetails(primaryAddress))
             {
-                p.IsPrimary = false;
-                p.UpdatedAt = now;
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["isSameAsPermanent"] = ["A primary home address is required before using Same as Permanent Address."],
+                });
+            }
+        }
+        else if (!PatientAddressHelper.HasLocationDetails(
+                     request.RegionPsgc,
+                     request.RegionName,
+                     request.Region,
+                     request.CityMunicipalityPsgc,
+                     request.CityMunicipalityName,
+                     request.CityMunicipality,
+                     request.BarangayPsgc,
+                     request.BarangayName,
+                     request.Barangay,
+                     request.HouseStreet,
+                     request.StreetAddress))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["address"] = ["Address must include at least region, city/municipality, barangay, or street details."],
+            });
+        }
+
+        ApplyAddressFields(
+            entity,
+            isPrimary,
+            effectiveSameAsPermanent,
+            primaryAddress,
+            request.HouseStreet,
+            request.StreetAddress,
+            request.Barangay,
+            request.BarangayName,
+            request.CityMunicipality,
+            request.CityMunicipalityName,
+            request.Province,
+            request.ProvinceName,
+            request.Region,
+            request.RegionName,
+            request.ZipCode,
+            request.Country,
+            request.RegionPsgc,
+            request.ProvincePsgc,
+            request.CityMunicipalityPsgc,
+            request.BarangayPsgc,
+            now);
+
+        if (isPrimary)
+        {
+            foreach (var linkedSecondary in activeAddresses.Where(a => a.Id != entity.Id && !a.IsPrimary && !a.IsDeleted && a.IsSameAsPermanent))
+            {
+                PatientAddressHelper.CopyLocationFrom(linkedSecondary, entity);
+                linkedSecondary.UpdatedAt = now;
             }
         }
 
-        entity.IsPrimary = isPrimary;
-        entity.IsSameAsPermanent = request.IsSameAsPermanent;
-        entity.HouseStreet = request.HouseStreet?.Trim();
-        entity.StreetAddress = request.StreetAddress?.Trim() ?? request.HouseStreet?.Trim();
-        entity.Barangay = request.Barangay?.Trim() ?? request.BarangayName?.Trim();
-        entity.CityMunicipality = !string.IsNullOrWhiteSpace(request.CityMunicipality) ? request.CityMunicipality.Trim() : (request.CityMunicipalityName?.Trim() ?? entity.CityMunicipality);
-        entity.Province = request.Province?.Trim() ?? request.ProvinceName?.Trim();
-        entity.Region = request.Region?.Trim() ?? request.RegionName?.Trim();
-        entity.ZipCode = request.ZipCode?.Trim();
-        entity.Country = request.Country?.Trim() ?? entity.Country;
-        entity.RegionPsgc = request.RegionPsgc?.Trim() ?? entity.RegionPsgc;
-        entity.ProvincePsgc = request.ProvincePsgc?.Trim() ?? entity.ProvincePsgc;
-        entity.CityMunicipalityPsgc = request.CityMunicipalityPsgc?.Trim() ?? entity.CityMunicipalityPsgc;
-        entity.BarangayPsgc = request.BarangayPsgc?.Trim() ?? entity.BarangayPsgc;
-        entity.RegionName = request.RegionName?.Trim() ?? request.Region?.Trim() ?? entity.RegionName;
-        entity.ProvinceName = request.ProvinceName?.Trim() ?? request.Province?.Trim() ?? entity.ProvinceName;
-        entity.CityMunicipalityName = request.CityMunicipalityName?.Trim() ?? request.CityMunicipality.Trim() ?? entity.CityMunicipalityName;
-        entity.BarangayName = request.BarangayName?.Trim() ?? request.Barangay?.Trim() ?? entity.BarangayName;
-        entity.UpdatedAt = now;
-
         await db.SaveChangesAsync(ct);
 
-        var dto = new PatientAddressDto(
-            entity.Id,
-            entity.ClientId,
-            entity.Type.ToString(),
-            entity.HouseStreet,
-            entity.Barangay,
-            entity.CityMunicipality,
-            entity.Province,
-            entity.Region,
-            entity.ZipCode,
-            entity.Country,
-            entity.IsPrimary,
-            entity.UpdatedAt,
-            entity.StreetAddress,
-            entity.RegionPsgc,
-            entity.ProvincePsgc,
-            entity.CityMunicipalityPsgc,
-            entity.BarangayPsgc,
-            entity.RegionName,
-            entity.ProvinceName,
-            entity.CityMunicipalityName,
-            entity.BarangayName,
-            entity.IsSameAsPermanent);
-
-        return Results.Ok(ApiResponse<PatientAddressDto>.Success(dto, "Address updated successfully."));
+        return Results.Ok(ApiResponse<PatientAddressDto>.Success(
+            PatientAddressHelper.ToDto(entity),
+            "Address updated successfully."));
     }
 
     private static async Task<IResult> DeleteAddress(
@@ -308,9 +348,80 @@ public sealed class PatientAddressesEndpoints : IEndpoint
         if (entity is null)
             return Results.NotFound(ApiResponse<object>.Fail($"Address '{addressId}' was not found."));
 
+        var deletedWasPrimary = entity.IsPrimary;
         db.PatientAddresses.Remove(entity);
+
+        if (deletedWasPrimary)
+        {
+            var linkedSecondaries = await db.PatientAddresses
+                .Where(a => a.PatientId == id && a.Id != addressId && !a.IsPrimary && !a.IsDeleted && a.IsSameAsPermanent)
+                .ToListAsync(ct);
+
+            var now = DateTime.UtcNow;
+            foreach (var sec in linkedSecondaries)
+            {
+                sec.IsSameAsPermanent = false;
+                sec.UpdatedAt = now;
+            }
+        }
+
         await db.SaveChangesAsync(ct);
 
         return Results.NoContent();
+    }
+
+    private static void ApplyAddressFields(
+        PatientAddress entity,
+        bool isPrimary,
+        bool effectiveSameAsPermanent,
+        PatientAddress? primaryAddress,
+        string? houseStreet,
+        string? streetAddress,
+        string? barangay,
+        string? barangayName,
+        string? cityMunicipality,
+        string? cityMunicipalityName,
+        string? province,
+        string? provinceName,
+        string? region,
+        string? regionName,
+        string? zipCode,
+        string? country,
+        string? regionPsgc,
+        string? provincePsgc,
+        string? cityMunicipalityPsgc,
+        string? barangayPsgc,
+        DateTime now)
+    {
+        entity.IsPrimary = isPrimary;
+        entity.IsSameAsPermanent = effectiveSameAsPermanent;
+
+        if (effectiveSameAsPermanent && primaryAddress is not null)
+        {
+            PatientAddressHelper.CopyLocationFrom(entity, primaryAddress);
+        }
+        else
+        {
+            PatientAddressHelper.ApplyLocationFields(
+                entity,
+                houseStreet,
+                streetAddress,
+                barangay,
+                barangayName,
+                cityMunicipality,
+                cityMunicipalityName,
+                province,
+                provinceName,
+                region,
+                regionName,
+                zipCode,
+                country,
+                regionPsgc,
+                provincePsgc,
+                cityMunicipalityPsgc,
+                barangayPsgc);
+        }
+
+        entity.UpdatedAt = now;
     }
 }

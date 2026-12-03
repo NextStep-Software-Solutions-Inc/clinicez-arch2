@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import type { CategoryOption } from '@shared/safe';
-import ThemedText from '../ui/ThemedText';
+import Chip from '../ui/Chip';
 import { theme, subscribeActiveTheme } from '../../constants/theme';
 
 export interface SearchCategoryTabsProps {
@@ -31,6 +31,19 @@ export default function SearchCategoryTabs({
 
   const safeActiveCategory = (typeof activeCategory === 'string' ? activeCategory : 'all').toLowerCase();
 
+  const visibleCategories = categories.filter((cat) => {
+    const catKey = typeof cat?.key === 'string' ? cat.key : '';
+    const catKeyLower = catKey.toLowerCase();
+    if (catKeyLower === 'all' || safeActiveCategory === catKeyLower) {
+      return true;
+    }
+    if (!resultCounts) {
+      return true;
+    }
+    const count = resultCounts[catKeyLower] ?? (catKey ? resultCounts[catKey] : undefined) ?? 0;
+    return count > 0;
+  });
+
   return (
     <View
       role="tablist"
@@ -39,141 +52,51 @@ export default function SearchCategoryTabs({
         styles.container,
         {
           backgroundColor: theme.colors.surface,
-          borderBottomColor: theme.colors.primaryBorder,
+          borderBottomColor: theme.colors.borderLight,
         },
       ]}
     >
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
-      >
-        {categories.map((cat) => {
+      <View style={styles.chipRow}>
+        {visibleCategories.map((cat) => {
           const catKey = typeof cat?.key === 'string' ? cat.key : '';
           const catKeyLower = catKey.toLowerCase();
           const isActive = safeActiveCategory === catKeyLower;
           const count = resultCounts?.[catKeyLower] ?? (catKey ? resultCounts?.[catKey] : undefined);
+          const countLabel =
+            count !== undefined ? `, ${count} ${count === 1 ? 'result' : 'results'}` : '';
 
           return (
-            <Pressable
+            <Chip
               key={catKey || cat?.label}
+              label={cat.label}
+              active={isActive}
+              count={count !== undefined && count > 0 ? count : undefined}
+              size="sm"
+              tone="primary"
               role="tab"
               accessibilityRole="tab"
-              aria-selected={isActive}
-              accessibilityLabel={`${cat.label} category${count !== undefined ? `, ${count} results` : ''}`}
+              accessibilityLabel={`${cat.label} category${countLabel}`}
               onPress={() => onSelectCategory(catKey)}
-              style={({ pressed }) => [
-                styles.tab,
-                isActive
-                  ? [
-                      styles.tabActive,
-                      {
-                        backgroundColor: theme.colors.primarySubtle,
-                        borderColor: theme.colors.primary,
-                        ...theme.shadows.brandSubtle,
-                      },
-                    ]
-                  : [
-                      styles.tabInactive,
-                      {
-                        backgroundColor: theme.colors.surfaceMuted,
-                        borderColor: theme.colors.border,
-                      },
-                    ],
-                pressed && styles.tabPressed,
-              ]}
-            >
-              <ThemedText
-                variant={isActive ? 'smallBold' : 'small'}
-                color={isActive ? theme.colors.primary : theme.colors.textSecondary}
-              >
-                {cat.label}
-              </ThemedText>
-
-              {count !== undefined && count > 0 ? (
-                <View
-                  style={[
-                    styles.countBadge,
-                    isActive
-                      ? [
-                          styles.countBadgeActive,
-                          {
-                            backgroundColor: theme.colors.primary,
-                            borderColor: theme.colors.primary,
-                          },
-                        ]
-                      : [
-                          styles.countBadgeInactive,
-                          {
-                            backgroundColor: theme.colors.surface,
-                            borderColor: theme.colors.border,
-                          },
-                        ],
-                  ]}
-                >
-                  <ThemedText
-                    variant="caption"
-                    color={isActive ? theme.colors.onPrimary : theme.colors.textMuted}
-                  >
-                    {count}
-                  </ThemedText>
-                </View>
-              ) : null}
-            </Pressable>
+            />
           );
         })}
-      </ScrollView>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    paddingHorizontal: theme.spacing['2xl'],
-    paddingVertical: theme.spacing.md,
-    borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.border,
-    backgroundColor: theme.colors.surface,
-  },
-  scrollContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-  },
-  tab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
     paddingHorizontal: theme.spacing.lg,
     paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-    minHeight: 36,
-  },
-  tabActive: {
-    backgroundColor: theme.colors.primarySubtle,
-    borderColor: theme.colors.primary,
-    ...theme.shadows.brandSubtle,
-  },
-  tabInactive: {
-    backgroundColor: theme.colors.surfaceMuted,
-    borderColor: theme.colors.border,
-  },
-  tabPressed: {
-    opacity: 0.8,
-  },
-  countBadge: {
-    paddingHorizontal: theme.spacing.xs + 1,
-    paddingVertical: 1,
-    borderRadius: theme.radii.full,
-    borderWidth: theme.sizes.borderWidth,
-  },
-  countBadgeActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
-  countBadgeInactive: {
+    borderBottomWidth: theme.sizes.borderWidth,
+    borderBottomColor: theme.colors.borderLight,
     backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: theme.spacing.xs + 2,
   },
 });

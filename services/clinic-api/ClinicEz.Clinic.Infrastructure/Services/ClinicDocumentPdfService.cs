@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Billing.DTOs;
 using ClinicEz.Clinic.Application.Features.LabOrders.Queries;
+using ClinicEz.Clinic.Application.Features.Patients.DTOs;
+using ClinicEz.Clinic.Application.Features.Patients.Helpers;
 using ClinicEz.Clinic.Application.Features.Prescriptions.DTOs;
 using ClinicEz.Clinic.Application.Features.Reports.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
@@ -16,6 +19,7 @@ using ClinicEz.Shared.Documents.Configuration;
 using ClinicEz.Shared.Documents.Security;
 using ClinicEz.Shared.Workspace;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -24,18 +28,33 @@ namespace ClinicEz.Clinic.Infrastructure.Services;
 
 public class ClinicDocumentPdfService : IClinicDocumentPdfService
 {
+    private const string DefaultPublicPortalBaseUrl = "https://portal.clinicez.ph";
+
     private readonly IDocumentSecurityService _securityService;
     private readonly IQrCodeService _qrCodeService;
     private readonly string _verificationBaseUrl;
     private readonly IWorkspaceProfileProvider? _workspaceProfiles;
+    private readonly Func<Uri, byte[]?>? _remoteLogoFetcher;
 
+    [ActivatorUtilitiesConstructor]
     public ClinicDocumentPdfService(
         IDocumentSecurityService? securityService = null,
         IQrCodeService? qrCodeService = null,
         IConfiguration? configuration = null,
         IWorkspaceProfileProvider? workspaceProfiles = null)
+        : this(securityService, qrCodeService, configuration, workspaceProfiles, null)
+    {
+    }
+
+    public ClinicDocumentPdfService(
+        IDocumentSecurityService? securityService,
+        IQrCodeService? qrCodeService,
+        IConfiguration? configuration,
+        IWorkspaceProfileProvider? workspaceProfiles,
+        Func<Uri, byte[]?>? remoteLogoFetcher)
     {
         _workspaceProfiles = workspaceProfiles;
+        _remoteLogoFetcher = remoteLogoFetcher;
         QuestPdfInitializer.EnsureInitialized();
         _securityService = securityService ?? new DocumentSecurityService();
         _qrCodeService = qrCodeService ?? new QrCodeService();
@@ -53,8 +72,9 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         var primaryColor = config.GetSafePrimaryColorHex();
 
         var issuedDateTime = cert.SignedAt ?? cert.CreatedAt;
+        var canonicalTenantId = DocumentAttestationPayloadBuilder.ResolveCanonicalTenantId(cert.TenantId, settings);
         var digest = cert.SecurityDigest ?? _securityService.ComputeDocumentDigest(
-            cert.TenantId,
+            canonicalTenantId,
             "MED-CERT",
             cert.CertificateNumber,
             cert.PatientId,
@@ -74,7 +94,7 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         var patientAge = ChronologicalAgeCalculator.FormatLongAge(
             patient?.DateOfBirth,
             cert.IssueDate,
-            patient != null ? DateTime.UtcNow.Year - patient.DateOfBirth.Year : 35);
+            patient?.DateOfBirth is { } certDob ? DateTime.UtcNow.Year - certDob.Year : (patient == null ? 35 : 0));
         var patientGender = patient?.Sex.ToString() ?? "Patient";
 
         var mode = signatureMode ?? doctor?.DefaultSignatureMode ?? config.DefaultSignatureMode;
@@ -134,18 +154,58 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                     // Diagnosis & Findings Card
                     col.Item().PaddingTop(12).Border(1).BorderColor("#CBD5E1").Background("#F8FAFC").Padding(10).Column(c =>
                     {
-                        c.Item().Text(t =>
+                        var diagnosisBlocks = MarkdownTextHelper.ParseBlocks(cert.Diagnosis);
+                        var isMultilineOrBlockDiagnosis = diagnosisBlocks.Count > 1 ||
+                            (diagnosisBlocks.Count == 1 &&
+                             (diagnosisBlocks[0].Kind != MarkdownBlockKind.Paragraph ||
+                              (diagnosisBlocks[0].ParagraphLines?.Count ?? 0) > 1));
+
+                        if (isMultilineOrBlockDiagnosis)
                         {
-                            t.Span("Clinical Diagnosis: ").Bold().FontColor("#0F172A");
-                            t.Span(cert.Diagnosis).Bold().FontColor(primaryColor);
-                        });
+                            c.Item().Text("Clinical Diagnosis:").Bold().FontColor("#0F172A");
+                            c.Item().PaddingTop(2).Column(diagCol =>
+                            {
+                                diagCol.Markdown(cert.Diagnosis, new MarkdownPdfOptions
+                                {
+                                    FontSize = 9.5f,
+                                    LineHeight = 1.35f,
+                                    BlockSpacing = 3f,
+                                    TextColor = primaryColor,
+                                    AccentColor = primaryColor,
+                                    DefaultBold = true
+                                });
+                            });
+                        }
+                        else
+                        {
+                            c.Item().Text(t =>
+                            {
+                                t.DefaultTextStyle(s => s.FontSize(9.5f).FontColor(primaryColor));
+                                t.Span("Clinical Diagnosis: ").Bold().FontColor("#0F172A");
+                                t.MarkdownInline(cert.Diagnosis, new MarkdownPdfOptions
+                                {
+                                    FontSize = 9.5f,
+                                    TextColor = primaryColor,
+                                    AccentColor = primaryColor,
+                                    DefaultBold = true
+                                });
+                            });
+                        }
 
                         if (!string.IsNullOrWhiteSpace(cert.ClinicalFindings))
                         {
-                            c.Item().PaddingTop(4).Text(t =>
+                            c.Item().PaddingTop(6).Column(findingsCol =>
                             {
-                                t.Span("Clinical Findings: ").SemiBold().FontColor("#334155");
-                                t.Span(cert.ClinicalFindings).FontColor("#1E293B");
+                                findingsCol.Spacing(2);
+                                findingsCol.Item().Text("Clinical Findings:").SemiBold().FontColor("#334155");
+                                findingsCol.Markdown(cert.ClinicalFindings, new MarkdownPdfOptions
+                                {
+                                    FontSize = 9.5f,
+                                    LineHeight = 1.35f,
+                                    BlockSpacing = 3.5f,
+                                    TextColor = "#1E293B",
+                                    AccentColor = primaryColor
+                                });
                             });
                         }
                     });
@@ -177,18 +237,27 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                     // Purpose & Remarks
                     col.Item().PaddingTop(10).Column(c =>
                     {
+                        var cleanPurpose = MarkdownTextHelper.ToSingleLinePlainText(cert.Purpose);
                         c.Item().Text(t =>
                         {
                             t.Span("Purpose: ").SemiBold().FontColor("#4B5563");
-                            t.Span($"Issued upon patient request for {cert.Purpose} purposes.").FontColor("#1F2937");
+                            t.Span($"Issued upon patient request for {cleanPurpose} purposes.").FontColor("#1F2937");
                         });
 
                         if (!string.IsNullOrWhiteSpace(cert.Remarks))
                         {
-                            c.Item().PaddingTop(3).Text(t =>
+                            c.Item().PaddingTop(5).Column(remarksCol =>
                             {
-                                t.Span("Remarks: ").SemiBold().FontColor("#4B5563");
-                                t.Span(cert.Remarks).FontColor("#1F2937");
+                                remarksCol.Spacing(2);
+                                remarksCol.Item().Text("Remarks:").SemiBold().FontColor("#4B5563");
+                                remarksCol.Markdown(cert.Remarks, new MarkdownPdfOptions
+                                {
+                                    FontSize = 9.5f,
+                                    LineHeight = 1.35f,
+                                    BlockSpacing = 3.5f,
+                                    TextColor = "#1F2937",
+                                    AccentColor = primaryColor
+                                });
                             });
                         }
                     });
@@ -300,12 +369,13 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                                     t.Span(slip.PhilHealthNumber).FontColor("#1E293B");
                                 });
                             }
-                            if (!string.IsNullOrWhiteSpace(slip.ClinicalDiagnosis))
+                            var cleanLabDiagnosis = MarkdownTextHelper.ToSingleLinePlainText(slip.ClinicalDiagnosis);
+                            if (!string.IsNullOrWhiteSpace(cleanLabDiagnosis))
                             {
                                 c.Item().Text(t =>
                                 {
                                     t.Span("Diagnosis: ").SemiBold().FontColor("#64748B");
-                                    t.Span(slip.ClinicalDiagnosis).Bold().FontColor(primaryColor);
+                                    t.Span(cleanLabDiagnosis).Bold().FontColor(primaryColor);
                                 });
                             }
                         });
@@ -339,10 +409,22 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                         col.Item().PaddingTop(8).Border(1).BorderColor("#FDE68A").Background("#FEFCE8").Padding(6).Row(row =>
                         {
                             row.ConstantItem(16).Height(16).Svg(DocumentSvgIcons.WarningTriangle("#92400E"));
-                            row.RelativeItem().PaddingLeft(6).Text(t =>
+                            row.RelativeItem().PaddingLeft(6).Column(fastCol =>
                             {
-                                t.Span("Preparation / Fasting Instructions: ").Bold().FontColor("#92400E");
-                                t.Span(slip.FastingInstructions).FontColor("#78350F");
+                                fastCol.Spacing(2);
+                                fastCol.Item().Text("Preparation / Fasting Instructions:").Bold().FontColor("#92400E");
+                                fastCol.Markdown(slip.FastingInstructions, new MarkdownPdfOptions
+                                {
+                                    FontSize = 9f,
+                                    LineHeight = 1.35f,
+                                    BlockSpacing = 3f,
+                                    TextColor = "#78350F",
+                                    MutedColor = "#92400E",
+                                    AccentColor = "#92400E",
+                                    BorderColor = "#FCD34D",
+                                    SubtleSurfaceColor = "#FEF9C3",
+                                    CodeSurfaceColor = "#FEF3C7"
+                                });
                             });
                         });
                     }
@@ -372,7 +454,16 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                             table.Cell().BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(5).Text($"{idx++}").FontSize(8.5f);
                             table.Cell().BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(5).Text(item.TestName).FontSize(9).Bold().FontColor("#0F172A");
                             table.Cell().BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(5).Text(item.Category).FontSize(8.5f).FontColor("#475569");
-                            table.Cell().BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(5).Text(item.Instructions ?? "Standard diagnostic protocol").FontSize(8f).FontColor("#64748B");
+                            table.Cell().BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(5).Text(t =>
+                            {
+                                t.DefaultTextStyle(s => s.FontSize(8f).FontColor("#64748B"));
+                                t.MarkdownInline(item.Instructions ?? "Standard diagnostic protocol", new MarkdownPdfOptions
+                                {
+                                    FontSize = 8f,
+                                    TextColor = "#64748B",
+                                    AccentColor = primaryColor
+                                });
+                            });
                         }
                     });
 
@@ -539,8 +630,14 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
 
                                 medItem.Item().PaddingTop(2).PaddingLeft(12).Text(t =>
                                 {
+                                    t.DefaultTextStyle(s => s.FontSize(9f).FontColor("#1F2937"));
                                     t.Span("Sig: ").SemiBold().FontColor("#4B5563").FontSize(9f);
-                                    t.Span(item.Sig).FontColor("#1F2937").FontSize(9f);
+                                    t.MarkdownInline(item.Sig, new MarkdownPdfOptions
+                                    {
+                                        FontSize = 9f,
+                                        TextColor = "#1F2937",
+                                        AccentColor = primaryColor
+                                    });
                                 });
 
                                 var clinicDispensedQty = (item.IsClinicDispensed || item.ClinicDispensedQuantity.GetValueOrDefault() > 0)
@@ -554,7 +651,17 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
 
                                 if (!string.IsNullOrWhiteSpace(item.Remarks))
                                 {
-                                    medItem.Item().PaddingTop(1).PaddingLeft(12).Text($"Instructions: {item.Remarks}").FontSize(8f).Italic().FontColor("#64748B");
+                                    medItem.Item().PaddingTop(1).PaddingLeft(12).Text(t =>
+                                    {
+                                        t.DefaultTextStyle(s => s.FontSize(8f).Italic().FontColor("#64748B"));
+                                        t.Span("Instructions: ");
+                                        t.MarkdownInline(item.Remarks, new MarkdownPdfOptions
+                                        {
+                                            FontSize = 8f,
+                                            TextColor = "#64748B",
+                                            AccentColor = primaryColor
+                                        });
+                                    });
                                 }
                                 if (item.IsDangerousDrug)
                                 {
@@ -612,9 +719,10 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
 
         var issuedDateTime = referral.SignedAt ?? referral.CreatedAt;
         var prcLicense = doctor?.PrcLicenseNumber ?? referral.ReferringDoctorPrcNumber ?? "PRC-DOCTOR";
+        var canonicalTenantId = DocumentAttestationPayloadBuilder.ResolveCanonicalTenantId(referral.TenantId, settings);
 
         var digest = referral.SecurityDigest ?? _securityService.ComputeDocumentDigest(
-            referral.TenantId,
+            canonicalTenantId,
             "REFERRAL",
             referral.ReferralNumber,
             referral.PatientId,
@@ -634,7 +742,7 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         var patientAge = ChronologicalAgeCalculator.FormatLongAge(
             patient?.DateOfBirth,
             referral.ReferralDate,
-            patient != null ? DateTime.UtcNow.Year - patient.DateOfBirth.Year : 35);
+            patient?.DateOfBirth is { } refDob ? DateTime.UtcNow.Year - refDob.Year : (patient == null ? 35 : 0));
         var patientGender = patient?.Sex.ToString() ?? "Patient";
 
         var mode = signatureMode ?? doctor?.DefaultSignatureMode ?? config.DefaultSignatureMode;
@@ -720,22 +828,50 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                         // Provisional Diagnosis
                         c.Item().Border(1).BorderColor("#E0E7FF").Background("#EEF2FF").Padding(8).Column(box =>
                         {
+                            box.Spacing(2);
                             box.Item().Text("PROVISIONAL DIAGNOSIS / IMPRESSION").FontSize(8f).Bold().FontColor("#3730A3");
-                            box.Item().PaddingTop(2).Text(referral.ProvisionalDiagnosis).FontSize(10f).Bold().FontColor("#1E1B4B");
+                            box.Markdown(referral.ProvisionalDiagnosis, new MarkdownPdfOptions
+                            {
+                                FontSize = 10f,
+                                LineHeight = 1.35f,
+                                BlockSpacing = 3f,
+                                TextColor = "#1E1B4B",
+                                AccentColor = "#3730A3",
+                                BorderColor = "#C7D2FE",
+                                SubtleSurfaceColor = "#E0E7FF",
+                                CodeSurfaceColor = "#E0E7FF",
+                                DefaultBold = true
+                            });
                         });
 
                         // Reason for Referral
                         c.Item().PaddingTop(8).Border(1).BorderColor("#E2E8F0").Background("#F8FAFC").Padding(8).Column(box =>
                         {
+                            box.Spacing(2);
                             box.Item().Text("REASON FOR REFERRAL").FontSize(8f).Bold().FontColor("#4B5563");
-                            box.Item().PaddingTop(2).Text(referral.ReasonForReferral).FontSize(9f).FontColor("#111827");
+                            box.Markdown(referral.ReasonForReferral, new MarkdownPdfOptions
+                            {
+                                FontSize = 9f,
+                                LineHeight = 1.35f,
+                                BlockSpacing = 3.5f,
+                                TextColor = "#111827",
+                                AccentColor = primaryColor
+                            });
                         });
 
                         // Clinical Summary
                         c.Item().PaddingTop(8).Border(1).BorderColor("#E2E8F0").Background("#FFFFFF").Padding(8).Column(box =>
                         {
+                            box.Spacing(2);
                             box.Item().Text("CLINICAL SUMMARY & HISTORY OF PRESENT ILLNESS").FontSize(8f).Bold().FontColor("#4B5563");
-                            box.Item().PaddingTop(2).Text(referral.ClinicalSummary).FontSize(9f).FontColor("#111827");
+                            box.Markdown(referral.ClinicalSummary, new MarkdownPdfOptions
+                            {
+                                FontSize = 9f,
+                                LineHeight = 1.35f,
+                                BlockSpacing = 3.5f,
+                                TextColor = "#111827",
+                                AccentColor = primaryColor
+                            });
                         });
 
                         // Medications & Diagnostics Grid
@@ -743,16 +879,38 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                         {
                             grid.RelativeItem().Border(1).BorderColor("#E2E8F0").Background("#F9FAFB").Padding(6).Column(m =>
                             {
+                                m.Spacing(2);
                                 m.Item().Text("CURRENT MEDICATIONS").FontSize(7.5f).Bold().FontColor("#4B5563");
-                                m.Item().PaddingTop(2).Text(referral.CurrentMedications ?? "None reported").FontSize(8.5f).FontColor("#1F2937");
+                                m.Markdown(
+                                    referral.CurrentMedications,
+                                    new MarkdownPdfOptions
+                                    {
+                                        FontSize = 8.5f,
+                                        LineHeight = 1.35f,
+                                        BlockSpacing = 3f,
+                                        TextColor = "#1F2937",
+                                        AccentColor = primaryColor
+                                    },
+                                    emptyFallback: "None reported");
                             });
 
                             grid.Spacing(8);
 
                             grid.RelativeItem().Border(1).BorderColor("#E2E8F0").Background("#F9FAFB").Padding(6).Column(d =>
                             {
+                                d.Spacing(2);
                                 d.Item().Text("ATTACHED DIAGNOSTICS / LABS").FontSize(7.5f).Bold().FontColor("#4B5563");
-                                d.Item().PaddingTop(2).Text(referral.AttachedDiagnostics ?? "None attached").FontSize(8.5f).FontColor("#1F2937");
+                                d.Markdown(
+                                    referral.AttachedDiagnostics,
+                                    new MarkdownPdfOptions
+                                    {
+                                        FontSize = 8.5f,
+                                        LineHeight = 1.35f,
+                                        BlockSpacing = 3f,
+                                        TextColor = "#1F2937",
+                                        AccentColor = primaryColor
+                                    },
+                                    emptyFallback: "None attached");
                             });
                         });
                     });
@@ -786,11 +944,7 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         var config = MapToTenantConfig(settings);
         var primaryColor = config.GetSafePrimaryColorHex();
         var effectiveJoinCode = !string.IsNullOrWhiteSpace(joinCode) ? joinCode.Trim().ToUpperInvariant() : settings.JoinCode?.Trim().ToUpperInvariant();
-        var effectiveQrUrl = !string.IsNullOrWhiteSpace(qrUrl)
-            ? qrUrl.Trim()
-            : (!string.IsNullOrWhiteSpace(effectiveJoinCode)
-                ? PublicRoutes.Join(_verificationBaseUrl, effectiveJoinCode)
-                : PublicRoutes.FacilityJoin(settings.TenantSlug ?? settings.TenantId, settings.FacilitySlug ?? "main", _verificationBaseUrl));
+        var effectiveQrUrl = ResolveReceptionPlacardQrUrl(settings, qrUrl, effectiveJoinCode, _verificationBaseUrl);
 
         var qrBytes = _qrCodeService.GenerateQrCodePng(effectiveQrUrl, 10);
 
@@ -875,6 +1029,68 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         return doc.GeneratePdf();
     }
 
+    public static string ResolveReceptionPlacardQrUrl(
+        FacilitySettings settings,
+        string? qrUrl,
+        string? effectiveJoinCode,
+        string? verificationBaseUrl)
+    {
+        var baseUrl = !string.IsNullOrWhiteSpace(verificationBaseUrl)
+            ? verificationBaseUrl.Trim().TrimEnd('/')
+            : DefaultPublicPortalBaseUrl;
+
+        if (!string.IsNullOrWhiteSpace(qrUrl))
+        {
+            var trimmed = qrUrl.Trim();
+            if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+                (uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                 uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+            {
+                return trimmed;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(effectiveJoinCode))
+        {
+            return PublicRoutes.Join(baseUrl, effectiveJoinCode);
+        }
+
+        var safeTenantSlug = ResolveSafeJoinSlug(settings.TenantSlug, settings.TenantId, string.Empty);
+        if (string.IsNullOrWhiteSpace(safeTenantSlug))
+        {
+            return PublicRoutes.Join(baseUrl);
+        }
+
+        var safeFacilitySlug = ResolveSafeJoinSlug(settings.FacilitySlug, null, "main");
+        return PublicRoutes.FacilityJoin(safeTenantSlug, safeFacilitySlug, baseUrl);
+    }
+
+    public static string ResolveSafeJoinSlug(string? slug, string? fallback, string defaultSlug)
+    {
+        if (IsSafeJoinSlug(slug))
+        {
+            return slug!.Trim();
+        }
+
+        if (IsSafeJoinSlug(fallback))
+        {
+            return fallback!.Trim();
+        }
+
+        return defaultSlug;
+    }
+
+    private static bool IsSafeJoinSlug(string? candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return false;
+        }
+
+        var trimmed = candidate.Trim();
+        return !Guid.TryParse(trimmed, out _);
+    }
+
     // ==========================================
     // INVOICE & STATEMENT OF ACCOUNT (SOA) PDF BUILDERS
     // ==========================================
@@ -912,7 +1128,7 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         var config = MapToTenantConfig(settings);
         var primaryColor = config.GetSafePrimaryColorHex();
 
-        var patientAge = patient != null ? DateTime.UtcNow.Year - patient.DateOfBirth.Year : (int?)null;
+        var patientAge = patient?.DateOfBirth is { } invDob ? DateTime.UtcNow.Year - invDob.Year : (int?)null;
         var patientGender = patient?.Sex.ToString();
         var patientIdStr = patient?.PatientCode ?? (invoice.PatientId.HasValue && invoice.PatientId.Value != Guid.Empty ? invoice.PatientId.Value.ToString("N")[..8] : "N/A");
         var docName = doctor != null
@@ -977,8 +1193,9 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
             complianceNotice = "Official Clinic EZ Statement of Account & Billing Invoice • Valid for healthcare accounting under RA 8792 & RA 10173";
         }
 
+        var canonicalTenantId = DocumentAttestationPayloadBuilder.ResolveCanonicalTenantId(invoice.TenantId, settings);
         var digest = _securityService.ComputeDocumentDigest(
-            invoice.TenantId ?? settings.TenantId,
+            canonicalTenantId,
             digestDocType,
             digestDocNumber,
             invoice.PatientId,
@@ -1308,15 +1525,14 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         };
 
         tempInvoice.GrossAmount = tempInvoice.LineItems.Sum(li => li.TotalPrice);
-        tempInvoice.DiscountPercentage = preview.DiscountType switch
-        {
-            Domain.Enums.DiscountType.SeniorCitizen => 20,
-            Domain.Enums.DiscountType.Pwd => 20,
-            Domain.Enums.DiscountType.PhilHealthKonsulta => 100,
-            _ => 0
-        };
-        tempInvoice.DiscountAmount = Math.Round(tempInvoice.GrossAmount * (tempInvoice.DiscountPercentage / 100), 2);
-        tempInvoice.NetAmount = Math.Max(0, tempInvoice.GrossAmount - tempInvoice.DiscountAmount);
+        var previewDiscount = BillingDiscountCalculator.Compute(
+            tempInvoice.GrossAmount,
+            preview.DiscountType,
+            preview.CustomDiscountPercentage,
+            preview.DiscountAmountCap);
+        tempInvoice.DiscountPercentage = previewDiscount.DiscountPercentage;
+        tempInvoice.DiscountAmount = previewDiscount.DiscountAmount;
+        tempInvoice.NetAmount = previewDiscount.NetAmount;
         tempInvoice.BalanceDue = tempInvoice.NetAmount;
 
         return GenerateInvoicePdf(tempInvoice, settings, doctor, patient, preview.QueueNumber);
@@ -2465,8 +2681,8 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                                 // 6. Triage & Vitals
                                 MainServiceCell(table.Cell()).Column(c =>
                                 {
-                                    var mainCc = ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.ChiefComplaint);
-                                    var mainNurseAssess = ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.NurseAssessment);
+                                    var mainCc = MarkdownTextHelper.ToSingleLinePlainText(ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.ChiefComplaint));
+                                    var mainNurseAssess = MarkdownTextHelper.ToSingleLinePlainText(ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.NurseAssessment));
                                     var mainVitals = ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.VitalsSnapshot);
                                     if (!string.IsNullOrEmpty(mainCc))
                                     {
@@ -2487,9 +2703,9 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                                 {
                                     if (isConsultationVisit)
                                     {
-                                        var mainDx = ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.DoctorDiagnosis, "Pending diagnosis");
-                                        var mainAssess = ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.ClinicalAssessment);
-                                        var mainSystems = ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.SystemsReviewed);
+                                        var mainDx = MarkdownTextHelper.ToSingleLinePlainText(ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.DoctorDiagnosis, "Pending diagnosis"));
+                                        var mainAssess = MarkdownTextHelper.ToSingleLinePlainText(ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.ClinicalAssessment));
+                                        var mainSystems = MarkdownTextHelper.ToSingleLinePlainText(ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.SystemsReviewed));
                                         if (!string.IsNullOrEmpty(mainDx))
                                         {
                                             c.Item().Text(mainDx).FontSize(6.5f).Bold().FontColor("#0F172A");
@@ -2510,13 +2726,13 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                                 {
                                     if (item.VisitType.Equals("StandaloneProcedure", StringComparison.OrdinalIgnoreCase))
                                     {
-                                        var mainProc = ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.ProceduresPerformed);
+                                        var mainProc = MarkdownTextHelper.ToSingleLinePlainText(ClinicCensusBreakdownResolver.NormalizeCensusDisplayValue(item.ProceduresPerformed));
                                         if (!string.IsNullOrEmpty(mainProc))
                                         {
                                             c.Item().Text(mainProc).FontSize(6.5f).SemiBold().FontColor("#4338CA");
                                         }
                                     }
-                                    c.Item().Text(item.Disposition).FontSize(6.5f).FontColor("#1E293B");
+                                    c.Item().Text(MarkdownTextHelper.ToSingleLinePlainText(item.Disposition)).FontSize(6.5f).FontColor("#1E293B");
                                 });
 
                                 // 9. Status & Billing
@@ -2616,13 +2832,15 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                                     // 8. Service Details & Outcome
                                     SubServiceCell(table.Cell()).Column(c =>
                                     {
-                                        if (!string.IsNullOrWhiteSpace(sub.ServiceDetails))
+                                        var cleanSubDetails = MarkdownTextHelper.ToSingleLinePlainText(sub.ServiceDetails);
+                                        if (!string.IsNullOrWhiteSpace(cleanSubDetails))
                                         {
-                                            c.Item().Text(sub.ServiceDetails).FontSize(6f).SemiBold().FontColor("#1E293B");
+                                            c.Item().Text(cleanSubDetails).FontSize(6f).SemiBold().FontColor("#1E293B");
                                         }
-                                        if (!string.IsNullOrWhiteSpace(sub.Disposition))
+                                        var cleanSubDisposition = MarkdownTextHelper.ToSingleLinePlainText(sub.Disposition);
+                                        if (!string.IsNullOrWhiteSpace(cleanSubDisposition))
                                         {
-                                            c.Item().Text(sub.Disposition).FontSize(5.8f).FontColor("#475569");
+                                            c.Item().Text(cleanSubDisposition).FontSize(5.8f).FontColor("#475569");
                                         }
                                     });
 
@@ -2671,11 +2889,38 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                                 DCell(dTable.Cell()).Text(dEntry.Source).FontSize(6f).FontColor("#334155");
                                 DCell(dTable.Cell()).Text($"{dEntry.ItemName}{(!string.IsNullOrWhiteSpace(dEntry.DosageOrSpec) ? " " + dEntry.DosageOrSpec : "")} ({dEntry.QuantityDispensed} {dEntry.FormOrUnit})").FontSize(6.5f).SemiBold().FontColor("#0D6963");
                                 DCell(dTable.Cell()).Text(dEntry.RosCategory).FontSize(6f).FontColor("#334155");
-                                DCell(dTable.Cell()).Text(dEntry.DirectionsOrInstructions ?? "—").FontSize(6f).FontColor("#475569");
-                                var revLabel = !dEntry.RequiresDoctorReview
-                                    ? dEntry.DispensedByStaffName
-                                    : $"{dEntry.DispensedByStaffName} • {(dEntry.IsReviewedByDoctor ? "Reviewed" : "Pending MD")}";
-                                DCell(dTable.Cell()).Text(revLabel).FontSize(6f).FontColor("#334155");
+                                DCell(dTable.Cell()).Text(MarkdownTextHelper.ToSingleLinePlainTextOrNull(dEntry.DirectionsOrInstructions) ?? "—").FontSize(6f).FontColor("#475569");
+                                var revStatus = !dEntry.RequiresDoctorReview
+                                    ? null
+                                    : (!dEntry.IsReviewedByDoctor
+                                        ? "Pending MD"
+                                        : (dEntry.InterventionFlagged
+                                            ? (dEntry.InterventionResolvedAt.HasValue
+                                                ? $"Resolved ({dEntry.ReviewedByDoctorName ?? "MD"})"
+                                                : $"Flagged ({dEntry.ReviewedByDoctorName ?? "MD"})")
+                                            : $"Reviewed ({dEntry.ReviewedByDoctorName ?? "MD"})"));
+
+                                DCell(dTable.Cell()).Column(rc =>
+                                {
+                                    var headerLine = revStatus != null
+                                        ? $"{dEntry.DispensedByStaffName} • {revStatus}"
+                                        : dEntry.DispensedByStaffName;
+                                    rc.Item().Text(headerLine).FontSize(6f).FontColor("#334155");
+
+                                    var cleanReviewNotes = MarkdownTextHelper.ToSingleLinePlainTextOrNull(dEntry.DoctorReviewNotes);
+                                    if (!string.IsNullOrWhiteSpace(cleanReviewNotes))
+                                    {
+                                        rc.Item().Text($"Note: {cleanReviewNotes}")
+                                            .FontSize(5.5f).Italic().FontColor("#475569");
+                                    }
+
+                                    var cleanResolutionNotes = MarkdownTextHelper.ToSingleLinePlainTextOrNull(dEntry.InterventionResolutionNotes);
+                                    if (!string.IsNullOrWhiteSpace(cleanResolutionNotes))
+                                    {
+                                        rc.Item().Text($"Resolved: {cleanResolutionNotes}")
+                                            .FontSize(5.5f).FontColor("#0F766E");
+                                    }
+                                });
                             }
                         });
                     }
@@ -2693,6 +2938,513 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         });
 
         return doc.GeneratePdf();
+    }
+
+    public byte[] GenerateVitalsFlowsheetPdf(
+        PatientChartDto chart,
+        FacilitySettings settings,
+        VitalsFlowsheetPdfOptions? options = null,
+        string? preparedByName = null)
+    {
+        var config = MapToReportTenantConfig(settings);
+        var primaryColor = config.GetSafePrimaryColorHex();
+
+        var issuedAt = DateTime.UtcNow;
+        var model = VitalsFlowsheetReportBuilder.Build(chart, options, issuedAt);
+        var isComprehensive = model.Options.IsComprehensiveSummary;
+        var docTitle = isComprehensive
+            ? "COMPREHENSIVE VITALS & PHYSICAL EXAM SUMMARY"
+            : "CLINICAL VITALS FLOWSHEET";
+
+        var docCodePrefix = isComprehensive ? "VPE" : "VFL";
+        var docNumber = $"{docCodePrefix}-{(string.IsNullOrWhiteSpace(model.PatientCode) ? chart.PatientId.ToString("N")[..8].ToUpperInvariant() : model.PatientCode)}-{issuedAt:yyyyMMdd}";
+        var (preparedBy, preparedTitle, approverName, approverTitle) = ResolveReportSignatories(
+            settings,
+            "VitalsFlowsheet",
+            "Attending Physician / Clinician",
+            "Medical Records / Nursing Verification",
+            preparedByName);
+
+        var canonicalTenantId = DocumentAttestationPayloadBuilder.ResolveCanonicalTenantId(settings.TenantId, settings);
+        var digest = _securityService.ComputeDocumentDigest(
+            canonicalTenantId,
+            isComprehensive ? "VITALS-PE-SUMMARY" : "VITALS-FLOWSHEET",
+            docNumber,
+            chart.PatientId,
+            preparedBy,
+            issuedAt);
+
+        var verifyUrl = _securityService.GenerateVerificationUrl(
+            _verificationBaseUrl,
+            isComprehensive ? "vitals-summary" : "vitals-flowsheet",
+            docNumber,
+            digest);
+
+        var qrBytes = _qrCodeService.GenerateQrCodePng(verifyUrl, 4);
+
+        var generatedDisplay = ClinicTimeZoneResolver.FormatDateTime(
+            issuedAt,
+            config.TimeZoneId,
+            config.DateFormat,
+            config.TimeFormat);
+
+        var doc = Document.Create(container =>
+        {
+            container.Page(page =>
+            {
+                var pageSize = config.PaperSize switch
+                {
+                    DocumentPaperSize.A4 => PageSizes.A4,
+                    DocumentPaperSize.A5 => PageSizes.A5,
+                    _ => PageSizes.Letter
+                };
+                page.Size(pageSize.Landscape());
+
+                page.Margin(config.PageMarginMm, Unit.Millimetre);
+                page.DefaultTextStyle(x => x.FontFamily("Geist").FontSize(7.5f).FontColor("#1F2937"));
+
+                page.Header().Component(new TenantLetterheadComponent(config));
+
+                page.Content().PaddingTop(4).Column(col =>
+                {
+                    var periStatsLabel = model.Options.IncludePeriProcedural
+                        ? "Included"
+                        : "Excluded (Baseline Only)";
+                    ComposeReportBanner(
+                        col,
+                        docTitle,
+                        primaryColor,
+                        $"Window: {model.Options.RangeLabel} • Peri-Procedural in Stats: {periStatsLabel} • Generated: {generatedDisplay} • Prepared By: {preparedBy}");
+
+                    // Patient Demographics Strip
+                    col.Item().PaddingTop(5).Row(row =>
+                    {
+                        var patientSub = !string.IsNullOrWhiteSpace(model.PhilHealthNumber)
+                            ? $"PIN: {model.PhilHealthNumber}"
+                            : (!string.IsNullOrWhiteSpace(model.BloodType) ? $"Blood Type: {model.BloodType}" : null);
+                        ComposeKpiCell(row, "PATIENT NAME", model.PatientName, patientSub);
+                        ComposeKpiCell(row, "PATIENT CODE", string.IsNullOrWhiteSpace(model.PatientCode) ? "—" : model.PatientCode!,
+                            !string.IsNullOrWhiteSpace(model.BloodType) && !string.IsNullOrWhiteSpace(model.PhilHealthNumber)
+                                ? $"Blood Type: {model.BloodType}"
+                                : null);
+                        ComposeKpiCell(row, "AGE / SEX", $"{model.AgeDisplay} / {model.SexDisplay}");
+                        var readingsDisplay = isComprehensive
+                            ? $"{model.Readings.Count} ({model.PhysicalExams.Count} PE)"
+                            : model.Readings.Count.ToString();
+                        ComposeKpiCell(row, "TOTAL READINGS", readingsDisplay, $"Filter: {model.Options.RangeLabel}");
+                    });
+
+                    // Automated Clinical Insights
+                    if (model.Insights.Count > 0)
+                    {
+                        ComposeSectionTitle(col, "AUTOMATED CLINICAL INSIGHTS", primaryColor);
+                        col.Item().Column(insCol =>
+                        {
+                            insCol.Spacing(4);
+                            for (var i = 0; i < model.Insights.Count; i += 2)
+                            {
+                                var left = model.Insights[i];
+                                var right = (i + 1 < model.Insights.Count) ? model.Insights[i + 1] : null;
+                                insCol.Item().ShowEntire().Row(r =>
+                                {
+                                    r.Spacing(6);
+                                    ComposeVitalInsightCard(r.RelativeItem(), left.Severity, left.Title, left.Description);
+                                    if (right != null)
+                                    {
+                                        ComposeVitalInsightCard(r.RelativeItem(), right.Severity, right.Title, right.Description);
+                                    }
+                                    else
+                                    {
+                                        r.RelativeItem();
+                                    }
+                                });
+                            }
+                        });
+                    }
+
+                    // Chronological Vitals Flowsheet Table
+                    ComposeSectionTitle(col, "CHRONOLOGICAL VITALS FLOWSHEET", primaryColor);
+                    col.Item().Table(table =>
+                    {
+                        table.ColumnsDefinition(columns =>
+                        {
+                            columns.RelativeColumn(1.55f); // 1. Date & Source
+                            columns.RelativeColumn(1.35f); // 2. BP / MAP & PP
+                            columns.RelativeColumn(0.8f);  // 3. HR
+                            columns.RelativeColumn(0.8f);  // 4. RR
+                            columns.RelativeColumn(0.75f); // 5. SpO2
+                            columns.RelativeColumn(0.85f); // 6. Temp
+                            columns.RelativeColumn(0.95f); // 7. Glucose
+                            columns.RelativeColumn(1.2f);  // 8. Wt / Ht / BMI
+                            columns.RelativeColumn(0.65f); // 9. Pain
+                            columns.RelativeColumn(1.25f); // 10. Visual Acuity
+                            columns.RelativeColumn(1.65f); // 11. Attribution & Notes
+                        });
+
+                        table.Header(h =>
+                        {
+                            TableHeaderCell(h.Cell(), "DATE & SOURCE");
+                            TableHeaderCell(h.Cell(), "BP (mmHg) / MAP & PP");
+                            TableHeaderCell(h.Cell(), "HR");
+                            TableHeaderCell(h.Cell(), "RR");
+                            TableHeaderCell(h.Cell(), "SpO2");
+                            TableHeaderCell(h.Cell(), "TEMP");
+                            TableHeaderCell(h.Cell(), "GLUCOSE");
+                            TableHeaderCell(h.Cell(), "WT / HT / BMI");
+                            TableHeaderCell(h.Cell(), "PAIN");
+                            TableHeaderCell(h.Cell(), "VISUAL ACUITY");
+                            TableHeaderCell(h.Cell(), "ATTRIBUTION & NOTES");
+                        });
+
+                        if (model.Readings.Count == 0)
+                        {
+                            table.Cell().ColumnSpan(11).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(12).AlignCenter()
+                                .Text("No vital sign readings recorded in the selected filter window.")
+                                .Italic().FontSize(8f).FontColor("#6B7280");
+                        }
+                        else
+                        {
+                            int rowIdx = 0;
+                            foreach (var r in model.Readings)
+                            {
+                                var stripeBg = (rowIdx++ % 2 == 1) ? "#F8FAFC" : "#FFFFFF";
+                                IContainer BaseCell(IContainer c, string? overrideBg = null) => c
+                                    .Background(overrideBg ?? stripeBg)
+                                    .BorderBottom(0.5f)
+                                    .BorderColor("#E2E8F0")
+                                    .PaddingVertical(3f)
+                                    .PaddingHorizontal(3.5f);
+
+                                var recordedFormatted = ClinicTimeZoneResolver.FormatDateTime(
+                                    r.RecordedAtUtc,
+                                    config.TimeZoneId,
+                                    config.DateFormat,
+                                    config.TimeFormat);
+
+                                // 1. Date & Source
+                                BaseCell(table.Cell()).Column(c =>
+                                {
+                                    c.Item().Text(recordedFormatted).FontSize(6.5f).Bold().FontColor("#0F172A");
+                                    var srcColor = r.IsPeriProcedural ? "#A16207" : primaryColor;
+                                    c.Item().PaddingTop(1).Text(r.SourceLabel).FontSize(6f).SemiBold().FontColor(srcColor);
+                                    if (!string.IsNullOrWhiteSpace(r.ProcedureName))
+                                    {
+                                        c.Item().Text(r.ProcedureName).FontSize(5.5f).FontColor("#64748B");
+                                    }
+                                });
+
+                                // 2. BP / MAP & PP
+                                var (bpBg, _, bpFg) = ResolveVitalSeverityPalette(r.BpEval.IsAbnormal ? r.BpEval.Level : null);
+                                BaseCell(table.Cell(), r.BpEval.IsAbnormal ? bpBg : null).Column(c =>
+                                {
+                                    var bpText = (r.SystolicBp.HasValue && r.DiastolicBp.HasValue)
+                                        ? $"{r.SystolicBp}/{r.DiastolicBp}"
+                                        : "—";
+                                    c.Item().Text(bpText).FontSize(7f).Bold().FontColor(r.BpEval.IsAbnormal ? bpFg : "#0F172A");
+                                    if (r.BpEval.IsAbnormal)
+                                    {
+                                        c.Item().Text(r.BpEval.Label).FontSize(5.5f).Bold().FontColor(bpFg);
+                                    }
+                                    if (r.MeanArterialPressure.HasValue || r.PulsePressure.HasValue)
+                                    {
+                                        c.Item().Text($"MAP {r.MeanArterialPressure?.ToString() ?? "—"} / PP {r.PulsePressure?.ToString() ?? "—"}")
+                                            .FontSize(5.5f).FontColor("#64748B");
+                                    }
+                                });
+
+                                // 3. HR
+                                ComposeVitalMetricCell(
+                                    table.Cell(),
+                                    r.HeartRateBpm.HasValue ? $"{r.HeartRateBpm} bpm" : "—",
+                                    r.HrEval,
+                                    stripeBg);
+
+                                // 4. RR
+                                ComposeVitalMetricCell(
+                                    table.Cell(),
+                                    r.RespiratoryRateBreathsPerMin.HasValue ? $"{r.RespiratoryRateBreathsPerMin} cpm" : "—",
+                                    r.RrEval,
+                                    stripeBg);
+
+                                // 5. SpO2
+                                ComposeVitalMetricCell(
+                                    table.Cell(),
+                                    r.OxygenSaturationPercent.HasValue ? $"{r.OxygenSaturationPercent:0.#}%" : "—",
+                                    r.Spo2Eval,
+                                    stripeBg);
+
+                                // 6. Temp
+                                ComposeVitalMetricCell(
+                                    table.Cell(),
+                                    r.TemperatureCelsius.HasValue ? $"{r.TemperatureCelsius:0.0} °C" : "—",
+                                    r.TempEval,
+                                    stripeBg);
+
+                                // 7. Glucose
+                                ComposeVitalMetricCell(
+                                    table.Cell(),
+                                    r.BloodGlucoseMgDl.HasValue ? $"{r.BloodGlucoseMgDl:0.#} mg/dL" : "—",
+                                    r.GlucoseEval,
+                                    stripeBg);
+
+                                // 8. Wt / Ht / BMI
+                                var (bmiBg, _, bmiFg) = ResolveVitalSeverityPalette(r.BmiEval.IsAbnormal ? r.BmiEval.Level : null);
+                                BaseCell(table.Cell(), r.BmiEval.IsAbnormal ? bmiBg : null).Column(c =>
+                                {
+                                    var wtStr = r.WeightKg.HasValue ? $"{r.WeightKg:0.#} kg" : "—";
+                                    var htStr = r.HeightCm.HasValue ? $" / {r.HeightCm:0.#} cm" : "";
+                                    c.Item().Text($"{wtStr}{htStr}").FontSize(6.5f).FontColor("#0F172A");
+                                    if (r.Bmi.HasValue)
+                                    {
+                                        c.Item().Text($"BMI {r.Bmi:0.0}").FontSize(6f).SemiBold()
+                                            .FontColor(r.BmiEval.IsAbnormal ? bmiFg : "#475569");
+                                    }
+                                    if (r.BmiEval.IsAbnormal)
+                                    {
+                                        c.Item().Text(r.BmiEval.Label).FontSize(5.5f).Bold().FontColor(bmiFg);
+                                    }
+                                });
+
+                                // 9. Pain
+                                ComposeVitalMetricCell(
+                                    table.Cell(),
+                                    r.PainScore.HasValue ? $"{r.PainScore}/10" : "—",
+                                    r.PainEval,
+                                    stripeBg);
+
+                                // 10. Visual Acuity
+                                BaseCell(table.Cell()).Text(r.VisualAcuitySummary)
+                                    .FontSize(6f).FontColor("#334155");
+
+                                // 11. Attribution & Notes
+                                BaseCell(table.Cell()).Column(c =>
+                                {
+                                    if (!string.IsNullOrWhiteSpace(r.RecordedBy))
+                                    {
+                                        c.Item().Text(r.RecordedBy).FontSize(6.5f).Bold().FontColor("#0F172A");
+                                    }
+                                    var cleanCc = MarkdownTextHelper.ToSingleLinePlainTextOrNull(r.ChiefComplaint);
+                                    if (!string.IsNullOrWhiteSpace(cleanCc))
+                                    {
+                                        c.Item().Text($"CC: {cleanCc}").FontSize(6f).FontColor("#334155");
+                                    }
+                                    var cleanNotes = MarkdownTextHelper.ToSingleLinePlainTextOrNull(r.Notes);
+                                    if (!string.IsNullOrWhiteSpace(cleanNotes))
+                                    {
+                                        c.Item().Text(cleanNotes).FontSize(5.5f).FontColor("#64748B");
+                                    }
+                                    if (string.IsNullOrWhiteSpace(r.RecordedBy) &&
+                                        string.IsNullOrWhiteSpace(cleanCc) &&
+                                        string.IsNullOrWhiteSpace(cleanNotes))
+                                    {
+                                        c.Item().Text("—").FontSize(6f).FontColor("#94A3B8");
+                                    }
+                                });
+                            }
+                        }
+                    });
+
+                    // Comprehensive Mode: Physical Examination Longitudinal Summary
+                    if (isComprehensive)
+                    {
+                        if (model.Readings.Count > 0)
+                        {
+                            col.Item().PageBreak();
+                        }
+
+                        ComposeSectionTitle(col, "PHYSICAL EXAMINATION LONGITUDINAL SUMMARY", primaryColor);
+
+                        if (model.PhysicalExamInsights.Count > 0)
+                        {
+                            col.Item().PaddingBottom(4).Column(peInsCol =>
+                            {
+                                peInsCol.Spacing(4);
+                                for (var i = 0; i < model.PhysicalExamInsights.Count; i += 2)
+                                {
+                                    var left = model.PhysicalExamInsights[i];
+                                    var right = (i + 1 < model.PhysicalExamInsights.Count) ? model.PhysicalExamInsights[i + 1] : null;
+                                    peInsCol.Item().ShowEntire().Row(r =>
+                                    {
+                                        r.Spacing(6);
+                                        var leftSev = left.Kind is "persistent" or "new" ? "warning" : "routine";
+                                        ComposeVitalInsightCard(r.RelativeItem(), leftSev, $"{left.Kind.ToUpperInvariant()}: {left.Title}", left.Description);
+                                        if (right != null)
+                                        {
+                                            var rightSev = right.Kind is "persistent" or "new" ? "warning" : "routine";
+                                            ComposeVitalInsightCard(r.RelativeItem(), rightSev, $"{right.Kind.ToUpperInvariant()}: {right.Title}", right.Description);
+                                        }
+                                        else
+                                        {
+                                            r.RelativeItem();
+                                        }
+                                    });
+                                }
+                            });
+                        }
+
+                        col.Item().Table(peTable =>
+                        {
+                            peTable.ColumnsDefinition(columns =>
+                            {
+                                columns.ConstantColumn(72);    // Exam Date
+                                columns.RelativeColumn(1.25f); // Examiner / Source
+                                columns.RelativeColumn(1.45f); // General Survey
+                                columns.ConstantColumn(52);    // Abnormal
+                                columns.RelativeColumn(4.2f);  // Organ-System Findings
+                            });
+
+                            peTable.Header(h =>
+                            {
+                                TableHeaderCell(h.Cell(), "EXAM DATE");
+                                TableHeaderCell(h.Cell(), "EXAMINER / SOURCE");
+                                TableHeaderCell(h.Cell(), "GENERAL SURVEY");
+                                TableHeaderCell(h.Cell(), "ABNORMAL", alignRight: true);
+                                TableHeaderCell(h.Cell(), "ORGAN-SYSTEM FINDINGS");
+                            });
+
+                            if (model.PhysicalExams.Count == 0)
+                            {
+                                peTable.Cell().ColumnSpan(5).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(12).AlignCenter()
+                                    .Text("No physical examination records documented.")
+                                    .Italic().FontSize(8f).FontColor("#6B7280");
+                            }
+                            else
+                            {
+                                int peIdx = 0;
+                                foreach (var ex in model.PhysicalExams)
+                                {
+                                    var peBg = (peIdx++ % 2 == 1) ? "#F8FAFC" : "#FFFFFF";
+                                    IContainer PeCell(IContainer c) => c
+                                        .Background(peBg)
+                                        .BorderBottom(0.5f)
+                                        .BorderColor("#E2E8F0")
+                                        .PaddingVertical(3.5f)
+                                        .PaddingHorizontal(4f);
+
+                                    var tz = ClinicTimeZoneResolver.ResolveTimeZone(config.TimeZoneId);
+                                    var localExamDate = TimeZoneInfo.ConvertTimeFromUtc(ex.ExamDateUtc, tz);
+                                    var examDateStr = ClinicTimeZoneResolver.FormatDate(localExamDate, config.DateFormat);
+
+                                    PeCell(peTable.Cell()).Text(examDateStr).FontSize(6.5f).Bold().FontColor("#0F172A");
+
+                                    PeCell(peTable.Cell()).Column(c =>
+                                    {
+                                        c.Item().Text(ex.ExaminerName).FontSize(6.5f).SemiBold().FontColor("#0F172A");
+                                        c.Item().Text(ex.SourceLabel).FontSize(5.5f).FontColor("#64748B");
+                                    });
+
+                                    PeCell(peTable.Cell()).Column(c =>
+                                    {
+                                        c.Item().Text(ex.GeneralSurveyLabel)
+                                            .FontSize(6.5f)
+                                            .SemiBold()
+                                            .FontColor(ex.GeneralSurveyIsNormal ? "#0F766E" : "#A16207");
+                                        var cleanRem = MarkdownTextHelper.ToSingleLinePlainTextOrNull(ex.GeneralSurveyRemarks);
+                                        if (!string.IsNullOrWhiteSpace(cleanRem))
+                                        {
+                                            c.Item().Text(cleanRem).FontSize(5.5f).FontColor("#64748B");
+                                        }
+                                    });
+
+                                    PeCell(peTable.Cell()).AlignRight().Text(ex.AbnormalCount.ToString())
+                                        .FontSize(7f)
+                                        .Bold()
+                                        .FontColor(ex.AbnormalCount > 0 ? "#B45309" : "#0F766E");
+
+                                    PeCell(peTable.Cell()).Column(c =>
+                                    {
+                                        if (ex.Systems.Count == 0)
+                                        {
+                                            c.Item().Text("No organ systems documented").FontSize(6f).Italic().FontColor("#64748B");
+                                        }
+                                        else
+                                        {
+                                            c.Item().Text(t =>
+                                            {
+                                                t.DefaultTextStyle(s => s.FontSize(6.5f).LineHeight(1.3f));
+                                                for (var sIdx = 0; sIdx < ex.Systems.Count; sIdx++)
+                                                {
+                                                    var sys = ex.Systems[sIdx];
+                                                    if (sIdx > 0) t.Span("  •  ").FontColor("#94A3B8");
+                                                    var color = sys.IsNormal ? "#1F2937" : "#B45309";
+                                                    t.Span($"{sys.Label}: ").Bold().FontColor(color);
+                                                    t.Span(sys.Summary).FontColor(sys.IsNormal ? "#334155" : "#92400E");
+                                                }
+                                            });
+                                        }
+                                    });
+                                }
+                            }
+                        });
+                    }
+
+                    // Compliance Note
+                    col.Item().PaddingTop(6)
+                        .Text("CONFIDENTIAL CLINICAL RECORD — This longitudinal vitals and clinical examination record is generated directly from the verified Clinic EZ Electronic Health Record for clinical review, chart filing, and referral handoff.")
+                        .FontSize(6.5f).Italic().FontColor("#64748B");
+
+                    // Sign-off Block
+                    ComposeSignOffBlock(col, preparedBy, preparedTitle, approverName, approverTitle);
+                });
+
+                page.Footer().Component(new DocumentFooterComponent(config, qrBytes, digest));
+            });
+        });
+
+        return doc.GeneratePdf();
+    }
+
+    private static (string Bg, string Border, string Fg) ResolveVitalSeverityPalette(string? severity) =>
+        (severity?.ToLowerInvariant()) switch
+        {
+            "emergency" => ("#FEF2F2", "#FECACA", "#B91C1C"),
+            "urgent" => ("#FFF7ED", "#FED7AA", "#C2410C"),
+            "warning" => ("#FEFCE8", "#FDE68A", "#A16207"),
+            "routine" => ("#F0FDFA", "#99F6E4", "#0F766E"),
+            _ => ("#EFF6FF", "#BFDBFE", "#1D4ED8")
+        };
+
+    private static void ComposeVitalInsightCard(IContainer container, string severity, string title, string description)
+    {
+        var (bg, border, fg) = ResolveVitalSeverityPalette(severity);
+        container
+            .Border(0.75f)
+            .BorderColor(border)
+            .Background(bg)
+            .PaddingVertical(4f)
+            .PaddingHorizontal(6f)
+            .Column(c =>
+            {
+                c.Item().Text(t =>
+                {
+                    t.Span($"[{severity.ToUpperInvariant()}] ").FontSize(6.5f).Bold().FontColor(fg);
+                    t.Span(title).FontSize(7f).Bold().FontColor("#0F172A");
+                });
+                c.Item().PaddingTop(1).Text(description).FontSize(6.5f).FontColor("#334155");
+            });
+    }
+
+    private static void ComposeVitalMetricCell(
+        IContainer cell,
+        string valueText,
+        VitalEvaluationSummary eval,
+        string stripeBg)
+    {
+        var (bg, _, fg) = ResolveVitalSeverityPalette(eval.IsAbnormal ? eval.Level : null);
+        cell
+            .Background(eval.IsAbnormal ? bg : stripeBg)
+            .BorderBottom(0.5f)
+            .BorderColor("#E2E8F0")
+            .PaddingVertical(3f)
+            .PaddingHorizontal(3.5f)
+            .Column(c =>
+            {
+                c.Item().Text(valueText).FontSize(7f).Bold().FontColor(eval.IsAbnormal ? fg : "#0F172A");
+                if (eval.IsAbnormal)
+                {
+                    c.Item().Text(eval.Label).FontSize(5.5f).Bold().FontColor(fg);
+                }
+            });
     }
 
     // ==========================================
@@ -2853,6 +3605,9 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
     private TenantPrintoutConfig MapToTenantConfig(FacilitySettings settings)
     {
         var workspaceProfile = _workspaceProfiles?.TryGetCached(settings.TenantId.ToString());
+        var logoSource = !string.IsNullOrWhiteSpace(settings.PrimaryLogoUrl)
+            ? settings.PrimaryLogoUrl
+            : workspaceProfile?.LogoUrl;
         return new TenantPrintoutConfig
         {
             FacilityName = settings.LetterheadHeader ?? settings.ClinicName,
@@ -2863,7 +3618,7 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
             DohLicenseToOperate = settings.LetterheadDohLto,
             PhilHealthAccreditationNumber = settings.AccreditationNumber,
             PrimaryColorHex = ResolveAccent(settings),
-            PrimaryLogoBytes = ImageDecoderHelper.TryDecode(settings.PrimaryLogoUrl),
+            PrimaryLogoBytes = ImageDecoderHelper.TryDecodeOrFetch(logoSource, _remoteLogoFetcher),
             PaperSize = settings.PaperSize?.ToLowerInvariant() switch
             {
                 "a4" => DocumentPaperSize.A4,

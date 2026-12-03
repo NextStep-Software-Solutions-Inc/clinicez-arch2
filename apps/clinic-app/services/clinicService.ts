@@ -1,6 +1,13 @@
 import axios, { type AxiosRequestConfig } from 'axios';
 import { clinicApiClient, clinicApiUrl } from './apiClient';
-import { SyncStatus, ApiError, publicRoutes, type SearchResponseDto, type EhrOptionDescriptor } from '@shared/safe';
+import {
+  SyncStatus,
+  ApiError,
+  publicRoutes,
+  stripMarkdownSingleLine,
+  type SearchResponseDto,
+  type EhrOptionDescriptor,
+} from '@shared/safe';
 import { getSetting, getPortalBaseUrl } from './runtimeConfig';
 
 function toEvidenceUploadFormData(
@@ -203,9 +210,12 @@ export interface PendingSyncMutationOptions {
   skipPendingVerificationSync?: boolean;
 }
 
-export interface UploadStaffPrcProofOptions extends PendingSyncMutationOptions {
+export interface UploadEvidenceProofOptions extends PendingSyncMutationOptions {
   stageOnly?: boolean;
 }
+
+export type UploadStaffPrcProofOptions = UploadEvidenceProofOptions;
+export type UploadLtoProofOptions = UploadEvidenceProofOptions;
 
 export function isVerificationConflictError(err?: ApiError | null): boolean {
   return Boolean(
@@ -456,18 +466,24 @@ export interface ClinicDispensingLogRecord {
   preAssessmentNotes?: string | null;
   homeInstructions?: string | null;
   requiresDoctorReview: boolean;
+  isDoctorReviewed?: boolean;
   reviewedByDoctorId?: string | null;
   reviewedByDoctorName?: string | null;
   reviewedAt?: string | null;
   doctorReviewNotes?: string | null;
   interventionFlagged: boolean;
+  interventionResolvedAt?: string | null;
+  interventionResolvedByStaffId?: string | null;
+  interventionResolvedByName?: string | null;
+  interventionResolutionNotes?: string | null;
+  isInterventionOpen?: boolean;
 }
 
 export interface TriageVitals {
   id: string;
   tenantId: string;
   clinicId: string;
-  queueItemId: string;
+  queueItemId: string | null;
   patientId: string;
   nurseId?: string;
   recordedByNurseName?: string;
@@ -508,6 +524,19 @@ export interface TriageVitals {
   rosCategoryLabel?: string;
   chiefComplaint?: string;
   dispensedItems?: ClinicDispensingLogRecord[];
+  consultationEncounterId?: string | null;
+  bloodGlucoseRandomMgDl?: number | null;
+  visionChartTypeCode?: string | null;
+  visionBothEyes?: string | null;
+  visionCorrectedLeft?: string | null;
+  visionCorrectedRight?: string | null;
+  visionCorrectedBoth?: string | null;
+  nearVisionLeft?: string | null;
+  nearVisionRight?: string | null;
+  nearVisionBoth?: string | null;
+  visualAcuityRemarks?: string | null;
+  hasSamFormAccomplished?: boolean | null;
+  samFormCode?: string | null;
 }
 
 export interface EncounterDiagnosis {
@@ -536,6 +565,10 @@ export interface PrescriptionItem {
   clinicDispensedBy?: string;
   rosCategory?: RosCategoryCode | string;
   rosCategoryLabel?: string;
+  uniquePrescriptionSecurityCode?: string | null;
+  isDispensed?: boolean;
+  dispensedAt?: string | null;
+  dispensingPersonnel?: string | null;
 }
 
 export type VisitWorkflowMode = 'Regular' | 'YakapAvailment';
@@ -589,6 +622,7 @@ export interface PatientPhysicalExamFindingDto {
   isNormal: boolean;
   findingTitle: string;
   optionCode?: string | null;
+  philHealthFindingCode?: string | null;
   bodySite?: string | null;
   laterality?: string | null;
   remarks?: string | null;
@@ -596,9 +630,25 @@ export interface PatientPhysicalExamFindingDto {
 
 export interface PatientPhysicalExamDto {
   id?: string;
+  examDate?: string;
+  consultationEncounterId?: string | null;
+  examinedByStaffId?: string | null;
+  examinedByStaffName?: string | null;
+  generalSurveyStatus?: string;
   generalSurveyId?: string;
   generalSurveyRemarks?: string;
-  findings: PatientPhysicalExamFindingDto[];
+  musculoskeletalRemarks?: string | null;
+  psychiatricRemarks?: string | null;
+  lymphaticRemarks?: string | null;
+  heentRemarks?: string | null;
+  chestRemarks?: string | null;
+  heartRemarks?: string | null;
+  abdomenRemarks?: string | null;
+  genitourinaryRemarks?: string | null;
+  digitalRectalRemarks?: string | null;
+  skinExtremitiesRemarks?: string | null;
+  neurologicalRemarks?: string | null;
+  findings: PatientPhysicalExamFindingDto[] | null;
 }
 
 export interface EncounterObGyneExamDto {
@@ -943,6 +993,8 @@ export interface RecordingSessionDto {
   legalHoldReason?: string | null;
   isPurged?: boolean;
   createdAt?: string;
+  createdAtUtc?: string | null;
+  stoppedAtUtc?: string | null;
 }
 
 export type TeleconsultRecordingSessionDto = RecordingSessionDto;
@@ -1026,6 +1078,7 @@ export interface AppointmentItem {
   isEmergencyOverride?: boolean;
   emergencyOverrideReasonCode?: string | null;
   hasActiveYakapEnlistment?: boolean;
+  patientHasDateOfBirth?: boolean | null;
 }
 
 export interface GetAppointmentsOptions {
@@ -1303,6 +1356,7 @@ export interface ClinicLabOrderRecord {
   externalReportUrl?: string;
   externalReportType?: string;
   uploadedBy?: string;
+  observations?: LabResultObservation[] | null;
   observationsJson?: string;
   pathologistImpression?: string;
   verifiedByPathologist?: string;
@@ -1365,6 +1419,41 @@ export interface ShareImportStatusDto {
 
 export type LabResultReviewScope = 'mine' | 'all';
 
+export interface LabResultObservation {
+  id?: string | null;
+  labOrderId: string;
+  labOrderItemId?: string | null;
+  loincCode?: string | null;
+  analyteCode: string;
+  analyteName: string;
+  valueText: string;
+  numericValue?: number | null;
+  unit?: string | null;
+  referenceRangeLow?: number | null;
+  referenceRangeHigh?: number | null;
+  referenceRangeText?: string | null;
+  abnormalFlag?: string | null;
+  isCriticalPanic: boolean;
+  method?: string | null;
+  remarks?: string | null;
+}
+
+export interface LabResultReviewSummary {
+  unverifiedCount: number;
+  verifiedCount: number;
+  rejectedCount: number;
+  unacknowledgedPanicCount: number;
+}
+
+export interface LabResultReviewQueryOptions {
+  search?: string;
+  source?: LabResultSource;
+  panicOnly?: boolean;
+  orderId?: string;
+  page?: number;
+  pageSize?: number;
+}
+
 export interface LabResultReviewItem {
   id: string;
   labOrderId: string;
@@ -1384,6 +1473,18 @@ export interface LabResultReviewItem {
   verifiedAtUtc?: string | null;
   remarks?: string | null;
   hasPanicAlert: boolean;
+  hasFile?: boolean;
+  notes?: string | null;
+  clinicalDiagnosis?: string | null;
+  pathologistImpression?: string | null;
+  verifiedByPathologist?: string | null;
+  pathologistPrcLicense?: string | null;
+  consultationId?: string | null;
+  verifiedByPrc?: string | null;
+  panicAlertTriggeredAtUtc?: string | null;
+  panicAcknowledgedAtUtc?: string | null;
+  panicAcknowledgedBy?: string | null;
+  observations?: LabResultObservation[];
 }
 
 export interface ReviewLabResultRequest {
@@ -1842,7 +1943,9 @@ function normalizeCensusField(value?: string | null): string {
   const trimmed = value.trim();
   if (!trimmed) return '';
   if (CENSUS_EMPTY_SENTINELS.has(trimmed.toLowerCase())) return '';
-  return trimmed;
+  const cleaned = stripMarkdownSingleLine(trimmed);
+  if (!cleaned || CENSUS_EMPTY_SENTINELS.has(cleaned.toLowerCase())) return '';
+  return cleaned;
 }
 
 export function mapCensusVisitTypeLabel(visitType?: string | null): string {
@@ -2383,6 +2486,7 @@ export function resolveCensusIsolatedServiceRows(
 export interface CensusDispensingLedgerEntry {
   id: string;
   dispensedAt: string;
+  patientId?: string;
   queueItemId?: string | null;
   queueNumber?: string | null;
   patientName: string;
@@ -2402,7 +2506,10 @@ export interface CensusDispensingLedgerEntry {
   isReviewedByDoctor?: boolean;
   reviewedAt?: string | null;
   reviewedByDoctorName?: string | null;
+  doctorReviewNotes?: string | null;
   interventionFlagged?: boolean;
+  interventionResolvedAt?: string | null;
+  interventionResolutionNotes?: string | null;
 }
 
 export interface ResolvedCensusLedgerEntryMeta {
@@ -2424,6 +2531,7 @@ export function resolveCensusLedgerEntryMeta(
     | 'reviewedAt'
     | 'reviewedByDoctorName'
     | 'interventionFlagged'
+    | 'interventionResolvedAt'
   >,
 ): ResolvedCensusLedgerEntryMeta {
   const normalizedSource = (entry.source || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
@@ -2449,16 +2557,20 @@ export function resolveCensusLedgerEntryMeta(
 
   if (isReviewedByDoctor) {
     const doctorLabel = entry.reviewedByDoctorName || 'MD';
+    const isResolved = Boolean(entry.interventionFlagged && entry.interventionResolvedAt);
+    const isOpenFlag = Boolean(entry.interventionFlagged && !entry.interventionResolvedAt);
     return {
       isDoctorSource: false,
       sourceBadgeLabel: 'Nurse Vitals Check',
       isMedicalSupply,
       categoryBadgeLabel: isMedicalSupply ? 'Supply' : 'Medicine',
       isReviewedByDoctor: true,
-      reviewBadgeLabel: entry.interventionFlagged
+      reviewBadgeLabel: isOpenFlag
         ? `Intervention Flagged (${doctorLabel})`
-        : `Reviewed (${doctorLabel})`,
-      reviewBadgeVariant: entry.interventionFlagged ? 'emergency' : 'success',
+        : isResolved
+          ? `Follow-Up Resolved (${doctorLabel})`
+          : `Reviewed (${doctorLabel})`,
+      reviewBadgeVariant: isOpenFlag ? 'emergency' : 'success',
     };
   }
 
@@ -2799,7 +2911,7 @@ export type UpdatePatientPhysicalExamPayload = Partial<
 
 export interface NcdRiskAssessment {
   id: string;
-  clinicId: string;
+  clinicId?: string;
   patientId: string;
   consultationEncounterId?: string;
   assessmentDate?: string;
@@ -2944,6 +3056,52 @@ export interface PatientDemographics {
   isPwd?: boolean;
   hasActiveCaseNo?: boolean;
   patientName?: string;
+  avatarUrl?: string | null;
+  nationality?: string | null;
+  religion?: string | null;
+  occupation?: string | null;
+  alternateContactNumber?: string | null;
+}
+
+export interface PatientHomeMedicationRecord {
+  id: string;
+  genericDrugName: string;
+  brandName?: string | null;
+  doseStrength?: string | null;
+  form?: string | null;
+  route?: string | null;
+  frequency?: string | null;
+  duration?: string | null;
+  prescribingPhysicianName?: string | null;
+  startDate?: string | null;
+  stoppedDate?: string | null;
+  isActive: boolean;
+  indication?: string | null;
+  source?: string | null;
+  recordedAtUtc: string;
+}
+
+export interface SharedPrescriptionLineRecord {
+  medicationName: string;
+  genericName?: string | null;
+  brandName?: string | null;
+  dosage?: string | null;
+  frequency?: string | null;
+  duration?: string | null;
+  quantity?: number | null;
+  instructions?: string | null;
+  isDispensed: boolean;
+}
+
+export interface SharedPrescriptionRecord {
+  prescriptionNumber: string;
+  orderingFacilityName?: string | null;
+  prescriberName?: string | null;
+  diagnosis?: string | null;
+  status?: string | null;
+  instructions?: string | null;
+  issuedAtUtc?: string | null;
+  lines: SharedPrescriptionLineRecord[];
 }
 
 export interface PatientImmunizationRecord {
@@ -3041,6 +3199,10 @@ export interface PatientChart {
   socialHistory?: PatientSocialHistory;
   reproductiveHistory?: PatientReproductiveHistory;
   latestNcdAssessment?: NcdRiskAssessment;
+  ncdAssessmentsHistory?: NcdRiskAssessment[] | null;
+  physicalExams?: PatientPhysicalExamDto[] | null;
+  latestPhysicalExam?: PatientPhysicalExamDto | null;
+  physicalExamProfile?: PatientPhysicalExamProfile | null;
   dentalChart?: DentalChart | null;
   dentalTeeth?: DentalToothRecord[];
   dentalProcedures?: ClinicalProcedureRecord[];
@@ -3049,6 +3211,9 @@ export interface PatientChart {
   addresses?: PatientAddressDto[];
   guardians?: PatientGuardianDto[];
   healthScreenings?: HealthScreeningRecord[];
+  homeMedications?: PatientHomeMedicationRecord[];
+  sharedPrescriptions?: SharedPrescriptionRecord[];
+  draftConsultations?: ConsultationRecord[];
 }
 
 export type ToothStatus =
@@ -3131,6 +3296,36 @@ export interface BatchSaveDentalChartPayload {
   }[];
 }
 
+export interface PatientDirectoryServerFilters {
+  minAge?: number;
+  maxAge?: number;
+  sex?: string;
+  queueStatus?: string;
+  coverage?: string;
+}
+
+function appendPatientDirectoryFilters(
+  params: URLSearchParams,
+  filters?: PatientDirectoryServerFilters
+) {
+  if (!filters) return;
+  if (typeof filters.minAge === 'number' && Number.isFinite(filters.minAge)) {
+    params.append('minAge', String(filters.minAge));
+  }
+  if (typeof filters.maxAge === 'number' && Number.isFinite(filters.maxAge)) {
+    params.append('maxAge', String(filters.maxAge));
+  }
+  if (filters.sex && filters.sex !== 'ALL') {
+    params.append('sex', filters.sex);
+  }
+  if (filters.queueStatus && filters.queueStatus !== 'ALL') {
+    params.append('queueStatus', filters.queueStatus);
+  }
+  if (filters.coverage && filters.coverage !== 'ALL') {
+    params.append('coverage', filters.coverage);
+  }
+}
+
 export interface PatientDirectoryCounts {
   all: number;
   students: number;
@@ -3192,6 +3387,7 @@ export interface ClinicPatient {
   customFields?: Record<string, any>;
   verificationStatus?: string;
   createdAt: string;
+  updatedAt?: string | null;
   activeQueueTicket?: string | null;
   activeQueueItemId?: string | null;
   activeQueueTickets?: PatientActiveQueueTicket[] | null;
@@ -3204,6 +3400,7 @@ export interface ClinicPatient {
   cityMunicipalityPsgc?: string | null;
   barangayPsgc?: string | null;
   zipCode?: string | null;
+  avatarUrl?: string | null;
 }
 
 export interface DuplicateMatch {
@@ -3229,6 +3426,7 @@ export interface CheckPatientDuplicatesParams {
   firstName?: string;
   lastName?: string;
   dateOfBirth?: string;
+  excludePatientId?: string;
 }
 
 export interface CreateAllergyPayload {
@@ -3299,6 +3497,7 @@ export interface RegisterPatientPayload {
   roomId?: string;
   roomOrStation?: string;
   queueDate?: string;
+  expectedUpdatedAt?: string | null;
 }
 
 export interface VisibilityRule {
@@ -3334,6 +3533,80 @@ export interface ClinicCustomFieldDefinition {
   visibilityRuleJson?: string;
   conditionalOptionsJson?: string;
   boundaryMode?: BoundaryMode | null;
+}
+
+export interface CustomFieldTemplateFieldDto {
+  fieldKey: string;
+  label: string;
+  dataType: ClinicCustomFieldDefinition['dataType'];
+  category?: string | null;
+  isRequired: boolean;
+  displayOrder: number;
+  optionsJson?: string | null;
+  placeholder?: string | null;
+  visibilityRuleJson?: string | null;
+  conditionalOptionsJson?: string | null;
+  boundaryMode?: BoundaryMode | null;
+}
+
+export interface CustomFieldTemplateDto {
+  key: string;
+  name: string;
+  description: string;
+  entityType: string;
+  fieldCount: number;
+  fields: CustomFieldTemplateFieldDto[];
+}
+
+export function resolveBackendTemplateKey(templateKey: string): string {
+  const normalizedKey = templateKey.trim().toLowerCase();
+  if (
+    normalizedKey === 'university' ||
+    normalizedKey === 'ustp' ||
+    normalizedKey === 'school_clinic' ||
+    normalizedKey === 'university_ustp'
+  ) {
+    return 'university_ustp';
+  }
+  if (
+    normalizedKey === 'workplace' ||
+    normalizedKey === 'corporate' ||
+    normalizedKey === 'workplace_corporate'
+  ) {
+    return 'workplace_corporate';
+  }
+  if (
+    normalizedKey === 'demographics' ||
+    normalizedKey === 'general' ||
+    normalizedKey === 'general_demographics'
+  ) {
+    return 'general_demographics';
+  }
+  if (
+    normalizedKey === 'intake' ||
+    normalizedKey === 'patient_intake' ||
+    normalizedKey === 'patient_intake_contacts' ||
+    normalizedKey === 'contacts' ||
+    normalizedKey === 'address_emergency' ||
+    normalizedKey === 'intake_contacts'
+  ) {
+    return 'patient_intake_contacts';
+  }
+  if (
+    normalizedKey === 'address' ||
+    normalizedKey === 'addresses' ||
+    normalizedKey === 'patient_intake_address'
+  ) {
+    return 'patient_intake_address';
+  }
+  if (
+    normalizedKey === 'emergency' ||
+    normalizedKey === 'emergency_contacts' ||
+    normalizedKey === 'patient_intake_emergency'
+  ) {
+    return 'patient_intake_emergency';
+  }
+  return templateKey;
 }
 
 export interface MedicalCertificateRecord {
@@ -3465,6 +3738,34 @@ export interface ClinicBookingPauseResult {
   success: boolean;
   isPaused: boolean;
   message: string;
+}
+
+export interface ClinicOperationsSummary {
+  clinicId: string;
+  tenantId: string;
+  clinicName: string;
+  tenantSlug?: string | null;
+  facilitySlug?: string | null;
+  isJoinEnabled: boolean;
+  joinCode?: string | null;
+  joinCodeExpiresAt?: string | null;
+  tvDisplayMaskPatientNames: boolean;
+  tvDisplayPin?: string | null;
+  tvDisplayShowPhysicianName: boolean;
+  tvDisplaySoundTheme?: string | null;
+  tvDisplayVoiceEnabled?: boolean;
+  isKioskIntakeEnabled?: boolean;
+  isPhilHealthConfigured: boolean;
+  accreditationNumber?: string | null;
+  primaryColorHex?: string | null;
+  primaryLogoUrl?: string | null;
+  letterheadHeader?: string | null;
+  letterheadSubHeader?: string | null;
+  letterheadAddress?: string | null;
+  letterheadContact?: string | null;
+  letterheadFooter?: string | null;
+  letterheadDohLto?: string | null;
+  letterheadAccentColorHex?: string | null;
 }
 
 export interface ClinicSettingsRecord {
@@ -3830,6 +4131,7 @@ export interface CreateInvoiceRequest {
   discountType: DiscountType;
   discountIdNumber?: string;
   customDiscountPercentage?: number;
+  discountAmountCap?: number;
   notes?: string;
   allowDuplicate?: boolean;
   lineItems: Array<{
@@ -3855,6 +4157,7 @@ export interface UpdateInvoiceRequest {
   discountType?: DiscountType;
   discountIdNumber?: string;
   customDiscountPercentage?: number;
+  discountAmountCap?: number;
   notes?: string;
   lineItems?: Array<{
     serviceItemId?: string;
@@ -4038,6 +4341,7 @@ export const clinicService = {
     endDate?: string;
     source?: ClinicDispenseSource | string;
     unreviewedOnly?: boolean;
+    reviewStatus?: 'pending' | 'flagged' | 'reviewed' | 'all';
     patientId?: string;
     queueItemId?: string;
     rosCategory?: RosCategoryCode | string;
@@ -4048,6 +4352,7 @@ export const clinicService = {
     if (params?.endDate) qp.append('endDate', params.endDate);
     if (params?.source) qp.append('source', params.source);
     if (typeof params?.unreviewedOnly === 'boolean') qp.append('unreviewedOnly', String(params.unreviewedOnly));
+    if (params?.reviewStatus) qp.append('reviewStatus', params.reviewStatus);
     if (params?.patientId) qp.append('patientId', params.patientId);
     if (params?.queueItemId) qp.append('queueItemId', params.queueItemId);
     if (params?.rosCategory) qp.append('rosCategory', params.rosCategory);
@@ -4066,6 +4371,26 @@ export const clinicService = {
     }
   ) {
     return clinicApiClient.post<ClinicDispensingLogRecord>(`/dispensing-logs/${id}/review`, payload ?? {});
+  },
+
+  async reviewDispensingLogsBatch(payload: {
+    logIds: string[];
+    reviewNotes?: string;
+    interventionFlagged?: boolean;
+  }) {
+    return clinicApiClient.post<ClinicDispensingLogRecord[]>('/dispensing-logs/review-batch', payload);
+  },
+
+  async resolveDispensingIntervention(
+    id: string,
+    payload: {
+      resolutionNotes: string;
+    }
+  ) {
+    return clinicApiClient.post<ClinicDispensingLogRecord>(
+      `/dispensing-logs/${id}/resolve-intervention`,
+      payload
+    );
   },
 
   // Appointments
@@ -4238,6 +4563,8 @@ export const clinicService = {
     doctorPrcLicense?: string;
     discountType: DiscountType;
     discountIdNumber?: string;
+    customDiscountPercentage?: number;
+    discountAmountCap?: number;
     lineItems: Array<{
       serviceItemId?: string;
       itemCode?: string;
@@ -4449,9 +4776,24 @@ export const clinicService = {
   },
 
   // Interop: doctor lab-result review inbox
-  async getLabResultReviewQueue(state: LabResultVerificationState, scope: LabResultReviewScope) {
+  async getLabResultReviewQueue(
+    state: LabResultVerificationState,
+    scope: LabResultReviewScope,
+    options?: LabResultReviewQueryOptions,
+  ) {
     const params = new URLSearchParams({ state, scope });
+    if (options?.search?.trim()) params.set('q', options.search.trim());
+    if (options?.source) params.set('source', options.source);
+    if (options?.panicOnly) params.set('panicOnly', 'true');
+    if (options?.orderId?.trim()) params.set('orderId', options.orderId.trim());
+    if (options?.page && options.page > 0) params.set('page', String(options.page));
+    if (options?.pageSize && options.pageSize > 0) params.set('pageSize', String(options.pageSize));
     return clinicApiClient.get<LabResultReviewItem[]>(`/lab-results/review?${params.toString()}`);
+  },
+
+  async getLabResultReviewSummary(scope: LabResultReviewScope) {
+    const params = new URLSearchParams({ scope });
+    return clinicApiClient.get<LabResultReviewSummary>(`/lab-results/review/summary?${params.toString()}`);
   },
 
   async reviewLabResult(resultId: string, payload: ReviewLabResultRequest) {
@@ -4460,6 +4802,10 @@ export const clinicService = {
 
   getLabResultFileUrl(resultId: string) {
     return clinicApiUrl(`/lab-results/${encodeURIComponent(resultId)}/file`);
+  },
+
+  async getLabResultFileBlob(resultId: string) {
+    return clinicApiClient.getBlob(`/lab-results/${encodeURIComponent(resultId)}/file`);
   },
 
   // Clinical Decision Support (CDS) Safety Engine
@@ -4804,6 +5150,23 @@ export const clinicService = {
     return clinicApiClient.put<StaffMember>('/staff/me', finalPayload);
   },
 
+  async uploadMyStaffAvatar(
+    fileInput: FormData | Blob | { uri: string; name: string; type: string },
+    fileName?: string,
+  ) {
+    return clinicApiClient.post<StaffMember>(
+      '/staff/me/avatar',
+      toEvidenceUploadFormData(fileInput, fileName),
+      {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      },
+    );
+  },
+
+  async deleteMyStaffAvatar() {
+    return clinicApiClient.delete<StaffMember>('/staff/me/avatar');
+  },
+
   async deactivateStaff(id: string) {
     return clinicApiClient.delete<boolean>(`/staff/${id}`);
   },
@@ -5065,7 +5428,8 @@ export const clinicService = {
     staffId?: string,
     doctorId?: string,
     queueDate?: string,
-    roomIds?: string[]
+    roomIds?: string[],
+    directoryFilters?: PatientDirectoryServerFilters
   ) {
     const params = new URLSearchParams();
     if (search) params.append('search', search);
@@ -5079,6 +5443,7 @@ export const clinicService = {
     if (roomIds && roomIds.length > 0) {
       roomIds.forEach((r) => params.append('roomIds', r));
     }
+    appendPatientDirectoryFilters(params, directoryFilters);
     const qs = params.toString();
     return clinicApiClient.get<ClinicPatient[]>(`/patients?${qs}`);
   },
@@ -5088,7 +5453,9 @@ export const clinicService = {
     staffId?: string,
     doctorId?: string,
     roomIds?: string[],
-    queueDate?: string
+    queueDate?: string,
+    directoryFilters?: PatientDirectoryServerFilters,
+    config?: AxiosRequestConfig
   ) {
     const params = new URLSearchParams();
     if (search) params.append('search', search);
@@ -5098,8 +5465,12 @@ export const clinicService = {
     if (roomIds && roomIds.length > 0) {
       roomIds.forEach((r) => params.append('roomIds', r));
     }
+    appendPatientDirectoryFilters(params, directoryFilters);
     const qs = params.toString();
-    return clinicApiClient.get<PatientDirectoryCounts>(`/patients/counts${qs ? `?${qs}` : ''}`);
+    return clinicApiClient.get<PatientDirectoryCounts>(
+      `/patients/counts${qs ? `?${qs}` : ''}`,
+      config
+    );
   },
 
 
@@ -5300,6 +5671,32 @@ export const clinicService = {
     return clinicApiUrl(`/documents/referrals/${id}/pdf${qs}`);
   },
 
+  getPatientVitalsPdfUrl(
+    patientId: string,
+    options?: {
+      mode?: 'vitals_flowsheet' | 'comprehensive_summary';
+      range?: '7d' | '30d' | '90d' | '1y' | 'all';
+      includeTriageClinic?: boolean;
+      includeBpLogs?: boolean;
+      includePeriProcedural?: boolean;
+    }
+  ): string {
+    const params = new URLSearchParams();
+    if (options?.mode) params.set('mode', options.mode);
+    if (options?.range) params.set('range', options.range);
+    if (options?.includeTriageClinic !== undefined) {
+      params.set('includeTriageClinic', String(options.includeTriageClinic));
+    }
+    if (options?.includeBpLogs !== undefined) {
+      params.set('includeBpLogs', String(options.includeBpLogs));
+    }
+    if (options?.includePeriProcedural !== undefined) {
+      params.set('includePeriProcedural', String(options.includePeriProcedural));
+    }
+    const qs = params.toString();
+    return clinicApiUrl(`/patients/${encodeURIComponent(patientId)}/vitals/pdf${qs ? `?${qs}` : ''}`);
+  },
+
 
   // Records & Attachments
   async uploadRecordAttachment(payload: {
@@ -5379,28 +5776,7 @@ export const clinicService = {
   },
 
   async installTemplateBundle(templateKey: string, entityType = 'ClinicPatient') {
-    const normalizedKey = templateKey.toLowerCase();
-    let backendKey = templateKey;
-    if (normalizedKey === 'university' || normalizedKey === 'ustp' || normalizedKey === 'university_ustp') {
-      backendKey = 'university_ustp';
-    } else if (normalizedKey === 'workplace' || normalizedKey === 'workplace_corporate') {
-      backendKey = 'workplace_corporate';
-    } else if (normalizedKey === 'demographics' || normalizedKey === 'general_demographics') {
-      backendKey = 'general_demographics';
-    } else if (
-      normalizedKey === 'intake' ||
-      normalizedKey === 'patient_intake' ||
-      normalizedKey === 'patient_intake_contacts' ||
-      normalizedKey === 'contacts' ||
-      normalizedKey === 'address_emergency' ||
-      normalizedKey === 'intake_contacts'
-    ) {
-      backendKey = 'patient_intake_contacts';
-    } else if (normalizedKey === 'address' || normalizedKey === 'addresses' || normalizedKey === 'patient_intake_address') {
-      backendKey = 'patient_intake_address';
-    } else if (normalizedKey === 'emergency' || normalizedKey === 'emergency_contacts' || normalizedKey === 'patient_intake_emergency') {
-      backendKey = 'patient_intake_emergency';
-    }
+    const backendKey = resolveBackendTemplateKey(templateKey);
     return clinicApiClient.post<ClinicCustomFieldDefinition[]>('/custom-fields/templates/install', {
       templateKey: backendKey,
       entityType,
@@ -5412,7 +5788,9 @@ export const clinicService = {
   },
 
   async getCustomFieldTemplates(entityType = 'ClinicPatient') {
-    return clinicApiClient.get<any[]>(`/custom-fields/templates?entityType=${encodeURIComponent(entityType)}`);
+    return clinicApiClient.get<CustomFieldTemplateDto[]>(
+      `/custom-fields/templates?entityType=${encodeURIComponent(entityType)}`
+    );
   },
 
   // Clinic Preferences / Settings
@@ -5469,6 +5847,10 @@ export const clinicService = {
     return clinicApiClient.get<WorkspaceProfile>('/settings/workspace-profile');
   },
 
+  async getOperationsSummary() {
+    return clinicApiClient.get<ClinicOperationsSummary>('/settings/operations-summary');
+  },
+
   // Clinic Publishing & Dynamic Booking Capacity
   async getPublishingReadiness() {
     return clinicApiClient.get<ClinicPublishingReadiness>('/clinic-settings/readiness');
@@ -5477,10 +5859,18 @@ export const clinicService = {
   async uploadLtoProof(
     fileInput: FormData | Blob | { uri: string; name: string; type: string },
     fileName?: string,
-    options?: PendingSyncMutationOptions,
+    options?: UploadLtoProofOptions,
   ) {
     const formData = toEvidenceUploadFormData(fileInput, fileName);
-    const qs = options?.skipPendingVerificationSync === true ? '?skipPendingVerificationSync=true' : '';
+    const params = new URLSearchParams();
+    if (options?.skipPendingVerificationSync === true) {
+      params.set('skipPendingVerificationSync', 'true');
+    }
+    if (options?.stageOnly === true) {
+      params.set('stageOnly', 'true');
+    }
+    const qsStr = params.toString();
+    const qs = qsStr ? `?${qsStr}` : '';
     return clinicApiClient.post<EvidenceProofUploadResult>(`/clinic-settings/lto-proof${qs}`, formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
@@ -6050,7 +6440,7 @@ export const clinicService = {
     return clinicApiClient.post<RecordingSegmentDto>(
       `/teleconsult/recordings/sessions/${encodeURIComponent(sessionId)}/segments`,
       payloadChunk,
-      { headers },
+      { headers, timeout: 60000 },
     );
   },
 
@@ -6102,6 +6492,17 @@ export const clinicService = {
     return this.buildRecordingStreamUrl(sessionId, ticket, segmentIndex);
   },
 
+  /** 14c. Synchronously builds the ticketed decrypted playable media stream URL (WebM/MP4 with range seeking). */
+  buildRecordingPlaybackUrl(sessionId: string, ticket: string, clip?: number): string {
+    const clipQuery =
+      clip !== undefined && clip !== null
+        ? `&clip=${encodeURIComponent(clip.toString())}`
+        : '';
+    return clinicApiUrl(
+      `/teleconsult/recordings/sessions/${encodeURIComponent(sessionId)}/stream/media?ticket=${encodeURIComponent(ticket)}${clipQuery}`,
+    );
+  },
+
   /** 15. Retrieves recording metadata linked to a consultation encounter for chart display. */
   async getConsultationRecording(consultationId: string) {
     return clinicApiClient.get<RecordingSessionDto | null>(
@@ -6119,6 +6520,13 @@ export const clinicService = {
   /** 16b. Alias for getAppointmentRecordings. */
   async getAppointmentRecording(appointmentId: string) {
     return this.getAppointmentRecordings(appointmentId);
+  },
+
+  /** 16c. Lists all saved, non-purged teleconsultation recordings for a patient chart. */
+  async getPatientRecordings(patientId: string) {
+    return clinicApiClient.get<RecordingSessionDto[]>(
+      `/teleconsult/recordings/patients/${encodeURIComponent(patientId)}`,
+    );
   },
 
   /** 17. Retrieves single recording session details by session ID. */
@@ -7550,6 +7958,72 @@ export function getClinicTodayStr(now: Date = new Date(), timeZoneId?: string): 
  */
 export function getManilaTodayStr(now: Date = new Date(), timeZoneId?: string): string {
   return getClinicTodayStr(now, timeZoneId);
+}
+
+export interface FormatVitalsTimestampOptions {
+  now?: Date;
+  dateFormat?: string;
+  timeFormat?: string;
+  timeZoneId?: string;
+  separator?: string;
+}
+
+/**
+ * Formats a triage vitals `recordedAt` timestamp for display in Latest Triage Vitals headers.
+ * - Same clinic calendar day: time only (e.g. `09:31 AM`).
+ * - Previous/other calendar day (> today in clinic timezone): date + time (e.g. `Dec 1, 2026 • 09:31 AM`).
+ * - Pure date string (`YYYY-MM-DD`): formatted date without synthesizing a clock time.
+ */
+export function formatVitalsRecordedTimestamp(
+  recordedAt?: string | Date | number | null,
+  options?: FormatVitalsTimestampOptions,
+): string | null {
+  if (recordedAt === null || recordedAt === undefined || recordedAt === '') {
+    return null;
+  }
+
+  const timeZoneId = options?.timeZoneId;
+  const dateFormat = options?.dateFormat;
+  const timeFormat = options?.timeFormat;
+  const separator = options?.separator ?? ' • ';
+
+  if (typeof recordedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(recordedAt.trim())) {
+    const formatted = formatClinicDate(recordedAt.trim(), {
+      dateFormat,
+      timeZoneId,
+      fallback: '',
+    });
+    return formatted || null;
+  }
+
+  const parsed = recordedAt instanceof Date ? recordedAt : new Date(recordedAt);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+
+  const recordedYmd = formatClinicDate(parsed, {
+    dateFormat: 'yyyy-MM-dd',
+    timeZoneId,
+    fallback: '',
+  });
+  const todayYmd = getClinicTodayStr(options?.now ?? new Date(), timeZoneId);
+  const timeStr = formatClinicTime(parsed, {
+    timeFormat,
+    timeZoneId,
+    fallback: '',
+  });
+
+  if (recordedYmd && todayYmd && recordedYmd !== todayYmd) {
+    const dateStr = formatClinicDate(parsed, {
+      dateFormat,
+      timeZoneId,
+      fallback: '',
+    });
+    if (dateStr && timeStr) return `${dateStr}${separator}${timeStr}`;
+    return dateStr || timeStr || null;
+  }
+
+  return timeStr || null;
 }
 
 

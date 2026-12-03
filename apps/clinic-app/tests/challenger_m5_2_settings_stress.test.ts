@@ -215,7 +215,7 @@ describe('Challenger M5-2: Empirical Stress-Tests for AppointmentReminderSetting
   // Section 1: Initial State & Null / Partial Fallback Invariants
   // =========================================================================
   describe('1. Initial State & Null / Partial Fallbacks', () => {
-    test('1.1 Renders all 4 toggles active with success badge when settings are all true', () => {
+    test('1.1 Renders all 4 toggles active without redundant header badge when settings are all true', () => {
       const html = renderToStaticMarkup(
         React.createElement(AppointmentReminderSettingsCard, {
           settings: baseMockSettings,
@@ -223,7 +223,7 @@ describe('Challenger M5-2: Empirical Stress-Tests for AppointmentReminderSetting
       );
 
       expect(html).toContain('Appointment Push Reminders &amp; Alerts');
-      expect(html).toContain('Reminders Active');
+      expect(html).not.toContain('Reminders Active');
       expect(html).toContain('data-testid="switch-master-reminders"');
       expect(html).toContain('data-testid="switch-reminder-24h"');
       expect(html).toContain('data-testid="switch-reminder-2h"');
@@ -233,7 +233,7 @@ describe('Challenger M5-2: Empirical Stress-Tests for AppointmentReminderSetting
       expect(html).not.toContain('Save Reminder Preferences');
     });
 
-    test('1.2 Renders all 4 toggles inactive with neutral badge when settings are all false', () => {
+    test('1.2 Renders all 4 toggles inactive without redundant badge when settings are all false', () => {
       const falseSettings: ClinicSettingsRecord = {
         ...baseMockSettings,
         enableAppointmentReminders: false,
@@ -248,7 +248,7 @@ describe('Challenger M5-2: Empirical Stress-Tests for AppointmentReminderSetting
         })
       );
 
-      expect(html).toContain('Reminders Disabled');
+      expect(html).not.toContain('Reminders Disabled');
       expect(html).toContain('data-testid="switch-master-reminders"');
       // Sub-group should have disabled styling and pointer-events none
       expect(html).toContain('data-pointer-events="none"');
@@ -262,7 +262,6 @@ describe('Challenger M5-2: Empirical Stress-Tests for AppointmentReminderSetting
         })
       );
 
-      expect(html).toContain('Reminders Active');
       expect(html).toContain('data-testid="switch-master-reminders"');
       expect(html).toContain('data-pointer-events="auto"');
     });
@@ -282,7 +281,6 @@ describe('Challenger M5-2: Empirical Stress-Tests for AppointmentReminderSetting
         })
       );
 
-      expect(html).toContain('Reminders Active');
       expect(html).toContain('data-testid="switch-master-reminders"');
       expect(html).toContain('data-pointer-events="auto"');
     });

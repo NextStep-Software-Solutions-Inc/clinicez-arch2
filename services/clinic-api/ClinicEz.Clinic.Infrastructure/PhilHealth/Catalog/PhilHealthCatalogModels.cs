@@ -94,9 +94,17 @@ public static partial class PhilHealthCatalogKeys
     [GeneratedRegex("_x([0-9A-Fa-f]{4})_")]
     private static partial Regex OoxmlEscape();
 
+    private static readonly Dictionary<string, string> KnownOfficialTypoFixes = new(StringComparer.Ordinal)
+    {
+        ["Enlarge Prospate"] = "Enlarged prostate",
+        ["Heaves/trills"] = "Heaves/thrills",
+        ["Cervical lympadenopathy"] = "Cervical lymphadenopathy",
+    };
+
     /// <summary>
     /// Normalises spreadsheet text: decodes OOXML <c>_xHHHH_</c> escapes, repairs Windows-1252 control codes that
-    /// PhilHealth's files contain (for example an en dash stored as <c>_x0096_</c>), drops other control characters and trims.
+    /// PhilHealth's files contain (for example an en dash stored as <c>_x0096_</c>), fixes known source typos,
+    /// drops other control characters and trims.
     /// </summary>
     public static string CleanText(string value)
     {
@@ -114,7 +122,8 @@ public static partial class PhilHealthCatalogKeys
                 sb.Append(ch);
             }
         }
-        return sb.ToString().Trim();
+        var cleaned = sb.ToString().Trim();
+        return KnownOfficialTypoFixes.TryGetValue(cleaned, out var fixedText) ? fixedText : cleaned;
     }
 
     public static string FormatNumber(double value) =>

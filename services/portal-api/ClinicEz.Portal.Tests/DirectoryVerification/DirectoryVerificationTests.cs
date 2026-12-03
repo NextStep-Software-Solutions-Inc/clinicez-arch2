@@ -4,9 +4,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
 using ClinicEz.Portal.Api.Endpoints;
@@ -1247,5 +1249,274 @@ public sealed class DirectoryVerificationTests : IDisposable
         var notSuspendedEx = await Assert.ThrowsAsync<CodedConflictException>(() =>
             reinstateHandler.Handle(new ReinstatePractitionerCommand(pracId, "admin_1", "Reviewer One", "Already verified"), CancellationToken.None));
         Assert.Equal("practitioner_not_suspended", notSuspendedEx.Code);
+    }
+
+    [Fact]
+    public async Task Issue276_R2AndLocalStorageFailures_FallBackCleanlyToClinicInteropWithoutThrowing()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"clinicez-issue276-test-{Guid.NewGuid():N}");
+        try
+        {
+            var localCfg = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Storage:BasePath"] = tempDir })
+                .Build();
+            var localFallback = new LocalPortalEvidenceStorageService(
+                localCfg, NullLogger<LocalPortalEvidenceStorageService>.Instance);
+
+            // Reading before directory exists must return null without creating directory or throwing
+            Assert.False(Directory.Exists(tempDir));
+            Assert.Null(await localFallback.ReadEvidenceAsync("verification/lto/missing.pdf", CancellationToken.None));
+            Assert.False(Directory.Exists(tempDir));
+
+            // 1. R2 non-404 AmazonS3Exception (403 AccessDenied, 400, 503), AmazonClientException, empty stream, and malformed Content-Type
+            var pdfBytes = "%PDF-1.4\n%issue276"u8.ToArray();
+            var fallbackKey = await localFallback.SaveLtoProofAsync(
+                _tenantA.Id, _clinicA.Id, "application/pdf", pdfBytes, CancellationToken.None);
+
+            foreach (var status in new[] { HttpStatusCode.Forbidden, HttpStatusCode.BadRequest, HttpStatusCode.ServiceUnavailable })
+            {
+                var s3Mock = new Mock<IAmazonS3>(MockBehavior.Strict);
+                s3Mock
+                    .Setup(c => c.GetObjectAsync(It.IsAny<GetObjectRequest>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new AmazonS3Exception($"Simulated {(int)status}")
+                    {
+                        StatusCode = status,
+                        ErrorCode = status == HttpStatusCode.Forbidden ? "AccessDenied" : "Error"
+                    });
+
+                using var r2WithFallback = new R2PortalEvidenceStorageService(
+                    s3Mock.Object,
+                    R2Options.DefaultBucketName,
+                    NullLogger<R2PortalEvidenceStorageService>.Instance,
+                    localFallback);
+
+                var recovered = await r2WithFallback.ReadEvidenceAsync(fallbackKey, CancellationToken.None);
+                Assert.NotNull(recovered);
+                Assert.Equal(pdfBytes, recovered!.Content);
+                Assert.Equal("application/pdf", recovered.ContentType);
+
+                using var r2WithoutFallback = new R2PortalEvidenceStorageService(
+                    s3Mock.Object,
+                    R2Options.DefaultBucketName,
+                    NullLogger<R2PortalEvidenceStorageService>.Instance);
+
+                Assert.Null(await r2WithoutFallback.ReadEvidenceAsync("tenants/t/clinics/c/verification/lto/missing.pdf", CancellationToken.None));
+            }
+
+            // Transport / AmazonClientException also falls back cleanly
+            var transportMock = new Mock<IAmazonS3>(MockBehavior.Strict);
+            transportMock
+                .Setup(c => c.GetObjectAsync(It.IsAny<GetObjectRequest>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new AmazonClientException("Simulated R2 network failure"));
+            using (var r2Transport = new R2PortalEvidenceStorageService(
+                transportMock.Object,
+                R2Options.DefaultBucketName,
+                NullLogger<R2PortalEvidenceStorageService>.Instance))
+            {
+                Assert.Null(await r2Transport.ReadEvidenceAsync("tenants/t/clinics/c/verification/lto/missing.pdf", CancellationToken.None));
+            }
+
+            // Empty body (0 bytes) and malformed Content-Type header are safely normalized
+            var malformedS3Mock = new Mock<IAmazonS3>(MockBehavior.Strict);
+            malformedS3Mock
+                .Setup(c => c.GetObjectAsync(It.Is<GetObjectRequest>(r => r.Key == "verification/lto/empty.pdf"), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new GetObjectResponse
+                {
+                    BucketName = R2Options.DefaultBucketName,
+                    Key = "verification/lto/empty.pdf",
+                    HttpStatusCode = HttpStatusCode.OK,
+                    ResponseStream = new MemoryStream(Array.Empty<byte>())
+                });
+            malformedS3Mock
+                .Setup(c => c.GetObjectAsync(It.Is<GetObjectRequest>(r => r.Key == "verification/lto/bad-mime.pdf"), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() =>
+                {
+                    var res = new GetObjectResponse
+                    {
+                        BucketName = R2Options.DefaultBucketName,
+                        Key = "verification/lto/bad-mime.pdf",
+                        HttpStatusCode = HttpStatusCode.OK,
+                        ResponseStream = new MemoryStream(pdfBytes, writable: false)
+                    };
+                    res.Headers.ContentType = "not-a-valid-mime";
+                    return res;
+                });
+
+            using (var r2Malformed = new R2PortalEvidenceStorageService(
+                malformedS3Mock.Object,
+                R2Options.DefaultBucketName,
+                NullLogger<R2PortalEvidenceStorageService>.Instance))
+            {
+                Assert.Null(await r2Malformed.ReadEvidenceAsync("verification/lto/empty.pdf", CancellationToken.None));
+                var badMimeResult = await r2Malformed.ReadEvidenceAsync("verification/lto/bad-mime.pdf", CancellationToken.None);
+                Assert.NotNull(badMimeResult);
+                Assert.Equal("application/pdf", badMimeResult!.ContentType);
+            }
+
+            // 2. VerificationEvidenceResolver catches storage exceptions and still resolves from Clinic Interop
+            var throwingStorage = new Mock<IPortalEvidenceStorageService>();
+            throwingStorage
+                .Setup(s => s.ReadEvidenceAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new AmazonS3Exception("AccessDenied") { StatusCode = HttpStatusCode.Forbidden, ErrorCode = "AccessDenied" });
+
+            var interopClient = new Mock<IInteropRequestClient>();
+            interopClient
+                .Setup(c => c.RequestAsync<VerificationEvidenceRequestedPayload, VerificationEvidenceRespondedPayload>(
+                    InteropTypes.VerificationEvidenceRequested,
+                    InteropTypes.VerificationEvidenceResponded,
+                    Party.Portal,
+                    It.IsAny<Party>(),
+                    It.Is<VerificationEvidenceRequestedPayload>(p => p.ObjectKey == "tenants/t/clinics/c/verification/lto/new.pdf"),
+                    It.IsAny<TimeSpan>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new VerificationEvidenceRespondedPayload
+                {
+                    Found = true,
+                    ContentType = "application/pdf",
+                    FileName = "PR_PR-2026-GSPD-003.pdf",
+                    Base64Content = Convert.ToBase64String(pdfBytes)
+                });
+
+            var outcome = await VerificationEvidenceResolver.ResolveAsync(
+                throwingStorage.Object,
+                interopClient.Object,
+                _tenantA.Id,
+                _clinicA.Id,
+                "tenants/t/clinics/c/verification/lto/new.pdf",
+                NullLogger.Instance,
+                CancellationToken.None);
+
+            Assert.NotNull(outcome.File);
+            Assert.False(outcome.ClinicUnavailable);
+            Assert.Equal("application/pdf", outcome.File!.ContentType);
+            Assert.Equal("PR_PR-2026-GSPD-003.pdf", outcome.File.FileName);
+            Assert.Equal(pdfBytes, outcome.File.Content);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AwaitingOtp_EmitsFacilityOnlyStatusSync_ExposesExpiry_AndResendRotatesTokenAndOtp()
+    {
+        var verifiedPrac = new Practitioner
+        {
+            Id = Guid.NewGuid(),
+            ProfessionKind = "Doctor",
+            NormalizedPrcLicenseNo = "9876543",
+            DisplayPrcLicenseNo = "9876543",
+            FirstName = "Justine Mae",
+            LastName = "Tabasan",
+            Title = "Dr.",
+            PrimarySpecialty = "General Medicine",
+            VerificationContact = "justinemae@example.test",
+            VerificationStatus = PractitionerVerificationLevel.Verified,
+            VerifiedAtUtc = _clock.GetUtcNow().UtcDateTime
+        };
+        _context.Practitioners.Add(verifiedPrac);
+        await _context.SaveChangesAsync();
+
+        var notifications = NewNotifications();
+        var interopPublisher = NewInteropPublisher();
+        var handler = new PractitionerVerificationRequestedHandler(
+            _context,
+            _clock,
+            NullLogger<PractitionerVerificationRequestedHandler>.Instance,
+            notifications,
+            new FixedFrontendUrl("https://portal.clinicez.test"),
+            interopPublisher);
+
+        var staffId = Guid.NewGuid();
+        var reqId = Guid.NewGuid();
+        var payload = new PractitionerVerificationRequestedPayload
+        {
+            RequestId = reqId,
+            TenantId = _tenantB.Id.ToString(),
+            FacilityId = _clinicB.Id,
+            FacilityName = _clinicB.Name,
+            ClinicStaffMemberId = staffId,
+            RequestKind = "Initial",
+            ProfessionKind = "Doctor",
+            FirstName = "Justine Mae",
+            LastName = "Tabasan",
+            Title = "Dr.",
+            SubmittedPrcLicenseNo = "9876543",
+            NormalizedPrcLicenseNo = "9876543",
+            PrcExpiryDate = new DateOnly(2028, 12, 31),
+            PrcEvidenceObjectKey = "prc/justine.png",
+            VerificationContact = "justinemae@example.test",
+            Specialty = "General Medicine",
+            SubmittedByClinicUserId = "beta_admin",
+            SubmittedAtUtc = _clock.GetUtcNow().UtcDateTime
+        };
+        var partyB = Party.ForFacility(_tenantB.Id.ToString(), _clinicB.Id.ToString(), FacilityType.Clinic);
+        await handler.HandleAsync(
+            payload,
+            new InteropMessageContext(InteropEnvelope.Create(InteropTypes.PractitionerVerificationRequested, partyB, Party.Portal, reqId, payload)),
+            CancellationToken.None);
+
+        // 1. Facility-only PractitionerIdentityUpdated (AwaitingConfirmation) emitted — NOT to Patient plane
+        var awaitingMsgs = TestSupport.Outbox(_context, InteropTypes.PractitionerIdentityUpdated);
+        var facilityMsg = Assert.Single(awaitingMsgs);
+        Assert.Equal(PartyKind.Facility, facilityMsg.To.Kind);
+        Assert.Equal(_clinicB.Id.ToString(), facilityMsg.To.FacilityId);
+        var msgPayload = facilityMsg.GetPayload<PractitionerIdentityUpdatedPayload>();
+        Assert.NotNull(msgPayload);
+        Assert.Equal(PractitionerVerificationLevel.AwaitingConfirmation, msgPayload!.VerificationLevel);
+        Assert.Equal("AwaitingConfirmation", msgPayload.AffiliationStatus);
+
+        var firstMail = Assert.Single(_emailSender.Sent);
+        var firstToken = Regex.Match(firstMail.TextBody, @"token=([a-f0-9]+)").Groups[1].Value;
+        Assert.False(string.IsNullOrWhiteSpace(firstToken));
+
+        // 2. Detail query exposes OtpExpiresAtUtc & VerificationContact, and confirmation query reports RequiresOtpCode = true
+        var detail = await new GetVerificationRequestDetailQueryHandler(_context)
+            .Handle(new GetVerificationRequestDetailQuery(reqId), CancellationToken.None);
+        Assert.NotNull(detail);
+        Assert.NotNull(detail!.OtpExpiresAtUtc);
+        Assert.Equal("justinemae@example.test", detail.VerificationContact);
+
+        var confirmInfo = await new GetAffiliationConfirmationQueryHandler(_context, _clock)
+            .Handle(new GetAffiliationConfirmationQuery(firstToken), CancellationToken.None);
+        Assert.NotNull(confirmInfo);
+        Assert.True(confirmInfo!.RequiresOtpCode);
+
+        // 3. Resend rotates token & OTP, logs audit, invalidates old token, and sends fresh email
+        _clock.Advance(TimeSpan.FromHours(1));
+        var resendHandler = new ResendAffiliationConfirmationCommandHandler(
+            _context,
+            _clock,
+            NullLogger<ResendAffiliationConfirmationCommandHandler>.Instance,
+            notifications,
+            new FixedFrontendUrl("https://portal.clinicez.test"));
+
+        var resendRes = await resendHandler.Handle(
+            new ResendAffiliationConfirmationCommand(reqId, "admin_1", "Wave Ambray", "wave@clinicez.net"),
+            CancellationToken.None);
+
+        Assert.Equal(reqId, resendRes.RequestId);
+        Assert.Equal("justinemae@example.test", resendRes.SentTo);
+        Assert.Equal(2, _emailSender.Sent.Count);
+
+        var secondMail = _emailSender.Sent[1];
+        var secondToken = Regex.Match(secondMail.TextBody, @"token=([a-f0-9]+)").Groups[1].Value;
+        var secondOtp = Regex.Match(secondMail.TextBody, @"Verification code:\s*(\d{6})").Groups[1].Value;
+        Assert.NotEqual(firstToken, secondToken);
+
+        // Old token is now unrecognized
+        var oldInfo = await new GetAffiliationConfirmationQueryHandler(_context, _clock)
+            .Handle(new GetAffiliationConfirmationQuery(firstToken), CancellationToken.None);
+        Assert.Null(oldInfo);
+
+        // New token + new OTP succeeds
+        var confirmResult = await new ConfirmPractitionerAffiliationCommandHandler(_context, interopPublisher, _clock)
+            .Handle(new ConfirmPractitionerAffiliationCommand(secondToken, secondOtp), CancellationToken.None);
+        Assert.Equal("Active", confirmResult.AffiliationStatus);
+
+        Assert.Contains(_context.WorkspaceAuditEntries, a =>
+            a.TenantId == _tenantB.Id && a.Action == "affiliation-otp-resent");
     }
 }

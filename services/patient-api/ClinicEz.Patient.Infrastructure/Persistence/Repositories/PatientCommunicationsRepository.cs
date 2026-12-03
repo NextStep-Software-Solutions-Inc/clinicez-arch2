@@ -42,7 +42,8 @@ public sealed class PatientCommunicationsRepository : BaseRepository<PatientConv
     public async Task<PatientConversation?> GetConversationWithMessagesAsync(Guid conversationId, CancellationToken ct = default)
     {
         return await Context.PatientConversations
-            .Include(c => c.Messages.OrderBy(m => m.Seq))
+            .Include(c => c.Patient)
+            .Include(c => c.Messages.OrderBy(m => m.CreatedAtUtc).ThenBy(m => m.Seq).ThenBy(m => m.Id))
                 .ThenInclude(m => m.Attachments)
             .FirstOrDefaultAsync(c => c.Id == conversationId, ct);
     }
@@ -53,6 +54,16 @@ public sealed class PatientCommunicationsRepository : BaseRepository<PatientConv
             .Include(m => m.Conversation)
             .Include(m => m.Attachments)
             .FirstOrDefaultAsync(m => m.Id == messageId, ct);
+    }
+
+    public async Task<PatientMessage?> GetMessageByClientMessageIdAsync(
+        Guid conversationId,
+        Guid clientMessageId,
+        CancellationToken ct = default)
+    {
+        return await Context.PatientMessages
+            .Include(m => m.Attachments)
+            .FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.ClientMessageId == clientMessageId, ct);
     }
 
     public async Task<PatientEligibilityGrant?> GetActiveGrantAsync(
@@ -67,6 +78,7 @@ public sealed class PatientCommunicationsRepository : BaseRepository<PatientConv
                 g.PatientId == patientId &&
                 g.FacilityId == facilityId &&
                 g.IsActive &&
+                (g.WindowStartUtc == null || g.WindowStartUtc <= now) &&
                 (g.WindowEndUtc == null || g.WindowEndUtc > now),
                 ct);
     }
@@ -82,6 +94,7 @@ public sealed class PatientCommunicationsRepository : BaseRepository<PatientConv
             .Where(g =>
                 idList.Contains(g.PatientId) &&
                 g.IsActive &&
+                (g.WindowStartUtc == null || g.WindowStartUtc <= now) &&
                 (g.WindowEndUtc == null || g.WindowEndUtc > now))
             .OrderByDescending(g => g.SyncedAtUtc)
             .ToListAsync(ct);
@@ -100,6 +113,29 @@ public sealed class PatientCommunicationsRepository : BaseRepository<PatientConv
     public async Task AddAttachmentAsync(PatientMessageAttachment attachment, CancellationToken ct = default)
     {
         await Context.PatientMessageAttachments.AddAsync(attachment, ct);
+    }
+
+    public async Task<PatientMessageAttachment?> GetAttachmentByIdAsync(Guid attachmentId, CancellationToken ct = default)
+    {
+        return await Context.PatientMessageAttachments
+            .Include(a => a.Message)
+                .ThenInclude(m => m!.Conversation)
+            .FirstOrDefaultAsync(a => a.Id == attachmentId, ct);
+    }
+
+    public async Task<IReadOnlyList<PatientMessageAttachment>> GetAttachmentsByStorageKeysAsync(
+        IEnumerable<string> storageKeys,
+        CancellationToken ct = default)
+    {
+        var keys = storageKeys.Where(k => !string.IsNullOrWhiteSpace(k)).Distinct().ToList();
+        if (keys.Count == 0)
+        {
+            return Array.Empty<PatientMessageAttachment>();
+        }
+
+        return await Context.PatientMessageAttachments
+            .Where(a => keys.Contains(a.StorageKey))
+            .ToListAsync(ct);
     }
 
     public async Task<long> GetNextSequenceForConversationAsync(Guid conversationId, CancellationToken ct = default)

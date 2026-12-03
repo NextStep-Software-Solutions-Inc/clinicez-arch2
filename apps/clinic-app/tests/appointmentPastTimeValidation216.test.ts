@@ -742,17 +742,21 @@ describe('Issue 216 — Reject Past Same-Day Appointment Times (Asia/Manila + 5m
 
       const nov1Cell = findNode(
         harness.result.current,
-        (el) => el?.props?.testID === 'month-cell-2026-11-01' && typeof el?.props?.onPress === 'function',
+        (el) => el?.props?.testID === 'month-cell-2026-11-01',
       );
       expect(nov1Cell).not.toBeNull();
-      nov1Cell.props.onPress();
+      const nov1Trigger = findNode(nov1Cell, (el) => typeof el?.props?.onPress === 'function');
+      expect(nov1Trigger).not.toBeNull();
+      nov1Trigger.props.onPress();
 
       const nov15Cell = findNode(
         harness.result.current,
-        (el) => el?.props?.testID === 'month-cell-2026-11-15' && typeof el?.props?.onPress === 'function',
+        (el) => el?.props?.testID === 'month-cell-2026-11-15',
       );
       expect(nov15Cell).not.toBeNull();
-      nov15Cell.props.onPress();
+      const nov15Trigger = findNode(nov15Cell, (el) => typeof el?.props?.onPress === 'function');
+      expect(nov15Trigger).not.toBeNull();
+      nov15Trigger.props.onPress();
 
       expect(selectedDates).toEqual(['2026-11-01', '2026-11-15']);
       harness.unmount();

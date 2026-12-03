@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Comms.Application.Common.Helpers;
 using ClinicEz.Comms.Application.Common.Interfaces;
 using ClinicEz.Comms.Application.Models;
 using ClinicEz.Comms.Domain.Entities;
@@ -33,6 +34,11 @@ public sealed class GetConversationsQueryHandler : IRequestHandler<GetConversati
 
     public async Task<IReadOnlyList<ConversationDto>> Handle(GetConversationsQuery request, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(request.TenantId))
+        {
+            return Array.Empty<ConversationDto>();
+        }
+
         var query = _db.Conversations
             .Include(c => c.Participants)
             .Where(c => c.TenantId == request.TenantId);
@@ -64,7 +70,10 @@ public sealed class GetConversationsQueryHandler : IRequestHandler<GetConversati
 
         if (!request.IncludeUnassignedTriage)
         {
-            query = query.Where(c => c.Status != RequestStatus.WithTriage || (request.StaffId != null && c.AssignedStaffId == request.StaffId));
+            query = query.Where(c =>
+                c.Scope != ConversationScope.PatientFacility ||
+                (c.Status != RequestStatus.WithTriage && c.Status != RequestStatus.Submitted) ||
+                (request.StaffId != null && c.AssignedStaffId == request.StaffId));
         }
 
         var list = await query
@@ -315,6 +324,27 @@ public sealed class GetConversationsQueryHandler : IRequestHandler<GetConversati
 
     public static string? ResolveDisplayTitle(Conversation c, string? currentStaffId)
     {
+        if (c.Scope == ConversationScope.PatientFacility)
+        {
+            if (!string.IsNullOrWhiteSpace(c.Title) && !CommsInquiryDisplayHelper.IsLegacyRawCategoryInquiryTitle(c.Title))
+            {
+                return c.Title;
+            }
+
+            var patientName = CommsInquiryDisplayHelper.ResolvePatientParticipantName(c.Participants);
+            if (!string.IsNullOrWhiteSpace(patientName))
+            {
+                return patientName;
+            }
+
+            if (c.Category.HasValue)
+            {
+                return $"{CommsInquiryDisplayHelper.FormatCategoryLabel(c.Category.Value)} Inquiry";
+            }
+
+            return c.Title;
+        }
+
         if (!string.IsNullOrWhiteSpace(c.Title))
         {
             return c.Title;
@@ -349,7 +379,10 @@ public sealed class GetConversationsQueryHandler : IRequestHandler<GetConversati
 public sealed record GetConversationByIdQuery(
     Guid ConversationId,
     string TenantId,
-    string? StaffId = null) : IRequest<ConversationDto?>;
+    string? StaffId = null,
+    string? FacilityId = null,
+    string? BranchId = null,
+    bool IncludeUnassignedTriage = true) : IRequest<ConversationDto?>;
 
 public sealed class GetConversationByIdQueryHandler : IRequestHandler<GetConversationByIdQuery, ConversationDto?>
 {
@@ -362,17 +395,60 @@ public sealed class GetConversationByIdQueryHandler : IRequestHandler<GetConvers
 
     public async Task<ConversationDto?> Handle(GetConversationByIdQuery request, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(request.TenantId))
+        {
+            return null;
+        }
+
         var c = await _db.Conversations
             .Include(x => x.Participants)
             .FirstOrDefaultAsync(x => x.Id == request.ConversationId && x.TenantId == request.TenantId, ct);
 
         if (c == null) return null;
 
-        // Privacy enforcement: Direct conversations cannot be viewed by non-participants
-        if (c.Scope == ConversationScope.Direct && !string.IsNullOrWhiteSpace(request.StaffId))
+        // Facility scoping enforcement: non-Workspace / non-Branch conversations are isolated to their owning facility
+        // whenever caller supplies an authenticated FacilityId and the conversation belongs to a FacilityId.
+        if (c.Scope != ConversationScope.Workspace &&
+            c.Scope != ConversationScope.Branch &&
+            !string.IsNullOrWhiteSpace(request.FacilityId) &&
+            !string.IsNullOrWhiteSpace(c.FacilityId) &&
+            !string.Equals(c.FacilityId, request.FacilityId, StringComparison.OrdinalIgnoreCase))
         {
-            var isParticipant = c.Participants.Any(p => p.ParticipantId == request.StaffId && p.LeftAtUtc == null);
+            return null;
+        }
+
+        // Branch scoping enforcement
+        if (c.Scope == ConversationScope.Branch &&
+            !string.IsNullOrWhiteSpace(request.BranchId) &&
+            !string.IsNullOrWhiteSpace(c.BranchId) &&
+            !string.Equals(c.BranchId, request.BranchId, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        // Privacy enforcement: Direct conversations cannot be viewed by non-participants
+        if (c.Scope == ConversationScope.Direct)
+        {
+            var isParticipant = !string.IsNullOrWhiteSpace(request.StaffId) &&
+                c.Participants.Any(p =>
+                    string.Equals(p.ParticipantId, request.StaffId, StringComparison.OrdinalIgnoreCase) &&
+                    p.LeftAtUtc == null);
             if (!isParticipant)
+            {
+                return null;
+            }
+        }
+
+        // Triage visibility enforcement: unassigned pending triage inquiries require triage permission or assignment
+        if (!request.IncludeUnassignedTriage &&
+            c.Scope == ConversationScope.PatientFacility &&
+            (c.Status == RequestStatus.Submitted || c.Status == RequestStatus.WithTriage))
+        {
+            var isAssignedStaff = !string.IsNullOrWhiteSpace(request.StaffId) &&
+                !string.IsNullOrWhiteSpace(c.AssignedStaffId) &&
+                string.Equals(c.AssignedStaffId, request.StaffId, StringComparison.OrdinalIgnoreCase);
+
+            if (!isAssignedStaff)
             {
                 return null;
             }

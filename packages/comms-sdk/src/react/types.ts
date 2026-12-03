@@ -101,6 +101,7 @@ export interface UseCommsResult {
 // 2. useConversations
 export type ConversationScopeFilter =
   | 'All'
+  | 'Unread'
   | 'Workspace'
   | 'Facility'
   | 'Branch'
@@ -342,9 +343,12 @@ export interface UseCallSessionCallbacks {
   onRequestRecordingConsent?: () => Promise<{
     recordingSessionId?: string;
     status?: CallConsentState['status'];
+    initialSegmentIndex?: number;
   } | string | void>;
   /** Called when patient responds to recording consent request */
   onRespondRecordingConsent?: (approved: boolean, reason?: string) => Promise<void>;
+  /** Called when clinician cancels/retracts a pending recording consent request before patient responds */
+  onCancelRecordingConsent?: (reason?: string) => Promise<void>;
   /** Called when either clinician or patient revokes consent / stops recording */
   onRevokeRecordingConsent?: (reason?: string) => Promise<void>;
   /** Called when a 10s recording segment is sliced and ready for CMK AES-256-GCM upload */
@@ -365,10 +369,22 @@ export interface CallConsentState {
 export interface CallParticipant {
   identity: string;
   name: string;
+  role?: 'Clinician' | 'Patient' | 'Staff' | 'Guest';
   isDoctor: boolean;
   isCameraEnabled: boolean;
   isMicEnabled: boolean;
+  isCameraActive?: boolean;
+  isMicActive?: boolean;
+  isSpeaking?: boolean;
+  audioLevel?: number;
   isScreenSharing: boolean;
+  isVideoMirrored?: boolean;
+  isRecording?: boolean;
+  recordingStartedAtUtc?: string | null;
+  videoTrack?: unknown;
+  audioTrack?: unknown;
+  screenShareTrack?: unknown;
+  status?: 'In call' | 'Waiting to join';
   joinedAt: Date;
   isLocal?: boolean;
 }
@@ -381,7 +397,12 @@ export interface EmergencyOverrideInput {
 export interface UseCallSessionOptions extends UseCallSessionCallbacks {
   participantIdentity?: string;
   participantName?: string;
+  participantRole?: 'Clinician' | 'Patient' | 'Staff' | 'Guest';
+  announcePresence?: boolean;
+  isVideoMirrored?: boolean;
   remoteParticipantDisplayName?: string;
+  clinicianDisplayName?: string;
+  patientDisplayName?: string;
   isDoctor?: boolean;
   e2eeKey?: string;
   autoJoinWaitingRoom?: boolean;
@@ -418,10 +439,13 @@ export interface UseCallSessionResult {
   participants: CallParticipant[];
   recordingState: {
     isRecording: boolean;
+    isRemoteRecording?: boolean;
+    remoteRecordingStartedAtUtc?: string | null;
     recordingSessionId: string | null;
     consentStatus: 'none' | 'requested' | 'approved' | 'declined' | 'revoked';
     requestRecordingConsent: () => Promise<void>;
     respondToRecordingConsent: (approved: boolean, reason?: string) => Promise<void>;
+    cancelRecordingConsent?: (reason?: string) => Promise<void>;
     revokeRecordingConsent: (reason?: string) => Promise<void>;
     recordingDurationSeconds?: number;
   };

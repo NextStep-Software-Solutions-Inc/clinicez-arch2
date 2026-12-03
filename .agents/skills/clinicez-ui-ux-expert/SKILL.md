@@ -147,14 +147,31 @@ const styles = StyleSheet.create({
 });
 ```
 
+### Canonical Clinic App UI Primitives (`apps/clinic-app/components/ui/`, imported via `@ui`)
+
+> [!IMPORTANT]
+> **Always compose the canonical `@ui` primitives** instead of hand-rolling `<Pressable>` buttons, tabs, chips, or search bars. All primitives are cross-platform (iOS, Android, Web), density-scaled (`useUiDensity()`), dynamic-brand + Dark Mode reactive, and **strictly single-line non-wrapping** with automatic Web hover tooltips (`<GlobalUiTooltip />`, mounted once in `App.tsx`) whenever text truncates.
+> **Isolated Button State Mandate**: Every async button (exports, print, row actions, multi-action cards) MUST track its own isolated loading/disabled key via `useIsolatedActionState()` (`apps/clinic-app/hooks/useIsolatedActionState.ts`). Never share a single `isExporting` or `actioningId` flag across sibling buttons.
+> Full prop tables & examples: [Clinic App UI Primitives Reference](../../../apps/clinic-app/components/ui/README.md).
+
+| Primitive | Import | Variants / Tones | Sizes | Key Rules |
+|---|---|---|---|---|
+| **`Button`** | `@ui` | **Core 5**: `primary`, `secondary`, `ghost`, `danger`, `success` (+ `dangerGhost`; legacy `outline`/`subtle` kept for backwards compatibility) | `xs` (`28px`), `sm` (`32px`), `md` (`40px`), `lg` (`48px`), + `iconOnly` | Single-line by default (`numberOfLines={1}`); auto truncation hover tooltip (`tooltip?: string \| false`). Max 1 `primary` CTA per section/modal. |
+| **`Tabs`** | `@ui` | `underline` (top-level sections), `segmented` (pill-rail sub-views & filters; powers `SegmentedControl`), `pills` (standalone trackless modes) | `sm`, `md`, `lg` | Horizontal scroll without wrapping (`flexWrap: 'nowrap'`); supports `icon`, `iconOnly`, `count`, `badgeVariant`, `fullWidth`. |
+| **`Chip`** | `@ui` | Tones: `primary` (default light brand-tinted active state), `neutral`, `danger`, `warning`, `success`, `info` | `xs` (`24px`), `sm` (`28px`), `md` (`32px`) | Single-line interactive filter/preset/toggle pill (`active`/`selected`, `icon`, `rightIcon`, `count`, `meta`, `dot`). Never use heavy solid dark blocks or raw `<Pressable>` chips. |
+| **`SearchBar`** | `@ui` | Single hairline search field with leading `search` icon, focus ring, and one-click clear `×` button | `sm` (`32px`), `md` (`40px`) | Supports `value`, `onChangeText`, `onClear`, `loading`, `rightSlot`. Eliminates redundant outer `"Search..."` labels. |
+| **`Badge`** | `@ui` | `routine`, `urgent`, `emergency`, `success`, `warning`, `info`, `purple`, `neutral`, `primary`, `outline` | `xs`, `sm`, `md` | Read-only single-line full-pill status indicator with automatic hover tooltip on truncation. |
+| **`ThemedText`** | `@ui` | `title`, `h1`, `h2`, `h3`, `body`, `bodyBold`, `small`, `smallBold`, `caption`, `captionBold`, `badge`, `mono` | Token scale | Pass `truncate` for single-line ellipsis + automatic hover tooltip on Web (`tooltip?: string \| false`). |
+
 ---
 
 ## 5. Technical Specifications & References
 
 For exhaustive token tables, typography scales, dark mode mappings, and full component code patterns, refer to:
 
-- [Design Tokens & UI/UX Component Reference](file:///c:/Users/User/projects/nextstep/github/clinicez-arch2/.agents/skills/clinicez-ui-ux-expert/references/design_tokens_and_components.md)
-- [Design Tokens Package Source](../../packages/design-tokens/src/index.ts)
+- [Clinic App Canonical UI Primitives Reference](../../../apps/clinic-app/components/ui/README.md)
+- [Design Tokens & UI/UX Component Reference](references/design_tokens_and_components.md)
+- [Design Tokens Package Source](../../../packages/design-tokens/src/index.ts)
 
 ---
 

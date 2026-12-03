@@ -47,4 +47,5 @@ public sealed record ConversationDto(
     DateTime? IdleDeadlineUtc = null,
     bool SlaBreached = false,
     DateTime? SupervisorAlertedAtUtc = null,
-    int UnreadCount = 0);
+    int UnreadCount = 0,
+    string? LastMessageSenderId = null);

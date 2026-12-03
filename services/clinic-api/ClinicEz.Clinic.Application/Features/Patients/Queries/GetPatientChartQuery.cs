@@ -25,6 +25,7 @@ using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Exceptions;
+using ClinicEz.Shared.Interoperability;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 
@@ -60,6 +61,8 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
     private readonly IRepository<QueueItem>? _queueRepo;
     private readonly IRepository<HealthScreening>? _healthScreeningRepo;
     private readonly IRepository<PatientFamilyHistory>? _familyHistoryRepo;
+    private readonly IRepository<PatientHomeMedication>? _homeMedicationRepo;
+    private readonly IRepository<ShareImport>? _shareImportRepo;
 
     public GetPatientChartQueryHandler(
         IRepository<ConsultationEncounter> consultationRepo,
@@ -88,7 +91,9 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
         IRepository<ClinicDispensingLog>? dispensingLogRepo = null,
         IRepository<QueueItem>? queueRepo = null,
         IRepository<HealthScreening>? healthScreeningRepo = null,
-        IRepository<PatientFamilyHistory>? familyHistoryRepo = null)
+        IRepository<PatientFamilyHistory>? familyHistoryRepo = null,
+        IRepository<PatientHomeMedication>? homeMedicationRepo = null,
+        IRepository<ShareImport>? shareImportRepo = null)
     {
         _consultationRepo = consultationRepo;
         _triageRepo = triageRepo;
@@ -116,6 +121,8 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
         _queueRepo = queueRepo;
         _healthScreeningRepo = healthScreeningRepo;
         _familyHistoryRepo = familyHistoryRepo;
+        _homeMedicationRepo = homeMedicationRepo;
+        _shareImportRepo = shareImportRepo;
     }
 
     public async Task<PatientChartDto> Handle(GetPatientChartQuery request, CancellationToken cancellationToken)
@@ -125,7 +132,7 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
             throw new BadRequestException("PatientId is required to query patient chart.");
         }
 
-        // Consultations (exclude unsigned draft encounters from the official patient chart; only signed encounters are returned)
+        // Consultations (official chart keeps signed encounters in Consultations / TotalVisits)
         var consultations = await _consultationRepo.Query(c => c.PatientId == request.PatientId && c.IsSigned)
             .Include(c => c.Diagnoses)
             .Include(c => c.Prescriptions)
@@ -142,9 +149,26 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
             .OrderByDescending(c => c.EncounterDate)
             .ToListAsync(cancellationToken);
 
-        // Vitals
+        // Unsigned / In-Progress Draft Consultations (surfaced under Option A Drafts filter without altering TotalVisits)
+        var draftConsultations = await _consultationRepo.Query(c => c.PatientId == request.PatientId && !c.IsSigned)
+            .Include(c => c.Diagnoses)
+            .Include(c => c.Prescriptions)
+            .OrderByDescending(c => c.EncounterDate)
+            .ToListAsync(cancellationToken);
+
+        // Vitals (prioritize records containing actual numeric vital measurements over note-only PreAssessment stubs)
         var vitals = await _triageRepo.Query(v => v.PatientId == request.PatientId)
-            .OrderByDescending(v => v.RecordedAt)
+            .OrderByDescending(v =>
+                v.SystolicBp.HasValue ||
+                v.DiastolicBp.HasValue ||
+                v.HeartRateBpm.HasValue ||
+                v.TemperatureCelsius.HasValue ||
+                v.RespiratoryRateBreathsPerMin.HasValue ||
+                v.OxygenSaturationPercent.HasValue ||
+                v.HeightCm.HasValue ||
+                v.WeightKg.HasValue ||
+                v.Bmi.HasValue)
+            .ThenByDescending(v => v.RecordedAt)
             .ToListAsync(cancellationToken);
 
         // Procedures
@@ -155,6 +179,7 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
         // Lab Orders (exclude unsigned consultation-staged lab orders until physician sign-off)
         var labOrders = await _labOrderRepo.Query(l => l.PatientId == request.PatientId && l.IsSigned)
             .Include(l => l.Items)
+            .Include(l => l.Observations)
             .OrderByDescending(l => l.OrderDate)
             .ToListAsync(cancellationToken);
 
@@ -331,8 +356,40 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
 
             if (problemDtos.Count == 0)
             {
-                problemDtos = medHistories
+                var fallbackHistories = medHistories
                     .Where(p => p.Category == MedicalHistoryCategory.MedicalHistory)
+                    .Where(p => !string.Equals(p.PhilHealthMdiseaseCode, "001", StringComparison.OrdinalIgnoreCase)
+                             && !string.Equals(p.ConditionTitle?.Trim(), "Allergy", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                var discreteTitles = new HashSet<string>(
+                    fallbackHistories
+                        .Where(p => !string.Equals(p.PhilHealthMdiseaseCode, "998", StringComparison.OrdinalIgnoreCase)
+                                 && !p.ConditionTitle.Contains(',')
+                                 && !p.ConditionTitle.Contains(';'))
+                        .Select(p => p.ConditionTitle.Trim()),
+                    StringComparer.OrdinalIgnoreCase);
+
+                var seenFallbackTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                problemDtos = fallbackHistories
+                    .Where(p =>
+                    {
+                        var title = p.ConditionTitle.Trim();
+                        if (string.IsNullOrWhiteSpace(title)) return false;
+
+                        if (string.Equals(p.PhilHealthMdiseaseCode, "998", StringComparison.OrdinalIgnoreCase)
+                            || title.Contains(',') || title.Contains(';'))
+                        {
+                            var tokens = title
+                                .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                            if (tokens.Length > 1 && tokens.All(t => discreteTitles.Contains(t)))
+                            {
+                                return false;
+                            }
+                        }
+
+                        return seenFallbackTitles.Add(title);
+                    })
                     .Select(p => new PatientProblemDto(
                         p.Id,
                         p.ClinicId,
@@ -364,8 +421,13 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
             patientName = $"{patient.LastName}, {patient.FirstName}{middleInitial}{suffix}";
 
             var today = DateOnly.FromDateTime(DateTime.UtcNow);
-            var age = today.Year - patient.DateOfBirth.Year;
-            if (patient.DateOfBirth > today.AddYears(-age)) age--;
+            int? age = null;
+            if (patient.DateOfBirth is { } dob)
+            {
+                var calcAge = today.Year - dob.Year;
+                if (dob > today.AddYears(-calcAge)) calcAge--;
+                age = Math.Max(0, calcAge);
+            }
 
             var activeCaseNo = enlistmentDtos?.FirstOrDefault(e => e.Status == "Active")?.CaseNo
                 ?? ResolveActiveCaseNo(patient)
@@ -439,7 +501,12 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
                 PatientCode: patient.PatientCode,
                 ClinicEzId: patient.ClinicEzId,
                 VerificationStatus: patient.VerificationStatus.ToString(),
-                GenderIdentity: patient.GenderIdentity
+                GenderIdentity: patient.GenderIdentity,
+                AvatarUrl: PatientAvatarUrlResolver.Resolve(patient),
+                Nationality: patient.Nationality,
+                Religion: patient.Religion,
+                Occupation: patient.Occupation,
+                AlternateContactNumber: patient.AlternateContactNumber
             );
         }
         else
@@ -671,50 +738,7 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
                     .AsReadOnly();
             }
 
-            return new TriageVitalsDto(
-                v.Id,
-                v.TenantId ?? _clinicContext.TenantId,
-                v.ClinicId,
-                v.QueueItemId,
-                v.PatientId,
-                v.NurseId,
-                v.RecordedByNurseName,
-                v.RecordedAt,
-                v.SystolicBp,
-                v.DiastolicBp,
-                v.HeartRateBpm,
-                v.TemperatureCelsius,
-                v.RespiratoryRateBreathsPerMin,
-                v.OxygenSaturationPercent,
-                v.HeightCm,
-                v.WeightKg,
-                v.Bmi,
-                v.PainScore,
-                v.Notes,
-                v.VisualAcuityLeft,
-                v.VisualAcuityRight,
-                v.HeadCircumferenceCm,
-                v.MidUpperArmCircumferenceCm,
-                v.IsMeasuredRecumbent,
-                v.ZScoreWeightForAge,
-                v.ZScoreLengthForAge,
-                v.ZScoreWeightForLength,
-                v.GrowthZScoreCategory,
-                v.GrowthZScoreCode,
-                v.WaistCircumferenceCm,
-                v.HipCircumferenceCm,
-                v.BodyLengthCm,
-                v.SkinfoldThicknessMm,
-                v.LimbsCircumferenceCm,
-                v.PreAssessmentNotes,
-                v.PreAssessmentRemarks,
-                v.TriageAcuityReason,
-                HomeInstructions: v.HomeInstructions,
-                RosCategory: v.RosCategory?.ToString(),
-                RosCategoryLabel: v.RosCategory.HasValue ? RosCategoryHelper.ToDisplayLabel(v.RosCategory.Value) : null,
-                ChiefComplaint: qItem?.ChiefComplaint,
-                DispensedItems: dispensedDtos
-            );
+            return TriageVitalsMapper.ToDto(v, qItem, dispensedDtos, _clinicContext.TenantId);
         }).ToList();
 
         var procedureDtos = procedures.Select(p => new ClinicalProcedureDto(
@@ -804,6 +828,7 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
         PatientSocialHistoryDto? socialDto = null;
         PatientReproductiveHistoryDto? reproductiveDto = null;
         NcdRiskAssessmentDto? latestNcdDto = null;
+        List<NcdRiskAssessmentDto>? ncdHistoryDtos = null;
 
         if (_surgicalRepo != null)
         {
@@ -846,25 +871,18 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
 
         if (_ncdRepo != null)
         {
-            var ncd = await _ncdRepo.Query(n => n.PatientId == request.PatientId)
+            var ncdList = await _ncdRepo.Query(n => n.PatientId == request.PatientId && !n.IsDeleted)
                 .OrderByDescending(n => n.AssessmentDate)
-                .FirstOrDefaultAsync(cancellationToken);
-            if (ncd != null)
-            {
-                latestNcdDto = new NcdRiskAssessmentDto(
-                    ncd.Id, ncd.PatientId, ncd.ConsultationEncounterId, ncd.AssessmentDate, ncd.AssessedByStaffId,
-                    ncd.AssessedByStaffName, ncd.EatsProcessedFoodWeekly, ncd.ThreeServingsVegetablesDaily,
-                    ncd.TwoToThreeServingsFruitDaily, ncd.PhysicalActivityAtLeast150MinsWeekly, ncd.DiagnosedDiabetes,
-                    ncd.HasPolyphagia, ncd.HasPolydipsia, ncd.HasPolyuria, ncd.DiabetesMedicationStatus,
-                    ncd.HasRaisedBloodGlucose, ncd.FastingBloodSugarMgDl, ncd.FastingBloodSugarMmolL,
-                    ncd.FastingBloodSugarDate, ncd.HasChestPain, ncd.PainInCenterOfChestOrLeftArm,
-                    ncd.PainWhenWalkingUphill, ncd.SlowsDownWhenPainOccurs, ncd.PainRelievedWithin10Mins,
-                    ncd.PainRelievedByNitrates, ncd.SevereChestPainOver30Mins, ncd.TransientNeurologicalDeficits,
-                    ncd.HasRaisedBloodLipids, ncd.TotalCholesterolMgDl, ncd.TotalCholesterolDate,
-                    ncd.HasHistoryAnginaHeartAttack, ncd.HasHistoryStrokeOrTia, ncd.UrineKetonesPresent,
-                    ncd.UrineKetonesValue, ncd.UrineKetonesDate, ncd.UrineProteinPresent, ncd.UrineProteinValue,
-                    ncd.UrineProteinDate, ncd.RiskBand, ncd.CalculatedRiskScorePercent, ncd.Remarks, ncd.CreatedAt);
-            }
+                .ThenByDescending(n => n.CreatedAt)
+                .ToListAsync(cancellationToken);
+
+            ncdHistoryDtos = ncdList
+                .Select(n => HealthScreeningHelper.MapNcdAssessment(n))
+                .Where(dto => dto != null)
+                .Select(dto => dto!)
+                .ToList();
+
+            latestNcdDto = ncdHistoryDtos.FirstOrDefault();
         }
 
         List<PatientPhysicalExamDto>? physicalExamDtos = null;
@@ -1048,8 +1066,56 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
                 f.UpdatedAt ?? f.CreatedAt)).ToList();
         }
 
+        List<PatientHomeMedicationDto>? homeMedicationDtos = null;
+        if (_homeMedicationRepo != null)
+        {
+            var homeMeds = await _homeMedicationRepo.Query(m => m.PatientId == request.PatientId)
+                .AsNoTracking()
+                .OrderByDescending(m => m.IsActive)
+                .ThenByDescending(m => m.StartDate ?? DateOnly.MinValue)
+                .ThenByDescending(m => m.CreatedAt)
+                .ToListAsync(cancellationToken);
+
+            homeMedicationDtos = homeMeds.Select(m => new PatientHomeMedicationDto(
+                m.Id,
+                m.GenericDrugName,
+                m.BrandName,
+                m.DoseStrength,
+                m.Form,
+                m.Route,
+                m.Frequency,
+                m.Duration,
+                m.PrescribingPhysicianName,
+                m.StartDate,
+                m.StoppedDate,
+                m.IsActive,
+                m.Indication,
+                m.Source,
+                m.UpdatedAt ?? m.CreatedAt)).ToList();
+        }
+
+        List<SharedPrescriptionDto>? sharedPrescriptionDtos = null;
+        if (_shareImportRepo != null)
+        {
+            var shareImports = await _shareImportRepo.Query(s =>
+                    s.PatientId == request.PatientId
+                    && s.Status == ShareImportStatus.Imported
+                    && s.ItemsJson != null)
+                .AsNoTracking()
+                .OrderByDescending(s => s.CompletedAt ?? s.RequestedAt)
+                .Take(20)
+                .ToListAsync(cancellationToken);
+
+            sharedPrescriptionDtos = ExtractSharedPrescriptions(shareImports);
+        }
+
         var personalMedNotes = patient != null ? GetCustomFieldString(patient, "personal_medical_history_notes") : null;
         var familyMedNotes = patient != null ? GetCustomFieldString(patient, "family_medical_history_notes") : null;
+
+        var draftConsultationDtos = draftConsultations.Select(c =>
+            ConsultationPlanManagementMapper.ToDto(
+                c,
+                tenantIdOverride: c.TenantId ?? _clinicContext.TenantId)).ToList();
 
         return new PatientChartDto(
             request.PatientId,
@@ -1086,9 +1152,83 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
             LatestPhysicalExam: latestPhysicalExamDto,
             Addresses: patient != null ? Commands.RegisterClinicPatientCommandHandler.MapAddresses(patient.Addresses) : null,
             Guardians: patient != null ? Commands.RegisterClinicPatientCommandHandler.MapGuardians(patient.Guardians) : null,
-            HealthScreenings: healthScreeningDtos
+            HealthScreenings: healthScreeningDtos,
+            HomeMedications: homeMedicationDtos,
+            SharedPrescriptions: sharedPrescriptionDtos,
+            DraftConsultations: draftConsultationDtos,
+            NcdAssessmentsHistory: ncdHistoryDtos
         );
     }
+
+    private static List<SharedPrescriptionDto> ExtractSharedPrescriptions(List<ShareImport> imports)
+    {
+        var results = new List<SharedPrescriptionDto>();
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var import in imports)
+        {
+            if (string.IsNullOrWhiteSpace(import.ItemsJson)) continue;
+            List<ShareItemDto>? items;
+            try
+            {
+                items = JsonSerializer.Deserialize<List<ShareItemDto>>(import.ItemsJson);
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
+            if (items == null) continue;
+            foreach (var item in items.Where(i => string.Equals(i.Kind, "prescription", StringComparison.OrdinalIgnoreCase)))
+            {
+                var rxNumber = GetShareAttr(item, "prescriptionNumber") ?? item.Name;
+                var key = GetShareAttr(item, "prescriptionId") ?? $"{rxNumber}|{item.RecordedAtUtc:O}";
+                if (!seenKeys.Add(key)) continue;
+
+                var lines = new List<SharedPrescriptionLineDto>();
+                if (item.Children is { Count: > 0 })
+                {
+                    foreach (var child in item.Children.Where(c => !string.IsNullOrWhiteSpace(c.Name)))
+                    {
+                        var qty = int.TryParse(GetShareAttr(child, "quantity"), out var parsedQty) ? parsedQty : (int?)null;
+                        var isDispensed = bool.TryParse(GetShareAttr(child, "isDispensed"), out var parsedDisp) && parsedDisp;
+                        lines.Add(new SharedPrescriptionLineDto(
+                            child.Name.Trim(),
+                            GetShareAttr(child, "genericName"),
+                            GetShareAttr(child, "brandName"),
+                            GetShareAttr(child, "dosage"),
+                            GetShareAttr(child, "frequency"),
+                            GetShareAttr(child, "duration"),
+                            qty,
+                            child.Notes,
+                            isDispensed));
+                    }
+                }
+                else if (!string.IsNullOrWhiteSpace(item.Name))
+                {
+                    lines.Add(new SharedPrescriptionLineDto(
+                        item.Name.Trim(), null, null, item.Detail, null, null, null, item.Notes, false));
+                }
+
+                results.Add(new SharedPrescriptionDto(
+                    rxNumber,
+                    GetShareAttr(item, "orderingFacilityName"),
+                    GetShareAttr(item, "prescriberName"),
+                    GetShareAttr(item, "diagnosis"),
+                    item.Status,
+                    item.Notes,
+                    item.RecordedAtUtc,
+                    lines));
+            }
+        }
+
+        return results;
+    }
+
+    private static string? GetShareAttr(ShareItemDto item, string key) =>
+        item.Attributes != null && item.Attributes.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val)
+            ? val.Trim()
+            : null;
 
     private static string? GetCustomFieldString(Patient patient, string key)
     {

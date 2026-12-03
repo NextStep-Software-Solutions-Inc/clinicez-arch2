@@ -423,4 +423,160 @@ public class ClinicCommsTicketAndArchivalAdversarialTests
         audit.TargetEntityType.Should().Be("RecordAttachment");
         audit.Outcome.Should().Be(ClinicAuditOutcomes.Success);
     }
+
+    [Fact]
+    public async Task CommsAttachmentFiledHandler_PropagatesEncryptionMetadata_AndDecryptsNativelyViaClinicEncryptionService()
+    {
+        const string sharedMasterSecret = "shared-clinic-and-comms-master-secret-32-chars!!";
+        var db = CreateInMemoryDb();
+        var attId = Guid.NewGuid();
+        var convId = Guid.NewGuid();
+        var patientId = Guid.NewGuid();
+        var otherClinicId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+
+        db.Settings.Add(new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            ClinicName = "St. Jude Clinic",
+            IsDeleted = false
+        });
+        await db.SaveChangesAsync();
+
+        // Simulate comms-api encrypting the attachment with the exact shared ClinicEncryption:MasterSecret
+        // and HKDF-SHA256 CMK formula (salt=tenantId.ToLowerInvariant(), info="{clinicId:N}:ClinicEz:ClinicEncryption:v1").
+        var plaintext = System.Text.Encoding.UTF8.GetBytes("%PDF-1.7\nCross-service encrypted messaging attachment filed to chart\n%%EOF");
+        var sha256 = Convert.ToHexString(SHA256.HashData(plaintext)).ToLowerInvariant();
+        var masterBytes = System.Text.Encoding.UTF8.GetBytes(sharedMasterSecret);
+        var keyId = Convert.ToHexString(SHA256.HashData(masterBytes))[..8].ToLowerInvariant();
+        var cmk = HKDF.DeriveKey(
+            HashAlgorithmName.SHA256,
+            masterBytes,
+            32,
+            System.Text.Encoding.UTF8.GetBytes(_tenantId.Trim().ToLowerInvariant()),
+            System.Text.Encoding.UTF8.GetBytes($"{_clinicId:N}:ClinicEz:ClinicEncryption:v1"));
+
+        var dek = RandomNumberGenerator.GetBytes(32);
+        var iv = RandomNumberGenerator.GetBytes(12);
+        var tag = new byte[16];
+        var ciphertext = new byte[plaintext.Length];
+        using (var aes = new AesGcm(dek, 16))
+        {
+            aes.Encrypt(iv, plaintext, ciphertext, tag);
+        }
+
+        var wrapIv = RandomNumberGenerator.GetBytes(12);
+        var wrapTag = new byte[16];
+        var wrappedDek = new byte[32];
+        using (var wrapAes = new AesGcm(cmk, 16))
+        {
+            wrapAes.Encrypt(wrapIv, dek, wrappedDek, wrapTag);
+        }
+
+        var wrappedKeyJson = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Alg = "AES-256-GCM",
+            Kid = keyId,
+            Iv = Convert.ToBase64String(wrapIv),
+            Tag = Convert.ToBase64String(wrapTag),
+            CipherText = Convert.ToBase64String(wrappedDek)
+        });
+
+        var storageKey = $"tenants/{_tenantId}/clinics/{_clinicId:D}/comms/attachments/2026/12/{attId:N}.cez";
+        var resolver = new ClinicRecipientResolver(db, NullLogger<ClinicRecipientResolver>.Instance);
+        var handler = new CommsAttachmentFiledHandler(db, resolver, NullLogger<CommsAttachmentFiledHandler>.Instance);
+
+        var payload = new CommsAttachmentFiledPayload(
+            AttachmentId: attId,
+            MessageId: Guid.NewGuid(),
+            ConversationId: convId,
+            TenantId: _tenantId,
+            FacilityId: _clinicId.ToString("D"),
+            PatientId: patientId,
+            ConsultationId: null,
+            RecordType: "CommunicationAttachment",
+            Title: "Patient Lab Attachment",
+            OriginalFileName: "cbc.pdf",
+            SafeFileName: "cbc.pdf",
+            ContentType: "application/pdf",
+            FileSizeBytes: plaintext.Length,
+            SHA256Checksum: sha256,
+            StoragePath: storageKey,
+            FiledByStaffId: Guid.NewGuid().ToString(),
+            FiledByStaffName: "Dr. Santos",
+            FiledAtUtc: now,
+            Notes: "Filed from patient chat",
+            Version: 1,
+            EncryptionAlgorithm: "AES-256-GCM",
+            EncryptionKeyId: keyId,
+            EncryptionIvBase64: Convert.ToBase64String(iv),
+            EncryptionTagBase64: Convert.ToBase64String(tag),
+            WrappedKeyJson: wrappedKeyJson,
+            EncryptedSizeBytes: ciphertext.Length);
+
+        var ctx = new InteropMessageContext(new InteropEnvelope
+        {
+            MessageId = Guid.NewGuid(),
+            Type = InteropTypes.CommsAttachmentFiled,
+            From = Party.ForFacility(_tenantId, _clinicId.ToString("D"), FacilityType.Clinic, service: InteropServices.Comms),
+            To = Party.ForFacility(_tenantId, _clinicId.ToString("D"), FacilityType.Clinic),
+            CorrelationId = attId
+        });
+
+        await handler.HandleAsync(payload, ctx, CancellationToken.None);
+
+        var recordAttachment = await db.RecordAttachments.SingleAsync(a => a.StorageUri == storageKey);
+        recordAttachment.EncryptionAlgorithm.Should().Be("AES-256-GCM");
+        recordAttachment.EncryptionKeyId.Should().Be(keyId);
+        recordAttachment.EncryptionIvBase64.Should().Be(Convert.ToBase64String(iv));
+        recordAttachment.EncryptionTagBase64.Should().Be(Convert.ToBase64String(tag));
+        recordAttachment.WrappedKeyJson.Should().Be(wrappedKeyJson);
+        recordAttachment.EncryptedSizeBytes.Should().Be(ciphertext.Length);
+
+        // Now decrypt the comms-encrypted .cez blob natively via clinic-api's ClinicEncryptionService + DownloadRecordAttachmentQueryHandler!
+        var clinicConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ClinicEncryption:MasterSecret"] = sharedMasterSecret
+            })
+            .Build();
+        var clinicEncryption = new ClinicEz.Clinic.Infrastructure.Services.Storage.ClinicEncryptionService(
+            ClinicEz.Clinic.Infrastructure.Services.Storage.ClinicEncryptionKeyRing.FromConfiguration(clinicConfig));
+
+        var repo = Substitute.For<IRepository<RecordAttachment>>();
+        repo.GetByIdAsync(recordAttachment.Id, Arg.Any<CancellationToken>()).Returns(recordAttachment);
+
+        var clinicContext = Substitute.For<IClinicContext>();
+        clinicContext.ClinicId.Returns(_clinicId);
+        clinicContext.TenantId.Returns(_tenantId);
+
+        var storage = Substitute.For<ClinicEz.Clinic.Application.Common.Interfaces.IClinicStorageService>();
+        storage.FileExistsAsync(storageKey, Arg.Any<CancellationToken>()).Returns(true);
+        storage.ReadEncryptedFileAsync(storageKey, Arg.Any<CancellationToken>()).Returns(ciphertext);
+
+        var downloadHandler = new ClinicEz.Clinic.Application.Features.Records.Queries.DownloadRecordAttachmentQueryHandler(
+            repo, clinicContext, clinicEncryption, storage);
+
+        var downloaded = await downloadHandler.Handle(
+            new ClinicEz.Clinic.Application.Features.Records.Queries.DownloadRecordAttachmentQuery(recordAttachment.Id),
+            CancellationToken.None);
+
+        downloaded.Should().NotBeNull();
+        downloaded!.FileBytes.Should().Equal(plaintext);
+        downloaded.ContentType.Should().Be("application/pdf");
+        downloaded.FileName.Should().Be("cbc.pdf");
+
+        // Cross-clinic decryption with the same master secret MUST fail
+        var actWrongClinic = async () => await clinicEncryption.DecryptAsync(
+            ciphertext,
+            recordAttachment.EncryptionIvBase64!,
+            recordAttachment.EncryptionTagBase64!,
+            recordAttachment.WrappedKeyJson!,
+            _tenantId,
+            otherClinicId,
+            CancellationToken.None);
+        await actWrongClinic.Should().ThrowAsync<CryptographicException>();
+    }
 }

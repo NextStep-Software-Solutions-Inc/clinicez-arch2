@@ -6,13 +6,14 @@ import {
   Pressable,
   ViewStyle,
   StyleProp,
+  Platform,
 } from 'react-native';
 import Svg, {
   Path,
   G,
 } from 'react-native-svg';
-import { lightColors } from '@clinicez/design-tokens';
 import { theme } from '../../constants/theme';
+import { useResolvedThemeColors } from '../../hooks/useResolvedThemeColors';
 import { AcuitySplit, VisitTypeSplit } from '../../services/clinicService';
 import ThemedText from '../ui/ThemedText';
 import Skeleton from '../ui/Skeleton';
@@ -102,6 +103,7 @@ export default function AcuityDonutChart({
   style,
 }: AcuityDonutChartProps) {
   const { isCompact } = useBreakpoint();
+  const resolvedColors = useResolvedThemeColors();
   const [mode, setMode] = useState<BreakdownMode>('acuity');
   const [activeSliceKey, setActiveSliceKey] = useState<string | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(440);
@@ -157,21 +159,21 @@ export default function AcuityDonutChart({
         label: 'Routine Priority',
         count: acuityData?.routineCount ?? 0,
         percentage: acuityData?.routinePercentage ?? 0,
-        color: lightColors.routine,
+        color: resolvedColors.routine,
       },
       {
         key: 'urgent',
         label: 'Urgent Triage',
         count: acuityData?.urgentCount ?? 0,
         percentage: acuityData?.urgentPercentage ?? 0,
-        color: lightColors.urgent,
+        color: resolvedColors.urgent,
       },
       {
         key: 'emergency',
         label: 'Emergency Critical',
         count: acuityData?.emergencyCount ?? 0,
         percentage: acuityData?.emergencyPercentage ?? 0,
-        color: lightColors.emergency,
+        color: resolvedColors.emergency,
       },
     ].filter(s => s.count > 0);
   } else {
@@ -181,14 +183,14 @@ export default function AcuityDonutChart({
         label: 'Walk-In Arrivals',
         count: visitTypeData?.walkInCount ?? 0,
         percentage: visitTypeData?.walkInPercentage ?? 0,
-        color: lightColors.primary,
+        color: resolvedColors.primary,
       },
       {
         key: 'appointment',
         label: 'Booked Appointments',
         count: visitTypeData?.appointmentCount ?? 0,
         percentage: visitTypeData?.appointmentPercentage ?? 0,
-        color: lightColors.info,
+        color: resolvedColors.info,
       },
     ].filter(s => s.count > 0);
   }
@@ -286,7 +288,9 @@ export default function AcuityDonutChart({
                   d={slice.pathD}
                   fill={slice.color}
                   opacity={activeSliceKey && !slice.isActive ? 0.45 : 1}
-                  onPress={() => setActiveSliceKey(slice.isActive ? null : slice.key)}
+                  {...(Platform.OS === 'web'
+                    ? ({ onClick: () => setActiveSliceKey(slice.isActive ? null : slice.key) } as Record<string, unknown>)
+                    : { onPress: () => setActiveSliceKey(slice.isActive ? null : slice.key) })}
                 />
               ))}
             </G>

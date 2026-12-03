@@ -2,7 +2,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus, Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import { syncFullProfile } from '../services/api/syncService';
+import { syncFullProfile, registerCancelDebouncedSync } from '../services/api/syncService';
 import { registerSyncTrigger } from '../db/index';
 
 const PERIODIC_SYNC_INTERVAL_MS = 60_000; // Poll server every 60s while active to catch other devices' changes
@@ -20,7 +20,7 @@ const WRITE_DEBOUNCE_MS = 1_000; // 1s debounce to batch rapid local writes
  * 5. Periodic background polling while active and online.
  */
 export default function SyncManager() {
-  const { getToken, internalPatientId } = useAuth();
+  const { getToken, internalPatientId, isClerkLoaded, isClerkSignedIn } = useAuth();
   const getTokenRef = useRef(getToken);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -29,7 +29,7 @@ export default function SyncManager() {
   }, [getToken]);
 
   useEffect(() => {
-    if (!internalPatientId) return;
+    if (!internalPatientId || !isClerkSignedIn) return;
 
     const runSync = () => {
       syncFullProfile(internalPatientId, getTokenRef.current).catch((err) => {
@@ -37,17 +37,25 @@ export default function SyncManager() {
       });
     };
 
-    const triggerDebouncedSync = () => {
+    const cancelDebouncedSync = () => {
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
       }
+    };
+
+    const triggerDebouncedSync = () => {
+      cancelDebouncedSync();
       debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
         runSync();
       }, WRITE_DEBOUNCE_MS);
     };
 
-    // 1. Register with DB interceptor for auto-sync on local writes
+    // 1. Register with DB interceptor for auto-sync on local writes, and allow explicit
+    //    flushAndSyncProfile() calls to cancel redundant write-debounced background syncs.
     registerSyncTrigger(triggerDebouncedSync);
+    registerCancelDebouncedSync(cancelDebouncedSync);
 
     // 2. Initial two-way sync on mount / authentication
     runSync();
@@ -90,7 +98,7 @@ export default function SyncManager() {
     }, PERIODIC_SYNC_INTERVAL_MS);
 
     return () => {
-      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      cancelDebouncedSync();
       clearInterval(intervalTimer);
       unsubscribeNet();
       appStateSub.remove();
@@ -101,8 +109,9 @@ export default function SyncManager() {
         document.removeEventListener('visibilitychange', webVisibilityHandler);
       }
       registerSyncTrigger(null);
+      registerCancelDebouncedSync(null);
     };
-  }, [internalPatientId]);
+  }, [internalPatientId, isClerkLoaded, isClerkSignedIn]);
 
   return null;
 }

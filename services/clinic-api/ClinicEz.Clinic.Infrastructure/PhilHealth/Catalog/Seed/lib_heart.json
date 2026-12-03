@@ -4,7 +4,7 @@
  "items": [
   {"code":"1","description":"Adynamic precordium","isActive":false},
   {"code":"2","description":"Normal rate regular rhythm","isActive":false},
-  {"code":"3","description":"Heaves/trills","isActive":true},
+  {"code":"3","description":"Heaves/thrills","isActive":true},
   {"code":"4","description":"Murmurs","isActive":true},
   {"code":"5","description":"Essentially normal","isActive":true},
   {"code":"6","description":"Displaced apex beat","isActive":true},

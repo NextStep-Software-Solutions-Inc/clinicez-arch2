@@ -13,8 +13,11 @@ import Svg, {
   Text as SvgText,
   G,
 } from 'react-native-svg';
-import { lightColors } from '@clinicez/design-tokens';
 import { theme } from '../../constants/theme';
+import {
+  buildCleanNumericTicks,
+  useResolvedThemeColors,
+} from '../../hooks/useResolvedThemeColors';
 import { DoctorStat } from '../../services/clinicService';
 import ThemedText from '../ui/ThemedText';
 import SegmentedControl from '../ui/SegmentedControl';
@@ -60,6 +63,7 @@ export default function WorkloadBarChart({
   initialMetric = 'encounters',
 }: WorkloadBarChartProps) {
   const { isCompact } = useBreakpoint();
+  const resolvedColors = useResolvedThemeColors();
   const [selectedMetric, setSelectedMetric] = useState<WorkloadMetric>(initialMetric);
   const [activeBarIndex, setActiveBarIndex] = useState<number | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(560);
@@ -149,20 +153,14 @@ export default function WorkloadBarChart({
   const rawMax = Math.max(...metricValues, 0);
   const effectiveMax = rawMax > 0 ? rawMax : selectedMetric === 'billed' ? 5000 : 10;
 
-  // Horizontal Grid Ticks (4 ticks)
-  const gridTicks = [0, 0.33, 0.66, 1].map((ratio) => {
-    const val = ratio * effectiveMax;
-    const y = paddingTop + plotHeight - ratio * plotHeight;
-    let label = '';
-    if (selectedMetric === 'billed') {
-      if (val >= 1000000) label = `₱${(val / 1000000).toFixed(1)}M`;
-      else if (val >= 1000) label = `₱${Math.round(val / 1000)}k`;
-      else label = `₱${Math.round(val)}`;
-    } else {
-      label = `${Math.round(val)}`;
-    }
-    return { val, y, label };
-  });
+  // Horizontal Grid Ticks (clean deduplicated integers for small counts)
+  const gridTicks = buildCleanNumericTicks(effectiveMax, {
+    isCurrency: selectedMetric === 'billed',
+    tickCount: 4,
+  }).map((tick) => ({
+    ...tick,
+    y: paddingTop + plotHeight - tick.ratio * plotHeight,
+  }));
 
   const slotWidth = plotWidth / data.length;
   const barWidth = Math.min(48, Math.max(16, slotWidth * 0.58));
@@ -251,7 +249,7 @@ export default function WorkloadBarChart({
                 y1={tick.y}
                 x2={paddingLeft + plotWidth}
                 y2={tick.y}
-                stroke={lightColors.borderLight}
+                stroke={resolvedColors.borderLight}
                 strokeDasharray="4 4"
                 strokeWidth={1}
               />
@@ -259,7 +257,7 @@ export default function WorkloadBarChart({
                 x={paddingLeft - 8}
                 y={tick.y + 4}
                 textAnchor="end"
-                fill={lightColors.textMuted}
+                fill={resolvedColors.textMuted}
                 fontSize={theme.fontSizes.xs}
               >
                 {tick.label}
@@ -273,7 +271,7 @@ export default function WorkloadBarChart({
             y1={bottomY}
             x2={paddingLeft + plotWidth}
             y2={bottomY}
-            stroke={lightColors.border}
+            stroke={resolvedColors.border}
             strokeWidth={1}
           />
 
@@ -289,14 +287,14 @@ export default function WorkloadBarChart({
                   height={Math.max(2, b.barHeight)}
                   rx={theme.radii.xs}
                   ry={theme.radii.xs}
-                  fill={isActive ? lightColors.primaryDark : lightColors.primary}
+                  fill={isActive ? resolvedColors.primaryDark : resolvedColors.primary}
                 />
                 {b.barHeight > 10 ? (
                   <SvgText
                     x={b.x + barWidth / 2}
                     y={b.y - 6}
                     textAnchor="middle"
-                    fill={lightColors.textSecondary}
+                    fill={resolvedColors.textSecondary}
                     fontSize={theme.fontSizes.xs}
                     fontWeight="600"
                   >
@@ -307,7 +305,7 @@ export default function WorkloadBarChart({
                   x={b.x + barWidth / 2}
                   y={bottomY + 18}
                   textAnchor="middle"
-                  fill={lightColors.text}
+                  fill={resolvedColors.text}
                   fontSize={theme.fontSizes.xs}
                 >
                   {b.shortName}

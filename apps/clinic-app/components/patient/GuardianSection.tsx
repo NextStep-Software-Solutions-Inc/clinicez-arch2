@@ -229,8 +229,9 @@ export function GuardianSection({
             />
           ) : (
             <Button
-              title="+ Add Guardian"
-              variant="outline"
+              title="Add Guardian"
+              icon="plus"
+              variant="secondary"
               size="sm"
               onPress={() => onChange(createEmptyGuardianDraft())}
             />
@@ -239,7 +240,7 @@ export function GuardianSection({
 
       {!expanded ? (
         <ThemedText variant="caption" color={theme.colors.textMuted}>
-          Capture parent, legal guardian, or authorized caregiver details (automatically required for patients under 18).
+          Add a parent, legal guardian, or authorized caregiver (required for patients under 18).
         </ThemedText>
       ) : (
         <View style={styles.fieldsStack}>
@@ -403,7 +404,6 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceMuted,
     padding: theme.spacing.md,
     gap: theme.spacing.sm,
-    marginBottom: theme.spacing.md,
   },
   headerRow: {
     flexDirection: 'row',

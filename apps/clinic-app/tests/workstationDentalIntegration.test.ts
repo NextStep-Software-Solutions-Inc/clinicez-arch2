@@ -352,8 +352,8 @@ describe('Milestone 4: Workstation Layout & Longitudinal Dental Sync Integration
       const filePath = path.resolve(__dirname, '../navigation/screens/Consultations.screen.tsx');
       const content = fs.readFileSync(filePath, 'utf8');
 
-      // Verify conditional tab inclusion
-      expect(content).toContain("...(isDentalEnabled ? [{ id: 'dental', label: 'Dental', icon: 'medical' }] : [])");
+      // Verify conditional canonical Tabs inclusion with tooth semantic icon
+      expect(content).toContain("...(isDentalEnabled ? [{ value: 'dental' as const, label: 'Dental Chart', icon: 'tooth' as const }] : [])");
 
       // Verify DentalChartTab is rendered read-only when activeChartTab === 'dental'
       expect(content).toContain("activeChartTab === 'dental'");

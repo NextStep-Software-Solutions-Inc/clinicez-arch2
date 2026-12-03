@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Exceptions;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Features.Billing.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
@@ -78,7 +80,13 @@ public class RecordPaymentCommandHandler : IRequestHandler<RecordPaymentCommand,
         _interopPublisher = interopPublisher;
     }
 
-    public async Task<InvoiceDto> Handle(RecordPaymentCommand request, CancellationToken cancellationToken)
+    public Task<InvoiceDto> Handle(RecordPaymentCommand request, CancellationToken cancellationToken)
+    {
+        var key = ClinicConcurrencyGate.BillingKey(_clinicContext.ClinicId);
+        return ClinicConcurrencyGate.ExecuteAsync(key, () => HandleCoreAsync(request, cancellationToken), cancellationToken);
+    }
+
+    private async Task<InvoiceDto> HandleCoreAsync(RecordPaymentCommand request, CancellationToken cancellationToken)
     {
         if (request.Amount < 0)
         {
@@ -125,22 +133,39 @@ public class RecordPaymentCommandHandler : IRequestHandler<RecordPaymentCommand,
         var today = DateTime.UtcNow.Date;
         var tomorrow = today.AddDays(1);
         var dateTag = today.ToString("yyyyMMdd");
+        var receiptPrefix = $"OR-{dateTag}-";
 
-        int dailySequence;
+        List<string> existingReceiptNumbers;
         if (_paymentRepo != null)
         {
-            dailySequence = await _paymentRepo.Query(p => p.ClinicId == _clinicContext.ClinicId && p.PaymentDate >= today && p.PaymentDate < tomorrow)
-                .CountAsync(cancellationToken);
+            existingReceiptNumbers = await _paymentRepo
+                .Query(p => p.ClinicId == _clinicContext.ClinicId && ((p.PaymentDate >= today && p.PaymentDate < tomorrow) || p.PaymentNumber.StartsWith(receiptPrefix)))
+                .Select(p => p.PaymentNumber)
+                .ToListAsync(cancellationToken);
         }
         else
         {
-            dailySequence = await _invoiceRepo.Query(i => i.ClinicId == _clinicContext.ClinicId)
+            existingReceiptNumbers = await _invoiceRepo
+                .Query(i => i.ClinicId == _clinicContext.ClinicId)
                 .SelectMany(i => i.Payments)
-                .Where(p => p.PaymentDate >= today && p.PaymentDate < tomorrow)
-                .CountAsync(cancellationToken);
+                .Where(p => (p.PaymentDate >= today && p.PaymentDate < tomorrow) || p.PaymentNumber.StartsWith(receiptPrefix))
+                .Select(p => p.PaymentNumber)
+                .ToListAsync(cancellationToken);
         }
 
-        var receiptNumber = $"OR-{dateTag}-{(dailySequence + 1):D3}";
+        int dailySequence = existingReceiptNumbers.Count;
+        foreach (var num in existingReceiptNumbers)
+        {
+            if (num != null &&
+                num.StartsWith(receiptPrefix, StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(num[receiptPrefix.Length..], out var parsed) &&
+                parsed > dailySequence)
+            {
+                dailySequence = parsed;
+            }
+        }
+
+        var receiptNumber = $"{receiptPrefix}{(dailySequence + 1):D3}";
 
         var payment = new PaymentRecord
         {

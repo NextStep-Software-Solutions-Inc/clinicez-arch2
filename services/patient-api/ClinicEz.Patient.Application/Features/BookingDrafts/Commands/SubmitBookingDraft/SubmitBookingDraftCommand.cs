@@ -1,11 +1,16 @@
+using System.Globalization;
+using System.Net.Mail;
 using System.Text.Json;
 using ClinicEz.Patient.Application.Common.Interfaces;
+using ClinicEz.Patient.Application.Features.Appointments;
 using ClinicEz.Patient.Application.Features.Sharing;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interoperability;
 using MediatR;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.Patient.Domain.Interfaces;
@@ -13,7 +18,7 @@ using ClinicEz.Patient.Domain.Entities;
 
 namespace ClinicEz.Patient.Application.Features.BookingDrafts.Commands.SubmitBookingDraft;
 
-public sealed record SubmitBookingDraftCommand(Guid PatientId, Guid DraftId) : IRequest<string?>;
+public sealed record SubmitBookingDraftCommand(Guid PatientId, Guid DraftId, string? VerifiedEmail = null) : IRequest<string?>;
 
 public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBookingDraftCommand, string?>
 {
@@ -40,6 +45,9 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
     private readonly PatientShareSnapshotBuilder _snapshots;
     private readonly IFileRecordRepository? _fileRepo;
     private readonly IPatientEncryptionService? _encryptionService;
+    private readonly TimeProvider _timeProvider;
+    private readonly IConfiguration? _configuration;
+    private readonly ILogger<SubmitBookingDraftCommandHandler>? _logger;
 
     public SubmitBookingDraftCommandHandler(
         IBookingDraftRepository draftRepo, IClinicRepository clinicRepo, IUnitOfWork uow,
@@ -47,7 +55,10 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         IPatientRepository patientRepo, IPatientAccessRepository accessRepo, IStorageService storage,
         IOptions<SharingOptions> sharingOptions, PatientShareSnapshotBuilder snapshots,
         IFileRecordRepository? fileRepo = null,
-        IPatientEncryptionService? encryptionService = null)
+        IPatientEncryptionService? encryptionService = null,
+        TimeProvider? timeProvider = null,
+        IConfiguration? configuration = null,
+        ILogger<SubmitBookingDraftCommandHandler>? logger = null)
     {
         _draftRepo = draftRepo; _clinicRepo = clinicRepo; _uow = uow;
         _membershipRepo = membershipRepo;
@@ -59,6 +70,9 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         _snapshots = snapshots;
         _fileRepo = fileRepo;
         _encryptionService = encryptionService;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _configuration = configuration;
+        _logger = logger;
     }
 
     public async Task<string?> Handle(SubmitBookingDraftCommand request, CancellationToken cancellationToken)
@@ -80,6 +94,11 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
 
         if (string.IsNullOrWhiteSpace(clinic.TenantId))
             throw new ConflictException($"Clinic '{clinic.Name}' is not registered in the facility directory yet, so it cannot receive bookings.");
+
+        BookingScheduleValidation.ValidateBookingSchedule(
+            draft.PreferredDate,
+            draft.PreferredTime,
+            _timeProvider);
 
         var patient = await _patientRepo.GetWithProfileAsync(request.PatientId, cancellationToken)
             ?? throw new NotFoundException($"Patient '{request.PatientId}' was not found.");
@@ -185,6 +204,8 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         var clinicParty = Party.ForFacility(clinic.TenantId, clinic.Id.ToString(), FacilityType.Clinic);
         var sharedAttachmentCount = await ShareAttachmentsAsync(draft.Id, request.PatientId, clinicParty, attachedFiles, cancellationToken);
         await RecordGrantAsync(draft, request.PatientId, clinic.TenantId, clinicParty, shared, sections, sharedAttachmentCount, cancellationToken);
+
+        EnqueueBookingConfirmationEmail(draft, clinic, patient, resolvedProviderName, request.VerifiedEmail);
 
         var membership = await _membershipRepo.GetByPatientAndClinicAsync(request.PatientId, clinic.Id, cancellationToken);
         if (membership is null && clinic.IsPublic)
@@ -308,6 +329,159 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
             Action = "BookingShared",
             Detail = $"Shared with the booking: {string.Join(", ", fields)}"
         }, cancellationToken);
+    }
+
+    private void EnqueueBookingConfirmationEmail(
+        BookingDraft draft,
+        Clinic clinic,
+        Domain.Entities.Patient patient,
+        string? resolvedProviderName,
+        string? verifiedEmail)
+    {
+        var recipientEmail = ResolveValidEmail(patient.Email) ?? ResolveValidEmail(verifiedEmail);
+        if (recipientEmail is null)
+        {
+            _logger?.LogInformation(
+                "Skipping appointment confirmation email for booking draft {DraftId}: patient {PatientId} has no valid email address.",
+                draft.Id, patient.Id);
+            return;
+        }
+
+        var bookingReference = FormatBookingReference(draft.Id);
+        var clinicName = !string.IsNullOrWhiteSpace(clinic.Name) ? clinic.Name.Trim() : "Clinic EZ";
+        var safeClinicSubjectName = new string(clinicName.Where(c => !char.IsControl(c)).ToArray()).Trim();
+        if (string.IsNullOrWhiteSpace(safeClinicSubjectName))
+        {
+            safeClinicSubjectName = "Clinic EZ";
+        }
+
+        var patientName = string.Join(
+            " ",
+            new[] { patient.FirstName, patient.LastName }
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s!.Trim()));
+        if (string.IsNullOrWhiteSpace(patientName))
+        {
+            patientName = "Patient";
+        }
+
+        var scheduledDate = draft.PreferredDate.HasValue
+            ? draft.PreferredDate.Value.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)
+            : "To be confirmed";
+
+        var scheduledTime = BookingScheduleValidation.TryParsePreferredTime(draft.PreferredTime, out var parsedTime)
+            ? $"{parsedTime.ToString("h:mm tt", CultureInfo.InvariantCulture)} PHT"
+            : (!string.IsNullOrWhiteSpace(draft.PreferredTime) ? draft.PreferredTime.Trim() : "To be confirmed");
+
+        var model = new Dictionary<string, string>
+        {
+            ["patientName"] = patientName,
+            ["bookingReference"] = bookingReference,
+            ["clinicName"] = clinicName,
+            ["doctorName"] = !string.IsNullOrWhiteSpace(resolvedProviderName) ? resolvedProviderName.Trim() : "To be assigned",
+            ["scheduledDate"] = scheduledDate,
+            ["scheduledTime"] = scheduledTime,
+            ["consultationMode"] = ResolveConsultationMode(draft.Notes, draft.Reason)
+        };
+
+        if (!string.IsNullOrWhiteSpace(clinic.Address))
+        {
+            model["clinicAddress"] = clinic.Address.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(draft.Reason))
+        {
+            model["reason"] = draft.Reason.Trim();
+        }
+
+        var appointmentsUrl = ResolvePatientAppointmentsUrl();
+        if (appointmentsUrl is not null)
+        {
+            model["appointmentsUrl"] = appointmentsUrl;
+        }
+
+        _publisher.Enqueue(
+            InteropTypes.NotificationEmailRequested,
+            Party.PatientPlane,
+            Party.Portal,
+            draft.Id,
+            new NotificationEmailRequestedPayload
+            {
+                To = recipientEmail,
+                Subject = $"Appointment Confirmed (#{bookingReference}) — {safeClinicSubjectName}",
+                TemplateKey = NotificationEmailTemplates.AppointmentBookingConfirmation,
+                Model = model,
+                FromFacilityName = clinicName
+            });
+    }
+
+    internal static string FormatBookingReference(Guid draftId) =>
+        $"EZ-{draftId.ToString("N")[..7].ToUpperInvariant()}";
+
+    private string? ResolvePatientAppointmentsUrl()
+    {
+        var baseUrl = ResolvePatientPortalUrl();
+        if (baseUrl is null)
+        {
+            return null;
+        }
+
+        return baseUrl.EndsWith("/appointments", StringComparison.OrdinalIgnoreCase)
+            ? baseUrl
+            : $"{baseUrl}/appointments";
+    }
+
+    private string? ResolvePatientPortalUrl()
+    {
+        var configured = _configuration?["PatientApp:BaseUrl"]?.Trim();
+        if (!string.IsNullOrWhiteSpace(configured) &&
+            Uri.TryCreate(configured, UriKind.Absolute, out var explicitUri) &&
+            explicitUri.Scheme is "http" or "https")
+        {
+            return explicitUri.AbsoluteUri.TrimEnd('/');
+        }
+
+        var baseDomain = _configuration?["Facility:BaseDomain"]?.Trim().TrimStart('.');
+        if (!string.IsNullOrWhiteSpace(baseDomain) &&
+            !baseDomain.Equals("localhost", StringComparison.OrdinalIgnoreCase) &&
+            Uri.TryCreate($"https://my.{baseDomain}", UriKind.Absolute, out var domainUri))
+        {
+            return domainUri.AbsoluteUri.TrimEnd('/');
+        }
+
+        return null;
+    }
+
+    private static string ResolveConsultationMode(string? notes, string? reason)
+    {
+        if (!string.IsNullOrWhiteSpace(notes) &&
+            (notes.Contains("Mode: Telehealth", StringComparison.OrdinalIgnoreCase) ||
+             notes.Contains("Telehealth Video", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "Telehealth Video";
+        }
+
+        if (string.Equals(reason, "Teleconsult", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(reason, "Teleconsultation", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Telehealth Video";
+        }
+
+        return "In-Person Visit";
+    }
+
+    private static string? ResolveValidEmail(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        if (trimmed.Length is 0 or > 254 || trimmed.Any(c => char.IsControl(c) || c is ',' or ';' or ' '))
+        {
+            return null;
+        }
+
+        return MailAddress.TryCreate(trimmed, out var parsed) && string.Equals(parsed.Address, trimmed, StringComparison.Ordinal)
+            ? trimmed
+            : null;
     }
 
     private static HashSet<string> ParseShareFields(string shareFieldsJson)

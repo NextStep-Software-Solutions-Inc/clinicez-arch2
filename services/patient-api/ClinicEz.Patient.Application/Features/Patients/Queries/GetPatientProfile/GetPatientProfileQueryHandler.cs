@@ -25,15 +25,15 @@ public sealed class GetPatientProfileQueryHandler : IRequestHandler<GetPatientPr
             patient.Nationality, patient.Ethnicity, patient.Religion, patient.PrimaryLanguage,
             patient.EducationLevel?.ToString(),
             patient.Mobile, patient.AltPhone, patient.Email, patient.MessengerHandle,
-            patient.AvatarUrl,
+            ClinicEz.Patient.Application.Common.Helpers.PatientAvatarUrlResolver.Resolve(patient),
             patient.ConsentToShareInfo,
             patient.ClinicEzId);
 
         var addresses = patient.Addresses
-            .Select(a => new PatientAddressDto(
-                a.Id, a.ClientId, a.Type.ToString(),
-                a.HouseStreet, a.Barangay, a.CityMunicipality, a.Province, a.Region, a.ZipCode, a.Country,
-                a.IsPrimary, a.UpdatedAt))
+            .Where(a => !a.IsDeleted)
+            .OrderByDescending(a => a.IsPrimary)
+            .ThenByDescending(a => a.UpdatedAt ?? a.CreatedAt)
+            .Select(ClinicEz.Patient.Application.Common.Helpers.PatientAddressHelper.ToDto)
             .ToList().AsReadOnly();
 
         var emergencyContacts = patient.EmergencyContacts

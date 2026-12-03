@@ -436,4 +436,65 @@ public class PublicGuestTeleconsultEndpointsTests : IDisposable
         Assert.False(apiResponse.Succeeded);
         Assert.Equal("GUEST_CONSULTATION_ENDED", apiResponse.ErrorCode);
     }
+
+    [Fact]
+    public async Task HandleStatusAndVerify_ReflectClinicianAdmissionGate_BeforeAndAfterAdmittedEvent()
+    {
+        var inviteId = Guid.NewGuid();
+        var callId = Guid.NewGuid();
+        const string inviteToken = "admission-gate-token-1";
+        const string dob = "1996-08-29";
+        const string otp = "572874";
+
+        GuestVerificationService.RegisterInvite(
+            inviteId,
+            "tenant-metro",
+            "fac-clinic-1",
+            callId,
+            inviteToken,
+            dob,
+            otp,
+            DateTime.UtcNow.AddMinutes(30));
+
+        // 1. Before clinician admits: status & verify both report isClinicianAdmitted = false
+        var statusBefore = Assert.IsAssignableFrom<IValueHttpResult>(
+            PublicGuestTeleconsultEndpoints.HandleStatusAsync(inviteToken, _verificationService));
+        var statusBeforeData = Assert.IsAssignableFrom<ApiResponse<GuestTeleconsultStatusResponse>>(statusBefore.Value).Data!;
+        Assert.False(statusBeforeData.IsClinicianAdmitted);
+
+        var verifyBefore = Assert.IsAssignableFrom<IValueHttpResult>(
+            await PublicGuestTeleconsultEndpoints.HandleAsync(
+                new GuestTeleconsultVerifyRequest(inviteToken, dob, otp),
+                _verificationService,
+                NullLogger<PublicGuestTeleconsultEndpoints>.Instance,
+                CancellationToken.None));
+        var verifyBeforeData = Assert.IsAssignableFrom<ApiResponse<GuestTeleconsultVerifyResponse>>(verifyBefore.Value).Data!;
+        Assert.True(verifyBeforeData.Success);
+        Assert.False(verifyBeforeData.IsClinicianAdmitted);
+
+        // 2. Clinician admits via comms.call.state.changed -> portal handler unlocks admission
+        var handler = new ClinicEz.Portal.Infrastructure.Messaging.Handlers.CommsCallStateChangedPortalHandler(
+            _verificationService,
+            NullLogger<ClinicEz.Portal.Infrastructure.Messaging.Handlers.CommsCallStateChangedPortalHandler>.Instance);
+
+        await handler.HandleAsync(
+            new ClinicEz.Shared.Interop.Contracts.CommsCallStateChangedPayload(
+                CallId: callId,
+                ConversationId: null,
+                TenantId: "tenant-metro",
+                FacilityId: "fac-clinic-1",
+                Kind: ClinicEz.Shared.Interop.Contracts.CallKind.Teleconsult,
+                Status: "Admitted",
+                RoomName: $"call-{callId:N}",
+                JoinToken: null,
+                StateVersion: 1,
+                ChangedAtUtc: DateTime.UtcNow),
+            context: null!,
+            CancellationToken.None);
+
+        var statusAfter = Assert.IsAssignableFrom<IValueHttpResult>(
+            PublicGuestTeleconsultEndpoints.HandleStatusAsync(inviteToken, _verificationService));
+        var statusAfterData = Assert.IsAssignableFrom<ApiResponse<GuestTeleconsultStatusResponse>>(statusAfter.Value).Data!;
+        Assert.True(statusAfterData.IsClinicianAdmitted);
+    }
 }

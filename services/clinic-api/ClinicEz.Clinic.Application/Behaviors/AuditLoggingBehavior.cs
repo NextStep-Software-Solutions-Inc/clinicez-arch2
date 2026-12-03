@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Interfaces;
+using ClinicEz.Clinic.Application.Common.Privacy;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Interfaces;
 using MediatR;
@@ -34,17 +35,20 @@ public sealed class AuditLoggingBehavior<TRequest, TResponse> : IPipelineBehavio
     private readonly IClinicContext _clinicContext;
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly ILogger<AuditLoggingBehavior<TRequest, TResponse>> _logger;
+    private readonly IPhiRedactionService? _phiRedactionService;
 
     public AuditLoggingBehavior(
         IAuditLogQueue auditQueue,
         IClinicContext clinicContext,
         IHttpContextAccessor httpContextAccessor,
-        ILogger<AuditLoggingBehavior<TRequest, TResponse>> logger)
+        ILogger<AuditLoggingBehavior<TRequest, TResponse>> logger,
+        IPhiRedactionService? phiRedactionService = null)
     {
         _auditQueue = auditQueue ?? throw new ArgumentNullException(nameof(auditQueue));
         _clinicContext = clinicContext ?? throw new ArgumentNullException(nameof(clinicContext));
         _httpContextAccessor = httpContextAccessor ?? throw new ArgumentNullException(nameof(httpContextAccessor));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _phiRedactionService = phiRedactionService;
     }
 
     public async Task<TResponse> Handle(
@@ -137,22 +141,28 @@ public sealed class AuditLoggingBehavior<TRequest, TResponse> : IPipelineBehavio
                 targetEntityId = descriptor.ResponseIdGetter?.Invoke(response);
             }
 
-            var patientId = descriptor.PatientIdGetter(request);
-            var patientName = descriptor.PatientNameGetter(request);
+            var patientId = descriptor.PatientIdGetter(request)
+                ?? (response != null ? descriptor.ResponsePatientIdGetter?.Invoke(response) : null);
+            var patientName = descriptor.PatientNameGetter(request)
+                ?? (response != null ? descriptor.ResponsePatientNameGetter?.Invoke(response) : null);
+            var patientNameMasked = !string.IsNullOrWhiteSpace(patientName)
+                ? (_phiRedactionService?.MaskPatientName(patientName) ?? AuditRequestMetadataRegistry.MaskPatientName(patientName))
+                : null;
             var patientPin = descriptor.PatientPinGetter(request);
 
             // 5. Determine Action, Category, and Severity
             var action = descriptor.Action;
             var category = descriptor.Category;
-            var severity = outcome == ClinicAuditOutcomes.Failure && descriptor.Severity == ClinicAuditSeverities.Routine
+            var resolvedSeverity = descriptor.ResolveSeverity(request);
+            var severity = outcome == ClinicAuditOutcomes.Failure && resolvedSeverity == ClinicAuditSeverities.Routine
                 ? ClinicAuditSeverities.Urgent
-                : descriptor.Severity;
+                : resolvedSeverity;
 
-            // 6. Format Forensic Description
+            // 6. Format Forensic Description (always mask patient name per DPA RA 10173)
             string description;
             if (outcome == ClinicAuditOutcomes.Success)
             {
-                description = descriptor.DescriptionFormatter(request, targetEntityId, patientName);
+                description = descriptor.DescriptionFormatter(request, targetEntityId, patientNameMasked);
             }
             else
             {
@@ -197,6 +207,7 @@ public sealed class AuditLoggingBehavior<TRequest, TResponse> : IPipelineBehavio
                 TargetEntityId = targetEntityId,
                 PatientId = patientId,
                 PatientName = patientName,
+                PatientNameMasked = patientNameMasked,
                 PatientPin = patientPin,
                 Outcome = outcome,
                 Description = description,

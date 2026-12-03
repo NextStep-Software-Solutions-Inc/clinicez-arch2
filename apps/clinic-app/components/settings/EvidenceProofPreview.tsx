@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, StyleSheet, Image, Modal, Pressable, Platform, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, Image, Pressable, Platform } from 'react-native';
 import { theme, subscribeActiveTheme } from '../../constants/theme';
-import ThemedText from '../ui/ThemedText';
-import Button from '../ui/Button';
-import Icon from '../ui/Icon';
+import { ThemedText, Button, Icon, Modal, Skeleton } from '../ui';
 import type { PickedEvidenceFile } from '../../utils/directoryVerification';
 
 function isImageType(contentType?: string | null, name?: string | null): boolean {
@@ -65,7 +63,13 @@ export function EvidenceProofPreview({
     try {
       const [blob, err] = await fetcher();
       if (err || !blob) {
-        setError(err?.message || 'Unable to load uploaded document preview.');
+        const msg = err?.message || '';
+        const isNotFound = /\b404\b|not found/i.test(msg);
+        setError(
+          isNotFound
+            ? 'Uploaded file is not available yet. Upload a new image or PDF to preview it.'
+            : msg || 'Unable to load uploaded document preview.',
+        );
         return;
       }
       if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
@@ -78,7 +82,13 @@ export function EvidenceProofPreview({
       setContentType(blob.type || null);
       setFileName(deriveFriendlyName(objectKey, label));
     } catch (err: any) {
-      setError(err?.message || 'Unable to load uploaded document preview.');
+      const msg = err?.message || '';
+      const isNotFound = /\b404\b|not found/i.test(msg);
+      setError(
+        isNotFound
+          ? 'Uploaded file is not available yet. Upload a new image or PDF to preview it.'
+          : msg || 'Unable to load uploaded document preview.',
+      );
     } finally {
       setLoading(false);
     }
@@ -186,7 +196,7 @@ export function EvidenceProofPreview({
 
       {loading ? (
         <View style={styles.stateBox}>
-          <ActivityIndicator size="small" color={theme.colors.primary} />
+          <Skeleton height={84} radius={theme.radii.md} />
           <ThemedText variant="caption" color={theme.colors.textMuted}>
             Loading document preview...
           </ThemedText>
@@ -202,8 +212,8 @@ export function EvidenceProofPreview({
           {hasFetcher ? (
             <Button
               title="Retry"
-              variant="outline"
-              size="sm"
+              variant="secondary"
+              size="xs"
               icon="refresh"
               onPress={() => void loadFromServer()}
             />
@@ -248,71 +258,57 @@ export function EvidenceProofPreview({
 
       <Modal
         visible={expanded && Boolean(previewUrl)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setExpanded(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <Pressable style={styles.modalBackdrop} onPress={() => setExpanded(false)} />
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <View style={styles.headerTextCol}>
-                <ThemedText variant="bodyBold" color={theme.colors.text} numberOfLines={1}>
-                  {label}
-                </ThemedText>
-                <ThemedText variant="caption" color={theme.colors.textMuted} numberOfLines={1}>
-                  {kindText} • {fileName}
-                </ThemedText>
-              </View>
-              <View style={styles.actionRow}>
-                {Platform.OS === 'web' && previewUrl ? (
-                  <Button
-                    title="Download"
-                    variant="outline"
-                    size="sm"
-                    icon="download"
-                    onPress={handleDownloadWeb}
-                  />
-                ) : null}
-                <Button
-                  title="Close"
-                  variant="ghost"
-                  size="sm"
-                  icon="close"
-                  onPress={() => setExpanded(false)}
-                />
-              </View>
-            </View>
-
-            <View style={styles.modalBody}>
-              {previewUrl && isImage ? (
-                <Image
-                  source={{ uri: previewUrl }}
-                  style={styles.fullImage}
-                  resizeMode="contain"
-                />
-              ) : previewUrl && Platform.OS === 'web' ? (
-                React.createElement('iframe', {
-                  src: previewUrl,
-                  title: `${label} full document`,
-                  style: {
-                    width: '100%',
-                    height: '100%',
-                    minHeight: 480,
-                    border: 'none',
-                    borderRadius: theme.radii.md,
-                    backgroundColor: theme.colors.surface,
-                  },
-                })
-              ) : (
-                <View style={styles.stateBox}>
-                  <ThemedText variant="small" color={theme.colors.textSecondary}>
-                    Preview unavailable on this platform.
-                  </ThemedText>
-                </View>
-              )}
-            </View>
+        onClose={() => setExpanded(false)}
+        title={label}
+        subtitle={`${kindText} • ${fileName}`}
+        maxWidth={880}
+        footer={
+          <View style={styles.actionRow}>
+            {Platform.OS === 'web' && previewUrl ? (
+              <Button
+                title="Download"
+                variant="secondary"
+                size="sm"
+                icon="download"
+                onPress={handleDownloadWeb}
+              />
+            ) : null}
+            <Button
+              title="Close"
+              variant="secondary"
+              size="sm"
+              onPress={() => setExpanded(false)}
+            />
           </View>
+        }
+      >
+        <View style={styles.modalBody}>
+          {previewUrl && isImage ? (
+            <Image
+              source={{ uri: previewUrl }}
+              style={styles.fullImage}
+              resizeMode="contain"
+            />
+          ) : previewUrl && Platform.OS === 'web' ? (
+            React.createElement('iframe', {
+              src: previewUrl,
+              title: `${label} full document`,
+              style: {
+                width: '100%',
+                height: '100%',
+                minHeight: 480,
+                border: 'none',
+                borderRadius: theme.radii.md,
+                backgroundColor: theme.colors.surface,
+              },
+            })
+          ) : (
+            <View style={styles.stateBox}>
+              <ThemedText variant="small" color={theme.colors.textSecondary}>
+                Preview unavailable on this platform.
+              </ThemedText>
+            </View>
+          )}
         </View>
       </Modal>
     </View>

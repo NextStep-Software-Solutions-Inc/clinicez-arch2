@@ -131,12 +131,11 @@ describe('Milestone 3 Adversarial Challenge: Clinical Safety & Teleconsultation 
       return !isFinalStatus && (serviceType === 'teleconsult' || serviceType === 'virtual');
     }
 
-    test('codebase enforces strict guard {!isFinalStatus && (item.serviceType === "teleconsult" || item.serviceType === "virtual")}', () => {
-      expect(
-        detailContent.includes(
-          "{!isFinalStatus && (item.serviceType === 'teleconsult' || item.serviceType === 'virtual') && ("
-        )
-      ).toBe(true);
+    test('codebase enforces strict guard for non-final teleconsult/virtual visits', () => {
+      expect(detailContent.includes('{!isFinalStatus && (')).toBe(true);
+      expect(detailContent.includes('item.isTeleconsult')).toBe(true);
+      expect(detailContent.includes("item.appointmentType?.toLowerCase() === 'teleconsult'")).toBe(true);
+      expect(detailContent.includes('/^(teleconsult(ation)?|virtual)$/i')).toBe(true);
     });
 
     test('exhaustive service type matrix: in-person visits NEVER render teleconsultation entry card', () => {
@@ -219,24 +218,35 @@ describe('Milestone 3 Adversarial Challenge: Clinical Safety & Teleconsultation 
     });
 
     test('TeleconsultWaitingRoom renders honest session-readiness copy when isDemo is false', () => {
-      expect(waitingRoomContent.includes('{!isDemo && (')).toBe(true);
+      expect(waitingRoomContent.includes('Boolean(callData.joinToken)')).toBe(true);
+      expect(waitingRoomContent.includes('disabled={!isReadyToAdmit || isPrepaidBlocked}')).toBe(true);
+      expect(waitingRoomContent.includes("'Waiting for the clinician to start'")).toBe(true);
+      expect(waitingRoomContent.includes("'Waiting for the clinician to start...'")).toBe(true);
       expect(
         waitingRoomContent.includes(
-          'Teleconsultation session will connect once your physician initiates the call room'
+          'Your physician has opened the video room. Tap Enter Consultation Room below.'
         )
       ).toBe(true);
     });
 
-    test('TeleconsultCall screen displays Waiting for Host badge and honest copy when isDemo is false', () => {
+    test('TeleconsultCall screen gates live room credentials and displays honest connection status when isDemo is false', () => {
       expect(callContent.includes("process.env.EXPO_PUBLIC_DEMO_TELECONSULT === 'true'")).toBe(true);
       expect(callContent.includes("process.env.EXPO_PUBLIC_ENABLE_DEMO_TELECONSULT === 'true'")).toBe(true);
-      expect(callContent.includes("label={isDemo ? 'Connected' : 'Waiting for Host'}")).toBe(true);
-      expect(callContent.includes("tone={isDemo ? 'success' : 'warning'}")).toBe(true);
       expect(
         callContent.includes(
-          "Teleconsultation session will connect once your physician initiates the call room"
+          'const hasActiveJoinCredentials = Boolean(isDemo || (joinToken.trim() && relayUrl.trim()));'
         )
       ).toBe(true);
+      expect(callContent.includes("navigation.replace('TeleconsultWaitingRoomScreen',")).toBe(true);
+      expect(callContent.includes('if (!hasActiveJoinCredentials) {')).toBe(true);
+      expect(callContent.includes('const statusBadgeTone = isDemo || isRoomConnected')).toBe(true);
+      expect(callContent.includes("? 'success'")).toBe(true);
+      expect(callContent.includes(": 'warning'")).toBe(true);
+      expect(callContent.includes('label={statusBadgeLabel}')).toBe(true);
+      expect(callContent.includes('tone={statusBadgeTone}')).toBe(true);
+      expect(callContent.includes("'Connecting...'")).toBe(true);
+      expect(callContent.includes("'Connecting to live consultation room...'")).toBe(true);
+      expect(callContent.includes("`Connected — waiting for ${clinicianName}'s video...`")).toBe(true);
     });
   });
 

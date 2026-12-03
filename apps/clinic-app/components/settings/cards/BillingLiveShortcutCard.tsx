@@ -2,7 +2,6 @@ import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import ThemedText from '../../ui/ThemedText';
 import Button from '../../ui/Button';
-import Badge from '../../ui/Badge';
 import Icon from '../../ui/Icon';
 import { Card, CardContent } from '../../ui/Card';
 import Skeleton from '../../ui/Skeleton';
@@ -83,16 +82,13 @@ export default function BillingLiveShortcutCard({
         <View style={styles.row}>
           <View style={styles.leftGroup}>
             <View style={styles.iconBadge}>
-              <Icon name="billing" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
+              <Icon name="receipt" size={theme.sizes.iconSm} color={theme.colors.primary} />
             </View>
             <View style={styles.textGroup}>
-              <View style={styles.titleRow}>
-                <ThemedText variant="bodyBold" color={theme.colors.text}>
-                  Today&apos;s Billing &amp; Daily Summary
-                </ThemedText>
-                <Badge label="Front-Desk Billing" variant="info" size="sm" />
-              </View>
-              <ThemedText variant="caption" color={theme.colors.textSecondary}>
+              <ThemedText variant="h3" color={theme.colors.text}>
+                Today&apos;s Billing &amp; Daily Summary
+              </ThemedText>
+              <ThemedText variant="caption" color={theme.colors.textMuted}>
                 View today&apos;s payments, Senior/PWD discounts, and open bills, or close out the day in Billing.
               </ThemedText>
             </View>
@@ -101,7 +97,7 @@ export default function BillingLiveShortcutCard({
           <Button
             title="Open Billing"
             icon="arrowRight"
-            variant="outline"
+            variant="secondary"
             size="sm"
             onPress={onNavigateBilling ?? (() => {})}
             testID="btn-open-live-billing"
@@ -129,32 +125,25 @@ const styles = StyleSheet.create({
   },
   leftGroup: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.md,
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm + 2,
     flex: 1,
     flexBasis: 260,
     minWidth: 0,
   },
   iconBadge: {
-    width: 40,
-    height: 40,
+    width: theme.sizes.controlSm,
+    height: theme.sizes.controlSm,
     borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.primaryLight,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.primaryBorder,
+    backgroundColor: theme.colors.primarySubtle,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+    marginTop: 1,
   },
   textGroup: {
     flex: 1,
     minWidth: 0,
     gap: 2,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: theme.spacing.xs,
   },
 });

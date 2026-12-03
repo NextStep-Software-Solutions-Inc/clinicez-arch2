@@ -425,6 +425,20 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<bool>("InterventionFlagged")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("InterventionResolutionNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTime?>("InterventionResolvedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("InterventionResolvedByName")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<Guid?>("InterventionResolvedByStaffId")
+                        .HasColumnType("uuid");
+
                     b.Property<bool>("IsConsultationValidated")
                         .HasColumnType("boolean");
 
@@ -514,6 +528,8 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasIndex("ClinicId", "QueueItemId");
 
                     b.HasIndex("ClinicId", "RequiresDoctorReview", "ReviewedAt");
+
+                    b.HasIndex("ClinicId", "RequiresDoctorReview", "InterventionFlagged", "InterventionResolvedAt");
 
                     b.ToTable("ClinicDispensingLogs", "public");
                 });
@@ -738,6 +754,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("PortalAttestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("PrenatalScreeningServicesCode")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -864,6 +883,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
 
                     b.HasIndex("QueueItemId")
                         .IsUnique();
+
+                    b.HasIndex("ClinicId", "Id")
+                        .HasDatabaseName("IX_Consultations_ClinicId_Id_Unattested")
+                        .HasFilter("\"IsDeleted\" = false AND \"IsSigned\" = true AND \"PortalAttestedAt\" IS NULL");
 
                     b.HasIndex("ClinicId", "PatientId");
 
@@ -2900,6 +2923,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
+                    b.Property<DateTime?>("PortalAttestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid?>("QueueItemId")
                         .HasColumnType("uuid");
 
@@ -2926,6 +2952,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PatientId");
+
+                    b.HasIndex("ClinicId", "Id")
+                        .HasDatabaseName("IX_Invoices_ClinicId_Id_Unattested")
+                        .HasFilter("\"IsDeleted\" = false AND \"PortalAttestedAt\" IS NULL");
 
                     b.HasIndex("ClinicId", "PatientId");
 
@@ -3267,6 +3297,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(23)
                         .HasColumnType("character varying(23)");
 
+                    b.Property<DateTime?>("PortalAttestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid?>("QueueItemId")
                         .HasColumnType("uuid");
 
@@ -3352,6 +3385,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PatientId");
+
+                    b.HasIndex("ClinicId", "Id")
+                        .HasDatabaseName("IX_LabOrders_ClinicId_Id_Unattested")
+                        .HasFilter("\"IsDeleted\" = false AND \"IsSigned\" = true AND \"PortalAttestedAt\" IS NULL");
 
                     b.HasIndex("ClinicId", "PatientId");
 
@@ -3693,6 +3730,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
+                    b.Property<DateTime?>("PortalAttestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("PrcLicenseNumber")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -3742,6 +3782,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PatientId");
+
+                    b.HasIndex("ClinicId", "Id")
+                        .HasDatabaseName("IX_MedicalCertificates_ClinicId_Id_Unattested")
+                        .HasFilter("\"IsDeleted\" = false AND \"IsSigned\" = true AND \"PortalAttestedAt\" IS NULL");
 
                     b.HasIndex("ClinicId", "PatientId");
 
@@ -3962,6 +4006,40 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<string>("AvatarContentType")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("AvatarEncryptedHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<long?>("AvatarEncryptedSizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("AvatarEncryptionAlgorithm")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("AvatarEncryptionIvBase64")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("AvatarEncryptionKeyId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("AvatarEncryptionTagBase64")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("AvatarUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("AvatarWrappedKeyJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("BloodType")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
@@ -3996,7 +4074,7 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("jsonb");
 
-                    b.Property<DateOnly>("DateOfBirth")
+                    b.Property<DateOnly?>("DateOfBirth")
                         .HasColumnType("date");
 
                     b.Property<DateTime?>("DeceasedAt")
@@ -5441,6 +5519,119 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasIndex("TenantId", "ClinicId");
 
                     b.ToTable("PatientInjuryHistories", "public");
+                });
+
+            modelBuilder.Entity("ClinicEz.Clinic.Domain.Entities.PatientLinkRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CandidateMatches")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("ClinicEzId")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CloudPatientId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ContactNumber")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly?>("DateOfBirth")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeletedBy")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FirstName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("IdentifierClaims")
+                        .HasColumnType("jsonb");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("LastName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid?>("MatchedPatientId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("MiddleName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime>("RequestedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReviewedByStaffId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ReviewedByStaffName")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Suffix")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("text");
+
+                    b.Property<string>("VerifiedEmail")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClinicId", "CloudPatientId");
+
+                    b.HasIndex("ClinicId", "Status");
+
+                    b.ToTable("PatientLinkRequests", "public");
                 });
 
             modelBuilder.Entity("ClinicEz.Clinic.Domain.Entities.PatientMedicalHistory", b =>
@@ -8255,6 +8446,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(23)
                         .HasColumnType("character varying(23)");
 
+                    b.Property<DateTime?>("PortalAttestedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("PrimaryCareServiceCodes")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -8360,6 +8554,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PatientId");
+
+                    b.HasIndex("ClinicId", "Id")
+                        .HasDatabaseName("IX_ReferralLetters_ClinicId_Id_Unattested")
+                        .HasFilter("\"IsDeleted\" = false AND \"IsSigned\" = true AND \"PortalAttestedAt\" IS NULL");
 
                     b.HasIndex("ClinicId", "PatientId");
 
@@ -8773,6 +8971,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<Guid?>("TargetPatientId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("TenantId")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -9095,6 +9296,63 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasIndex("ClinicId", "SourceType", "SourceId");
 
                     b.ToTable("StaffNotifications", "public");
+                });
+
+            modelBuilder.Entity("ClinicEz.Clinic.Domain.Entities.StaffNotificationReadReceipt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeletedBy")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("NotificationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ReadAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("StaffId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NotificationId");
+
+                    b.HasIndex("ClinicId", "StaffId");
+
+                    b.HasIndex("ClinicId", "NotificationId", "StaffId")
+                        .IsUnique();
+
+                    b.ToTable("StaffNotificationReadReceipts", "public");
                 });
 
             modelBuilder.Entity("ClinicEz.Clinic.Domain.Entities.TeleconsultRecordingSegment", b =>
@@ -10493,6 +10751,17 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("ClinicRole");
+                });
+
+            modelBuilder.Entity("ClinicEz.Clinic.Domain.Entities.StaffNotificationReadReceipt", b =>
+                {
+                    b.HasOne("ClinicEz.Clinic.Domain.Entities.StaffNotification", "Notification")
+                        .WithMany()
+                        .HasForeignKey("NotificationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Notification");
                 });
 
             modelBuilder.Entity("ClinicEz.Clinic.Domain.Entities.TeleconsultRecordingSegment", b =>

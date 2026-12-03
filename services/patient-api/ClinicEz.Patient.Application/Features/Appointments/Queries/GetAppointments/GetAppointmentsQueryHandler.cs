@@ -2,6 +2,7 @@ using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Interoperability;
 using MediatR;
 using ClinicEz.Patient.Application.Common.DTOs;
+using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Interfaces;
 
 namespace ClinicEz.Patient.Application.Features.Appointments.Queries.GetAppointments;
@@ -12,15 +13,18 @@ public sealed class GetAppointmentsQueryHandler
     private readonly IPatientRepository _patientRepository;
     private readonly IAppointmentRepository _appointmentRepository;
     private readonly IClinicRepository _clinicRepository;
+    private readonly IBookingDraftRepository? _bookingDraftRepository;
 
     public GetAppointmentsQueryHandler(
         IPatientRepository patientRepository,
         IAppointmentRepository appointmentRepository,
-        IClinicRepository clinicRepository)
+        IClinicRepository clinicRepository,
+        IBookingDraftRepository? bookingDraftRepository = null)
     {
         _patientRepository = patientRepository;
         _appointmentRepository = appointmentRepository;
         _clinicRepository = clinicRepository;
+        _bookingDraftRepository = bookingDraftRepository;
     }
 
     public async Task<AppointmentsResponse> Handle(
@@ -36,39 +40,62 @@ public sealed class GetAppointmentsQueryHandler
         var clinics = await _clinicRepository.GetByIdsAsync(uniqueClinicIds, cancellationToken);
         var clinicsDict = clinics.ToDictionary(c => c.Id);
 
+        var snapshots = appointments
+            .Select(a => AppointmentProviderResolver.TryDeserializeSnapshot(a.RawJson))
+            .ToList();
+
+        Dictionary<Guid, BookingDraft>? draftsById = null;
+        if (_bookingDraftRepository is not null &&
+            appointments.Where((a, i) =>
+                snapshots[i]?.DraftId is { } d &&
+                d != Guid.Empty &&
+                (a.ProviderId == Guid.Empty ||
+                 AppointmentProviderResolver.IsGenericOrBlankProviderName(snapshots[i]?.Provider?.Name)))
+            .Any())
+        {
+            var patientDrafts = await _bookingDraftRepository.GetByPatientAsync(patient.Id, null, cancellationToken);
+            draftsById = patientDrafts.ToDictionary(d => d.Id);
+        }
+
         var dtos = new List<AppointmentDto>(appointments.Count);
 
-        foreach (var appt in appointments)
+        for (var i = 0; i < appointments.Count; i++)
         {
+            var appt = appointments[i];
+            var clinicDto = snapshots[i];
             clinicsDict.TryGetValue(appt.ClinicId, out var clinic);
-            var provider = clinic?.HealthcareProviders.FirstOrDefault(p => p.Id == appt.ProviderId);
 
-            ClinicAppointmentSnapshotDto? clinicDto = null;
-            if (!string.IsNullOrWhiteSpace(appt.RawJson))
+            BookingDraft? linkedDraft = null;
+            if (draftsById is not null &&
+                clinicDto?.DraftId is { } draftId &&
+                draftsById.TryGetValue(draftId, out var candidateDraft) &&
+                candidateDraft.PatientId == appt.PatientId &&
+                candidateDraft.ClinicId == appt.ClinicId)
             {
-                try
-                {
-                    clinicDto = System.Text.Json.JsonSerializer.Deserialize<ClinicAppointmentSnapshotDto>(
-                        appt.RawJson,
-                        new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                }
-                catch
-                {
-                    // Ignore malformed rawJson fallback
-                }
+                linkedDraft = candidateDraft;
             }
+
+            var resolvedProvider = AppointmentProviderResolver.ResolveProviderSnapshot(
+                appt.ProviderId,
+                appt.Status,
+                clinic?.HealthcareProviders,
+                clinicDto,
+                linkedDraft);
+
+            var effectiveServiceType = appt.ServiceType ?? clinicDto?.ServiceType;
+            var isTeleconsult =
+                clinicDto?.IsTeleconsult == true ||
+                string.Equals(clinicDto?.AppointmentType, "Teleconsult", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(effectiveServiceType, "Teleconsult", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(effectiveServiceType, "Teleconsultation", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(effectiveServiceType, "virtual", StringComparison.OrdinalIgnoreCase);
 
             dtos.Add(new AppointmentDto(
                 appt.Id,
                 appt.ClinicId,
                 clinic?.Name ?? clinicDto?.ClinicName ?? "Unknown Clinic",
-                new AppointmentProviderSnapshot(
-                    appt.ProviderId,
-                    provider?.Name ?? clinicDto?.Provider?.Name ?? "Unknown Provider",
-                    provider?.Specialty ?? clinicDto?.Provider?.Specialty,
-                    provider?.AvatarUrl ?? clinicDto?.Provider?.AvatarUrl
-                ),
-                appt.ServiceType ?? clinicDto?.ServiceType,
+                resolvedProvider,
+                effectiveServiceType,
                 appt.ScheduledAt.ToString("O"),
                 appt.DurationMinutes,
                 appt.Status.ToString(),
@@ -78,7 +105,12 @@ public sealed class GetAppointmentsQueryHandler
                 clinicDto?.ClinicalAssessment,
                 clinicDto?.DoctorPlan,
                 clinicDto?.PrescriptionsSummary,
-                clinicDto?.PrescriptionPublicVerificationUrl
+                clinicDto?.PrescriptionPublicVerificationUrl,
+                clinicDto?.AppointmentType ?? (isTeleconsult ? "Teleconsult" : "InPerson"),
+                isTeleconsult,
+                clinicDto?.CallId,
+                clinicDto?.PaymentPolicy,
+                clinicDto?.PaymentStatus
             ));
         }
 

@@ -178,9 +178,9 @@ export function deriveBrandPalette(
       routineBg: palette.teal[100],
       routineBorder: palette.teal[200],
       routineText: palette.teal[700],
-      primaryShadowSubtle: hexToRgba(defaultPrimary, 0.22),
-      primaryShadowSm: hexToRgba(defaultPrimary, 0.34),
-      primaryShadowMd: hexToRgba(defaultPrimary, 0.46),
+      primaryShadowSubtle: hexToRgba(defaultPrimary, 0.08),
+      primaryShadowSm: hexToRgba(defaultPrimary, 0.14),
+      primaryShadowMd: hexToRgba(defaultPrimary, 0.22),
     };
   }
 
@@ -214,9 +214,9 @@ export function deriveBrandPalette(
       routineBg: primaryLight,
       routineBorder: primaryBorder,
       routineText: primaryDark,
-      primaryShadowSubtle: hexToRgba(primary, 0.22),
-      primaryShadowSm: hexToRgba(primary, 0.34),
-      primaryShadowMd: hexToRgba(primary, 0.46),
+      primaryShadowSubtle: hexToRgba(primary, 0.08),
+      primaryShadowSm: hexToRgba(primary, 0.14),
+      primaryShadowMd: hexToRgba(primary, 0.22),
     };
   }
 
@@ -250,9 +250,9 @@ export function deriveBrandPalette(
     routineBg: primaryLight,
     routineBorder: primaryBorder,
     routineText: primaryDark,
-    primaryShadowSubtle: hexToRgba(primary, 0.28),
-    primaryShadowSm: hexToRgba(primary, 0.40),
-    primaryShadowMd: hexToRgba(primary, 0.52),
+    primaryShadowSubtle: hexToRgba(primary, 0.12),
+    primaryShadowSm: hexToRgba(primary, 0.18),
+    primaryShadowMd: hexToRgba(primary, 0.26),
   };
 }
 

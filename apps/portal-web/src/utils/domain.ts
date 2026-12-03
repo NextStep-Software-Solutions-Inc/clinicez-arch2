@@ -121,14 +121,16 @@ function extractCleanHostname(rawHost: string): string {
   return trimmed.split(":")[0].trim().replace(/^\.+|\.+$/g, "");
 }
 
-function isLocalOrIpHostname(host: string): boolean {
+export function isLocalOrIpHostname(host: string): boolean {
   if (!host) return true;
   if (
     host === "localhost" ||
+    host === "local" ||
     host === "127.0.0.1" ||
     host === "::1" ||
     host === "lvh.me" ||
     host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
     host.endsWith(".lvh.me") ||
     /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)
   ) {
@@ -158,7 +160,7 @@ function normalizeUrlPath(path: string = "/"): string {
  */
 export function getConsoleBaseDomain(explicitHostname?: string): string {
   const configured = process.env.NEXT_PUBLIC_BASE_DOMAIN?.trim().replace(/^\.+/, "");
-  if (configured) {
+  if (configured && !isLocalOrIpHostname(extractCleanHostname(configured))) {
     return configured;
   }
 
@@ -283,7 +285,7 @@ export function isTenantSubdomainHost(explicitHostname?: string): boolean {
 
   // If NEXT_PUBLIC_BASE_DOMAIN is configured and matches cleanHost suffix, extract single-label prefix
   const configuredBase = process.env.NEXT_PUBLIC_BASE_DOMAIN?.trim().toLowerCase().replace(/^\.+/, "");
-  if (configuredBase) {
+  if (configuredBase && !isLocalOrIpHostname(extractCleanHostname(configuredBase))) {
     if (cleanHost === configuredBase) {
       return false;
     }

@@ -31,7 +31,8 @@ public sealed record GuestTeleconsultVerifyResponse(
     [property: JsonPropertyName("clinicName")] string? ClinicName = null,
     [property: JsonPropertyName("clinicSupportPhone")] string? ClinicSupportPhone = null,
     [property: JsonPropertyName("clinicianName")] string? ClinicianName = null,
-    [property: JsonPropertyName("scheduledAtUtc")] DateTime? ScheduledAtUtc = null);
+    [property: JsonPropertyName("scheduledAtUtc")] DateTime? ScheduledAtUtc = null,
+    [property: JsonPropertyName("isClinicianAdmitted")] bool IsClinicianAdmitted = false);
 
 public sealed record GuestTeleconsultStatusResponse(
     [property: JsonPropertyName("status")] string Status,
@@ -42,7 +43,8 @@ public sealed record GuestTeleconsultStatusResponse(
     [property: JsonPropertyName("clinicName")] string? ClinicName = null,
     [property: JsonPropertyName("clinicSupportPhone")] string? ClinicSupportPhone = null,
     [property: JsonPropertyName("clinicianName")] string? ClinicianName = null,
-    [property: JsonPropertyName("scheduledAtUtc")] DateTime? ScheduledAtUtc = null);
+    [property: JsonPropertyName("scheduledAtUtc")] DateTime? ScheduledAtUtc = null,
+    [property: JsonPropertyName("isClinicianAdmitted")] bool IsClinicianAdmitted = false);
 
 public sealed class PublicGuestTeleconsultEndpoints : IEndpoint
 {
@@ -153,7 +155,8 @@ public sealed class PublicGuestTeleconsultEndpoints : IEndpoint
             ClinicName: invite.ClinicName,
             ClinicSupportPhone: invite.ClinicSupportPhone,
             ClinicianName: invite.ClinicianName,
-            ScheduledAtUtc: invite.ScheduledAtUtc);
+            ScheduledAtUtc: invite.ScheduledAtUtc,
+            IsClinicianAdmitted: invite.IsClinicianAdmitted);
 
         return Results.Ok(ApiResponse<GuestTeleconsultStatusResponse>.Success(response));
     }
@@ -191,7 +194,8 @@ public sealed class PublicGuestTeleconsultEndpoints : IEndpoint
                 ClinicName: result.ClinicName,
                 ClinicSupportPhone: result.ClinicSupportPhone,
                 ClinicianName: result.ClinicianName,
-                ScheduledAtUtc: result.ScheduledAtUtc);
+                ScheduledAtUtc: result.ScheduledAtUtc,
+                IsClinicianAdmitted: result.IsClinicianAdmitted);
 
             return Results.Ok(ApiResponse<GuestTeleconsultVerifyResponse>.Success(response));
         }

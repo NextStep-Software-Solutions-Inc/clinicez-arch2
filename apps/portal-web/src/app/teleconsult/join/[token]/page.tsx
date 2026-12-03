@@ -1,8 +1,29 @@
 import React from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
+import { currentUser } from "@clerk/nextjs/server";
 import { ShieldAlert, ArrowRight } from "lucide-react";
 import { TeleconsultGuestFlow } from "@/components/teleconsult/TeleconsultGuestFlow";
 import { preflightInviteOnServer } from "@/components/teleconsult/serverPreflight";
+
+async function resolveAuthenticatedUserName(): Promise<string | undefined> {
+  try {
+    const user = await currentUser();
+    if (!user) return undefined;
+    const full =
+      user.fullName?.trim() ||
+      [user.firstName, user.lastName].filter(Boolean).join(" ").trim();
+    return full || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const metadata: Metadata = {
+  title: "Join Video Visit | Clinic EZ",
+  description: "Secure patient video teleconsultation check-in and waiting room.",
+  robots: { index: false, follow: false },
+};
 
 function isMismatchedDocumentToken(token: string): boolean {
   const lower = token.toLowerCase();
@@ -75,12 +96,16 @@ export default async function TeleconsultTokenPage({
     );
   }
 
-  const initialPreflight = await preflightInviteOnServer(cleanToken);
+  const [initialPreflight, authenticatedUserName] = await Promise.all([
+    preflightInviteOnServer(cleanToken),
+    resolveAuthenticatedUserName(),
+  ]);
 
   return (
     <TeleconsultGuestFlow
       inviteToken={cleanToken}
       initialPreflight={initialPreflight}
+      authenticatedUserName={authenticatedUserName}
       clinicName={
         initialPreflight.outcome === "valid" && initialPreflight.clinicName
           ? initialPreflight.clinicName

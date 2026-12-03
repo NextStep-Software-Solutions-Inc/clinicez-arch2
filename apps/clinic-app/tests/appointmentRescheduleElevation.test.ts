@@ -194,7 +194,9 @@ describe('Elevated Appointment Reschedule & Inspection Confirmation Dialogs Suit
 
       expect(html).toContain('data-testid="appointment-reschedule-modal"');
       expect(html).toContain('data-testid="reschedule-title"');
-      expect(html).toContain('Reschedule for An, Ely');
+      expect(html).toContain('Reschedule appointment');
+      expect(html).toContain('data-testid="reschedule-subtitle"');
+      expect(html).toContain('An, Ely');
 
       // Official date picker input exists and has Manila local date
       expect(html).toContain('data-testid="reschedule-date-input"');

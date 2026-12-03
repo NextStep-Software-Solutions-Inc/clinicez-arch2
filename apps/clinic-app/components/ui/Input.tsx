@@ -1,17 +1,21 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   StyleSheet,
   TextInputProps,
+  StyleProp,
   ViewStyle,
   TextStyle,
   Pressable,
+  Platform,
 } from 'react-native';
 import ThemedText from './ThemedText';
 import { TextInput } from './Text';
 import { IconSlot, resolveIconName } from './Icon';
-import { theme } from '../../constants/theme';
+import { subscribeActiveTheme, theme } from '../../constants/theme';
 import { useUiDensity } from '../../context/UiDensityContext';
+
+export type InputValidationTone = 'default' | 'success' | 'warning' | 'error';
 
 export interface InputProps extends TextInputProps {
   label?: string;
@@ -19,15 +23,27 @@ export interface InputProps extends TextInputProps {
   labelTooltipAlign?: 'left' | 'right';
   error?: string;
   helperText?: string;
+  /** Optional custom status feedback node rendered below the input wrapper (overrides default error/helperText row). */
+  feedbackElement?: React.ReactNode;
+  /** Semantic border & background tint tone for validated domain inputs (e.g. PhilHealth PIN, date fields). */
+  validationTone?: InputValidationTone;
   disabled?: boolean;
   /** Web-native tooltip displayed on hover */
   title?: string;
   /** IconName (e.g. "search"). Legacy emoji glyphs are still resolved for old call sites. */
   leftIcon?: string;
+  /** Optional custom leading element rendered inside the input wrapper on its left edge (takes precedence over `leftIcon`). */
+  leftElement?: React.ReactNode;
   rightIcon?: string;
   onRightIconPress?: () => void;
-  containerStyle?: ViewStyle;
-  inputStyle?: TextStyle;
+  /** Optional interactive element rendered inside the input wrapper on its right edge. */
+  rightElement?: React.ReactNode;
+  /** Optional sibling action element (e.g. a primary Button) aligned inline beside the input wrapper box. */
+  rightAccessory?: React.ReactNode;
+  containerStyle?: StyleProp<ViewStyle>;
+  inputStyle?: StyleProp<TextStyle>;
+  /** Optional testID applied to the outer field container while keeping `testID` on the underlying TextInput. */
+  containerTestID?: string;
   required?: boolean;
   inputRef?: React.Ref<any>;
 }
@@ -38,12 +54,18 @@ export default function Input({
   labelTooltipAlign = 'left',
   error,
   helperText,
+  feedbackElement,
+  validationTone = 'default',
   disabled,
   leftIcon,
+  leftElement,
   rightIcon,
   onRightIconPress,
+  rightElement,
+  rightAccessory,
   containerStyle,
   inputStyle,
+  containerTestID,
   required,
   inputRef,
   onFocus,
@@ -53,10 +75,20 @@ export default function Input({
   ...rest
 }: InputProps) {
   const { multiplier } = useUiDensity();
+  const [themeVersion, setThemeVersion] = useState(0);
   const [isFocused, setIsFocused] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
+
+  useEffect(() => {
+    return subscribeActiveTheme(() => {
+      setThemeVersion((v) => v + 1);
+    });
+  }, []);
+
+  const styles = useMemo(() => createStyles(), [themeVersion]);
   const isEditable = disabled !== undefined ? !disabled : (editable ?? true);
+  const effectiveTone: InputValidationTone = error ? 'error' : validationTone;
 
   const densityWrapperStyle =
     multiplier !== 1
@@ -76,14 +108,76 @@ export default function Input({
         }
       : null;
 
+  const inputBox = (
+    <View
+      {...({
+        onMouseEnter: () => setIsHovered(true),
+        onMouseLeave: () => setIsHovered(false),
+        ...(title ? { title } : {}),
+      } as any)}
+      style={[
+        styles.inputWrapper,
+        rightAccessory ? styles.inputWrapperFlex : null,
+        densityWrapperStyle,
+        isHovered && !isFocused && isEditable && effectiveTone === 'default' ? styles.inputHovered : null,
+        effectiveTone === 'success' ? styles.inputSuccess : null,
+        effectiveTone === 'warning' ? styles.inputWarning : null,
+        isFocused && effectiveTone !== 'error' ? styles.inputFocused : null,
+        !isEditable ? styles.inputDisabled : null,
+        effectiveTone === 'error' ? styles.inputError : null,
+        rest.multiline ? styles.inputMultiline : null,
+      ]}
+    >
+      {leftElement ? (
+        <View style={styles.leftIcon}>{leftElement}</View>
+      ) : resolveIconName(leftIcon) ? (
+        <View style={styles.leftIcon}>
+          <IconSlot
+            value={leftIcon}
+            size={theme.sizes.iconSm}
+            color={isFocused && effectiveTone !== 'error' ? theme.colors.primary : theme.colors.textMuted}
+          />
+        </View>
+      ) : null}
+
+      <TextInput
+        ref={inputRef}
+        editable={isEditable}
+        style={[styles.input, densityInputStyle, inputStyle]}
+        placeholderTextColor={theme.colors.textLight}
+        onFocus={(e) => {
+          setIsFocused(true);
+          onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setIsFocused(false);
+          onBlur?.(e);
+        }}
+        {...(title ? { title } : {})}
+        {...rest}
+      />
+
+      {rightElement ? (
+        <View style={styles.rightElement}>{rightElement}</View>
+      ) : resolveIconName(rightIcon) ? (
+        <Pressable onPress={onRightIconPress} style={styles.rightIconBtn} hitSlop={theme.spacing.sm}>
+          <IconSlot value={rightIcon} size={theme.sizes.iconSm} color={theme.colors.textMuted} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+
   return (
-    <View style={[styles.container, showTooltip ? styles.containerTooltipActive : null, containerStyle]}>
+    <View
+      testID={containerTestID}
+      style={[styles.container, showTooltip ? styles.containerTooltipActive : null, containerStyle]}
+    >
       {label ? (
         labelTooltip ? (
           <View style={styles.labelRow}>
-            <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.labelInline}>
+            <ThemedText variant="caption" color={theme.colors.textSecondary} style={[styles.labelInline, styles.labelMedium]}>
               {label}
-              {required ? <ThemedText variant="captionBold" color={theme.colors.emergency}> *</ThemedText> : null}
+              {required ? <ThemedText variant="caption" color={theme.colors.emergency}> *</ThemedText> : null}
             </ThemedText>
             <View style={styles.tooltipAnchor}>
               <Pressable
@@ -117,7 +211,7 @@ export default function Input({
                     labelTooltipAlign === 'right' ? styles.tooltipPopoverRight : styles.tooltipPopoverLeft,
                   ]}
                 >
-                  <ThemedText variant="caption" color={theme.colors.textInverted}>
+                  <ThemedText variant="caption" color={theme.colors.tooltipText}>
                     {labelTooltip}
                   </ThemedText>
                 </View>
@@ -125,64 +219,25 @@ export default function Input({
             </View>
           </View>
         ) : (
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.label}>
+          <ThemedText variant="caption" color={theme.colors.textSecondary} style={[styles.label, styles.labelMedium]}>
             {label}
-            {required ? <ThemedText variant="captionBold" color={theme.colors.emergency}> *</ThemedText> : null}
+            {required ? <ThemedText variant="caption" color={theme.colors.emergency}> *</ThemedText> : null}
           </ThemedText>
         )
       ) : null}
 
-      <View
-        {...({
-          onMouseEnter: () => setIsHovered(true),
-          onMouseLeave: () => setIsHovered(false),
-          ...(title ? { title } : {}),
-        } as any)}
-        style={[
-          styles.inputWrapper,
-          densityWrapperStyle,
-          isHovered && !isFocused && !disabled && !error ? styles.inputHovered : null,
-          isFocused && styles.inputFocused,
-          disabled ? styles.inputDisabled : null,
-          error ? styles.inputError : null,
-          rest.multiline ? styles.inputMultiline : null,
-        ]}
-      >
-        {resolveIconName(leftIcon) ? (
-          <View style={styles.leftIcon}>
-            <IconSlot
-              value={leftIcon}
-              size={theme.sizes.iconSm}
-              color={isFocused && !error ? theme.colors.primary : theme.colors.textMuted}
-            />
-          </View>
-        ) : null}
+      {rightAccessory ? (
+        <View style={styles.inputAccessoryRow}>
+          {inputBox}
+          {rightAccessory}
+        </View>
+      ) : (
+        inputBox
+      )}
 
-        <TextInput
-          ref={inputRef}
-          editable={isEditable}
-          style={[styles.input, densityInputStyle, inputStyle]}
-          placeholderTextColor={theme.colors.textLight}
-          onFocus={(e) => {
-            setIsFocused(true);
-            onFocus?.(e);
-          }}
-          onBlur={(e) => {
-            setIsFocused(false);
-            onBlur?.(e);
-          }}
-          {...(title ? { title } : {})}
-          {...rest}
-        />
-
-        {resolveIconName(rightIcon) ? (
-          <Pressable onPress={onRightIconPress} style={styles.rightIconBtn} hitSlop={theme.spacing.sm}>
-            <IconSlot value={rightIcon} size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-          </Pressable>
-        ) : null}
-      </View>
-
-      {error ? (
+      {feedbackElement !== undefined ? (
+        feedbackElement
+      ) : error ? (
         <View style={styles.feedbackRow}>
           <IconSlot value="alertCircle" size={theme.fontSizes.xs} color={theme.colors.emergency} />
           <ThemedText variant="caption" color={theme.colors.emergency}>
@@ -198,7 +253,8 @@ export default function Input({
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles() {
+  return StyleSheet.create({
   container: {
     gap: theme.spacing.xs,
   },
@@ -218,6 +274,9 @@ const styles = StyleSheet.create({
   labelInline: {
     flexShrink: 1,
   },
+  labelMedium: {
+    fontWeight: '500',
+  },
   tooltipAnchor: {
     position: 'relative',
     justifyContent: 'center',
@@ -233,7 +292,9 @@ const styles = StyleSheet.create({
     bottom: '100%',
     marginBottom: theme.spacing.xs,
     width: 248,
-    backgroundColor: theme.colors.surfaceInverse,
+    backgroundColor: theme.colors.tooltipBg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.tooltipBorder,
     borderRadius: theme.radii.md,
     paddingHorizontal: theme.spacing.sm,
     paddingVertical: theme.spacing.xs,
@@ -246,6 +307,16 @@ const styles = StyleSheet.create({
   tooltipPopoverRight: {
     right: 0,
   },
+  inputAccessoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    flexWrap: 'wrap',
+  },
+  inputWrapperFlex: {
+    flex: 1,
+    minWidth: 200,
+  },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -256,6 +327,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.spacing.md,
     minHeight: theme.sizes.controlMd,
     overflow: 'hidden',
+    ...(Platform.OS === 'web'
+      ? ({
+          transition: 'border-color 130ms cubic-bezier(0.2, 0, 0, 1), box-shadow 130ms cubic-bezier(0.2, 0, 0, 1), background-color 130ms ease',
+        } as any)
+      : {}),
   },
   inputMultiline: {
     minHeight: theme.sizes.controlLg + theme.sizes.controlMd,
@@ -265,9 +341,21 @@ const styles = StyleSheet.create({
   inputHovered: {
     borderColor: theme.colors.primaryBorder,
   },
+  inputSuccess: {
+    borderColor: theme.colors.successBorder,
+  },
+  inputWarning: {
+    borderColor: theme.colors.warning,
+    backgroundColor: theme.colors.warningBg,
+  },
   inputFocused: {
     borderColor: theme.colors.primary,
     backgroundColor: theme.colors.surface,
+    ...(Platform.OS === 'web'
+      ? ({
+          boxShadow: `0 0 0 2px ${theme.colors.primaryLight}`,
+        } as any)
+      : {}),
   },
   inputDisabled: {
     opacity: 0.6,
@@ -276,13 +364,27 @@ const styles = StyleSheet.create({
   inputError: {
     borderColor: theme.colors.emergency,
     backgroundColor: theme.colors.emergencySubtle,
+    ...(Platform.OS === 'web'
+      ? ({
+          boxShadow: `0 0 0 2px ${theme.colors.emergencyBg}`,
+        } as any)
+      : {}),
   },
   leftIcon: {
     marginRight: theme.spacing.sm,
+    flexShrink: 0,
   },
   rightIconBtn: {
     padding: theme.spacing.xs,
     marginLeft: theme.spacing.sm,
+    flexShrink: 0,
+  },
+  rightElement: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    marginLeft: theme.spacing.sm,
+    flexShrink: 0,
   },
   input: {
     flex: 1,
@@ -290,6 +392,12 @@ const styles = StyleSheet.create({
     color: theme.colors.text,
     fontSize: theme.fontSizes.md,
     paddingVertical: theme.spacing.sm,
+    ...(Platform.OS === 'web'
+      ? ({
+          outlineStyle: 'none',
+          outlineWidth: 0,
+        } as any)
+      : {}),
   },
   feedbackRow: {
     flexDirection: 'row',
@@ -300,4 +408,5 @@ const styles = StyleSheet.create({
   feedback: {
     marginLeft: 2,
   },
-});
+  });
+}

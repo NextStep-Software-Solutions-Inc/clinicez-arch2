@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.DTOs;
 using ClinicEz.Clinic.Application.Common.Interfaces;
+using ClinicEz.Clinic.Application.Features.Staff;
 using ClinicEz.Clinic.Infrastructure.Messaging;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interoperability;
@@ -38,12 +39,16 @@ public sealed class PatientAppointmentPublisher : IPatientAppointmentPublisher
             return false;
         }
 
+        var clinicNameFallback = !string.IsNullOrWhiteSpace(address.Clinic.ClinicName)
+            ? address.Clinic.ClinicName.Trim()
+            : "Clinic";
+
         var updated = new ClinicAppointmentUpdatedEvent
         {
             ClinicId = payload.ClinicId,
             TenantId = address.Clinic.TenantId,
             PatientId = address.SyncPatientId,
-            Appointments = payload.Appointments.Select(ToSnapshot).ToList()
+            Appointments = payload.Appointments.Select(a => ToSnapshot(a, clinicNameFallback)).ToList()
         };
 
         var firstId = payload.Appointments.Count > 0 ? payload.Appointments[0].Id : null;
@@ -53,17 +58,17 @@ public sealed class PatientAppointmentPublisher : IPatientAppointmentPublisher
         return true;
     }
 
-    private static ClinicAppointmentSnapshotDto ToSnapshot(ClinicAppointmentWebhookDto a) => new()
+    private static ClinicAppointmentSnapshotDto ToSnapshot(ClinicAppointmentWebhookDto a, string clinicNameFallback) => new()
     {
         Id = a.Id,
         ClinicId = a.ClinicId,
-        ClinicName = a.ClinicName,
+        ClinicName = !string.IsNullOrWhiteSpace(a.ClinicName) ? a.ClinicName : clinicNameFallback,
         Provider = new ClinicAppointmentProviderDto
         {
             Id = a.Provider.Id,
             Name = a.Provider.Name,
             Specialty = a.Provider.Specialty,
-            AvatarUrl = a.Provider.AvatarUrl
+            AvatarUrl = StaffAvatarUrlResolver.ResolveForPublicDirectory(a.Provider.AvatarUrl)
         },
         ServiceType = a.ServiceType,
         ScheduledAt = a.ScheduledAt,
@@ -76,6 +81,11 @@ public sealed class PatientAppointmentPublisher : IPatientAppointmentPublisher
         DoctorPlan = a.DoctorPlan,
         PrescriptionsSummary = a.PrescriptionsSummary,
         PrescriptionPublicVerificationUrl = a.PrescriptionPublicVerificationUrl,
-        DraftId = a.DraftId
+        DraftId = a.DraftId,
+        AppointmentType = a.AppointmentType,
+        IsTeleconsult = a.IsTeleconsult,
+        CallId = a.CallId,
+        PaymentPolicy = a.PaymentPolicy,
+        PaymentStatus = a.PaymentStatus
     };
 }

@@ -629,7 +629,8 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       expect(nativeShareTriggered).toBe(true);
 
       const nativeText = getTextContent(nativeHarness.result.current);
-      expect(nativeText).toContain(inviteUrl);
+      expect(nativeText).not.toContain(inviteUrl);
+      expect(nativeText).toContain('Link copied');
       nativeHarness.unmount();
 
       let webShareTriggered = false;
@@ -684,18 +685,31 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         ['Postpaid', 'Unpaid', 'Postpaid — Admission Cleared'],
         ['Exempt', 'Exempt', 'Exempt — Admission Cleared'],
       ] as const) {
-        const nativeHarness = createHookHarness(() =>
+        // Clinician native waiting room omits redundant cleared status banner (only warns when Prepaid+Unpaid blocks admission)
+        const nativeStaffHarness = createHookHarness(() =>
           NativeCallWaitingRoom({
             ...baseNativeProps,
             paymentPolicy: policy,
             paymentStatus: status,
           })
         );
-        const nativeText = getTextContent(nativeHarness.result.current);
-        expect(nativeText).toContain(expectedTitle);
-        expect(nativeText).toContain('Call Recording');
-        expect(nativeText).not.toContain('RA 10173');
-        nativeHarness.unmount();
+        const nativeStaffText = getTextContent(nativeStaffHarness.result.current);
+        expect(nativeStaffText).not.toContain(expectedTitle);
+        expect(nativeStaffText).toContain('Call Recording');
+        expect(nativeStaffText).not.toContain('RA 10173');
+        nativeStaffHarness.unmount();
+
+        // Patient native waiting room still surfaces clear payment readiness copy
+        const nativePatientHarness = createHookHarness(() =>
+          NativeCallWaitingRoom({
+            ...baseNativeProps,
+            userRole: 'Patient',
+            paymentPolicy: policy,
+            paymentStatus: status,
+          })
+        );
+        expect(getTextContent(nativePatientHarness.result.current)).toContain(expectedTitle);
+        nativePatientHarness.unmount();
 
         const webHarness = createHookHarness(() =>
           WebCallWaitingRoom({
@@ -1067,13 +1081,27 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         ])
       );
 
+      nativeHarness.unmount();
+
+      // Patient native cleared banner still reacts dynamically to brand colors and shadows
+      const nativePatientHarness = createHookHarness(() =>
+        NativeCallWaitingRoom({
+          ...baseNativeProps,
+          userRole: 'Patient',
+          paymentPolicy: 'Exempt',
+          paymentStatus: 'Exempt',
+          isReadyToAdmit: true,
+          colors: roseColors,
+          shadows: nativeShadows,
+        })
+      );
       const nativeClearedBannerTitle = findElement(
-        nativeHarness.result.current,
+        nativePatientHarness.result.current,
         (el) => el.props?.style && el.props?.children === 'Exempt — Admission Cleared'
       );
       expect(nativeClearedBannerTitle.props.style).toMatchObject({ color: '#9F1239' });
       const nativeClearedBannerCard = findElement(
-        nativeHarness.result.current,
+        nativePatientHarness.result.current,
         (el) =>
           el.props?.style?.backgroundColor === '#FFF1F2' &&
           el.props?.style?.borderColor === '#FECDD3' &&
@@ -1085,7 +1113,7 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         borderColor: '#FECDD3',
         shadowColor: 'rgba(225, 29, 72, 0.22)',
       });
-      nativeHarness.unmount();
+      nativePatientHarness.unmount();
 
       // 2. Web explicit brand theme + disabled CTA drops shadow to 'none'
       const webHarness = createHookHarness(() =>

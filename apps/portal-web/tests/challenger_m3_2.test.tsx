@@ -99,7 +99,7 @@ describe("Challenger M3.2 Adversarial Probes: Existing User Fast-Track & Profile
   });
 
   describe("Probe 2: Universal Link / Deep Link Fast Check-In Banner", () => {
-    test("2.1: Renders clinicez://join/{code} smart banner when joinCode is provided", () => {
+    test("2.1: Renders clinicez://join?code={code} smart banner when joinCode is provided", () => {
       const testCode = "HEALTH-2026";
       const html = renderToString(
         <JoinClient
@@ -112,7 +112,7 @@ describe("Challenger M3.2 Adversarial Probes: Existing User Fast-Track & Profile
       );
 
       expect(html).toContain('data-testid="deep-link-smart-banner"');
-      expect(html).toContain(`href="clinicez://join/${testCode}"`);
+      expect(html).toContain(`href="clinicez://join?code=${testCode}"`);
       expect(html).toContain("Have the Clinic EZ Patient App?");
       expect(html).toContain("1-Tap Mobile Check-In");
     });
@@ -129,7 +129,7 @@ describe("Challenger M3.2 Adversarial Probes: Existing User Fast-Track & Profile
       );
 
       expect(html).not.toContain('data-testid="deep-link-smart-banner"');
-      expect(html).not.toContain("clinicez://join/");
+      expect(html).not.toContain("clinicez://join");
     });
 
     test("2.3: Uppercases lowercase initial join codes in deep link URI", () => {
@@ -143,7 +143,7 @@ describe("Challenger M3.2 Adversarial Probes: Existing User Fast-Track & Profile
         />
       );
 
-      expect(html).toContain('href="clinicez://join/TEST-CODE-LOWERCASE"');
+      expect(html).toContain('href="clinicez://join?code=TEST-CODE-LOWERCASE"');
     });
 
     test("2.4: URL-encodes special characters in deep link joinCode", () => {
@@ -158,7 +158,7 @@ describe("Challenger M3.2 Adversarial Probes: Existing User Fast-Track & Profile
         />
       );
 
-      expect(html).toContain(`href="clinicez://join/${encodeURIComponent(specialCode)}"`);
+      expect(html).toContain(`href="clinicez://join?code=${encodeURIComponent(specialCode)}"`);
     });
   });
 

@@ -6,8 +6,25 @@ import { renderToStaticMarkup } from 'react-dom/server';
 (globalThis as any).__DEV__ = true;
 
 // Mock React Native modules for Bun environment
+let mockWindowWidth = 1024;
 const createMockComponent = (name: string) => {
-  const Comp = ({ children }: any) => React.createElement('div', { 'data-component': name }, children);
+  const Comp = ({ children, style, testID, accessibilityRole }: any) => {
+    const flatStyle = Array.isArray(style)
+      ? Object.assign({}, ...style.flat(Infinity).filter(Boolean))
+      : typeof style === 'object' && style !== null
+        ? style
+        : undefined;
+    return React.createElement(
+      'div',
+      {
+        'data-component': name,
+        ...(testID ? { 'data-testid': testID } : {}),
+        ...(accessibilityRole ? { role: accessibilityRole } : {}),
+        ...(flatStyle?.flexDirection ? { 'data-flex-direction': flatStyle.flexDirection } : {}),
+      },
+      children
+    );
+  };
   Comp.displayName = name;
   return Comp;
 };
@@ -30,10 +47,10 @@ mock.module('react-native', () => ({
   TouchableHighlight: createMockComponent('TouchableHighlight'),
   Image: createMockComponent('Image'),
   Dimensions: {
-    get: () => ({ width: 1024, height: 768 }),
+    get: () => ({ width: mockWindowWidth, height: 768 }),
     addEventListener: () => ({ remove: () => {} }),
   },
-  useWindowDimensions: () => ({ width: 1024, height: 768 }),
+  useWindowDimensions: () => ({ width: mockWindowWidth, height: 768 }),
   Keyboard: { dismiss: () => {}, addListener: () => ({ remove: () => {} }) },
   AppState: { addEventListener: () => ({ remove: () => {} }) },
   Platform: { OS: 'web', select: (obj: any) => obj.web ?? obj.default },
@@ -131,6 +148,9 @@ mock.module('../services/clinicService', () => {
   return {
     ...original,
     clinicService: original,
+    formatClinicDate: (d: unknown) => String(d ?? ''),
+    formatClinicTime: (d: unknown) => String(d ?? ''),
+    formatClinicDateTime: (d: unknown) => String(d ?? ''),
   };
 });
 
@@ -158,6 +178,7 @@ const { default: IssueReferralLetterModal } = await import('../components/patien
 
 describe('IssueReferralLetterModal Unit Tests (Issue #167)', () => {
   beforeEach(() => {
+    mockWindowWidth = 1024;
     lastPostUrl = '';
     lastPostPayload = null;
     mockPostResponse = null;
@@ -184,27 +205,59 @@ describe('IssueReferralLetterModal Unit Tests (Issue #167)', () => {
         patient: mockPatient,
       })
     );
+    const plainText = markup.replace(/<[^>]+>/g, '');
 
     expect(markup).toContain('Issue Referral Letter');
     expect(markup).toContain('Juan Luna');
     expect(markup).toContain('Referring Physician');
     expect(markup).toContain('Receiving Facility &amp; Department');
-    expect(markup).toContain('Receiving Facility *');
-    expect(markup).toContain('Department / Specialty *');
+    expect(plainText).toContain('Receiving Facility *');
+    expect(plainText).toContain('Department / Specialty *');
     expect(markup).toContain('Clinical Urgency');
     expect(markup).toContain('Routine');
     expect(markup).toContain('Urgent');
     expect(markup).toContain('Emergency (STAT)');
     expect(markup).toContain('Clinical Evaluation &amp; Reason');
-    expect(markup).toContain('Provisional Diagnosis / Assessment *');
-    expect(markup).toContain('Reason for Referral *');
-    expect(markup).toContain('Clinical Summary / Findings *');
+    expect(plainText).toContain('Provisional Diagnosis / Assessment *');
+    expect(plainText).toContain('Reason for Referral *');
+    expect(plainText).toContain('Clinical Summary / Findings *');
     expect(markup).toContain('Cancel');
     expect(markup).toContain('Dr. Rizal');
+    expect(markup).toContain('lucide-send');
+    expect(markup).toContain('data-testid="referral-urgency-emergency"');
+    expect(markup).toContain('role="radio"');
   });
 
   test('2. Exports from patient components index correctly', async () => {
     const indexExports = await import('../components/patient');
     expect(indexExports.IssueReferralLetterModal).toBeDefined();
+  });
+
+  test('3. Stacks Receiving Facility and Department vertically on compact mobile viewports (<768px)', () => {
+    mockWindowWidth = 1024;
+    const desktopMarkup = renderToStaticMarkup(
+      React.createElement(IssueReferralLetterModal, {
+        visible: true,
+        onClose: () => {},
+        patient: mockPatient,
+      })
+    );
+    const desktopInputIdx = desktopMarkup.indexOf('data-testid="referral-receiving-facility-input"');
+    expect(desktopInputIdx).toBeGreaterThan(-1);
+    const desktopRowSlice = desktopMarkup.slice(Math.max(0, desktopInputIdx - 320), desktopInputIdx);
+    expect(desktopRowSlice).toContain('data-flex-direction="row"');
+
+    mockWindowWidth = 390;
+    const compactMarkup = renderToStaticMarkup(
+      React.createElement(IssueReferralLetterModal, {
+        visible: true,
+        onClose: () => {},
+        patient: mockPatient,
+      })
+    );
+    const compactInputIdx = compactMarkup.indexOf('data-testid="referral-receiving-facility-input"');
+    expect(compactInputIdx).toBeGreaterThan(-1);
+    const compactRowSlice = compactMarkup.slice(Math.max(0, compactInputIdx - 320), compactInputIdx);
+    expect(compactRowSlice).toContain('data-flex-direction="column"');
   });
 });

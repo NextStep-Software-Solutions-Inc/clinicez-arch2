@@ -41,12 +41,15 @@ public sealed record StoredGuestInvite(
     public bool IsRevoked { get; set; } = false;
     public string? RevokedReason { get; set; }
     public DateTime? RevokedAtUtc { get; set; }
+    public bool IsClinicianAdmitted { get; set; } = false;
+    public DateTime? AdmittedAtUtc { get; set; }
 }
 
 public sealed partial class GuestVerificationService : IGuestVerificationService
 {
     private static readonly ConcurrentDictionary<string, StoredGuestInvite> InvitesByTokenHash = new();
     private static readonly ConcurrentDictionary<Guid, StoredGuestInvite> InvitesById = new();
+    private static readonly ConcurrentDictionary<Guid, DateTime> AdmittedCallIds = new();
 
     private readonly IInteropPublisher _publisher;
     private readonly IConfiguration _configuration;
@@ -105,7 +108,8 @@ public sealed partial class GuestVerificationService : IGuestVerificationService
         string? clinicSupportPhone = null,
         string? clinicianName = null,
         DateTime? scheduledAtUtc = null,
-        string? encryptedGuestContext = null)
+        string? encryptedGuestContext = null,
+        bool isClinicianAdmitted = false)
     {
         var stored = new StoredGuestInvite(
             inviteId,
@@ -122,10 +126,23 @@ public sealed partial class GuestVerificationService : IGuestVerificationService
             scheduledAtUtc,
             encryptedGuestContext);
 
-        if (InvitesById.TryGetValue(inviteId, out var previous) &&
-            !string.Equals(previous.InviteTokenHash, stored.InviteTokenHash, StringComparison.OrdinalIgnoreCase))
+        var alreadyAdmitted = isClinicianAdmitted || AdmittedCallIds.TryGetValue(callId, out _);
+        if (InvitesById.TryGetValue(inviteId, out var previous))
         {
-            InvitesByTokenHash.TryRemove(previous.InviteTokenHash, out _);
+            if (previous.IsClinicianAdmitted)
+            {
+                alreadyAdmitted = true;
+            }
+            if (!string.Equals(previous.InviteTokenHash, stored.InviteTokenHash, StringComparison.OrdinalIgnoreCase))
+            {
+                InvitesByTokenHash.TryRemove(previous.InviteTokenHash, out _);
+            }
+        }
+
+        if (alreadyAdmitted)
+        {
+            stored.IsClinicianAdmitted = true;
+            stored.AdmittedAtUtc = AdmittedCallIds.TryGetValue(callId, out var admittedAt) ? admittedAt : DateTime.UtcNow;
         }
 
         InvitesByTokenHash[stored.InviteTokenHash] = stored;
@@ -147,7 +164,8 @@ public sealed partial class GuestVerificationService : IGuestVerificationService
         string? clinicSupportPhone,
         string? clinicianName,
         DateTime? scheduledAtUtc,
-        string? encryptedGuestContext) =>
+        string? encryptedGuestContext,
+        bool isClinicianAdmitted) =>
         RegisterPreHashedInvite(
             inviteId,
             tenantId,
@@ -161,13 +179,36 @@ public sealed partial class GuestVerificationService : IGuestVerificationService
             clinicSupportPhone,
             clinicianName,
             scheduledAtUtc,
-            encryptedGuestContext);
+            encryptedGuestContext,
+            isClinicianAdmitted);
+
+    /// <summary>
+    /// Marks guest invites associated with a call session as clinician-admitted so the guest waiting room unlocks Join Video Call.
+    /// </summary>
+    public static bool MarkInviteAdmittedByCall(Guid callId, DateTime? admittedAtUtc = null)
+    {
+        var effectiveAt = admittedAtUtc ?? DateTime.UtcNow;
+        AdmittedCallIds[callId] = effectiveAt;
+        var found = false;
+        foreach (var invite in InvitesById.Values.Where(i => i.CallId == callId))
+        {
+            invite.IsClinicianAdmitted = true;
+            invite.AdmittedAtUtc ??= effectiveAt;
+            found = true;
+        }
+        return found;
+    }
+
+    /// <inheritdoc />
+    bool IGuestVerificationService.MarkInviteAdmittedByCall(Guid callId, DateTime? admittedAtUtc) =>
+        MarkInviteAdmittedByCall(callId, admittedAtUtc);
 
     /// <summary>
     /// Revokes active guest invites associated with a call session upon explicit call termination.
     /// </summary>
     public static bool RevokeInviteByCall(Guid callId, string? reason = null, DateTime? revokedAtUtc = null)
     {
+        AdmittedCallIds.TryRemove(callId, out _);
         var found = false;
         foreach (var invite in InvitesById.Values.Where(i => i.CallId == callId))
         {
@@ -201,6 +242,7 @@ public sealed partial class GuestVerificationService : IGuestVerificationService
     {
         InvitesByTokenHash.Clear();
         InvitesById.Clear();
+        AdmittedCallIds.Clear();
     }
 
     public async Task<GuestVerificationResult> VerifyGuestAsync(
@@ -403,7 +445,8 @@ public sealed partial class GuestVerificationService : IGuestVerificationService
             ClinicName: invite.ClinicName,
             ClinicSupportPhone: invite.ClinicSupportPhone,
             ClinicianName: invite.ClinicianName,
-            ScheduledAtUtc: invite.ScheduledAtUtc);
+            ScheduledAtUtc: invite.ScheduledAtUtc,
+            IsClinicianAdmitted: invite.IsClinicianAdmitted);
     }
 
     private string MintLiveKitGuestToken(string roomName, string guestIdentity)

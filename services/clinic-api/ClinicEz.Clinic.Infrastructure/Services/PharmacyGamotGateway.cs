@@ -49,7 +49,7 @@ public sealed class PharmacyGamotGateway : IPharmacyGamotGateway
     {
         if (_pharmacyFacilityId is null)
         {
-            return Failure(503, "GAMOT is not available: no pharmacy is configured for this clinic. Set Gamot:PharmacyFacilityId.");
+            return Failure(503, "GAMOT is not available: no pharmacy is configured for this clinic. Please contact your clinic administrator.");
         }
 
         var clinic = await _identity.GetAsync(ct);

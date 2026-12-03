@@ -1,11 +1,13 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import {
   View,
   StyleSheet,
   ScrollView,
   Pressable,
+  Platform,
 } from 'react-native';
 import { theme } from '../../../constants/theme';
+import { ensureChartMotionStyles } from '../chartMotion';
 import {
   ThemedText,
   Badge,
@@ -13,12 +15,21 @@ import {
   Button,
 } from '../../ui';
 import type { IconName } from '../../ui/Icon';
+import type { TabOption } from '../../ui/Tabs';
 import { useBreakpoint } from '../../../utils/useBreakpoint';
 import { formatCompressedLongAge } from '../../../utils/age';
 import { formatPhilHealthPin, formatBloodTypeLabel } from '../PatientSummarySpine';
+import { selectLatestMeasuredVitals } from '../vitalsSelector';
+import { formatVitalsRecordedTimestamp } from '../../../services/clinicService';
 import ChartLayoutSwitcher from '../ChartLayoutSwitcher';
 import ChartTabContentView from '../ChartTabContentView';
-import type { ChartLayoutProps, ChartTab } from '../types';
+import { PatientAvatar } from '../../patient/PatientAvatar';
+import {
+  CHART_TABS,
+  DENTAL_CHART_TAB,
+  type ChartLayoutProps,
+  type ChartTab,
+} from '../types';
 
 interface NavItemMeta {
   tab: ChartTab;
@@ -27,54 +38,39 @@ interface NavItemMeta {
   getCount?: (chart: any, attachments?: any[]) => number | undefined;
 }
 
-const SPLIT_NAV_ITEMS: readonly NavItemMeta[] = [
-  { tab: 'summary', label: 'Executive Summary', icon: 'dashboard' },
-  {
-    tab: 'encounters',
-    label: 'Encounters Timeline',
-    icon: 'consultations',
-    getCount: (chart) => chart?.consultations?.length,
-  },
-  {
-    tab: 'diagnostics',
-    label: 'Diagnostic Labs',
-    icon: 'lab',
-    getCount: (chart) => chart?.labOrdersHistory?.length,
-  },
-  {
-    tab: 'procedures',
-    label: 'Nursing Procedures',
-    icon: 'activity',
-    getCount: (chart) => chart?.proceduresHistory?.length,
-  },
-  {
-    tab: 'immunizations',
-    label: 'Vaccines & Immunization',
-    icon: 'syringe',
-    getCount: (chart) => chart?.immunizations?.length,
-  },
-  { tab: 'profiles', label: 'Health Profiles', icon: 'clipboard' },
-  {
-    tab: 'vault',
-    label: 'Doc Vault',
-    icon: 'folder',
-    getCount: (_, attachments) => attachments?.length,
-  },
-  {
-    tab: 'documents',
-    label: 'Admin Vault',
-    icon: 'scroll',
-    getCount: (chart) =>
-      ((chart?.medicalCertificates?.length ?? 0) + (chart?.referralLetters?.length ?? 0)) || undefined,
-  },
-] as const;
-
-export const DENTAL_NAV_ITEM: NavItemMeta = {
-  tab: 'dental',
-  label: 'Dental Chart',
-  icon: 'medical',
-  getCount: (chart) => chart?.dentalTeeth?.length || chart?.dentalChart?.teeth?.length,
+const SPLIT_NAV_LONG_LABELS: Partial<Record<ChartTab, string>> = {
+  summary: 'Executive Summary',
+  vitals: 'Vitals & Exams',
+  encounters: 'Encounters Timeline',
+  diagnostics: 'Diagnostic Labs',
+  procedures: 'Nursing Procedures',
+  immunizations: 'Vaccines & Immunization',
 };
+
+const SPLIT_NAV_COUNTS: Partial<
+  Record<ChartTab, (chart: any, attachments?: any[]) => number | undefined>
+> = {
+  vitals: (chart) => chart?.vitalsHistory?.length,
+  encounters: (chart) => chart?.consultations?.length,
+  diagnostics: (chart) => chart?.labOrdersHistory?.length,
+  procedures: (chart) => chart?.proceduresHistory?.length,
+  immunizations: (chart) => chart?.immunizations?.length,
+  vault: (_, attachments) => attachments?.length,
+  documents: (chart) =>
+    ((chart?.medicalCertificates?.length ?? 0) + (chart?.referralLetters?.length ?? 0)) || undefined,
+  dental: (chart) => chart?.dentalTeeth?.length || chart?.dentalChart?.teeth?.length,
+};
+
+function toSplitNavItem(option: TabOption<ChartTab>): NavItemMeta {
+  return {
+    tab: option.value,
+    label: SPLIT_NAV_LONG_LABELS[option.value] ?? option.label,
+    icon: option.icon ?? 'folder',
+    getCount: SPLIT_NAV_COUNTS[option.value],
+  };
+}
+
+export const DENTAL_NAV_ITEM: NavItemMeta = toSplitNavItem(DENTAL_CHART_TAB);
 
 export default function SplitPaneChartLayout(props: ChartLayoutProps) {
   const {
@@ -93,21 +89,31 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
 
   const { isCompact } = useBreakpoint();
 
+  useEffect(() => {
+    ensureChartMotionStyles();
+  }, []);
+
   const navItems = useMemo<readonly NavItemMeta[]>(() => {
-    const isDentalAvailable = props.availableTabs?.some((t) => t.value === 'dental');
-    if (isDentalAvailable) {
-      return [...SPLIT_NAV_ITEMS, DENTAL_NAV_ITEM];
-    }
-    return SPLIT_NAV_ITEMS;
+    const sourceTabs =
+      props.availableTabs && props.availableTabs.length > 0
+        ? props.availableTabs
+        : CHART_TABS;
+    return sourceTabs.map(toSplitNavItem);
   }, [props.availableTabs]);
 
   const formattedPin = patient ? formatPhilHealthPin(patient.philHealthNumber) : null;
   const activeNavItem = navItems.find((item: NavItemMeta) => item.tab === activeTab);
   const allergies = patientChart?.allergies || [];
-  const latestVitals = patientChart?.vitalsHistory?.[0];
+  const latestVitals = selectLatestMeasuredVitals(patientChart?.vitalsHistory);
+  const latestVitalsTimestampLabel = formatVitalsRecordedTimestamp(latestVitals?.recordedAt);
 
   return (
-    <View style={styles.overlay}>
+    <View
+      style={styles.overlay}
+      {...(Platform.OS === 'web'
+        ? ({ dataSet: { chartOverlayEnter: 'true' } } as Record<string, unknown>)
+        : null)}
+    >
       <View
         style={styles.workstation}
         aria-modal={true}
@@ -116,7 +122,12 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
         {/* ========================================================================= */}
         {/* LEFT COLUMN: PERSISTENT CLINICAL SIDEBAR RAIL                             */}
         {/* ========================================================================= */}
-        <View style={[styles.sidebarRail, isCompact && styles.sidebarRailCompact]}>
+        <View
+          style={[styles.sidebarRail, isCompact && styles.sidebarRailCompact]}
+          {...(Platform.OS === 'web'
+            ? ({ dataSet: { chartSplitRailEnter: 'true' } } as Record<string, unknown>)
+            : null)}
+        >
           <ScrollView
             style={styles.sidebarScroll}
             contentContainerStyle={styles.sidebarContent}
@@ -125,13 +136,16 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
             {/* Patient Profile Card */}
             {patient ? (
               <View style={styles.patientProfileCard}>
-                <View style={styles.avatarContainer}>
-                  <ThemedText variant="title" color={theme.colors.onPrimary}>
-                    {(patient.firstName?.[0] || 'P') + (patient.lastName?.[0] || '')}
-                  </ThemedText>
-                </View>
+                <PatientAvatar
+                  avatarUrl={patient.avatarUrl ?? patientChart?.demographics?.avatarUrl}
+                  initials={(patient.firstName?.[0] || 'P') + (patient.lastName?.[0] || '')}
+                  size={56}
+                  containerStyle={styles.avatarContainer}
+                  textVariant="title"
+                  textColor={theme.colors.onPrimary}
+                />
 
-                <ThemedText variant="h3" color={theme.colors.text} numberOfLines={2} style={styles.patientName}>
+                <ThemedText variant="title" color={theme.colors.text} numberOfLines={2} style={styles.patientName}>
                   {patient.fullName}
                 </ThemedText>
 
@@ -189,8 +203,8 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                   ) : (
                     <Badge label="Unverified" variant="warning" size="sm" icon="alert" />
                   )}
-                  {formatBloodTypeLabel(patient.bloodType) ? (
-                    <Badge label={`Type ${formatBloodTypeLabel(patient.bloodType)}`} variant="neutral" size="sm" icon="droplet" />
+                  {formatBloodTypeLabel(patient.bloodType || patientChart?.demographics?.bloodType) ? (
+                    <Badge label={`Type ${formatBloodTypeLabel(patient.bloodType || patientChart?.demographics?.bloodType)}`} variant="neutral" size="sm" icon="droplet" />
                   ) : null}
                 </View>
               </View>
@@ -198,7 +212,7 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
 
             {/* Critical Allergy & Alert Banner */}
             <View style={styles.sectionHeader}>
-              <Icon name="alertCircle" size={14} color={theme.colors.emergencyText} />
+              <Icon name="shieldAlert" size={14} color={theme.colors.emergencyText} />
               <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.sectionTitle}>
                 CLINICAL ALERTS
               </ThemedText>
@@ -225,42 +239,80 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
 
             {/* Latest Vitals Snapshot */}
             {latestVitals ? (
-              <>
-                <View style={styles.sectionHeader}>
-                  <Icon name="heartPulse" size={14} color={theme.colors.primary} />
-                  <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.sectionTitle}>
-                    LATEST VITALS
-                  </ThemedText>
-                </View>
-                <View style={styles.vitalsBox}>
-                  <View style={styles.vitalMetric}>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>BP</ThemedText>
-                    <ThemedText variant="smallBold" color={theme.colors.text}>
-                      {latestVitals.systolicBp && latestVitals.diastolicBp
-                        ? `${latestVitals.systolicBp}/${latestVitals.diastolicBp}`
-                        : '—'}
+              <Pressable
+                onPress={() =>
+                  props.onNavigateToVitalsSection
+                    ? props.onNavigateToVitalsSection('vitals')
+                    : onTabChange('vitals')
+                }
+                accessibilityRole="button"
+                accessibilityLabel="Open vitals history and trends"
+                {...(Platform.OS === 'web'
+                  ? ({ dataSet: { chartInteractive: 'true' } } as Record<string, unknown>)
+                  : null)}
+                style={({ pressed, hovered }: any) => [
+                  styles.vitalsSnapshotBtn,
+                  hovered && styles.vitalsSnapshotHovered,
+                  pressed && styles.vitalsSnapshotPressed,
+                ]}
+              >
+                <View style={[styles.sectionHeader, styles.vitalsSectionHeader]}>
+                  <View style={styles.vitalsHeaderLeft}>
+                    <Icon name="heartPulse" size={14} color={theme.colors.primary} />
+                    <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.sectionTitle}>
+                      LATEST VITALS
                     </ThemedText>
                   </View>
-                  <View style={styles.vitalMetric}>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>HR</ThemedText>
-                    <ThemedText variant="smallBold" color={theme.colors.text}>
-                      {latestVitals.heartRateBpm ? `${latestVitals.heartRateBpm} bpm` : '—'}
+                  <View style={styles.vitalsTrendsHint}>
+                    <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
+                      Trends
                     </ThemedText>
-                  </View>
-                  <View style={styles.vitalMetric}>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>Temp</ThemedText>
-                    <ThemedText variant="smallBold" color={theme.colors.text}>
-                      {latestVitals.temperatureCelsius ? `${latestVitals.temperatureCelsius}°C` : '—'}
-                    </ThemedText>
-                  </View>
-                  <View style={styles.vitalMetric}>
-                    <ThemedText variant="caption" color={theme.colors.textSecondary}>SpO2</ThemedText>
-                    <ThemedText variant="smallBold" color={theme.colors.text}>
-                      {latestVitals.oxygenSaturationPercent ? `${latestVitals.oxygenSaturationPercent}%` : '—'}
-                    </ThemedText>
+                    <Icon name="arrowRight" size={12} color={theme.colors.primaryDark} />
                   </View>
                 </View>
-              </>
+                <View style={styles.vitalsBoxWrapper}>
+                  <View style={styles.vitalsBoxRow}>
+                    <View style={styles.vitalMetric}>
+                      <ThemedText variant="caption" color={theme.colors.textSecondary}>BP</ThemedText>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>
+                        {latestVitals.systolicBp && latestVitals.diastolicBp
+                          ? `${latestVitals.systolicBp}/${latestVitals.diastolicBp}`
+                          : '—'}
+                      </ThemedText>
+                    </View>
+                    <View style={styles.vitalMetric}>
+                      <ThemedText variant="caption" color={theme.colors.textSecondary}>HR</ThemedText>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>
+                        {latestVitals.heartRateBpm ? `${latestVitals.heartRateBpm} bpm` : '—'}
+                      </ThemedText>
+                    </View>
+                    <View style={styles.vitalMetric}>
+                      <ThemedText variant="caption" color={theme.colors.textSecondary}>Temp</ThemedText>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>
+                        {latestVitals.temperatureCelsius ? `${latestVitals.temperatureCelsius}°C` : '—'}
+                      </ThemedText>
+                    </View>
+                    <View style={styles.vitalMetric}>
+                      <ThemedText variant="caption" color={theme.colors.textSecondary}>SpO2</ThemedText>
+                      <ThemedText variant="smallBold" color={theme.colors.text}>
+                        {latestVitals.oxygenSaturationPercent ? `${latestVitals.oxygenSaturationPercent}%` : '—'}
+                      </ThemedText>
+                    </View>
+                  </View>
+                  {latestVitalsTimestampLabel ? (
+                    <ThemedText
+                      variant="caption"
+                      color={theme.colors.textMuted}
+                      numberOfLines={1}
+                      style={styles.vitalsTimestamp}
+                      testID="split-pane-latest-vitals-timestamp"
+                    >
+                      {latestVitalsTimestampLabel}
+                      {latestVitals.recordedByNurseName ? ` by ${latestVitals.recordedByNurseName}` : ''}
+                    </ThemedText>
+                  ) : null}
+                </View>
+              </Pressable>
             ) : null}
 
             {/* Vertical Tab Navigation Rail */}
@@ -279,8 +331,12 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                     <Pressable
                       key={item.tab}
                       onPress={() => onTabChange(item.tab)}
-                      style={({ pressed }) => [
+                      {...(Platform.OS === 'web'
+                        ? ({ dataSet: { chartInteractive: 'true' } } as Record<string, unknown>)
+                        : null)}
+                      style={({ pressed, hovered }: any) => [
                         styles.navItem,
+                        hovered && !isSelected && styles.navItemHovered,
                         isSelected && styles.navItemActive,
                         pressed && styles.navItemPressed,
                       ]}
@@ -321,35 +377,6 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
               </View>
             </View>
           </ScrollView>
-
-          {/* Quick Action Footer in Sidebar */}
-          <View style={styles.sidebarFooter}>
-            <Button
-              variant="subtle"
-              size="sm"
-              icon="edit"
-              title="Edit Demographics"
-              accessibilityLabel="Edit Patient Information"
-              numberOfLines={1}
-              onPress={onEditDemographics}
-              style={styles.footerBtn}
-            />
-
-            {onRefreshChart ? (
-              <Button
-                variant="subtle"
-                size="sm"
-                icon="refresh"
-                title="Refresh"
-                accessibilityLabel="Refresh Chart"
-                numberOfLines={1}
-                loading={loadingChart}
-                disabled={loadingChart}
-                onPress={onRefreshChart}
-                style={styles.footerBtn}
-              />
-            ) : null}
-          </View>
         </View>
 
         {/* ========================================================================= */}
@@ -361,10 +388,15 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
             <View style={styles.canvasHeaderLeft}>
               {props.canGoBackTab && props.onBackTab ? (
                 <Button
-                  variant="subtle"
+                  variant="ghost"
                   size="sm"
                   icon="arrowLeft"
                   iconOnly
+                  tooltip={
+                    props.previousTabLabel
+                      ? `Back to ${props.previousTabLabel}`
+                      : 'Back to Summary'
+                  }
                   accessibilityLabel={
                     props.previousTabLabel
                       ? `Back to ${props.previousTabLabel}`
@@ -377,36 +409,40 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                 <ThemedText variant="captionBold" color={theme.colors.primaryDark}>
                   Patient Chart
                 </ThemedText>
-                <ThemedText variant="title" color={theme.colors.text}>
+                <ThemedText variant={isCompact ? 'title' : 'h2'} color={theme.colors.text} style={styles.canvasHeading}>
                   {activeNavItem?.label || 'Clinical View'}
                 </ThemedText>
-                <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                <ThemedText variant="small" color={theme.colors.textSecondary}>
                   {patient?.fullName || 'Patient'} • Code: {patient?.patientCode || '—'}
                 </ThemedText>
               </View>
             </View>
 
             <View style={styles.canvasHeaderActions}>
-              <ChartLayoutSwitcher
-                currentLayout={currentLayout}
-                onSwitchLayout={onSwitchLayout}
-              />
+              {!isCompact ? (
+                <ChartLayoutSwitcher
+                  currentLayout={currentLayout}
+                  onSwitchLayout={onSwitchLayout}
+                />
+              ) : null}
 
               <Button
-                variant="subtle"
+                variant="ghost"
                 size="sm"
                 icon="edit"
                 iconOnly
+                tooltip="Edit demographics"
                 accessibilityLabel="Edit Demographics"
                 onPress={onEditDemographics}
               />
 
               {onRefreshChart ? (
                 <Button
-                  variant="subtle"
+                  variant="ghost"
                   size="sm"
                   icon="refresh"
                   iconOnly
+                  tooltip="Refresh chart"
                   accessibilityLabel="Refresh patient chart"
                   loading={loadingChart}
                   disabled={loadingChart}
@@ -415,10 +451,11 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
               ) : null}
 
               <Button
-                variant="subtle"
+                variant="ghost"
                 size="sm"
                 icon="close"
                 iconOnly
+                tooltip="Close chart"
                 accessibilityLabel="Close Patient Chart"
                 onPress={onClose}
               />
@@ -490,6 +527,7 @@ const styles = StyleSheet.create({
   },
   patientName: {
     textAlign: 'center',
+    fontWeight: '700',
     marginBottom: theme.spacing.xs,
   },
   identityDetails: {
@@ -556,15 +594,46 @@ const styles = StyleSheet.create({
   allergyText: {
     fontWeight: '600',
   },
-  vitalsBox: {
-    flexDirection: 'row',
+  vitalsSnapshotBtn: {
+    borderRadius: theme.radii.md,
+  },
+  vitalsSnapshotHovered: {
+    opacity: 0.92,
+  },
+  vitalsSnapshotPressed: {
+    opacity: 0.85,
+  },
+  vitalsSectionHeader: {
     justifyContent: 'space-between',
+  },
+  vitalsHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  vitalsTrendsHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  vitalsBoxWrapper: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radii.md,
     borderWidth: 1,
     borderColor: theme.colors.borderLight,
     padding: theme.spacing.sm,
+    gap: theme.spacing.xs,
     ...theme.shadows.sm,
+  },
+  vitalsBoxRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  vitalsTimestamp: {
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.borderLight,
+    paddingTop: theme.spacing.xs,
+    textAlign: 'center',
   },
   vitalMetric: {
     alignItems: 'center',
@@ -592,10 +661,13 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.transparent,
   },
   navItemActive: {
-    backgroundColor: theme.colors.primaryLight,
+    backgroundColor: theme.colors.primarySubtle,
     borderColor: theme.colors.primaryBorder,
     borderLeftWidth: 3,
     borderLeftColor: theme.colors.primary,
+  },
+  navItemHovered: {
+    backgroundColor: theme.colors.surfaceSubtle,
   },
   navItemPressed: {
     backgroundColor: theme.colors.surfaceSubtle,
@@ -628,22 +700,10 @@ const styles = StyleSheet.create({
   navBadgeText: {
     fontWeight: '700',
   },
-  sidebarFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.borderLight,
-    backgroundColor: theme.colors.surface,
-  },
-  footerBtn: {
-    flex: 1,
-    minWidth: 0,
-  },
   canvasContainer: {
     flex: 1,
+    minHeight: 0,
+    minWidth: 0,
     display: 'flex',
     flexDirection: 'column',
     backgroundColor: theme.colors.background,
@@ -669,6 +729,9 @@ const styles = StyleSheet.create({
   canvasHeaderTitle: {
     flex: 1,
     minWidth: 0,
+  },
+  canvasHeading: {
+    fontWeight: '700',
   },
   canvasHeaderActions: {
     flexDirection: 'row',

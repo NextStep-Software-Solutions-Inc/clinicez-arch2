@@ -219,7 +219,8 @@ public sealed class BillingController : ControllerBase
             request.AllowDuplicate,
             request.IsWalkInRetail,
             request.WalkInCustomerName,
-            request.VisitType
+            request.VisitType,
+            request.DiscountAmountCap
         );
 
         var result = await _sender.Send(command, ct);
@@ -239,7 +240,8 @@ public sealed class BillingController : ControllerBase
             request.DiscountIdNumber,
             request.CustomDiscountPercentage,
             request.Notes,
-            request.LineItems
+            request.LineItems,
+            request.DiscountAmountCap
         );
 
         var result = await _sender.Send(command, ct);

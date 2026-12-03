@@ -39,6 +39,15 @@ public sealed class UpdatePatientSocialHistoryCommandValidator : AbstractValidat
     public UpdatePatientSocialHistoryCommandValidator()
     {
         RuleFor(x => x.PatientId).NotEmpty();
+        RuleFor(x => x.SmokingPackYears)
+            .InclusiveBetween(0m, 999.99m)
+            .When(x => x.SmokingPackYears.HasValue);
+        RuleFor(x => x.PacksPerDay)
+            .GreaterThanOrEqualTo(0m)
+            .When(x => x.PacksPerDay.HasValue);
+        RuleFor(x => x.YearsSmoking)
+            .GreaterThanOrEqualTo(0)
+            .When(x => x.YearsSmoking.HasValue);
     }
 }
 
@@ -74,70 +83,57 @@ public sealed class UpdatePatientSocialHistoryCommandHandler : IRequestHandler<U
         var entry = await _socialRepo.Query(s => s.PatientId == request.PatientId)
             .FirstOrDefaultAsync(cancellationToken);
 
-        // Auto-calculate pack-years if packs and years are given
-        decimal? calculatedPackYears = request.SmokingPackYears;
-        if (!calculatedPackYears.HasValue && request.PacksPerDay.HasValue && request.YearsSmoking.HasValue)
-        {
-            calculatedPackYears = Math.Round(request.PacksPerDay.Value * request.YearsSmoking.Value, 2);
-        }
-        else if (!calculatedPackYears.HasValue && request.CigarettesPerDay.HasValue && request.YearsSmoking.HasValue)
-        {
-            calculatedPackYears = Math.Round((decimal)request.CigarettesPerDay.Value / 20m * request.YearsSmoking.Value, 2);
-        }
-
         // Tri-state smoking resolution
-        bool isSmoker;
+        var resolvedSmokingStatus = ResolveSmokingTriState(request.SmokingStatus, request.IsSmoker, request.SmokingStoppedDate);
+        bool isSmoker = resolvedSmokingStatus == "current";
+        bool hasSmokingHistory = resolvedSmokingStatus is "current" or "quit";
         DateOnly? stoppedDate = request.SmokingStoppedDate;
-        var smkStatus = request.SmokingStatus?.ToLowerInvariant();
-        if (smkStatus is "current" or "y")
+        if (resolvedSmokingStatus == "current")
         {
-            isSmoker = true;
             stoppedDate = null;
         }
-        else if (smkStatus is "quit" or "former" or "x")
+        else if (resolvedSmokingStatus == "quit")
         {
-            isSmoker = false;
             stoppedDate ??= entry?.SmokingStoppedDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
-        }
-        else if (smkStatus is "never" or "n")
-        {
-            isSmoker = false;
-            stoppedDate = null;
         }
         else
         {
-            isSmoker = request.IsSmoker;
-            if (!isSmoker && request.SmokingStoppedDate.HasValue)
-            {
-                stoppedDate = request.SmokingStoppedDate;
-            }
+            stoppedDate = null;
+        }
+
+        // Preserve direct/imported pack-years or auto-calculate from packs/day * years for current/former smokers;
+        // always clear smoking metrics when resolved to Non-Smoker ('never').
+        decimal? effectivePacksPerDay = hasSmokingHistory ? request.PacksPerDay : null;
+        int? effectiveCigarettesPerDay = hasSmokingHistory ? request.CigarettesPerDay : null;
+        int? effectiveYearsSmoking = hasSmokingHistory ? request.YearsSmoking : null;
+        decimal? calculatedPackYears = hasSmokingHistory ? request.SmokingPackYears : null;
+        if (hasSmokingHistory && !calculatedPackYears.HasValue && effectivePacksPerDay.HasValue && effectiveYearsSmoking.HasValue)
+        {
+            calculatedPackYears = Math.Round(effectivePacksPerDay.Value * effectiveYearsSmoking.Value, 2);
+        }
+        else if (hasSmokingHistory && !calculatedPackYears.HasValue && effectiveCigarettesPerDay.HasValue && effectiveYearsSmoking.HasValue)
+        {
+            calculatedPackYears = Math.Round((decimal)effectiveCigarettesPerDay.Value / 20m * effectiveYearsSmoking.Value, 2);
         }
 
         // Tri-state alcohol resolution
-        bool isDrinker;
+        var resolvedAlcoholStatus = ResolveAlcoholTriState(request.AlcoholStatus, request.IsAlcoholDrinker, request.AlcoholFrequency);
+        bool isDrinker = resolvedAlcoholStatus == "current";
         string? alcFreq = request.AlcoholFrequency?.Trim();
-        var alcStatus = request.AlcoholStatus?.ToLowerInvariant();
-        if (alcStatus is "current" or "y")
+        if (resolvedAlcoholStatus == "current")
         {
-            isDrinker = true;
             if (string.Equals(alcFreq, "Quit", StringComparison.OrdinalIgnoreCase) || string.Equals(alcFreq, "Never", StringComparison.OrdinalIgnoreCase))
             {
                 alcFreq = "Occasional";
             }
         }
-        else if (alcStatus is "quit" or "former" or "x")
+        else if (resolvedAlcoholStatus == "quit")
         {
-            isDrinker = false;
             alcFreq = "Quit";
-        }
-        else if (alcStatus is "never" or "n")
-        {
-            isDrinker = false;
-            alcFreq = null;
         }
         else
         {
-            isDrinker = request.IsAlcoholDrinker;
+            alcFreq = null;
         }
 
         if (entry == null)
@@ -149,12 +145,14 @@ public sealed class UpdatePatientSocialHistoryCommandHandler : IRequestHandler<U
                 ClinicId = _clinicContext.ClinicId,
                 PatientId = request.PatientId,
                 IsSmoker = isSmoker,
-                PacksPerDay = isSmoker ? request.PacksPerDay : null,
-                CigarettesPerDay = isSmoker ? request.CigarettesPerDay : null,
-                YearsSmoking = request.YearsSmoking,
+                SmokingStatus = resolvedSmokingStatus,
+                PacksPerDay = effectivePacksPerDay,
+                CigarettesPerDay = effectiveCigarettesPerDay,
+                YearsSmoking = effectiveYearsSmoking,
                 SmokingPackYears = calculatedPackYears,
                 SmokingStoppedDate = stoppedDate,
                 IsAlcoholDrinker = isDrinker,
+                AlcoholStatus = resolvedAlcoholStatus,
                 AlcoholDrinksPerWeek = isDrinker ? request.AlcoholDrinksPerWeek : null,
                 AlcoholBottlesPerDay = isDrinker ? request.AlcoholBottlesPerDay : null,
                 AlcoholFrequency = alcFreq,
@@ -173,10 +171,25 @@ public sealed class UpdatePatientSocialHistoryCommandHandler : IRequestHandler<U
         }
         else
         {
+            // Preserve raw v1-migrated status strings (e.g. "YES", "CURRENT", "NO") when the effective tri-state
+            // did not change, avoiding false V2_MODIFIED conflicts on unrelated edits while ensuring genuine
+            // transitions (such as switching to "never") persist cleanly.
+            var existingSmokingTriState = ResolveSmokingTriState(entry.SmokingStatus, entry.IsSmoker, entry.SmokingStoppedDate);
+            if (string.IsNullOrWhiteSpace(entry.SmokingStatus) || existingSmokingTriState != resolvedSmokingStatus)
+            {
+                entry.SmokingStatus = resolvedSmokingStatus;
+            }
+
+            var existingAlcoholTriState = ResolveAlcoholTriState(entry.AlcoholStatus, entry.IsAlcoholDrinker, entry.AlcoholFrequency);
+            if (string.IsNullOrWhiteSpace(entry.AlcoholStatus) || existingAlcoholTriState != resolvedAlcoholStatus)
+            {
+                entry.AlcoholStatus = resolvedAlcoholStatus;
+            }
+
             entry.IsSmoker = isSmoker;
-            entry.PacksPerDay = isSmoker ? request.PacksPerDay : null;
-            entry.CigarettesPerDay = isSmoker ? request.CigarettesPerDay : null;
-            entry.YearsSmoking = request.YearsSmoking;
+            entry.PacksPerDay = effectivePacksPerDay;
+            entry.CigarettesPerDay = effectiveCigarettesPerDay;
+            entry.YearsSmoking = effectiveYearsSmoking;
             entry.SmokingPackYears = calculatedPackYears;
             entry.SmokingStoppedDate = stoppedDate;
             entry.IsAlcoholDrinker = isDrinker;
@@ -229,5 +242,54 @@ public sealed class UpdatePatientSocialHistoryCommandHandler : IRequestHandler<U
             entry.SmokingStatus,
             entry.AlcoholStatus,
             entry.UpdatedAt ?? entry.CreatedAt);
+    }
+
+    private static string ResolveSmokingTriState(string? smokingStatus, bool isSmoker, DateOnly? smokingStoppedDate)
+    {
+        var normalized = smokingStatus?.Trim().ToLowerInvariant();
+        if (normalized is "current" or "current_smoker" or "currentsmoker" or "smoker" or "yes" or "y" or "active" or "occasional" or "daily" or "regular" or "true")
+        {
+            return "current";
+        }
+        if (normalized is "quit" or "former" or "former_smoker" or "formersmoker" or "x" or "ex" or "ex-smoker" or "ex_smoker" or "previous")
+        {
+            return "quit";
+        }
+        if (normalized is "never" or "never_smoked" or "neversmoked" or "n" or "no" or "false" or "none")
+        {
+            return "never";
+        }
+        if (isSmoker)
+        {
+            return "current";
+        }
+        return smokingStoppedDate.HasValue ? "quit" : "never";
+    }
+
+    private static string ResolveAlcoholTriState(string? alcoholStatus, bool isAlcoholDrinker, string? alcoholFrequency)
+    {
+        var normalized = alcoholStatus?.Trim().ToLowerInvariant();
+        if (normalized is "current" or "yes" or "y" or "heavy" or "heavy_drinker" or "moderate" or "moderate_drinker" or "regular" or "occasional" or "occasional_drinker" or "social" or "light" or "drinker" or "active" or "daily" or "chronic" or "true")
+        {
+            return "current";
+        }
+        if (normalized is "quit" or "former" or "former_drinker" or "x" or "ex" or "ex-drinker" or "previous")
+        {
+            return "quit";
+        }
+        if (normalized is "never" or "n" or "no" or "false" or "none")
+        {
+            return "never";
+        }
+        if (isAlcoholDrinker)
+        {
+            return "current";
+        }
+        var freq = alcoholFrequency?.Trim();
+        if (string.Equals(freq, "Quit", StringComparison.OrdinalIgnoreCase) || string.Equals(freq, "Former", StringComparison.OrdinalIgnoreCase))
+        {
+            return "quit";
+        }
+        return "never";
     }
 }

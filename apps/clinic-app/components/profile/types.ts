@@ -51,7 +51,20 @@ export const PROFILE_TAB_CATALOG: readonly ProfileTabDefinition[] = [
     key: 'profile',
     label: 'Personal Info',
     icon: 'patient',
-    keywords: ['name', 'email', 'phone', 'contact', 'specialty', 'title', 'personal info'],
+    keywords: [
+      'name',
+      'email',
+      'phone',
+      'contact',
+      'specialty',
+      'title',
+      'personal info',
+      'bio',
+      'about',
+      'avatar',
+      'photo',
+      'picture',
+    ],
   },
   {
     key: 'credentials',
@@ -97,11 +110,35 @@ const VALID_PROFILE_TABS = new Set<ProfileTabKey>([
   'security',
 ]);
 
+const HONORIFIC_PREFIXES = new Set([
+  'dr',
+  'dra',
+  'md',
+  'rn',
+  'mr',
+  'ms',
+  'mrs',
+  'prof',
+  'atty',
+  'engr',
+]);
+
 export function initialsOf(name?: string | null): string {
   const clean = (name ?? '').trim();
   if (!clean) return '?';
-  const parts = clean.split(/\s+/).filter(Boolean);
-  const letters = `${parts[0]?.[0] ?? ''}${parts.length > 1 ? parts[parts.length - 1][0] : ''}`;
+  const rawTokens = clean
+    .replace(/,/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.replace(/\.+$/, ''))
+    .filter(Boolean);
+  if (rawTokens.length === 0) return '?';
+
+  const strippedTokens = rawTokens.filter((t) => !HONORIFIC_PREFIXES.has(t.toLowerCase()));
+  const tokens = strippedTokens.length > 0 ? strippedTokens : rawTokens;
+  if (tokens.length === 1) {
+    return tokens[0].charAt(0).toUpperCase() || '?';
+  }
+  const letters = `${tokens[0].charAt(0)}${tokens[tokens.length - 1].charAt(0)}`;
   return letters.toUpperCase() || '?';
 }
 

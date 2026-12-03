@@ -77,6 +77,10 @@ public static class InteropTypes
     public const string ClinicalImmunizationAdministered = "clinical.immunization.administered";
     /// <summary>Portal -> clinic. Payload: <c>PatientJoinRequestedPayload</c> (public join link registration request with document quarantine).</summary>
     public const string PatientJoinRequested = "patient.join.requested";
+    /// <summary>Patient-api -> clinic. Payload: <c>PatientLinkRequestedPayload</c> (staff-verified patient-to-clinic chart linkage request).</summary>
+    public const string PatientLinkRequested = "patient.link.requested";
+    /// <summary>Clinic -> patient-api. Payload: <c>ClinicLinkResolvedPayload</c> (staff approval or rejection of a chart linkage request).</summary>
+    public const string ClinicLinkResolved = "clinic.link.resolved";
     /// <summary>Clinic -> patient-api. Payload: <c>PatientQueueAlertPayload</c> (called to room or approaching turn queue alert).</summary>
     public const string PatientQueueAlert = "patient.queue.alert";
     /// <summary>Clinic -> patient-api. Payload: <c>PatientAppointmentAlertPayload</c> (appointment lifecycle and reminder push alert).</summary>
@@ -133,6 +137,16 @@ public static class InteropTypes
     /// <summary>Clinic -> portal. Payload: <c>YakapSubmissionRespondedPayload</c>.</summary>
     public const string YakapSubmissionResponded = "yakap.submission.responded";
 
+    // Patient Identity Directory (Portal <-> Patient-api request/reply through the hub — non-clinical metadata only)
+    /// <summary>Portal -> patient-api. Payload: <c>PatientIdentityDirectoryRequestedPayload</c>. Reply type: <see cref="PatientIdentityDirectoryResponded"/>.</summary>
+    public const string PatientIdentityDirectoryRequested = "patient.identity.directory.requested";
+    /// <summary>Patient-api -> portal. Payload: <c>PatientIdentityDirectoryRespondedPayload</c>.</summary>
+    public const string PatientIdentityDirectoryResponded = "patient.identity.directory.responded";
+    /// <summary>Portal -> patient-api. Payload: <c>PatientIdentityReconcileRequestedPayload</c>. Reply type: <see cref="PatientIdentityReconcileResponded"/>.</summary>
+    public const string PatientIdentityReconcileRequested = "patient.identity.reconcile.requested";
+    /// <summary>Patient-api -> portal. Payload: <c>PatientIdentityReconcileRespondedPayload</c>.</summary>
+    public const string PatientIdentityReconcileResponded = "patient.identity.reconcile.responded";
+
     // Communications (comms-api <-> facilities / patient-api / portal-api)
     /// <summary>Facility service -> comms. Payload: <c>CommsEligibilityGrantedPayload</c>.</summary>
     public const string CommsEligibilityGranted = "comms.eligibility.granted";
@@ -154,6 +168,10 @@ public static class InteropTypes
     public const string CommsThreadStateChanged = "comms.thread.state.changed";
     /// <summary>Comms <-> patient-api / guest relay. Payload: <c>CommsCallStateChangedPayload</c>.</summary>
     public const string CommsCallStateChanged = "comms.call.state.changed";
+    /// <summary>Patient-api -> clinic. Requests a fresh patient LiveKit join token when the cached token is expired or near expiry. Payload: <c>CommsCallTokenRefreshRequestedPayload</c>. Reply type: <see cref="CommsCallTokenRefreshResponded"/>.</summary>
+    public const string CommsCallTokenRefreshRequested = "comms.call.token.refresh.requested";
+    /// <summary>Clinic -> patient-api. Returns a refreshed patient LiveKit join token or reports that the call has ended. Payload: <c>CommsCallTokenRefreshRespondedPayload</c>.</summary>
+    public const string CommsCallTokenRefreshResponded = "comms.call.token.refresh.responded";
     /// <summary>Patient-api -> comms. Payload: <c>CommsCallEventPayload</c>.</summary>
     public const string CommsCallEvent = "comms.call.event";
     /// <summary>Clinic -> comms. Payload: <c>CommsCallPaymentClearedPayload</c>.</summary>
@@ -166,6 +184,8 @@ public static class InteropTypes
     public const string CommsTranscriptArchived = "comms.transcript.archived";
     /// <summary>Comms -> clinic. Explicit clinician filing of attachment into EMR chart. Payload: <c>CommsAttachmentFiledPayload</c>.</summary>
     public const string CommsAttachmentFiled = "comms.attachment.filed";
+    /// <summary>Patient-api <-> comms. Chunked attachment byte transfer. Payload: <c>CommsAttachmentChunkPayload</c>.</summary>
+    public const string CommsAttachmentChunk = "comms.attachment.chunk";
     /// <summary>Portal -> comms. Payload: <c>GuestCallJoinRequestedPayload</c>.</summary>
     public const string GuestCallJoinRequested = "comms.guest.call.join.requested";
     /// <summary>Clinic -> portal. Payload: <c>GuestTeleconsultInviteIssuedPayload</c>.</summary>

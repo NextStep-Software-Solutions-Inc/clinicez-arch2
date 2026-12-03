@@ -12,6 +12,7 @@ import { resolveFocusedScreenName, resolveWebHeaderState } from '../../navigatio
 import { useWebKeyboardShortcuts } from '../../hooks/useWebKeyboardShortcuts.web';
 import WebSidebar from './WebSidebar.web';
 import WebPageHeader from './WebPageHeader.web';
+import SessionExpiredBanner from '../auth/SessionExpiredBanner';
 
 interface WebAppFrameProps {
   state: NavigationState<ParamListBase>;
@@ -24,6 +25,13 @@ const SELF_HEADER_PUSHED_SCREENS = new Set([
   'DirectorySearchScreen',
   'AppointmentDetailScreen',
   'BookingDraftScreen',
+  'ConversationThreadScreen',
+  'TeleconsultWaitingRoomScreen',
+]);
+
+const FULLSCREEN_SCREENS = new Set([
+  'TeleconsultWaitingRoomScreen',
+  'TeleconsultCallScreen',
 ]);
 
 function WebAppFrameInner({ state, navigation, descriptors, children }: WebAppFrameProps) {
@@ -33,6 +41,7 @@ function WebAppFrameInner({ state, navigation, descriptors, children }: WebAppFr
 
   const headerInfo = resolveWebHeaderState(state, descriptors);
   const focusedScreenName = resolveFocusedScreenName(state);
+  const isFullscreenRoute = Boolean(focusedScreenName && FULLSCREEN_SCREENS.has(focusedScreenName));
   const headerOverride = useWebHeaderOverride(!headerInfo.isRootTab ? focusedScreenName : undefined);
   const showBackHeader = !headerInfo.isRootTab && !(focusedScreenName && SELF_HEADER_PUSHED_SCREENS.has(focusedScreenName));
   const showCompactTabHeader =
@@ -41,6 +50,14 @@ function WebAppFrameInner({ state, navigation, descriptors, children }: WebAppFr
     headerInfo.tabKey !== 'HomeScreen' &&
     headerInfo.tabKey !== 'AppointmentsScreen';
   const activeSearch = useHeaderSearchEntry(headerInfo.isRootTab ? headerInfo.tabKey : undefined);
+
+  if (isFullscreenRoute) {
+    return (
+      <View style={[styles.fullscreenRoot, { backgroundColor: colors.background }]}>
+        {children}
+      </View>
+    );
+  }
 
   const onBack = () => {
     if (headerInfo.isNestedTabPush && (headerInfo.tabKey === 'RecordsScreen' || headerInfo.tabKey === 'FilesScreen')) {
@@ -76,6 +93,7 @@ function WebAppFrameInner({ state, navigation, descriptors, children }: WebAppFr
           onOpenSettings={() => navigation.navigate('SettingsScreen')}
         />
       ) : null}
+      <SessionExpiredBanner />
       <View style={styles.contentOuter}>
         <View style={[styles.contentInner, { maxWidth: sizes.contentMaxWidth }]}>{children}</View>
       </View>
@@ -111,8 +129,9 @@ export default function WebAppFrame(props: WebAppFrameProps) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, flexDirection: 'row', width: '100%' },
-  column: { flex: 1, minWidth: 0 },
-  contentOuter: { flex: 1, alignItems: 'center' },
-  contentInner: { flex: 1, width: '100%' },
+  root: { flex: 1, flexDirection: 'row', width: '100%', maxWidth: '100%', overflow: 'hidden' },
+  fullscreenRoot: { flex: 1, width: '100%', height: '100%', overflow: 'hidden' },
+  column: { flex: 1, minWidth: 0, maxWidth: '100%', overflow: 'hidden' },
+  contentOuter: { flex: 1, width: '100%', minWidth: 0, alignItems: 'center', overflow: 'hidden' },
+  contentInner: { flex: 1, width: '100%', minWidth: 0, maxWidth: '100%' },
 });

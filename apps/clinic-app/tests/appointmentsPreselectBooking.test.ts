@@ -337,7 +337,7 @@ describe('Book Appointment from Patient List & Post-Booking Success Dialog', () 
     expect(markup).toContain('Dr. Maria Cruz');
     expect(markup).toContain('Consultation, 12-Lead ECG');
     expect(markup).toContain('Follow-up blood pressure check');
-    expect(markup).toContain('Would you like to book a new appointment or close this dialog?');
+    expect(markup).toContain('Would you like to schedule a new appointment or close this dialog?');
   });
 
   test('6. Post-booking state machine transitions cleanly between preselected booking -> success dialog -> Book new appointment / Close', () => {

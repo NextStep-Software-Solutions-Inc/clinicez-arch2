@@ -1,18 +1,21 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { Platform } from 'react-native';
 import {
   clinicService,
   type ClinicAuditEntryDto,
   type ClinicAuditEntryDetailDto,
-  type ClinicAuditCategory,
-  type ClinicAuditSeverity,
   type AuditDatePreset,
   type AuditFilterParams,
 } from '../services/clinicService';
 import type { ApiError } from '@shared/safe';
+import { notify } from '../utils/feedback';
 
 export interface UseAuditLogsOptions {
   initialCategory?: string;
   initialSeverity?: string;
+  initialSearch?: string;
+  initialStartDate?: string;
+  initialEndDate?: string;
   initialPageSize?: number;
   initialDatePreset?: AuditDatePreset;
   canRead?: boolean;
@@ -21,6 +24,9 @@ export interface UseAuditLogsOptions {
 export function useAuditLogs({
   initialCategory = 'All',
   initialSeverity = 'All',
+  initialSearch = '',
+  initialStartDate,
+  initialEndDate,
   initialPageSize = 50,
   initialDatePreset = '7d',
   canRead = true,
@@ -28,10 +34,21 @@ export function useAuditLogs({
   // ── Filters State ──────────────────────────────────────────────────────────
   const [category, setCategory] = useState<string>(initialCategory);
   const [severity, setSeverity] = useState<string>(initialSeverity);
-  const [search, setSearch] = useState<string>('');
+  const [search, setSearch] = useState<string>(initialSearch);
+  const [debouncedSearch, setDebouncedSearch] = useState<string>(initialSearch);
   const [datePreset, setDatePreset] = useState<AuditDatePreset>(initialDatePreset);
-  const [startDate, setStartDate] = useState<string>(() => computePresetStartDate(initialDatePreset));
-  const [endDate, setEndDate] = useState<string>(() => computePresetEndDate(initialDatePreset));
+  const [startDate, setStartDate] = useState<string>(() => {
+    if (initialDatePreset === 'custom') {
+      return initialStartDate ?? '';
+    }
+    return initialStartDate || computePresetStartDate(initialDatePreset);
+  });
+  const [endDate, setEndDate] = useState<string>(() => {
+    if (initialDatePreset === 'custom') {
+      return initialEndDate ?? '';
+    }
+    return initialEndDate || computePresetEndDate(initialDatePreset);
+  });
   const [pageSize, setPageSize] = useState<number>(initialPageSize);
 
   // ── Data & Cursor Pagination State ─────────────────────────────────────────
@@ -58,8 +75,10 @@ export function useAuditLogs({
   // ── Export State ──────────────────────────────────────────────────────────
   const [isExporting, setIsExporting] = useState<boolean>(false);
 
-  // Race condition guard
+  // Race condition guards & latest list mirror
   const requestId = useRef<number>(0);
+  const detailRequestId = useRef<number>(0);
+  const itemsRef = useRef<ClinicAuditEntryDto[]>([]);
 
   // ── Date Range Validation ─────────────────────────────────────────────────
   const validateDates = useCallback((start: string, end: string): boolean => {
@@ -106,7 +125,7 @@ export function useAuditLogs({
       const params: AuditFilterParams = {
         category: apiCategory,
         severity: severity !== 'All' ? severity : undefined,
-        search: search.trim() || undefined,
+        search: debouncedSearch.trim() || undefined,
         startDate: startDate || undefined,
         endDate: endDate ? `${endDate}T23:59:59.999Z` : undefined,
         before: cursor,
@@ -126,27 +145,47 @@ export function useAuditLogs({
 
       if (data) {
         if (appendMode) {
-          setItems((prev) => [...prev, ...data.items]);
+          const seen = new Set(itemsRef.current.map((item) => item.id));
+          const appended = data.items.filter((item) => !seen.has(item.id));
+          const mergedItems = [...itemsRef.current, ...appended];
+          itemsRef.current = mergedItems;
+          setItems(mergedItems);
+          setTotalCount((prev) => Math.max(data.totalCount, prev, mergedItems.length));
         } else {
+          itemsRef.current = data.items;
           setItems(data.items);
+          setTotalCount(Math.max(data.totalCount, data.items.length));
         }
         setNextCursor(data.nextCursor ?? null);
         setHasMore(data.hasMore);
-        setTotalCount(data.totalCount);
       }
 
       if (appendMode) setLoadingEarlier(false);
       else setLoading(false);
     },
-    [canRead, category, severity, search, startDate, endDate, pageSize, validateDates],
+    [canRead, category, severity, debouncedSearch, startDate, endDate, pageSize, validateDates],
   );
 
   // ── Trigger Refresh on Filter Change (Reset Cursor to Top) ────────────────
+  // Keep this as useEffect slot 0 with `canRead` at index 0 for test contract stability.
   useEffect(() => {
     setCursorHistory([]);
     setCurrentCursor(undefined);
     fetchLogs(undefined, false);
-  }, [canRead, category, severity, search, startDate, endDate, pageSize]);
+  }, [canRead, category, severity, debouncedSearch, startDate, endDate, pageSize]);
+
+  // ── Debounce Free-Text Search (350ms; immediate when cleared) ─────────────
+  useEffect(() => {
+    if (search === debouncedSearch) return;
+    if (search === '') {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [search, debouncedSearch]);
 
   // ── Preset Change Handler ─────────────────────────────────────────────────
   const applyDatePreset = useCallback((preset: AuditDatePreset) => {
@@ -197,6 +236,7 @@ export function useAuditLogs({
     setCategory('All');
     setSeverity('All');
     setSearch('');
+    setDebouncedSearch('');
     setDatePreset('7d');
     setStartDate(computePresetStartDate('7d'));
     setEndDate(computePresetEndDate('7d'));
@@ -204,12 +244,15 @@ export function useAuditLogs({
 
   // ── Entry Detail Inspection Drawer ────────────────────────────────────────
   const openDetail = useCallback(async (entry: ClinicAuditEntryDto) => {
+    const currentDetailReq = ++detailRequestId.current;
     setSelectedEntryId(entry.id);
     setSelectedDetail(null);
     setLoadingDetail(true);
     setDetailError(null);
 
     const [detail, err] = await clinicService.getAuditEntryDetail(entry.id);
+    if (currentDetailReq !== detailRequestId.current) return;
+
     if (err) {
       setDetailError(err);
       setLoadingDetail(false);
@@ -221,14 +264,24 @@ export function useAuditLogs({
   }, []);
 
   const closeDetail = useCallback(() => {
+    detailRequestId.current += 1;
     setSelectedEntryId(null);
     setSelectedDetail(null);
+    setLoadingDetail(false);
     setDetailError(null);
   }, []);
 
   // ── File Export ───────────────────────────────────────────────────────────
   const exportLogs = useCallback(
     async (format: 'csv' | 'json' = 'csv', limit: number = 5000) => {
+      if (Platform.OS !== 'web') {
+        return {
+          success: false,
+          error:
+            'File export download is currently available on Clinic Web. Use a desktop or mobile browser to download CSV/JSON exports.',
+        };
+      }
+
       setIsExporting(true);
       try {
         let apiCategory: string | undefined = undefined;
@@ -256,6 +309,8 @@ export function useAuditLogs({
           throw err || new Error('Export download failed.');
         }
 
+        const dateLabel = new Date().toISOString().slice(0, 10);
+
         // Web download trigger
         if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           const mimeType = format === 'csv' ? 'text/csv;charset=utf-8;' : 'application/json;charset=utf-8;';
@@ -263,11 +318,16 @@ export function useAuditLogs({
           const objectUrl = URL.createObjectURL(typedBlob);
           const link = document.createElement('a');
           link.href = objectUrl;
-          link.download = `clinic-audit-log-${new Date().toISOString().slice(0, 10)}.${format}`;
+          link.download = `clinic-audit-log-${dateLabel}.${format}`;
           document.body.appendChild(link);
           link.click();
           document.body.removeChild(link);
           setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+
+          notify.success('Audit log exported', {
+            description: `Downloaded ${format.toUpperCase()} export (${dateLabel}).`,
+            icon: 'download',
+          });
         }
 
         return { success: true };

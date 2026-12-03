@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Billing.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
@@ -21,7 +22,8 @@ public record UpdateInvoiceCommand(
     string? DiscountIdNumber = null,
     decimal? CustomDiscountPercentage = null,
     string? Notes = null,
-    List<CreateInvoiceLineItemRequest>? LineItems = null
+    List<CreateInvoiceLineItemRequest>? LineItems = null,
+    decimal? DiscountAmountCap = null
 ) : IRequest<InvoiceDto>;
 
 public record UpdateInvoiceRequest(
@@ -29,7 +31,8 @@ public record UpdateInvoiceRequest(
     string? DiscountIdNumber = null,
     decimal? CustomDiscountPercentage = null,
     string? Notes = null,
-    List<CreateInvoiceLineItemRequest>? LineItems = null
+    List<CreateInvoiceLineItemRequest>? LineItems = null,
+    decimal? DiscountAmountCap = null
 );
 
 public class UpdateInvoiceCommandHandler : IRequestHandler<UpdateInvoiceCommand, InvoiceDto>
@@ -141,29 +144,14 @@ public class UpdateInvoiceCommandHandler : IRequestHandler<UpdateInvoiceCommand,
             invoice.DiscountType = request.DiscountType.Value;
             invoice.DiscountIdNumber = request.DiscountIdNumber?.Trim();
 
-            decimal discountPercentage = 0m;
-            decimal discountAmount = 0m;
-            if (invoice.DiscountType == DiscountType.SeniorCitizen || invoice.DiscountType == DiscountType.Pwd)
-            {
-                discountPercentage = 20.00m;
-                discountAmount = Math.Round(invoice.GrossAmount * (discountPercentage / 100m), 2);
-            }
-            else if (invoice.DiscountType == DiscountType.PhilHealthKonsulta)
-            {
-                discountPercentage = 100.00m;
-                discountAmount = invoice.LineItems
-                    .Where(li => string.Equals(li.Category, "Consultation", StringComparison.OrdinalIgnoreCase) ||
-                                 (li.ItemCode != null && li.ItemCode.StartsWith("KONSULTA", StringComparison.OrdinalIgnoreCase)))
-                    .Sum(li => li.TotalPrice);
-            }
-            else if (invoice.DiscountType == DiscountType.Custom && request.CustomDiscountPercentage.HasValue)
-            {
-                discountPercentage = Math.Clamp(request.CustomDiscountPercentage.Value, 0m, 100m);
-                discountAmount = Math.Round(invoice.GrossAmount * (discountPercentage / 100m), 2);
-            }
+            var computed = BillingDiscountCalculator.Compute(
+                invoice.GrossAmount,
+                invoice.DiscountType,
+                request.CustomDiscountPercentage,
+                request.DiscountAmountCap);
 
-            invoice.DiscountPercentage = discountPercentage;
-            invoice.DiscountAmount = discountAmount;
+            invoice.DiscountPercentage = computed.DiscountPercentage;
+            invoice.DiscountAmount = computed.DiscountAmount;
         }
 
         invoice.NetAmount = Math.Max(0m, invoice.GrossAmount - invoice.DiscountAmount);

@@ -38,7 +38,7 @@ export function Icd10AutocompleteInput({
   onTitleChange,
   error,
   required = true,
-  label = 'PhilHealth ICD-10 Diagnosis *',
+  label = 'PhilHealth ICD-10 Diagnosis',
   disabled = false,
   containerStyle,
   testID = 'icd10-autocomplete-input',

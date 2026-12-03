@@ -1,5 +1,13 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using ClinicEz.Patient.Application.Common.Constants;
+using ClinicEz.Patient.Application.Common.Helpers;
+using ClinicEz.Patient.Application.Common.Interfaces;
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.Patient.Infrastructure.Persistence;
@@ -38,86 +46,261 @@ internal sealed class PatientAddressPayload
     public DateTime UpdatedAt { get; set; }
 }
 
-internal sealed class PatientAddressSyncProcessor
-    : SimpleListSyncProcessor<PatientAddress, PatientAddressPayload>
+internal sealed class PatientAddressSyncProcessor : ISyncEntityProcessor
 {
-    public PatientAddressSyncProcessor(ApplicationDbContext ctx) : base(ctx) { }
-    public override string EntityType => SyncableEntityTypes.PatientAddress;
+    private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNameCaseInsensitive = true };
 
-    protected override async Task<PatientAddress?> FindExistingAsync(PatientAddressPayload p, Guid? id, CancellationToken ct)
+    private readonly ApplicationDbContext _context;
+
+    public PatientAddressSyncProcessor(ApplicationDbContext ctx) => _context = ctx;
+    public string EntityType => SyncableEntityTypes.PatientAddress;
+
+    public async Task<SyncProcessResult> ProcessAsync(SyncLog log, CancellationToken ct)
     {
-        if (id.HasValue)
+        if (log.Operation == SyncOperation.Delete)
         {
-            var found = await Context.PatientAddresses.FindAsync([id.Value], ct);
-            if (found is not null) return found;
+            if (!log.EntityId.HasValue)
+                return SyncProcessResult.Rejected("EntityId required for Delete.");
+
+            var toDelete = await FindTrackedOrStoredByIdAsync(log.EntityId.Value, ct);
+            if (toDelete is not null)
+            {
+                var deletedWasPrimary = toDelete.IsPrimary;
+                var deletedPatientId = toDelete.PatientId;
+                _context.PatientAddresses.Remove(toDelete);
+
+                if (deletedWasPrimary)
+                {
+                    var remainingActive = await LoadActiveAddressesAsync(deletedPatientId, ct);
+                    var now = DateTime.UtcNow;
+                    foreach (var sec in remainingActive.Where(a => a.Id != toDelete.Id && !a.IsPrimary && a.IsSameAsPermanent))
+                    {
+                        sec.IsSameAsPermanent = false;
+                        sec.UpdatedAt = now;
+                    }
+                }
+            }
+
+            return SyncProcessResult.Success();
         }
 
-        if (p.ClientId != Guid.Empty)
+        if (string.IsNullOrWhiteSpace(log.PayloadJson))
+            return SyncProcessResult.Rejected("PayloadJson required for Create/Update.");
+
+        var payload = JsonSerializer.Deserialize<PatientAddressPayload>(log.PayloadJson, JsonOpts);
+        if (payload is null)
+            return SyncProcessResult.Rejected("Failed to deserialize payload.");
+
+        var patientId = payload.PatientId != Guid.Empty ? payload.PatientId : log.PatientId;
+        if (patientId == Guid.Empty)
+            return SyncProcessResult.Rejected("PatientId is required.");
+
+        payload.PatientId = patientId;
+
+        var isPrimary = PatientAddressHelper.ResolveIsPrimary(payload.Type, payload.IsPrimary);
+        var effectiveSameAsPermanent = !isPrimary && payload.IsSameAsPermanent;
+
+        var activeAddresses = await LoadActiveAddressesAsync(patientId, ct);
+        var existing = FindExisting(activeAddresses, payload, log.EntityId, isPrimary);
+
+        if (log.Operation == SyncOperation.Update)
         {
-            var foundByClient = await Context.PatientAddresses
-                .FirstOrDefaultAsync(e => e.PatientId == p.PatientId && e.ClientId == p.ClientId, ct);
-            if (foundByClient is not null) return foundByClient;
+            if (existing is null)
+                return SyncProcessResult.Conflict("Entity no longer exists on the server.");
+
+            var serverTs = existing.UpdatedAt ?? existing.CreatedAt;
+            var clientTs = payload.UpdatedAt;
+            if (clientTs < serverTs)
+                return SyncProcessResult.Conflict($"Server version is newer. Client={clientTs:O}, Server={serverTs:O}.");
         }
 
-        var isPrimary = string.Equals(p.Type, "primary", StringComparison.OrdinalIgnoreCase) || p.IsPrimary;
+        PatientAddress? primaryAddress = null;
+        if (effectiveSameAsPermanent)
+        {
+            primaryAddress = activeAddresses
+                .Where(a => a.IsPrimary && (existing is null || a.Id != existing.Id))
+                .OrderByDescending(a => a.UpdatedAt ?? a.CreatedAt)
+                .FirstOrDefault();
+
+            if (!PatientAddressHelper.HasLocationDetails(primaryAddress))
+            {
+                return SyncProcessResult.Rejected(
+                    "A primary home address is required before using Same as Permanent Address.");
+            }
+        }
+        else if (!PatientAddressHelper.HasLocationDetails(
+                     payload.RegionPsgc,
+                     payload.RegionName,
+                     payload.Region,
+                     payload.CityMunicipalityPsgc,
+                     payload.CityMunicipalityName,
+                     payload.CityMunicipality,
+                     payload.BarangayPsgc,
+                     payload.BarangayName,
+                     payload.Barangay,
+                     payload.HouseStreet,
+                     payload.StreetAddress))
+        {
+            return SyncProcessResult.Rejected(
+                "Address must include at least region, city/municipality, barangay, or street details.");
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        PatientAddress target;
+
+        if (existing is not null)
+        {
+            ApplyPayload(existing, payload, isPrimary, effectiveSameAsPermanent, primaryAddress, nowUtc);
+            if (_context.Entry(existing).State == EntityState.Detached)
+                _context.PatientAddresses.Update(existing);
+            target = existing;
+        }
+        else
+        {
+            target = new PatientAddress
+            {
+                ClientId = payload.ClientId != Guid.Empty ? payload.ClientId : Guid.NewGuid(),
+                PatientId = patientId,
+                Type = AddressType.Home,
+                CreatedAt = nowUtc,
+            };
+            ApplyPayload(target, payload, isPrimary, effectiveSameAsPermanent, primaryAddress, nowUtc);
+            await _context.PatientAddresses.AddAsync(target, ct);
+        }
+
+        // Enforce max 1 active Primary and 1 active Secondary per patient:
+        // soft-delete any surplus rows in the same slot (also self-heals legacy duplicates).
+        foreach (var duplicate in activeAddresses.Where(a => a.Id != target.Id && a.IsPrimary == isPrimary))
+        {
+            duplicate.IsDeleted = true;
+            duplicate.DeletedAt = nowUtc;
+            duplicate.UpdatedAt = nowUtc;
+        }
+
+        // Keep linked Secondary address synchronized whenever Primary is created or updated.
         if (isPrimary)
         {
-            var existingPrimary = await Context.PatientAddresses
-                .FirstOrDefaultAsync(e => e.PatientId == p.PatientId && e.IsPrimary, ct);
-            if (existingPrimary is not null) return existingPrimary;
+            foreach (var linkedSecondary in activeAddresses.Where(a => a.Id != target.Id && !a.IsPrimary && !a.IsDeleted && a.IsSameAsPermanent))
+            {
+                PatientAddressHelper.CopyLocationFrom(linkedSecondary, target);
+                linkedSecondary.UpdatedAt = nowUtc;
+            }
         }
 
-        return null;
+        log.EntityId = target.Id;
+        return SyncProcessResult.Success();
     }
 
-    protected override PatientAddress CreateFromPayload(PatientAddressPayload p) => new()
+    private async Task<PatientAddress?> FindTrackedOrStoredByIdAsync(Guid idOrClientId, CancellationToken ct)
     {
-        ClientId = p.ClientId,
-        PatientId = p.PatientId,
-        // Mobile type field means "primary"/"secondary" — drive IsPrimary from it
-        IsPrimary = string.Equals(p.Type, "primary", StringComparison.OrdinalIgnoreCase) || p.IsPrimary,
-        IsSameAsPermanent = p.IsSameAsPermanent,
-        Type = AddressType.Home,   // default; can be refined later when mobile exposes Home/Work
-        HouseStreet = p.HouseStreet ?? p.StreetAddress,
-        StreetAddress = p.StreetAddress ?? p.HouseStreet,
-        Barangay = p.Barangay ?? p.BarangayName,
-        CityMunicipality = p.CityMunicipality ?? p.CityMunicipalityName ?? string.Empty,
-        Province = p.Province ?? p.ProvinceName,
-        Region = p.Region ?? p.RegionName,
-        ZipCode = p.ZipCode,
-        Country = p.Country ?? "Philippines",
-        RegionPsgc = p.RegionPsgc,
-        ProvincePsgc = p.ProvincePsgc,
-        CityMunicipalityPsgc = p.CityMunicipalityPsgc,
-        BarangayPsgc = p.BarangayPsgc,
-        RegionName = p.RegionName ?? p.Region,
-        ProvinceName = p.ProvinceName ?? p.Province,
-        CityMunicipalityName = p.CityMunicipalityName ?? p.CityMunicipality,
-        BarangayName = p.BarangayName ?? p.Barangay,
-    };
+        var found = await _context.PatientAddresses.FindAsync([idOrClientId], ct);
+        if (found is not null)
+            return found;
 
-    protected override void ApplyUpdate(PatientAddress e, PatientAddressPayload p)
-    {
-        e.IsPrimary = string.Equals(p.Type, "primary", StringComparison.OrdinalIgnoreCase) || p.IsPrimary;
-        e.IsSameAsPermanent = p.IsSameAsPermanent;
-        e.HouseStreet = p.HouseStreet ?? p.StreetAddress ?? e.HouseStreet;
-        e.StreetAddress = p.StreetAddress ?? p.HouseStreet ?? e.StreetAddress;
-        e.Barangay = p.Barangay ?? p.BarangayName ?? e.Barangay;
-        e.CityMunicipality = p.CityMunicipality ?? p.CityMunicipalityName ?? e.CityMunicipality;
-        e.Province = p.Province ?? p.ProvinceName ?? e.Province;
-        e.Region = p.Region ?? p.RegionName ?? e.Region;
-        e.ZipCode = p.ZipCode ?? e.ZipCode;
-        e.Country = p.Country ?? e.Country;
-        e.RegionPsgc = p.RegionPsgc ?? e.RegionPsgc;
-        e.ProvincePsgc = p.ProvincePsgc ?? e.ProvincePsgc;
-        e.CityMunicipalityPsgc = p.CityMunicipalityPsgc ?? e.CityMunicipalityPsgc;
-        e.BarangayPsgc = p.BarangayPsgc ?? e.BarangayPsgc;
-        e.RegionName = p.RegionName ?? p.Region ?? e.RegionName;
-        e.ProvinceName = p.ProvinceName ?? p.Province ?? e.ProvinceName;
-        e.CityMunicipalityName = p.CityMunicipalityName ?? p.CityMunicipality ?? e.CityMunicipalityName;
-        e.BarangayName = p.BarangayName ?? p.Barangay ?? e.BarangayName;
+        var localByClient = _context.PatientAddresses.Local
+            .FirstOrDefault(e => e.ClientId == idOrClientId && _context.Entry(e).State != EntityState.Deleted);
+        if (localByClient is not null)
+            return localByClient;
+
+        return await _context.PatientAddresses
+            .FirstOrDefaultAsync(e => e.ClientId == idOrClientId, ct);
     }
 
-    protected override DateTime GetPayloadTimestamp(PatientAddressPayload p) => p.UpdatedAt;
-    protected override void SetEntityId(SyncLog log, PatientAddress e) => log.EntityId = e.Id;
+    private async Task<List<PatientAddress>> LoadActiveAddressesAsync(Guid patientId, CancellationToken ct)
+    {
+        var dbRows = await _context.PatientAddresses
+            .Where(e => e.PatientId == patientId && !e.IsDeleted)
+            .ToListAsync(ct);
+
+        var merged = new Dictionary<Guid, PatientAddress>();
+        foreach (var row in dbRows)
+        {
+            if (_context.Entry(row).State != EntityState.Deleted && !row.IsDeleted)
+                merged[row.Id] = row;
+        }
+
+        foreach (var local in _context.PatientAddresses.Local)
+        {
+            if (local.PatientId != patientId)
+                continue;
+
+            var state = _context.Entry(local).State;
+            if (state == EntityState.Deleted || local.IsDeleted)
+            {
+                merged.Remove(local.Id);
+                continue;
+            }
+
+            merged[local.Id] = local;
+        }
+
+        return merged.Values.ToList();
+    }
+
+    private static PatientAddress? FindExisting(
+        IReadOnlyList<PatientAddress> activeAddresses,
+        PatientAddressPayload payload,
+        Guid? entityId,
+        bool isPrimary)
+    {
+        if (entityId.HasValue)
+        {
+            var foundById = activeAddresses.FirstOrDefault(e => e.Id == entityId.Value);
+            if (foundById is not null)
+                return foundById;
+        }
+
+        if (payload.ClientId != Guid.Empty)
+        {
+            var foundByClient = activeAddresses.FirstOrDefault(e => e.ClientId == payload.ClientId);
+            if (foundByClient is not null)
+                return foundByClient;
+        }
+
+        // Enforce 1 Primary + 1 Secondary slot upsert consistently for both slots
+        return activeAddresses
+            .Where(e => e.IsPrimary == isPrimary)
+            .OrderByDescending(e => e.UpdatedAt ?? e.CreatedAt)
+            .FirstOrDefault();
+    }
+
+    private static void ApplyPayload(
+        PatientAddress target,
+        PatientAddressPayload payload,
+        bool isPrimary,
+        bool effectiveSameAsPermanent,
+        PatientAddress? primaryAddress,
+        DateTime nowUtc)
+    {
+        target.IsPrimary = isPrimary;
+        target.IsSameAsPermanent = effectiveSameAsPermanent;
+
+        if (effectiveSameAsPermanent && primaryAddress is not null)
+        {
+            PatientAddressHelper.CopyLocationFrom(target, primaryAddress);
+        }
+        else
+        {
+            PatientAddressHelper.ApplyLocationFields(
+                target,
+                payload.HouseStreet,
+                payload.StreetAddress,
+                payload.Barangay,
+                payload.BarangayName,
+                payload.CityMunicipality,
+                payload.CityMunicipalityName,
+                payload.Province,
+                payload.ProvinceName,
+                payload.Region,
+                payload.RegionName,
+                payload.ZipCode,
+                payload.Country,
+                payload.RegionPsgc,
+                payload.ProvincePsgc,
+                payload.CityMunicipalityPsgc,
+                payload.BarangayPsgc);
+        }
+
+        target.UpdatedAt = payload.UpdatedAt != default ? payload.UpdatedAt : nowUtc;
+    }
 }

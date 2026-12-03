@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -63,6 +66,7 @@ public sealed class DiagnosticReportFinalizedHandler : IInteropHandler<Diagnosti
         var order = await _dbContext.LabOrders
             .IgnoreQueryFilters()
             .Include(o => o.Items)
+            .Include(o => o.Observations)
             .FirstOrDefaultAsync(o => !o.IsDeleted && o.ClinicId == clinic.ClinicId && o.Id == requisitionId, ct);
 
         if (order == null)
@@ -110,31 +114,89 @@ public sealed class DiagnosticReportFinalizedHandler : IInteropHandler<Diagnosti
 
         _dbContext.LabResults.Add(result);
 
+        var hasAnyCriticalObservation = false;
+
         if (message.Observations != null)
         {
+            var existingByCode = order.Observations
+                .Where(o => !o.IsDeleted && !string.IsNullOrWhiteSpace(o.AnalyteCode))
+                .GroupBy(o => o.AnalyteCode.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
             foreach (var obs in message.Observations)
             {
-                var labObs = new LabObservation
+                var hasExplicitCode = !string.IsNullOrWhiteSpace(obs.AnalyteCode);
+                var analyteCode = hasExplicitCode ? Truncate(obs.AnalyteCode.Trim(), 50)! : "ANALYTE";
+                var analyteName = !string.IsNullOrWhiteSpace(obs.AnalyteName) ? Truncate(obs.AnalyteName.Trim(), 150)! : "Observation";
+                var valueText = Truncate(obs.Value?.Trim() ?? string.Empty, 500)!;
+                var unit = string.IsNullOrWhiteSpace(obs.Unit) ? null : Truncate(obs.Unit.Trim(), 50);
+                var referenceRangeText = string.IsNullOrWhiteSpace(obs.ReferenceInterval) ? null : Truncate(obs.ReferenceInterval.Trim(), 100);
+                var abnormalFlag = string.IsNullOrWhiteSpace(obs.Flag) ? null : Truncate(obs.Flag.Trim(), 20);
+                var interpretation = string.IsNullOrWhiteSpace(obs.Interpretation) ? null : obs.Interpretation.Trim();
+                var isCriticalPanic = IsCriticalFlag(abnormalFlag);
+                decimal? numericValue = decimal.TryParse(valueText, NumberStyles.Number, CultureInfo.InvariantCulture, out var numVal)
+                    ? numVal
+                    : null;
+
+                if (hasExplicitCode && existingByCode.TryGetValue(analyteCode, out var existing))
                 {
-                    TenantId = clinic.TenantId,
-                    ClinicId = clinic.ClinicId,
-                    LabOrderId = order.Id,
-                    AnalyteCode = !string.IsNullOrWhiteSpace(obs.AnalyteCode) ? obs.AnalyteCode : "ANALYTE",
-                    AnalyteName = !string.IsNullOrWhiteSpace(obs.AnalyteName) ? obs.AnalyteName : "Observation",
-                    ValueText = obs.Value ?? string.Empty,
-                    Unit = obs.Unit,
-                    ReferenceRangeText = obs.ReferenceInterval,
-                    AbnormalFlag = obs.Flag,
-                    IsCriticalPanic = string.Equals(obs.Flag, "Critical", StringComparison.OrdinalIgnoreCase) || message.IsCriticalResult,
-                    CreatedAt = now,
-                    CreatedBy = "DiagnosticReportFinalized"
-                };
-                if (decimal.TryParse(obs.Value, out var numVal))
-                {
-                    labObs.NumericValue = numVal;
+                    existing.AnalyteName = analyteName;
+                    existing.ValueText = valueText;
+                    existing.NumericValue = numericValue;
+                    if (unit != null) existing.Unit = unit;
+                    if (referenceRangeText != null) existing.ReferenceRangeText = referenceRangeText;
+                    if (abnormalFlag != null)
+                    {
+                        existing.AbnormalFlag = abnormalFlag;
+                        existing.IsCriticalPanic = isCriticalPanic;
+                    }
+                    if (interpretation != null) existing.Remarks = interpretation;
+                    existing.UpdatedAt = now;
+                    existing.UpdatedBy = "DiagnosticReportFinalized";
+
+                    if (existing.IsCriticalPanic)
+                    {
+                        hasAnyCriticalObservation = true;
+                    }
                 }
-                _dbContext.LabObservations.Add(labObs);
+                else
+                {
+                    var labObs = new LabObservation
+                    {
+                        TenantId = clinic.TenantId,
+                        ClinicId = clinic.ClinicId,
+                        LabOrderId = order.Id,
+                        AnalyteCode = analyteCode,
+                        AnalyteName = analyteName,
+                        ValueText = valueText,
+                        NumericValue = numericValue,
+                        Unit = unit,
+                        ReferenceRangeText = referenceRangeText,
+                        AbnormalFlag = abnormalFlag,
+                        IsCriticalPanic = isCriticalPanic,
+                        Remarks = interpretation,
+                        CreatedAt = now,
+                        CreatedBy = "DiagnosticReportFinalized"
+                    };
+
+                    if (labObs.IsCriticalPanic)
+                    {
+                        hasAnyCriticalObservation = true;
+                    }
+
+                    _dbContext.LabObservations.Add(labObs);
+                    if (hasExplicitCode)
+                    {
+                        existingByCode[analyteCode] = labObs;
+                    }
+                }
             }
+        }
+
+        if (message.IsCriticalResult || hasAnyCriticalObservation)
+        {
+            order.HasCriticalPanicAlert = true;
+            order.PanicAlertTriggeredAt ??= now;
         }
 
         order.ExternalLabName = message.LaboratoryName;
@@ -161,5 +223,21 @@ public sealed class DiagnosticReportFinalizedHandler : IInteropHandler<Diagnosti
 
         _logger.LogInformation("[ClinicEz.Clinic] Successfully attached verified lab results to patient EMR for requisition {RequisitionId}",
             requisitionId);
+    }
+
+    private static bool IsCriticalFlag(string? flag)
+    {
+        if (string.IsNullOrWhiteSpace(flag)) return false;
+        var trimmed = flag.Trim();
+        return string.Equals(trimmed, "Critical", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "LL", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "HH", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "Panic", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? Truncate(string? value, int maxLength)
+    {
+        if (value == null) return null;
+        return value.Length <= maxLength ? value : value[..maxLength];
     }
 }

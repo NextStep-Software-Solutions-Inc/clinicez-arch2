@@ -1,10 +1,18 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { lightColors } from '@clinicez/design-tokens';
 import { ConversationScopeFilter, WebChatDrawerProps } from './types';
-import { CloseIcon, LoaderIcon, AlertCircleIcon, MessageSquareIcon, ArchiveIcon } from './icons';
+import {
+  CloseIcon,
+  LoaderIcon,
+  AlertCircleIcon,
+  MessageSquareIcon,
+  ArchiveIcon,
+  CheckCheckIcon
+} from './icons';
 
 const SCOPES: ConversationScopeFilter[] = [
   'All',
+  'Unread',
   'PatientFacility',
   'StaffContext',
   'Facility',
@@ -20,6 +28,7 @@ export const ChatDrawer: React.FC<WebChatDrawerProps> = ({
   onSelectConversation,
   selectedScope,
   onSelectScope,
+  unreadFilterCount,
   searchQuery,
   onSearchChange,
   onNewConversation,
@@ -28,6 +37,19 @@ export const ChatDrawer: React.FC<WebChatDrawerProps> = ({
   error = null,
   className = ''
 }) => {
+  const resolvedUnreadFilterCount = useMemo(() => {
+    if (typeof unreadFilterCount === 'number') {
+      return Math.max(0, unreadFilterCount);
+    }
+    if (selectedScope === 'All' || selectedScope === 'Unread') {
+      return items.reduce(
+        (count, item) => (!item.isArchived && item.unreadCount > 0 ? count + 1 : count),
+        0
+      );
+    }
+    return 0;
+  }, [items, selectedScope, unreadFilterCount]);
+
   if (!isOpen) return null;
 
   return (
@@ -101,11 +123,22 @@ export const ChatDrawer: React.FC<WebChatDrawerProps> = ({
         <div className="flex gap-1 overflow-x-auto pb-1" role="tablist">
           {SCOPES.map((scope) => {
             const isSelected = selectedScope === scope;
+            const scopeLabel =
+              scope === 'Unread'
+                ? resolvedUnreadFilterCount > 0
+                  ? `Unread (${resolvedUnreadFilterCount > 99 ? '99+' : resolvedUnreadFilterCount})`
+                  : 'Unread'
+                : scope === 'PatientFacility'
+                  ? 'Triage'
+                  : scope === 'StaffContext'
+                    ? 'Care Team'
+                    : scope;
             return (
               <button
                 key={scope}
                 type="button"
                 role="tab"
+                data-testid={`scope-chip-${scope}`}
                 aria-selected={isSelected}
                 onClick={() => onSelectScope(scope)}
                 className={`min-h-[30px] px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
@@ -114,11 +147,7 @@ export const ChatDrawer: React.FC<WebChatDrawerProps> = ({
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                 }`}
               >
-                {scope === 'PatientFacility'
-                  ? 'Triage'
-                  : scope === 'StaffContext'
-                    ? 'Care Team'
-                    : scope}
+                {scopeLabel}
               </button>
             );
           })}
@@ -148,6 +177,18 @@ export const ChatDrawer: React.FC<WebChatDrawerProps> = ({
             </p>
             <p className="text-xs text-slate-400">No closed or archived conversations found.</p>
           </div>
+        ) : selectedScope === 'Unread' ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-slate-500">
+            <CheckCheckIcon size={32} className="mb-2 text-teal-600 dark:text-teal-400" />
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              No Unread Conversations
+            </p>
+            <p className="text-xs text-slate-400">
+              {searchQuery.trim()
+                ? 'No unread conversations match your search.'
+                : 'You are all caught up. No unread conversations.'}
+            </p>
+          </div>
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-slate-500">
             <MessageSquareIcon size={32} className="mb-2 text-slate-400" />
@@ -170,29 +211,50 @@ export const ChatDrawer: React.FC<WebChatDrawerProps> = ({
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800" role="list">
           {items.map((item) => {
             const isActive = item.id === activeConversationId;
+            const isUnread = !item.isArchived && item.unreadCount > 0;
             return (
               <button
                 key={item.id}
                 type="button"
+                data-testid={`conversation-row-${item.id}`}
                 onClick={() => onSelectConversation(item.id)}
                 className={`w-full text-left p-3.5 min-h-[44px] transition-colors ${
                   isActive
                     ? 'bg-teal-50 dark:bg-teal-950/40 border-l-4 border-teal-700'
-                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                    : isUnread
+                      ? 'bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                      : 'bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/50'
                 }`}
                 role="listitem"
                 aria-current={isActive ? 'true' : undefined}
               >
-                <div className="flex justify-between items-baseline mb-1">
-                  <span
-                    className={`text-sm font-semibold truncate ${
-                      isActive ? 'text-teal-700 dark:text-teal-400' : 'text-slate-900 dark:text-slate-100'
-                    }`}
-                  >
-                    {item.title}
-                  </span>
+                <div className="flex justify-between items-baseline mb-1 gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {isUnread && (
+                      <span
+                        data-testid={`unread-dot-${item.id}`}
+                        className="inline-block w-2 h-2 rounded-full bg-teal-600 dark:bg-teal-400 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span
+                      className={`text-sm truncate ${
+                        isUnread ? 'font-bold' : 'font-normal'
+                      } ${
+                        isActive ? 'text-teal-700 dark:text-teal-400' : 'text-slate-900 dark:text-slate-100'
+                      }`}
+                    >
+                      {item.title}
+                    </span>
+                  </div>
                   {item.lastMessageAtUtc && (
-                    <span className="text-xs text-slate-400 ml-2 whitespace-nowrap">
+                    <span
+                      className={`text-xs ml-2 whitespace-nowrap ${
+                        isUnread
+                          ? 'font-semibold text-teal-700 dark:text-teal-400'
+                          : 'font-normal text-slate-400'
+                      }`}
+                    >
                       {new Date(item.lastMessageAtUtc).toLocaleTimeString([], {
                         hour: '2-digit',
                         minute: '2-digit'
@@ -201,8 +263,20 @@ export const ChatDrawer: React.FC<WebChatDrawerProps> = ({
                   )}
                 </div>
 
+                {item.subtitle && (
+                  <p className="text-xs font-medium text-teal-700 dark:text-teal-400 truncate mb-0.5">
+                    {item.subtitle}
+                  </p>
+                )}
+
                 {item.lastMessageSnippet && (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate mb-1.5">
+                  <p
+                    className={`text-xs truncate mb-1.5 ${
+                      isUnread
+                        ? 'font-semibold text-slate-900 dark:text-slate-100'
+                        : 'font-normal text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
                     {item.lastMessageSnippet}
                   </p>
                 )}
@@ -234,9 +308,12 @@ export const ChatDrawer: React.FC<WebChatDrawerProps> = ({
                       Urgent
                     </span>
                   )}
-                  {!item.isArchived && item.unreadCount > 0 && (
-                    <span className="ml-auto px-2 py-0.5 rounded-full text-xs font-bold bg-teal-700 text-white">
-                      {item.unreadCount}
+                  {isUnread && (
+                    <span
+                      data-testid={`unread-badge-${item.id}`}
+                      className="ml-auto px-2 py-0.5 rounded-full text-xs font-bold bg-teal-700 text-white"
+                    >
+                      {item.unreadCount > 99 ? '99+' : item.unreadCount}
                     </span>
                   )}
                 </div>

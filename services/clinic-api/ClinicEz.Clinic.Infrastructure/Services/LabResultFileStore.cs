@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Interfaces;
@@ -41,7 +42,20 @@ public sealed class LabResultFileStore : ILabResultFileStore
             return null;
         }
 
-        var ciphertext = await _storage.ReadEncryptedFileAsync(result.StorageKey, ct);
+        byte[] ciphertext;
+        try
+        {
+            ciphertext = await _storage.ReadEncryptedFileAsync(result.StorageKey, ct);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
+        }
+
         return await _encryption.DecryptAsync(
             ciphertext, result.EncryptionIvBase64, result.EncryptionTagBase64, result.WrappedKeyJson,
             result.TenantId, result.ClinicId, ct);

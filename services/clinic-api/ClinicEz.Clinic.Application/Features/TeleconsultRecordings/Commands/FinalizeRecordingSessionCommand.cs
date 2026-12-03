@@ -173,7 +173,9 @@ public sealed class FinalizeRecordingSessionCommandHandler : IRequestHandler<Fin
             session.ExpiresAtUtc,
             session.IsLegalHold,
             session.LegalHoldReason,
-            session.IsPurged
+            session.IsPurged,
+            session.StartedAtUtc ?? session.CreatedAt,
+            session.StoppedAtUtc
         );
     }
 }

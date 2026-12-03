@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { theme } from '@constants/theme';
 import { Modal, Button, Badge, Icon, ThemedText, SegmentedControl, type SegmentedOption } from '@ui';
+import MarkdownText from './ui/MarkdownText';
+import { stripMarkdownSingleLine } from '../utils/markdown';
 import { Alert } from '@utils/feedback';
 import { useClinic } from '../context/ClinicContext';
 import { useStaff } from '../context/StaffContext';
@@ -166,7 +168,7 @@ export default function PrescriptionSlipModal({
           {isDraftSlip ? (
             <Badge label="Draft — Unsigned" variant="warning" icon="clock" />
           ) : printMode === 'wet' ? (
-            <Badge label="Wet Signature (Pen)" variant="neutral" icon="pencil" />
+            <Badge label="Wet Signature (Pen)" variant="neutral" icon="signature" />
           ) : (
             <Badge label="E-Signed PDF" variant="success" icon="check" />
           )}
@@ -292,7 +294,7 @@ export default function PrescriptionSlipModal({
               Clinical diagnosis:
             </ThemedText>
             <ThemedText variant="smallBold" color={theme.colors.primaryDark}>
-              {slip.clinicalDiagnosis}
+              {stripMarkdownSingleLine(slip.clinicalDiagnosis)}
             </ThemedText>
           </View>
         ) : null}
@@ -394,9 +396,14 @@ export default function PrescriptionSlipModal({
                 </View>
 
                 {item.remarks ? (
-                  <ThemedText variant="caption" color={theme.colors.textMuted}>
-                    Note: {item.remarks}
-                  </ThemedText>
+                  <View style={styles.rxNoteBlock}>
+                    <ThemedText variant="captionBold" color={theme.colors.textMuted}>
+                      Note:
+                    </ThemedText>
+                    <MarkdownText size="small" compact color={theme.colors.textMuted}>
+                      {item.remarks}
+                    </MarkdownText>
+                  </View>
                 ) : null}
 
                 {item.uniquePrescriptionSecurityCode ? (
@@ -499,7 +506,7 @@ export default function PrescriptionSlipModal({
                     QR code
                   </ThemedText>
                 </View>
-                <View style={styles.flex}>
+                <View style={styles.qrPayloadTextCol}>
                   <ThemedText variant="caption" color={theme.colors.textMuted}>
                     Encrypted payload
                   </ThemedText>
@@ -529,12 +536,14 @@ export default function PrescriptionSlipModal({
 const styles = StyleSheet.create({
   flex: {
     flex: 1,
+    minWidth: 0,
   },
   centered: {
     textAlign: 'center',
   },
   footerBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     gap: theme.spacing.sm,
@@ -548,7 +557,9 @@ const styles = StyleSheet.create({
   },
   metaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
+    gap: theme.spacing.xs,
     width: '100%',
     paddingTop: theme.spacing.md,
   },
@@ -600,6 +611,7 @@ const styles = StyleSheet.create({
   },
   sectionHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: theme.spacing.sm,
@@ -645,6 +657,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
+  },
+  rxNoteBlock: {
+    gap: theme.spacing.xs,
   },
   upscBox: {
     backgroundColor: theme.colors.infoBg,
@@ -701,6 +716,11 @@ const styles = StyleSheet.create({
     padding: theme.spacing.xs,
     gap: 2,
   },
+  qrPayloadTextCol: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
+  },
   portalLabel: {
     marginTop: theme.spacing.xs,
   },
@@ -715,8 +735,10 @@ const styles = StyleSheet.create({
   },
   printModeHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: theme.spacing.xs,
   },
   pdeaWarningBox: {
     backgroundColor: theme.colors.warningBg,

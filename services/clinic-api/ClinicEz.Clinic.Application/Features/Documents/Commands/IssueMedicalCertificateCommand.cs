@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Documents.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
@@ -115,7 +116,14 @@ public sealed class IssueMedicalCertificateCommandHandler : IRequestHandler<Issu
             }), ct);
     }
 
-    public async Task<MedicalCertificateDto> Handle(IssueMedicalCertificateCommand request, CancellationToken ct)
+    public Task<MedicalCertificateDto> Handle(IssueMedicalCertificateCommand request, CancellationToken ct)
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var key = ClinicConcurrencyGate.DocumentSequenceKey(_clinicContext.ClinicId, "med-cert", today);
+        return ClinicConcurrencyGate.ExecuteAsync(key, () => HandleCoreAsync(request, today, ct), ct);
+    }
+
+    private async Task<MedicalCertificateDto> HandleCoreAsync(IssueMedicalCertificateCommand request, DateOnly today, CancellationToken ct)
     {
         Guid? resolvedConsultationId = request.ConsultationId;
         Guid? resolvedQueueItemId = request.QueueItemId;
@@ -235,7 +243,6 @@ public sealed class IssueMedicalCertificateCommandHandler : IRequestHandler<Issu
             }
         }
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var datePrefix = today.ToString("yyyyMMdd");
         var prefixPattern = $"MC-{datePrefix}-";
 

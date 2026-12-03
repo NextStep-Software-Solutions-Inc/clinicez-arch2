@@ -317,4 +317,37 @@ public class PublicDocumentVerifyEndpointTests : IDisposable
         var badRequest = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
         Assert.Equal(StatusCodes.Status400BadRequest, badRequest.StatusCode);
     }
+
+    [Fact]
+    public async Task VerifyDocument_VerifiesMigratedV1MedicalCertificate_WithLegacyHexDigestAndShortSig()
+    {
+        const string legacyHexDigest = "0e2af9d2a26b44556677889900aabbccddeeff00112233445566778899aabbcc";
+        _context.DocumentAttestations.Add(new DocumentAttestation
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenant.Id,
+            FacilityId = _clinic.Id,
+            DocumentKind = "medical-certificate",
+            DocumentNumber = "EZC470QH5-V1-5",
+            SecurityDigest = legacyHexDigest,
+            ClinicName = "USTP CDO Medical Clinic",
+            DoctorName = "Dr. Elena Cruz",
+            DoctorPrcLicense = "PRC-54321",
+            IssuedAtUtc = DateTime.UtcNow.AddDays(-600),
+            Status = "VALID"
+        });
+        await _context.SaveChangesAsync();
+
+        var result = await PublicDocumentVerifyEndpoints.VerifyDocumentAsync("med-cert", "EZC470QH5-V1-5", "0e2af9d2a26b", _context);
+        var okResult = Assert.IsAssignableFrom<IValueHttpResult>(result);
+        var response = Assert.IsAssignableFrom<ApiResponse<DocumentVerificationResult>>(okResult.Value);
+
+        Assert.True(response.Succeeded);
+        Assert.NotNull(response.Data);
+        Assert.True(response.Data.IsVerified);
+        Assert.Equal("EZC470QH5-V1-5", response.Data.DocumentNumber);
+        Assert.Equal("USTP CDO Medical Clinic", response.Data.FacilityName);
+        Assert.DoesNotContain("control plane", response.Data.VerificationMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Clinic EZ", response.Data.VerificationMessage);
+    }
 }

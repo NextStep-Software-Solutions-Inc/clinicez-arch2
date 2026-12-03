@@ -3,6 +3,7 @@ import { View, StyleSheet, ScrollView, Pressable, TextInput, ActivityIndicator, 
 import ThemedText from '@ui/ThemedText';
 import StatusChip from '@ui/StatusChip';
 import { useNavigation, type StaticScreenProps } from '@react-navigation/native';
+import { stripMarkdownSingleLine } from '@shared/safe';
 import PrescriptionReviewPanel from '../../components/PrescriptionReviewPanel';
 import { pharmacyService, PrescriptionOrderDto } from '../../services/pharmacyService';
 import {
@@ -363,8 +364,10 @@ export default function DispenseScreen({ route }: DispenseScreenProps): React.JS
               Allergies: {order.patientAllergies || 'No Known Drug Allergies (NKDA)'}
             </ThemedText>
 
-            {order.clinicalDiagnosis ? (
-              <ThemedText style={styles.patientMeta}>Diagnosis: {order.clinicalDiagnosis}</ThemedText>
+            {order.clinicalDiagnosis && stripMarkdownSingleLine(order.clinicalDiagnosis) ? (
+              <ThemedText style={styles.patientMeta}>
+                Diagnosis: {stripMarkdownSingleLine(order.clinicalDiagnosis)}
+              </ThemedText>
             ) : null}
 
             <View style={styles.chipRow}>

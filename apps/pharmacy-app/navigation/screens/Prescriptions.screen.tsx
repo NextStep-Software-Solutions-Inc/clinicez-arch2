@@ -3,6 +3,7 @@ import { View, StyleSheet, ScrollView, RefreshControl, Pressable, TextInput, Act
 import ThemedText from '@ui/ThemedText';
 import StatusChip from '@ui/StatusChip';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { stripMarkdownSingleLine } from '@shared/safe';
 import { pharmacyService, PrescriptionOrderDto } from '../../services/pharmacyService';
 import { describeDispenseBlock, describePaymentChip, describeStatusChip } from '../../utils/prescriptionPresentation';
 
@@ -282,8 +283,10 @@ export default function PrescriptionsScreen() {
                     <ThemedText style={styles.totalPrice}>₱{order.totalAmount.toFixed(2)}</ThemedText>
                   </View>
 
-                  {order.clinicalDiagnosis ? (
-                    <ThemedText style={styles.diagText}>Dx: {order.clinicalDiagnosis}</ThemedText>
+                  {order.clinicalDiagnosis && stripMarkdownSingleLine(order.clinicalDiagnosis) ? (
+                    <ThemedText style={styles.diagText}>
+                      Dx: {stripMarkdownSingleLine(order.clinicalDiagnosis)}
+                    </ThemedText>
                   ) : null}
 
                   <View style={styles.itemsBox}>

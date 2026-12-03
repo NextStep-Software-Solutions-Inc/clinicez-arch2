@@ -608,4 +608,618 @@ public class PatientShareSnapshotHandlerTestsAdversarial
         patient2.DateOfBirth.Should().Be(new DateOnly(1994, 8, 20));
         patient2.Sex.Should().Be(BiologicalSex.Male);
     }
+
+    [Fact]
+    public async Task Import_FullAllEightScopes_HydratesBloodTypeHomeMedicationsAndAll1NfTables_Idempotently()
+    {
+        var demographics = new ShareDemographicsDto
+        {
+            FirstName = "Ana",
+            MiddleName = "Reyes",
+            LastName = "Villanueva",
+            FullName = "Ana Reyes Villanueva",
+            DateOfBirth = "1992-05-14",
+            Sex = "Female",
+            BloodType = "B+",
+            CivilStatus = "Married",
+            Nationality = "Filipino",
+            Religion = "Roman Catholic",
+            Occupation = "Engineer",
+            MobileNumber = "+639171112222",
+            AlternatePhone = "+639189998888",
+            Email = "ana@example.test",
+            Address = "45 Mabini St., San Isidro, Makati City",
+            PhilHealthPin = "12-345678901-2",
+            PhilHealthCategory = "Employed Private",
+            SeniorCitizenId = "SC-2026-001",
+            PersonWithDisabilityId = "PWD-2026-009",
+            Addresses =
+            [
+                new ShareAddressDto
+                {
+                    AddressType = "Home",
+                    IsPrimary = true,
+                    StreetAddress = "45 Mabini St.",
+                    Barangay = "San Isidro",
+                    CityMunicipality = "Makati City",
+                    Province = "Metro Manila",
+                    Region = "NCR",
+                    ZipCode = "1234",
+                    BarangayPsgc = "1376020260"
+                }
+            ],
+            EmergencyContacts =
+            [
+                new ShareEmergencyContactDto
+                {
+                    FullName = "Carlos Villanueva",
+                    Relationship = "Spouse",
+                    Mobile = "+639175554444",
+                    IsPrimary = true
+                }
+            ]
+        };
+
+        var items = new List<ShareItemDto>
+        {
+            new()
+            {
+                Kind = "allergy",
+                Name = "Penicillin",
+                Category = "Drug",
+                Severity = "LifeThreatening",
+                Notes = "Carry EpiPen",
+                RecordedAtUtc = new DateTime(2015, 3, 10, 0, 0, 0, DateTimeKind.Utc),
+                Attributes = new Dictionary<string, string> { ["reaction"] = "Anaphylaxis" }
+            },
+            new()
+            {
+                Kind = "medication",
+                Name = "Paracetamol",
+                Detail = "500 mg, Every 6 hours PRN, Oral",
+                Status = "Active",
+                RecordedAtUtc = new DateTime(2026, 1, 10, 0, 0, 0, DateTimeKind.Utc),
+                Attributes = new Dictionary<string, string>
+                {
+                    ["genericName"] = "Paracetamol",
+                    ["dosage"] = "500 mg",
+                    ["frequency"] = "Every 6 hours PRN",
+                    ["route"] = "Oral",
+                    ["prescribedBy"] = "Dr. Lim",
+                    ["purpose"] = "Fever",
+                    ["isCurrentlyTaking"] = "true"
+                }
+            },
+            new()
+            {
+                Kind = "condition",
+                Name = "Hypertension",
+                Category = "Chronic",
+                Status = "Active",
+                RecordedAtUtc = new DateTime(2021, 6, 1, 0, 0, 0, DateTimeKind.Utc),
+                Notes = "Low salt diet",
+                Attributes = new Dictionary<string, string> { ["isChronic"] = "true" }
+            },
+            new()
+            {
+                Kind = "condition",
+                Name = "Chickenpox",
+                Category = "PastIllness",
+                Status = "Resolved",
+                RecordedAtUtc = new DateTime(2001, 4, 5, 0, 0, 0, DateTimeKind.Utc),
+                EndOrResolvedAtUtc = new DateTime(2001, 4, 20, 0, 0, 0, DateTimeKind.Utc),
+                Attributes = new Dictionary<string, string> { ["isChronic"] = "false" }
+            },
+            new()
+            {
+                Kind = "surgicalHistory",
+                Name = "Appendectomy",
+                RecordedAtUtc = new DateTime(2018, 9, 12, 0, 0, 0, DateTimeKind.Utc),
+                Attributes = new Dictionary<string, string>
+                {
+                    ["surgeonName"] = "Dr. Cruz",
+                    ["hospital"] = "Makati Medical Center",
+                    ["anesthesiaType"] = "General"
+                }
+            },
+            new()
+            {
+                Kind = "familyHistory",
+                Name = "Type 2 Diabetes",
+                Category = "Mother",
+                Attributes = new Dictionary<string, string>
+                {
+                    ["relation"] = "Mother",
+                    ["ageOfOnset"] = "52",
+                    ["isDeceased"] = "false"
+                }
+            },
+            new()
+            {
+                Kind = "socialHistory",
+                Name = "Social History",
+                Attributes = new Dictionary<string, string>
+                {
+                    ["smokingStatus"] = "NeverSmoked",
+                    ["alcoholUse"] = "Occasional",
+                    ["activityLevel"] = "ModeratelyActive",
+                    ["exerciseType"] = "Jogging",
+                    ["exerciseFrequencyDaysPerWeek"] = "3",
+                    ["sleepAvgHours"] = "7.5",
+                    ["isSexuallyActive"] = "true"
+                }
+            },
+            new()
+            {
+                Kind = "obstetricProfile",
+                Name = "Obstetric & Reproductive Profile",
+                Attributes = new Dictionary<string, string>
+                {
+                    ["gravida"] = "2",
+                    ["para"] = "2",
+                    ["livingChildren"] = "2",
+                    ["lastMenstrualPeriod"] = "2026-10-15",
+                    ["isPregnant"] = "false",
+                    ["menstrualCycleLengthDays"] = "28"
+                }
+            },
+            new()
+            {
+                Kind = "immunization",
+                Name = "Hepatitis B",
+                RecordedAtUtc = new DateTime(2024, 2, 10, 0, 0, 0, DateTimeKind.Utc),
+                Attributes = new Dictionary<string, string>
+                {
+                    ["doseNumber"] = "2",
+                    ["lotNumber"] = "HB-992",
+                    ["source"] = "self-reported"
+                }
+            },
+            new()
+            {
+                Kind = "vital",
+                Name = "Vital signs",
+                Detail = "BP 118/76, HR 72",
+                RecordedAtUtc = new DateTime(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc),
+                Attributes = new Dictionary<string, string>
+                {
+                    ["systolicBp"] = "118",
+                    ["diastolicBp"] = "76",
+                    ["heartRateBpm"] = "72",
+                    ["weightKg"] = "58.5",
+                    ["heightCm"] = "162"
+                }
+            },
+            new()
+            {
+                Kind = "labResult",
+                Name = "Complete Blood Count",
+                RecordedAtUtc = new DateTime(2026, 10, 20, 8, 0, 0, DateTimeKind.Utc),
+                Notes = "Within normal limits",
+                Attributes = new Dictionary<string, string>
+                {
+                    ["reportId"] = Guid.NewGuid().ToString(),
+                    ["laboratoryName"] = "Hi-Precision Diagnostics"
+                },
+                Children =
+                [
+                    new ShareItemDto
+                    {
+                        Kind = "labObservation",
+                        Name = "Hemoglobin",
+                        Category = "Hematology",
+                        Attributes = new Dictionary<string, string>
+                        {
+                            ["value"] = "13.8",
+                            ["unit"] = "g/dL",
+                            ["referenceRange"] = "12.0-16.0",
+                            ["flag"] = "Normal"
+                        }
+                    }
+                ]
+            },
+            new()
+            {
+                Kind = "prescription",
+                Name = "RX-2026-0099: Amoxicillin 500 mg",
+                Status = "Issued",
+                RecordedAtUtc = new DateTime(2026, 10, 25, 10, 0, 0, DateTimeKind.Utc),
+                Attributes = new Dictionary<string, string>
+                {
+                    ["prescriptionId"] = Guid.NewGuid().ToString(),
+                    ["prescriptionNumber"] = "RX-2026-0099",
+                    ["orderingFacilityName"] = "St. Luke's Clinic",
+                    ["prescriberName"] = "Dr. Tan"
+                },
+                Children =
+                [
+                    new ShareItemDto
+                    {
+                        Kind = "prescriptionLine",
+                        Name = "Amoxicillin",
+                        Attributes = new Dictionary<string, string> { ["dosage"] = "500 mg", ["frequency"] = "TID" }
+                    }
+                ]
+            }
+        };
+
+        var payload = new PatientShareSnapshotPayload
+        {
+            Granted = true,
+            GrantId = Guid.NewGuid(),
+            PatientId = _patientPlaneId,
+            ClinicEzId = "CE-FULL-307",
+            Scopes = SharingScopes.All,
+            ExpiresAtUtc = DateTime.UtcNow.AddHours(2),
+            RedemptionNumber = 1,
+            MaxRedemptions = 3,
+            Demographics = demographics,
+            Items = items
+        };
+
+        // First import
+        var import1 = SeedImport();
+        await Deliver(import1, payload);
+        var saved1 = await Reload(import1);
+        saved1.Status.Should().Be(ShareImportStatus.Imported);
+
+        var patientId = saved1.PatientId!.Value;
+        var patient = await _db.Patients.IgnoreQueryFilters().SingleAsync(p => p.Id == patientId);
+        patient.BloodType.Should().Be(BloodType.BPositive);
+        patient.CivilStatus.Should().Be(CivilStatus.Married);
+        patient.Nationality.Should().Be("Filipino");
+        patient.Religion.Should().Be("Roman Catholic");
+        patient.Occupation.Should().Be("Engineer");
+        patient.AlternateContactNumber.Should().Be("+639189998888");
+        patient.PhilHealthNumber.Should().Be("12-345678901-2");
+        patient.SeniorCitizenId.Should().Be("SC-2026-001");
+        patient.PwdId.Should().Be("PWD-2026-009");
+        patient.EmergencyContactName.Should().Be("Carlos Villanueva");
+        patient.EmergencyContactNumber.Should().Be("+639175554444");
+        patient.EmergencyContactRelationship.Should().Be("Spouse");
+
+        (await _db.PatientAddresses.IgnoreQueryFilters().Where(a => a.PatientId == patientId).ToListAsync())
+            .Should().ContainSingle(a => a.StreetAddress == "45 Mabini St." && a.BarangayPsgc == "1376020260");
+        (await _db.PatientPhilHealthMemberships.IgnoreQueryFilters().Where(m => m.PatientId == patientId).ToListAsync())
+            .Should().ContainSingle(m => m.MemberPin == "12-345678901-2" && m.MembershipCategoryDesc == "Employed Private");
+        (await _db.PatientAllergies.IgnoreQueryFilters().Where(a => a.PatientId == patientId).ToListAsync())
+            .Should().ContainSingle(a => a.Allergen == "Penicillin" && a.Category == AllergyCategory.Medication && a.Severity == AllergySeverity.LifeThreatening && a.IsAnaphylactic && a.ReactionManifestation == "Anaphylaxis");
+        (await _db.PatientHomeMedications.IgnoreQueryFilters().Where(m => m.PatientId == patientId).ToListAsync())
+            .Should().ContainSingle(m => m.GenericDrugName == "Paracetamol" && m.DoseStrength == "500 mg" && m.IsActive && m.Source == "PatientShare");
+        var histories = await _db.PatientMedicalHistories.IgnoreQueryFilters().Where(m => m.PatientId == patientId).ToListAsync();
+        histories.Should().ContainSingle(h => h.ConditionTitle == "Hypertension" && h.IsChronicNcd && h.Status == ProblemStatus.Active);
+        histories.Should().ContainSingle(h => h.ConditionTitle == "Chickenpox" && !h.IsChronicNcd && h.Status == ProblemStatus.Resolved);
+        (await _db.PatientSurgicalHistories.IgnoreQueryFilters().Where(s => s.PatientId == patientId).ToListAsync())
+            .Should().ContainSingle(s => s.ProcedureName == "Appendectomy" && s.HospitalName == "Makati Medical Center");
+        (await _db.PatientFamilyHistories.IgnoreQueryFilters().Where(f => f.PatientId == patientId).ToListAsync())
+            .Should().ContainSingle(f => f.ConditionTitle == "Type 2 Diabetes" && f.Relationship == FamilyRelationship.Mother && f.RelativeAgeAtOnset == 52);
+        (await _db.PatientSocialHistories.IgnoreQueryFilters().Where(s => s.PatientId == patientId).ToListAsync())
+            .Should().ContainSingle(s => !s.IsSmoker && s.IsAlcoholDrinker && s.SleepHoursPerNight == 8 && s.IsSexuallyActive);
+        (await _db.PatientReproductiveHistories.IgnoreQueryFilters().Where(r => r.PatientId == patientId).ToListAsync())
+            .Should().ContainSingle(r => r.Gravidity == 2 && r.Parity == 2 && r.CycleIntervalDays == 28);
+        (await _db.PatientImmunizations.IgnoreQueryFilters().Where(i => i.PatientId == patientId).ToListAsync())
+            .Should().ContainSingle(i => i.VaccineName == "Hepatitis B" && i.DoseSequence == 2 && i.IsHistorical);
+        (await _db.PatientVitals.IgnoreQueryFilters().Where(v => v.PatientId == patientId).ToListAsync())
+            .Should().ContainSingle(v => v.SystolicBp == 118 && v.DiastolicBp == 76 && v.HeartRateBpm == 72);
+        var labs = await _db.LabOrders.IgnoreQueryFilters().Include(l => l.Items).Include(l => l.Observations).Where(l => l.PatientId == patientId).ToListAsync();
+        labs.Should().ContainSingle(l => l.Status == LabOrderStatus.CompletedWithExternalReport && l.Items.Count == 1 && l.Observations.Count == 1);
+
+        // Second refresh import must be completely idempotent across all 1NF tables
+        var import2 = SeedImport();
+        await Deliver(import2, payload with { RedemptionNumber = 2, IsRefresh = true });
+        (await Reload(import2)).Status.Should().Be(ShareImportStatus.Imported);
+
+        (await _db.PatientAddresses.IgnoreQueryFilters().CountAsync(a => a.PatientId == patientId)).Should().Be(1);
+        (await _db.PatientPhilHealthMemberships.IgnoreQueryFilters().CountAsync(m => m.PatientId == patientId)).Should().Be(1);
+        (await _db.PatientAllergies.IgnoreQueryFilters().CountAsync(a => a.PatientId == patientId)).Should().Be(1);
+        (await _db.PatientHomeMedications.IgnoreQueryFilters().CountAsync(m => m.PatientId == patientId)).Should().Be(1);
+        (await _db.PatientMedicalHistories.IgnoreQueryFilters().CountAsync(m => m.PatientId == patientId)).Should().Be(2);
+        (await _db.PatientSurgicalHistories.IgnoreQueryFilters().CountAsync(s => s.PatientId == patientId)).Should().Be(1);
+        (await _db.PatientFamilyHistories.IgnoreQueryFilters().CountAsync(f => f.PatientId == patientId)).Should().Be(1);
+        (await _db.PatientSocialHistories.IgnoreQueryFilters().CountAsync(s => s.PatientId == patientId)).Should().Be(1);
+        (await _db.PatientReproductiveHistories.IgnoreQueryFilters().CountAsync(r => r.PatientId == patientId)).Should().Be(1);
+        (await _db.PatientImmunizations.IgnoreQueryFilters().CountAsync(i => i.PatientId == patientId)).Should().Be(1);
+        (await _db.PatientVitals.IgnoreQueryFilters().CountAsync(v => v.PatientId == patientId)).Should().Be(1);
+        (await _db.LabOrders.IgnoreQueryFilters().CountAsync(l => l.PatientId == patientId)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Import_ScopeGate_DropsUnconsentedExtendedClinicalKinds()
+    {
+        var import = SeedImport();
+        var payload = new PatientShareSnapshotPayload
+        {
+            Granted = true,
+            GrantId = Guid.NewGuid(),
+            PatientId = _patientPlaneId,
+            ClinicEzId = "CE-SCOPE-GATE",
+            Scopes = SharingScopes.Demographics,
+            ExpiresAtUtc = DateTime.UtcNow.AddHours(2),
+            Demographics = new ShareDemographicsDto { FirstName = "Juan", LastName = "Cruz", BloodType = "O+" },
+            Items =
+            [
+                new ShareItemDto { Kind = "medication", Name = "Paracetamol" },
+                new ShareItemDto { Kind = "surgicalHistory", Name = "Appendectomy" },
+                new ShareItemDto { Kind = "familyHistory", Name = "Diabetes" },
+                new ShareItemDto { Kind = "socialHistory", Name = "Social History" },
+                new ShareItemDto { Kind = "obstetricProfile", Name = "Obstetric" },
+                new ShareItemDto { Kind = "immunization", Name = "BCG" },
+                new ShareItemDto { Kind = "labResult", Name = "CBC" }
+            ]
+        };
+
+        await Deliver(import, payload);
+        var saved = await Reload(import);
+        var patientId = saved.PatientId!.Value;
+
+        (await _db.Patients.IgnoreQueryFilters().SingleAsync(p => p.Id == patientId)).BloodType.Should().Be(BloodType.OPositive);
+        (await _db.PatientHomeMedications.IgnoreQueryFilters().CountAsync(m => m.PatientId == patientId)).Should().Be(0);
+        (await _db.PatientSurgicalHistories.IgnoreQueryFilters().CountAsync(s => s.PatientId == patientId)).Should().Be(0);
+        (await _db.PatientFamilyHistories.IgnoreQueryFilters().CountAsync(f => f.PatientId == patientId)).Should().Be(0);
+        (await _db.PatientSocialHistories.IgnoreQueryFilters().CountAsync(s => s.PatientId == patientId)).Should().Be(0);
+        (await _db.PatientReproductiveHistories.IgnoreQueryFilters().CountAsync(r => r.PatientId == patientId)).Should().Be(0);
+        (await _db.PatientImmunizations.IgnoreQueryFilters().CountAsync(i => i.PatientId == patientId)).Should().Be(0);
+        (await _db.LabOrders.IgnoreQueryFilters().CountAsync(l => l.PatientId == patientId)).Should().Be(0);
+    }
+
+    // =========================================================================
+    // 5. Issue #336: Re-Scan Condition Deduplication & Obstetric Menstrual Mapping
+    // =========================================================================
+
+    [Fact]
+    public async Task Issue336_ReScan_AfterClinicalHistoryReconciliation_DoesNotDuplicateOrCombineActiveProblems_AndMapsMenarcheAndDuration()
+    {
+        var demographics = new ShareDemographicsDto
+        {
+            FirstName = "Clara",
+            LastName = "Reyes",
+            FullName = "Clara Reyes",
+            DateOfBirth = "1996-04-12",
+            Sex = "Female"
+        };
+
+        var items = new List<ShareItemDto>
+        {
+            new() { Kind = "allergy", Name = "Penicillin", Category = "Drug", Severity = "Moderate" },
+            new() { Kind = "condition", Name = "Acute Tonsillitis", Category = "PastIllness", Status = "Active" },
+            new() { Kind = "condition", Name = "Chickenpox", Category = "PastIllness", Status = "Active" },
+            new()
+            {
+                Kind = "obstetricProfile",
+                Name = "Obstetric & Reproductive Profile",
+                Notes = "Age at menarche: 12; Cycle duration: 5; Dysmenorrhea: None",
+                Attributes = new Dictionary<string, string>
+                {
+                    ["lastMenstrualPeriod"] = "2026-10-29",
+                    ["menstrualCycleLengthDays"] = "28",
+                    ["menarcheAge"] = "12",
+                    ["periodDurationDays"] = "5",
+                    ["dysmenorrheaSeverity"] = "None",
+                    ["hasDysmenorrhea"] = "false"
+                }
+            }
+        };
+
+        var payload = new PatientShareSnapshotPayload
+        {
+            Granted = true,
+            GrantId = Guid.NewGuid(),
+            PatientId = _patientPlaneId,
+            ClinicEzId = "CE-ISSUE-336",
+            Scopes = SharingScopes.Demographics | SharingScopes.Allergies | SharingScopes.Conditions,
+            ExpiresAtUtc = DateTime.UtcNow.AddHours(2),
+            RedemptionNumber = 1,
+            MaxRedemptions = 5,
+            Demographics = demographics,
+            Items = items
+        };
+
+        // Scan 1
+        var import1 = SeedImport();
+        await Deliver(import1, payload);
+        var saved1 = await Reload(import1);
+        saved1.Status.Should().Be(ShareImportStatus.Imported);
+        var patientId = saved1.PatientId!.Value;
+
+        // Simulate ClinicalHistoryTab reconciling PhilHealth '001' Allergy and '998' combined Others into MedicalHistory
+        _db.PatientMedicalHistories.AddRange(
+            new PatientMedicalHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = Tenant,
+                ClinicId = _clinicId,
+                PatientId = patientId,
+                Category = MedicalHistoryCategory.MedicalHistory,
+                ConditionTitle = "Allergy",
+                PhilHealthMdiseaseCode = "001",
+                Status = ProblemStatus.Active,
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = "ClinicStaff"
+            },
+            new PatientMedicalHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = Tenant,
+                ClinicId = _clinicId,
+                PatientId = patientId,
+                Category = MedicalHistoryCategory.MedicalHistory,
+                ConditionTitle = "Acute Tonsillitis, Chickenpox",
+                PhilHealthMdiseaseCode = "998",
+                SpecificDescription = "Acute Tonsillitis, Chickenpox",
+                Status = ProblemStatus.Active,
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = "ClinicStaff"
+            });
+        await _db.SaveChangesAsync();
+
+        // Scan 2 (Re-scan)
+        var import2 = SeedImport();
+        await Deliver(import2, payload with { RedemptionNumber = 2, IsRefresh = true });
+        (await Reload(import2)).Status.Should().Be(ShareImportStatus.Imported);
+
+        var problemItems = await _db.PatientMedicalHistories
+            .IgnoreQueryFilters()
+            .Where(m => !m.IsDeleted && m.PatientId == patientId && m.Category == MedicalHistoryCategory.ProblemListItem)
+            .ToListAsync();
+
+        problemItems.Should().HaveCount(2);
+        problemItems.Select(p => p.ConditionTitle).Should().BeEquivalentTo(["Acute Tonsillitis", "Chickenpox"]);
+        problemItems.Should().NotContain(p => p.ConditionTitle == "Allergy");
+        problemItems.Should().NotContain(p => p.ConditionTitle.Contains(','));
+
+        var repro = await _db.PatientReproductiveHistories
+            .IgnoreQueryFilters()
+            .SingleAsync(r => !r.IsDeleted && r.PatientId == patientId);
+        repro.MenarcheAge.Should().Be(12);
+        repro.HasMenarche.Should().BeTrue();
+        repro.LastMenstrualPeriod.Should().Be(new DateOnly(2026, 10, 29));
+        repro.CycleIntervalDays.Should().Be(28);
+        repro.PeriodDurationDays.Should().Be(5);
+        repro.HasDysmenorrhea.Should().BeFalse();
+        repro.DysmenorrheaSeverity.Should().Be("None");
+        repro.Remarks.Should().BeNull("structured key-value note tokens should not pollute freeform Remarks");
+    }
+
+    [Fact]
+    public async Task Issue336_ReScan_PromotesLegacyImportedMedicalHistoryRowsAndParsesNotesFallbackWithoutDuplicates()
+    {
+        MessagingTestKit.SeedClinic(_db, _clinicId, Tenant);
+        var existingPatient = Phase3TestKit.NewPatient(_clinicId, Tenant, _patientPlaneId);
+        existingPatient.ClinicEzId = "CE-LEG-336";
+        existingPatient.Sex = BiologicalSex.Female;
+        _db.Patients.Add(existingPatient);
+
+        // Pre-existing legacy state from earlier buggy scans + ClinicalHistoryTab auto-reconciliation
+        _db.PatientAllergies.Add(new PatientAllergy
+        {
+            Id = Guid.NewGuid(),
+            TenantId = Tenant,
+            ClinicId = _clinicId,
+            PatientId = existingPatient.Id,
+            Category = AllergyCategory.Medication,
+            Allergen = "Penicillin",
+            Severity = AllergySeverity.Moderate,
+            Status = AllergyStatus.Active,
+            CreatedAt = DateTime.UtcNow.AddMinutes(-10),
+            CreatedBy = "System:PatientShareImport"
+        });
+        _db.PatientMedicalHistories.AddRange(
+            new PatientMedicalHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = Tenant,
+                ClinicId = _clinicId,
+                PatientId = existingPatient.Id,
+                Category = MedicalHistoryCategory.MedicalHistory,
+                ConditionTitle = "Acute Tonsillitis",
+                Status = ProblemStatus.Active,
+                CreatedAt = DateTime.UtcNow.AddMinutes(-10),
+                CreatedBy = "System:PatientShareImport"
+            },
+            new PatientMedicalHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = Tenant,
+                ClinicId = _clinicId,
+                PatientId = existingPatient.Id,
+                Category = MedicalHistoryCategory.MedicalHistory,
+                ConditionTitle = "Chickenpox",
+                Status = ProblemStatus.Active,
+                CreatedAt = DateTime.UtcNow.AddMinutes(-10),
+                CreatedBy = "System:PatientShareImport"
+            },
+            new PatientMedicalHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = Tenant,
+                ClinicId = _clinicId,
+                PatientId = existingPatient.Id,
+                Category = MedicalHistoryCategory.MedicalHistory,
+                ConditionTitle = "Allergy",
+                PhilHealthMdiseaseCode = "001",
+                Status = ProblemStatus.Active,
+                CreatedAt = DateTime.UtcNow.AddMinutes(-5),
+                CreatedBy = "ClinicStaff"
+            },
+            new PatientMedicalHistory
+            {
+                Id = Guid.NewGuid(),
+                TenantId = Tenant,
+                ClinicId = _clinicId,
+                PatientId = existingPatient.Id,
+                Category = MedicalHistoryCategory.MedicalHistory,
+                ConditionTitle = "Acute Tonsillitis, Chickenpox",
+                PhilHealthMdiseaseCode = "998",
+                SpecificDescription = "Acute Tonsillitis, Chickenpox",
+                Status = ProblemStatus.Active,
+                CreatedAt = DateTime.UtcNow.AddMinutes(-5),
+                CreatedBy = "ClinicStaff"
+            });
+
+        // Previously soft-deleted reproductive row should revive cleanly on re-scan
+        _db.PatientReproductiveHistories.Add(new PatientReproductiveHistory
+        {
+            Id = Guid.NewGuid(),
+            TenantId = Tenant,
+            ClinicId = _clinicId,
+            PatientId = existingPatient.Id,
+            IsDeleted = true,
+            DeletedAt = DateTime.UtcNow.AddDays(-1),
+            CreatedAt = DateTime.UtcNow.AddDays(-2),
+            CreatedBy = "ClinicStaff"
+        });
+        await _db.SaveChangesAsync();
+
+        // Snapshot using Notes-only obstetric payload (simulating older patient-api sender) + generic "Allergy" guard test
+        var import = SeedImport();
+        var payload = new PatientShareSnapshotPayload
+        {
+            Granted = true,
+            GrantId = Guid.NewGuid(),
+            PatientId = _patientPlaneId,
+            ClinicEzId = "CE-LEG-336",
+            Scopes = SharingScopes.Allergies | SharingScopes.Conditions,
+            ExpiresAtUtc = DateTime.UtcNow.AddHours(2),
+            Items =
+            [
+                new ShareItemDto { Kind = "allergy", Name = "Penicillin" },
+                new ShareItemDto { Kind = "condition", Name = "Acute Tonsillitis", Category = "PastIllness", Status = "Active" },
+                new ShareItemDto { Kind = "condition", Name = "Chickenpox", Category = "PastIllness", Status = "Active" },
+                new ShareItemDto { Kind = "condition", Name = "Allergy", Category = "PastIllness", Status = "Active" },
+                new ShareItemDto
+                {
+                    Kind = "obstetricProfile",
+                    Name = "Obstetric & Reproductive Profile",
+                    Notes = "Age at menarche: 12; Cycle duration: 5; Dysmenorrhea: None; Custom note",
+                    Attributes = new Dictionary<string, string>
+                    {
+                        ["lastMenstrualPeriod"] = "2026-10-29",
+                        ["menstrualCycleLengthDays"] = "28"
+                    }
+                }
+            ]
+        };
+
+        await Deliver(import, payload);
+        (await Reload(import)).Status.Should().Be(ShareImportStatus.Imported);
+
+        var problems = await _db.PatientMedicalHistories
+            .IgnoreQueryFilters()
+            .Where(m => !m.IsDeleted && m.PatientId == existingPatient.Id && m.Category == MedicalHistoryCategory.ProblemListItem)
+            .ToListAsync();
+        problems.Should().HaveCount(2);
+        problems.Select(p => p.ConditionTitle).Should().BeEquivalentTo(["Acute Tonsillitis", "Chickenpox"]);
+
+        var repro = await _db.PatientReproductiveHistories
+            .IgnoreQueryFilters()
+            .SingleAsync(r => r.PatientId == existingPatient.Id);
+        repro.IsDeleted.Should().BeFalse();
+        repro.MenarcheAge.Should().Be(12);
+        repro.PeriodDurationDays.Should().Be(5);
+        repro.CycleIntervalDays.Should().Be(28);
+        repro.LastMenstrualPeriod.Should().Be(new DateOnly(2026, 10, 29));
+        repro.DysmenorrheaSeverity.Should().Be("None");
+        repro.HasDysmenorrhea.Should().BeFalse();
+        repro.Remarks.Should().Be("Custom note");
+    }
 }

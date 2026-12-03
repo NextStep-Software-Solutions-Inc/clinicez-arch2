@@ -2,13 +2,12 @@ import React from 'react';
 import {
   View,
   StyleSheet,
-  Pressable,
 } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import Icon, { IconName } from '../ui/Icon';
-import Badge from '../ui/Badge';
 import Button from '../ui/Button';
-import { TextInput } from '../ui/Text';
+import Chip from '../ui/Chip';
+import Input from '../ui/Input';
 import { theme } from '../../constants/theme';
 
 export interface AlertPreset {
@@ -143,7 +142,7 @@ export default function ClinicalAlertsSection({
         {alerts.trim() ? (
           <Button
             title="Clear Alerts"
-            variant="outline"
+            variant="secondary"
             size="sm"
             onPress={handleClear}
             disabled={disabled}
@@ -152,7 +151,7 @@ export default function ClinicalAlertsSection({
       </View>
 
       <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.subtitle}>
-        Select 1-tap safety presets to flag high-risk clinical precautions on workstation summary & charts.
+        Flag important safety precautions shown on the patient&apos;s card and chart.
       </ThemedText>
 
       {/* Preset Chips */}
@@ -160,66 +159,26 @@ export default function ClinicalAlertsSection({
         {CLINICAL_ALERT_PRESETS.map((preset) => {
           const active = isPresetActive(alerts, preset.tag);
           return (
-            <Pressable
+            <Chip
               key={preset.id}
-              style={[
-                styles.presetChip,
-                active && styles.presetChipActive,
-                active && preset.variant === 'emergency' && styles.presetEmergencyActive,
-              ]}
+              label={preset.label}
+              selected={active}
+              tone={preset.variant === 'emergency' ? 'danger' : 'primary'}
+              size="md"
+              icon={preset.icon}
+              rightIcon={active ? 'check' : undefined}
               onPress={() => handleToggle(preset)}
               disabled={disabled}
-            >
-              {preset.icon ? (
-                <Icon
-                  name={preset.icon}
-                  size={14}
-                  color={
-                    active
-                      ? preset.variant === 'emergency'
-                        ? theme.colors.emergencyText
-                        : theme.colors.primary
-                      : theme.colors.textMuted
-                  }
-                />
-              ) : null}
-              <ThemedText
-                variant={active ? 'captionBold' : 'caption'}
-                color={
-                  active
-                    ? preset.variant === 'emergency'
-                      ? theme.colors.emergencyText
-                      : theme.colors.primary
-                    : theme.colors.textSecondary
-                }
-              >
-                {preset.label}
-              </ThemedText>
-              {active ? (
-                <Icon
-                  name="check"
-                  size={12}
-                  color={
-                    preset.variant === 'emergency'
-                      ? theme.colors.emergencyText
-                      : theme.colors.primary
-                  }
-                />
-              ) : null}
-            </Pressable>
+            />
           );
         })}
       </View>
 
       {/* Custom Alert Notes Input */}
       <View style={styles.inputBox}>
-        <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
-          Custom Safety Notes / Combined Alerts
-        </ThemedText>
-        <TextInput
-          style={styles.textInput}
-          placeholder="e.g. High Fall Risk, Morse score: 65, bed rails up, strict aspiration precautions"
-          placeholderTextColor={theme.colors.textMuted}
+        <Input
+          label="Safety Notes"
+          placeholder="e.g. High Fall Risk, needs wheelchair assistance"
           value={alerts}
           onChangeText={onChangeAlerts}
           editable={!disabled}
@@ -231,64 +190,33 @@ export default function ClinicalAlertsSection({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: theme.colors.warningBg,
-    borderColor: theme.colors.warningBorder,
-    borderWidth: 1,
+    backgroundColor: theme.colors.surfaceMuted,
+    borderColor: theme.colors.border,
+    borderWidth: theme.sizes.borderWidth,
     borderRadius: theme.radii.md,
-    padding: theme.spacing.sm,
-    gap: theme.spacing.xs,
+    padding: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.sm,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.xs,
+    gap: theme.spacing.sm,
   },
   subtitle: {
-    marginBottom: 4,
+    marginBottom: theme.spacing.xs,
   },
   presetsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 6,
-  },
-  presetChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border,
-    borderWidth: 1,
-    borderRadius: theme.radii.full || 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    gap: 5,
-  },
-  presetChipActive: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primaryLight,
-  },
-  presetEmergencyActive: {
-    borderColor: theme.colors.emergencyBorder,
-    backgroundColor: theme.colors.emergencyBg,
+    gap: theme.spacing.sm,
   },
   inputBox: {
-    marginTop: 4,
-  },
-  inputLabel: {
-    marginBottom: 4,
-  },
-  textInput: {
-    backgroundColor: theme.colors.surface,
-    borderColor: theme.colors.border,
-    borderWidth: 1,
-    borderRadius: theme.radii.sm,
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 6,
-    color: theme.colors.text,
+    marginTop: theme.spacing.xs,
   },
 });

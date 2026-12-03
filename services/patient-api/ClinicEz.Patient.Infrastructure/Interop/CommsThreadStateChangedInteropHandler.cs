@@ -59,9 +59,19 @@ public sealed class CommsThreadStateChangedInteropHandler : IInteropHandler<Comm
         conversation.Version = message.Version;
         conversation.UpdatedAtUtc = message.ChangedAtUtc;
 
-        if (message.NewStatus == RequestStatus.Closed)
+        if (message.NewStatus is RequestStatus.Closed
+            or RequestStatus.Declined
+            or RequestStatus.Resolved
+            or RequestStatus.Answered
+            or RequestStatus.NeedsVisit)
         {
-            conversation.ClosedAtUtc = message.ChangedAtUtc;
+            conversation.ClosedAtUtc ??= message.ChangedAtUtc;
+        }
+        else if (message.NewStatus is RequestStatus.Submitted
+            or RequestStatus.WithTriage
+            or RequestStatus.Routed)
+        {
+            conversation.ClosedAtUtc = null;
         }
 
         await _dbContext.SaveChangesAsync(ct);

@@ -56,15 +56,23 @@ export function CardHeader({
       : null;
   const iconTileDim =
     multiplier !== 1
-      ? Math.max(26, Math.round((theme.sizes.controlMd - theme.spacing.xs) * multiplier))
-      : theme.sizes.controlMd - theme.spacing.xs;
-  const iconSize = multiplier < 0.8 ? theme.sizes.iconSm : theme.sizes.iconMd;
+      ? Math.max(24, Math.round(theme.sizes.controlSm * multiplier))
+      : theme.sizes.controlSm;
+  const iconSize = multiplier < 0.8 ? theme.sizes.iconSm - 2 : theme.sizes.iconSm;
+
+  const hasSubtitle = Boolean(subtitle);
 
   return (
-    <View style={[styles.header, densityHeaderStyle, style]}>
-      <View style={styles.titleRow}>
+    <View style={[styles.header, hasSubtitle && styles.headerWithSubtitle, densityHeaderStyle, style]}>
+      <View style={[styles.titleRow, hasSubtitle && styles.titleRowWithSubtitle]}>
         {resolveIconName(icon) ? (
-          <View style={[styles.headerIcon, multiplier !== 1 && { width: iconTileDim, height: iconTileDim }]}>
+          <View
+            style={[
+              styles.headerIcon,
+              hasSubtitle && styles.headerIconWithSubtitle,
+              multiplier !== 1 && { width: iconTileDim, height: iconTileDim },
+            ]}
+          >
             <IconSlot value={icon} size={iconSize} color={theme.colors.primary} />
           </View>
         ) : null}
@@ -155,7 +163,6 @@ function getCardVariantStyles(variant: 'default' | 'elevated' | 'outlined' | 'su
         backgroundColor: theme.colors.surface,
         borderWidth: theme.sizes.borderWidth,
         borderColor: theme.colors.border,
-        ...theme.shadows.sm,
       };
   }
 }
@@ -169,28 +176,37 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     borderBottomWidth: theme.sizes.borderWidth,
     borderBottomColor: theme.colors.borderLight,
-    paddingBottom: theme.spacing.md,
+    paddingBottom: theme.spacing.sm + 2,
     flexWrap: 'wrap',
     gap: theme.spacing.sm,
+  },
+  headerWithSubtitle: {
+    alignItems: 'flex-start',
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
     minWidth: 200,
-    gap: theme.spacing.md,
+    gap: theme.spacing.sm + 2,
+  },
+  titleRowWithSubtitle: {
+    alignItems: 'flex-start',
   },
   headerIcon: {
-    width: theme.sizes.controlMd - theme.spacing.xs,
-    height: theme.sizes.controlMd - theme.spacing.xs,
+    width: theme.sizes.controlSm,
+    height: theme.sizes.controlSm,
     borderRadius: theme.radii.md,
     backgroundColor: theme.colors.primarySubtle,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+  },
+  headerIconWithSubtitle: {
+    marginTop: 1,
   },
   titleText: {
     flex: 1,
@@ -204,6 +220,7 @@ const styles = StyleSheet.create({
   },
   rightAction: {
     flexShrink: 0,
+    maxWidth: '100%',
   },
   content: {
     gap: theme.spacing.md,

@@ -2,7 +2,6 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   StyleSheet,
-  Pressable,
   ScrollView,
 } from 'react-native';
 import type { EhrOptionDescriptor } from '@shared/safe';
@@ -16,6 +15,8 @@ import {
   Icon,
   Badge,
 } from '@ui';
+import Chip from '../ui/Chip';
+import { CollapsibleSection } from '../chart/chartMotion';
 import { theme } from '../../constants/theme';
 import type { PatientPhysicalExamFindingDto, PatientPhysicalExamDto } from '../../services/clinicService';
 import type { PhilHealthLibraryName } from '../../services/philHealthCatalogService';
@@ -367,40 +368,19 @@ const PhysicalExamSystemRow: React.FC<PhysicalExamSystemRowProps> = ({
             const isSelected =
               selectedCode === opt.code || (opt.isNormal && !isAbnormal && !selectedCode);
             const isNormalOpt = Boolean(opt.isNormal);
-            const textColor = !isSelected
-              ? theme.colors.textSecondary
-              : isNormalOpt
-                ? theme.colors.successText
-                : theme.colors.warningText;
 
             return (
-              <Pressable
+              <Chip
                 key={opt.code}
+                label={opt.description}
+                selected={isSelected}
                 disabled={disabled}
-                onPress={() => onSelectOption(sys, opt)}
-                accessibilityRole="button"
+                tone={isNormalOpt ? 'success' : 'warning'}
+                size="sm"
+                icon={isSelected ? (isNormalOpt ? 'check' : 'alert') : undefined}
                 accessibilityLabel={`${sys.label}: ${opt.description}`}
-                accessibilityState={{ selected: isSelected }}
-                style={[
-                  styles.chip,
-                  isSelected && isNormalOpt && styles.chipSelectedNormal,
-                  isSelected && !isNormalOpt && styles.chipSelectedAbnormal,
-                ]}
-              >
-                {isSelected ? (
-                  <Icon
-                    name={isNormalOpt ? 'check' : 'alert'}
-                    size={12}
-                    color={textColor}
-                  />
-                ) : null}
-                <ThemedText
-                  variant={isSelected ? 'smallBold' : 'small'}
-                  color={textColor}
-                >
-                  {opt.description}
-                </ThemedText>
-              </Pressable>
+                onPress={() => onSelectOption(sys, opt)}
+              />
             );
           })}
         </ScrollView>
@@ -607,7 +587,9 @@ export const InlinePhysicalExamCard: React.FC<InlinePhysicalExamCardProps> = ({
             ) : null}
           </View>
         </View>
-        {showSystemsBody ? <View style={styles.embeddedBody}>{systemsBody}</View> : null}
+        <CollapsibleSection expanded={showSystemsBody} innerStyle={styles.embeddedBody}>
+          {systemsBody}
+        </CollapsibleSection>
       </View>
     );
   }
@@ -616,6 +598,7 @@ export const InlinePhysicalExamCard: React.FC<InlinePhysicalExamCardProps> = ({
     <Card style={styles.card}>
       <CardHeader
         title="Physical Examination (PE)"
+        icon="stethoscope"
         subtitle={systemChecklistSubtitle}
         rightAction={
           <View style={styles.headerActions}>
@@ -732,25 +715,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.xs,
     paddingVertical: 2,
-  },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 5,
-    borderRadius: theme.radii.full,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface,
-  },
-  chipSelectedNormal: {
-    borderColor: theme.colors.success,
-    backgroundColor: theme.colors.successBg,
-  },
-  chipSelectedAbnormal: {
-    borderColor: theme.colors.warning,
-    backgroundColor: theme.colors.warningBg,
   },
   normalNote: {
     marginTop: theme.spacing.xs,

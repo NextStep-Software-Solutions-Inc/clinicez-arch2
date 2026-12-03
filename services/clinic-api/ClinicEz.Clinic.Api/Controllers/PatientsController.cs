@@ -1,16 +1,22 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Authorization;
+using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Allergies.Dtos;
 using ClinicEz.Clinic.Application.Features.Patients.Commands;
 using ClinicEz.Clinic.Application.Features.Patients.DTOs;
 using ClinicEz.Clinic.Application.Features.Patients.Queries;
 using ClinicEz.Clinic.Domain.Constants;
+using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace ClinicEz.Clinic.Api.Controllers;
 
@@ -19,10 +25,48 @@ namespace ClinicEz.Clinic.Api.Controllers;
 public sealed class PatientsController : ControllerBase
 {
     private readonly ISender _sender;
+    private readonly IClinicDocumentPdfService? _pdfService;
+    private readonly IRepository<FacilitySettings>? _settingsRepo;
+    private readonly IRepository<StaffMember>? _staffRepo;
+    private readonly IClinicContext? _clinicContext;
 
-    public PatientsController(ISender sender)
+    public PatientsController(
+        ISender sender,
+        IClinicDocumentPdfService? pdfService = null,
+        IRepository<FacilitySettings>? settingsRepo = null,
+        IRepository<StaffMember>? staffRepo = null,
+        IClinicContext? clinicContext = null)
     {
         _sender = sender;
+        _pdfService = pdfService;
+        _settingsRepo = settingsRepo;
+        _staffRepo = staffRepo;
+        _clinicContext = clinicContext;
+    }
+
+    private async Task<string> ResolvePreparedByNameAsync(CancellationToken ct)
+    {
+        if (_clinicContext?.StaffId is { } staffId && staffId != Guid.Empty && _staffRepo != null)
+        {
+            var staff = await _staffRepo.Query()
+                .Where(s => s.Id == staffId)
+                .Select(s => new { s.Title, s.FirstName, s.LastName })
+                .FirstOrDefaultAsync(ct);
+
+            if (staff != null)
+            {
+                var full = $"{staff.Title} {staff.FirstName} {staff.LastName}".Trim();
+                if (!string.IsNullOrWhiteSpace(full)) return full;
+            }
+        }
+
+        var claimName = User?.FindFirst("name")?.Value ?? _clinicContext?.StaffName ?? User?.Identity?.Name;
+        if (!string.IsNullOrWhiteSpace(claimName) && !Guid.TryParse(claimName, out _))
+        {
+            return claimName;
+        }
+
+        return "Clinic Staff";
     }
 
     [HttpGet]
@@ -38,11 +82,17 @@ public sealed class PatientsController : ControllerBase
         [FromQuery] Guid? doctorId = null,
         [FromQuery] DateOnly? queueDate = null,
         [FromQuery] Guid[]? roomIds = null,
+        [FromQuery] int? minAge = null,
+        [FromQuery] int? maxAge = null,
+        [FromQuery] string? sex = null,
+        [FromQuery] string? queueStatus = null,
+        [FromQuery] string? coverage = null,
         CancellationToken ct = default)
     {
         var result = await _sender.Send(new GetClinicPatientsQuery(
             search, hasAlerts, verificationStatus, filterMode, page, pageSize,
-            StaffId: staffId, DoctorId: doctorId, RoomIds: roomIds, QueueDate: queueDate), ct);
+            StaffId: staffId, DoctorId: doctorId, RoomIds: roomIds, QueueDate: queueDate,
+            MinAge: minAge, MaxAge: maxAge, Sex: sex, QueueStatus: queueStatus, Coverage: coverage), ct);
         return Ok(ApiResponse<IReadOnlyList<ClinicPatientDto>>.Success(result));
     }
 
@@ -54,9 +104,16 @@ public sealed class PatientsController : ControllerBase
         [FromQuery] Guid? doctorId = null,
         [FromQuery] Guid[]? roomIds = null,
         [FromQuery] DateOnly? queueDate = null,
+        [FromQuery] int? minAge = null,
+        [FromQuery] int? maxAge = null,
+        [FromQuery] string? sex = null,
+        [FromQuery] string? queueStatus = null,
+        [FromQuery] string? coverage = null,
         CancellationToken ct = default)
     {
-        var result = await _sender.Send(new GetClinicPatientCountsQuery(search, staffId, doctorId, roomIds, queueDate), ct);
+        var result = await _sender.Send(new GetClinicPatientCountsQuery(
+            search, staffId, doctorId, roomIds, queueDate,
+            MinAge: minAge, MaxAge: maxAge, Sex: sex, QueueStatus: queueStatus, Coverage: coverage), ct);
         return Ok(ApiResponse<PatientDirectoryCountsDto>.Success(result));
     }
 
@@ -69,14 +126,16 @@ public sealed class PatientsController : ControllerBase
         [FromQuery] string? firstName,
         [FromQuery] string? lastName,
         [FromQuery] DateOnly? dateOfBirth,
-        CancellationToken ct)
+        [FromQuery] Guid? excludePatientId = null,
+        CancellationToken ct = default)
     {
         var query = new CheckPatientDuplicatesQuery(
             philHealthNumber,
             contactNumber,
             firstName,
             lastName,
-            dateOfBirth);
+            dateOfBirth,
+            excludePatientId);
 
         var result = await _sender.Send(query, ct);
         return Ok(ApiResponse<DuplicatePatientCheckResultDto>.Success(result));
@@ -94,6 +153,31 @@ public sealed class PatientsController : ControllerBase
             return NotFound(ApiResponse<ClinicPatientDto>.Fail("Patient not found."));
         }
         return Ok(ApiResponse<ClinicPatientDto>.Success(result));
+    }
+
+    [HttpGet("{id:guid}/avatar")]
+    [HasPermission(ClinicPermissions.PatientsRead)]
+    public async Task<IActionResult> GetPatientAvatar(
+        Guid id,
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new DownloadPatientAvatarQuery(id), ct);
+        if (result == null)
+        {
+            return NotFound(ApiResponse<object>.Fail("Patient avatar not found."));
+        }
+
+        if (!string.IsNullOrWhiteSpace(result.ExternalRedirectUrl))
+        {
+            return Redirect(result.ExternalRedirectUrl);
+        }
+
+        Response.Headers.CacheControl = "private, max-age=3600";
+        if (!string.IsNullOrWhiteSpace(result.ETag))
+        {
+            Response.Headers.ETag = $"\"{result.ETag}\"";
+        }
+        return File(result.FileBytes, result.ContentType);
     }
 
     [HttpPost]
@@ -115,7 +199,7 @@ public sealed class PatientsController : ControllerBase
     {
         var result = await _sender.Send(
             new RedeemPatientShareCommand(
-                request.ShareToken, request.Purpose, request.AddToQueue, request.ChiefComplaint, request.ClinicEzId, request.Code), ct);
+                request.ShareToken, request.Purpose, request.AddToQueue, request.ChiefComplaint, request.ClinicEzId, request.Code, request.TargetPatientId), ct);
         return Accepted(ApiResponse<PatientShareRedeemAccepted>.Success(result, "Share request sent. Waiting for the patient record."));
     }
 
@@ -127,6 +211,41 @@ public sealed class PatientsController : ControllerBase
     {
         var result = await _sender.Send(new GetShareImportStatusQuery(correlationId), ct);
         return Ok(ApiResponse<ShareImportStatusDto>.Success(result));
+    }
+
+    /// <summary>Lists patient-initiated chart linkage requests pending clinic staff identity verification.</summary>
+    [HttpGet("link-requests")]
+    [HasPermission(ClinicPermissions.PatientsRead)]
+    public async Task<ActionResult<ApiResponse<List<PatientLinkRequestDto>>>> GetLinkRequests(
+        [FromQuery] string? status = "PendingReview",
+        CancellationToken ct = default)
+    {
+        var result = await _sender.Send(new GetPatientLinkRequestsQuery(status), ct);
+        return Ok(ApiResponse<List<PatientLinkRequestDto>>.Success(result));
+    }
+
+    /// <summary>Staff approves a patient link request and binds the cloud account onto a verified unlinked historical chart.</summary>
+    [HttpPost("link-requests/{id:guid}/approve")]
+    [HasPermission(ClinicPermissions.PatientsWrite)]
+    public async Task<ActionResult<ApiResponse<PatientLinkRequestDto>>> ApproveLinkRequest(
+        Guid id,
+        [FromBody] ApprovePatientLinkBody body,
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new ApprovePatientLinkRequestCommand(id, body.TargetPatientId), ct);
+        return Ok(ApiResponse<PatientLinkRequestDto>.Success(result, "Patient cloud account linked to verified clinic chart."));
+    }
+
+    /// <summary>Staff rejects a patient link request with a reason, notifying the patient app via Interop Hub.</summary>
+    [HttpPost("link-requests/{id:guid}/reject")]
+    [HasPermission(ClinicPermissions.PatientsWrite)]
+    public async Task<ActionResult<ApiResponse<PatientLinkRequestDto>>> RejectLinkRequest(
+        Guid id,
+        [FromBody] RejectPatientLinkBody body,
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new RejectPatientLinkRequestCommand(id, body.Reason), ct);
+        return Ok(ApiResponse<PatientLinkRequestDto>.Success(result, "Patient link request rejected."));
     }
 
     [HttpPut("{id:guid}")]
@@ -167,7 +286,8 @@ public sealed class PatientsController : ControllerBase
             request.GenderIdentity,
             request.Addresses,
             request.Guardians,
-            request.StructuredAllergies);
+            request.StructuredAllergies,
+            request.ExpectedUpdatedAt);
 
         var result = await _sender.Send(command, ct);
         return Ok(ApiResponse<ClinicPatientDto>.Success(result, "Patient profile updated successfully."));
@@ -181,6 +301,50 @@ public sealed class PatientsController : ControllerBase
     {
         var result = await _sender.Send(new GetPatientChartQuery(id), ct);
         return Ok(ApiResponse<PatientChartDto>.Success(result));
+    }
+
+    [HttpGet("{id:guid}/vitals/pdf")]
+    [HasPermission(ClinicPermissions.ConsultationsRead)]
+    public async Task<IActionResult> DownloadVitalsFlowsheetPdf(
+        Guid id,
+        [FromQuery] string mode = "vitals_flowsheet",
+        [FromQuery] string range = "all",
+        [FromQuery] bool includeTriageClinic = true,
+        [FromQuery] bool includeBpLogs = true,
+        [FromQuery] bool includePeriProcedural = false,
+        CancellationToken ct = default)
+    {
+        if (_pdfService == null)
+        {
+            return StatusCode(503, "Document generation service is unavailable.");
+        }
+
+        var chart = await _sender.Send(new GetPatientChartQuery(id), ct);
+        var settings = (_settingsRepo != null ? await _settingsRepo.Query().FirstOrDefaultAsync(ct) : null) ?? new FacilitySettings
+        {
+            TenantId = _clinicContext?.TenantId ?? "default",
+            ClinicId = _clinicContext?.ClinicId ?? Guid.Empty,
+            ClinicName = "Clinic EZ Partner Medical Clinic"
+        };
+
+        var preparedBy = await ResolvePreparedByNameAsync(ct);
+        var pdfOptions = new VitalsFlowsheetPdfOptions(
+            Mode: mode,
+            Range: range,
+            IncludeTriageClinic: includeTriageClinic,
+            IncludeBpLogs: includeBpLogs,
+            IncludePeriProcedural: includePeriProcedural);
+
+        var pdfBytes = _pdfService.GenerateVitalsFlowsheetPdf(chart, settings, pdfOptions, preparedBy);
+        var rawToken = !string.IsNullOrWhiteSpace(chart.Demographics?.PatientCode)
+            ? chart.Demographics!.PatientCode!
+            : id.ToString("N")[..8];
+        var safeToken = Regex.Replace(rawToken, @"[^a-zA-Z0-9_-]", "");
+        if (string.IsNullOrWhiteSpace(safeToken)) safeToken = id.ToString("N")[..8];
+
+        var prefix = pdfOptions.IsComprehensiveSummary ? "VitalsSummary" : "VitalsFlowsheet";
+        var fileName = $"{prefix}-{safeToken}-{DateTime.UtcNow:yyyyMMdd}.pdf";
+        return File(pdfBytes, "application/pdf", fileName);
     }
 
     [HttpPost("bulk")]
@@ -665,12 +829,15 @@ public sealed record UpsertPhilHealthMembershipRequest(
     string? PrincipalMemberMobileNumber = null,
     string? PrincipalMemberEmail = null);
 
+public sealed record ApprovePatientLinkBody(Guid TargetPatientId);
+public sealed record RejectPatientLinkBody(string Reason);
+
 public sealed record UpdatePatientRequest(
     string FirstName,
     string LastName,
     string? MiddleName,
     string? Suffix,
-    DateOnly DateOfBirth,
+    DateOnly? DateOfBirth,
     string Sex,
     string? CivilStatus,
     string ContactNumber,
@@ -695,4 +862,5 @@ public sealed record UpdatePatientRequest(
     string? GenderIdentity = null,
     List<PatientAddressDto>? Addresses = null,
     List<PatientGuardianDto>? Guardians = null,
-    List<CreateAllergyRequest>? StructuredAllergies = null);
+    List<CreateAllergyRequest>? StructuredAllergies = null,
+    DateTime? ExpectedUpdatedAt = null);

@@ -309,6 +309,16 @@ describe("Part 2 — Portal Web Marketing Surface Separation & Subdomain Workspa
       ).toBe("/st-lukes/dashboard/team");
     });
 
+    test("never treats IPv4/IPv6 loopback or .local hosts as tenant subdomains", () => {
+      expect(extractSubdomainCandidate("127.0.0.1")).toBeNull();
+      expect(extractSubdomainCandidate("192.168.1.50")).toBeNull();
+      expect(extractSubdomainCandidate("::1")).toBeNull();
+      expect(extractSubdomainCandidate("localhost")).toBeNull();
+      expect(extractSubdomainCandidate("nextstep.local")).toBeNull();
+      expect(extractSubdomainCandidate("nextstep.localhost")).toBe("nextstep");
+      expect(extractSubdomainCandidate("nextstep.clinicez.ph")).toBe("nextstep");
+    });
+
     test("308-redirects cloud portal.{baseDomain}/{slug}/dashboard(...) to https://{slug}.{baseDomain}/dashboard(...)", () => {
       expect(
         resolvePortalCanonicalRedirect(
@@ -482,6 +492,19 @@ describe("Part 2 — Portal Web Marketing Surface Separation & Subdomain Workspa
           getTenantWorkspaceUrl("st-lukes", "/dashboard", "localhost:3000"),
         ).toBe("/st-lukes/dashboard");
       });
+
+      // Local NEXT_PUBLIC_BASE_DOMAIN overrides (localhost / local / 127.0.0.1) must never force unreachable https://<slug>.localhost redirects
+      for (const localBase of ["localhost", "local", "127.0.0.1", "dev.local"]) {
+        withCleanEnv({ NEXT_PUBLIC_BASE_DOMAIN: localBase }, () => {
+          expect(getConsoleBaseDomain("localhost:3000")).toBe("");
+          expect(
+            getTenantWorkspaceUrl("nextstep", "/dashboard", "localhost:3000"),
+          ).toBe("/nextstep/dashboard");
+          expect(
+            getTenantWorkspaceUrl("nextstep", "/dashboard/billing", "127.0.0.1:3000"),
+          ).toBe("/nextstep/dashboard/billing");
+        });
+      }
     });
 
     test("NavMain and NavSecondary helpers produce clean /dashboard/... links on subdomains and match active state on both paths", () => {

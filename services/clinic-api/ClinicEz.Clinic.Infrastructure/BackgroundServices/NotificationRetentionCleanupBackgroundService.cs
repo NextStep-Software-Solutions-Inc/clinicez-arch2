@@ -68,6 +68,7 @@ public sealed class NotificationRetentionCleanupBackgroundService : BackgroundSe
             .ToListAsync(ct);
 
         int totalPurged = 0;
+        int totalReceiptsPurged = 0;
 
         foreach (var clinic in clinics)
         {
@@ -78,38 +79,56 @@ public sealed class NotificationRetentionCleanupBackgroundService : BackgroundSe
                 continue;
             }
 
-            var cutoffDate = DateTime.UtcNow.AddDays(-retentionDays);
+            var now = DateTime.UtcNow;
+            var cutoffDate = now.AddDays(-retentionDays);
 
             var expiredNotifications = await db.StaffNotifications
                 .IgnoreQueryFilters()
                 .Where(n => n.ClinicId == clinic.ClinicId &&
                             !n.IsDeleted &&
-                            n.IsRead &&
-                            n.ReadAt != null &&
-                            n.ReadAt < cutoffDate)
+                            ((n.IsRead && n.ReadAt != null && n.ReadAt < cutoffDate) ||
+                             (n.RecipientStaffId == null && n.CreatedAt < cutoffDate)))
                 .ToListAsync(ct);
 
             if (expiredNotifications.Count > 0)
             {
                 _logger.LogInformation(
-                    "Purging {Count} read staff notifications older than {RetentionDays} days (cutoff: {Cutoff}) for Clinic {ClinicId}.",
+                    "Purging {Count} expired staff notifications older than {RetentionDays} days (cutoff: {Cutoff}) for Clinic {ClinicId}.",
                     expiredNotifications.Count, retentionDays, cutoffDate, clinic.ClinicId);
 
                 foreach (var n in expiredNotifications)
                 {
                     n.IsDeleted = true;
-                    n.DeletedAt = DateTime.UtcNow;
+                    n.DeletedAt = now;
                     n.DeletedBy = "NotificationRetentionCleanupWorker";
                 }
 
+                var expiredNotificationIds = expiredNotifications.Select(n => n.Id).ToList();
+                var expiredReceipts = await db.StaffNotificationReadReceipts
+                    .IgnoreQueryFilters()
+                    .Where(r => r.ClinicId == clinic.ClinicId &&
+                                !r.IsDeleted &&
+                                expiredNotificationIds.Contains(r.NotificationId))
+                    .ToListAsync(ct);
+
+                foreach (var r in expiredReceipts)
+                {
+                    r.IsDeleted = true;
+                    r.DeletedAt = now;
+                    r.DeletedBy = "NotificationRetentionCleanupWorker";
+                }
+
                 totalPurged += expiredNotifications.Count;
+                totalReceiptsPurged += expiredReceipts.Count;
             }
         }
 
-        if (totalPurged > 0)
+        if (totalPurged > 0 || totalReceiptsPurged > 0)
         {
             await db.SaveChangesAsync(ct);
-            _logger.LogInformation("Total expired staff notifications purged: {TotalPurged}", totalPurged);
+            _logger.LogInformation(
+                "Total expired staff notifications purged: {TotalPurged} (read receipts purged: {TotalReceiptsPurged})",
+                totalPurged, totalReceiptsPurged);
         }
 
         return totalPurged;

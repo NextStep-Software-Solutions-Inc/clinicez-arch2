@@ -234,7 +234,7 @@ public sealed class SyncYakapMasterlistCommandHandler : IRequestHandler<SyncYaka
         {
             var end = request.EndDate ?? today;
             var start = request.StartDate ?? end.AddDays(-6);
-            if (end.DayNumber - start.DayNumber > 6)
+            if (start > end || end.DayNumber - start.DayNumber > 6)
             {
                 start = end.AddDays(-6);
             }
@@ -266,11 +266,11 @@ public sealed class SyncYakapMasterlistCommandHandler : IRequestHandler<SyncYaka
         return new PortalYakapMasterlistSyncResultDto
         {
             Success = true,
-            RecordsAdded = syncResult.ActiveEnlistmentsCount,
-            RecordsUpdated = syncResult.MatchedPatientsCount,
+            RecordsAdded = syncResult.CreatedCount,
+            RecordsUpdated = syncResult.UpdatedCount,
             TotalActiveCount = syncResult.ActiveEnlistmentsCount,
             SyncedAtUtc = nowUtc,
-            Message = $"Synced {syncResult.TotalProcessed} PhilHealth roster records ({syncResult.MatchedPatientsCount} matched clinic patients)."
+            Message = $"Synced {syncResult.TotalProcessed} PhilHealth roster records ({syncResult.MatchedPatientsCount} matched clinic patients: {syncResult.CreatedCount} added, {syncResult.UpdatedCount} updated)."
         };
     }
 }
@@ -365,41 +365,110 @@ public sealed class GetYakapSubmissionsSummaryQueryHandler : IRequestHandler<Get
     public async Task<PortalYakapBranchSummaryDto> Handle(GetYakapSubmissionsSummaryQuery request, CancellationToken ct)
     {
         var clinicId = _clinicContext.ClinicId;
-        var settings = await _settingsRepo.Query(s => s.ClinicId == clinicId).AsNoTracking().FirstOrDefaultAsync(ct);
-        var submissions = await _submissionRepo
+        var settings = await _settingsRepo
+            .Query(s => s.ClinicId == clinicId)
+            .AsNoTracking()
+            .Select(s => new { s.BranchId, s.AccreditationNumber })
+            .FirstOrDefaultAsync(ct);
+
+        var submissionsQuery = _submissionRepo
             .Query(s => s.ClinicId == clinicId && !s.IsDeleted)
-            .AsNoTracking()
-            .ToListAsync(ct);
+            .AsNoTracking();
 
-        var enlistments = await _enlistmentRepo
+        var submissionGroups = await BuildSubmissionGroupsQuery(submissionsQuery).ToListAsync(ct);
+
+        var byType = submissionGroups
+            .GroupBy(g => g.SubmissionType.ToString())
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Count));
+
+        var acceptedUploadsCount = submissionGroups
+            .Where(g => g.ProcessingStatus == YakapProcessingStatus.Accepted)
+            .Sum(g => g.Count);
+
+        var pendingPollingCount = submissionGroups
+            .Where(g => g.ProcessingStatus is YakapProcessingStatus.Queued
+                or YakapProcessingStatus.Pending
+                or YakapProcessingStatus.Processing)
+            .Sum(g => g.Count);
+
+        var rejectedOrFailedCount = submissionGroups
+            .Where(g => g.ProcessingStatus is YakapProcessingStatus.Rejected
+                or YakapProcessingStatus.Failed)
+            .Sum(g => g.Count);
+
+        var enlistmentsQuery = _enlistmentRepo
             .Query(e => e.ClinicId == clinicId && !e.IsDeleted)
-            .AsNoTracking()
-            .ToListAsync(ct);
+            .AsNoTracking();
 
-        var byType = submissions
-            .GroupBy(s => s.SubmissionType.ToString())
-            .ToDictionary(g => g.Key, g => g.Count());
-
-        var empaneledCount = enlistments.Count(e => !string.IsNullOrWhiteSpace(e.YesReferenceNo) || e.McaFlag);
-        var selectedCount = enlistments.Count(e => e.Status is YakapEnlistmentStatus.Active or YakapEnlistmentStatus.ProfilingCompleted or YakapEnlistmentStatus.Transmitted);
-        var masterlistSynced = enlistments
-            .Where(e => e.Source == YakapEnlistmentSource.PhilHealthMasterlist)
-            .ToList();
+        var enlistmentStats = await BuildEnlistmentStatsQuery(enlistmentsQuery).FirstOrDefaultAsync(ct);
 
         return new PortalYakapBranchSummaryDto
         {
             BranchId = request.BranchId ?? settings?.BranchId ?? clinicId,
             AccreditationNo = settings?.AccreditationNumber,
-            EmpaneledCount = empaneledCount,
-            SelectedCount = selectedCount,
-            AcceptedUploadsCount = submissions.Count(s => s.ProcessingStatus == YakapProcessingStatus.Accepted),
-            PendingPollingCount = submissions.Count(s => s.ProcessingStatus is YakapProcessingStatus.Queued or YakapProcessingStatus.Pending or YakapProcessingStatus.Processing),
-            RejectedOrFailedCount = submissions.Count(s => s.ProcessingStatus is YakapProcessingStatus.Rejected or YakapProcessingStatus.Failed),
+            EmpaneledCount = enlistmentStats?.EmpaneledCount ?? 0,
+            SelectedCount = enlistmentStats?.SelectedCount ?? 0,
+            AcceptedUploadsCount = acceptedUploadsCount,
+            PendingPollingCount = pendingPollingCount,
+            RejectedOrFailedCount = rejectedOrFailedCount,
             SubmissionsByType = byType,
-            LastMasterlistSyncAtUtc = masterlistSynced.Count > 0 ? masterlistSynced.Max(e => e.UpdatedAt ?? e.CreatedAt) : null,
-            MasterlistTotalCount = masterlistSynced.Count
+            LastMasterlistSyncAtUtc = enlistmentStats?.LastMasterlistSyncAtUtc,
+            MasterlistTotalCount = enlistmentStats?.MasterlistTotalCount ?? 0
         };
     }
+
+    public static IQueryable<SubmissionGroupAggregate> BuildSubmissionGroupsQuery(IQueryable<YakapSubmission> submissionsQuery) =>
+        submissionsQuery
+            .GroupBy(s => new { s.SubmissionType, s.ProcessingStatus })
+            .Select(g => new SubmissionGroupAggregate(
+                g.Key.SubmissionType,
+                g.Key.ProcessingStatus,
+                g.Count()));
+
+    public static IQueryable<EnlistmentStatsAggregate> BuildEnlistmentStatsQuery(IQueryable<PatientYakapEnlistment> enlistmentsQuery) =>
+        enlistmentsQuery
+            .GroupBy(_ => 1)
+            .Select(g => new EnlistmentStatsAggregate(
+                g.Count(e =>
+                    (e.Status == YakapEnlistmentStatus.Active ||
+                     e.Status == YakapEnlistmentStatus.Registered ||
+                     e.Status == YakapEnlistmentStatus.Verified ||
+                     e.Status == YakapEnlistmentStatus.ProfilingCompleted ||
+                     e.Status == YakapEnlistmentStatus.Transmitted) &&
+                    (e.McaFlag ||
+                     (e.YesReferenceNo != null && e.YesReferenceNo.Trim() != "") ||
+                     e.Source == YakapEnlistmentSource.PhilHealthMasterlist ||
+                     e.Source == YakapEnlistmentSource.MasterlistSync)),
+                g.Count(e =>
+                    e.Status == YakapEnlistmentStatus.Active ||
+                    e.Status == YakapEnlistmentStatus.Registered ||
+                    e.Status == YakapEnlistmentStatus.Verified ||
+                    e.Status == YakapEnlistmentStatus.ProfilingCompleted ||
+                    e.Status == YakapEnlistmentStatus.Transmitted),
+                g.Count(e =>
+                    (e.Source == YakapEnlistmentSource.PhilHealthMasterlist ||
+                     e.Source == YakapEnlistmentSource.MasterlistSync) &&
+                    (e.Status == YakapEnlistmentStatus.Active ||
+                     e.Status == YakapEnlistmentStatus.Registered ||
+                     e.Status == YakapEnlistmentStatus.Verified ||
+                     e.Status == YakapEnlistmentStatus.ProfilingCompleted ||
+                     e.Status == YakapEnlistmentStatus.Transmitted)),
+                g.Max(e =>
+                    (e.Source == YakapEnlistmentSource.PhilHealthMasterlist ||
+                     e.Source == YakapEnlistmentSource.MasterlistSync)
+                        ? (DateTime?)(e.UpdatedAt ?? e.CreatedAt)
+                        : null)));
+
+    public sealed record SubmissionGroupAggregate(
+        YakapSubmissionType SubmissionType,
+        YakapProcessingStatus ProcessingStatus,
+        int Count);
+
+    public sealed record EnlistmentStatsAggregate(
+        int EmpaneledCount,
+        int SelectedCount,
+        int MasterlistTotalCount,
+        DateTime? LastMasterlistSyncAtUtc);
 }
 
 public sealed record GetYakapSubmissionsQuery(

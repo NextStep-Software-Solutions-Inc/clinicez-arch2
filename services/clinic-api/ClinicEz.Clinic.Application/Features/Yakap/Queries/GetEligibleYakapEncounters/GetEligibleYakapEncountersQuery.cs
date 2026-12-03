@@ -129,7 +129,7 @@ public class GetEligibleYakapEncountersQueryHandler : IRequestHandler<GetEligibl
 
             var primaryDiag = enc.Diagnoses.FirstOrDefault(d => d.IsPrimary)?.Description
                               ?? enc.Diagnoses.FirstOrDefault()?.Description
-                              ?? enc.Assessment;
+                              ?? MarkdownTextHelper.ToSingleLinePlainTextOrNull(enc.Assessment);
 
             var diagCount = enc.Diagnoses.Count;
             var rxCount = enc.Prescriptions.Count;

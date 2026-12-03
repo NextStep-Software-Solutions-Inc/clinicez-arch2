@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TERMINAL_CONVERSATION_STATUSES } from '../../core/conversationFilters';
+import { resolvePatientFacilityDisplayTitle } from '../../core/messageCategory';
 import { ConversationDto, TriageDisposition } from '../../core/types';
 import { useCommsContext } from '../CommsContext';
+import { coalesceCommsGet, resolveCommsAuthHeaders } from '../internal/authHeaders';
 import {
   TriageDispositionInput,
   TriageQueueItem,
@@ -18,37 +21,31 @@ export function useTriageQueue(
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSubmittingDisposition, setIsSubmittingDisposition] = useState<boolean>(false);
   const [error, setError] = useState<Error | null>(null);
+  const activeTicketRef = useRef(activeTicket);
+  activeTicketRef.current = activeTicket;
+  const lastFetchedAtRef = useRef<number>(0);
 
   const refresh = useCallback(async (): Promise<void> => {
     setIsLoading(true);
     try {
       if (baseUrl) {
         const cleanBase = baseUrl.replace(/\/$/, '');
-        let ticket = activeTicket?.ticket;
-        if (!ticket && refreshTicket) {
-          try {
-            const refreshed = await refreshTicket();
-            ticket = refreshed?.ticket;
-          } catch {
-            // ignore ticket refresh error
-          }
-        }
         const url = `${cleanBase}/api/v1/comms/conversations?scope=PatientFacility&facilityId=${encodeURIComponent(facilityId)}`;
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          ...(ticket ? { Authorization: `Bearer ${ticket}` } : {})
-        };
-        const res = await fetch(url, {
-          method: 'GET',
-          headers
+        const data = await coalesceCommsGet(client, url, async () => {
+          const headers = await resolveCommsAuthHeaders(activeTicketRef.current, refreshTicket);
+          const res = await fetch(url, {
+            method: 'GET',
+            headers
+          });
+          if (!res.ok) {
+            throw new Error(`Failed to fetch triage queue: ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`);
+          }
+          return res.json();
         });
-        if (!res.ok) {
-          throw new Error(`Failed to fetch triage queue: ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`);
-        }
-        const data = await res.json();
         if (Array.isArray(data)) {
           setRawItems(data);
         }
+        lastFetchedAtRef.current = Date.now();
       }
       setError(null);
     } catch (err: any) {
@@ -56,19 +53,36 @@ export function useTriageQueue(
     } finally {
       setIsLoading(false);
     }
-  }, [activeTicket?.ticket, baseUrl, facilityId, refreshTicket]);
+  }, [baseUrl, client, facilityId, refreshTicket]);
 
   useEffect(() => {
     refresh().catch(() => {});
 
     const unsubThread = client.events.on('threadStateChanged', ({ conversationId, newStatus, disposition }) => {
+      const isTerminal = TERMINAL_CONVERSATION_STATUSES.has(newStatus);
       setRawItems((prev) =>
         prev.map((item) =>
           item.id === conversationId
-            ? { ...item, status: newStatus, triageDisposition: disposition }
+            ? {
+                ...item,
+                status: newStatus,
+                triageDisposition: disposition,
+                closedAtUtc: isTerminal ? (item.closedAtUtc ?? new Date().toISOString()) : null,
+              }
             : item
         )
       );
+    });
+
+    const unsubUpdated = client.events.on('conversationUpdated', (conv) => {
+      if (conv.scope !== 'PatientFacility') return;
+      setRawItems((prev) => {
+        const exists = prev.some((item) => item.id === conv.id);
+        if (exists) {
+          return prev.map((item) => (item.id === conv.id ? { ...item, ...conv } : item));
+        }
+        return [conv, ...prev];
+      });
     });
 
     const unsubCreated = client.events.on('conversationCreated', (conv) => {
@@ -78,13 +92,14 @@ export function useTriageQueue(
     });
 
     const unsubState = client.events.on('connectionStateChanged', (state) => {
-      if (state === 'Connected') {
+      if (state === 'Connected' && Date.now() - lastFetchedAtRef.current > 2000) {
         refresh().catch(() => {});
       }
     });
 
     return () => {
       unsubThread();
+      unsubUpdated();
       unsubCreated();
       unsubState();
     };
@@ -152,6 +167,7 @@ export function useTriageQueue(
             participants: []
           }),
           status: input.disposition === 'Routed' ? 'Routed' : 'Closed',
+          closedAtUtc: input.disposition === 'Routed' ? null : new Date().toISOString(),
           triageDisposition: input.disposition,
           declineReasonCode: input.declineReasonCode,
           assignedStaffId: input.assignedStaffId ?? staffId,
@@ -310,21 +326,23 @@ export function useTriageQueue(
         const slaRemaining = Math.max(0, Math.floor((dueTime - now) / 1000));
         const isSlaBreached = dueTime < now || (item.slaBreached ?? false);
 
-        const maskedName = item.title
-          ? item.title.split(' ').length > 1
-            ? `${item.title.split(' ')[0]} ${item.title.split(' ')[1][0]}***`
-            : `${item.title.slice(0, 3)}***`
+        const resolvedFullName = resolvePatientFacilityDisplayTitle(item, 'Patient Inquiry');
+        const nameParts = resolvedFullName.split(/\s+/).filter(Boolean);
+        const maskedName = resolvedFullName !== 'Patient Inquiry'
+          ? nameParts.length > 1
+            ? `${nameParts[0]} ${nameParts[1][0]}***`
+            : `${resolvedFullName.slice(0, 3)}***`
           : 'Patient Inquiry';
 
         return {
           ...item,
           conversationId: item.id,
           requestId: item.id,
-          patientId: item.id,
+          patientId: item.patientId || item.contextId || item.id,
           patientNameMasked: maskedName,
           slaTimeRemainingSeconds: slaRemaining,
           isSlaBreached,
-          patientFullName: item.title || 'Patient Inquiry',
+          patientFullName: resolvedFullName,
           patientAge: 'Adult',
           patientSex: 'Unknown',
           patientContact: ''

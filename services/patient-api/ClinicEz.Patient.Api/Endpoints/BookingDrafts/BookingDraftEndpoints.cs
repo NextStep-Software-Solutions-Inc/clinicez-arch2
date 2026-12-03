@@ -1,6 +1,7 @@
 using ClinicEz.Shared.Common;
 using MediatR;
 using ClinicEz.Patient.Api.Abstractions;
+using ClinicEz.Patient.Api.Auth;
 using ClinicEz.Patient.Application.Common.DTOs;
 using ClinicEz.Patient.Application.Features.BookingDrafts.Commands.CreateBookingDraft;
 using ClinicEz.Patient.Application.Features.BookingDrafts.Commands.SubmitBookingDraft;
@@ -56,6 +57,7 @@ public sealed class CreateBookingDraftEndpoint : IEndpoint
             .WithSummary("Create a booking draft (appointment request) for a patient")
             .WithDescription("Creates a new draft appointment request with preferred details, reason, and notes for a patient.")
             .Produces<ApiResponse<Guid>>(StatusCodes.Status201Created)
+            .ProducesValidationProblem()
             .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
             .Produces<ApiResponse<object>>(StatusCodes.Status409Conflict)
             .RequireAuthorization();
@@ -67,9 +69,10 @@ public sealed class SubmitBookingDraftEndpoint : IEndpoint
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
         app.MapPost("/patients/{patientId:guid}/booking-drafts/{draftId:guid}/submit", async (
-                Guid patientId, Guid draftId, ISender sender, CancellationToken ct) =>
+                Guid patientId, Guid draftId, HttpContext httpContext, ISender sender, CancellationToken ct) =>
             {
-                var bookingRef = await sender.Send(new SubmitBookingDraftCommand(patientId, draftId), ct);
+                var verifiedEmail = ClaimEmailExtractor.ExtractVerifiedEmails(httpContext.User).FirstOrDefault();
+                var bookingRef = await sender.Send(new SubmitBookingDraftCommand(patientId, draftId, verifiedEmail), ct);
                 return Results.Accepted(
                     (string?)null,
                     ApiResponse<string?>.Success(bookingRef, "Booking submitted to clinic."));
@@ -79,6 +82,7 @@ public sealed class SubmitBookingDraftEndpoint : IEndpoint
             .WithSummary("Submit a ready booking draft to the Clinic Dashboard API")
             .WithDescription("Submits an existing, ready booking draft to the destination clinic for review and approval.")
             .Produces<ApiResponse<string?>>(StatusCodes.Status202Accepted)
+            .ProducesValidationProblem()
             .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
             .Produces<ApiResponse<object>>(StatusCodes.Status409Conflict)
             .RequireAuthorization();

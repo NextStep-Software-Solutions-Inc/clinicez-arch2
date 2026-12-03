@@ -316,7 +316,7 @@ public sealed class UpdateStaffMemberCommandHandler : IRequestHandler<UpdateStaf
         {
             staff.PublicBio = string.IsNullOrWhiteSpace(request.PublicBio) ? null : request.PublicBio.Trim();
         }
-        if (request.AvatarUrl != null)
+        if (request.AvatarUrl != null && !StaffAvatarUrlResolver.IsResolvedStaffAvatarRoute(request.AvatarUrl))
         {
             staff.AvatarUrl = string.IsNullOrWhiteSpace(request.AvatarUrl) ? null : request.AvatarUrl.Trim();
         }
@@ -400,7 +400,8 @@ public sealed class UpdateStaffMemberCommandHandler : IRequestHandler<UpdateStaf
             if (staff.IsActive
                 && staff.IsDirectoryOptIn
                 && ClinicianDirectoryValidationHelper.IsClinicianRole(staff.Role)
-                && staff.PublicVerificationStatus == PractitionerVerificationLevel.PendingVerification)
+                && staff.PublicVerificationStatus is PractitionerVerificationLevel.PendingVerification
+                    or PractitionerVerificationLevel.AwaitingConfirmation)
             {
                 await _directorySyncService.SyncPendingPractitionerVerificationAsync(
                     staff.Id,

@@ -70,14 +70,19 @@ mock.module('../constants/fonts', () => ({
 }));
 
 const {
+  Alert,
   notify,
   getFeedbackState,
   dismissToast,
   resetFeedbackState,
   subscribeFeedback,
+  resolveToastContent,
 } = await import('../utils/feedback');
 
-const { default: FeedbackHost } = await import('../components/ui/FeedbackHost');
+const {
+  default: FeedbackHost,
+  getToastLayerPosition,
+} = await import('../components/ui/FeedbackHost');
 const { ApiError } = await import('@shared/safe');
 
 describe('Adversarial Stress Test Suite: Milestone 4 Feedback & Trace ID Attribution', () => {
@@ -432,6 +437,166 @@ describe('Adversarial Stress Test Suite: Milestone 4 Feedback & Trace ID Attribu
       expect(state.toasts[0].message).toBe('Duplicate contact number');
       expect(state.toasts[0].traceId).toBe('00-trace-dupe-phone-888');
       expect(state.toasts[0].durationMs).toBe(10000);
+    });
+  });
+
+  describe('6. Adversarial Stress: Structured Toast Redesign, Content Splitting & Responsive Positioning', () => {
+    test('6.1 resolveToastContent safely handles empty/whitespace, long prefixes, URL schemes, abbreviations, and double-period sanitization', () => {
+      // Empty / whitespace
+      expect(resolveToastContent({ message: '' })).toEqual({ title: '' });
+      expect(resolveToastContent({ message: '   ' })).toEqual({ title: '' });
+
+      // Overly long em-dash prefix (> 56 chars) does not split awkwardly
+      const longEmDash =
+        'This clinical notification header prefix is deliberately longer than fifty-six characters — tail detail';
+      expect(resolveToastContent({ message: longEmDash })).toEqual({ title: longEmDash });
+
+      // URL schemes & short colon tails (< 12 chars) do NOT split
+      expect(resolveToastContent({ message: 'https: connection reset during lab upload' })).toEqual({
+        title: 'https: connection reset during lab upload',
+      });
+      expect(resolveToastContent({ message: 'mailto: clinic@example.ph failed to dispatch' })).toEqual({
+        title: 'mailto: clinic@example.ph failed to dispatch',
+      });
+      expect(resolveToastContent({ message: 'Status: Done' })).toEqual({ title: 'Status: Done' });
+
+      // Multi-abbreviation clinical sentence skips Dr., St., Prof., No., and middle initial C.
+      const abbrevMsg =
+        'Dr. Maria C. Santos at St. Luke No. 4 signed chart. Lab requisition was queued for processing.';
+      expect(resolveToastContent({ message: abbrevMsg })).toEqual({
+        title: 'Dr. Maria C. Santos at St. Luke No. 4 signed chart.',
+        description: 'Lab requisition was queued for processing.',
+      });
+
+      // Sentence 1 > 72 chars falls back cleanly without breaking mid-thought
+      const longFirstSentence =
+        'This opening clinical status statement intentionally exceeds seventy-two characters before concluding. Secondary note here.';
+      expect(resolveToastContent({ message: longFirstSentence })).toEqual({
+        title: longFirstSentence,
+      });
+
+      // notify sanitization collapses accidental ".." in title/description while preserving "..."
+      notify.success('', {
+        title: 'Saved for Santos, Maria C..',
+        description: 'Syncing with pharmacy...',
+      });
+      const toast = getFeedbackState().toasts[0];
+      expect(toast.title).toBe('Saved for Santos, Maria C.');
+      expect(toast.description).toBe('Syncing with pharmacy...');
+    });
+
+    test('6.2 Structured deduplication distinguishes distinct descriptions while capping active queue at 3', () => {
+      const id1 = notify.success('Lab order updated', {
+        title: 'Lab order updated',
+        description: 'CBC marked Collected',
+      });
+      const id1Dup = notify.success('Lab order updated', {
+        title: 'Lab order updated',
+        description: 'CBC marked Collected',
+      });
+      expect(id1Dup).toBe(id1);
+      expect(getFeedbackState().toasts).toHaveLength(1);
+
+      const id2 = notify.success('Lab order updated', {
+        title: 'Lab order updated',
+        description: 'Urinalysis marked Collected',
+      });
+      expect(id2).not.toBe(id1);
+      expect(getFeedbackState().toasts).toHaveLength(2);
+
+      // Flood with distinct structured toasts — queue strictly stays bounded at 3
+      for (let i = 1; i <= 5; i++) {
+        notify.info(`Update ${i}`, { title: `Batch ${i}`, description: `Item ${i} processed.` });
+      }
+      const state = getFeedbackState();
+      expect(state.toasts).toHaveLength(3);
+      expect(state.toasts.map((t) => t.title)).toEqual(['Batch 3', 'Batch 4', 'Batch 5']);
+    });
+
+    test('6.3 notify.dismiss and notify.dismissAll clear toasts cleanly without disturbing active Web Alert dialogs', () => {
+      Alert.alert('Confirm Archive', 'Archive this draft?', [{ text: 'Cancel', style: 'cancel' }]);
+      const idA = notify.info('Notice A');
+      const idB = notify.warning('Notice B');
+
+      let subscriberCalls = 0;
+      const unsub = subscribeFeedback(() => {
+        subscriberCalls++;
+      });
+
+      notify.dismiss(idA);
+      expect(getFeedbackState().toasts.map((t) => t.id)).toEqual([idB]);
+      expect(getFeedbackState().alerts).toHaveLength(1);
+      expect(subscriberCalls).toBe(1);
+
+      notify.dismissAll();
+      expect(getFeedbackState().toasts).toHaveLength(0);
+      expect(getFeedbackState().alerts).toHaveLength(1);
+      expect(subscriberCalls).toBe(2);
+
+      // Second dismissAll when already empty is a silent no-op
+      notify.dismissAll();
+      expect(subscriberCalls).toBe(2);
+      unsub();
+    });
+
+    test('6.4 ToastAction and secondaryAction preserve variant, icon, and dismissOnPress metadata', () => {
+      let retried = false;
+      let viewed = false;
+      notify.error('Invoice generation failed', {
+        icon: 'receipt',
+        action: {
+          label: 'Retry',
+          icon: 'refresh',
+          variant: 'danger',
+          dismissOnPress: false,
+          onPress: () => {
+            retried = true;
+          },
+        },
+        secondaryAction: {
+          label: 'Open Billing',
+          icon: 'externalLink',
+          variant: 'outline',
+          dismissOnPress: true,
+          onPress: () => {
+            viewed = true;
+          },
+        },
+      });
+
+      const toast = getFeedbackState().toasts[0];
+      expect(toast.icon).toBe('receipt');
+      expect(toast.action?.variant).toBe('danger');
+      expect(toast.action?.icon).toBe('refresh');
+      expect(toast.action?.dismissOnPress).toBe(false);
+      expect(toast.secondaryAction?.variant).toBe('outline');
+      expect(toast.secondaryAction?.icon).toBe('externalLink');
+      expect(toast.secondaryAction?.dismissOnPress).toBe(true);
+
+      toast.action?.onPress();
+      toast.secondaryAction?.onPress();
+      expect(retried).toBe(true);
+      expect(viewed).toBe(true);
+    });
+
+    test('6.5 Responsive getToastLayerPosition enforces mobile web bottom clearance across viewport breakpoints', () => {
+      for (const mobileWidth of [320, 390, 640, 767]) {
+        const pos = getToastLayerPosition('web', mobileWidth);
+        expect(pos.bottom).toBe(76);
+        expect(pos.alignItems).toBe('center');
+      }
+      for (const desktopWidth of [768, 1024, 1280, 1440]) {
+        const pos = getToastLayerPosition('web', desktopWidth);
+        expect(pos.bottom).toBe(20);
+        expect(pos.right).toBe(20);
+        expect(pos.alignItems).toBe('flex-end');
+      }
+      for (const nativeOs of ['ios', 'android']) {
+        const pos = getToastLayerPosition(nativeOs, 390);
+        expect(pos.top).toBe(76);
+        expect(pos.bottom).toBeUndefined();
+        expect(pos.alignItems).toBe('center');
+      }
     });
   });
 });

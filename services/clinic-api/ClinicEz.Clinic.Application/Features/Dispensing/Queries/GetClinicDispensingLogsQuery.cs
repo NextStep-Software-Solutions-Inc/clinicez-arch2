@@ -9,6 +9,7 @@ using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
+using ClinicEz.Shared.Exceptions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 
@@ -22,7 +23,8 @@ public sealed record GetClinicDispensingLogsQuery(
     Guid? PatientId = null,
     Guid? QueueItemId = null,
     string? RosCategory = null,
-    string? Search = null) : IRequest<IReadOnlyList<ClinicDispensingLogDto>>;
+    string? Search = null,
+    string? ReviewStatus = null) : IRequest<IReadOnlyList<ClinicDispensingLogDto>>;
 
 public sealed class GetClinicDispensingLogsQueryHandler : IRequestHandler<GetClinicDispensingLogsQuery, IReadOnlyList<ClinicDispensingLogDto>>
 {
@@ -70,7 +72,27 @@ public sealed class GetClinicDispensingLogsQueryHandler : IRequestHandler<GetCli
             query = query.Where(d => d.Source == parsedSource);
         }
 
-        if (request.UnreviewedOnly == true)
+        var normalizedReviewStatus = request.ReviewStatus?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(normalizedReviewStatus))
+        {
+            switch (normalizedReviewStatus)
+            {
+                case "pending":
+                    query = query.Where(d => d.RequiresDoctorReview && d.ReviewedAt == null);
+                    break;
+                case "flagged":
+                    query = query.Where(d => d.RequiresDoctorReview && d.InterventionFlagged && d.InterventionResolvedAt == null);
+                    break;
+                case "reviewed":
+                    query = query.Where(d => d.RequiresDoctorReview && d.ReviewedAt != null && (!d.InterventionFlagged || d.InterventionResolvedAt != null));
+                    break;
+                case "all":
+                    break;
+                default:
+                    throw new ValidationException($"Unsupported reviewStatus filter '{request.ReviewStatus}'. Allowed values: pending, flagged, reviewed, all.");
+            }
+        }
+        else if (request.UnreviewedOnly == true)
         {
             query = query.Where(d => d.RequiresDoctorReview && d.ReviewedAt == null);
         }

@@ -20,7 +20,7 @@ import { useProfileSync } from 'hooks/useProfileSync';
 import { useSafeHeaderHeight } from 'hooks/useSafeHeaderHeight';
 import { useEhrOptions } from 'hooks/useEhrOptions';
 
-type CorrectiveLenses = 'None' | 'Glasses' | 'Contacts' | 'Both';
+type CorrectiveLenses = 'None' | 'Glasses' | 'Contacts' | 'Both' | string;
 
 type FormValues = {
   dentistName: string;
@@ -29,6 +29,44 @@ type FormValues = {
   eyeDoctorName: string;
   correctiveLenses: CorrectiveLenses | '';
 };
+
+function normalizeCorrectiveLenses(value: string): 'None' | 'Glasses' | 'Contacts' | 'Both' | null {
+  const lower = value.trim().toLowerCase();
+  if (!lower) return null;
+  if (lower === 'none') return 'None';
+  if (lower === 'glasses' || lower === 'eyeglasses') return 'Glasses';
+  if (lower === 'contacts' || lower === 'contact lenses') return 'Contacts';
+  if (lower === 'both') return 'Both';
+  return null;
+}
+
+function resolveLensesDisplay(
+  options: Array<{ label: string; value: string }>,
+  value: string,
+): string {
+  if (!value) return '';
+  const lower = value.trim().toLowerCase();
+  const exact = options.find(
+    (o) =>
+      o.value === value ||
+      o.label === value ||
+      o.value.toLowerCase() === lower ||
+      o.label.toLowerCase() === lower,
+  );
+  if (exact) return exact.label;
+
+  const canonical = normalizeCorrectiveLenses(value);
+  if (canonical === 'Glasses') {
+    return options.find((o) => o.label.toLowerCase().includes('glass'))?.label ?? value;
+  }
+  if (canonical === 'Contacts') {
+    return options.find((o) => o.label.toLowerCase().includes('contact'))?.label ?? value;
+  }
+  if (canonical) {
+    return options.find((o) => o.label.toLowerCase() === canonical.toLowerCase())?.label ?? value;
+  }
+  return value;
+}
 
 export default function DentalVisionScreen() {
   const { selectOptions: lensesOptions } = useEhrOptions('corrective_lenses');
@@ -40,21 +78,40 @@ export default function DentalVisionScreen() {
   const [saving, setSaving] = useState(false);
   const [lensesModal, setLensesModal] = useState(false);
 
-  const { control, handleSubmit, reset, formState: { isDirty } } = useForm<FormValues>({
+  const { control, handleSubmit, reset, watch, formState: { isDirty } } = useForm<FormValues>({
     defaultValues: { dentistName: '', dentistClinic: '', orthodonticDevice: '', eyeDoctorName: '', correctiveLenses: '' },
   });
 
   const [hasRecord, setHasRecord] = useState(false);
   const isDirtyRef = useRef(isDirty);
   isDirtyRef.current = isDirty;
+  const isSavingRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const subscription = watch((_value, { type }) => {
+      if (type === 'change') {
+        isDirtyRef.current = true;
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, [watch]);
 
   const load = useCallback(async () => {
     if (!patientId || isDirtyRef.current) return;
+    if (isSavingRef.current) return;
     try {
       const row = await db.query.patientDentalVision.findFirst({
         where: eq(patientDentalVision.patientId, patientId),
       });
-      if (row && !isDirtyRef.current) {
+      if (row && isMountedRef.current && !isDirtyRef.current && !isSavingRef.current) {
         setHasRecord(true);
         reset({
           dentistName: row.dentistName ?? '',
@@ -76,15 +133,17 @@ export default function DentalVisionScreen() {
   useProfileSync(load, { isDirtyRef });
 
   const onSave = handleSubmit(async (data) => {
+    isSavingRef.current = true;
     setSaving(true);
     try {
+      const normalizedLenses = normalizeCorrectiveLenses(data.correctiveLenses);
       const payload = {
         patientId,
         dentistName: data.dentistName.trim() || null,
         dentistClinic: data.dentistClinic.trim() || null,
         orthodonticDevice: data.orthodonticDevice.trim() || null,
         eyeDoctorName: data.eyeDoctorName.trim() || null,
-        correctiveLenses: data.correctiveLenses || null,
+        correctiveLenses: normalizedLenses,
         updatedAt: new Date(),
       };
 
@@ -113,11 +172,13 @@ export default function DentalVisionScreen() {
 
       if (syncResult.isOffline) {
         reset(data);
+        isDirtyRef.current = false;
         dialog.alert('Saved Offline', 'Your dental & vision record has been saved locally and will sync when you are back online.', [
           { text: 'OK', onPress: () => navigation.goBack() },
         ]);
-      } else if (!syncResult.success && syncResult.failed > 0) {
+      } else if (!syncResult.success) {
         reset(data);
+        isDirtyRef.current = false;
         dialog.alert(
           'Sync Warning',
           `Saved locally, but server sync failed: ${syncResult.reason || 'Server conflict or validation error'}. Changes will retry automatically.`,
@@ -125,6 +186,7 @@ export default function DentalVisionScreen() {
         );
       } else {
         reset(data);
+        isDirtyRef.current = false;
         dialog.alert('Saved', 'Your dental & vision record has been updated successfully.', [
           { text: 'OK', onPress: () => navigation.goBack() },
         ]);
@@ -133,6 +195,7 @@ export default function DentalVisionScreen() {
       console.error(e);
       dialog.alert('Error', e?.message || 'Failed to save dental & vision record.');
     } finally {
+      isSavingRef.current = false;
       setSaving(false);
     }
   });
@@ -167,12 +230,12 @@ export default function DentalVisionScreen() {
             <ProfileFormField label="Eye Doctor / Ophthalmologist" value={field.value} onChangeText={field.onChange} placeholder="Optional" />
           )} />
           <Controller control={control} name="correctiveLenses" render={({ field }) => (
-            <ProfileFormField label="Corrective Lenses" value={lensesOptions.find(o => o.value === field.value)?.label || ''} onPressIn={() => setLensesModal(true)} placeholder="Select option" picker />
+            <ProfileFormField label="Corrective Lenses" value={resolveLensesDisplay(lensesOptions, field.value)} onPressIn={() => setLensesModal(true)} placeholder="Select option" picker />
           )} />
         </ScrollView>
         <ProfileSaveBar onSave={onSave} saving={saving} isDirty={isDirty} />
         <Controller control={control} name="correctiveLenses" render={({ field }) => (
-          <ProfileSelectModal visible={lensesModal} title="Corrective Lenses" options={lensesOptions} selected={field.value} onSelect={field.onChange} onClose={() => setLensesModal(false)} />
+          <ProfileSelectModal visible={lensesModal} title="Corrective Lenses" options={lensesOptions} selected={resolveLensesDisplay(lensesOptions, field.value)} onSelect={field.onChange} onClose={() => setLensesModal(false)} />
         )} />
       </KeyboardAvoidingView>
     </Screen>

@@ -48,6 +48,40 @@ export class OptimisticStore {
     this.notify();
   }
 
+  public mergeMessages(conversationId: string, batch: MessageDto[]): void {
+    if (!Array.isArray(batch) || batch.length === 0) return;
+    const list = [...(this.conversationMessages.get(conversationId) ?? [])];
+    for (const message of batch) {
+      const existingIndex = list.findIndex(
+        (m) =>
+          m.messageId === message.messageId ||
+          (message.clientMessageId && m.clientMessageId === message.clientMessageId)
+      );
+      if (existingIndex >= 0) {
+        list[existingIndex] = message;
+      } else {
+        list.push(message);
+      }
+      if (message.clientMessageId && message.deliveryState !== 'Sending') {
+        this.pendingMessages.delete(message.clientMessageId);
+      }
+    }
+
+    list.sort((a, b) => {
+      const timeA = Date.parse(a.sentAtUtc);
+      const timeB = Date.parse(b.sentAtUtc);
+      if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeA !== timeB) {
+        return timeA - timeB;
+      }
+      if (a.seq !== b.seq) {
+        return a.seq - b.seq;
+      }
+      return a.messageId.localeCompare(b.messageId);
+    });
+    this.conversationMessages.set(conversationId, list);
+    this.notify();
+  }
+
   public appendMessage(message: MessageDto): void {
     const list = this.conversationMessages.get(message.conversationId) ?? [];
     // Deduplicate by messageId or clientMessageId
@@ -63,8 +97,19 @@ export class OptimisticStore {
       list.push(message);
     }
 
-    // Sort by seq, then by sentAtUtc
-    list.sort((a, b) => a.seq - b.seq);
+    // Sort chronologically by sentAtUtc first (with seq/messageId tie-breakers)
+    // so optimistic Date.now() seq values and replicated messages never scramble order.
+    list.sort((a, b) => {
+      const timeA = Date.parse(a.sentAtUtc);
+      const timeB = Date.parse(b.sentAtUtc);
+      if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeA !== timeB) {
+        return timeA - timeB;
+      }
+      if (a.seq !== b.seq) {
+        return a.seq - b.seq;
+      }
+      return a.messageId.localeCompare(b.messageId);
+    });
     this.conversationMessages.set(message.conversationId, list);
 
     // If matching a pending message that has been accepted or resolved, remove from pending

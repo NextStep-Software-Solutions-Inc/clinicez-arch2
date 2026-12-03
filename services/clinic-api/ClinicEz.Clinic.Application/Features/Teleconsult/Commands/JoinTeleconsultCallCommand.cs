@@ -54,6 +54,7 @@ public sealed class JoinTeleconsultCallCommandHandler : IRequestHandler<JoinTele
     private readonly IInteropPublisher _publisher;
     private readonly ILogger<JoinTeleconsultCallCommandHandler> _logger;
     private readonly IFacilityLicenseValidator? _licenseValidator;
+    private readonly IRepository<Patient>? _patientRepo;
 
     public JoinTeleconsultCallCommandHandler(
         IRepository<Appointment> appointmentRepo,
@@ -64,7 +65,8 @@ public sealed class JoinTeleconsultCallCommandHandler : IRequestHandler<JoinTele
         IInteropRequestClient requestClient,
         IInteropPublisher publisher,
         ILogger<JoinTeleconsultCallCommandHandler> logger,
-        IFacilityLicenseValidator? licenseValidator = null)
+        IFacilityLicenseValidator? licenseValidator = null,
+        IRepository<Patient>? patientRepo = null)
     {
         _appointmentRepo = appointmentRepo;
         _settingsRepo = settingsRepo;
@@ -75,6 +77,7 @@ public sealed class JoinTeleconsultCallCommandHandler : IRequestHandler<JoinTele
         _publisher = publisher;
         _logger = logger;
         _licenseValidator = licenseValidator;
+        _patientRepo = patientRepo;
     }
 
     public async Task<TeleconsultCallJoinDto> Handle(JoinTeleconsultCallCommand request, CancellationToken ct)
@@ -176,7 +179,7 @@ public sealed class JoinTeleconsultCallCommandHandler : IRequestHandler<JoinTele
                     roomName,
                     new[] { staffIdentity, patientIdentity }
                 ),
-                timeout: TimeSpan.FromSeconds(10),
+                timeout: TimeSpan.FromSeconds(5),
                 ct: ct);
 
             if (mediaResponse != null && mediaResponse.Success)
@@ -219,11 +222,23 @@ public sealed class JoinTeleconsultCallCommandHandler : IRequestHandler<JoinTele
 
         var expiresAt = DateTime.UtcNow.AddMinutes(60);
 
-        // 7. Enqueue comms.call.state.changed
+        // 7. Enqueue comms.call.state.changed targeting the global Patient App ID (CloudPatientId) when linked
+        var cloudPatientId = appointment.Patient?.CloudPatientId;
+        if ((!cloudPatientId.HasValue || cloudPatientId.Value == Guid.Empty) && _patientRepo != null)
+        {
+            cloudPatientId = await _patientRepo.Query()
+                .Where(p => p.Id == appointment.PatientId && p.ClinicId == _clinicContext.ClinicId)
+                .Select(p => p.CloudPatientId)
+                .FirstOrDefaultAsync(ct);
+        }
+        var targetPatientPartyId = (cloudPatientId.HasValue && cloudPatientId.Value != Guid.Empty)
+            ? cloudPatientId.Value
+            : appointment.PatientId;
+
         _publisher.Enqueue(
             InteropTypes.CommsCallStateChanged,
             Party.ForFacility(_clinicContext.TenantId, _clinicContext.ClinicId.ToString(), FacilityType.Clinic),
-            Party.ForPatient(appointment.PatientId.ToString()),
+            Party.ForPatient(targetPatientPartyId.ToString()),
             callId,
             new CommsCallStateChangedPayload(
                 CallId: callId,

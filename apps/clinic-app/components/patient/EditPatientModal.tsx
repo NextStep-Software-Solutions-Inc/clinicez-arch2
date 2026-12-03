@@ -1,16 +1,16 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   StyleSheet,
-  ScrollView,
-  Pressable,
+  useWindowDimensions,
 } from 'react-native';
-import { ThemedText, TextInput, Input, Icon, Button, Badge, ValidatedDateInput, validateDateString, BloodTypeSelect, Modal, PsgcAddressSelector, Select, type SelectOption } from '../ui';
+import { ThemedText, Input, Button, Chip, Icon, ValidatedDateInput, validateDateString, BloodTypeSelect, Modal, PsgcAddressSelector, Select, type SelectOption } from '../ui';
 import { theme } from '../../constants/theme';
-import { clinicService, type ClinicPatient, type RegisterPatientPayload, type ClinicCustomFieldDefinition, type PatientAddressDto, type PatientGuardianDto } from '../../services/clinicService';
+import { clinicService, type ClinicPatient, type RegisterPatientPayload, type ClinicCustomFieldDefinition, type PatientAddressDto, type PatientGuardianDto, type DuplicateMatch } from '../../services/clinicService';
 import { DynamicCustomFieldsRenderer, validateCustomFields } from '../custom-fields';
 import { notify, Alert } from '../../utils/feedback';
 import { isSeniorFromDob } from '../../utils/age';
+import { useSingleFlight } from '../../hooks/useSingleFlight';
 import {
   PHILHEALTH_SEX_LABELS,
   filterPhilHealthSexLabels,
@@ -32,6 +32,8 @@ import GuardianSection, {
   normalizeGuardianPayload,
   validateGuardianDraft,
 } from './GuardianSection';
+import DebouncedDuplicateChecker from './DebouncedDuplicateChecker';
+import DuplicatePatientWarningModal from './DuplicatePatientWarningModal';
 
 export { parseChronicConditionsStringToStructured };
 
@@ -256,11 +258,20 @@ export function parseAllergiesStringToStructured(raw?: string | null): CreateAll
   return result;
 }
 
+export function sanitizePlaceholderContactNumber(raw?: string | null): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || /^(n\/?a|none|null|unknown|-+|—+)$/i.test(trimmed)) {
+    return '';
+  }
+  return trimmed;
+}
+
 export interface EditPatientModalProps {
   patient: ClinicPatient | null;
   visible: boolean;
   onClose: () => void;
   onSaved: (updatedPatient: ClinicPatient) => void;
+  onSelectExistingPatient?: (patientId: string) => void;
 }
 
 function extractInitialGuardianFromPatient(patient?: ClinicPatient | null): PatientGuardianDto | null {
@@ -291,7 +302,15 @@ export function EditPatientModal({
   visible,
   onClose,
   onSaved,
+  onSelectExistingPatient,
 }: EditPatientModalProps) {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 640;
+  const saveFlight = useSingleFlight();
+  const userEditedRef = useRef(false);
+  const [concurrencyConflictMessage, setConcurrencyConflictMessage] = useState<string | null>(null);
+  const [duplicateWarningVisible, setDuplicateWarningVisible] = useState(false);
+  const [detectedDuplicates, setDetectedDuplicates] = useState<DuplicateMatch[]>([]);
   const [firstName, setFirstName] = useState(patient?.firstName || '');
   const [middleName, setMiddleName] = useState(patient?.middleName || '');
   const [lastName, setLastName] = useState(patient?.lastName || '');
@@ -447,6 +466,7 @@ export function EditPatientModal({
   }, [addressFields, emergencyFields, otherCustomFields]);
 
   const handleCustomFieldChange = (key: string, val: any) => {
+    userEditedRef.current = true;
     setCustomFieldValues((prev) => ({ ...prev, [key]: val }));
     setCustomFieldErrors((prev) => {
       if (!prev[key]) return prev;
@@ -483,7 +503,7 @@ export function EditPatientModal({
     setGenderIdentity(source.genderIdentity || '');
     setCivilStatus(source.civilStatus || 'Single');
     setVerificationStatus(source.verificationStatus || 'Verified');
-    setContactNumber(source.contactNumber || '');
+    setContactNumber(sanitizePlaceholderContactNumber(source.contactNumber));
     setEmail(source.email || '');
     setSeniorCitizenId(source.seniorCitizenId || '');
     setPwdId(source.pwdId || '');
@@ -591,8 +611,12 @@ export function EditPatientModal({
     if (!patient) {
       setHydratedPatient(null);
       setHasFullClinicalContext(false);
+      setConcurrencyConflictMessage(null);
+      userEditedRef.current = false;
       return;
     }
+    userEditedRef.current = false;
+    setConcurrencyConflictMessage(null);
     setHydratedPatient(patient);
     applyPatientToForm(patient);
   }, [patient]);
@@ -608,7 +632,12 @@ export function EditPatientModal({
       .then(([fullPatient]) => {
         if (cancelled || !fullPatient) return;
         setHydratedPatient(fullPatient);
-        applyPatientToForm(fullPatient);
+        // Never overwrite fields the user already started editing while hydration was in flight
+        if (!userEditedRef.current) {
+          applyPatientToForm(fullPatient);
+        } else {
+          setHasFullClinicalContext(true);
+        }
       })
       .finally(() => {
         if (!cancelled) {
@@ -621,33 +650,62 @@ export function EditPatientModal({
     };
   }, [visible, patient?.id]);
 
-  const handleSave = async () => {
+  const handleReloadLatest = async () => {
+    if (!patient?.id || typeof clinicService.getPatientById !== 'function') return;
+    setHydratingPatient(true);
+    const [fresh, err] = await clinicService.getPatientById(patient.id);
+    setHydratingPatient(false);
+    if (fresh) {
+      userEditedRef.current = false;
+      setConcurrencyConflictMessage(null);
+      setHydratedPatient(fresh);
+      applyPatientToForm(fresh);
+      notify.success('Reloaded the latest patient record.');
+    } else {
+      notify.error(err?.message || 'Could not reload the latest patient details.');
+    }
+  };
+
+  const handleSave = async (options?: { bypassDuplicateCheck?: boolean }) => {
+    await saveFlight.run(async () => {
+      await handleSaveCore(options);
+    });
+  };
+
+  const handleSaveCore = async (options?: { bypassDuplicateCheck?: boolean }) => {
     if (!patient) return;
 
-    if (!firstName.trim() || !lastName.trim() || !dateOfBirth.trim() || !contactNumber.trim()) {
-      Alert.alert(
-        'Missing Required Details',
-        'First name, last name, date of birth, and contact phone number are required.'
-      );
-      return;
+    const clientErrors: Record<string, string> = {};
+    if (!firstName.trim()) clientErrors.firstName = 'First name is required.';
+    if (!lastName.trim()) clientErrors.lastName = 'Last name is required.';
+    if (!dateOfBirth.trim()) {
+      clientErrors.dateOfBirth = 'Date of birth is required.';
+    } else {
+      const dobCheck = validateDateString(dateOfBirth, { boundaryMode: 'pastOrToday' });
+      if (!dobCheck.isValid) {
+        clientErrors.dateOfBirth =
+          dobCheck.errorMessage || 'Enter a valid date of birth not in the future.';
+      }
     }
-
+    if (!contactNumber.trim()) {
+      clientErrors.contactNumber = 'Contact phone is required.';
+    } else {
+      const phoneDigits = contactNumber.replace(/\D/g, '');
+      if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+        clientErrors.contactNumber = 'Enter a valid phone number (7–15 digits).';
+      }
+    }
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      clientErrors.email = 'Enter a valid email address (e.g. patient@example.com).';
+    }
     if (!parsePhilHealthSexInput(sex)) {
-      Alert.alert(
-        'Select Biological Sex',
-        'Please select Male or Female (as specified by PhilHealth).'
-      );
+      clientErrors.sex = 'Please select Male or Female.';
+    }
+    if (Object.keys(clientErrors).length > 0) {
+      setFieldErrors(clientErrors);
       return;
     }
-
-    const dobCheck = validateDateString(dateOfBirth, { boundaryMode: 'pastOrToday' });
-    if (!dobCheck.isValid) {
-      Alert.alert(
-        'Invalid Date of Birth',
-        dobCheck.errorMessage || 'Please enter a valid date of birth not in the future.'
-      );
-      return;
-    }
+    setFieldErrors({});
 
     const guardianCheck = validateGuardianDraft(
       guardian,
@@ -656,7 +714,7 @@ export function EditPatientModal({
     );
     if (!guardianCheck.isValid) {
       setGuardianErrors(guardianCheck.errors);
-      Alert.alert('Invalid Legal Guardian Details', guardianCheck.summary);
+      Alert.alert('Check Guardian Details', guardianCheck.summary);
       return;
     }
 
@@ -678,9 +736,27 @@ export function EditPatientModal({
         const errorMessages = Object.values(errors);
         const hasFormatOrBoundaryError = errorMessages.some((msg) => !msg.endsWith('is required.'));
         Alert.alert(
-          hasFormatOrBoundaryError ? 'Invalid Custom Fields' : 'Missing Required Custom Fields',
+          hasFormatOrBoundaryError ? 'Check Additional Details' : 'Missing Required Details',
           errorMessages.join('\n')
         );
+        return;
+      }
+    }
+
+    // Pre-flight duplicate check on edits (prevents bypassing duplicate detection via post-registration edit)
+    if (!options?.bypassDuplicateCheck && typeof clinicService.checkPatientDuplicates === 'function') {
+      const [dupCheck] = await clinicService.checkPatientDuplicates({
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        dateOfBirth: dateOfBirth.trim(),
+        contactNumber: contactNumber.trim(),
+        excludePatientId: patient.id,
+      });
+
+      const otherMatches = (dupCheck?.matches || []).filter((m) => m.patientId !== patient.id);
+      if (dupCheck && dupCheck.hasDuplicates && otherMatches.length > 0) {
+        setDetectedDuplicates(otherMatches);
+        setDuplicateWarningVisible(true);
         return;
       }
     }
@@ -707,7 +783,7 @@ export function EditPatientModal({
     });
 
     const allergiesSummary = structuredAllergies.length > 0
-      ? structuredAllergies.map((a) => `${a.allergen} (${a.category}${a.isAnaphylactic ? ' - STAT' : ''})`).join(', ')
+      ? structuredAllergies.map((a) => a.allergen).join(', ')
       : undefined;
 
     const normalizedGuardian = normalizeGuardianPayload(guardian);
@@ -759,6 +835,7 @@ export function EditPatientModal({
       cityMunicipalityPsgc: permanentAddress.cityMunicipalityPsgc || undefined,
       barangayPsgc: permanentAddress.barangayPsgc || undefined,
       zipCode: permanentAddress.zipCode || undefined,
+      expectedUpdatedAt: effectivePatient.updatedAt ?? effectivePatient.createdAt ?? undefined,
     };
 
     setSaving(true);
@@ -766,11 +843,20 @@ export function EditPatientModal({
     setSaving(false);
 
     if (updated) {
+      setConcurrencyConflictMessage(null);
       notify.success(`${updated.fullName || firstName} updated successfully.`);
       setFieldErrors({});
       onSaved(updated);
       onClose();
     } else {
+      if (err?.status === 409 && err?.errorCode === 'CONCURRENCY_CONFLICT') {
+        const conflictMsg =
+          err.message ||
+          'This patient record was updated by another user. Reload the latest details before saving.';
+        setConcurrencyConflictMessage(conflictMsg);
+        notify.warning(conflictMsg);
+        return;
+      }
       const fieldErrorsMap: Record<string, string> = {};
       const newCustomFieldErrors: Record<string, string> = {};
 
@@ -834,460 +920,515 @@ export function EditPatientModal({
         setCustomFieldErrors((prev) => ({ ...prev, ...newCustomFieldErrors }));
       }
 
-      notify.error(err?.message || 'Failed to update patient demographics.', {
+      notify.error(err?.message || 'Failed to update patient details.', {
         traceId: err?.traceId,
       });
     }
   };
 
+  const handleOpenMatchedPatient = (matchedPatientId: string) => {
+    setDuplicateWarningVisible(false);
+    setDetectedDuplicates([]);
+    onClose();
+    onSelectExistingPatient?.(matchedPatientId);
+  };
+
+  const handleSaveAnywayAfterDuplicate = async () => {
+    setDuplicateWarningVisible(false);
+    setDetectedDuplicates([]);
+    await handleSave({ bypassDuplicateCheck: true });
+  };
+
+  const rowStyle = isCompact ? styles.formRowStacked : styles.formRow;
+
   return (
-    <Modal raw visible={visible} animationType="slide" transparent onClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <View style={styles.modalContent}>
-          {/* Header */}
-          <View style={styles.modalHeader}>
-            <View style={styles.headerTitleGroup}>
-              <ThemedText variant="title" color={theme.colors.text}>
-                Edit Patient Demographics
-              </ThemedText>
-              <ThemedText variant="caption" color={theme.colors.textMuted}>
-                {patient ? `${patient.fullName} (${patient.patientCode})` : 'Update details'}
-              </ThemedText>
-            </View>
-            <Button
-              icon="close"
-              iconOnly
-              variant="ghost"
-              size="sm"
-              disabled={saving}
-              accessibilityLabel="Close"
-              onPress={onClose}
-            />
-          </View>
-
-          {/* Form Body */}
-          <ScrollView
-            style={styles.formScroll}
-            contentContainerStyle={styles.formContent}
-            showsVerticalScrollIndicator
-          >
-            {/* Primary Identification Section */}
-            <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.sectionHeader}>
-              Primary Identification
-            </ThemedText>
-
-            <View style={styles.formRow}>
-              <View style={styles.formCol}>
-                <Input
-                  label="First Name"
-                  required
-                  placeholder="First Name"
-                  value={firstName}
-                  onChangeText={(val) => {
-                    setFirstName(val);
-                    clearFieldError('firstName');
-                  }}
-                  error={fieldErrors.firstName}
-                />
-              </View>
-              <View style={styles.formCol}>
-                <Input
-                  label="Middle Name"
-                  placeholder="Middle Name"
-                  value={middleName}
-                  onChangeText={(val) => {
-                    setMiddleName(val);
-                    clearFieldError('middleName');
-                  }}
-                  error={fieldErrors.middleName}
-                />
-              </View>
-            </View>
-
-            <View style={styles.formRow}>
-              <View style={styles.formCol}>
-                <Input
-                  label="Last Name"
-                  required
-                  placeholder="Last Name"
-                  value={lastName}
-                  onChangeText={(val) => {
-                    setLastName(val);
-                    clearFieldError('lastName');
-                  }}
-                  error={fieldErrors.lastName}
-                />
-              </View>
-              <View style={styles.formCol}>
-                <Input
-                  label="Suffix"
-                  placeholder="e.g. Jr., Sr., III"
-                  value={suffix}
-                  onChangeText={(val) => {
-                    setSuffix(val);
-                    clearFieldError('suffix');
-                  }}
-                  error={fieldErrors.suffix}
-                />
-              </View>
-            </View>
-
-            <View style={styles.formRow}>
-              <View style={styles.formCol}>
-                <ValidatedDateInput
-                  label="Date of Birth"
-                  required
-                  placeholder="YYYY-MM-DD"
-                  value={dateOfBirth}
-                  onChangeText={(val) => {
-                    setDateOfBirth(val);
-                    clearFieldError('dateOfBirth');
-                    clearFieldError('dob');
-                  }}
-                  boundaryMode="pastOrToday"
-                  error={fieldErrors.dateOfBirth || fieldErrors.dob}
-                />
-              </View>
-              <View style={styles.formCol}>
-                <BloodTypeSelect
-                  value={bloodType}
-                  onChange={setBloodType}
-                />
-              </View>
-            </View>
-
-            {/* Biological Sex & Gender Identity Side-by-Side */}
-            <View style={styles.formRow}>
-              <View style={[styles.formCol, { minWidth: 0 }]}>
-                <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
-                  Sex<ThemedText variant="captionBold" color={theme.colors.emergency}> *</ThemedText>
-                </ThemedText>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={styles.pillScroll}
-                  contentContainerStyle={styles.pillScrollRow}
-                >
-                  {sexOptions.map((item) => {
-                    const isSelected = sex.toLowerCase() === item.toLowerCase();
-                    return (
-                      <Pressable
-                        key={item}
-                        accessibilityRole="radio"
-                        accessibilityState={{ selected: isSelected }}
-                        accessibilityLabel={`Sex: ${item}`}
-                        style={[styles.scrollablePill, isSelected && styles.pillActive]}
-                        onPress={() => setSex(item)}
-                      >
-                        <ThemedText
-                          variant="smallBold"
-                          numberOfLines={1}
-                          color={isSelected ? theme.colors.textInverted : theme.colors.textSecondary}
-                        >
-                          {item}
-                        </ThemedText>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              </View>
-              <View style={[styles.formCol, { minWidth: 0 }]}>
-                <Select
-                  label="Gender Identity"
-                  placeholder="Select gender identity"
-                  value={genderIdentity}
-                  options={genderIdentityOptions}
-                  onSelect={setGenderIdentity}
-                  allowClear
-                  allowCustom
-                  modalTitle="Select Gender Identity"
-                />
-              </View>
-            </View>
-
-            {/* Civil Status Selector (Horizontally Scrollable) */}
-            <View style={{ gap: theme.spacing.xs }}>
-              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
-                Civil Status
-              </ThemedText>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.pillScroll}
-                contentContainerStyle={styles.pillScrollRow}
-              >
-                {civilStatusOptions.map((item) => {
-                  const normCurrent = civilStatus.toLowerCase();
-                  const normItem = item.toLowerCase();
-                  const isSelected =
-                    normCurrent === normItem ||
-                    ((normCurrent === 'cohabiting' || normCurrent === 'commonlaw') &&
-                      normItem.startsWith('cohabiting')) ||
-                    (normCurrent === 'other' && normItem === 'other civil status');
-                  return (
-                    <Pressable
-                      key={item}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: isSelected }}
-                      accessibilityLabel={`Civil Status: ${item}`}
-                      style={[styles.scrollablePill, isSelected && styles.pillActive]}
-                      onPress={() => setCivilStatus(item)}
-                    >
-                      <ThemedText
-                        variant="smallBold"
-                        numberOfLines={1}
-                        color={isSelected ? theme.colors.textInverted : theme.colors.textSecondary}
-                      >
-                        {item}
-                      </ThemedText>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-
-            {/* Verification Status Quick Chips */}
-            <View style={{ gap: theme.spacing.xs }}>
-              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
-                Verification Status
-              </ThemedText>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.pillScroll}
-                contentContainerStyle={styles.pillScrollRow}
-              >
-                {VERIFICATION_STATUS_OPTIONS.map((opt) => {
-                  const isSelected = verificationStatus.toLowerCase() === opt.value.toLowerCase();
-                  return (
-                    <Pressable
-                      key={opt.value}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: isSelected }}
-                      accessibilityLabel={`Verification Status: ${opt.label}`}
-                      style={[styles.scrollablePill, isSelected && styles.pillActive]}
-                      onPress={() => setVerificationStatus(opt.value)}
-                    >
-                      <ThemedText
-                        variant="smallBold"
-                        numberOfLines={1}
-                        color={isSelected ? theme.colors.textInverted : theme.colors.textSecondary}
-                      >
-                        {opt.label}
-                      </ThemedText>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-
-            {/* Contact & Address Section */}
-            <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.sectionHeader}>
-              Contact & Address
-            </ThemedText>
-
-            <View style={styles.formRow}>
-              <View style={styles.formCol}>
-                <Input
-                  label="Contact Phone Number"
-                  required
-                  placeholder="0917-123-4567"
-                  value={contactNumber}
-                  onChangeText={(val) => {
-                    setContactNumber(val);
-                    clearFieldError('contactNumber');
-                    clearFieldError('phone');
-                  }}
-                  error={fieldErrors.contactNumber || fieldErrors.phone}
-                />
-              </View>
-              <View style={styles.formCol}>
-                <Input
-                  label="Email Address"
-                  placeholder="patient@example.com"
-                  value={email}
-                  onChangeText={(val) => {
-                    setEmail(val);
-                    clearFieldError('email');
-                  }}
-                  error={fieldErrors.email}
-                />
-              </View>
-            </View>
-
-            {/* Home Address (Official 1NF PatientAddress Entity) */}
-            <PsgcAddressSelector
-              value={permanentAddress}
-              onChange={setPermanentAddress}
-            />
-
-            {/* Secondary Address (Dynamic Custom Fields) */}
-            {addressFields.length > 0 && (
-              <>
-                <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.sectionHeader}>
-                  Secondary Address
-                </ThemedText>
-                <DynamicCustomFieldsRenderer
-                  fields={addressFields}
-                  values={customFieldValues}
-                  onChange={handleCustomFieldChange}
-                  errors={customFieldErrors}
-                  staticValues={staticValues}
-                />
-              </>
-            )}
-
-            {/* Legal Guardian (Official 1NF PatientGuardian Entity) */}
-            <GuardianSection
-              guardian={guardian}
-              onChange={setGuardian}
-              patientDateOfBirth={dateOfBirth}
-              errors={guardianErrors}
-              onClearError={clearGuardianError}
-              onPinValidityChange={setIsGuardianPinValid}
-            />
-
-            {/* Emergency Contact (Dynamic Custom Fields) */}
-            {emergencyFields.length > 0 && (
-              <>
-                <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.sectionHeader}>
-                  Emergency Contact
-                </ThemedText>
-                <DynamicCustomFieldsRenderer
-                  fields={emergencyFields}
-                  values={customFieldValues}
-                  onChange={handleCustomFieldChange}
-                  errors={customFieldErrors}
-                  staticValues={staticValues}
-                />
-              </>
-            )}
-
-            {/* Additional Custom Fields (Institutional, Student, Employee, etc.) */}
-            {otherCustomFields.length > 0 && (
-              <>
-                <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.sectionHeader}>
-                  Additional Details
-                </ThemedText>
-                <DynamicCustomFieldsRenderer
-                  fields={otherCustomFields}
-                  values={customFieldValues}
-                  onChange={handleCustomFieldChange}
-                  errors={customFieldErrors}
-                  staticValues={staticValues}
-                />
-              </>
-            )}
-
-            {/* Government IDs (PhilHealth membership is managed via Manage PhilHealth) */}
-            <ThemedText variant="captionBold" color={theme.colors.primaryDark} style={styles.sectionHeader}>
-              Government IDs
-            </ThemedText>
-
-            <View style={styles.formRow}>
-              {isSenior && (
-                <View style={styles.formCol}>
-                  <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
-                    Senior Citizen ID
-                  </ThemedText>
-                  <TextInput
-                    style={styles.textInput}
-                    placeholder="SC-SP-2020-001"
-                    placeholderTextColor={theme.colors.textMuted}
-                    value={seniorCitizenId}
-                    onChangeText={setSeniorCitizenId}
-                  />
-                </View>
-              )}
-              <View style={styles.formCol}>
-                <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
-                  PWD ID
-                </ThemedText>
-                <TextInput
-                  style={styles.textInput}
-                  placeholder="PWD-BIN-2022-001"
-                  placeholderTextColor={theme.colors.textMuted}
-                  value={pwdId}
-                  onChangeText={setPwdId}
-                />
-              </View>
-            </View>
-          </ScrollView>
-
-          {/* Action Footer */}
+    <>
+      <Modal
+        visible={visible}
+        onClose={saving ? undefined : onClose}
+        title="Edit Patient"
+        subtitle={patient ? `${patient.fullName} · ${patient.patientCode}` : 'Update patient details'}
+        maxWidth={680}
+        backdropDismissible={!saving}
+        footer={
           <View style={styles.modalFooter}>
             <Button
               title="Cancel"
-              variant="outline"
+              variant="ghost"
               size="md"
               onPress={onClose}
               disabled={saving}
             />
             <Button
-              title={saving ? 'Saving...' : 'Save Demographics'}
+              title={saving ? 'Saving...' : 'Save Changes'}
               variant="primary"
               size="md"
               icon="save"
               loading={saving}
-              onPress={handleSave}
+              onPress={() => {
+                void handleSave();
+              }}
               disabled={saving || (hydratingPatient && !hasFullClinicalContext)}
             />
           </View>
+        }
+      >
+        <View style={styles.formContent}>
+          {Object.keys(fieldErrors).length > 0 ? (
+            <View
+              style={styles.validationBanner}
+              testID="edit-patient-validation-banner"
+              role="alert"
+            >
+              <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.emergency} />
+              <View style={styles.validationBannerText}>
+                <ThemedText variant="smallBold" color={theme.colors.emergencyText}>
+                  Please fix the highlighted fields before saving
+                </ThemedText>
+                {Object.values(fieldErrors).map((errMsg, idx) => (
+                  <ThemedText key={`${idx}-${errMsg}`} variant="caption" color={theme.colors.emergencyText}>
+                    • {errMsg}
+                  </ThemedText>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {concurrencyConflictMessage ? (
+            <View style={styles.conflictBanner} testID="edit-patient-concurrency-banner">
+              <View style={styles.conflictBannerText}>
+                <ThemedText variant="smallBold" color={theme.colors.warningText}>
+                  Record Updated Elsewhere
+                </ThemedText>
+                <ThemedText variant="caption" color={theme.colors.warningText}>
+                  {concurrencyConflictMessage}
+                </ThemedText>
+              </View>
+              <Button
+                title="Reload Latest"
+                variant="secondary"
+                size="sm"
+                icon="refresh"
+                loading={hydratingPatient}
+                onPress={() => {
+                  void handleReloadLatest();
+                }}
+              />
+            </View>
+          ) : null}
+
+          {/* Live Duplicate Check (excludes current patient) */}
+          <DebouncedDuplicateChecker
+            excludePatientId={patient?.id}
+            firstName={firstName}
+            lastName={lastName}
+            dateOfBirth={dateOfBirth}
+            contactNumber={contactNumber}
+            onSelectExistingPatient={onSelectExistingPatient ? handleOpenMatchedPatient : undefined}
+          />
+
+          {/* Basic Information */}
+          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.sectionHeader}>
+            Basic Information
+          </ThemedText>
+
+          <View style={rowStyle}>
+            <View style={styles.formCol}>
+              <Input
+                label="First Name"
+                required
+                placeholder="First Name"
+                value={firstName}
+                onChangeText={(val) => {
+                  userEditedRef.current = true;
+                  setFirstName(val);
+                  clearFieldError('firstName');
+                }}
+                error={fieldErrors.firstName}
+              />
+            </View>
+            <View style={styles.formCol}>
+              <Input
+                label="Middle Name"
+                placeholder="Middle Name"
+                value={middleName}
+                onChangeText={(val) => {
+                  userEditedRef.current = true;
+                  setMiddleName(val);
+                  clearFieldError('middleName');
+                }}
+                error={fieldErrors.middleName}
+              />
+            </View>
+          </View>
+
+          <View style={rowStyle}>
+            <View style={styles.formCol}>
+              <Input
+                label="Last Name"
+                required
+                placeholder="Last Name"
+                value={lastName}
+                onChangeText={(val) => {
+                  userEditedRef.current = true;
+                  setLastName(val);
+                  clearFieldError('lastName');
+                }}
+                error={fieldErrors.lastName}
+              />
+            </View>
+            <View style={styles.formCol}>
+              <Input
+                label="Suffix"
+                placeholder="e.g. Jr., Sr., III"
+                value={suffix}
+                onChangeText={(val) => {
+                  userEditedRef.current = true;
+                  setSuffix(val);
+                  clearFieldError('suffix');
+                }}
+                error={fieldErrors.suffix}
+              />
+            </View>
+          </View>
+
+          <View style={rowStyle}>
+            <View style={styles.formCol}>
+              <ValidatedDateInput
+                label="Date of Birth"
+                required
+                placeholder="YYYY-MM-DD"
+                value={dateOfBirth}
+                onChangeText={(val) => {
+                  userEditedRef.current = true;
+                  setDateOfBirth(val);
+                  clearFieldError('dateOfBirth');
+                  clearFieldError('dob');
+                }}
+                boundaryMode="pastOrToday"
+                error={fieldErrors.dateOfBirth || fieldErrors.dob}
+              />
+            </View>
+            <View style={styles.formCol}>
+              <BloodTypeSelect
+                value={bloodType}
+                onChange={(val) => {
+                  userEditedRef.current = true;
+                  setBloodType(val);
+                }}
+              />
+            </View>
+          </View>
+
+          {/* Biological Sex & Gender Identity Side-by-Side */}
+          <View style={rowStyle}>
+            <View style={styles.formCol}>
+              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
+                Sex<ThemedText variant="captionBold" color={theme.colors.emergency}> *</ThemedText>
+              </ThemedText>
+              <View style={styles.wrappingChipRow}>
+                {sexOptions.map((item) => {
+                  const isSelected = sex.toLowerCase() === item.toLowerCase();
+                  return (
+                    <Chip
+                      key={item}
+                      label={item}
+                      selected={isSelected}
+                      tone="primary"
+                      size="md"
+                      role="radio"
+                      accessibilityRole="radio"
+                      accessibilityLabel={`Sex: ${item}`}
+                      onPress={() => {
+                        userEditedRef.current = true;
+                        setSex(item);
+                        clearFieldError('sex');
+                      }}
+                    />
+                  );
+                })}
+              </View>
+              {fieldErrors.sex ? (
+                <ThemedText
+                  variant="caption"
+                  color={theme.colors.emergency}
+                  testID="edit-patient-sex-error"
+                  role="alert"
+                >
+                  {fieldErrors.sex}
+                </ThemedText>
+              ) : null}
+            </View>
+            <View style={styles.formCol}>
+              <Select
+                label="Gender Identity"
+                placeholder="Select gender identity"
+                value={genderIdentity}
+                options={genderIdentityOptions}
+                onSelect={(val) => {
+                  userEditedRef.current = true;
+                  setGenderIdentity(val);
+                }}
+                allowClear
+                allowCustom
+                modalTitle="Select Gender Identity"
+              />
+            </View>
+          </View>
+
+          {/* Civil Status Selector */}
+          <View style={styles.fieldGroup}>
+            <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
+              Civil Status
+            </ThemedText>
+            <View style={styles.wrappingChipRow}>
+              {civilStatusOptions.map((item) => {
+                const normCurrent = civilStatus.toLowerCase();
+                const normItem = item.toLowerCase();
+                const isSelected =
+                  normCurrent === normItem ||
+                  ((normCurrent === 'cohabiting' || normCurrent === 'commonlaw') &&
+                    normItem.startsWith('cohabiting')) ||
+                  (normCurrent === 'other' && normItem === 'other civil status');
+                return (
+                  <Chip
+                    key={item}
+                    label={item}
+                    selected={isSelected}
+                    tone="primary"
+                    size="md"
+                    role="radio"
+                    accessibilityRole="radio"
+                    accessibilityLabel={`Civil Status: ${item}`}
+                    onPress={() => {
+                      userEditedRef.current = true;
+                      setCivilStatus(item);
+                    }}
+                  />
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Verification Status Quick Chips */}
+          <View style={styles.fieldGroup}>
+            <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.inputLabel}>
+              Verification Status
+            </ThemedText>
+            <View style={styles.wrappingChipRow}>
+              {VERIFICATION_STATUS_OPTIONS.map((opt) => {
+                const isSelected = verificationStatus.toLowerCase() === opt.value.toLowerCase();
+                return (
+                  <Chip
+                    key={opt.value}
+                    label={opt.label}
+                    selected={isSelected}
+                    tone="primary"
+                    size="md"
+                    role="radio"
+                    accessibilityRole="radio"
+                    accessibilityLabel={`Verification Status: ${opt.label}`}
+                    onPress={() => {
+                      userEditedRef.current = true;
+                      setVerificationStatus(opt.value);
+                    }}
+                  />
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Contact & Address Section */}
+          <View style={styles.sectionDivider} />
+          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.sectionHeader}>
+            Contact & Address
+          </ThemedText>
+
+          <View style={rowStyle}>
+            <View style={styles.formCol}>
+              <Input
+                label="Contact Phone"
+                required
+                placeholder="0917-123-4567"
+                value={contactNumber}
+                onChangeText={(val) => {
+                  userEditedRef.current = true;
+                  setContactNumber(val);
+                  clearFieldError('contactNumber');
+                  clearFieldError('phone');
+                }}
+                error={fieldErrors.contactNumber || fieldErrors.phone}
+              />
+            </View>
+            <View style={styles.formCol}>
+              <Input
+                label="Email Address"
+                placeholder="patient@example.com"
+                value={email}
+                onChangeText={(val) => {
+                  userEditedRef.current = true;
+                  setEmail(val);
+                  clearFieldError('email');
+                }}
+                error={fieldErrors.email}
+              />
+            </View>
+          </View>
+
+          {/* Home Address */}
+          <PsgcAddressSelector
+            value={permanentAddress}
+            onChange={(val) => {
+              userEditedRef.current = true;
+              setPermanentAddress(val);
+            }}
+          />
+
+          {/* Secondary Address */}
+          {addressFields.length > 0 && (
+            <>
+              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.sectionHeader}>
+                Secondary Address
+              </ThemedText>
+              <DynamicCustomFieldsRenderer
+                fields={addressFields}
+                values={customFieldValues}
+                onChange={handleCustomFieldChange}
+                errors={customFieldErrors}
+                staticValues={staticValues}
+              />
+            </>
+          )}
+
+          {/* Guardian & Government IDs */}
+          <View style={styles.sectionDivider} />
+          <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.sectionHeader}>
+            Guardian & Government IDs
+          </ThemedText>
+
+          <GuardianSection
+            guardian={guardian}
+            onChange={(val) => {
+              userEditedRef.current = true;
+              setGuardian(val);
+            }}
+            patientDateOfBirth={dateOfBirth}
+            errors={guardianErrors}
+            onClearError={clearGuardianError}
+            onPinValidityChange={setIsGuardianPinValid}
+          />
+
+          {/* Emergency Contact */}
+          {emergencyFields.length > 0 && (
+            <>
+              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.sectionHeader}>
+                Emergency Contact
+              </ThemedText>
+              <DynamicCustomFieldsRenderer
+                fields={emergencyFields}
+                values={customFieldValues}
+                onChange={handleCustomFieldChange}
+                errors={customFieldErrors}
+                staticValues={staticValues}
+              />
+            </>
+          )}
+
+          {/* Additional Custom Fields */}
+          {otherCustomFields.length > 0 && (
+            <>
+              <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={styles.sectionHeader}>
+                Additional Details
+              </ThemedText>
+              <DynamicCustomFieldsRenderer
+                fields={otherCustomFields}
+                values={customFieldValues}
+                onChange={handleCustomFieldChange}
+                errors={customFieldErrors}
+                staticValues={staticValues}
+              />
+            </>
+          )}
+
+          <View style={rowStyle}>
+            {isSenior && (
+              <View style={styles.formCol}>
+                <Input
+                  label="Senior Citizen ID"
+                  placeholder="e.g. SC-2026-00418"
+                  value={seniorCitizenId}
+                  onChangeText={(val) => {
+                    userEditedRef.current = true;
+                    setSeniorCitizenId(val);
+                  }}
+                />
+              </View>
+            )}
+            <View style={styles.formCol}>
+              <Input
+                label="PWD ID"
+                placeholder="e.g. PWD-2026-00821"
+                value={pwdId}
+                onChangeText={(val) => {
+                  userEditedRef.current = true;
+                  setPwdId(val);
+                }}
+              />
+            </View>
+          </View>
         </View>
-      </View>
-    </Modal>
+      </Modal>
+
+      <DuplicatePatientWarningModal
+        visible={duplicateWarningVisible}
+        matches={detectedDuplicates}
+        onUseExistingProfile={onSelectExistingPatient ? handleOpenMatchedPatient : undefined}
+        onCreateNewProfileAnyway={() => {
+          void handleSaveAnywayAfterDuplicate();
+        }}
+        onClose={() => {
+          setDuplicateWarningVisible(false);
+          setDetectedDuplicates([]);
+        }}
+        isRegistering={saving}
+        title="Possible Duplicate Patient"
+        subtitle="These updated details closely match another patient record. Review before saving to avoid duplicate records."
+        proceedLabel="Save Changes Anyway"
+      />
+    </>
   );
 }
 
 export default EditPatientModal;
 
 const styles = StyleSheet.create({
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: theme.colors.overlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: theme.spacing.lg,
-  },
-  modalContent: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.xl,
-    padding: theme.spacing.xl,
-    gap: theme.spacing.md,
-    width: '100%',
-    maxWidth: 720,
-    maxHeight: '95%',
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    overflow: 'hidden',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderBottomWidth: theme.sizes.borderWidth,
-    borderBottomColor: theme.colors.borderLight,
-    paddingBottom: theme.spacing.md,
-  },
-  headerTitleGroup: {
-    gap: 2,
-  },
-  formScroll: {
-    flexShrink: 1,
-    maxHeight: 520,
-  },
   formContent: {
     gap: theme.spacing.md,
-    paddingBottom: theme.spacing.md,
+  },
+  sectionDivider: {
+    height: theme.sizes.borderWidth,
+    backgroundColor: theme.colors.borderLight,
+    marginTop: theme.spacing.xs,
   },
   sectionHeader: {
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginTop: theme.spacing.xs,
+    letterSpacing: 0.2,
+  },
+  fieldGroup: {
+    gap: theme.spacing.xs,
+  },
+  wrappingChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
   },
   formRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
+    gap: theme.spacing.md,
+  },
+  formRowStacked: {
+    flexDirection: 'column',
     gap: theme.spacing.md,
   },
   formCol: {
@@ -1296,74 +1437,46 @@ const styles = StyleSheet.create({
     gap: theme.spacing.xs,
   },
   inputLabel: {
-    marginBottom: 2,
-  },
-  textInput: {
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.borderDark,
-    borderRadius: theme.radii.md,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    color: theme.colors.text,
-    backgroundColor: theme.colors.surface,
-    minHeight: theme.sizes.controlMd,
-  },
-  pillRow: {
-    flexDirection: 'row',
-    gap: theme.spacing.sm,
-    marginTop: 2,
-  },
-  pillScroll: {
-    width: '100%',
-    flexGrow: 0,
-  },
-  pillScrollRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    paddingRight: theme.spacing.xs,
-  },
-  scrollablePill: {
-    flexShrink: 0,
-    minHeight: theme.sizes.controlMd,
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pill: {
-    flex: 1,
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.md,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pillActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
-  institutionalBox: {
-    backgroundColor: theme.colors.infoBg,
-    borderWidth: theme.sizes.borderWidth,
-    borderColor: theme.colors.infoBorder,
-    borderRadius: theme.radii.md,
-    padding: theme.spacing.md,
-    gap: theme.spacing.sm,
+    marginBottom: theme.spacing.xs,
   },
   modalFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
-    gap: theme.spacing.md,
-    borderTopWidth: theme.sizes.borderWidth,
-    borderTopColor: theme.colors.borderLight,
-    paddingTop: theme.spacing.md,
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    width: '100%',
+  },
+  conflictBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
+    padding: theme.spacing.md,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.warningBg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.warningBorder,
+  },
+  conflictBannerText: {
+    flex: 1,
+    minWidth: 200,
+    gap: theme.spacing.xs,
+  },
+  validationBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+    padding: theme.spacing.md,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.emergencyBg,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.emergencyBorder,
+  },
+  validationBannerText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
 });

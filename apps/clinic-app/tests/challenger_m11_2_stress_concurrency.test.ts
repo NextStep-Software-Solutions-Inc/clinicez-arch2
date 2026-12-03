@@ -207,22 +207,22 @@ describe('Challenger M11.2: Empirical Stress, Concurrency & Resilience Suite', (
     });
 
     it('1.3: Remote audio track attachment effect attaches remote audio and coupled PiP frame reads remote or local video track', () => {
-      const attachEffect = modalSource.match(/Continuously attach remote patient audio track[\s\S]*?useEffect\s*\(\s*\(\)\s*=>\s*\{([\s\S]*?)\}\s*,\s*\[([^\]]+)\]\s*\);/);
-      expect(attachEffect).not.toBeNull();
+      const audioViewEffect = modalSource.match(
+        /const WebAudioTrackView[\s\S]*?useEffect\s*\(\s*\(\)\s*=>\s*\{([\s\S]*?)\}\s*,\s*\[([^\]]+)\]\s*\);/,
+      );
+      expect(audioViewEffect).not.toBeNull();
 
-      const effectBody = attachEffect![1];
-      const deps = attachEffect![2].split(',').map((s) => s.trim());
+      const effectBody = audioViewEffect![1];
+      const deps = audioViewEffect![2].split(',').map((s) => s.trim());
 
-      expect(deps).toContain('isActuallyInCall');
-      expect(deps).toContain('isCallStageDocked');
-      expect(deps).toContain('mediaAdapter');
-      expect(deps).toContain('mediaRevision');
+      expect(deps).toContain('track');
+      expect(modalSource).toContain('const fallbackAudio = mediaAdapter.getRemoteAudioTrack();');
+      expect(modalSource).toContain('<WebAudioTrackView key={entry.identity} track={entry.track} />');
 
       // Logic handles both attachable tracks (LiveKit Track) and standard MediaStreamTrack
-      expect(effectBody).toContain('mediaAdapter.getRemoteAudioTrack()');
       expect(effectBody).toContain('attachable.attach(el)');
       expect(effectBody).toContain('attachable.detach?.(el)');
-      expect(effectBody).toContain('new MediaStream([remoteAudioTrack])');
+      expect(effectBody).toContain('new MediaStream([track])');
 
       // Coupled PiP frame reads both remote & local video tracks inside docked wrapper
       expect(modalSource).toContain('mediaAdapter.getRemoteVideoTrack()');

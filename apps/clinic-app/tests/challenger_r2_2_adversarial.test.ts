@@ -322,15 +322,21 @@ mock.module('@clinicez/comms-sdk/react', () => ({
 
 mock.module('@clinicez/comms-sdk/native-ui', () => ({
   ChatDrawer: createMockComponent('ChatDrawer'),
+  AttachmentPreviewModal: createMockComponent('AttachmentPreviewModal'),
   MessageThread: (props: any) => {
-    return React.createElement('div', {
-      'data-component': 'MessageThread',
-      'data-conv-id': props.conversationId,
-      'data-conv-title': props.conversationTitle,
-      'data-conv-scope': props.conversationScope,
-      'data-privacy-blur': String(props.privacyBlurEnabled),
-      'data-message-count': props.messages?.length,
-    });
+    return React.createElement(
+      'div',
+      {
+        'data-component': 'MessageThread',
+        'data-conv-id': props.conversationId,
+        'data-conv-title': props.conversationTitle,
+        'data-conv-scope': props.conversationScope,
+        'data-privacy-blur': String(props.privacyBlurEnabled),
+        'data-message-count': props.messages?.length,
+      },
+      props.composerTopSlot,
+      props.children,
+    );
   },
   TriageQueueView: (props: any) => {
     return React.createElement('div', {
@@ -398,7 +404,7 @@ describe('Challenger R2.2 Empirical Stress & Adversarial Suite', () => {
       expect(html).toContain('data-hitslop="{&quot;top&quot;:8,&quot;bottom&quot;:8,&quot;left&quot;:8,&quot;right&quot;:8}"');
       
       // Must not contain textual labels like "Back" or "Conversations" inside the button
-      expect(html).not.toMatch(/aria-label="Back to conversations"[^>]*>.*Back.*<\/div>/);
+      expect(html).not.toMatch(/aria-label="Back to conversations"[^>]*>(?:(?!<\/div><div data-component="View").)*>Back</);
       expect(html).not.toMatch(/aria-label="Back to conversations"[^>]*>.*Conversations.*<\/div>/);
 
       // Back button must contain the lucide-arrow-left icon
@@ -517,7 +523,7 @@ describe('Challenger R2.2 Empirical Stress & Adversarial Suite', () => {
       // 3. Connecting
       mockCommsStatus = 'connecting';
       html = renderToStaticMarkup(React.createElement(ClinicChatDrawerHost));
-      expect(html).toContain('Reconnecting...');
+      expect(html).toContain('Connecting...');
 
       // 4. Offline
       mockCommsStatus = 'disconnected';

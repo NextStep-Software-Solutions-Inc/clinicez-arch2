@@ -1,13 +1,30 @@
-import React, { useState, useMemo, useCallback, useEffect, useSyncExternalStore } from 'react';
-import { View, StyleSheet, Pressable, ScrollView, TextInput, Platform, ActivityIndicator } from 'react-native';
+import React, {
+  useState,
+  useMemo,
+  useCallback,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
+import { View, StyleSheet, Pressable, ScrollView, Platform } from 'react-native';
 import Modal from '../ui/Modal';
 import ThemedText from '../ui/ThemedText';
 import Icon from '../ui/Icon';
 import Button from '../ui/Button';
-import { useStaff, formatStaffName, staffInitials } from '../../context/StaffContext';
+import Tabs, { type TabOption } from '../ui/Tabs';
+import Input from '../ui/Input';
+import SearchBar from '../ui/SearchBar';
+import Chip from '../ui/Chip';
+import Badge from '../ui/Badge';
+import StaffAvatar from '../profile/StaffAvatar';
+import { useStaff, formatStaffName } from '../../context/StaffContext';
 import { useClinic } from '../../context/ClinicContext';
 import { clinicService, type ClinicPatient } from '../../services/clinicService';
-import { getActiveThemeState, subscribeActiveTheme, theme } from '../../constants/theme';
+import {
+  getActiveThemeState,
+  subscribeActiveTheme,
+  theme,
+} from '../../constants/theme';
 import { notify } from '../../utils/feedback';
 
 export interface NewConversationModalProps {
@@ -28,6 +45,14 @@ export interface NewConversationModalProps {
   }) => Promise<void>;
 }
 
+type ConversationTab = 'Direct' | 'StaffContext' | 'Facility';
+
+const CONVERSATION_TYPE_TABS: ReadonlyArray<TabOption<ConversationTab>> = [
+  { value: 'Direct', label: 'Direct Message', icon: 'message' },
+  { value: 'StaffContext', label: 'Care Team', icon: 'users' },
+  { value: 'Facility', label: 'Facility Channel', icon: 'clinic' },
+];
+
 function getActiveThemeSnapshot(): string {
   const s = getActiveThemeState();
   return `${s.brandColorHex}|${s.clinicBrandColorHex}|${s.userBrandColorHex ?? ''}|${s.scheme}`;
@@ -43,13 +68,12 @@ export default function NewConversationModal({
     getActiveThemeSnapshot,
     getActiveThemeSnapshot,
   );
-  const resolvedCommsColors = useMemo(() => getActiveThemeState().resolvedColors, [themeSnapshot]);
   const styles = useMemo(() => createStyles(), [themeSnapshot]);
 
   const { staff, current } = useStaff();
   const clinic = useClinic();
   const rooms = clinic?.rooms || [];
-  const [activeTab, setActiveTab] = useState<'Direct' | 'StaffContext' | 'Facility'>('Direct');
+  const [activeTab, setActiveTab] = useState<ConversationTab>('Direct');
 
   // Dynamic Departments from Clinic Settings
   const availableDepartments = useMemo(() => {
@@ -82,6 +106,7 @@ export default function NewConversationModal({
   const [patientResults, setPatientResults] = useState<ClinicPatient[]>([]);
   const [selectedPatient, setSelectedPatient] = useState<ClinicPatient | null>(null);
   const [isSearchingPatients, setIsSearchingPatients] = useState(false);
+  const patientSearchReqIdRef = useRef(0);
 
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -93,32 +118,52 @@ export default function NewConversationModal({
     }
   }, [availableDepartments, selectedDepartment]);
 
-  // Debounced Patient Autocomplete Search
+  // Invalidate any in-flight patient search on unmount
   useEffect(() => {
-    if (activeTab !== 'StaffContext') return;
+    return () => {
+      patientSearchReqIdRef.current += 1;
+    };
+  }, []);
+
+  // Debounced Patient Autocomplete Search (race-safe via monotonic request ID)
+  useEffect(() => {
+    if (activeTab !== 'StaffContext') {
+      patientSearchReqIdRef.current += 1;
+      setIsSearchingPatients(false);
+      return;
+    }
     const term = patientSearch.trim();
     if (term.length < 2) {
+      patientSearchReqIdRef.current += 1;
       setPatientResults([]);
       setIsSearchingPatients(false);
       return;
     }
+    const reqId = ++patientSearchReqIdRef.current;
     const timer = setTimeout(async () => {
+      if (reqId !== patientSearchReqIdRef.current) return;
       setIsSearchingPatients(true);
       try {
         const [data, err] = await clinicService.getPatients(term);
+        if (reqId !== patientSearchReqIdRef.current) return;
         if (err) {
           setPatientResults([]);
         } else {
           setPatientResults((data || []).slice(0, 6));
         }
       } catch {
+        if (reqId !== patientSearchReqIdRef.current) return;
         setPatientResults([]);
       } finally {
-        setIsSearchingPatients(false);
+        if (reqId === patientSearchReqIdRef.current) {
+          setIsSearchingPatients(false);
+        }
       }
     }, 250);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+    };
   }, [patientSearch, activeTab]);
 
   // Filter staff: exclude current user, apply search
@@ -134,6 +179,8 @@ export default function NewConversationModal({
   }, [staff, current?.id, staffSearchQuery]);
 
   const handleReset = useCallback(() => {
+    patientSearchReqIdRef.current += 1;
+    setActiveTab('Direct');
     setTitle('');
     setSelectedStaffId(null);
     setStaffSearchQuery('');
@@ -146,12 +193,19 @@ export default function NewConversationModal({
     setIsSubmitting(false);
   }, [availableDepartments]);
 
+  // Ensure modal resets cleanly back to Direct tab whenever closed externally
+  useEffect(() => {
+    if (!visible) {
+      handleReset();
+    }
+  }, [visible, handleReset]);
+
   const handleClose = useCallback(() => {
     handleReset();
     onClose();
   }, [handleReset, onClose]);
 
-  const handleTabChange = (tab: 'Direct' | 'StaffContext' | 'Facility') => {
+  const handleTabChange = (tab: ConversationTab) => {
     setActiveTab(tab);
     setValidationError(null);
     if (tab === 'Facility') {
@@ -179,17 +233,21 @@ export default function NewConversationModal({
   };
 
   const handleSelectPatient = (patient: ClinicPatient) => {
+    patientSearchReqIdRef.current += 1;
     setSelectedPatient(patient);
     setPatientSearch('');
     setPatientResults([]);
+    setIsSearchingPatients(false);
     setValidationError(null);
     setTitle(`Care Team: ${patient.fullName}`);
   };
 
   const handleClearPatient = () => {
+    patientSearchReqIdRef.current += 1;
     setSelectedPatient(null);
     setPatientSearch('');
     setPatientResults([]);
+    setIsSearchingPatients(false);
     if (activeTab === 'StaffContext') {
       setTitle('');
     }
@@ -225,26 +283,27 @@ export default function NewConversationModal({
       const recipientName = found ? formatStaffName(found) : '';
       const creatorName = current ? formatStaffName(current) : '';
 
-      const directParticipants = activeTab === 'Direct' && selectedStaffId
-        ? [
-            ...(current?.id
-              ? [
-                  {
-                    participantType: 'Staff',
-                    participantId: current.id,
-                    displayName: creatorName,
-                    role: 'Owner',
-                  },
-                ]
-              : []),
-            {
-              participantType: 'Staff',
-              participantId: selectedStaffId,
-              displayName: recipientName,
-              role: 'Member',
-            },
-          ]
-        : undefined;
+      const directParticipants =
+        activeTab === 'Direct' && selectedStaffId
+          ? [
+              ...(current?.id
+                ? [
+                    {
+                      participantType: 'Staff',
+                      participantId: current.id,
+                      displayName: creatorName,
+                      role: 'Owner',
+                    },
+                  ]
+                : []),
+              {
+                participantType: 'Staff',
+                participantId: selectedStaffId,
+                displayName: recipientName,
+                role: 'Member',
+              },
+            ]
+          : undefined;
 
       await onCreateConversation({
         scope: activeTab,
@@ -263,6 +322,26 @@ export default function NewConversationModal({
       setIsSubmitting(false);
     }
   };
+
+  const titleInputSection = (
+    <View style={styles.formGroup}>
+      <Input
+        label={`Conversation Title${activeTab === 'Direct' ? ' (Optional)' : ''}`}
+        value={title}
+        onChangeText={(text) => {
+          setTitle(text);
+          setValidationError(null);
+        }}
+        placeholder={
+          activeTab === 'Direct'
+            ? 'Conversation title (optional for direct chats)'
+            : activeTab === 'StaffContext'
+              ? 'Select patient below to auto-populate'
+              : 'Enter channel title or select department below'
+        }
+      />
+    </View>
+  );
 
   return (
     <Modal
@@ -292,77 +371,15 @@ export default function NewConversationModal({
       }
     >
       <View style={styles.modalBody}>
-        {/* Type Selector Tabs */}
-        <View style={styles.typeSelectorRow}>
-          <Pressable
-            style={[
-              styles.typeTab,
-              activeTab === 'Direct' && styles.typeTabActive,
-            ]}
-            onPress={() => handleTabChange('Direct')}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: activeTab === 'Direct' }}
-            accessibilityLabel="Direct Message conversation type"
-          >
-            <Icon
-              name="patient"
-              size={theme.sizes.iconSm}
-              color={activeTab === 'Direct' ? theme.colors.primaryDark : theme.colors.textMuted}
-            />
-            <ThemedText
-              variant="smallBold"
-              color={activeTab === 'Direct' ? theme.colors.primaryDark : theme.colors.textSecondary}
-            >
-              Direct Message
-            </ThemedText>
-          </Pressable>
-
-          <Pressable
-            style={[
-              styles.typeTab,
-              activeTab === 'StaffContext' && styles.typeTabActive,
-            ]}
-            onPress={() => handleTabChange('StaffContext')}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: activeTab === 'StaffContext' }}
-            accessibilityLabel="Care Team conversation type"
-          >
-            <Icon
-              name="users"
-              size={theme.sizes.iconSm}
-              color={activeTab === 'StaffContext' ? theme.colors.primaryDark : theme.colors.textMuted}
-            />
-            <ThemedText
-              variant="smallBold"
-              color={activeTab === 'StaffContext' ? theme.colors.primaryDark : theme.colors.textSecondary}
-            >
-              Care Team
-            </ThemedText>
-          </Pressable>
-
-          <Pressable
-            style={[
-              styles.typeTab,
-              activeTab === 'Facility' && styles.typeTabActive,
-            ]}
-            onPress={() => handleTabChange('Facility')}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: activeTab === 'Facility' }}
-            accessibilityLabel="Facility Channel conversation type"
-          >
-            <Icon
-              name="clinic"
-              size={theme.sizes.iconSm}
-              color={activeTab === 'Facility' ? theme.colors.primaryDark : theme.colors.textMuted}
-            />
-            <ThemedText
-              variant="smallBold"
-              color={activeTab === 'Facility' ? theme.colors.primaryDark : theme.colors.textSecondary}
-            >
-              Facility Channel
-            </ThemedText>
-          </Pressable>
-        </View>
+        {/* Canonical Segmented Conversation Type Tabs */}
+        <Tabs
+          options={CONVERSATION_TYPE_TABS}
+          value={activeTab}
+          onChange={handleTabChange}
+          variant="segmented"
+          fullWidth
+          accessibilityLabel="Conversation type"
+        />
 
         {/* Validation Error Banner */}
         {validationError ? (
@@ -374,230 +391,201 @@ export default function NewConversationModal({
           </View>
         ) : null}
 
-        {/* Title Input */}
-        <View style={styles.formGroup}>
-          <ThemedText variant="smallBold" color={theme.colors.text}>
-            Conversation Title{activeTab === 'Direct' ? ' (Optional)' : ''}
-          </ThemedText>
-          <View style={styles.inputContainer}>
-            <TextInput
-              value={title}
-              onChangeText={(text) => {
-                setTitle(text);
-                setValidationError(null);
-              }}
-              placeholder={
-                activeTab === 'Direct'
-                  ? 'Conversation title (optional for direct chats)'
-                  : activeTab === 'StaffContext'
-                  ? 'Select patient below to auto-populate'
-                  : 'Enter channel title or select department below'
-              }
-              placeholderTextColor={resolvedCommsColors.textMuted}
-              style={styles.textInput}
-            />
-          </View>
-        </View>
-
-        {/* Tab-Specific Content */}
+        {/* Tab 1: Direct Message — Select Colleague FIRST, then optional Conversation Title */}
         {activeTab === 'Direct' && (
-          <View style={styles.formGroup}>
-            <ThemedText variant="smallBold" color={theme.colors.text}>
-              Select Colleague
-            </ThemedText>
-            <View style={styles.searchRow}>
-              <Icon name="search" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-              <TextInput
+          <>
+            <View style={styles.formGroup}>
+              <View style={styles.sectionLabelRow}>
+                <ThemedText variant="smallBold" color={theme.colors.text}>
+                  Select Colleague
+                </ThemedText>
+                <Badge
+                  label={`${availableStaff.length} available`}
+                  variant="primary"
+                  size="xs"
+                />
+              </View>
+
+              <SearchBar
+                size="sm"
                 value={staffSearchQuery}
                 onChangeText={setStaffSearchQuery}
                 placeholder="Search staff by name or role..."
-                placeholderTextColor={resolvedCommsColors.textMuted}
-                style={styles.searchInput}
+                accessibilityLabel="Search staff by name or role"
               />
+
+              <ScrollView style={styles.staffList} nestedScrollEnabled>
+                {availableStaff.length === 0 ? (
+                  <View style={styles.emptyStaff}>
+                    <ThemedText variant="small" color={theme.colors.textMuted}>
+                      No staff colleagues found.
+                    </ThemedText>
+                  </View>
+                ) : (
+                  availableStaff.map((s) => {
+                    const isSelected = selectedStaffId === s.id;
+                    const staffFullName = formatStaffName(s);
+                    const avatarDisplayName =
+                      [s.firstName, s.lastName].filter(Boolean).join(' ') || staffFullName;
+                    return (
+                      <Pressable
+                        key={s.id}
+                        onPress={() => handleSelectStaff(s.id)}
+                        style={[
+                          styles.staffCard,
+                          isSelected && styles.staffCardSelected,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: isSelected }}
+                        accessibilityLabel={`Select ${staffFullName}, ${s.role}`}
+                      >
+                        <StaffAvatar
+                          name={avatarDisplayName}
+                          avatarUrl={s.avatarUrl}
+                          size={32}
+                          tone="subtle"
+                        />
+                        <View style={styles.staffInfo}>
+                          <ThemedText variant="bodyBold" color={theme.colors.text} numberOfLines={1}>
+                            {staffFullName}
+                          </ThemedText>
+                          {s.role ? (
+                            <Badge label={s.role} size="xs" variant="neutral" />
+                          ) : null}
+                        </View>
+                        {isSelected ? (
+                          <View style={styles.selectedCheck}>
+                            <Icon name="check" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                          </View>
+                        ) : null}
+                      </Pressable>
+                    );
+                  })
+                )}
+              </ScrollView>
             </View>
 
-            <ScrollView style={styles.staffList} nestedScrollEnabled>
-              {availableStaff.length === 0 ? (
-                <View style={styles.emptyStaff}>
-                  <ThemedText variant="small" color={theme.colors.textMuted}>
-                    No staff colleagues found.
-                  </ThemedText>
-                </View>
-              ) : (
-                availableStaff.map((s) => {
-                  const isSelected = selectedStaffId === s.id;
-                  return (
-                    <Pressable
-                      key={s.id}
-                      onPress={() => handleSelectStaff(s.id)}
-                      style={[
-                        styles.staffCard,
-                        isSelected && styles.staffCardSelected,
-                      ]}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: isSelected }}
-                      accessibilityLabel={`Select ${formatStaffName(s)}, ${s.role}`}
-                    >
-                      <View style={styles.staffAvatar}>
-                        <ThemedText variant="captionBold" color={theme.colors.primary}>
-                          {staffInitials(s)}
-                        </ThemedText>
-                      </View>
-                      <View style={styles.staffInfo}>
-                        <ThemedText variant="bodyBold" color={theme.colors.text}>
-                          {formatStaffName(s)}
-                        </ThemedText>
-                        <View style={styles.roleBadge}>
-                          <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                            {s.role}
-                          </ThemedText>
-                        </View>
-                      </View>
-                      {isSelected ? (
-                        <View style={styles.selectedCheck}>
-                          <Icon name="check" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                        </View>
-                      ) : null}
-                    </Pressable>
-                  );
-                })
-              )}
-            </ScrollView>
-          </View>
+            {titleInputSection}
+          </>
         )}
 
         {/* Tab 2: Care Team with Patient Autocomplete */}
         {activeTab === 'StaffContext' && (
-          <View style={styles.formGroup}>
-            <ThemedText variant="smallBold" color={theme.colors.text}>
-              Patient Context & Encounter
-            </ThemedText>
+          <>
+            {titleInputSection}
 
-            {selectedPatient ? (
-              <View style={styles.selectedPatientCard}>
-                <View style={styles.patientAvatar}>
-                  <Icon name="patient" size={theme.sizes.iconSm} color={theme.colors.primary} />
+            <View style={styles.formGroup}>
+              <ThemedText variant="smallBold" color={theme.colors.text}>
+                Patient Context &amp; Encounter
+              </ThemedText>
+
+              {selectedPatient ? (
+                <View style={styles.selectedPatientCard}>
+                  <View style={styles.patientAvatar}>
+                    <Icon name="patient" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                  </View>
+                  <View style={styles.selectedPatientInfo}>
+                    <ThemedText variant="bodyBold" color={theme.colors.text}>
+                      {selectedPatient.fullName}
+                    </ThemedText>
+                    <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                      {selectedPatient.patientCode || selectedPatient.id} • {selectedPatient.age} yo {selectedPatient.sex}
+                    </ThemedText>
+                  </View>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    icon="close"
+                    iconOnly
+                    onPress={handleClearPatient}
+                    accessibilityLabel="Clear selected patient"
+                    style={styles.clearPatientBtn}
+                  />
                 </View>
-                <View style={styles.selectedPatientInfo}>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    {selectedPatient.fullName}
-                  </ThemedText>
-                  <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                    {selectedPatient.patientCode || selectedPatient.id} • {selectedPatient.age} yo {selectedPatient.sex}
-                  </ThemedText>
-                </View>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  icon="close"
-                  iconOnly
-                  onPress={handleClearPatient}
-                  accessibilityLabel="Clear selected patient"
-                  style={styles.clearPatientBtn}
-                />
-              </View>
-            ) : (
-              <View>
-                <View style={styles.inputContainer}>
-                  <Icon name="search" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-                  <TextInput
+              ) : (
+                <View>
+                  <SearchBar
+                    size="sm"
                     value={patientSearch}
                     onChangeText={setPatientSearch}
+                    loading={isSearchingPatients}
                     placeholder="Search patient by name or code (min. 2 characters)..."
-                    placeholderTextColor={resolvedCommsColors.textMuted}
-                    style={styles.textInputWithIcon}
+                    accessibilityLabel="Search patient by name or code"
                   />
-                  {isSearchingPatients ? (
-                    <ActivityIndicator size="small" color={resolvedCommsColors.primary} />
-                  ) : patientSearch.length > 0 ? (
-                    <Pressable
-                      onPress={() => setPatientSearch('')}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <Icon name="close" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-                    </Pressable>
-                  ) : null}
+
+                  {/* Autocomplete Results Dropdown */}
+                  {patientSearch.trim().length >= 2 && (
+                    <View style={styles.autocompleteDropdown}>
+                      {patientResults.length === 0 && !isSearchingPatients ? (
+                        <View style={styles.emptyResultsRow}>
+                          <ThemedText variant="caption" color={theme.colors.textMuted}>
+                            No matching patients found.
+                          </ThemedText>
+                        </View>
+                      ) : (
+                        patientResults.map((p) => (
+                          <Pressable
+                            key={p.id}
+                            onPress={() => handleSelectPatient(p)}
+                            style={styles.autocompleteRow}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Select patient ${p.fullName}`}
+                          >
+                            <View style={styles.smallPatientIcon}>
+                              <Icon name="patient" size={theme.fontSizes.sm} color={theme.colors.primary} />
+                            </View>
+                            <View style={styles.autocompleteTextGroup}>
+                              <ThemedText variant="smallBold" color={theme.colors.text}>
+                                {p.fullName}
+                              </ThemedText>
+                              <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                                {p.patientCode || p.id} • {p.age} yo {p.sex}
+                              </ThemedText>
+                            </View>
+                            <Icon name="arrowRight" size={theme.fontSizes.sm} color={theme.colors.textMuted} />
+                          </Pressable>
+                        ))
+                      )}
+                    </View>
+                  )}
                 </View>
+              )}
 
-                {/* Autocomplete Results Dropdown */}
-                {patientSearch.trim().length >= 2 && (
-                  <View style={styles.autocompleteDropdown}>
-                    {patientResults.length === 0 && !isSearchingPatients ? (
-                      <View style={styles.emptyResultsRow}>
-                        <ThemedText variant="caption" color={theme.colors.textMuted}>
-                          No matching patients found.
-                        </ThemedText>
-                      </View>
-                    ) : (
-                      patientResults.map((p) => (
-                        <Pressable
-                          key={p.id}
-                          onPress={() => handleSelectPatient(p)}
-                          style={styles.autocompleteRow}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Select patient ${p.fullName}`}
-                        >
-                          <View style={styles.smallPatientIcon}>
-                            <Icon name="patient" size={14} color={theme.colors.primary} />
-                          </View>
-                          <View style={styles.autocompleteTextGroup}>
-                            <ThemedText variant="smallBold" color={theme.colors.text}>
-                              {p.fullName}
-                            </ThemedText>
-                            <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                              {p.patientCode || p.id} • {p.age} yo {p.sex}
-                            </ThemedText>
-                          </View>
-                          <Icon name="arrowRight" size={14} color={theme.colors.textMuted} />
-                        </Pressable>
-                      ))
-                    )}
-                  </View>
-                )}
-              </View>
-            )}
-
-            <ThemedText variant="caption" color={theme.colors.textMuted}>
-              Attaches longitudinal patient records and allows quick linking to patient charts.
-            </ThemedText>
-          </View>
+              <ThemedText variant="caption" color={theme.colors.textMuted}>
+                Attaches longitudinal patient records and allows quick linking to patient charts.
+              </ThemedText>
+            </View>
+          </>
         )}
 
         {/* Tab 3: Facility Channel with Dynamic Clinic Departments */}
         {activeTab === 'Facility' && (
-          <View style={styles.formGroup}>
-            <ThemedText variant="smallBold" color={theme.colors.text}>
-              Clinic Department
-            </ThemedText>
-            <View style={styles.deptChipsWrap}>
-              {availableDepartments.map((dept) => {
-                const isSelected = selectedDepartment === dept;
-                return (
-                  <Pressable
-                    key={dept}
-                    onPress={() => handleSelectDepartment(dept)}
-                    style={[
-                      styles.deptChip,
-                      isSelected && styles.deptChipSelected,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: isSelected }}
-                    hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-                  >
-                    <ThemedText
-                      variant="smallBold"
-                      color={isSelected ? theme.colors.primaryDark : theme.colors.textSecondary}
-                    >
-                      {dept}
-                    </ThemedText>
-                  </Pressable>
-                );
-              })}
+          <>
+            {titleInputSection}
+
+            <View style={styles.formGroup}>
+              <ThemedText variant="smallBold" color={theme.colors.text}>
+                Clinic Department
+              </ThemedText>
+              <View style={styles.deptChipsWrap}>
+                {availableDepartments.map((dept) => {
+                  const isSelected = selectedDepartment === dept;
+                  return (
+                    <Chip
+                      key={dept}
+                      label={dept}
+                      size="sm"
+                      selected={isSelected}
+                      onPress={() => handleSelectDepartment(dept)}
+                    />
+                  );
+                })}
+              </View>
+              <ThemedText variant="caption" color={theme.colors.textMuted}>
+                Channels dynamically synced from clinic stations &amp; rooms in Settings.
+              </ThemedText>
             </View>
-            <ThemedText variant="caption" color={theme.colors.textMuted}>
-              Channels dynamically synced from clinic stations & rooms in Settings.
-            </ThemedText>
-          </View>
+          </>
         )}
       </View>
     </Modal>
@@ -607,36 +595,13 @@ export default function NewConversationModal({
 function createStyles() {
   return StyleSheet.create({
     modalBody: {
-      gap: theme.spacing.sm,
+      gap: theme.spacing.md,
     },
-    typeSelectorRow: {
-      flexDirection: 'row',
-      backgroundColor: theme.colors.surfaceSubtle,
-      borderRadius: theme.radii.md,
-      padding: 3,
-      gap: 4,
-      borderWidth: theme.sizes.borderWidth,
-      borderColor: theme.colors.borderLight,
-    },
-    typeTab: {
-      flex: 1,
+    sectionLabelRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'center',
-      minHeight: 36,
-      paddingVertical: 6,
-      paddingHorizontal: 8,
-      borderRadius: theme.radii.sm,
-      gap: 6,
-      backgroundColor: theme.colors.transparent,
-      borderWidth: 1,
-      borderColor: theme.colors.transparent,
-      ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
-    },
-    typeTabActive: {
-      backgroundColor: theme.colors.primaryLight,
-      borderColor: theme.colors.primaryBorder,
-      ...theme.shadows.brandSubtle,
+      justifyContent: 'space-between',
+      gap: theme.spacing.xs,
     },
     errorBanner: {
       flexDirection: 'row',
@@ -650,101 +615,46 @@ function createStyles() {
       borderColor: theme.colors.emergencyBorder,
     },
     formGroup: {
-      gap: 4,
-    },
-    inputContainer: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.colors.surface,
-      borderWidth: theme.sizes.borderWidth,
-      borderColor: theme.colors.border,
-      borderRadius: theme.radii.md,
-      paddingHorizontal: theme.spacing.sm,
-      minHeight: 38,
       gap: theme.spacing.xs,
-    },
-    textInput: {
-      flex: 1,
-      color: theme.colors.text,
-      paddingVertical: 6,
-      ...theme.typography.body,
-    },
-    textInputWithIcon: {
-      flex: 1,
-      color: theme.colors.text,
-      paddingVertical: 6,
-      ...theme.typography.body,
-    },
-    searchRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.colors.surfaceSubtle,
-      borderWidth: theme.sizes.borderWidth,
-      borderColor: theme.colors.borderLight,
-      borderRadius: theme.radii.full,
-      paddingHorizontal: theme.spacing.sm,
-      minHeight: 34,
-      gap: theme.spacing.xs,
-    },
-    searchInput: {
-      flex: 1,
-      color: theme.colors.text,
-      paddingVertical: 4,
-      ...theme.typography.small,
     },
     staffList: {
-      maxHeight: 180,
-      marginTop: 4,
+      maxHeight: 200,
       borderWidth: theme.sizes.borderWidth,
       borderColor: theme.colors.border,
       borderRadius: theme.radii.md,
       backgroundColor: theme.colors.surface,
     },
     emptyStaff: {
-      padding: theme.spacing.sm,
+      padding: theme.spacing.md,
       alignItems: 'center',
       justifyContent: 'center',
     },
     staffCard: {
       flexDirection: 'row',
       alignItems: 'center',
-      minHeight: 40,
-      padding: 8,
+      minHeight: theme.sizes.touchTarget,
+      paddingHorizontal: theme.spacing.sm,
+      paddingVertical: theme.spacing.xs,
       borderBottomWidth: theme.sizes.borderWidth,
       borderBottomColor: theme.colors.borderLight,
-      gap: theme.spacing.xs,
-      ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
+      gap: theme.spacing.sm,
+      ...(Platform.OS === 'web'
+        ? ({ outlineStyle: 'none', cursor: 'pointer' } as any)
+        : {}),
     },
     staffCardSelected: {
       backgroundColor: theme.colors.primarySubtle,
       borderLeftWidth: 3,
       borderLeftColor: theme.colors.primary,
     },
-    staffAvatar: {
-      width: 30,
-      height: 30,
-      borderRadius: theme.radii.full,
-      backgroundColor: theme.colors.primarySubtle,
-      borderWidth: theme.sizes.borderWidth,
-      borderColor: theme.colors.primaryBorder,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
     staffInfo: {
       flex: 1,
-      gap: 1,
-    },
-    roleBadge: {
-      alignSelf: 'flex-start',
-      backgroundColor: theme.colors.surfaceSubtle,
-      borderWidth: theme.sizes.borderWidth,
-      borderColor: theme.colors.borderLight,
-      paddingHorizontal: 5,
-      paddingVertical: 1,
-      borderRadius: theme.radii.xs,
+      minWidth: 0,
+      gap: 2,
     },
     selectedCheck: {
       paddingHorizontal: theme.spacing.xs,
+      flexShrink: 0,
     },
     selectedPatientCard: {
       flexDirection: 'row',
@@ -757,24 +667,26 @@ function createStyles() {
       gap: theme.spacing.sm,
     },
     patientAvatar: {
-      width: 32,
-      height: 32,
+      width: theme.sizes.controlSm,
+      height: theme.sizes.controlSm,
       borderRadius: theme.radii.full,
       backgroundColor: theme.colors.surface,
       borderWidth: theme.sizes.borderWidth,
       borderColor: theme.colors.primaryBorder,
       alignItems: 'center',
       justifyContent: 'center',
+      flexShrink: 0,
     },
     selectedPatientInfo: {
       flex: 1,
-      gap: 1,
+      minWidth: 0,
+      gap: 2,
     },
     clearPatientBtn: {
       borderRadius: theme.radii.full,
     },
     autocompleteDropdown: {
-      marginTop: 4,
+      marginTop: theme.spacing.xs,
       maxHeight: 180,
       borderWidth: theme.sizes.borderWidth,
       borderColor: theme.colors.border,
@@ -785,22 +697,26 @@ function createStyles() {
     autocompleteRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      padding: 8,
+      padding: theme.spacing.sm,
       borderBottomWidth: theme.sizes.borderWidth,
       borderBottomColor: theme.colors.borderLight,
       gap: theme.spacing.xs,
-      ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
+      ...(Platform.OS === 'web'
+        ? ({ outlineStyle: 'none', cursor: 'pointer' } as any)
+        : {}),
     },
     smallPatientIcon: {
-      width: 24,
-      height: 24,
+      width: theme.sizes.iconLg,
+      height: theme.sizes.iconLg,
       borderRadius: theme.radii.full,
       backgroundColor: theme.colors.primarySubtle,
       alignItems: 'center',
       justifyContent: 'center',
+      flexShrink: 0,
     },
     autocompleteTextGroup: {
       flex: 1,
+      minWidth: 0,
     },
     emptyResultsRow: {
       padding: theme.spacing.sm,
@@ -810,23 +726,8 @@ function createStyles() {
     deptChipsWrap: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 6,
+      gap: theme.spacing.xs,
       marginTop: 2,
-    },
-    deptChip: {
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-      minHeight: 28,
-      justifyContent: 'center',
-      borderRadius: theme.radii.full,
-      backgroundColor: theme.colors.surfaceSubtle,
-      borderWidth: theme.sizes.borderWidth,
-      borderColor: theme.colors.border,
-    },
-    deptChipSelected: {
-      backgroundColor: theme.colors.primaryLight,
-      borderColor: theme.colors.primaryBorder,
-      borderWidth: 1.5,
     },
     footerRow: {
       flexDirection: 'row',
@@ -835,7 +736,6 @@ function createStyles() {
     },
     footerBtn: {
       minWidth: 100,
-      minHeight: 38,
     },
   });
 }

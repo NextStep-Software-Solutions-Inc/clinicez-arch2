@@ -204,7 +204,14 @@ mock.module('../components/ui/TimeInput', () => {
 });
 
 // Intercept Button to capture button callbacks
-let capturedButtons: Array<{ title: string; onPress: any; disabled: boolean; loading: boolean }> = [];
+let capturedButtons: Array<{
+  title: string;
+  onPress: any;
+  disabled: boolean;
+  loading: boolean;
+  variant?: string;
+  icon?: string;
+}> = [];
 mock.module('../components/ui/Button', () => ({
   default: (props: any) => {
     capturedButtons.push({
@@ -212,10 +219,14 @@ mock.module('../components/ui/Button', () => ({
       onPress: props.onPress,
       disabled: Boolean(props.disabled),
       loading: Boolean(props.loading),
+      variant: props.variant,
+      icon: props.icon,
     });
     return React.createElement('button', {
       'data-component': 'Button',
       'data-title': props.title,
+      'data-variant': props.variant,
+      'data-icon': props.icon,
       disabled: props.disabled,
       ...(props.testID ? { 'data-testid': props.testID } : {}),
       ...(props['data-testid'] ? { 'data-testid': props['data-testid'] } : {}),
@@ -401,7 +412,7 @@ describe('Adversarial Empirical Stress Test Suite: Milestone 1 Frontend Workstat
       expect(toastEvents[0].message).toBe('Clinic day closed: 5 ticket(s) reconciled.');
     });
 
-    test('1.6 UI Rendering & Invariant Reassurance Text', () => {
+    test('1.6 UI Rendering, Plain-Language Copy & Semantic Modal Controls', () => {
       const html = renderToStaticMarkup(
         React.createElement(ForceEodConfirmationModal, {
           visible: true,
@@ -410,13 +421,26 @@ describe('Adversarial Empirical Stress Test Suite: Milestone 1 Frontend Workstat
         })
       );
 
-      expect(html).toContain('Close Clinic Day (Force EOD)');
+      expect(html).toContain('Close Clinic Day');
+      expect(html).not.toContain('Close Clinic Day (Force EOD)');
+      expect(html).toContain('Review active waiting tickets before closing the clinic day');
       expect(html).toContain('7 Active Tickets');
       expect(html).toContain('Transition to No-Show');
-      expect(html).toContain('Clinical Invariant: Consultations currently in progress (In Consultation) and Completed encounters will NOT be altered or invalidated.');
+      expect(html).toContain('Logged in audit trail');
+      expect(html).not.toContain('EOD Reconciliation Audit');
+      expect(html).not.toContain('Clinical Invariant');
+      expect(html).toContain(
+        'Safe to run: Active consultations and completed visits won&#x27;t be affected.'
+      );
+
+      const cancelBtn = capturedButtons.find((b) => b.title === 'Cancel');
+      const confirmBtn = capturedButtons.find((b) => b.title === 'Confirm & Close Day');
+      expect(cancelBtn?.variant).toBe('ghost');
+      expect(confirmBtn?.variant).toBe('danger');
+      expect(confirmBtn?.icon).toBe('overdue');
     });
 
-    test('1.7 Post-EOD Success Dialog: Shows alert with Download Report and Close buttons', async () => {
+    test('1.7 Post-EOD Success Feedback: Emits structured toast with Download Report action and ZERO stacked Alert.alert', async () => {
       mockReconcileResponse = {
         reconciledCount: 3,
         reconciliationDate: '2026-10-22',
@@ -438,16 +462,21 @@ describe('Adversarial Empirical Stress Test Suite: Milestone 1 Frontend Workstat
       const confirmBtn = capturedButtons.find(b => b.title === 'Confirm & Close Day');
       await confirmBtn!.onPress();
 
-      const alerts = getFeedbackState().alerts;
-      expect(alerts).toHaveLength(1);
-      expect(alerts[0].title).toBe('End-of-Day Reconciliation Complete');
-      expect(alerts[0].message).toContain('2026-10-22');
-      const btnTexts = alerts[0].buttons.map((b: any) => b.text);
-      expect(btnTexts).toContain('Close');
-      expect(btnTexts).toContain('Download Report');
+      // Must NOT fire stacked blocking Alert.alert alongside toast
+      expect(getFeedbackState().alerts).toHaveLength(0);
+      expect(alertCalls).toHaveLength(0);
+
+      const toasts = getFeedbackState().toasts;
+      expect(toasts).toHaveLength(1);
+      expect(toasts[0].kind).toBe('success');
+      expect(toasts[0].title).toBe('Clinic day closed');
+      expect(toasts[0].description).toContain('2026-10-22');
+      expect(toasts[0].action?.label).toBe('Download Report');
+      expect(toasts[0].action?.icon).toBe('download');
+      expect(typeof toasts[0].action?.onPress).toBe('function');
     });
 
-    test('1.8 Post-EOD Failure Dialog: Shows alert with Retry and Close buttons; Retry re-triggers EOD and Close invokes onClose', async () => {
+    test('1.8 Post-EOD Failure Feedback: Emits structured error toast with Retry action (no stacked Alert.alert), keeps modal open, and Retry re-triggers EOD', async () => {
       mockReconcileError = {
         message: 'Database connection timeout during EOD reconciliation',
         statusCode: 503,
@@ -467,23 +496,27 @@ describe('Adversarial Empirical Stress Test Suite: Milestone 1 Frontend Workstat
       );
 
       const confirmBtn = capturedButtons.find(b => b.title === 'Confirm & Close Day');
+      const cancelBtn = capturedButtons.find(b => b.title === 'Cancel');
       await confirmBtn!.onPress();
 
-      const alerts = getFeedbackState().alerts;
-      expect(alerts).toHaveLength(1);
-      expect(alerts[0].title).toBe('EOD Reconciliation Failed');
-      expect(alerts[0].message).toContain('Database connection timeout');
+      // Must NOT stack a blocking Alert.alert on top of the modal & error toast
+      expect(getFeedbackState().alerts).toHaveLength(0);
+      expect(alertCalls).toHaveLength(0);
+      expect(closeCalled).toBe(false);
 
-      const closeBtn = alerts[0].buttons.find((b: any) => b.text === 'Close');
-      const retryBtn = alerts[0].buttons.find((b: any) => b.text === 'Retry');
-      expect(closeBtn).toBeDefined();
-      expect(retryBtn).toBeDefined();
+      const toasts = getFeedbackState().toasts;
+      expect(toasts).toHaveLength(1);
+      expect(toasts[0].kind).toBe('error');
+      expect(toasts[0].title).toBe('Could not close clinic day');
+      expect(toasts[0].description).toContain('Database connection timeout');
+      expect(toasts[0].action?.label).toBe('Retry');
+      expect(toasts[0].action?.icon).toBe('refresh');
 
-      // Clicking Close invokes onClose
-      closeBtn!.onPress?.();
+      // Clicking Cancel invokes onClose cleanly
+      cancelBtn!.onPress?.();
       expect(closeCalled).toBe(true);
 
-      // Clicking Retry re-invokes handleConfirm
+      // Clicking Retry on the structured toast re-invokes handleConfirm
       mockReconcileError = null;
       mockReconcileResponse = {
         reconciledCount: 2,
@@ -492,7 +525,7 @@ describe('Adversarial Empirical Stress Test Suite: Milestone 1 Frontend Workstat
         affectedTicketNumbers: ['Q-001', 'Q-002'],
         summary: '2 tickets reconciled.',
       };
-      await retryBtn!.onPress?.();
+      await toasts[0].action!.onPress();
       expect(reconcileCallCount).toBe(2);
       expect(successCalled).toBe(true);
     });
@@ -649,8 +682,9 @@ describe('Adversarial Empirical Stress Test Suite: Milestone 1 Frontend Workstat
       expect(html).toContain('Automated End-of-Day Reconciliation');
       expect(html).toContain('Daily EOD Cutoff Time (24h HH:MM)');
       expect(html).not.toContain('Save EOD Schedule');
-      expect(html).toContain('Force EOD / Close Clinic Day');
-      expect(html).toContain('Auto-EOD Active');
+      expect(html).toContain('Close Clinic Day Now');
+      expect(html).not.toContain('Force EOD / Close Clinic Day');
+      expect(html).not.toContain('Auto-EOD Active');
     });
 
     test('3.2 Renders skeleton loading state cleanly without errors when showSkeletons is true', () => {

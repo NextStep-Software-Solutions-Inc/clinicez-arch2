@@ -1,6 +1,7 @@
 using ClinicEz.Shared.Exceptions;
 using MediatR;
 using ClinicEz.Patient.Application.Common.DTOs;
+using ClinicEz.Patient.Application.Common.Helpers;
 using ClinicEz.Patient.Application.Features.Yakap.DTOs;
 using ClinicEz.Patient.Domain.Interfaces;
 
@@ -29,7 +30,7 @@ public sealed class GetPatientFullRecordQueryHandler
             p.Nationality, p.Ethnicity, p.Religion, p.PrimaryLanguage,
             p.EducationLevel?.ToString(),
             p.Mobile, p.AltPhone, p.Email, p.MessengerHandle,
-            p.AvatarUrl,
+            ClinicEz.Patient.Application.Common.Helpers.PatientAvatarUrlResolver.Resolve(p),
             p.ConsentToShareInfo,
             p.ClinicEzId);
 
@@ -55,9 +56,10 @@ public sealed class GetPatientFullRecordQueryHandler
             .ToList().AsReadOnly();
 
         var addresses = p.Addresses
-            .Select(a => new PatientAddressDto(a.Id, a.ClientId,
-                a.Type.ToString(), a.HouseStreet, a.Barangay, a.CityMunicipality,
-                a.Province, a.Region, a.ZipCode, a.Country, a.IsPrimary, a.UpdatedAt))
+            .Where(a => !a.IsDeleted)
+            .OrderByDescending(a => a.IsPrimary)
+            .ThenByDescending(a => a.UpdatedAt ?? a.CreatedAt)
+            .Select(PatientAddressHelper.ToDto)
             .ToList().AsReadOnly();
 
         var contacts = p.EmergencyContacts

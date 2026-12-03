@@ -6,6 +6,7 @@ export type CommsThemeShadows = Partial<ShadowScale>;
 
 export type ConversationScopeFilter =
   | 'All'
+  | 'Unread'
   | 'PatientFacility'
   | 'StaffContext'
   | 'Facility'
@@ -36,6 +37,7 @@ export interface ChatDrawerProps {
   onSelectConversation: (id: string) => void;
   selectedScope: ConversationScopeFilter;
   onSelectScope: (scope: ConversationScopeFilter) => void;
+  unreadFilterCount?: number;
   searchQuery: string;
   onSearchChange: (query: string) => void;
   isCollapsed?: boolean;
@@ -44,21 +46,87 @@ export interface ChatDrawerProps {
   loading?: boolean;
   error?: string | null;
   onNewConversation?: () => void;
+  renderAvatar?: (item: ChatDrawerItem) => React.ReactNode;
   renderScopeIcon?: (scope: ChatDrawerItem['scope']) => React.ReactNode;
   renderEmptyState?: () => React.ReactNode;
+  renderErrorState?: (params: { error: string }) => React.ReactNode;
   renderSearchIcon?: () => React.ReactNode;
+  renderSearchBar?: (params: {
+    value: string;
+    onChangeText: (query: string) => void;
+    placeholder: string;
+  }) => React.ReactNode;
+  renderNewButton?: (params: { onPress: () => void }) => React.ReactNode;
+  renderScopeFilters?: (params: {
+    scopes: readonly ConversationScopeFilter[];
+    selectedScope: ConversationScopeFilter;
+    onSelectScope: (scope: ConversationScopeFilter) => void;
+    unreadCount: number;
+  }) => React.ReactNode;
   colors?: CommsThemeColors;
   shadows?: CommsThemeShadows;
   style?: ViewStyle;
 }
 
 export interface ThreadAttachment {
+  attachmentId?: string;
   fileKey: string;
   fileName: string;
   contentType: string;
   sizeBytes: number;
   previewUrl?: string;
   isClean: boolean;
+}
+
+export type AttachmentPreviewKind = 'image' | 'pdf' | 'audio' | 'other';
+
+export interface AttachmentPreviewData {
+  uri: string;
+  mimeType: string;
+  fileName: string;
+  sizeBytes?: number;
+  blob?: Blob;
+  /** Optional short-lived signed HTTP(S) inline view URL for reliable Open-in-New-Tab across webviews. */
+  externalViewUrl?: string;
+  /** Optional cleanup function invoked when the preview closes or switches files. */
+  revoke?: () => void;
+}
+
+export interface AttachmentPreviewModalProps {
+  visible: boolean;
+  attachment: ThreadAttachment | null;
+  onClose: () => void;
+  /** Async loader that fetches/decrypts the attachment and resolves to a previewable URI. */
+  loadPreview?: (attachment: ThreadAttachment) => Promise<AttachmentPreviewData>;
+  /** Optional controlled preview data (useful when caller manages preview state or in SSR/tests). */
+  preview?: AttachmentPreviewData | null;
+  /** Optional controlled loading state. */
+  isLoading?: boolean;
+  /** Optional controlled error message. */
+  error?: string | null;
+  /** Optional custom download/share handler (e.g. native expo-sharing or custom save). */
+  onDownload?: (attachment: ThreadAttachment, preview: AttachmentPreviewData) => void | Promise<void>;
+  /** Optional custom handler for opening in a new tab / external viewer. */
+  onOpenInNewTab?: (attachment: ThreadAttachment, preview: AttachmentPreviewData) => void | Promise<void>;
+  /** Optional native PDF renderer (e.g. react-native-pdf on iOS/Android). */
+  renderNativePdf?: (uri: string, fileName: string) => React.ReactNode;
+  /** Optional host-provided canonical modal container wrapper. */
+  renderContainer?: (params: {
+    visible: boolean;
+    onClose: () => void;
+    title: string;
+    subtitle: string;
+    canDownload: boolean;
+    canOpenInNewTab: boolean;
+    openInNewTabHref?: string;
+    onDownload: () => void;
+    onOpenInNewTab: () => void;
+    onPrepareOpenInNewTab?: () => void;
+    children: React.ReactNode;
+  }) => React.ReactNode;
+  colors?: CommsThemeColors;
+  shadows?: CommsThemeShadows;
+  testID?: string;
 }
 
 export interface ThreadMessage {
@@ -89,9 +157,24 @@ export interface MessageThreadProps {
   conversationScope: string;
   messages: ThreadMessage[];
   currentUserId: string;
+  viewerType?: 'Staff' | 'Patient';
   onSendMessage: (text: string, isInternal: boolean, attachments?: ThreadAttachment[]) => Promise<void>;
   onResendMessage: (messageId: string) => Promise<void>;
   onAcknowledgeMessage?: (messageId: string) => Promise<void>;
+  onOpenAttachment?: (attachment: ThreadAttachment, message: ThreadMessage) => void | Promise<void>;
+  onDownloadAttachment?: (attachment: ThreadAttachment, message: ThreadMessage) => void | Promise<void>;
+  loadAttachmentPreview?: (attachment: ThreadAttachment) => Promise<AttachmentPreviewData>;
+  loadAttachmentThumbnail?: (attachment: ThreadAttachment) => Promise<AttachmentPreviewData>;
+  onPickAttachment?: () => Promise<ThreadAttachment | ThreadAttachment[] | null>;
+  isRecordingVoice?: boolean;
+  isUploadingVoice?: boolean;
+  recordingDurationSec?: number;
+  recordingWaveform?: number[];
+  onStartVoiceRecording?: () => void | Promise<void>;
+  onStopVoiceRecording?: () => Promise<ThreadAttachment | null>;
+  onCancelVoiceRecording?: () => void;
+  allowAttachmentRename?: boolean;
+  renderRenameIcon?: () => React.ReactNode;
   privacyBlurEnabled: boolean;
   onTogglePrivacyBlur: () => void;
   renderPrivacyIcon?: (privacyBlurEnabled: boolean) => React.ReactNode;
@@ -100,10 +183,39 @@ export interface MessageThreadProps {
   showHeader?: boolean;
   renderEmptyState?: () => React.ReactNode;
   renderSendIcon?: () => React.ReactNode;
+  renderInternalToggle?: (params: {
+    isInternal: boolean;
+    onToggle: () => void;
+  }) => React.ReactNode;
+  renderAttachButton?: (params: {
+    onPress: () => void;
+    disabled: boolean;
+    loading: boolean;
+  }) => React.ReactNode;
+  renderVoiceButton?: (params: {
+    onPress: () => void;
+    disabled: boolean;
+  }) => React.ReactNode;
+  renderRecordingControls?: (params: {
+    durationSec: number;
+    waveform: number[];
+    isUploading: boolean;
+    onCancel: () => void;
+    onStop: () => void;
+  }) => React.ReactNode;
+  renderSendButton?: (params: {
+    onPress: () => void;
+    disabled: boolean;
+  }) => React.ReactNode;
+  /** Optional quick-action strip rendered directly above the floating composer box. */
+  composerTopSlot?: React.ReactNode;
+  /** Optional avatar renderer shown beside incoming messages in the thread. */
+  renderSenderAvatar?: (message: ThreadMessage) => React.ReactNode;
   canWriteInternalNotes?: boolean;
   isLoading?: boolean;
   error?: string | null;
   hasMoreHistory?: boolean;
+  isLoadingMoreHistory?: boolean;
   onLoadMoreHistory?: () => void;
   isArchived?: boolean;
   archivedBannerText?: string;
@@ -157,6 +269,27 @@ export interface TriageQueueViewProps {
   error?: string | null;
   activeFilter?: 'All' | 'Emergency' | 'Urgent' | 'Routine';
   onFilterChange?: (filter: 'All' | 'Emergency' | 'Urgent' | 'Routine') => void;
+  renderFilterBar?: (params: {
+    filters: readonly ('All' | 'Emergency' | 'Urgent' | 'Routine')[];
+    activeFilter: 'All' | 'Emergency' | 'Urgent' | 'Routine';
+    onFilterChange: (filter: 'All' | 'Emergency' | 'Urgent' | 'Routine') => void;
+    counts: Record<'All' | 'Emergency' | 'Urgent' | 'Routine', number>;
+  }) => React.ReactNode;
+  renderEmptyState?: (params: {
+    facilityName: string;
+    onRefresh: () => void;
+  }) => React.ReactNode;
+  renderErrorState?: (params: {
+    error: string;
+    onRefresh: () => void;
+  }) => React.ReactNode;
+  renderCardActions?: (params: {
+    item: TriageQueueItem;
+    onAnswer: () => void;
+    onNeedsVisit: () => void;
+    onRoute: () => void;
+    onDecline: () => void;
+  }) => React.ReactNode;
   colors?: CommsThemeColors;
   shadows?: CommsThemeShadows;
   style?: ViewStyle;
@@ -206,8 +339,34 @@ export interface CallWaitingRoomProps {
   onToggleCamera?: () => void | Promise<void>;
   onToggleMic?: () => void | Promise<void>;
   micLevel?: number;
+  /** Optional 4-band real-time vocal energy levels (0–100) for responsive equalizer bars. */
+  micBands?: readonly number[];
+  /** Optional host-provided canonical segmented slider for Facility Payment Policy. */
+  renderPaymentPolicyControl?: (params: {
+    value: 'Prepaid' | 'Postpaid' | 'Exempt';
+    disabled: boolean;
+    onChange: (policy: 'Prepaid' | 'Postpaid' | 'Exempt') => void;
+  }) => React.ReactNode;
+  /** Optional host-provided canonical footer actions (Cancel / Leave + Admit / Retry). */
+  renderFooterActions?: (params: {
+    isCompact: boolean;
+    isDoctor: boolean;
+    isAdmitBlocked: boolean;
+    isAdmitting: boolean;
+    isReadyToAdmit: boolean;
+    videoServerUnavailable: boolean;
+    videoServerBannerMessage?: string;
+    isRetryingVideoServer: boolean;
+    onCancel: () => void;
+    onAdmit: () => void;
+    onEnterCall: () => void;
+    onRetryVideoServer: () => void;
+  }) => React.ReactNode;
+  /** Optional host-provided canonical button for Staff Admission Override. */
+  renderOverrideAction?: (params: { onPress: () => void }) => React.ReactNode;
   renderVideoPreview?: () => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
+  renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
   hideHeader?: boolean;
   mediaModeLabel?: string;
   isLoading?: boolean;
@@ -215,6 +374,8 @@ export interface CallWaitingRoomProps {
   style?: ViewStyle;
   videoOrientation?: 'portrait' | 'landscape';
   onToggleOrientation?: () => void;
+  isVideoMirrored?: boolean;
+  onToggleMirror?: () => void;
   patientLink?: string;
   onSharePatientLink?: () => void | Promise<void>;
   videoServerUnavailable?: boolean;
@@ -235,6 +396,9 @@ export interface CallStageParticipant {
   isMicActive?: boolean;
   isSpeaking?: boolean;
   isScreenSharing?: boolean;
+  isVideoMirrored?: boolean;
+  isRecording?: boolean;
+  recordingStartedAtUtc?: string | null;
   isLocal?: boolean;
   status?: 'In call' | 'Waiting to join';
 }
@@ -248,6 +412,7 @@ export interface CallStageProps {
   isMicEnabled: boolean;
   isCameraEnabled: boolean;
   isScreenSharing?: boolean;
+  isLocalSpeaking?: boolean;
   onToggleMic: () => void | Promise<void>;
   onToggleCamera: () => void | Promise<void>;
   onToggleScreenShare?: () => void | Promise<void>;
@@ -260,16 +425,19 @@ export interface CallStageProps {
   canStartRecording?: boolean;
   recordingConsentStatus?: 'none' | 'requested' | 'approved' | 'declined' | 'revoked';
   onApproveConsentPreview?: () => void | Promise<void>;
+  onCancelRecordingRequest?: () => void | Promise<void>;
   onStopRecording?: () => void | Promise<void>;
   canStopRecording?: boolean;
   isChatOpen?: boolean;
   unreadChatCount?: number;
   onToggleChat?: () => void;
   renderChatDrawer?: () => React.ReactNode;
+  renderParticipantsDrawer?: () => React.ReactNode;
   renderWorkstationAction?: () => React.ReactNode;
   renderCustomVideoSurface?: (trackType: 'remote' | 'local') => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
   renderParticipantsIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
+  renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
   isParticipantsOpen?: boolean;
   onToggleParticipants?: () => void;
   patientPin?: string;
@@ -280,6 +448,10 @@ export interface CallStageProps {
   participants?: CallStageParticipant[];
   hasRemoteParticipant?: boolean;
   hideHeader?: boolean;
+  /** Controlled elapsed call duration in seconds; when omitted, CallStage runs an internal 1s call timer. */
+  callDurationSeconds?: number;
+  /** Show the live call duration timer pill on the stage (defaults to true). */
+  showCallDuration?: boolean;
   remoteStatusLabel?: string;
   onEndCall: () => void | Promise<void>;
   isE2eeActive?: boolean;
@@ -289,6 +461,8 @@ export interface CallStageProps {
   style?: ViewStyle;
   videoOrientation?: 'portrait' | 'landscape';
   onToggleOrientation?: () => void;
+  isVideoMirrored?: boolean;
+  onToggleMirror?: () => void;
   patientLink?: string;
   onSharePatientLink?: () => void | Promise<void>;
   onDockCall?: () => void | Promise<void>;
@@ -298,6 +472,8 @@ export interface CallStageProps {
   onMessagePatient?: () => void | Promise<void>;
   isRecordDisabled?: boolean;
   recordButtonTooltip?: string;
+  /** When true, groups secondary layout/video controls (Orientation, Mirror, PiP, Dock, Switch Camera) inside the More menu on all screen sizes to keep the main toolbar uncluttered. */
+  groupSecondaryControls?: boolean;
   colors?: CommsThemeColors;
   shadows?: CommsThemeShadows;
 }

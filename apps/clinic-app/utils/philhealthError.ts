@@ -33,7 +33,7 @@ export function isMissingPhilHealthConnectionUrlKnown(settings: PhilHealthSettin
 }
 
 export const MISSING_CONNECTION_URL_MESSAGE =
-  'PhilHealth Connection URL is not configured for this clinic. Go to Clinic Settings -> PhilHealth & YAKAP (or Portal Branch Settings) and set a valid Connection URL before contacting the PhilHealth server.';
+  'PhilHealth Connection URL is not configured for this clinic. Go to Clinic Settings → PhilHealth & YAKAP (or Portal Branch Settings) to set it first.';
 
 export function formatPhilHealthServerError(
   err: PhilHealthServerErrorLike | null | undefined,
@@ -57,7 +57,7 @@ export function formatPhilHealthServerError(
     if (isMissingPhilHealthConnectionUrlKnown(settings)) {
       return MISSING_CONNECTION_URL_MESSAGE;
     }
-    return 'PhilHealth server endpoint returned 404 (Not Found). Verify the PhilHealth Connection URL in Settings -> PhilHealth & YAKAP and ensure YAKAP 2.0 endpoints are available on your clinic server.';
+    return 'Could not reach the PhilHealth service. Verify the PhilHealth Connection URL in Clinic Settings → PhilHealth & YAKAP.';
   }
 
   if (rawMessage && !GENERIC_AXIOS_HTTP_REGEX.test(rawMessage)) {

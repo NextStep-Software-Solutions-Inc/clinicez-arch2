@@ -10,7 +10,22 @@
 const trimTrailingSlash = (value: string): string => value.replace(/\/+$/, "");
 
 const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-const configuredBaseDomain = process.env.NEXT_PUBLIC_BASE_DOMAIN?.trim().replace(/^\.+/, "");
+const rawBaseDomain = process.env.NEXT_PUBLIC_BASE_DOMAIN?.trim().replace(/^\.+/, "");
+const isLocalBaseDomain = (value?: string): boolean => {
+  if (!value) return true;
+  const host = value.toLowerCase().split(":")[0].trim();
+  return (
+    host === "localhost" ||
+    host === "local" ||
+    host === "127.0.0.1" ||
+    host === "lvh.me" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".lvh.me") ||
+    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)
+  );
+};
+const configuredBaseDomain = isLocalBaseDomain(rawBaseDomain) ? "" : rawBaseDomain;
 
 /** Public origin of the marketing/portal site, e.g. https://example.com (empty when not configured). */
 export const siteUrl: string = configuredSiteUrl

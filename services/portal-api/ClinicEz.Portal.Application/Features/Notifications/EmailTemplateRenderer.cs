@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Mail;
 using System.Text;
 using System.Text.RegularExpressions;
+using ClinicEz.Shared.Interoperability;
 
 namespace ClinicEz.Portal.Application.Features.Notifications;
 
@@ -15,6 +16,7 @@ public static class EmailTemplateKeys
     public const string ClinicStaffPasswordReset = "clinic.staff.password_reset";
     public const string PortalPasswordReset = "portal.password_reset";
     public const string PractitionerAffiliationConfirmation = "practitioner.affiliation.confirmation";
+    public const string AppointmentBookingConfirmation = NotificationEmailTemplates.AppointmentBookingConfirmation;
 }
 
 /// <param name="ReplyTo">Where a reply should go, when the template knows (for example the visitor of the contact form).</param>
@@ -57,6 +59,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
             EmailTemplateKeys.ClinicStaffPasswordReset => RenderClinicStaffPasswordReset(subject, model),
             EmailTemplateKeys.PortalPasswordReset => RenderPortalPasswordReset(subject, model),
             EmailTemplateKeys.PractitionerAffiliationConfirmation => RenderPractitionerAffiliationConfirmation(subject, model),
+            EmailTemplateKeys.AppointmentBookingConfirmation => RenderAppointmentBookingConfirmation(subject, model),
             _ => throw new EmailTemplateException($"Unknown email template '{templateKey}'.")
         };
     }
@@ -160,6 +163,18 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
     private static string RequiredHttpUrl(IReadOnlyDictionary<string, string> model, string key)
     {
         var value = Required(model, key);
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        {
+            throw new EmailTemplateException($"Template value '{key}' must be an absolute http(s) URL.");
+        }
+
+        return uri.AbsoluteUri;
+    }
+
+    private static string? OptionalHttpUrl(IReadOnlyDictionary<string, string> model, string key)
+    {
+        var value = Optional(model, key);
+        if (value is null) return null;
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
         {
             throw new EmailTemplateException($"Template value '{key}' must be an absolute http(s) URL.");
@@ -745,6 +760,170 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
         return new RenderedEmail(html, text);
     }
+
+    private static RenderedEmail RenderAppointmentBookingConfirmation(string subject, IReadOnlyDictionary<string, string> model)
+    {
+        var patientName = Required(model, "patientName");
+        var bookingReference = Required(model, "bookingReference").TrimStart('#');
+        if (string.IsNullOrWhiteSpace(bookingReference))
+        {
+            throw new EmailTemplateException("Template value 'bookingReference' is required.");
+        }
+
+        var clinicName = Required(model, "clinicName");
+        var scheduledDate = Required(model, "scheduledDate");
+        var scheduledTime = Required(model, "scheduledTime");
+        var doctorName = Optional(model, "doctorName") ?? "To be assigned";
+        var consultationMode = Optional(model, "consultationMode") ?? "In-Person Visit";
+        var clinicAddress = Optional(model, "clinicAddress");
+        var reason = Optional(model, "reason");
+        var appointmentsUrl = OptionalHttpUrl(model, "appointmentsUrl");
+
+        var addressRow = clinicAddress is null
+            ? string.Empty
+            : $"""<p style="margin: 6px 0; color: #475569; font-size: 14px;"><strong>Location:</strong> {Encode(clinicAddress)}</p>""";
+
+        var reasonRow = reason is null
+            ? string.Empty
+            : $"""<p style="margin: 6px 0; color: #475569; font-size: 14px;"><strong>Reason for Visit:</strong> {Encode(reason)}</p>""";
+
+        var ctaBlock = appointmentsUrl is null
+            ? string.Empty
+            : $"""
+                <!-- CTA Button -->
+                <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin: 28px 0 0 0;">
+                  <tr>
+                    <td align="center">
+                      <a href="{Encode(appointmentsUrl)}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
+                        View in My Appointments &rarr;
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="font-size: 12px; color: #94a3b8; line-height: 18px; margin: 20px 0 0 0; word-break: break-all;">
+                  Or open in your browser:<br />
+                  <a href="{Encode(appointmentsUrl)}" style="color: #0D6963; text-decoration: underline;">{Encode(appointmentsUrl)}</a>
+                </p>
+                """;
+
+        var html = Fill(AppointmentBookingConfirmationHtml, new Dictionary<string, string>
+        {
+            ["subject"] = Encode(subject),
+            ["patientName"] = Encode(patientName),
+            ["bookingReference"] = Encode(bookingReference),
+            ["clinicName"] = Encode(clinicName),
+            ["doctorName"] = Encode(doctorName),
+            ["scheduledDate"] = Encode(scheduledDate),
+            ["scheduledTime"] = Encode(scheduledTime),
+            ["consultationMode"] = Encode(consultationMode),
+            ["addressRow"] = addressRow,
+            ["reasonRow"] = reasonRow,
+            ["ctaBlock"] = ctaBlock
+        });
+
+        var textBuilder = new StringBuilder();
+        textBuilder.AppendLine($"Hello {patientName},");
+        textBuilder.AppendLine();
+        textBuilder.AppendLine($"Your consultation at {clinicName} is confirmed.");
+        textBuilder.AppendLine();
+        textBuilder.AppendLine($"Booking Ref: #{bookingReference}");
+        textBuilder.AppendLine($"Clinic: {clinicName}");
+        if (clinicAddress is not null)
+        {
+            textBuilder.AppendLine($"Location: {clinicAddress}");
+        }
+        textBuilder.AppendLine($"Doctor: {doctorName}");
+        textBuilder.AppendLine($"Date: {scheduledDate}");
+        textBuilder.AppendLine($"Time: {scheduledTime}");
+        textBuilder.AppendLine($"Consultation Mode: {consultationMode}");
+        if (reason is not null)
+        {
+            textBuilder.AppendLine($"Reason for Visit: {reason}");
+        }
+        if (appointmentsUrl is not null)
+        {
+            textBuilder.AppendLine();
+            textBuilder.AppendLine($"View your appointment details at: {appointmentsUrl}");
+        }
+        textBuilder.AppendLine();
+        textBuilder.Append("Please arrive or join 10 minutes early. If you need to reschedule or cancel, manage your booking in Clinic EZ.");
+
+        return new RenderedEmail(html, textBuilder.ToString());
+    }
+
+    private const string AppointmentBookingConfirmationHtml = """
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+          <title>{{subject}}</title>
+        </head>
+        <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #0f172a;">
+          <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+            <!-- Teal Header -->
+            <tr>
+              <td style="padding: 32px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
+                <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">Clinic EZ</h1>
+                <p style="color: #ccfbf1; margin: 6px 0 0 0; font-size: 13px; font-weight: 500;">Appointment Booking Summary</p>
+              </td>
+            </tr>
+
+            <!-- Content Body -->
+            <tr>
+              <td style="padding: 32px;">
+                <h2 style="font-size: 20px; font-weight: 700; color: #0f172a; margin: 0 0 8px 0;">
+                  Appointment Confirmed!
+                </h2>
+                <p style="font-size: 15px; line-height: 24px; color: #334155; margin: 0 0 20px 0;">
+                  Hello {{patientName}}, your consultation at <strong>{{clinicName}}</strong> is officially scheduled.
+                </p>
+
+                <!-- Booking Reference Pill -->
+                <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px;">
+                  <tr>
+                    <td align="center">
+                      <span style="font-size: 12px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; color: #0f766e;">Booking Reference</span><br />
+                      <span style="font-size: 20px; font-weight: 800; color: #0D6963; letter-spacing: 0.5px;">#{{bookingReference}}</span>
+                    </td>
+                  </tr>
+                </table>
+
+                <!-- Details Card -->
+                <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 20px;">
+                  <tr>
+                    <td>
+                      <p style="margin: 6px 0; color: #475569; font-size: 14px;"><strong>Clinic:</strong> {{clinicName}}</p>
+                      {{addressRow}}
+                      <p style="margin: 6px 0; color: #475569; font-size: 14px;"><strong>Doctor:</strong> {{doctorName}}</p>
+                      <p style="margin: 6px 0; color: #475569; font-size: 14px;"><strong>Date:</strong> {{scheduledDate}}</p>
+                      <p style="margin: 6px 0; color: #475569; font-size: 14px;"><strong>Time:</strong> {{scheduledTime}}</p>
+                      <p style="margin: 6px 0; color: #475569; font-size: 14px;"><strong>Mode:</strong> {{consultationMode}}</p>
+                      {{reasonRow}}
+                    </td>
+                  </tr>
+                </table>
+
+                <p style="font-size: 13px; line-height: 20px; color: #475569; margin: 0;">
+                  Please arrive or join 10 minutes before your scheduled time. You can view, reschedule, or cancel this appointment anytime in your Clinic EZ Patient Portal.
+                </p>
+
+                {{ctaBlock}}
+              </td>
+            </tr>
+
+            <!-- Footer -->
+            <tr>
+              <td style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
+                <p style="font-size: 11px; color: #94a3b8; margin: 0;">
+                  This is an automated confirmation for your appointment at {{clinicName}}. If you did not make this booking, please contact the clinic directly.
+                </p>
+              </td>
+            </tr>
+          </table>
+        </body>
+        </html>
+        """;
 
     private const string PortalPasswordResetHtml = """
         <!DOCTYPE html>

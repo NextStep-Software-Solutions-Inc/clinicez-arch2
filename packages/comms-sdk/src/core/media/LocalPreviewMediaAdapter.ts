@@ -23,6 +23,8 @@ export class LocalPreviewMediaAdapter implements IMediaRoomAdapter {
   private localStream: MediaStream | null = null;
   private screenStream: MediaStream | null = null;
   private remoteParticipants: Map<string, RemoteMediaParticipant> = new Map();
+  private activeSpeakerIdentities: Set<string> = new Set();
+  private localParticipantIdentity?: string;
   private options: LocalPreviewMediaAdapterOptions;
 
   constructor(options?: LocalPreviewMediaAdapterOptions) {
@@ -46,6 +48,7 @@ export class LocalPreviewMediaAdapter implements IMediaRoomAdapter {
 
   async connect(options: MediaConnectOptions): Promise<void> {
     this.state = 'connecting';
+    this.localParticipantIdentity = options.participantIdentity;
     const canUseBrowserMedia =
       !this.options.mockMode &&
       typeof navigator !== 'undefined' &&
@@ -226,7 +229,30 @@ export class LocalPreviewMediaAdapter implements IMediaRoomAdapter {
   }
 
   getRemoteParticipants(): RemoteMediaParticipant[] {
-    return Array.from(this.remoteParticipants.values());
+    return Array.from(this.remoteParticipants.values()).map((p) => ({
+      ...p,
+      isSpeaking: Boolean(p.isSpeaking || this.activeSpeakerIdentities.has(p.identity))
+    }));
+  }
+
+  getActiveSpeakerIdentities(): string[] {
+    return Array.from(this.activeSpeakerIdentities);
+  }
+
+  isLocalSpeaking(): boolean {
+    if (!this.localParticipantIdentity) return false;
+    return this.activeSpeakerIdentities.has(this.localParticipantIdentity);
+  }
+
+  setMockActiveSpeakers(identities: string[]): void {
+    this.activeSpeakerIdentities = new Set(identities);
+    for (const [identity, p] of this.remoteParticipants.entries()) {
+      this.remoteParticipants.set(identity, {
+        ...p,
+        isSpeaking: this.activeSpeakerIdentities.has(identity)
+      });
+    }
+    this.emit('activeSpeakersChanged', identities);
   }
 
   addMockParticipant(participant: RemoteMediaParticipant): void {

@@ -60,7 +60,7 @@ export default function EmptyState({
           {secondaryActionTitle && onSecondaryAction ? (
             <Button
               title={secondaryActionTitle}
-              variant="outline"
+              variant="secondary"
               size="sm"
               onPress={onSecondaryAction}
               testID={secondaryActionTestID}

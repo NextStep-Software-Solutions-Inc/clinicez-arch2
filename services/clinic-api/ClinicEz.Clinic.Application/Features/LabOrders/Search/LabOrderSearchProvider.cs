@@ -7,6 +7,7 @@ using ClinicEz.Clinic.Domain.Constants;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Search;
 using Microsoft.EntityFrameworkCore;
 
@@ -58,7 +59,7 @@ public sealed class LabOrderSearchProvider : ISearchProvider
             var (badgeText, badgeVariant) = ResolveBadge(o);
             var testsSummary = o.Items.Count > 0
                 ? string.Join(", ", o.Items.Select(i => i.TestName))
-                : (o.ClinicalDiagnosis ?? "Routine Lab Panel");
+                : (MarkdownTextHelper.ToSingleLinePlainTextOrNull(o.ClinicalDiagnosis) ?? "Routine Lab Panel");
 
             if (testsSummary.Length > 40)
             {

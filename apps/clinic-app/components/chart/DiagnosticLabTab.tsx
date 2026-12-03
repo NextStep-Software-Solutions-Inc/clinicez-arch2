@@ -1,7 +1,12 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { View, StyleSheet, ScrollView, Pressable, TextInput } from 'react-native';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { View, StyleSheet, ScrollView, Pressable, Platform, type LayoutChangeEvent } from 'react-native';
 import { theme } from '../../constants/theme';
-import { ThemedText, Badge, Icon, EmptyState, Button, Modal, Input } from '../ui';
+import { useBreakpoint } from '../../utils/useBreakpoint';
+import { ThemedText, Badge, Icon, EmptyState, Modal, Input } from '../ui';
+import Chip from '../ui/Chip';
+import Button from '../ui/Button';
+import MarkdownText from '../ui/MarkdownText';
+import { stripMarkdownSingleLine } from '../../utils/markdown';
 import { notify } from '@utils/feedback';
 import { clinicService } from '../../services/clinicService';
 import { openDocument } from '../../services/documentOpener';
@@ -10,6 +15,7 @@ import { LabOrderStageChip } from '../interop/InteropBadges';
 import { PERMISSIONS } from '../../constants/permissions';
 import { useAuth, usePermission } from '../../context/AuthContext';
 import { useStaff } from '../../context/StaffContext';
+import { groupLabAnalyteTrends } from '@shared/safe';
 import type {
   ClinicPatient,
   ClinicLabOrderRecord,
@@ -25,6 +31,7 @@ export interface DiagnosticLabTabProps {
   onAttachExternalResult?: (orderId: string) => void;
   onAttachExternalLab?: (orderId: string) => void;
   onOrderDiagnostic?: () => void;
+  onViewLabTrends?: () => void;
   onAcknowledgePanic?: (orderId: string, readbackNotes: string) => Promise<void>;
   onRefreshChart?: () => void;
 }
@@ -74,9 +81,71 @@ export default function DiagnosticLabTab({
   onAttachExternalResult,
   onAttachExternalLab,
   onOrderDiagnostic,
+  onViewLabTrends,
   onAcknowledgePanic,
   onRefreshChart,
 }: DiagnosticLabTabProps) {
+  const { isCompact } = useBreakpoint();
+  const hasLabTrends = useMemo(
+    () => groupLabAnalyteTrends({ clinicLabOrders: labOrders }, { minPoints: 1 }).length > 0,
+    [labOrders]
+  );
+  const [topBarWidth, setTopBarWidth] = useState(0);
+  const [filterScrollMetrics, setFilterScrollMetrics] = useState({
+    scrollX: 0,
+    viewportWidth: 0,
+    contentWidth: 0,
+  });
+
+  const handleTopBarLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextWidth = Math.round(event.nativeEvent.layout.width);
+    if (nextWidth > 0 && Math.abs(nextWidth - topBarWidth) > 2) {
+      setTopBarWidth(nextWidth);
+    }
+  }, [topBarWidth]);
+
+  const handleFilterViewportLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextWidth = Math.round(event.nativeEvent.layout.width);
+    if (nextWidth <= 0) return;
+    setFilterScrollMetrics((prev) =>
+      Math.abs(prev.viewportWidth - nextWidth) < 2 ? prev : { ...prev, viewportWidth: nextWidth }
+    );
+  }, []);
+
+  const handleFilterContentSize = useCallback((width: number) => {
+    const nextWidth = Math.round(width);
+    if (nextWidth <= 0) return;
+    setFilterScrollMetrics((prev) =>
+      Math.abs(prev.contentWidth - nextWidth) < 2 ? prev : { ...prev, contentWidth: nextWidth }
+    );
+  }, []);
+
+  const handleFilterScroll = useCallback((event: any) => {
+    const nextX = Math.max(0, Math.round(event?.nativeEvent?.contentOffset?.x ?? 0));
+    setFilterScrollMetrics((prev) =>
+      Math.abs(prev.scrollX - nextX) < 2 ? prev : { ...prev, scrollX: nextX }
+    );
+  }, []);
+
+  const isNarrowTopBar = isCompact || (topBarWidth > 0 && topBarWidth < 600);
+  const canScrollFiltersLeft = filterScrollMetrics.scrollX > 4;
+  const canScrollFiltersRight =
+    filterScrollMetrics.contentWidth > filterScrollMetrics.viewportWidth + 4 &&
+    filterScrollMetrics.contentWidth - filterScrollMetrics.viewportWidth - filterScrollMetrics.scrollX > 4;
+  const filterFadeMask =
+    Platform.OS === 'web'
+      ? canScrollFiltersLeft && canScrollFiltersRight
+        ? 'linear-gradient(to right, transparent 0, black 22px, black calc(100% - 22px), transparent 100%)'
+        : canScrollFiltersRight
+          ? 'linear-gradient(to right, black 0, black calc(100% - 22px), transparent 100%)'
+          : canScrollFiltersLeft
+            ? 'linear-gradient(to right, transparent 0, black 22px, black 100%)'
+            : undefined
+      : undefined;
+  const filterFadeStyle = filterFadeMask
+    ? ({ maskImage: filterFadeMask, WebkitMaskImage: filterFadeMask } as Record<string, unknown>)
+    : null;
+
   const { user } = useAuth();
   const staffCtx = useStaff();
   const currentStaff = staffCtx?.current || (staffCtx as any)?.currentStaff;
@@ -203,7 +272,7 @@ export default function DiagnosticLabTab({
                     Order #{pOrder.orderNumber} • Reported: {new Date(pOrder.panicAlertTriggeredAt || pOrder.orderDate).toLocaleString()}
                   </ThemedText>
                   {pOrder.criticalFindings ? (
-                    <ThemedText variant="captionBold" color={theme.colors.emergencyText} style={{ marginTop: 2 }}>
+                    <ThemedText variant="smallBold" color={theme.colors.emergencyText} style={{ marginTop: 2 }}>
                       Critical Findings: {pOrder.criticalFindings}
                     </ThemedText>
                   ) : null}
@@ -212,7 +281,7 @@ export default function DiagnosticLabTab({
               <Button
                 variant="danger"
                 size="xs"
-                icon="checkCircle"
+                icon="phone"
                 title="Acknowledge & Document Verbal Readback"
                 onPress={() => handleOpenPanicModal(pOrder)}
                 style={styles.acknowledgeBtn}
@@ -225,104 +294,106 @@ export default function DiagnosticLabTab({
       {/* ========================================================================= */}
       {/* FILTER BUTTONS & ACTION BAR                                               */}
       {/* ========================================================================= */}
-      <View style={styles.topBar}>
-        <View style={styles.filterScrollWrap}>
+      <View
+        onLayout={handleTopBarLayout}
+        style={[styles.topBar, isNarrowTopBar && styles.topBarCompact]}
+      >
+        <View
+          onLayout={handleFilterViewportLayout}
+          style={[
+            styles.filterScrollWrap,
+            isNarrowTopBar && styles.filterScrollWrapCompact,
+            filterFadeStyle,
+          ]}
+        >
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
+            onScroll={handleFilterScroll}
+            onContentSizeChange={handleFilterContentSize}
+            scrollEventThrottle={16}
             style={styles.filterScroll}
             contentContainerStyle={styles.filterRow}
           >
-            <Pressable
+            <Chip
+              label={`All Orders (${labOrders.length})`}
+              selected={selectedFilter === 'ALL'}
+              tone="primary"
+              size="sm"
               onPress={() => setSelectedFilter('ALL')}
-              style={[styles.filterBtn, selectedFilter === 'ALL' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'ALL' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                All Orders ({labOrders.length})
-              </ThemedText>
-            </Pressable>
-            <Pressable
+            />
+            <Chip
+              label="Pending"
+              selected={selectedFilter === 'PENDING'}
+              tone="primary"
+              size="sm"
               onPress={() => setSelectedFilter('PENDING')}
-              style={[styles.filterBtn, selectedFilter === 'PENDING' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'PENDING' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                Pending
-              </ThemedText>
-            </Pressable>
-            <Pressable
+            />
+            <Chip
+              label="Completed"
+              selected={selectedFilter === 'COMPLETED'}
+              tone="primary"
+              size="sm"
               onPress={() => setSelectedFilter('COMPLETED')}
-              style={[styles.filterBtn, selectedFilter === 'COMPLETED' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'COMPLETED' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                Completed
-              </ThemedText>
-            </Pressable>
-            <Pressable
+            />
+            <Chip
+              label="External Reports"
+              selected={selectedFilter === 'EXTERNAL'}
+              tone="primary"
+              size="sm"
               onPress={() => setSelectedFilter('EXTERNAL')}
-              style={[styles.filterBtn, selectedFilter === 'EXTERNAL' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'EXTERNAL' ? theme.colors.primaryDark : theme.colors.textSecondary}
-              >
-                External Reports
-              </ThemedText>
-            </Pressable>
-            <Pressable
+            />
+            <Chip
+              label={`Critical / Panic (${activePanicOrders.length})`}
+              selected={selectedFilter === 'PANIC'}
+              tone={activePanicOrders.length > 0 || selectedFilter === 'PANIC' ? 'danger' : 'primary'}
+              size="sm"
               onPress={() => setSelectedFilter('PANIC')}
-              style={[styles.filterBtn, selectedFilter === 'PANIC' && styles.filterBtn_active]}
-            >
-              <ThemedText
-                variant="captionBold"
-                numberOfLines={1}
-                color={selectedFilter === 'PANIC' ? theme.colors.emergencyText : theme.colors.textSecondary}
-              >
-                Critical / Panic ({activePanicOrders.length})
-              </ThemedText>
-            </Pressable>
+            />
           </ScrollView>
         </View>
 
-        {canOrderDiagnostic ? (
-          <Button
-            testID="order-diagnostic-button"
-            variant="primary"
-            size="sm"
-            icon="plus"
-            title="Order Diagnostic"
-            numberOfLines={1}
-            onPress={() => onOrderDiagnostic?.()}
-            style={styles.orderDiagnosticBtn}
-          />
-        ) : isDoctor && (user ? hasLabOrdersWrite : true) && !hasPrcLicense ? (
-          <Pressable
-            testID="order-diagnostic-prc-required"
-            accessibilityRole="button"
-            accessibilityLabel="PRC License Required to order diagnostics"
-            onPress={() => {
-              notify.warning('Physicians must have a registered PRC license number on file to issue diagnostic orders.');
-            }}
-            style={styles.orderDiagnosticBtn_disabled}
-          >
-            <Icon name="alert" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
-            <ThemedText variant="captionBold" numberOfLines={1} color={theme.colors.emergencyText}>
-              PRC License Required
-            </ThemedText>
-          </Pressable>
-        ) : null}
+        <View style={styles.topBarActions}>
+          {onViewLabTrends && hasLabTrends ? (
+            <Button
+              testID="lab-trends-button"
+              variant="secondary"
+              size="sm"
+              icon="chart"
+              rightIcon="arrowRight"
+              title="Lab Trends"
+              accessibilityLabel="View quantitative lab trends"
+              onPress={onViewLabTrends}
+              style={styles.orderDiagnosticBtn}
+            />
+          ) : null}
+
+          {canOrderDiagnostic ? (
+            <Button
+              testID="order-diagnostic-button"
+              variant="primary"
+              size="sm"
+              icon="plus"
+              title="Order Diagnostic"
+              numberOfLines={1}
+              onPress={() => onOrderDiagnostic?.()}
+              style={styles.orderDiagnosticBtn}
+            />
+          ) : isDoctor && (user ? hasLabOrdersWrite : true) && !hasPrcLicense ? (
+            <Button
+              testID="order-diagnostic-prc-required"
+              variant="dangerOutline"
+              size="sm"
+              icon="alert"
+              title="PRC License Required"
+              accessibilityLabel="PRC License Required to order diagnostics"
+              onPress={() => {
+                notify.warning('Physicians must have a registered PRC license number on file to issue diagnostic orders.');
+              }}
+              style={styles.orderDiagnosticBtn}
+            />
+          ) : null}
+        </View>
       </View>
 
       {/* ========================================================================= */}
@@ -343,18 +414,18 @@ export default function DiagnosticLabTab({
                       <ThemedText variant="bodyBold" color={theme.colors.text}>
                         Order #{order.orderNumber}
                       </ThemedText>
-                      <ThemedText variant="caption" color={theme.colors.textMuted}>
+                      <ThemedText variant="small" color={theme.colors.textMuted}>
                         {new Date(order.orderDate).toLocaleDateString()}
                       </ThemedText>
                       {order.orderedByDoctorName ? (
-                        <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                        <ThemedText variant="small" color={theme.colors.textSecondary}>
                           • Dr. {order.orderedByDoctorName}
                         </ThemedText>
                       ) : null}
                     </View>
                     {order.clinicalDiagnosis ? (
-                      <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                        Diagnosis: {order.clinicalDiagnosis}
+                      <ThemedText variant="small" color={theme.colors.textSecondary}>
+                        Diagnosis: {stripMarkdownSingleLine(order.clinicalDiagnosis)}
                       </ThemedText>
                     ) : null}
                   </View>
@@ -364,7 +435,19 @@ export default function DiagnosticLabTab({
                       <Badge label="Panic Value" variant="emergency" size="sm" icon="emergency" />
                     ) : null}
                     <Badge
-                      label={order.status === 'SpecimenCollected' ? 'Specimen Collected' : order.status}
+                      label={
+                        order.status === 'CompletedWithExternalReport'
+                          ? 'Completed (External)'
+                          : order.status === 'SpecimenCollected'
+                          ? 'Specimen Collected'
+                          : order.status === 'ResultsReceived'
+                          ? 'Results Received'
+                          : order.status === 'InTesting'
+                          ? 'In Testing'
+                          : order.status === 'SentToLab'
+                          ? 'Sent to Lab'
+                          : order.status
+                      }
                       variant={isCompleted ? 'success' : order.status === 'SpecimenCollected' ? 'info' : order.status === 'Draft' ? 'neutral' : 'info'}
                       size="sm"
                     />
@@ -374,14 +457,14 @@ export default function DiagnosticLabTab({
 
                 {/* Test Items */}
                 <View style={styles.itemsBlock}>
-                  <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                  <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
                     Ordered Diagnostics:
                   </ThemedText>
                   <View style={styles.testChipsRow}>
                     {(order.items || []).map((item: any) => {
                       return (
                         <View key={item.id || item.testName} style={styles.testChip}>
-                          <ThemedText variant="captionBold" color={theme.colors.text}>
+                          <ThemedText variant="smallBold" color={theme.colors.text}>
                             {item.testName}
                           </ThemedText>
                           {item.category ? (
@@ -400,19 +483,24 @@ export default function DiagnosticLabTab({
                   <View style={styles.resultsBlock}>
                     <View style={styles.resultBanner}>
                       <Icon name="checkCircle" size={14} color={theme.colors.successText} />
-                      <ThemedText variant="captionBold" color={theme.colors.successText}>
+                      <ThemedText variant="smallBold" color={theme.colors.successText}>
                         Results Verified & Available
                       </ThemedText>
                       {order.verifiedByPathologist ? (
-                        <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                        <ThemedText variant="small" color={theme.colors.textSecondary}>
                           • Pathologist: {order.verifiedByPathologist}
                         </ThemedText>
                       ) : null}
                     </View>
                     {order.pathologistImpression ? (
-                      <ThemedText variant="caption" color={theme.colors.text} style={{ marginTop: 2 }}>
-                        Impression: {order.pathologistImpression}
-                      </ThemedText>
+                      <View style={styles.impressionBlock}>
+                        <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+                          Impression:
+                        </ThemedText>
+                        <MarkdownText size="small" compact>
+                          {order.pathologistImpression}
+                        </MarkdownText>
+                      </View>
                     ) : null}
                   </View>
                 ) : null}
@@ -420,9 +508,9 @@ export default function DiagnosticLabTab({
                 {/* Actions */}
                 <View style={styles.orderFooter}>
                   <Button
-                    variant="outline"
+                    variant="secondary"
                     size="xs"
-                    icon="file"
+                    icon="qrCode"
                     title="View Lab Slip & QR"
                     onPress={() => handleSlipAction(order)}
                   />
@@ -430,7 +518,7 @@ export default function DiagnosticLabTab({
                   {!isCompleted && order.status !== 'Cancelled' ? (
                     <Button
                       testID={`attach-external-result-${order.id}`}
-                      variant="outline"
+                      variant="secondary"
                       size="xs"
                       icon="upload"
                       title="Attach External Result"
@@ -453,7 +541,7 @@ export default function DiagnosticLabTab({
                     <Button
                       variant="dangerOutline"
                       size="xs"
-                      icon="checkCircle"
+                      icon="phone"
                       title="Document Readback"
                       onPress={() => handleOpenPanicModal(order)}
                     />
@@ -474,49 +562,46 @@ export default function DiagnosticLabTab({
       {/* ========================================================================= */}
       {/* VERBAL READBACK ACKNOWLEDGMENT MODAL                                      */}
       {/* ========================================================================= */}
-      <Modal raw visible={panicModalVisible} transparent animationType="fade" onClose={() => setPanicModalVisible(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
-            <View style={styles.modalHeader}>
-              <Icon name="emergency" size={theme.sizes.iconMd} color={theme.colors.emergencyText} />
-              <ThemedText variant="h3" color={theme.colors.text}>
-                Verbal Readback Acknowledgment
-              </ThemedText>
-            </View>
-
-            <ThemedText variant="body" color={theme.colors.textSecondary} style={{ marginBottom: theme.spacing.sm }}>
-              Order #{targetPanicOrder?.orderNumber} contains critical panic findings that require clinician verbal confirmation with the reporting pathologist / laboratory technician.
-            </ThemedText>
-
-            <ThemedText variant="captionBold" color={theme.colors.text} style={{ marginBottom: 4 }}>
-              Verbal Readback Verification Notes:
-            </ThemedText>
-            <TextInput
-              style={styles.readbackInput}
-              multiline
-              numberOfLines={3}
-              value={readbackNotes}
-              onChangeText={setReadbackNotes}
-              placeholder="Document verbal readback details, clinician name, time, and patient action taken..."
-              placeholderTextColor={theme.colors.textMuted}
+      <Modal
+        visible={panicModalVisible}
+        onClose={() => setPanicModalVisible(false)}
+        title="Critical Value Verbal Readback"
+        subtitle="Document direct laboratory confirmation and immediate action"
+        maxWidth={500}
+        footer={
+          <View style={styles.modalActions}>
+            <Button
+              title="Cancel"
+              variant="outline"
+              onPress={() => setPanicModalVisible(false)}
+              disabled={submittingPanic}
             />
-
-            <View style={styles.modalActions}>
-              <Button
-                title="Cancel"
-                variant="ghost"
-                onPress={() => setPanicModalVisible(false)}
-                disabled={submittingPanic}
-              />
-              <Button
-                title={submittingPanic ? 'Recording...' : 'Confirm Verbal Readback'}
-                variant="primary"
-                onPress={handleConfirmPanic}
-                loading={submittingPanic}
-              />
-            </View>
+            <Button
+              title={submittingPanic ? 'Recording...' : 'Confirm Verbal Readback'}
+              variant="danger"
+              icon="phone"
+              onPress={handleConfirmPanic}
+              loading={submittingPanic}
+              disabled={submittingPanic}
+            />
           </View>
+        }
+      >
+        <View style={styles.panicModalNotice}>
+          <Icon name="emergency" size={theme.sizes.iconMd} color={theme.colors.emergencyText} />
+          <ThemedText variant="body" color={theme.colors.emergencyText} style={styles.panicModalNoticeText}>
+            Order #{targetPanicOrder?.orderNumber} contains critical panic findings that require clinician verbal confirmation with the reporting pathologist / laboratory technician.
+          </ThemedText>
         </View>
+
+        <Input
+          label="Verbal Readback Verification Notes"
+          multiline
+          numberOfLines={3}
+          value={readbackNotes}
+          onChangeText={setReadbackNotes}
+          placeholder="Document verbal readback details, clinician name, time, and patient action taken..."
+        />
       </Modal>
 
       {/* Attach External Lab Result Modal */}
@@ -568,12 +653,12 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   filterScrollWrap: {
-    flexDirection: 'row',
     flex: 1,
     minWidth: 0,
+    overflow: 'hidden',
   },
   filterScroll: {
-    flexGrow: 0,
+    width: '100%',
     flexShrink: 1,
     minWidth: 0,
     maxWidth: '100%',
@@ -620,17 +705,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    paddingBottom: 4,
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    paddingBottom: 6,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.borderLight,
   },
   orderHeaderLeft: {
     flex: 1,
+    minWidth: 180,
+    maxWidth: '100%',
     gap: 2,
   },
   orderHeaderRight: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    maxWidth: '100%',
     gap: theme.spacing.xs,
   },
   orderNumberRow: {
@@ -680,43 +771,26 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: theme.colors.borderLight,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: theme.colors.overlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: theme.spacing.md,
-  },
-  modalBox: {
-    width: '100%',
-    maxWidth: 480,
-    maxHeight: '95%',
-    overflow: 'hidden',
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radii.md,
-    padding: theme.spacing.md,
-    gap: theme.spacing.sm,
-  },
-  modalHeader: {
+  panicModalNotice: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-  },
-  readbackInput: {
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderColor: theme.colors.border,
-    borderWidth: 1,
-    borderRadius: theme.radii.sm,
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+    backgroundColor: theme.colors.emergencyBg,
+    borderColor: theme.colors.emergencyBorder,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.md,
     padding: theme.spacing.sm,
-    color: theme.colors.text,
-    minHeight: 80,
-    textAlignVertical: 'top',
+  },
+  panicModalNoticeText: {
+    flex: 1,
+    minWidth: 0,
   },
   modalActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     justifyContent: 'flex-end',
     gap: theme.spacing.sm,
-    marginTop: theme.spacing.xs,
   },
   topBar: {
     flexDirection: 'row',
@@ -728,21 +802,22 @@ const styles = StyleSheet.create({
     width: '100%',
     minWidth: 0,
   },
-  orderDiagnosticBtn: {
-    flexShrink: 0,
+  topBarCompact: {
+    flexWrap: 'wrap',
   },
-  orderDiagnosticBtn_disabled: {
+  filterScrollWrapCompact: {
+    flexBasis: '100%',
+    width: '100%',
+  },
+  topBarActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexShrink: 0,
+    flexWrap: 'wrap',
     gap: theme.spacing.xs,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radii.sm,
-    minHeight: theme.sizes.controlSm,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: theme.colors.emergencyBorder,
+    flexShrink: 0,
+  },
+  orderDiagnosticBtn: {
+    flexShrink: 0,
   },
   modalContent: {
     padding: theme.spacing.md,
@@ -759,22 +834,28 @@ const styles = StyleSheet.create({
   fieldBlock: {
     gap: 6,
   },
+  impressionBlock: {
+    marginTop: theme.spacing.xs,
+    gap: theme.spacing.xs,
+  },
   classificationRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 8,
-    marginTop: 4,
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.xs,
   },
   formatChipRow: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
   },
   formatChip: {
     paddingVertical: 4,
     paddingHorizontal: 10,
     borderRadius: theme.radii.sm,
     backgroundColor: theme.colors.surface,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
   },
   formatChip_active: {
@@ -782,15 +863,16 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.primaryBorder,
   },
   pickedFileBox: {
-    gap: 4,
+    gap: theme.spacing.xs,
   },
   pickedFileCard: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: theme.spacing.sm,
     backgroundColor: theme.colors.surface,
-    borderWidth: 1,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.primaryBorder,
     borderRadius: theme.radii.md,
     gap: theme.spacing.sm,
@@ -800,10 +882,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.sm,
     flex: 1,
+    minWidth: 0,
+  },
+  pickedFileTextCol: {
+    flex: 1,
+    minWidth: 0,
   },
   pickedFileActions: {
     flexDirection: 'row',
-    gap: 6,
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs + 2,
   },
   pickFileBtn: {
     alignItems: 'center',
@@ -826,18 +914,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.primaryBorder,
     marginBottom: theme.spacing.sm,
-  },
-  orderSelectChip: {
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: theme.radii.sm,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
-  },
-  orderSelectChip_active: {
-    backgroundColor: theme.colors.primarySubtle,
-    borderColor: theme.colors.primaryBorder,
   },
   specimenCollectedBlock: {
     flexDirection: 'row',
@@ -963,10 +1039,10 @@ export function AttachExternalLabModal({
           <View style={styles.orderSummaryBox}>
             <Icon name="lab" size={16} color={theme.colors.primaryDark} />
             <View style={{ flex: 1 }}>
-              <ThemedText variant="captionBold" color={theme.colors.text}>
+              <ThemedText variant="bodyBold" color={theme.colors.text}>
                 Requisition #{activeTargetOrder.orderNumber}
               </ThemedText>
-              <ThemedText variant="caption" color={theme.colors.textSecondary}>
+              <ThemedText variant="small" color={theme.colors.textSecondary}>
                 {(activeTargetOrder.items || []).map((i: any) => i.testName).join(', ') || 'Diagnostic Panel'}
               </ThemedText>
             </View>
@@ -975,26 +1051,19 @@ export function AttachExternalLabModal({
 
         {!orderId && pendingOrders.length > 1 ? (
           <View style={{ marginBottom: theme.spacing.sm }}>
-            <ThemedText variant="captionBold" color={theme.colors.textSecondary} style={{ marginBottom: 4 }}>
+            <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={{ marginBottom: 4 }}>
               Select Requisition to Attach to:
             </ThemedText>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
               {pendingOrders.map((o) => (
-                <Pressable
+                <Chip
                   key={o.id}
+                  label={`#${o.orderNumber}`}
+                  selected={(selectedOrderId || activeTargetOrder?.id) === o.id}
+                  tone="primary"
+                  size="sm"
                   onPress={() => setSelectedOrderId(o.id)}
-                  style={[
-                    styles.orderSelectChip,
-                    (selectedOrderId || activeTargetOrder?.id) === o.id && styles.orderSelectChip_active,
-                  ]}
-                >
-                  <ThemedText
-                    variant="captionBold"
-                    color={(selectedOrderId || activeTargetOrder?.id) === o.id ? theme.colors.primaryDark : theme.colors.textSecondary}
-                  >
-                    #{o.orderNumber}
-                  </ThemedText>
-                </Pressable>
+                />
               ))}
             </View>
           </View>
@@ -1004,14 +1073,15 @@ export function AttachExternalLabModal({
           EXTERNAL LABORATORY DETAILS
         </ThemedText>
         <Input
-          label="Diagnostic Laboratory Name *"
+          label="Diagnostic Laboratory Name"
+          required
           value={labName}
           onChangeText={setLabName}
           placeholder="e.g. Hi-Precision Diagnostics / St. Luke's"
         />
 
         <View style={styles.fieldBlock}>
-          <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
+          <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
             Result File Attachment * (PDF, JPEG, PNG)
           </ThemedText>
           {pickedFile ? (
@@ -1023,7 +1093,7 @@ export function AttachExternalLabModal({
                     size={theme.sizes.iconMd}
                     color={theme.colors.primary}
                   />
-                  <View style={{ flex: 1 }}>
+                  <View style={styles.pickedFileTextCol}>
                     <ThemedText variant="bodyBold" color={theme.colors.text} numberOfLines={1}>
                       {pickedFile.name}
                     </ThemedText>
@@ -1035,7 +1105,7 @@ export function AttachExternalLabModal({
                 </View>
                 <View style={styles.pickedFileActions}>
                   <Button
-                    variant="outline"
+                    variant="secondary"
                     size="xs"
                     title="Change"
                     disabled={picking || saving}
@@ -1057,21 +1127,14 @@ export function AttachExternalLabModal({
                 </ThemedText>
                 <View style={styles.formatChipRow}>
                   {(['PDF', 'Photo'] as const).map((fmt) => (
-                    <Pressable
+                    <Chip
                       key={fmt}
-                      style={[
-                        styles.formatChip,
-                        docType === fmt && styles.formatChip_active,
-                      ]}
+                      label={fmt === 'PDF' ? 'Official PDF' : 'Scanned Photo'}
+                      selected={docType === fmt}
+                      tone="primary"
+                      size="sm"
                       onPress={() => setDocType(fmt)}
-                    >
-                      <ThemedText
-                        variant="captionBold"
-                        color={docType === fmt ? theme.colors.primaryDark : theme.colors.textSecondary}
-                      >
-                        {fmt === 'PDF' ? 'Official PDF' : 'Scanned Photo'}
-                      </ThemedText>
-                    </Pressable>
+                    />
                   ))}
                 </View>
               </View>

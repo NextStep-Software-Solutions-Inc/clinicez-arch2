@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   View,
   StyleSheet,
@@ -8,7 +8,7 @@ import {
   TextStyle,
 } from 'react-native';
 import { theme } from '../../constants/theme';
-import { ThemedText, Icon, Badge } from '@ui';
+import { ThemedText, Icon, Button } from '@ui';
 import { AvailableSlotItem } from '../../services/clinicService';
 import { useDoctorAvailability } from './useDoctorAvailability';
 
@@ -17,8 +17,10 @@ export interface SlotPickerProps {
   date: string; // YYYY-MM-DD
   selectedSlot?: string; // e.g. "09:00" or "09:00:00"
   onSelectSlot: (slot: AvailableSlotItem) => void;
+  onSlotsLoaded?: (slots: AvailableSlotItem[]) => void;
   interval?: number;
   disabled?: boolean;
+  headerTitle?: string;
 }
 
 function formatSlotTime(timeStr: string): string {
@@ -39,8 +41,10 @@ export const SlotPicker: React.FC<SlotPickerProps> = ({
   date,
   selectedSlot,
   onSelectSlot,
+  onSlotsLoaded,
   interval = 30,
   disabled = false,
+  headerTitle = 'Available Appointment Slots',
 }) => {
   const { slots, isOnDuty, nonAvailabilityReason, loading, error, refresh } =
     useDoctorAvailability({
@@ -49,6 +53,15 @@ export const SlotPicker: React.FC<SlotPickerProps> = ({
       interval,
       enabled: !!doctorId && !!date,
     });
+
+  const onSlotsLoadedRef = useRef(onSlotsLoaded);
+  onSlotsLoadedRef.current = onSlotsLoaded;
+
+  useEffect(() => {
+    if (!loading && !error && doctorId && date && onSlotsLoadedRef.current) {
+      onSlotsLoadedRef.current(slots);
+    }
+  }, [loading, error, doctorId, date, slots]);
 
   const groupedSlots = useMemo(() => {
     const morning: AvailableSlotItem[] = [];
@@ -81,54 +94,78 @@ export const SlotPicker: React.FC<SlotPickerProps> = ({
     );
   }
 
+  const headerNode = (
+    <View style={styles.headerRow}>
+      <ThemedText variant="smallBold" style={styles.headerLabel}>
+        {headerTitle}
+      </ThemedText>
+      <Button
+        size="xs"
+        variant="ghost"
+        icon="refresh"
+        iconOnly
+        accessibilityLabel="Refresh available slots"
+        onPress={refresh}
+      />
+    </View>
+  );
+
   if (loading && slots.length === 0) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="small" color={theme.colors.primary} />
-        <ThemedText variant="small" style={styles.loadingText}>
-          Checking physician schedule and available slots...
-        </ThemedText>
+      <View style={styles.container}>
+        {headerNode}
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="small" color={theme.colors.primary} />
+          <ThemedText variant="small" style={styles.loadingText}>
+            Checking physician schedule and available slots...
+          </ThemedText>
+        </View>
       </View>
     );
   }
 
   if (error) {
     return (
-      <View style={styles.errorContainer}>
-        <Icon name="alertCircle" size={theme.sizes.iconMd} color={theme.colors.emergency} />
-        <ThemedText variant="small" style={styles.errorText}>
-          {error}
-        </ThemedText>
-        <Pressable style={styles.retryButton} onPress={refresh}>
-          <ThemedText variant="smallBold" style={styles.retryButtonText}>
-            Retry
+      <View style={styles.container}>
+        {headerNode}
+        <View style={styles.errorContainer}>
+          <Icon name="alertCircle" size={theme.sizes.iconMd} color={theme.colors.emergency} />
+          <ThemedText variant="small" style={styles.errorText}>
+            {error}
           </ThemedText>
-        </Pressable>
+          <Button size="xs" variant="dangerOutline" title="Retry" onPress={refresh} />
+        </View>
       </View>
     );
   }
 
   if (!isOnDuty) {
     return (
-      <View style={styles.offDutyContainer}>
-        <Icon name="calendar" size={theme.sizes.iconMd} color={theme.colors.urgent} />
-        <ThemedText variant="bodyBold" style={styles.offDutyTitle}>
-          Doctor is not on duty
-        </ThemedText>
-        <ThemedText variant="small" style={styles.offDutyReason}>
-          {nonAvailabilityReason || 'No scheduled consultation hours for this date.'}
-        </ThemedText>
+      <View style={styles.container}>
+        {headerNode}
+        <View style={styles.offDutyContainer}>
+          <Icon name="calendar" size={theme.sizes.iconMd} color={theme.colors.urgent} />
+          <ThemedText variant="bodyBold" style={styles.offDutyTitle}>
+            Doctor is not on duty
+          </ThemedText>
+          <ThemedText variant="small" style={styles.offDutyReason}>
+            {nonAvailabilityReason || 'No scheduled consultation hours for this date.'}
+          </ThemedText>
+        </View>
       </View>
     );
   }
 
   if (slots.length === 0) {
     return (
-      <View style={styles.emptyContainer}>
-        <Icon name="calendar" size={theme.sizes.iconMd} color={theme.colors.textMuted} />
-        <ThemedText variant="small" style={styles.emptyText}>
-          No slots found for this date.
-        </ThemedText>
+      <View style={styles.container}>
+        {headerNode}
+        <View style={styles.emptyContainer}>
+          <Icon name="calendar" size={theme.sizes.iconMd} color={theme.colors.textMuted} />
+          <ThemedText variant="small" style={styles.emptyText}>
+            No slots found for this date.
+          </ThemedText>
+        </View>
       </View>
     );
   }
@@ -152,8 +189,8 @@ export const SlotPicker: React.FC<SlotPickerProps> = ({
 
             let chipStyle: ViewStyle = styles.slotChipAvailable;
             let textStyle: TextStyle = styles.slotTextAvailable;
-            let badgeText: string | null = null;
-            let badgeVariant: 'warning' | 'emergency' | 'neutral' = 'neutral';
+            let statusSubLabel: string | null = null;
+            let subLabelColor: string = theme.colors.textMuted;
 
             if (isSelected) {
               chipStyle = styles.slotChipSelected;
@@ -161,23 +198,23 @@ export const SlotPicker: React.FC<SlotPickerProps> = ({
             } else if (slot.status === 'Booked') {
               chipStyle = styles.slotChipBooked;
               textStyle = styles.slotTextBooked;
-              badgeText = 'Booked';
-              badgeVariant = 'neutral';
+              statusSubLabel = 'Booked';
+              subLabelColor = theme.colors.textMuted;
             } else if (slot.status === 'Break') {
               chipStyle = styles.slotChipBreak;
               textStyle = styles.slotTextBreak;
-              badgeText = 'Break';
-              badgeVariant = 'warning';
+              statusSubLabel = 'Break';
+              subLabelColor = theme.colors.warningText;
             } else if (slot.status === 'OnLeave') {
               chipStyle = styles.slotChipLeave;
               textStyle = styles.slotTextLeave;
-              badgeText = 'Leave';
-              badgeVariant = 'emergency';
+              statusSubLabel = 'Leave';
+              subLabelColor = theme.colors.emergencyText;
             } else if (slot.status === 'Past') {
               chipStyle = styles.slotChipPast;
               textStyle = styles.slotTextPast;
-              badgeText = 'Past';
-              badgeVariant = 'neutral';
+              statusSubLabel = 'Past';
+              subLabelColor = theme.colors.textLight;
             }
 
             return (
@@ -191,12 +228,14 @@ export const SlotPicker: React.FC<SlotPickerProps> = ({
                   !isAvailable && styles.slotChipDisabled,
                 ]}
               >
-                <ThemedText variant="smallBold" style={textStyle}>
+                <ThemedText variant="smallBold" style={textStyle} numberOfLines={1}>
                   {formatSlotTime(slot.startTime)}
                 </ThemedText>
-                {badgeText && !isSelected && (
-                  <Badge variant={badgeVariant} label={badgeText} size="sm" />
-                )}
+                {statusSubLabel && !isSelected ? (
+                  <ThemedText variant="caption" color={subLabelColor} style={styles.slotStatusLabel}>
+                    {statusSubLabel}
+                  </ThemedText>
+                ) : null}
               </Pressable>
             );
           })}
@@ -207,14 +246,7 @@ export const SlotPicker: React.FC<SlotPickerProps> = ({
 
   return (
     <View style={styles.container}>
-      <View style={styles.headerRow}>
-        <ThemedText variant="smallBold" style={styles.headerLabel}>
-          Available Appointment Slots
-        </ThemedText>
-        <Pressable onPress={refresh} style={styles.refreshIcon}>
-          <Icon name="refresh" size={theme.sizes.iconSm} color={theme.colors.primary} />
-        </Pressable>
-      </View>
+      {headerNode}
 
       {renderSlotGroup('Morning', groupedSlots.morning)}
       {renderSlotGroup('Afternoon', groupedSlots.afternoon)}
@@ -250,18 +282,24 @@ const styles = StyleSheet.create({
   slotGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: theme.spacing.sm,
+    gap: theme.spacing.xs,
   },
   slotChipBase: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: theme.spacing.xs,
+    minHeight: 38,
+    minWidth: 108,
+    flexGrow: 1,
+    flexBasis: '22%',
     borderRadius: theme.radii.md,
     borderWidth: theme.sizes.borderWidth,
     gap: theme.spacing.xs,
-    minWidth: 100,
+  },
+  slotStatusLabel: {
+    fontWeight: '600',
   },
   slotChipAvailable: {
     backgroundColor: theme.colors.surface,

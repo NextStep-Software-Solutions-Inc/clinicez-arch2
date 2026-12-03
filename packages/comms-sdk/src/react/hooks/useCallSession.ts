@@ -16,6 +16,7 @@ import type {
   RecordingConsentLoggedPayload
 } from '../../core/events/CommsEventEmitter';
 import { SegmentRecorder } from '../../core/media/SegmentRecorder';
+import { RecordingUploadBuffer } from '../../core/media/RecordingUploadBuffer';
 
 export function useCallSession(
   sessionId: string,
@@ -58,11 +59,35 @@ export function useCallSession(
   const [recordingDurationSeconds, setRecordingDurationSeconds] = useState<number>(0);
 
   const segmentRecorderRef = useRef<SegmentRecorder | null>(null);
+  const uploadBufferRef = useRef<RecordingUploadBuffer | null>(null);
   const recordingSessionIdRef = useRef<string | null>(null);
+  const nextSegmentIndexRef = useRef<number>(0);
+  const recordingStartedAtUtcRef = useRef<string | null>(null);
+  const isRecordingRef = useRef<boolean>(isRecording);
+  if (isRecording && !recordingStartedAtUtcRef.current) {
+    recordingStartedAtUtcRef.current = new Date().toISOString();
+  } else if (!isRecording) {
+    recordingStartedAtUtcRef.current = null;
+  }
+  isRecordingRef.current = isRecording;
+  const announcedParticipantsRef = useRef<
+    Map<
+      string,
+      {
+        name: string;
+        role?: 'Clinician' | 'Patient' | 'Staff' | 'Guest';
+        isVideoMirrored?: boolean;
+        isRecording?: boolean;
+        recordingStartedAtUtc?: string | null;
+      }
+    >
+  >(new Map());
   const isCameraEnabledRef = useRef<boolean>(isCameraEnabled);
   const isMicEnabledRef = useRef<boolean>(isMicEnabled);
   const isScreenSharingRef = useRef<boolean>(isScreenSharing);
   const prevSessionIdRef = useRef<string>(sessionId);
+  const optionsRef = useRef<UseCallSessionOptions | undefined>(options);
+  optionsRef.current = options;
 
   useEffect(() => {
     isCameraEnabledRef.current = isCameraEnabled;
@@ -95,6 +120,7 @@ export function useCallSession(
   useEffect(() => {
     if (prevSessionIdRef.current === sessionId) return;
     prevSessionIdRef.current = sessionId;
+    announcedParticipantsRef.current.clear();
     setStatus('in_waiting_room');
     setIsAdmitted(false);
     setError(null);
@@ -112,10 +138,21 @@ export function useCallSession(
     {
       identity: options?.participantIdentity ?? 'staff-current',
       name: options?.participantName ?? (options?.isDoctor === false ? 'Participant' : 'Dr. Clinician'),
+      role:
+        options?.participantRole ??
+        ((options?.isDoctor ?? true)
+          ? 'Clinician'
+          : (options?.participantIdentity ?? '').toLowerCase().startsWith('guest')
+            ? 'Guest'
+            : 'Patient'),
       isDoctor: options?.isDoctor ?? true,
       isCameraEnabled: options?.initialCameraEnabled ?? true,
       isMicEnabled: options?.initialMicEnabled ?? true,
+      isCameraActive: options?.initialCameraEnabled ?? true,
+      isMicActive: options?.initialMicEnabled ?? true,
+      isSpeaking: false,
       isScreenSharing: false,
+      status: 'In call',
       joinedAt: new Date(),
       isLocal: true
     }
@@ -133,17 +170,48 @@ export function useCallSession(
     return () => clearInterval(timer);
   }, [isRecording]);
 
-  // Segment recorder lifecycle
+  // Segment recorder lifecycle (uses optionsRef so inline onSegmentUploaded callbacks never restart SegmentRecorder on re-render)
   useEffect(() => {
+    const adapter = options?.mediaAdapter;
     if (isRecording) {
-      const adapter = options?.mediaAdapter;
       const stream = adapter?.getRecordingStream();
-      if (stream || options?.onSegmentUploaded) {
+      if (stream || optionsRef.current?.onSegmentUploaded) {
+        if (!uploadBufferRef.current) {
+          uploadBufferRef.current = new RecordingUploadBuffer({
+            uploadSegment: async (seg) => {
+              const uploader = optionsRef.current?.onSegmentUploaded;
+              if (uploader) {
+                await uploader({
+                  segmentIndex: seg.segmentIndex,
+                  durationMs: seg.durationMs,
+                  bytes: seg.bytes
+                });
+              }
+            }
+          });
+        }
+
         const recorder = new SegmentRecorder({
           timesliceMs: 10000,
+          startSegmentIndex: nextSegmentIndexRef.current,
           onSegmentReady: async (segment) => {
-            if (options?.onSegmentUploaded) {
-              await options.onSegmentUploaded({
+            nextSegmentIndexRef.current = Math.max(
+              nextSegmentIndexRef.current,
+              segment.segmentIndex + 1
+            );
+            const activeRecId = recordingSessionIdRef.current;
+            if (activeRecId && uploadBufferRef.current) {
+              await uploadBufferRef.current.enqueue({
+                sessionId: activeRecId,
+                segmentIndex: segment.segmentIndex,
+                durationMs: segment.durationMs,
+                bytes: segment.data
+              });
+              return;
+            }
+            const uploader = optionsRef.current?.onSegmentUploaded;
+            if (uploader) {
+              await uploader({
                 segmentIndex: segment.segmentIndex,
                 durationMs: segment.durationMs,
                 bytes: segment.data
@@ -161,42 +229,278 @@ export function useCallSession(
         segmentRecorderRef.current.stop().catch(() => {});
         segmentRecorderRef.current = null;
       }
+      adapter?.releaseRecordingStream?.();
     }
     return () => {
       if (segmentRecorderRef.current) {
         segmentRecorderRef.current.stop().catch(() => {});
         segmentRecorderRef.current = null;
       }
+      adapter?.releaseRecordingStream?.();
     };
-  }, [isRecording, options?.mediaAdapter, options?.onSegmentUploaded]);
+  }, [isRecording, options?.mediaAdapter]);
+
+  useEffect(() => {
+    return () => {
+      uploadBufferRef.current?.dispose();
+      uploadBufferRef.current = null;
+    };
+  }, []);
 
   // Wire up MediaAdapter tracks & remote participants if provided
   useEffect(() => {
     const adapter = options?.mediaAdapter;
     if (!adapter) return;
 
+    const resolveRemoteRole = (
+      identity: string
+    ): 'Clinician' | 'Patient' | 'Staff' | 'Guest' | undefined => {
+      const lower = (identity || '').toLowerCase();
+      if (
+        lower.startsWith('staff:') ||
+        lower.startsWith('staff-') ||
+        lower.startsWith('clinician:') ||
+        lower.startsWith('clinician-')
+      ) {
+        return 'Clinician';
+      }
+      if (lower.startsWith('guest:') || lower.startsWith('guest-')) {
+        return 'Guest';
+      }
+      if (lower.startsWith('patient:') || lower.startsWith('patient-')) {
+        return 'Patient';
+      }
+      return undefined;
+    };
+
+    const presenceTimers = new Set<ReturnType<typeof setTimeout>>();
+
+    const broadcastLocalPresence = (withRetry = false) => {
+      const opts = optionsRef.current;
+      if (!opts?.announcePresence || !adapter.sendDataMessage || !adapter.isConnected?.()) {
+        return;
+      }
+      const displayName = opts.participantName?.trim();
+      if (!displayName) return;
+      const localIdentity = opts.participantIdentity ?? 'staff-current';
+      const localIsDoctor = opts.isDoctor ?? true;
+      const localIdLower = localIdentity.toLowerCase();
+      const localIsGuest = localIdLower.startsWith('guest:') || localIdLower.startsWith('guest-');
+      const role: 'Clinician' | 'Patient' | 'Staff' | 'Guest' =
+        opts.participantRole ?? (localIsDoctor ? 'Clinician' : localIsGuest ? 'Guest' : 'Patient');
+
+      const sendOnce = () => {
+        if (!adapter.isConnected?.() || !adapter.sendDataMessage) return;
+        void adapter
+          .sendDataMessage(
+            JSON.stringify({
+              type: 'presence',
+              identity: localIdentity,
+              displayName,
+              role,
+              isVideoMirrored: Boolean(opts.isVideoMirrored),
+              isRecording: isRecordingRef.current,
+              recordingStartedAtUtc: recordingStartedAtUtcRef.current
+            })
+          )
+          .catch(() => {});
+      };
+
+      sendOnce();
+      if (withRetry) {
+        const timer = setTimeout(() => {
+          presenceTimers.delete(timer);
+          sendOnce();
+        }, 500);
+        presenceTimers.add(timer);
+      }
+    };
+
+    const syncParticipants = () => {
+      const opts = optionsRef.current;
+      const fallbackRemoteName =
+        opts?.remoteParticipantDisplayName ?? options?.remoteParticipantDisplayName;
+      const localIdentity = opts?.participantIdentity ?? 'staff-current';
+      const localIsDoctor = opts?.isDoctor ?? true;
+      const localIdLower = localIdentity.toLowerCase();
+      const localIsGuest = localIdLower.startsWith('guest:') || localIdLower.startsWith('guest-');
+      const localRole: 'Clinician' | 'Patient' | 'Staff' | 'Guest' =
+        opts?.participantRole ?? (localIsDoctor ? 'Clinician' : localIsGuest ? 'Guest' : 'Patient');
+      const localIsPatient = localRole === 'Patient';
+      const localSelfName =
+        opts?.participantName ?? (localIsDoctor === false ? 'Participant' : 'Dr. Clinician');
+      const normalizedSelfName = localSelfName.trim().toLowerCase();
+
+      const allRemoteSnapshots = adapter.getRemoteParticipants?.() || [];
+      const rawRemotes = allRemoteSnapshots.filter((rp) => rp.identity !== localIdentity);
+
+      const hasRemotePatient = rawRemotes.some((rp) => {
+        const lower = (rp.identity || '').toLowerCase();
+        return lower.startsWith('patient:') || lower.startsWith('patient-');
+      });
+
+      const clinicianBase =
+        opts?.clinicianDisplayName ||
+        (!localIsDoctor ? fallbackRemoteName : undefined) ||
+        'Clinician';
+      const patientBase =
+        opts?.patientDisplayName ||
+        (localIsDoctor ? fallbackRemoteName : undefined) ||
+        'Patient';
+
+      // First pass: resolve each remote's authentic name (LiveKit metadata -> E2EE presence -> prefix fallback)
+      const resolvedBases = rawRemotes.map((rp) => {
+        const announced = announcedParticipantsRef.current.get(rp.identity);
+        const role = announced?.role ?? resolveRemoteRole(rp.identity);
+        let baseName = rp.name?.trim();
+        let isExplicitName = Boolean(baseName && baseName !== 'Participant');
+        if (!isExplicitName) {
+          if (announced?.name) {
+            baseName = announced.name;
+            isExplicitName = true;
+          } else if (role === 'Clinician' || role === 'Staff') {
+            baseName = clinicianBase;
+          } else if (role === 'Guest') {
+            baseName =
+              hasRemotePatient || localIsPatient
+                ? `${patientBase} (Guest)`
+                : patientBase;
+          } else if (role === 'Patient') {
+            baseName = localIsGuest ? `${patientBase} (Patient App)` : patientBase;
+          } else {
+            baseName = fallbackRemoteName || 'Participant';
+          }
+        }
+        return { rp, role, baseName: baseName!, isExplicitName };
+      });
+
+      // Count name collisions across the entire room (including local self) so multi-role participants
+      // sharing the same real person's name (e.g. Wave Ambray as Staff + Patient + Guest) stay distinct
+      // and never collide with CallStage's self-name deduplication guard.
+      const roomNameCounts = new Map<string, number>();
+      if (normalizedSelfName) {
+        roomNameCounts.set(normalizedSelfName, 1);
+      }
+      for (const item of resolvedBases) {
+        const norm = item.baseName.trim().toLowerCase();
+        roomNameCounts.set(norm, (roomNameCounts.get(norm) ?? 0) + 1);
+      }
+
+      const usedNameCounts = new Map<string, number>();
+      const remotes: CallParticipant[] = resolvedBases.map(({ rp, role, baseName }) => {
+        const norm = baseName.trim().toLowerCase();
+        const collidesWithSelfOrPeer =
+          (Boolean(normalizedSelfName) && norm === normalizedSelfName) ||
+          (roomNameCounts.get(norm) ?? 0) > 1;
+
+        let displayName = baseName;
+        if (
+          collidesWithSelfOrPeer &&
+          role &&
+          !norm.endsWith(`(${role.toLowerCase()})`)
+        ) {
+          displayName = `${baseName} (${role})`;
+        }
+
+        const count = (usedNameCounts.get(displayName) ?? 0) + 1;
+        usedNameCounts.set(displayName, count);
+        const uniqueDisplayName = count > 1 ? `${displayName} (${count})` : displayName;
+
+        const isVideoEnabled = Boolean(rp.isVideoEnabled);
+        const isAudioEnabled = Boolean(rp.isAudioEnabled);
+
+        const announced = announcedParticipantsRef.current.get(rp.identity);
+        return {
+          identity: rp.identity,
+          name: uniqueDisplayName,
+          role,
+          isDoctor: role === 'Clinician',
+          isCameraEnabled: isVideoEnabled,
+          isMicEnabled: isAudioEnabled,
+          isCameraActive: isVideoEnabled,
+          isMicActive: isAudioEnabled,
+          isSpeaking: Boolean(rp.isSpeaking),
+          audioLevel: rp.audioLevel,
+          isScreenSharing: Boolean(rp.isScreenSharing),
+          isVideoMirrored: Boolean(announced?.isVideoMirrored),
+          isRecording: Boolean(announced?.isRecording),
+          recordingStartedAtUtc: announced?.recordingStartedAtUtc ?? null,
+          videoTrack: rp.videoTrack ?? null,
+          audioTrack: rp.audioTrack ?? null,
+          screenShareTrack: rp.screenShareTrack ?? null,
+          status: 'In call',
+          joinedAt: rp.joinedAt || new Date(),
+          isLocal: false
+        };
+      });
+
+      const localSpeaking = Boolean(adapter.isLocalSpeaking?.());
+      setParticipants((prev) => {
+        const localSelf: CallParticipant = {
+          identity: localIdentity,
+          name: localSelfName,
+          role: localRole,
+          isDoctor: localIsDoctor,
+          isCameraEnabled: isCameraEnabledRef.current,
+          isMicEnabled: isMicEnabledRef.current,
+          isCameraActive: isCameraEnabledRef.current,
+          isMicActive: isMicEnabledRef.current,
+          isSpeaking: localSpeaking,
+          isScreenSharing: isScreenSharingRef.current,
+          isVideoMirrored: Boolean(opts?.isVideoMirrored),
+          isRecording: isRecordingRef.current,
+          recordingStartedAtUtc: recordingStartedAtUtcRef.current,
+          status: 'In call',
+          joinedAt: prev[0]?.joinedAt || new Date(),
+          isLocal: true
+        };
+        return [localSelf, ...remotes];
+      });
+    };
+
     const unsubJoined = adapter.on('participantJoined', (...args: unknown[]) => {
+      broadcastLocalPresence(true);
+      const remotes = adapter.getRemoteParticipants?.() || [];
+      if (remotes.length > 0) {
+        syncParticipants();
+        return;
+      }
       const p = args[0] as {
         identity?: string;
         name?: string;
         isVideoEnabled?: boolean;
         isAudioEnabled?: boolean;
         isScreenSharing?: boolean;
+        isSpeaking?: boolean;
         joinedAt?: Date;
       };
       if (!p || !p.identity) return;
+      const opts = optionsRef.current;
+      const announced = announcedParticipantsRef.current.get(p.identity);
+      const role = announced?.role ?? resolveRemoteRole(p.identity);
+      const isVideoEnabled = p.isVideoEnabled ?? true;
+      const isAudioEnabled = p.isAudioEnabled ?? true;
       setParticipants((prev) => {
         if (prev.some((existing) => existing.identity === p.identity)) return prev;
         return [
           ...prev,
           {
             identity: p.identity!,
-            name: p.name || 'Participant',
-            isDoctor: false,
-            isCameraEnabled: p.isVideoEnabled ?? true,
-            isMicEnabled: p.isAudioEnabled ?? true,
+            name: p.name || announced?.name || opts?.remoteParticipantDisplayName || 'Participant',
+            role,
+            isDoctor: role === 'Clinician',
+            isCameraEnabled: isVideoEnabled,
+            isMicEnabled: isAudioEnabled,
+            isCameraActive: isVideoEnabled,
+            isMicActive: isAudioEnabled,
+            isSpeaking: Boolean(p.isSpeaking),
             isScreenSharing: p.isScreenSharing ?? false,
-            joinedAt: p.joinedAt || new Date()
+            isVideoMirrored: Boolean(announced?.isVideoMirrored),
+            isRecording: Boolean(announced?.isRecording),
+            recordingStartedAtUtc: announced?.recordingStartedAtUtc ?? null,
+            status: 'In call',
+            joinedAt: p.joinedAt || new Date(),
+            isLocal: false
           }
         ];
       });
@@ -204,6 +508,13 @@ export function useCallSession(
 
     const unsubLeft = adapter.on('participantLeft', (...args: unknown[]) => {
       const identity = args[0] as string;
+      if (identity) {
+        announcedParticipantsRef.current.delete(identity);
+      }
+      if ((adapter.getRemoteParticipants?.() || []).length > 0) {
+        syncParticipants();
+        return;
+      }
       if (!identity) return;
       setParticipants((prev) => prev.filter((p) => p.identity !== identity));
     });
@@ -223,62 +534,126 @@ export function useCallSession(
         isScreenSharingRef.current = enabled;
         setIsScreenSharing((prev) => (prev === enabled ? prev : enabled));
       }
+      syncParticipants();
     });
 
-    const syncParticipants = () => {
-      const localIdentity = options?.participantIdentity ?? 'staff-current';
-      const remotes = adapter
-        .getRemoteParticipants()
-        .filter((rp) => rp.identity !== localIdentity)
-        .map((rp) => {
-          let displayName = rp.name;
-          if (!displayName || displayName === 'Participant' || displayName.trim() === '') {
-            if (options?.remoteParticipantDisplayName) {
-              displayName = options.remoteParticipantDisplayName;
-            } else if (rp.identity?.startsWith('guest:otp-')) {
-              displayName = options?.remoteParticipantDisplayName || 'Patient';
-            } else {
-              displayName = 'Participant';
-            }
-          }
-          return {
-            identity: rp.identity,
-            name: displayName,
-            isDoctor: false,
-            isCameraEnabled: rp.isVideoEnabled,
-            isMicEnabled: rp.isAudioEnabled,
-            isScreenSharing: rp.isScreenSharing,
-            joinedAt: rp.joinedAt || new Date(),
-            isLocal: false
-          };
-        });
-
-      setParticipants((prev) => {
-        const localSelf: CallParticipant = {
-          identity: localIdentity,
-          name: options?.participantName ?? (options?.isDoctor === false ? 'Participant' : 'Dr. Clinician'),
-          isDoctor: options?.isDoctor ?? true,
-          isCameraEnabled: isCameraEnabledRef.current,
-          isMicEnabled: isMicEnabledRef.current,
-          isScreenSharing: isScreenSharingRef.current,
-          joinedAt: prev[0]?.joinedAt || new Date(),
-          isLocal: true
+    const unsubData = adapter.on('dataMessageReceived', (...args: unknown[]) => {
+      const rawPayload = args[0];
+      const senderIdentity = typeof args[1] === 'string' ? args[1].trim() : '';
+      if (typeof rawPayload !== 'string') return;
+      try {
+        const parsed = JSON.parse(rawPayload) as {
+          type?: string;
+          identity?: string;
+          displayName?: string;
+          role?: string;
+          isVideoMirrored?: boolean;
+          isRecording?: boolean;
+          recordingStartedAtUtc?: string | null;
         };
-        return [localSelf, ...remotes];
-      });
-    };
+        if (parsed?.type === 'presence' && typeof parsed.displayName === 'string') {
+          const cleanName = parsed.displayName.trim();
+          const key = senderIdentity || (typeof parsed.identity === 'string' ? parsed.identity.trim() : '');
+          if (!cleanName || !key) return;
+          const validRole =
+            parsed.role === 'Clinician' ||
+            parsed.role === 'Patient' ||
+            parsed.role === 'Staff' ||
+            parsed.role === 'Guest'
+              ? parsed.role
+              : undefined;
+          const existing = announcedParticipantsRef.current.get(key);
+          const nextMirrored =
+            typeof parsed.isVideoMirrored === 'boolean'
+              ? parsed.isVideoMirrored
+              : existing?.isVideoMirrored;
+          const nextRecording =
+            typeof parsed.isRecording === 'boolean'
+              ? parsed.isRecording
+              : existing?.isRecording;
+          const nextRecordingStartedAt = nextRecording
+            ? (typeof parsed.recordingStartedAtUtc === 'string' && parsed.recordingStartedAtUtc.trim()
+                ? parsed.recordingStartedAtUtc
+                : existing?.recordingStartedAtUtc ?? new Date().toISOString())
+            : null;
+          if (
+            existing?.name === cleanName &&
+            existing?.role === validRole &&
+            existing?.isVideoMirrored === nextMirrored &&
+            existing?.isRecording === nextRecording &&
+            existing?.recordingStartedAtUtc === nextRecordingStartedAt
+          ) {
+            return;
+          }
+          announcedParticipantsRef.current.set(key, {
+            name: cleanName,
+            role: validRole,
+            isVideoMirrored: nextMirrored,
+            isRecording: nextRecording,
+            recordingStartedAtUtc: nextRecordingStartedAt
+          });
+          syncParticipants();
+        } else if (parsed?.type === 'recording_started' || parsed?.type === 'recording_stopped') {
+          const key = senderIdentity || (typeof parsed.identity === 'string' ? parsed.identity.trim() : '');
+          if (!key) return;
+          const existing = announcedParticipantsRef.current.get(key);
+          const nextRecording = parsed.type === 'recording_started';
+          const nextRecordingStartedAt = nextRecording
+            ? (typeof parsed.recordingStartedAtUtc === 'string' && parsed.recordingStartedAtUtc.trim()
+                ? parsed.recordingStartedAtUtc
+                : existing?.recordingStartedAtUtc ?? new Date().toISOString())
+            : null;
+          announcedParticipantsRef.current.set(key, {
+            name: existing?.name || '',
+            role: existing?.role,
+            isVideoMirrored: existing?.isVideoMirrored,
+            isRecording: nextRecording,
+            recordingStartedAtUtc: nextRecordingStartedAt
+          });
+          syncParticipants();
+        }
+      } catch {
+        // Ignore non-JSON data channel packets
+      }
+    });
 
+    const unsubConn = adapter.on('connected', () => {
+      syncParticipants();
+      broadcastLocalPresence(true);
+    });
     const unsubSub = adapter.on('trackSubscribed', syncParticipants);
     const unsubUnsub = adapter.on('trackUnsubscribed', syncParticipants);
+    const unsubSpeakers = adapter.on('activeSpeakersChanged', syncParticipants);
+
+    if (adapter.isConnected?.() || (adapter.getRemoteParticipants?.() || []).length > 0) {
+      syncParticipants();
+      broadcastLocalPresence(isRecordingRef.current);
+    }
 
     return () => {
+      for (const timer of presenceTimers) {
+        clearTimeout(timer);
+      }
+      presenceTimers.clear();
       unsubJoined();
       unsubLeft();
       unsubTrack();
+      unsubData();
+      unsubConn();
       unsubSub();
       unsubUnsub();
+      unsubSpeakers();
     };
-  }, [options?.mediaAdapter, options?.participantIdentity, options?.participantName, options?.isDoctor]);
+  }, [
+    options?.mediaAdapter,
+    options?.participantIdentity,
+    options?.participantName,
+    options?.participantRole,
+    options?.announcePresence,
+    options?.isVideoMirrored,
+    options?.isDoctor,
+    isRecording
+  ]);
 
   // SignalR CommsContext event subscriptions (only when mounted inside <CommsProvider>)
   useEffect(() => {
@@ -536,9 +911,20 @@ export function useCallSession(
         : null;
     const nextStatus =
       res && typeof res === 'object' && res.status ? res.status : 'requested';
+    const initialSegmentIndex =
+      res && typeof res === 'object' && typeof res.initialSegmentIndex === 'number'
+        ? Math.max(0, res.initialSegmentIndex)
+        : undefined;
 
     if (sessionIdFromRes) {
+      if (recordingSessionIdRef.current && recordingSessionIdRef.current !== sessionIdFromRes) {
+        nextSegmentIndexRef.current = initialSegmentIndex ?? 0;
+      } else if (initialSegmentIndex !== undefined) {
+        nextSegmentIndexRef.current = initialSegmentIndex;
+      }
       recordingSessionIdRef.current = sessionIdFromRes;
+    } else if (initialSegmentIndex !== undefined) {
+      nextSegmentIndexRef.current = initialSegmentIndex;
     }
 
     setConsentState((prev) => ({
@@ -572,6 +958,25 @@ export function useCallSession(
     [options?.onRespondRecordingConsent]
   );
 
+  const cancelRecordingConsent = useCallback(
+    async (reason?: string): Promise<void> => {
+      if (options?.onCancelRecordingConsent) {
+        await options.onCancelRecordingConsent(reason);
+      }
+      recordingSessionIdRef.current = null;
+      setConsentState((prev) => ({
+        ...prev,
+        recordingSessionId: null,
+        status: 'none',
+        requestedAt: null,
+        decidedAt: null,
+        rejectionReason: undefined
+      }));
+      setIsRecording(false);
+    },
+    [options?.onCancelRecordingConsent]
+  );
+
   const finalizeActiveRecording = useCallback(async (): Promise<void> => {
     if (segmentRecorderRef.current?.isRecording()) {
       try {
@@ -581,6 +986,14 @@ export function useCallSession(
       }
       segmentRecorderRef.current = null;
     }
+    if (uploadBufferRef.current) {
+      try {
+        await uploadBufferRef.current.waitUntilDrained(15000);
+      } catch {
+        // Best-effort offline buffer drain before finalization
+      }
+    }
+    optionsRef.current?.mediaAdapter?.releaseRecordingStream?.();
     const activeSessionId = recordingSessionIdRef.current ?? consentState.recordingSessionId;
     if (activeSessionId && options?.onFinalizeRecording) {
       try {
@@ -639,6 +1052,10 @@ export function useCallSession(
     options?.onRevokeRecordingConsent
   ]);
 
+  const remoteRecordingParticipant = participants.find((p) => !p.isLocal && p.isRecording);
+  const isRemoteRecording = Boolean(remoteRecordingParticipant);
+  const remoteRecordingStartedAtUtc = remoteRecordingParticipant?.recordingStartedAtUtc ?? null;
+
   return {
     callId: sessionId,
     roomName: options?.roomName ?? `call-${sessionId}`,
@@ -663,10 +1080,13 @@ export function useCallSession(
     participants,
     recordingState: {
       isRecording,
+      isRemoteRecording,
+      remoteRecordingStartedAtUtc,
       recordingSessionId: consentState.recordingSessionId,
       consentStatus: consentState.status,
       requestRecordingConsent,
       respondToRecordingConsent,
+      cancelRecordingConsent,
       revokeRecordingConsent,
       recordingDurationSeconds
     },

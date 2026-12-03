@@ -604,11 +604,11 @@ describe('Milestone M4 — Personal and Family Medical History Integration (lib_
         })
       );
 
-      expect(modalMarkup).toContain('Structured Allergy Intake');
+      expect(modalMarkup).toContain('Patient Allergies');
       expect(modalMarkup).toContain('PATIENT ALLERGY LIST (1)');
       expect(modalMarkup).toContain('Add New Allergy / Sensitivity');
       expect(modalMarkup).toContain('Peanuts');
-      expect(modalMarkup).toContain('+ Add Allergy to Record');
+      expect(modalMarkup).toContain('Add Allergy');
       expect(modalMarkup).toContain('Done &amp; Close');
 
       const tabMarkup = renderToStaticMarkup(

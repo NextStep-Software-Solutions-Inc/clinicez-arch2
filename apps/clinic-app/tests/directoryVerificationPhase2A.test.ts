@@ -442,13 +442,13 @@ describe('Phase 2A: Directory Verification Helpers, API Contracts & Staff Direct
     expect(markup).not.toContain('Resubmit PRC');
     expect(markup).not.toContain('Withdraw Verification');
 
-    const staffTabSrc = fs.readFileSync(
-      path.resolve(__dirname, '../components/settings/StaffManagementTab.tsx'),
+    const staffHelpersSrc = fs.readFileSync(
+      path.resolve(__dirname, '../components/settings/staff/staffManagementHelpers.ts'),
       'utf8',
     );
-    expect(staffTabSrc).toContain("directoryActions.includes('submit-verification')");
-    expect(staffTabSrc).toContain("directoryActions.includes('resubmit-prc')");
-    expect(staffTabSrc).toContain("directoryActions.includes('withdraw-verification')");
+    expect(staffHelpersSrc).toContain("directoryActions.includes('submit-verification')");
+    expect(staffHelpersSrc).toContain("directoryActions.includes('resubmit-prc')");
+    expect(staffHelpersSrc).toContain("directoryActions.includes('withdraw-verification')");
 
     // Pending Invited clinician and non-opted-in Nurse hide passive "Not Listed" clutter
     const invitedDocOnlyMarkup = renderToStaticMarkup(
@@ -564,24 +564,36 @@ describe('Phase 2A: Directory Verification Helpers, API Contracts & Staff Direct
     expect(markup).toContain('List in Patient Directory');
     expect(markup).toContain('switch-directory-opt-in-add');
 
-    const staffTabSrc = fs.readFileSync(
-      path.resolve(__dirname, '../components/settings/StaffManagementTab.tsx'),
-      'utf8',
-    );
-    expect(staffTabSrc).toContain('Save & Submit for Verification');
-    expect(staffTabSrc).toContain('PRC Expiry Date');
-    expect(staffTabSrc).toContain('Upload PRC Proof');
-    expect(staffTabSrc).toContain('EvidenceProofPreview');
-    expect(staffTabSrc).toContain('fetchStaffPrcProofBlob');
-    expect(staffTabSrc).toContain('Verification Contact');
-    expect(staffTabSrc).toContain('Public Bio');
+    const staffFormSrc =
+      fs.readFileSync(
+        path.resolve(__dirname, '../components/settings/staff/StaffFormModal.tsx'),
+        'utf8',
+      ) +
+      '\n' +
+      fs.readFileSync(
+        path.resolve(__dirname, '../components/settings/staff/ClinicianDirectoryVerificationSection.tsx'),
+        'utf8',
+      );
+    expect(staffFormSrc).toContain('Save & Submit for Verification');
+    expect(staffFormSrc).toContain('PRC Expiry Date');
+    expect(staffFormSrc).toContain('Upload PRC Proof');
+    expect(staffFormSrc).toContain('EvidenceProofPreview');
+    expect(staffFormSrc).toContain('fetchStaffPrcProofBlob');
+    expect(staffFormSrc).toContain('Verification Contact');
+    expect(staffFormSrc).toContain('Public Bio');
 
-    const readinessTabSrc = fs.readFileSync(
-      path.resolve(__dirname, '../components/settings/FacilityReadinessTab.tsx'),
-      'utf8',
-    );
-    expect(readinessTabSrc).toContain('EvidenceProofPreview');
-    expect(readinessTabSrc).toContain('fetchLtoProofBlob');
+    const readinessLtoSrc =
+      fs.readFileSync(
+        path.resolve(__dirname, '../components/settings/readiness/DohLtoVerificationSection.tsx'),
+        'utf8',
+      ) +
+      '\n' +
+      fs.readFileSync(
+        path.resolve(__dirname, '../components/settings/readiness/useFacilityReadinessState.ts'),
+        'utf8',
+      );
+    expect(readinessLtoSrc).toContain('EvidenceProofPreview');
+    expect(readinessLtoSrc).toContain('fetchLtoProofBlob');
   });
 
   test('5. Dashboard.screen.tsx remains completely clean of directory publishing or verification controls', () => {

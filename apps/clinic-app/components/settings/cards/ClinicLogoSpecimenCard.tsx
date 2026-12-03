@@ -56,9 +56,9 @@ export default function ClinicLogoSpecimenCard({
     try {
       const success = await setClinicLogo(croppedUri);
       if (success) {
-        notify.success('Clinic logo updated and saved to database.');
+        notify.success('Clinic logo saved.');
       } else {
-        Alert.alert('Logo saved locally', 'Logo updated on device, but could not sync to server database.');
+        Alert.alert('Logo saved locally', 'Logo updated on this device, but could not sync to the server.');
       }
     } catch (err: any) {
       Alert.alert('Save error', err?.message || 'Failed to save logo.');
@@ -71,7 +71,7 @@ export default function ClinicLogoSpecimenCard({
   const handleRemoveLogo = async () => {
     Alert.alert(
       'Remove clinic logo',
-      'Are you sure you want to remove the custom clinic logo and revert to the default icon?',
+      'Remove the custom clinic logo and use the default icon instead?',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -98,18 +98,15 @@ export default function ClinicLogoSpecimenCard({
     <>
       <Card style={styles.card} testID="clinic-logo-specimen-card">
         <CardHeader
+          icon="upload"
           title="Clinic Logo"
-          subtitle="Shown in your clinic menu, headers, and printed prescriptions or receipts"
+          subtitle="Shown in your menu, headers, and printed documents"
           rightAction={
             isLoading ? (
               <Skeleton width={96} height={22} />
-            ) : (
-              <Badge
-                label={clinicLogo ? 'Custom Logo Active' : 'Default Logo'}
-                variant={clinicLogo ? 'success' : 'neutral'}
-                size="sm"
-              />
-            )
+            ) : clinicLogo ? (
+              <Badge label="Custom Logo" variant="success" size="sm" />
+            ) : undefined
           }
         />
         <CardContent>
@@ -117,7 +114,7 @@ export default function ClinicLogoSpecimenCard({
             <SkeletonList rows={3} />
           ) : (
             <View style={styles.splitRow}>
-              {/* Left Live Logo Preview */}
+              {/* Live Logo Preview */}
               <View style={styles.specimenPane}>
                 <View style={styles.specimenStage}>
                   <View style={styles.logoFrame}>
@@ -138,21 +135,21 @@ export default function ClinicLogoSpecimenCard({
                       {resolvedFacilityName}
                     </ThemedText>
                     <ThemedText variant="caption" color={theme.colors.textMuted} numberOfLines={1}>
-                      Prescription &amp; Receipt Header
+                      Document &amp; Header Preview
                     </ThemedText>
                   </View>
                 </View>
               </View>
 
-              {/* Right Controls */}
+              {/* Upload / Remove Controls */}
               <View style={styles.controlsPane}>
                 <ThemedText variant="bodyBold" color={theme.colors.text}>
                   {clinicLogo ? 'Current Clinic Logo' : 'Upload Clinic Logo'}
                 </ThemedText>
                 <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.helperCopy}>
                   {clinicLogo
-                    ? 'Saved for your clinic across all computers and tablets. Supported formats: PNG, JPEG, SVG, WebP (up to 2MB).'
-                    : 'No custom logo uploaded yet. Upload a square or transparent PNG or SVG image (up to 2MB) to appear on prescriptions and receipts.'}
+                    ? 'Synced across all clinic workstations. Supports PNG, JPEG, SVG, or WebP (up to 2 MB).'
+                    : 'Upload a square PNG, JPEG, SVG, or WebP image (up to 2 MB) to appear on headers, prescriptions, and receipts.'}
                 </ThemedText>
 
                 <View style={styles.actionsRow}>
@@ -166,7 +163,7 @@ export default function ClinicLogoSpecimenCard({
                   {clinicLogo ? (
                     <Button
                       title="Remove"
-                      variant="outline"
+                      variant="dangerGhost"
                       icon="trash"
                       onPress={handleRemoveLogo}
                       disabled={uploadingLogo}

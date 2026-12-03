@@ -24,19 +24,22 @@ public sealed class ClinicAppointmentUpdatedInteropHandler : IInteropHandler<Cli
     private readonly IPatientRepository _patientRepository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ILogger<ClinicAppointmentUpdatedInteropHandler> _logger;
+    private readonly IBookingDraftRepository? _bookingDraftRepository;
 
     public ClinicAppointmentUpdatedInteropHandler(
         IAppointmentRepository appointmentRepository,
         IClinicRepository clinicRepository,
         IPatientRepository patientRepository,
         IUnitOfWork unitOfWork,
-        ILogger<ClinicAppointmentUpdatedInteropHandler> logger)
+        ILogger<ClinicAppointmentUpdatedInteropHandler> logger,
+        IBookingDraftRepository? bookingDraftRepository = null)
     {
         _appointmentRepository = appointmentRepository;
         _clinicRepository = clinicRepository;
         _patientRepository = patientRepository;
         _unitOfWork = unitOfWork;
         _logger = logger;
+        _bookingDraftRepository = bookingDraftRepository;
     }
 
     public async Task HandleAsync(ClinicAppointmentUpdatedEvent payload, InteropMessageContext context, CancellationToken ct)
@@ -88,8 +91,73 @@ public sealed class ClinicAppointmentUpdatedInteropHandler : IInteropHandler<Cli
                 continue;
             }
 
-            var providerId = Guid.TryParse(dto.Provider.Id, out var pid) ? pid : Guid.Empty;
+            var incomingProviderId = AppointmentProviderResolver.TryParseNonEmptyGuid(dto.Provider?.Id) ?? Guid.Empty;
             var appt = await _appointmentRepository.GetByIdAsync(id, ct);
+
+            if (appt is not null && (appt.PatientId != payload.PatientId || appt.ClinicId != payload.ClinicId))
+            {
+                _logger.LogWarning(
+                    "Skipping appointment {AppointmentId} in {MessageId}: it does not belong to clinic {ClinicId} and patient {PatientId}.",
+                    id, context.MessageId, payload.ClinicId, payload.PatientId);
+                continue;
+            }
+
+            var incomingNeedsProviderEnrichment =
+                incomingProviderId == Guid.Empty ||
+                AppointmentProviderResolver.IsGenericOrBlankProviderName(dto.Provider?.Name);
+
+            BookingDraft? linkedDraft = null;
+            if (incomingNeedsProviderEnrichment &&
+                dto.DraftId is { } draftId &&
+                draftId != Guid.Empty &&
+                _bookingDraftRepository is not null)
+            {
+                var candidateDraft = await _bookingDraftRepository.GetByIdAsync(draftId, ct);
+                if (candidateDraft is not null &&
+                    candidateDraft.PatientId == payload.PatientId &&
+                    candidateDraft.ClinicId == payload.ClinicId)
+                {
+                    linkedDraft = candidateDraft;
+                }
+            }
+
+            var existingSnapshot = appt is not null
+                ? AppointmentProviderResolver.TryDeserializeSnapshot(appt.RawJson)
+                : null;
+            var seedProviderId = incomingProviderId != Guid.Empty
+                ? incomingProviderId
+                : (appt?.ProviderId ?? Guid.Empty);
+            var effectiveStatus = Enum.TryParse<AppointmentStatus>(dto.Status, true, out var parsedStatus)
+                ? parsedStatus
+                : (appt?.Status ?? AppointmentStatus.Pending);
+
+            var resolvedProvider = AppointmentProviderResolver.ResolveProviderSnapshot(
+                seedProviderId,
+                effectiveStatus,
+                clinic.HealthcareProviders,
+                dto,
+                linkedDraft,
+                legacyRawProviderName: existingSnapshot?.Provider?.Name,
+                legacyRawProviderSpecialty: existingSnapshot?.Provider?.Specialty);
+
+            var effectiveDto = incomingNeedsProviderEnrichment
+                ? dto with
+                {
+                    Provider = new ClinicAppointmentProviderDto
+                    {
+                        Id = resolvedProvider.Id != Guid.Empty
+                            ? resolvedProvider.Id.ToString()
+                            : (dto.Provider?.Id ?? string.Empty),
+                        Name = resolvedProvider.Name,
+                        Specialty = resolvedProvider.Specialty ?? dto.Provider?.Specialty,
+                        AvatarUrl = resolvedProvider.AvatarUrl ?? dto.Provider?.AvatarUrl
+                    }
+                }
+                : dto;
+
+            var resolvedSubject = !string.IsNullOrWhiteSpace(dto.Subject)
+                ? dto.Subject
+                : (appt?.Subject ?? AppointmentProviderResolver.FirstConcreteProviderName(effectiveDto.Provider?.Name));
 
             if (appt is null)
             {
@@ -98,30 +166,24 @@ public sealed class ClinicAppointmentUpdatedInteropHandler : IInteropHandler<Cli
                     Id = id,
                     PatientId = payload.PatientId,
                     ClinicId = payload.ClinicId,
-                    ProviderId = providerId,
-                    Subject = dto.Provider.Name,
+                    ProviderId = resolvedProvider.Id,
+                    Subject = resolvedSubject,
+                    ChiefComplaint = dto.ChiefComplaint,
                     ServiceType = dto.ServiceType,
                     ScheduledAt = scheduledAt,
                     DurationMinutes = dto.DurationMinutes,
-                    Status = Enum.TryParse<AppointmentStatus>(dto.Status, true, out var created) ? created : AppointmentStatus.Pending,
+                    Status = effectiveStatus,
                     Notes = dto.Notes,
                     AttachedFileIdsJson = "[]",
-                    RawJson = JsonSerializer.Serialize(dto),
+                    RawJson = JsonSerializer.Serialize(effectiveDto),
                     CachedAt = DateTime.UtcNow
                 }, ct);
                 continue;
             }
 
-            if (appt.PatientId != payload.PatientId || appt.ClinicId != payload.ClinicId)
-            {
-                _logger.LogWarning(
-                    "Skipping appointment {AppointmentId} in {MessageId}: it does not belong to clinic {ClinicId} and patient {PatientId}.",
-                    id, context.MessageId, payload.ClinicId, payload.PatientId);
-                continue;
-            }
-
-            appt.ProviderId = providerId;
-            appt.Subject = dto.Provider.Name;
+            appt.ProviderId = resolvedProvider.Id;
+            appt.Subject = resolvedSubject;
+            appt.ChiefComplaint = dto.ChiefComplaint ?? appt.ChiefComplaint;
             appt.ServiceType = dto.ServiceType;
             appt.ScheduledAt = scheduledAt;
             appt.DurationMinutes = dto.DurationMinutes;
@@ -132,7 +194,7 @@ public sealed class ClinicAppointmentUpdatedInteropHandler : IInteropHandler<Cli
             }
 
             appt.Notes = dto.Notes;
-            appt.RawJson = JsonSerializer.Serialize(dto);
+            appt.RawJson = JsonSerializer.Serialize(effectiveDto);
             appt.CachedAt = DateTime.UtcNow;
 
             _appointmentRepository.Update(appt);

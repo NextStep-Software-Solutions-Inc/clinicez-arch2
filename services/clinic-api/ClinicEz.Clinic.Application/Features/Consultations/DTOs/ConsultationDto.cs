@@ -51,7 +51,11 @@ public sealed record PrescriptionItemDto(
     int? ClinicDispensedQuantity = null,
     DateTime? ClinicDispensedAt = null,
     string? ClinicDispensedBy = null,
-    string? RosCategory = null);
+    string? RosCategory = null,
+    string? UniquePrescriptionSecurityCode = null,
+    bool IsDispensed = false,
+    DateTime? DispensedAt = null,
+    string? DispensingPersonnel = null);
 
 public sealed record ConsultationPhysicalExamFindingDto(
     Guid? Id = null,
@@ -409,7 +413,11 @@ public static class ConsultationPlanManagementMapper
                 p.ClinicDispensedQuantity,
                 encounter.IsSigned ? p.ClinicDispensedAt : null,
                 encounter.IsSigned ? p.ClinicDispensedBy : null,
-                p.RosCategory?.ToString())).ToList(),
+                p.RosCategory?.ToString(),
+                p.UniquePrescriptionSecurityCode,
+                p.IsDispensed,
+                p.ClinicDispensedAt,
+                p.DispensingPersonnel ?? p.ClinicDispensedBy)).ToList(),
             encounter.IsYakapEligible,
             encounter.PhilHealthSignSympCode,
             encounter.PhilHealthOtherComplaint,

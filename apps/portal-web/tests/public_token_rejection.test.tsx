@@ -62,7 +62,7 @@ describe("Public Route Token & Kind Strict Validation", () => {
       const meta = await generateMetadata({
         params: Promise.resolve({ kind: "banana", token: "DOC-123" }),
       });
-      expect(meta.title).toContain("Invalid Document Kind");
+      expect(meta.title).toContain("Invalid Document Type");
     });
 
     test("surfaces DOCUMENT_KIND_MISMATCH error message when token belongs to another document type", async () => {
@@ -82,7 +82,7 @@ describe("Public Route Token & Kind Strict Validation", () => {
       });
       const html = renderToString(jsx);
 
-      expect(html).toContain("Unverified Reference");
+      expect(html).toContain("Document Not Found");
       expect(html).toContain("Document kind mismatch: this document is a Prescription, not a Medical Certificate.");
     });
 
@@ -103,7 +103,7 @@ describe("Public Route Token & Kind Strict Validation", () => {
       });
       const html = renderToString(jsx);
 
-      expect(html).toContain("Unverified Reference");
+      expect(html).toContain("Document Not Found");
       expect(html).toContain("Document reference not found.");
     });
 
@@ -153,7 +153,7 @@ describe("Public Route Token & Kind Strict Validation", () => {
       });
       const html = renderToString(jsx);
 
-      expect(html).toContain("Unverified Reference");
+      expect(html).toContain("Document Not Found");
       expect(html).toContain("Custom backend error: token expired or revoked.");
     });
   });
@@ -302,6 +302,21 @@ describe("Public Route Token & Kind Strict Validation", () => {
     });
 
     test("renders TeleconsultGuestFlow when token is a valid invite token", async () => {
+      globalThis.fetch = mock(async () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              status: "Active",
+              isEnded: false,
+              isExpired: false,
+              clinicName: "ClinicEZ Healthcare",
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      ) as any;
+
       const jsx = await TeleconsultTokenPage({
         params: Promise.resolve({ token: "INV-VALID-12345" }),
       });

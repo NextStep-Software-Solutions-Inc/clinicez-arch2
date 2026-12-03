@@ -17,7 +17,8 @@ public sealed record GuestTeleconsultInviteIssuedPayload(
     string? ClinicSupportPhone = null,
     string? ClinicianName = null,
     DateTime? ScheduledAtUtc = null,
-    string? EncryptedGuestContext = null);
+    string? EncryptedGuestContext = null,
+    bool IsClinicianAdmitted = false);
 
 /// <summary>Payload for <c>portal.teleconsult.guest_invite_revoked</c>.</summary>
 public sealed record GuestTeleconsultInviteRevokedPayload(
