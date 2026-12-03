@@ -11,9 +11,15 @@ import {
   normalizePaginatedResult,
   normalizeV2ClinicOptions,
   v1SyncService,
+  type ConflictFieldDiffDto,
   type SyncBindingDto,
   type SyncConflictDto,
 } from '../src/services/v1Sync.service';
+import {
+  computePresetFieldDecisions,
+  formatFieldDiffClassification,
+  formatTimestampPrecisionSource,
+} from '../src/components/v1-sync';
 import {
   filterV2ClinicsForTenant,
   formatBytes,
@@ -665,5 +671,216 @@ describe('v1 Migration & Sync Admin Integration', () => {
     expect(sanitizeStorageDisplayText('cmk_v1 key mismatch with pmk-v1')).toBe(
       'encryption key key mismatch with encryption key'
     );
+  });
+
+  test('v1SyncService.resolveConflict sends MERGE_FIELDS payload with fieldDecisions, subFieldDecisions, and expected hashes', async () => {
+    const postCalls: Array<{ url: string; body: unknown }> = [];
+    v1SyncClient.post = mock(async (url: string, body: unknown) => {
+      postCalls.push({ url, body });
+      return {
+        data: {
+          conflict: {
+            id: 'c-merge',
+            bindingId: 'b1',
+            runId: 'r1',
+            entityType: 'Patient',
+            v1Id: '101',
+            v2Id: '22222222-2222-2222-2222-222222222222',
+            conflictType: 'V2_MODIFIED',
+            changedFields: ['email', 'customFields'],
+            status: 'RESOLVED_MERGED',
+            resolvedBy: 'ops@example.com',
+            resolvedAt: '2026-12-01T10:00:00Z',
+            createdAt: '2026-12-01T09:00:00Z',
+          },
+          message: 'Merged 2 Classic (v1) field(s) into Clinic EZ v2 and preserved 1 v2 field(s).',
+          mergeSummary: {
+            v1FieldsPulled: ['email'],
+            v2FieldsKept: ['firstName'],
+            v1SubFieldsPulled: ['tin'],
+            v2SubFieldsKept: ['place_of_birth'],
+            updatedV1Hash: 'h-v1',
+            updatedV2Hash: 'h-v2-post',
+          },
+        },
+      } as any;
+    }) as any;
+
+    const res = await v1SyncService.resolveConflict('c-merge', 'MERGE_FIELDS', 'ops@example.com', {
+      fieldDecisions: { email: 'V1', firstName: 'V2', customFields: 'V2' },
+      subFieldDecisions: { tin: 'V1', place_of_birth: 'V2' },
+      expectedV1Hash: 'h-v1',
+      expectedV2Hash: 'h-v2',
+    });
+
+    expect(postCalls).toEqual([
+      {
+        url: '/conflicts/c-merge/resolve',
+        body: {
+          resolution: 'MERGE_FIELDS',
+          resolvedBy: 'ops@example.com',
+          fieldDecisions: { email: 'V1', firstName: 'V2', customFields: 'V2' },
+          subFieldDecisions: { tin: 'V1', place_of_birth: 'V2' },
+          expectedV1Hash: 'h-v1',
+          expectedV2Hash: 'h-v2',
+        },
+      },
+    ]);
+    expect(res.conflict.status).toBe('RESOLVED_MERGED');
+    expect(res.mergeSummary?.v1FieldsPulled).toEqual(['email']);
+    expect(res.mergeSummary?.v1SubFieldsPulled).toEqual(['tin']);
+  });
+
+  test('computePresetFieldDecisions enforces Fill Empty in v2, Latest Updated Wins, and safety guardrails', () => {
+    const fields: ConflictFieldDiffDto[] = [
+      {
+        fieldName: 'email',
+        label: 'Email',
+        classification: 'V1_FILLED_EMPTY',
+        isChanged: true,
+        sensitivity: 'PII_MASKED',
+        v1Preview: 'a***@***.com (12 chars)',
+        v2Preview: null,
+        v1LastChangedAtUtc: '2026-12-01T10:00:00Z',
+        v2LastChangedAtUtc: '2026-11-30T10:00:00Z',
+        v1TimestampSource: 'EXACT_CDC',
+        v2TimestampSource: 'ROW_FALLBACK',
+      },
+      {
+        fieldName: 'middle_name',
+        label: 'Middle Name',
+        classification: 'V2_CLEARED_VALUE',
+        isChanged: true,
+        sensitivity: 'PII_MASKED',
+        v1Preview: 'C*** (4 chars)',
+        v2Preview: null,
+        v1LastChangedAtUtc: '2026-11-20T10:00:00Z',
+        v2LastChangedAtUtc: '2026-12-01T09:00:00Z',
+        v1TimestampSource: 'ROW_FALLBACK',
+        v2TimestampSource: 'SYNC_OBSERVED',
+      },
+      {
+        fieldName: 'religion',
+        label: 'Religion',
+        classification: 'V2_EMPTY_UNKNOWN_ORIGIN',
+        isChanged: true,
+        sensitivity: 'PII_MASKED',
+        v1Preview: 'C*** (8 chars)',
+        v2Preview: null,
+        v1LastChangedAtUtc: '2026-12-01T12:00:00Z',
+        v2LastChangedAtUtc: '2026-12-01T12:00:00Z', // tie -> must default safely to V2
+        v1TimestampSource: 'EXACT_CDC',
+        v2TimestampSource: 'ROW_FALLBACK',
+      },
+      {
+        fieldName: 'alt_phone',
+        label: 'Alternate Phone',
+        classification: 'V2_FILLED_EMPTY',
+        isChanged: true,
+        sensitivity: 'PII_MASKED',
+        v1Preview: null,
+        v2Preview: '•••••• (10 chars)',
+        v1LastChangedAtUtc: '2026-12-02T12:00:00Z', // even if v1 ts is newer, empty v1 NEVER auto-clears v2
+        v2LastChangedAtUtc: '2026-11-01T12:00:00Z',
+        v1TimestampSource: 'EXACT_CDC',
+        v2TimestampSource: 'SYNC_OBSERVED',
+      },
+      {
+        fieldName: 'mobile',
+        label: 'Mobile',
+        classification: 'MODIFIED',
+        isChanged: true,
+        sensitivity: 'PII_MASKED',
+        v1Preview: '•••••• (11 chars)',
+        v2Preview: '•••••• (11 chars)',
+        v1LastChangedAtUtc: '2026-12-01T15:00:00Z',
+        v2LastChangedAtUtc: '2026-12-01T11:00:00Z',
+        v1TimestampSource: 'EXACT_CDC',
+        v2TimestampSource: 'SYNC_OBSERVED',
+      },
+      {
+        fieldName: 'customFields',
+        label: 'Custom Profile Fields',
+        classification: 'MODIFIED',
+        isChanged: true,
+        sensitivity: 'STRUCTURED_JSON',
+        v1Preview: '2 keys',
+        v2Preview: '1 key',
+        subFieldDiffs: [
+          {
+            key: 'tin',
+            classification: 'V1_FILLED_EMPTY',
+            isChanged: true,
+            v1Preview: '•••••• (9 chars)',
+            v2Preview: null,
+            v1LastChangedAtUtc: '2026-12-01T14:00:00Z',
+            v2LastChangedAtUtc: '2026-11-29T10:00:00Z',
+            v1TimestampSource: 'EXACT_CDC',
+            v2TimestampSource: 'ROW_FALLBACK',
+          },
+          {
+            key: 'place_of_birth',
+            classification: 'V2_CLEARED_VALUE',
+            isChanged: true,
+            v1Preview: 'C*** (9 chars)',
+            v2Preview: null,
+            v1LastChangedAtUtc: '2026-11-25T10:00:00Z',
+            v2LastChangedAtUtc: '2026-12-01T16:00:00Z',
+            v1TimestampSource: 'ROW_FALLBACK',
+            v2TimestampSource: 'SYNC_OBSERVED',
+          },
+        ],
+      },
+    ];
+
+    // Fill Empty in v2: pulls ONLY V1_FILLED_EMPTY (never V2_CLEARED_VALUE, V2_EMPTY_UNKNOWN_ORIGIN, or V2_FILLED_EMPTY)
+    const fillEmpty = computePresetFieldDecisions(fields, 'FILL_EMPTY_V2');
+    expect(fillEmpty.fieldDecisions).toEqual({
+      email: 'V1',
+      middle_name: 'V2',
+      religion: 'V2',
+      alt_phone: 'V2',
+      mobile: 'V2',
+      customFields: 'V2',
+    });
+    expect(fillEmpty.subFieldDecisions).toEqual({
+      tin: 'V1',
+      place_of_birth: 'V2',
+    });
+
+    // Latest Updated Wins: pulls strictly newer V1 (email, mobile, tin), keeps newer V2, ties (religion), and V2_FILLED_EMPTY (alt_phone)
+    const latest = computePresetFieldDecisions(fields, 'LATEST_UPDATED');
+    expect(latest.fieldDecisions).toEqual({
+      email: 'V1',
+      middle_name: 'V2',
+      religion: 'V2',
+      alt_phone: 'V2',
+      mobile: 'V1',
+      customFields: 'V2',
+    });
+    expect(latest.subFieldDecisions).toEqual({
+      tin: 'V1',
+      place_of_birth: 'V2',
+    });
+
+    // All v1: pulls non-empty v1 fields, NEVER auto-clears V2_FILLED_EMPTY (alt_phone)
+    const allV1 = computePresetFieldDecisions(fields, 'ALL_V1');
+    expect(allV1.fieldDecisions.alt_phone).toBe('V2');
+    expect(allV1.fieldDecisions.mobile).toBe('V1');
+    expect(allV1.fieldDecisions.middle_name).toBe('V1');
+    expect(allV1.subFieldDecisions).toEqual({ tin: 'V1', place_of_birth: 'V1' });
+
+    // All v2: keeps every field and sub-key in v2
+    const allV2 = computePresetFieldDecisions(fields, 'ALL_V2');
+    expect(Object.values(allV2.fieldDecisions).every((v) => v === 'V2')).toBe(true);
+    expect(Object.values(allV2.subFieldDecisions).every((v) => v === 'V2')).toBe(true);
+
+    // Formatters
+    expect(formatConflictStatus('RESOLVED_MERGED')).toBe('Merged Fields');
+    expect(formatFieldDiffClassification('V1_FILLED_EMPTY').label).toBe('v1 Filled Empty');
+    expect(formatFieldDiffClassification('V2_EMPTY_UNKNOWN_ORIGIN').label).toBe('Origin Unknown');
+    expect(formatTimestampPrecisionSource('EXACT_CDC')?.shortLabel).toBe('Exact V1 CDC');
+    expect(formatTimestampPrecisionSource('SYNC_OBSERVED')?.shortLabel).toBe('Sync-observed');
+    expect(formatTimestampPrecisionSource('ROW_FALLBACK')?.shortLabel).toBe('Row-level fallback');
   });
 });

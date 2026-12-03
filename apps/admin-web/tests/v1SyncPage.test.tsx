@@ -4658,4 +4658,207 @@ describe('V1SyncPage UI/UX, Custom SelectField & Hierarchical Tenant Scoping', (
 
     tree.unmount();
   });
+
+  test('ConflictDiffDrawer displays Tier 1 per-field timestamps, applies presets safely, warns on empty-v1 override, and submits MERGE_FIELDS', async () => {
+    const mergeConflict = {
+      id: 'conflict-merge-351',
+      bindingId: '11111111-1111-1111-1111-111111111111',
+      runId: 'run-1',
+      entityType: 'Patient',
+      v1Id: '351',
+      v2Id: '22222222-2222-2222-2222-222222222222',
+      conflictType: 'V2_MODIFIED',
+      changedFields: ['email', 'middleName', 'landlineNumber', 'customFields'],
+      status: 'OPEN' as const,
+      resolvedBy: null,
+      resolvedAt: null,
+      createdAt: '2026-12-01T10:00:00Z',
+    };
+
+    (v1SyncService.listConflicts as any) = mock(async () => ({
+      items: [mergeConflict],
+      total: 1,
+      limit: 25,
+      offset: 0,
+      hasMore: false,
+    }));
+
+    (v1SyncService.getConflictDetail as any) = mock(async () => ({
+      conflict: mergeConflict,
+      bindingName: 'Main Clinic',
+      track: 'TRACK1_CLINIC' as const,
+      inspectorMode: 'FIELD_DIFF' as const,
+      v1RecordStatus: 'ACTIVE' as const,
+      v2RecordStatus: 'ACTIVE' as const,
+      v1UpdatedAtUtc: '2026-12-01T12:00:00Z',
+      v2UpdatedAtUtc: '2026-12-01T11:00:00Z',
+      isStale: false,
+      hasV1HashDrift: false,
+      hasV2HashDrift: false,
+      recordedV1Hash: 'hash-v1-351',
+      currentV1Hash: 'hash-v1-351',
+      recordedV2Hash: 'hash-v2-351',
+      currentV2Hash: 'hash-v2-351',
+      staleReasons: [],
+      valuesRevealed: false,
+      clinicalNotesRedactedByPolicy: false,
+      note: null,
+      fields: [
+        {
+          fieldName: 'email',
+          label: 'Email Address',
+          classification: 'V1_FILLED_EMPTY' as const,
+          isChanged: true,
+          sensitivity: 'PII_MASKED' as const,
+          v1Preview: 'a***@***.ph (15 chars)',
+          v2Preview: null,
+          v1LastChangedAtUtc: '2026-12-01T12:00:00Z',
+          v2LastChangedAtUtc: '2026-11-29T08:00:00Z',
+          v1TimestampSource: 'EXACT_CDC' as const,
+          v2TimestampSource: 'ROW_FALLBACK' as const,
+        },
+        {
+          fieldName: 'middleName',
+          label: 'Middle Name',
+          classification: 'V2_CLEARED_VALUE' as const,
+          isChanged: true,
+          sensitivity: 'PII_MASKED' as const,
+          v1Preview: 'C*** (4 chars)',
+          v2Preview: null,
+          v1LastChangedAtUtc: '2026-11-20T08:00:00Z',
+          v2LastChangedAtUtc: '2026-12-01T11:00:00Z',
+          v1TimestampSource: 'ROW_FALLBACK' as const,
+          v2TimestampSource: 'SYNC_OBSERVED' as const,
+        },
+        {
+          fieldName: 'landlineNumber',
+          label: 'Landline Number',
+          classification: 'V2_FILLED_EMPTY' as const,
+          isChanged: true,
+          sensitivity: 'PII_MASKED' as const,
+          v1Preview: null,
+          v2Preview: '•••••• (8 chars)',
+          v1LastChangedAtUtc: '2026-12-01T12:30:00Z',
+          v2LastChangedAtUtc: '2026-11-30T10:00:00Z',
+          v1TimestampSource: 'EXACT_CDC' as const,
+          v2TimestampSource: 'SYNC_OBSERVED' as const,
+        },
+        {
+          fieldName: 'customFields',
+          label: 'Custom Profile Fields',
+          classification: 'MODIFIED' as const,
+          isChanged: true,
+          sensitivity: 'STRUCTURED_JSON' as const,
+          v1Preview: '1 key',
+          v2Preview: '0 keys',
+          subFieldDiffs: [
+            {
+              key: 'legacy_case_number',
+              classification: 'V1_FILLED_EMPTY' as const,
+              isChanged: true,
+              v1Preview: 'L*** (11 chars)',
+              v2Preview: null,
+              v1LastChangedAtUtc: '2026-12-01T12:05:00Z',
+              v2LastChangedAtUtc: '2026-11-28T09:00:00Z',
+              v1TimestampSource: 'EXACT_CDC' as const,
+              v2TimestampSource: 'ROW_FALLBACK' as const,
+            },
+          ],
+        },
+      ],
+    }));
+
+    (v1SyncService.resolveConflict as any) = mock(async () => ({
+      conflict: { ...mergeConflict, status: 'RESOLVED_MERGED' as const },
+      message: 'Merged 2 Classic (v1) field(s) into Clinic EZ v2 and preserved 2 v2 field(s).',
+    }));
+
+    const tree = mountReactTree(
+      <V1SyncPage
+        initialProfile={adminWithPerm}
+        initialPermissionsLoading={false}
+        initialSelectedBindingId="11111111-1111-1111-1111-111111111111"
+      />
+    );
+    await flushMicrotasks();
+
+    // Open Review Diff drawer (Tier 1 Zero-PHI mode — no break-glass)
+    const reviewDiffBtn = findElements(
+      tree.tree,
+      (el) => el.type === 'button' && textContent(el).includes('Review Diff')
+    )[0];
+    expect(reviewDiffBtn).toBeDefined();
+    reviewDiffBtn.props.onClick();
+    await flushMicrotasks();
+
+    // Tier 1 per-field timestamps & precision indicators render without revealValues
+    expect(tree.html).toContain('Zero-PHI Mode');
+    expect(tree.html).toContain('Exact V1 CDC');
+    expect(tree.html).toContain('Sync-observed');
+    expect(tree.html).toContain('Row-level fallback');
+    expect(tree.html).toContain('v1 Filled Empty');
+    expect(tree.html).toContain('v2 Cleared Value');
+
+    // Click "Fill Empty in v2" preset -> selects email + legacy_case_number as V1; keeps middleName + landlineNumber as V2
+    const fillEmptyBtn = findElements(
+      tree.tree,
+      (el) => el.props?.['data-testid'] === 'preset-fill-empty-v2'
+    )[0];
+    expect(fillEmptyBtn).toBeDefined();
+    fillEmptyBtn.props.onClick();
+    await flushMicrotasks();
+
+    expect(tree.html).toContain('2 Use v1 · 2 Keep in v2');
+
+    // Manually toggle empty-v1 field (landlineNumber) to Use v1 -> displays Clears v2 value warning
+    const landlineV1Toggle = findElements(
+      tree.tree,
+      (el) => el.props?.['data-testid'] === 'field-choice-v1-landlineNumber'
+    )[0];
+    expect(landlineV1Toggle).toBeDefined();
+    landlineV1Toggle.props.onClick();
+    await flushMicrotasks();
+
+    expect(tree.html).toContain('Clears v2 value');
+    expect(tree.html).toContain('Manual override active:');
+
+    // Revert landlineNumber back to Keep in v2
+    const landlineV2Toggle = findElements(
+      tree.tree,
+      (el) => el.props?.['data-testid'] === 'field-choice-v2-landlineNumber'
+    )[0];
+    landlineV2Toggle.props.onClick();
+    await flushMicrotasks();
+    expect(tree.html).not.toContain('Manual override active:');
+
+    // Click Apply Field Merge -> sends MERGE_FIELDS with exact fieldDecisions, subFieldDecisions & optimistic hashes
+    const applyBtn = findElements(
+      tree.tree,
+      (el) => el.props?.['data-testid'] === 'apply-field-merge-btn'
+    )[0];
+    expect(applyBtn).toBeDefined();
+    applyBtn.props.onClick();
+    await flushMicrotasks();
+
+    expect(v1SyncService.resolveConflict).toHaveBeenCalledWith(
+      'conflict-merge-351',
+      'MERGE_FIELDS',
+      adminWithPerm.email,
+      {
+        fieldDecisions: {
+          email: 'V1',
+          middleName: 'V2',
+          landlineNumber: 'V2',
+          customFields: 'V2',
+        },
+        subFieldDecisions: {
+          legacy_case_number: 'V1',
+        },
+        expectedV1Hash: 'hash-v1-351',
+        expectedV2Hash: 'hash-v2-351',
+      }
+    );
+
+    tree.unmount();
+  });
 });

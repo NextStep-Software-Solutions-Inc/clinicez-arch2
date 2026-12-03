@@ -2397,7 +2397,7 @@ public sealed class Track1ClinicSyncIntegrationTests
         Assert.True(ncdParity.IsMatched);
     }
 
-    private static async Task<Pg17TestFixture> CreateInitializedTrack1FixtureAsync()
+    internal static async Task<Pg17TestFixture> CreateInitializedTrack1FixtureAsync()
     {
         var fx = new Pg17TestFixture();
         await fx.InitializeAsync();

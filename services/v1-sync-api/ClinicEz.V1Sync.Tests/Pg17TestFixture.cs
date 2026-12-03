@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.V1Sync.Api.Data;
 using ClinicEz.V1Sync.Api.Services;
+using ClinicEz.V1Sync.Api.Services.ConflictDiff;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -42,6 +43,8 @@ public sealed class Pg17TestFixture : IAsyncLifetime
     public Track1ClinicSyncEngine Track1 { get; private set; } = null!;
     public Track2PatientSyncEngine Track2 { get; private set; } = null!;
     public SyncCoordinator Coordinator { get; private set; } = null!;
+    public ConflictDiffService ConflictDiff { get; private set; } = null!;
+    public ConflictMergeService ConflictMerge { get; private set; } = null!;
     public ScopedCdcIdResolver CdcResolver { get; private set; } = null!;
 
     public static string SqlDirectory => FindSqlDirectory();
@@ -91,7 +94,31 @@ public sealed class Pg17TestFixture : IAsyncLifetime
 
         Track1 = new Track1ClinicSyncEngine(Connections, Ledger, NullLogger<Track1ClinicSyncEngine>.Instance);
         Track2 = new Track2PatientSyncEngine(Connections, Ledger, NullLogger<Track2PatientSyncEngine>.Instance);
-        Coordinator = new SyncCoordinator(Ledger, Track1, Track2, NullLogger<SyncCoordinator>.Instance);
+        ConflictDiff = new ConflictDiffService(
+            Connections,
+            Ledger,
+            [
+                new Track2PatientAccountConflictInspector(Ledger),
+                new Track2PatientSocialHistoryConflictInspector(),
+                new Track2PatientObstetricProfileConflictInspector(),
+                new Track2PatientNcdQuestionnaireConflictInspector(),
+                new Track1PatientConflictInspector(Ledger),
+                new Track1PatientSocialHistoryConflictInspector(),
+                new Track1PatientReproductiveHistoryConflictInspector(),
+                new Track1NcdRiskAssessmentConflictInspector(),
+                new Track1PatientVitalsConflictInspector(),
+            ],
+            config,
+            NullLogger<ConflictDiffService>.Instance);
+        ConflictMerge = new ConflictMergeService(Connections, Ledger, ConflictDiff);
+        Coordinator = new SyncCoordinator(
+            Ledger,
+            Track1,
+            Track2,
+            NullLogger<SyncCoordinator>.Instance,
+            connections: Connections,
+            conflictMerge: ConflictMerge,
+            conflictDiff: ConflictDiff);
         CdcResolver = new ScopedCdcIdResolver();
     }
 

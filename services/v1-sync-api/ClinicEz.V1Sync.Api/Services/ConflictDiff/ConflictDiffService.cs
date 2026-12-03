@@ -85,7 +85,12 @@ public sealed class ConflictDiffService
             await using var v2 = await OpenTargetDbAsync(binding.Track, ct);
 
             var snapshot = await inspector.LoadSnapshotAsync(binding, meta.Conflict, v1, v2, ct);
-            response = BuildFieldDiffDetail(meta, binding, snapshot, revealValues, allowClinicalNotes);
+            var fieldHistory = await _ledger.LoadFieldHistoryAsync(
+                binding.Id, meta.Conflict.EntityType, meta.Conflict.V1Id, ct);
+            var v1CdcTimestamps = await V1CdcColumnTimestampResolver.LoadV1ColumnTimestampsAsync(
+                v1, binding.Track, meta.Conflict.EntityType, meta.Conflict.V1Id, ct);
+            response = BuildFieldDiffDetail(
+                meta, binding, snapshot, revealValues, allowClinicalNotes, fieldHistory, v1CdcTimestamps);
         }
 
         if (revealValues)
@@ -160,7 +165,11 @@ public sealed class ConflictDiffService
                     inspector is not null)
                 {
                     var snapshot = await inspector.LoadSnapshotAsync(binding, meta.Conflict, v1, v2, ct);
-                    detail = BuildFieldDiffDetail(meta, binding, snapshot, revealValues: false, allowClinicalNotes: false);
+                    var fieldHistory = await _ledger.LoadFieldHistoryAsync(
+                        binding.Id, meta.Conflict.EntityType, meta.Conflict.V1Id, ct);
+                    detail = BuildFieldDiffDetail(
+                        meta, binding, snapshot, revealValues: false, allowClinicalNotes: false,
+                        fieldHistory: fieldHistory, v1CdcTimestamps: null);
                 }
                 else
                 {
@@ -274,9 +283,10 @@ public sealed class ConflictDiffService
             SyncConflictStatus.Open or
             SyncConflictStatus.ResolvedKeepV2 or
             SyncConflictStatus.ResolvedForceV1 or
+            SyncConflictStatus.ResolvedMerged or
             SyncConflictStatus.ResolvedIgnore => norm,
             _ => throw new ArgumentException(
-                $"Unsupported conflict status filter '{rawStatus}'. Expected ALL, OPEN, RESOLVED_KEEP_V2, RESOLVED_FORCE_V1, or RESOLVED_IGNORE.")
+                $"Unsupported conflict status filter '{rawStatus}'. Expected ALL, OPEN, RESOLVED_KEEP_V2, RESOLVED_FORCE_V1, RESOLVED_MERGED, or RESOLVED_IGNORE.")
         };
     }
 
@@ -343,7 +353,9 @@ public sealed class ConflictDiffService
         SyncBinding binding,
         ConflictLiveSnapshot snapshot,
         bool revealValues,
-        bool allowClinicalNotes)
+        bool allowClinicalNotes,
+        IReadOnlyDictionary<string, StoredFieldHistory>? fieldHistory = null,
+        IReadOnlyDictionary<string, DateTimeOffset>? v1CdcTimestamps = null)
     {
         var conflict = meta.Conflict;
         var currentV1Hash = snapshot.V1CanonicalFields is not null
@@ -414,6 +426,56 @@ public sealed class ConflictDiffService
         var clinicalNotesRedactedByPolicy = false;
         var fields = new List<ConflictFieldDiffDto>(snapshot.FieldSpecs.Count);
 
+        static ConflictFieldMasker.ResolvedFieldTimestamp ResolveFieldTimestamps(
+            string fieldKey,
+            string? v1Val,
+            string? v2Val,
+            ConflictLiveSnapshot snap,
+            IReadOnlyDictionary<string, StoredFieldHistory>? history,
+            IReadOnlyDictionary<string, DateTimeOffset>? cdcMap)
+        {
+            StoredFieldHistory? hist = null;
+            history?.TryGetValue(fieldKey, out hist);
+
+            DateTimeOffset? v1Ts = null;
+            string? v1Src = null;
+            if (cdcMap is not null && cdcMap.TryGetValue(fieldKey, out var cdcTs))
+            {
+                v1Ts = cdcTs;
+                v1Src = FieldTimestampSource.ExactCdc;
+            }
+            else if (hist?.V1LastChangedAtUtc is not null &&
+                     string.Equals(hist.V1TimestampSource, FieldTimestampSource.SyncObserved, StringComparison.Ordinal) &&
+                     string.Equals(hist.LastV1Hash, DeterministicUuid.ComputeFieldValueHash(v1Val), StringComparison.Ordinal))
+            {
+                v1Ts = hist.V1LastChangedAtUtc;
+                v1Src = FieldTimestampSource.SyncObserved;
+            }
+            else if (snap.V1UpdatedAtUtc.HasValue)
+            {
+                v1Ts = snap.V1UpdatedAtUtc;
+                v1Src = FieldTimestampSource.RowFallback;
+            }
+
+            DateTimeOffset? v2Ts = null;
+            string? v2Src = null;
+            if (hist?.V2LastChangedAtUtc is not null &&
+                (string.Equals(hist.V2TimestampSource, FieldTimestampSource.ExactV2Log, StringComparison.Ordinal) ||
+                 string.Equals(hist.V2TimestampSource, FieldTimestampSource.SyncObserved, StringComparison.Ordinal)) &&
+                string.Equals(hist.LastV2Hash, DeterministicUuid.ComputeFieldValueHash(v2Val), StringComparison.Ordinal))
+            {
+                v2Ts = hist.V2LastChangedAtUtc;
+                v2Src = hist.V2TimestampSource;
+            }
+            else if (snap.V2UpdatedAtUtc.HasValue)
+            {
+                v2Ts = snap.V2UpdatedAtUtc;
+                v2Src = FieldTimestampSource.RowFallback;
+            }
+
+            return new ConflictFieldMasker.ResolvedFieldTimestamp(v1Ts, v2Ts, v1Src, v2Src);
+        }
+
         foreach (var spec in snapshot.FieldSpecs)
         {
             string? v1Raw = null;
@@ -421,7 +483,13 @@ public sealed class ConflictDiffService
             snapshot.V1CanonicalFields?.TryGetValue(spec.FieldName, out v1Raw);
             snapshot.V2CanonicalFields?.TryGetValue(spec.FieldName, out v2Raw);
 
-            var classification = ConflictFieldClassifier.Classify(v1Raw, v2Raw);
+            StoredFieldHistory? fieldHistRow = null;
+            var hasFieldBaseline = fieldHistory is not null &&
+                                   fieldHistory.TryGetValue(spec.FieldName, out fieldHistRow);
+            var lastSyncedHadValue = hasFieldBaseline && fieldHistRow?.LastSyncedHash is not null;
+
+            var classification = ConflictFieldClassifier.Classify(
+                v1Raw, v2Raw, hasFieldBaseline, lastSyncedHadValue);
             var isChanged = !string.Equals(classification, FieldDiffClassification.Unchanged, StringComparison.Ordinal);
 
             var isClinicalNote = string.Equals(spec.Sensitivity, FieldSensitivity.ClinicalNote, StringComparison.Ordinal);
@@ -432,10 +500,31 @@ public sealed class ConflictDiffService
                 clinicalNotesRedactedByPolicy = true;
             }
 
+            var fieldTs = ResolveFieldTimestamps(
+                spec.FieldName, v1Raw, v2Raw, snapshot, fieldHistory, v1CdcTimestamps);
+
             IReadOnlyList<ConflictSubFieldDiffDto>? subDiffs = null;
             if (string.Equals(spec.Sensitivity, FieldSensitivity.StructuredJson, StringComparison.Ordinal))
             {
-                subDiffs = ConflictFieldMasker.BuildJsonSubFieldDiffs(v1Raw, v2Raw, canRevealThisField);
+                var v1SubMap = ConflictFieldMasker.ParseFlatJsonObject(v1Raw);
+                var v2SubMap = ConflictFieldMasker.ParseFlatJsonObject(v2Raw);
+                subDiffs = ConflictFieldMasker.BuildJsonSubFieldDiffs(
+                    v1Json: v1Raw,
+                    v2Json: v2Raw,
+                    revealValues: canRevealThisField,
+                    parentFieldName: spec.FieldName,
+                    hasParentBaseline: hasFieldBaseline,
+                    subFieldHadSyncedValue: subKey =>
+                        fieldHistory is not null &&
+                        fieldHistory.TryGetValue($"{spec.FieldName}.{subKey}", out var sh) &&
+                        sh.LastSyncedHash is not null,
+                    resolveSubFieldTimestamp: subKey =>
+                    {
+                        v1SubMap.TryGetValue(subKey, out var sv1);
+                        v2SubMap.TryGetValue(subKey, out var sv2);
+                        return ResolveFieldTimestamps(
+                            $"{spec.FieldName}.{subKey}", sv1, sv2, snapshot, fieldHistory, v1CdcTimestamps);
+                    });
             }
 
             fields.Add(new ConflictFieldDiffDto(
@@ -448,7 +537,11 @@ public sealed class ConflictDiffService
                 V2Preview: ConflictFieldMasker.MaskPreview(spec.FieldName, spec.Sensitivity, v2Raw),
                 V1Value: canRevealThisField ? v1Raw : null,
                 V2Value: canRevealThisField ? v2Raw : null,
-                SubFieldDiffs: subDiffs));
+                SubFieldDiffs: subDiffs,
+                V1LastChangedAtUtc: fieldTs.V1LastChangedAtUtc,
+                V2LastChangedAtUtc: fieldTs.V2LastChangedAtUtc,
+                V1TimestampSource: fieldTs.V1TimestampSource,
+                V2TimestampSource: fieldTs.V2TimestampSource));
         }
 
         return new ConflictDetailResponse(

@@ -130,6 +130,21 @@ public static class DeterministicUuid
     }
 
     /// <summary>
+    /// Computes a Zero-PHI SHA-256 hash of a single field value, returning <c>null</c> for empty/whitespace values
+    /// so <c>sync_field_history.last_synced_hash IS NULL</c> unambiguously represents an empty field at last sync.
+    /// </summary>
+    public static string? ComputeFieldValueHash(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    /// <summary>
     /// Returns ONLY the names of changed fields (never PHI values) for safe audit & diff persistence.
     /// </summary>
     public static List<string> ComputeChangedFieldNames(

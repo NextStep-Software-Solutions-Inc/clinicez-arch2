@@ -19,6 +19,7 @@ import {
   ConflictDetailDto,
   ConflictResolution,
   MappingGuideResponseDto,
+  MergeFieldsPayload,
   StorageObjectItemDto,
   StorageProviderFilter,
   StorageTargetPlaneFilter,
@@ -1702,6 +1703,38 @@ export function V1SyncPage({
     }
   };
 
+  const handleResolveConflictMerge = async (
+    conflict: SyncConflictDto,
+    mergePayload: MergeFieldsPayload
+  ) => {
+    if (!activeBinding) return;
+    try {
+      setBusyAction('Apply Field Merge');
+      const res = await v1SyncService.resolveConflict(
+        conflict.id,
+        'MERGE_FIELDS',
+        adminProfile?.email,
+        mergePayload
+      );
+      toast.success(
+        res.message ||
+          `Applied field-level merge for ${conflict.entityType} #${conflict.v1Id}.`
+      );
+      setForceV1Target(null);
+      setDiffTargetConflict((prev) => (prev?.id === conflict.id ? null : prev));
+      setConflictDetail((prev) => (prev?.conflict.id === conflict.id ? null : prev));
+      await Promise.all([loadAll(), loadBindingDetails(activeBinding.id)]);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Apply Field Merge failed.';
+      toast.error(msg);
+      if (diffTargetConflict?.id === conflict.id) {
+        setConflictDetailError(msg);
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const loadConflictDetail = useCallback(
     async (
       conflict: SyncConflictDto,
@@ -2879,6 +2912,7 @@ export function V1SyncPage({
             void loadConflictDetail(diffTargetConflict, { revealValues: false })
           }
           onResolve={(cf, res) => void handleResolveConflict(cf, res)}
+          onResolveMerge={(cf, payload) => void handleResolveConflictMerge(cf, payload)}
           onRequestForceV1={setForceV1Target}
           onClose={handleCloseConflictDiff}
         />

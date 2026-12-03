@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.V1Sync.Api.Data;
 using ClinicEz.V1Sync.Api.Models;
+using ClinicEz.V1Sync.Api.Services.ConflictDiff;
 using ClinicEz.V1Sync.Api.Services.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -26,6 +27,8 @@ public sealed class SyncCoordinator
     private readonly Track3StorageSyncEngine? _track3;
     private readonly SyncConnectionFactory? _connections;
     private readonly IHostApplicationLifetime? _hostLifetime;
+    private readonly ConflictMergeService? _conflictMerge;
+    private readonly ConflictDiffService? _conflictDiff;
     private readonly ILogger<SyncCoordinator> _logger;
 
     public SyncCoordinator(
@@ -35,7 +38,9 @@ public sealed class SyncCoordinator
         ILogger<SyncCoordinator> logger,
         Track3StorageSyncEngine? track3 = null,
         SyncConnectionFactory? connections = null,
-        IHostApplicationLifetime? hostLifetime = null)
+        IHostApplicationLifetime? hostLifetime = null,
+        ConflictMergeService? conflictMerge = null,
+        ConflictDiffService? conflictDiff = null)
     {
         _ledger = ledger;
         _track1 = track1;
@@ -44,10 +49,15 @@ public sealed class SyncCoordinator
         _track3 = track3;
         _connections = connections;
         _hostLifetime = hostLifetime;
+        _conflictMerge = conflictMerge;
+        _conflictDiff = conflictDiff;
     }
 
     private Track3StorageSyncEngine RequireTrack3() =>
         _track3 ?? throw new InvalidOperationException("Track 3 Storage Sync Engine is not configured.");
+
+    private ConflictMergeService RequireConflictMerge() =>
+        _conflictMerge ?? throw new InvalidOperationException("Conflict merge service is not configured.");
 
     public async Task<SyncRunRecord> ExecuteAsync(
         Guid bindingId,
@@ -271,9 +281,16 @@ public sealed class SyncCoordinator
         return await _ledger.FreezeBindingAsync(bindingId, actor, reason, ct);
     }
 
-    public async Task<ResolveConflictResponse?> ResolveConflictAsync(
+    public Task<ResolveConflictResponse?> ResolveConflictAsync(
         Guid conflictId,
         string resolution,
+        string actor,
+        CancellationToken ct) =>
+        ResolveConflictAsync(conflictId, new ResolveConflictRequest(resolution, actor), actor, ct);
+
+    public async Task<ResolveConflictResponse?> ResolveConflictAsync(
+        Guid conflictId,
+        ResolveConflictRequest request,
         string actor,
         CancellationToken ct)
     {
@@ -287,7 +304,7 @@ public sealed class SyncCoordinator
                 $"Conflict '{conflictId}' is already resolved ({conflict.Status}).");
         }
 
-        var normalized = resolution.Trim().ToUpperInvariant();
+        var normalized = request.Resolution?.Trim().ToUpperInvariant() ?? string.Empty;
         switch (normalized)
         {
             case "IGNORE":
@@ -307,9 +324,36 @@ public sealed class SyncCoordinator
                     updateV1Hash: meta.IncomingV1Hash,
                     updateV2ExpectedHash: meta.LiveV2Hash,
                     ct: ct);
+                if (updated is not null)
+                {
+                    await TryRefreshFieldHistoryOnKeepV2Async(updated, ct);
+                }
                 return updated is null
                     ? null
                     : new ResolveConflictResponse(updated, Message: "Kept v2 value and updated row hashes.");
+            }
+            case "MERGE_FIELDS":
+            {
+                if (string.Equals(conflict.ConflictType, SyncConflictType.V1SoftDeletedShielded, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        "Cannot MERGE_FIELDS on a Deletion Shield conflict; v2 clinical records are medico-legally protected.");
+                }
+
+                var binding = await _ledger.GetBindingAsync(conflict.BindingId, ct)
+                    ?? throw new KeyNotFoundException($"Sync binding '{conflict.BindingId}' was not found.");
+
+                if (binding.IsFrozen)
+                {
+                    throw new InvalidOperationException(
+                        $"Binding '{binding.Name}' is manually frozen (decommissioned). Unfreeze explicitly before applying field merges.");
+                }
+
+                await using var lockHandle = await AcquireBindingExecutionLockAsync(
+                    binding.Id, binding.Name, TimeSpan.FromSeconds(5), ct);
+
+                return await RequireConflictMerge().MergeConflictFieldsAsync(
+                    binding, meta, request, actor, ct);
             }
             case "FORCE_V1":
             {
@@ -358,7 +402,58 @@ public sealed class SyncCoordinator
                         Message: "Forced v1 value to v2.");
             }
             default:
-                throw new ArgumentException($"Unsupported resolution '{resolution}'.", nameof(resolution));
+                throw new ArgumentException($"Unsupported resolution '{request.Resolution}'.", nameof(request));
+        }
+    }
+
+    private async Task TryRefreshFieldHistoryOnKeepV2Async(SyncConflictRecord conflict, CancellationToken ct)
+    {
+        if (_conflictDiff is null || _connections is null || !_connections.HasV1Source) return;
+        if (!SyncLedgerRepository.IsFieldHistoryTrackedEntity(conflict.EntityType)) return;
+
+        try
+        {
+            var binding = await _ledger.GetBindingAsync(conflict.BindingId, ct);
+            if (binding is null) return;
+            if (!_conflictDiff.TryGetInspector(binding.Track, conflict.EntityType, out var inspector) || inspector is null) return;
+
+            var hasTarget = binding.Track switch
+            {
+                SyncTrack.Track1Clinic => _connections.HasClinicDb,
+                SyncTrack.Track2Patient => _connections.HasPatientDb,
+                _ => false
+            };
+            if (!hasTarget) return;
+
+            await using var v1 = await _connections.OpenV1SourceAsync(ct);
+            await using var v2 = binding.Track == SyncTrack.Track1Clinic
+                ? await _connections.OpenClinicDbAsync(ct)
+                : await _connections.OpenPatientDbAsync(ct);
+            var snapshot = await inspector.LoadSnapshotAsync(binding, conflict, v1, v2, ct);
+            if (snapshot.V1CanonicalFields is not null && snapshot.V2CanonicalFields is not null)
+            {
+                await _ledger.UpsertFieldHistoryBatchAsync(
+                    binding.Id,
+                    conflict.EntityType,
+                    [new FieldHistoryBatchItem(
+                        conflict.V1Id,
+                        snapshot.V1CanonicalFields,
+                        snapshot.V2CanonicalFields,
+                        snapshot.V1UpdatedAtUtc,
+                        snapshot.V2UpdatedAtUtc)],
+                    ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(
+                "Best-effort field history refresh after KEEP_V2 skipped for conflict {ConflictId}: {Error}",
+                conflict.Id,
+                SyncTransforms.SanitizeErrorMessage(ex));
         }
     }
 
