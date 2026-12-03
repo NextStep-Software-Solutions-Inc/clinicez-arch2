@@ -1209,7 +1209,7 @@ public sealed class Track2AndCdcIntegrationTests
     // -------------------------------------------------------------------------
     // Helpers: Isolated Test Schema Provisioning (Exact 26-table PatientDb + V1)
     // -------------------------------------------------------------------------
-    private static async Task<Pg17TestFixture> CreateInitializedTrack2FixtureAsync()
+    internal static async Task<Pg17TestFixture> CreateInitializedTrack2FixtureAsync()
     {
         var fx = new Pg17TestFixture();
         await fx.InitializeAsync();

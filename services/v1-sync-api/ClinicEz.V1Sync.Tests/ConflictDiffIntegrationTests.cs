@@ -665,16 +665,14 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
     [Fact]
     public async Task CdcChangedColumns_AndFieldHistory_ClassifyV1FilledEmptyVsV2Cleared_AndExposeTier1PerFieldTimestamps()
     {
-        var cdcSql = await File.ReadAllTextAsync(
-            Path.Combine(Pg17TestFixture.SqlDirectory, "01_install_v1_sync_changelog.sql"));
-        await Pg17TestFixture.ExecuteSqlAsync(_fx.V1ConnectionString, cdcSql);
+        await using var fx = await Track2AndCdcIntegrationTests.CreateInitializedTrack2FixtureAsync();
 
         const int v1ClinicId = 980;
         const int v1Uid = 9801;
         var v2ClinicId = Guid.NewGuid();
         var v2Pid = DeterministicUuid.PatientAccountId(v1Uid);
 
-        await Pg17TestFixture.ExecuteSqlAsync(_fx.V1ConnectionString, $"""
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, $"""
             INSERT INTO public."User" (
                 id, "userId", "firstName", "lastName", "middleName", gender, dob,
                 "civilStatus", "bloodType", mobile, email, religion, "updatedAt"
@@ -695,18 +693,18 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
             VALUES ({v1ClinicId}, {v1Uid});
             """);
 
-        var binding = await _fx.Ledger.CreateBindingAsync(new CreateBindingRequest(
+        var binding = await fx.Ledger.CreateBindingAsync(new CreateBindingRequest(
             SyncTrack.Track2Patient, "Issue351 Track2 CDC & History", v1ClinicId, null, "tnt-351", v2ClinicId, SyncCohortMode.Scoped), "test");
 
         // Initial backfill seeds sync_row_hashes AND sync_field_history baseline
         // (middle_name = "Bautista" -> non-null hash; email = NULL -> NULL hash)
-        var initialRun = await _fx.Coordinator.ExecuteAsync(
+        var initialRun = await fx.Coordinator.ExecuteAsync(
             binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false,
             triggeredBy: "test", CancellationToken.None);
         initialRun.Status.Should().Be(SyncRunStatus.Completed);
 
         // Verify INSERT changelog entry has NULL changed_columns (Zero-PHI)
-        await using (var v1Conn = await _fx.Connections.OpenV1SourceAsync())
+        await using (var v1Conn = await fx.Connections.OpenV1SourceAsync())
         await using (var insCmd = new NpgsqlCommand("""
             SELECT op, changed_columns
             FROM _v1_sync.changelog
@@ -721,7 +719,7 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         }
 
         // Edit V1: populate previously empty email AND update mobile -> trigger captures changed_columns only (Zero-PHI)
-        await Pg17TestFixture.ExecuteSqlAsync(_fx.V1ConnectionString, $"""
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, $"""
             UPDATE public."User"
             SET email = 'elena.reyes@example.test',
                 mobile = '0917-200-0002',
@@ -729,7 +727,7 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
             WHERE id = {v1Uid};
             """);
 
-        await using (var v1Conn = await _fx.Connections.OpenV1SourceAsync())
+        await using (var v1Conn = await fx.Connections.OpenV1SourceAsync())
         await using (var updCmd = new NpgsqlCommand("""
             SELECT changed_columns
             FROM _v1_sync.changelog
@@ -747,7 +745,7 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         }
 
         // Edit V2: true removal of middle_name (was synced as "Bautista"), fill alt_phone, modify civil_status
-        await Pg17TestFixture.ExecuteSqlAsync(_fx.PatientConnectionString, $"""
+        await Pg17TestFixture.ExecuteSqlAsync(fx.PatientConnectionString, $"""
             UPDATE public.patients
             SET middle_name = NULL,
                 alt_phone = '0288881234',
@@ -757,16 +755,16 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
             """);
 
         // Incremental sync detects V2_MODIFIED conflict and records SYNC_OBSERVED field history
-        var incRun = await _fx.Coordinator.ExecuteAsync(
+        var incRun = await fx.Coordinator.ExecuteAsync(
             binding.Id, SyncRunMode.Incremental, sampleLimit: null, forceV1OnConflict: false,
             triggeredBy: "test", CancellationToken.None);
         incRun.Status.Should().Be(SyncRunStatus.Completed);
 
-        var (conflicts, _) = await _fx.Ledger.ListConflictsAsync(binding.Id, SyncConflictStatus.Open);
+        var (conflicts, _) = await fx.Ledger.ListConflictsAsync(binding.Id, SyncConflictStatus.Open);
         var conflict = conflicts.Should().ContainSingle(c => c.V1Id == v1Uid.ToString()).Subject;
 
         // Tier 1 Zero-PHI inspection (no break-glass required)
-        var detail = await _fx.ConflictDiff.GetConflictDetailAsync(
+        var detail = await fx.ConflictDiff.GetConflictDetailAsync(
             conflict.Id, revealValues: false, reason: null, actor: "admin@clinicez.test", mfaVerified: false, CancellationToken.None);
 
         detail.InspectorMode.Should().Be(ConflictInspectorMode.FieldDiff);
@@ -801,12 +799,12 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         tier1Json.Should().NotContain("0288881234");
 
         // Pre-tracking legacy record (no sync_field_history baseline) -> V2_EMPTY_UNKNOWN_ORIGIN
-        await Pg17TestFixture.ExecuteSqlAsync(_fx.SyncConnectionString, $"""
+        await Pg17TestFixture.ExecuteSqlAsync(fx.SyncConnectionString, $"""
             DELETE FROM sync_field_history
             WHERE binding_id = '{binding.Id}' AND entity_type = 'PatientAccount' AND v1_id = '{v1Uid}';
             """);
 
-        var legacyDetail = await _fx.ConflictDiff.GetConflictDetailAsync(
+        var legacyDetail = await fx.ConflictDiff.GetConflictDetailAsync(
             conflict.Id, revealValues: false, reason: null, actor: "admin@clinicez.test", mfaVerified: false, CancellationToken.None);
         legacyDetail.Fields.Should().ContainSingle(f => f.FieldName == "middle_name")
             .Subject.Classification.Should().Be(FieldDiffClassification.V2EmptyUnknownOrigin);
@@ -823,41 +821,33 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         var v2PatientAccountId = DeterministicUuid.PatientAccountId(v1Uid);
         var v2ClinicPatientId = DeterministicUuid.ClinicPatientId(v2ClinicId, v1Uid);
 
-        await Pg17TestFixture.ExecuteSqlAsync(_fx.V1ConnectionString, $"""
+        // --- Part A: Track 2 PatientAccount partial field merge + re-sync idempotency + V2-wins protection ---
+        await using var t2Fx = await Track2AndCdcIntegrationTests.CreateInitializedTrack2FixtureAsync();
+        await Pg17TestFixture.ExecuteSqlAsync(t2Fx.V1ConnectionString, $"""
             INSERT INTO public."User" (
                 id, "userId", "firstName", "lastName", "middleName", gender, dob,
                 "civilStatus", "bloodType", mobile, email, nationality, religion, "placeOfBirth", "caseNumber", "updatedAt"
             ) VALUES (
                 {v1Uid}, 'auth0|9802', 'Carlos', 'Mendoza', 'Dela Cruz', 'MALE', '1988-09-05',
                 'SINGLE', 'B_POSITIVE', '0917-300-0001', 'carlos.v1@example.test', 'Filipino', 'Catholic', 'Cebu City', 'LEGACY-9802', '2026-11-20T08:00:00Z'
-            ) ON CONFLICT (id) DO UPDATE SET
-                "firstName" = EXCLUDED."firstName",
-                "middleName" = EXCLUDED."middleName",
-                mobile = EXCLUDED.mobile,
-                email = EXCLUDED.email,
-                "placeOfBirth" = EXCLUDED."placeOfBirth",
-                "caseNumber" = EXCLUDED."caseNumber",
-                "deletedAt" = NULL,
-                "isActive" = true,
-                "updatedAt" = EXCLUDED."updatedAt";
+            );
 
             INSERT INTO public."ClinicPatient" ("clinicId", "patientId")
             VALUES ({v1ClinicId}, {v1Uid});
             """);
 
-        // --- Part A: Track 2 PatientAccount partial field merge + re-sync idempotency + V2-wins protection ---
-        var t2Binding = await _fx.Ledger.CreateBindingAsync(new CreateBindingRequest(
+        var t2Binding = await t2Fx.Ledger.CreateBindingAsync(new CreateBindingRequest(
             SyncTrack.Track2Patient, "Issue351 Track2 Merge", v1ClinicId, null, "tnt-351m", v2ClinicId, SyncCohortMode.Scoped), "test");
 
-        await _fx.Coordinator.ExecuteAsync(t2Binding.Id, SyncRunMode.Backfill, null, false, "test", CancellationToken.None);
+        await t2Fx.Coordinator.ExecuteAsync(t2Binding.Id, SyncRunMode.Backfill, null, false, "test", CancellationToken.None);
 
         // Mutate V1 (new email) & V2 (clear middle_name, change civil_status, fill alt_phone)
-        await Pg17TestFixture.ExecuteSqlAsync(_fx.V1ConnectionString, $"""
+        await Pg17TestFixture.ExecuteSqlAsync(t2Fx.V1ConnectionString, $"""
             UPDATE public."User"
             SET email = 'carlos.updated@example.test', "updatedAt" = '2026-11-26T10:00:00Z'
             WHERE id = {v1Uid};
             """);
-        await Pg17TestFixture.ExecuteSqlAsync(_fx.PatientConnectionString, $"""
+        await Pg17TestFixture.ExecuteSqlAsync(t2Fx.PatientConnectionString, $"""
             UPDATE public.patients
             SET middle_name = NULL,
                 civil_status = 'Married',
@@ -866,15 +856,15 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
             WHERE id = '{v2PatientAccountId}';
             """);
 
-        await _fx.Coordinator.ExecuteAsync(t2Binding.Id, SyncRunMode.Backfill, null, false, "test", CancellationToken.None);
-        var (t2Conflicts, _) = await _fx.Ledger.ListConflictsAsync(t2Binding.Id, SyncConflictStatus.Open);
+        await t2Fx.Coordinator.ExecuteAsync(t2Binding.Id, SyncRunMode.Backfill, null, false, "test", CancellationToken.None);
+        var (t2Conflicts, _) = await t2Fx.Ledger.ListConflictsAsync(t2Binding.Id, SyncConflictStatus.Open);
         var t2Conflict = t2Conflicts.Should().ContainSingle(c => c.V1Id == v1Uid.ToString()).Subject;
 
-        var t2Detail = await _fx.ConflictDiff.GetConflictDetailAsync(
+        var t2Detail = await t2Fx.ConflictDiff.GetConflictDetailAsync(
             t2Conflict.Id, revealValues: false, reason: null, actor: "admin", mfaVerified: false, CancellationToken.None);
 
         // Guardrail 1: Stale expected hash -> 409 (InvalidOperationException)
-        var staleAct = () => _fx.Coordinator.ResolveConflictAsync(
+        var staleAct = () => t2Fx.Coordinator.ResolveConflictAsync(
             t2Conflict.Id,
             new ResolveConflictRequest(
                 Resolution: "MERGE_FIELDS",
@@ -885,7 +875,7 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         await staleAct.Should().ThrowAsync<InvalidOperationException>();
 
         // Guardrail 2: Unknown/non-allowlisted column name -> 400 (ArgumentException)
-        var badColAct = () => _fx.Coordinator.ResolveConflictAsync(
+        var badColAct = () => t2Fx.Coordinator.ResolveConflictAsync(
             t2Conflict.Id,
             new ResolveConflictRequest(
                 Resolution: "MERGE_FIELDS",
@@ -895,8 +885,8 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         await badColAct.Should().ThrowAsync<ArgumentException>();
 
         // Guardrail 3: Frozen binding -> 409 (InvalidOperationException)
-        await _fx.Ledger.FreezeBindingAsync(t2Binding.Id, "admin", "maintenance");
-        var frozenAct = () => _fx.Coordinator.ResolveConflictAsync(
+        await t2Fx.Ledger.FreezeBindingAsync(t2Binding.Id, "admin", "maintenance");
+        var frozenAct = () => t2Fx.Coordinator.ResolveConflictAsync(
             t2Conflict.Id,
             new ResolveConflictRequest(
                 Resolution: "MERGE_FIELDS",
@@ -904,10 +894,10 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
             "admin@clinicez.test",
             CancellationToken.None);
         await frozenAct.Should().ThrowAsync<InvalidOperationException>();
-        await _fx.Ledger.UnfreezeBindingAsync(t2Binding.Id, "admin");
+        await t2Fx.Ledger.UnfreezeBindingAsync(t2Binding.Id, "admin");
 
         // Apply atomic partial merge: pull ONLY email from V1; keep middle_name, civil_status, alt_phone in V2
-        var mergeResp = await _fx.Coordinator.ResolveConflictAsync(
+        var mergeResp = await t2Fx.Coordinator.ResolveConflictAsync(
             t2Conflict.Id,
             new ResolveConflictRequest(
                 Resolution: "MERGE_FIELDS",
@@ -930,7 +920,7 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         mergeResp.MergeSummary.V2FieldsKept.Should().BeEquivalentTo(["middle_name", "civil_status", "alt_phone"]);
 
         // Verify V2 row: email updated from V1, untouched V2 fields preserved!
-        await using (var pConn = await _fx.Connections.OpenPatientDbAsync())
+        await using (var pConn = await t2Fx.Connections.OpenPatientDbAsync())
         await using (var checkCmd = new NpgsqlCommand("""
             SELECT email, middle_name, civil_status, alt_phone
             FROM public.patients
@@ -947,7 +937,7 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         }
 
         // Verify Zero-PHI CONFLICT_RESOLVED_MERGED audit log (field names only, no raw PHI)
-        await using (var lConn = await _fx.Connections.OpenSyncLedgerDbAsync())
+        await using (var lConn = await t2Fx.Connections.OpenSyncLedgerDbAsync())
         await using (var auditCmd = new NpgsqlCommand("""
             SELECT actor, details_json::text
             FROM sync_audit_logs
@@ -967,17 +957,17 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         }
 
         // Re-running sync with unchanged V1 must report Unchanged and raise ZERO new conflicts
-        var rerun = await _fx.Coordinator.ExecuteAsync(t2Binding.Id, SyncRunMode.Backfill, null, false, "test", CancellationToken.None);
+        var rerun = await t2Fx.Coordinator.ExecuteAsync(t2Binding.Id, SyncRunMode.Backfill, null, false, "test", CancellationToken.None);
         rerun.Status.Should().Be(SyncRunStatus.Completed);
-        var (openAfterMerge, _) = await _fx.Ledger.ListConflictsAsync(t2Binding.Id, SyncConflictStatus.Open);
+        var (openAfterMerge, _) = await t2Fx.Ledger.ListConflictsAsync(t2Binding.Id, SyncConflictStatus.Open);
         openAfterMerge.Should().BeEmpty();
 
         // If V1 later changes ANOTHER field (religion), V2-wins guard must fire and preserve V2's kept edits
-        await Pg17TestFixture.ExecuteSqlAsync(_fx.V1ConnectionString, $"""
+        await Pg17TestFixture.ExecuteSqlAsync(t2Fx.V1ConnectionString, $"""
             UPDATE public."User" SET religion = 'Christian', "updatedAt" = '2026-11-29T10:00:00Z' WHERE id = {v1Uid};
             """);
-        await _fx.Coordinator.ExecuteAsync(t2Binding.Id, SyncRunMode.Backfill, null, false, "test", CancellationToken.None);
-        await using (var pConn = await _fx.Connections.OpenPatientDbAsync())
+        await t2Fx.Coordinator.ExecuteAsync(t2Binding.Id, SyncRunMode.Backfill, null, false, "test", CancellationToken.None);
+        await using (var pConn = await t2Fx.Connections.OpenPatientDbAsync())
         await using (var preserveCmd = new NpgsqlCommand("""
             SELECT civil_status, alt_phone FROM public.patients WHERE id = @id
             """, pConn))
@@ -990,13 +980,31 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         }
 
         // --- Part B: Track 1 Patient merge with customFields subFieldDecisions ---
-        var t1Binding = await _fx.Ledger.CreateBindingAsync(new CreateBindingRequest(
+        await using var t1Fx = await Track1ClinicSyncIntegrationTests.CreateInitializedTrack1FixtureAsync();
+        await Pg17TestFixture.ExecuteSqlAsync(t1Fx.ClinicConnectionString, $"""
+            INSERT INTO public."Settings" ("Id","TenantId","TenantSlug","FacilitySlug","ClinicId","ClinicName")
+            VALUES ('{Guid.NewGuid()}','tnt-351m','test-org','test-clinic','{v2ClinicId}','Issue351 Clinic');
+            """);
+        await Pg17TestFixture.ExecuteSqlAsync(t1Fx.V1ConnectionString, $"""
+            INSERT INTO public."User" (
+                id, "userId", "firstName", "lastName", "middleName", gender, dob,
+                "civilStatus", "bloodType", mobile, email, nationality, religion, "placeOfBirth", "caseNumber", "updatedAt"
+            ) VALUES (
+                {v1Uid}, 'auth0|9802', 'Carlos', 'Mendoza', 'Dela Cruz', 'MALE', '1988-09-05',
+                'SINGLE', 'B_POSITIVE', '0917-300-0001', 'carlos.v1@example.test', 'Filipino', 'Catholic', 'Cebu City', 'LEGACY-9802', '2026-11-20T08:00:00Z'
+            );
+
+            INSERT INTO public."ClinicPatient" ("clinicId", "patientId")
+            VALUES ({v1ClinicId}, {v1Uid});
+            """);
+
+        var t1Binding = await t1Fx.Ledger.CreateBindingAsync(new CreateBindingRequest(
             SyncTrack.Track1Clinic, "Issue351 Track1 SubFields", v1ClinicId, null, "tnt-351m", v2ClinicId, SyncCohortMode.Scoped), "test");
 
-        await _fx.Coordinator.ExecuteAsync(t1Binding.Id, SyncRunMode.Backfill, null, false, "test", CancellationToken.None);
+        await t1Fx.Coordinator.ExecuteAsync(t1Binding.Id, SyncRunMode.Backfill, null, false, "test", CancellationToken.None);
 
-        // Edit V1: update placeOfBirth & caseNumber & email; Edit V2: edit firstName & customFields.placeOfBirth & add customFields.customNote
-        await Pg17TestFixture.ExecuteSqlAsync(_fx.V1ConnectionString, $"""
+        // Edit V1: update placeOfBirth & caseNumber & email; Edit V2: edit firstName & customFields.place_of_birth & add customFields.clinic_custom_tag
+        await Pg17TestFixture.ExecuteSqlAsync(t1Fx.V1ConnectionString, $"""
             UPDATE public."User"
             SET "placeOfBirth" = 'Davao City',
                 "caseNumber" = 'LEGACY-9802-NEW',
@@ -1004,7 +1012,7 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
                 "updatedAt" = '2026-11-28T12:00:00Z'
             WHERE id = {v1Uid};
             """);
-        await Pg17TestFixture.ExecuteSqlAsync(_fx.ClinicConnectionString, $$"""
+        await Pg17TestFixture.ExecuteSqlAsync(t1Fx.ClinicConnectionString, $$"""
             UPDATE public."Patients"
             SET "FirstName" = 'Carlos Miguel',
                 "CustomFields" = jsonb_set(
@@ -1015,11 +1023,11 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
             WHERE "Id" = '{{v2ClinicPatientId}}';
             """);
 
-        await _fx.Coordinator.ExecuteAsync(t1Binding.Id, SyncRunMode.Backfill, null, false, "test", CancellationToken.None);
-        var (t1Conflicts, _) = await _fx.Ledger.ListConflictsAsync(t1Binding.Id, SyncConflictStatus.Open);
+        await t1Fx.Coordinator.ExecuteAsync(t1Binding.Id, SyncRunMode.Backfill, null, false, "test", CancellationToken.None);
+        var (t1Conflicts, _) = await t1Fx.Ledger.ListConflictsAsync(t1Binding.Id, SyncConflictStatus.Open);
         var t1Conflict = t1Conflicts.Should().ContainSingle(c => c.EntityType == "Patient" && c.V1Id == v1Uid.ToString()).Subject;
 
-        var t1MergeResp = await _fx.Coordinator.ResolveConflictAsync(
+        var t1MergeResp = await t1Fx.Coordinator.ResolveConflictAsync(
             t1Conflict.Id,
             new ResolveConflictRequest(
                 Resolution: "MERGE_FIELDS",
@@ -1044,7 +1052,7 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         t1MergeResp.MergeSummary.V1SubFieldsPulled.Should().Equal(["legacy_case_number"]);
         t1MergeResp.MergeSummary.V2SubFieldsKept.Should().BeEquivalentTo(["place_of_birth", "clinic_custom_tag"]);
 
-        await using (var cConn = await _fx.Connections.OpenClinicDbAsync())
+        await using (var cConn = await t1Fx.Connections.OpenClinicDbAsync())
         await using (var cCmd = new NpgsqlCommand("""
             SELECT "FirstName", "Email", "CustomFields"::text
             FROM public."Patients"
@@ -1063,15 +1071,15 @@ public sealed class ConflictDiffIntegrationTests : IClassFixture<Pg17TestFixture
         }
 
         // --- Part C: Deletion Shield blocks MERGE_FIELDS with 409 ---
-        var shieldRunId = await _fx.Ledger.StartRunAsync(t2Binding.Id, SyncRunMode.Incremental, 1, "test");
-        await _fx.Ledger.RecordConflictAsync(
+        var shieldRunId = await t2Fx.Ledger.StartRunAsync(t2Binding.Id, SyncRunMode.Incremental, 1, "test");
+        await t2Fx.Ledger.RecordConflictAsync(
             t2Binding.Id, shieldRunId, "PatientAccount", "99999", Guid.NewGuid(),
             SyncConflictType.V1SoftDeletedShielded, ["is_deleted"]);
-        await _fx.Ledger.CompleteRunAsync(shieldRunId, new SyncRunSummary { Track = SyncTrack.Track2Patient, Mode = SyncRunMode.Incremental });
-        var (shieldConflicts, _) = await _fx.Ledger.ListConflictsAsync(t2Binding.Id, SyncConflictStatus.Open);
+        await t2Fx.Ledger.CompleteRunAsync(shieldRunId, new SyncRunSummary { Track = SyncTrack.Track2Patient, Mode = SyncRunMode.Incremental });
+        var (shieldConflicts, _) = await t2Fx.Ledger.ListConflictsAsync(t2Binding.Id, SyncConflictStatus.Open);
         var shieldConflict = shieldConflicts.Should().ContainSingle(c => c.ConflictType == SyncConflictType.V1SoftDeletedShielded).Subject;
 
-        var shieldAct = () => _fx.Coordinator.ResolveConflictAsync(
+        var shieldAct = () => t2Fx.Coordinator.ResolveConflictAsync(
             shieldConflict.Id,
             new ResolveConflictRequest(
                 Resolution: "MERGE_FIELDS",
