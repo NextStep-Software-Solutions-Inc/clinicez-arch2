@@ -46,7 +46,8 @@ public static class DependencyInjection
         // Read eagerly: a missing or too-short ClinicEncryption:MasterSecret stops the service from starting,
         // matching clinic-api's fail-closed key-ring policy.
         services.AddSingleton(CommsEncryptionKeyRing.FromConfiguration(configuration));
-        services.AddSingleton<IAttachmentCryptoService, AttachmentCryptoService>();
+        services.AddSingleton<IAttachmentCryptoService>(sp =>
+            new AttachmentCryptoService(sp.GetRequiredService<CommsEncryptionKeyRing>()));
 
         // Storage Provider Configuration: Local disk, Cloudflare R2, or Private S3 Server (MinIO/Ceph/Wasabi),
         // matching clinic-api's storage provider architecture.

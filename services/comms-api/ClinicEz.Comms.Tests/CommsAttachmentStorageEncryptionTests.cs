@@ -104,7 +104,7 @@ public sealed class CommsAttachmentStorageEncryptionTests : IDisposable
                 ["ClinicEncryption:MasterSecret"] = MasterSecretA
             })
             .Build();
-        var cryptoA = new AttachmentCryptoService(configA);
+        var cryptoA = AttachmentCryptoService.FromConfiguration(configA);
         var encOld = await cryptoA.EncryptAsync(plaintext, tenantId, clinicId);
 
         // Rotate to secret B, keeping A in PreviousMasterSecrets:0
@@ -115,7 +115,7 @@ public sealed class CommsAttachmentStorageEncryptionTests : IDisposable
                 ["ClinicEncryption:PreviousMasterSecrets:0"] = MasterSecretA
             })
             .Build();
-        var cryptoRotated = new AttachmentCryptoService(configRotated);
+        var cryptoRotated = AttachmentCryptoService.FromConfiguration(configRotated);
 
         // Old ciphertext remains readable
         var decryptedOld = await cryptoRotated.DecryptAsync(encOld.Ciphertext, encOld.Metadata, tenantId, clinicId);
@@ -132,7 +132,7 @@ public sealed class CommsAttachmentStorageEncryptionTests : IDisposable
                 ["ClinicEncryption:MasterSecret"] = MasterSecretB
             })
             .Build();
-        var cryptoBOnly = new AttachmentCryptoService(configBOnly);
+        var cryptoBOnly = AttachmentCryptoService.FromConfiguration(configBOnly);
         await Assert.ThrowsAsync<CryptographicException>(() =>
             cryptoBOnly.DecryptAsync(encOld.Ciphertext, encOld.Metadata, tenantId, clinicId));
     }

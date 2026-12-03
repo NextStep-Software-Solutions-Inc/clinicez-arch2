@@ -33,10 +33,8 @@ public class AttachmentCryptoService : IAttachmentCryptoService
         _keyRing = keyRing ?? throw new ArgumentNullException(nameof(keyRing));
     }
 
-    public AttachmentCryptoService(IConfiguration configuration)
-        : this(CommsEncryptionKeyRing.FromConfiguration(configuration))
-    {
-    }
+    public static AttachmentCryptoService FromConfiguration(IConfiguration configuration) =>
+        new(CommsEncryptionKeyRing.FromConfiguration(configuration));
 
     public AttachmentCryptoService(string masterSecret)
         : this(CommsEncryptionKeyRing.FromSecret(masterSecret))
