@@ -6,11 +6,21 @@ namespace ClinicEz.V1Sync.Api.Models;
 
 public static class FieldDiffClassification
 {
+    public const string V1FilledEmpty = "V1_FILLED_EMPTY";
     public const string V2FilledEmpty = "V2_FILLED_EMPTY";
     public const string V2ClearedValue = "V2_CLEARED_VALUE";
+    public const string V2EmptyUnknownOrigin = "V2_EMPTY_UNKNOWN_ORIGIN";
     public const string FormatOnly = "FORMAT_ONLY";
     public const string Modified = "MODIFIED";
     public const string Unchanged = "UNCHANGED";
+}
+
+public static class FieldTimestampSource
+{
+    public const string ExactCdc = "EXACT_CDC";
+    public const string ExactV2Log = "EXACT_V2_LOG";
+    public const string SyncObserved = "SYNC_OBSERVED";
+    public const string RowFallback = "ROW_FALLBACK";
 }
 
 public static class FieldSensitivity
@@ -44,7 +54,11 @@ public sealed record ConflictSubFieldDiffDto(
     string? V1Preview,
     string? V2Preview,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? V1Value = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? V2Value = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? V2Value = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? V1LastChangedAtUtc = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? V2LastChangedAtUtc = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? V1TimestampSource = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? V2TimestampSource = null
 );
 
 public sealed record ConflictFieldDiffDto(
@@ -57,7 +71,11 @@ public sealed record ConflictFieldDiffDto(
     string? V2Preview,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? V1Value = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? V2Value = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ConflictSubFieldDiffDto>? SubFieldDiffs = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ConflictSubFieldDiffDto>? SubFieldDiffs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? V1LastChangedAtUtc = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? V2LastChangedAtUtc = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? V1TimestampSource = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? V2TimestampSource = null
 );
 
 public sealed record ConflictDetailResponse(

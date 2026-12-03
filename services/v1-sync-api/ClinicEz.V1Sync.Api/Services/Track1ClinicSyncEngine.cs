@@ -2433,6 +2433,7 @@ public sealed class Track1ClinicSyncEngine
                 """;
 
             var ledgerUpdates = new List<(string V1Id, Guid V2Id, string V1Hash, string V2ExpectedHash)>();
+            var fieldHistoryUpdates = new List<FieldHistoryBatchItem>();
             var diffBatch = new List<(string EntityType, string V1Id, Guid? V2Id, string Action, IReadOnlyList<string> ChangedFields)>();
             var seenInV1 = new HashSet<int>();
 
@@ -2614,7 +2615,11 @@ public sealed class Track1ClinicSyncEngine
                                 if (!forceV1OnConflict && !IsForceRemigrate && changedFields.Count == 0)
                                 {
                                     counter.Unchanged++;
-                                    if (!isDryRun) ledgerUpdates.Add((v1IdStr, v2PatientId, v1Hash, v1Hash));
+                                    if (!isDryRun)
+                                    {
+                                        ledgerUpdates.Add((v1IdStr, v2PatientId, v1Hash, v1Hash));
+                                        fieldHistoryUpdates.Add(new FieldHistoryBatchItem(v1IdStr, canonicalFields, canonicalFields, updatedAt));
+                                    }
                                     continue;
                                 }
                             }
@@ -2628,6 +2633,9 @@ public sealed class Track1ClinicSyncEngine
                             {
                                 await _ledger.RecordConflictAsync(binding.Id, runId, "Patient", v1IdStr, v2PatientId,
                                     SyncConflictType.V2Modified, changedFields, ct, v1Hash, liveV2Hash);
+                                await _ledger.ObserveFieldHistoryOnConflictAsync(
+                                    binding.Id, "Patient", v1IdStr, canonicalFields, currentV2State.Fields,
+                                    v1ObservedAtUtc: updatedAt, v2ObservedAtUtc: null, ct: ct);
                             }
                             continue;
                         }
@@ -2643,7 +2651,11 @@ public sealed class Track1ClinicSyncEngine
                         if (!isPreviouslyMigratedV1Row && changedFields.Count == 0)
                         {
                             counter.Unchanged++;
-                            ledgerUpdates.Add((v1IdStr, v2PatientId, v1Hash, v1Hash));
+                            if (!isDryRun)
+                            {
+                                ledgerUpdates.Add((v1IdStr, v2PatientId, v1Hash, v1Hash));
+                                fieldHistoryUpdates.Add(new FieldHistoryBatchItem(v1IdStr, canonicalFields, canonicalFields, updatedAt));
+                            }
                             continue;
                         }
                         if (!forceV1OnConflict && !isPreviouslyMigratedV1Row)
@@ -2655,6 +2667,9 @@ public sealed class Track1ClinicSyncEngine
                             {
                                 await _ledger.RecordConflictAsync(binding.Id, runId, "Patient", v1IdStr, v2PatientId,
                                     SyncConflictType.V2Modified, changedFields, ct, v1Hash, liveV2Hash);
+                                await _ledger.ObserveFieldHistoryOnConflictAsync(
+                                    binding.Id, "Patient", v1IdStr, canonicalFields, currentV2State.Fields,
+                                    v1ObservedAtUtc: updatedAt, v2ObservedAtUtc: null, ct: ct);
                             }
                             continue;
                         }
@@ -2878,6 +2893,7 @@ public sealed class Track1ClinicSyncEngine
                         writeBatch.BatchCommands.Add(upsert);
 
                         ledgerUpdates.Add((v1IdStr, v2PatientId, v1Hash, v1Hash));
+                        fieldHistoryUpdates.Add(new FieldHistoryBatchItem(v1IdStr, canonicalFields, canonicalFields, updatedAt));
                     }
                 }
             }
@@ -2902,6 +2918,10 @@ public sealed class Track1ClinicSyncEngine
             if (!isDryRun && ledgerUpdates.Count > 0)
             {
                 await _ledger.UpsertIdMapAndHashBatchAsync(binding.Id, "Patient", ledgerUpdates, ct);
+            }
+            if (!isDryRun && fieldHistoryUpdates.Count > 0)
+            {
+                await _ledger.UpsertFieldHistoryBatchAsync(binding.Id, "Patient", fieldHistoryUpdates, ct);
             }
             if (diffBatch.Count > 0)
             {
@@ -5329,6 +5349,7 @@ public sealed class Track1ClinicSyncEngine
                 }));
             }
 
+            var preAssessFieldHistory = new List<FieldHistoryBatchItem>();
             if (preAssessMergeItems.Count > 0)
             {
                 var mergeV1Keys = preAssessMergeItems.Select(m => m.V1Key).Distinct().ToArray();
@@ -5390,6 +5411,8 @@ public sealed class Track1ClinicSyncEngine
                             {
                                 await _ledger.RecordConflictAsync(binding.Id, runId, "PatientVitals", m.V1Key, m.OwnerId,
                                     SyncConflictType.V2Modified, changedFields, ct, v1Hash, liveV2Hash);
+                                await _ledger.ObserveFieldHistoryOnConflictAsync(
+                                    binding.Id, "PatientVitals", m.V1Key, canonical, liveFields, ct: ct);
                             }
                             continue;
                         }
@@ -5397,7 +5420,11 @@ public sealed class Track1ClinicSyncEngine
                         if (!IsForceRemigrate && changedFields.Count == 0)
                         {
                             vitalsCounter.Unchanged++;
-                            if (!isDryRun) preAssessMergeLedger.Add((m.V1Key, m.OwnerId, v1Hash, v1Hash));
+                            if (!isDryRun)
+                            {
+                                preAssessMergeLedger.Add((m.V1Key, m.OwnerId, v1Hash, v1Hash));
+                                preAssessFieldHistory.Add(new FieldHistoryBatchItem(m.V1Key, canonical, canonical));
+                            }
                             continue;
                         }
 
@@ -5411,7 +5438,11 @@ public sealed class Track1ClinicSyncEngine
                         if (changedFields.Count == 0)
                         {
                             vitalsCounter.Unchanged++;
-                            if (!isDryRun) preAssessMergeLedger.Add((m.V1Key, m.OwnerId, v1Hash, v1Hash));
+                            if (!isDryRun)
+                            {
+                                preAssessMergeLedger.Add((m.V1Key, m.OwnerId, v1Hash, v1Hash));
+                                preAssessFieldHistory.Add(new FieldHistoryBatchItem(m.V1Key, canonical, canonical));
+                            }
                             continue;
                         }
 
@@ -5425,6 +5456,8 @@ public sealed class Track1ClinicSyncEngine
                             {
                                 await _ledger.RecordConflictAsync(binding.Id, runId, "PatientVitals", m.V1Key, m.OwnerId,
                                     SyncConflictType.V2Modified, changedFields, ct, v1Hash, liveV2Hash);
+                                await _ledger.ObserveFieldHistoryOnConflictAsync(
+                                    binding.Id, "PatientVitals", m.V1Key, canonical, liveFields, ct: ct);
                             }
                             continue;
                         }
@@ -5453,6 +5486,7 @@ public sealed class Track1ClinicSyncEngine
                         uCmd.Parameters.AddWithValue("actor", SyncTransforms.SyncActor);
                         preAssessMergeBatch.BatchCommands.Add(uCmd);
                         preAssessMergeLedger.Add((m.V1Key, m.OwnerId, v1Hash, v1Hash));
+                        preAssessFieldHistory.Add(new FieldHistoryBatchItem(m.V1Key, canonical, canonical));
                     }
                 }
             }
@@ -5465,6 +5499,10 @@ public sealed class Track1ClinicSyncEngine
             else if (!isDryRun && preAssessMergeLedger.Count > 0)
             {
                 await _ledger.UpsertIdMapAndHashBatchAsync(binding.Id, "PatientVitals", preAssessMergeLedger, ct);
+            }
+            if (!isDryRun && preAssessFieldHistory.Count > 0)
+            {
+                await _ledger.UpsertFieldHistoryBatchAsync(binding.Id, "PatientVitals", preAssessFieldHistory, ct);
             }
             if (preAssessDiffs.Count > 0)
             {
@@ -7280,6 +7318,8 @@ public sealed class Track1ClinicSyncEngine
                 : [];
 
             var ledgerUpdates = new List<(string V1Id, Guid V2Id, string V1Hash, string V2ExpectedHash)>();
+            var trackFieldHistory = SyncLedgerRepository.IsFieldHistoryTrackedEntity(entityType);
+            var fieldHistoryUpdates = trackFieldHistory ? new List<FieldHistoryBatchItem>() : null;
             await using var writeBatch = new NpgsqlBatch(v2);
 
             foreach (var c in filtered)
@@ -7309,6 +7349,11 @@ public sealed class Track1ClinicSyncEngine
                         {
                             await _ledger.RecordConflictAsync(binding.Id, runId, entityType, c.V1Id, targetId,
                                 SyncConflictType.V2Modified, changedFields, ct, v1Hash, liveV2Hash);
+                            if (trackFieldHistory)
+                            {
+                                await _ledger.ObserveFieldHistoryOnConflictAsync(
+                                    binding.Id, entityType, c.V1Id, c.CanonicalFields, liveFields!, ct: ct);
+                            }
                         }
                         continue;
                     }
@@ -7324,7 +7369,11 @@ public sealed class Track1ClinicSyncEngine
                     if (!isPreviouslyMigratedV1Row && changedFields.Count == 0)
                     {
                         counter.Unchanged++;
-                        if (!isDryRun) ledgerUpdates.Add((c.V1Id, targetId, v1Hash, v1Hash));
+                        if (!isDryRun)
+                        {
+                            ledgerUpdates.Add((c.V1Id, targetId, v1Hash, v1Hash));
+                            fieldHistoryUpdates?.Add(new FieldHistoryBatchItem(c.V1Id, c.CanonicalFields, c.CanonicalFields));
+                        }
                         continue;
                     }
                     if (!forceV1OnConflict && !isPreviouslyMigratedV1Row)
@@ -7337,6 +7386,11 @@ public sealed class Track1ClinicSyncEngine
                         {
                             await _ledger.RecordConflictAsync(binding.Id, runId, entityType, c.V1Id, targetId,
                                 SyncConflictType.V2Modified, changedFields, ct, v1Hash, liveV2Hash);
+                            if (trackFieldHistory)
+                            {
+                                await _ledger.ObserveFieldHistoryOnConflictAsync(
+                                    binding.Id, entityType, c.V1Id, c.CanonicalFields, liveFields!, ct: ct);
+                            }
                         }
                         continue;
                     }
@@ -7358,6 +7412,7 @@ public sealed class Track1ClinicSyncEngine
                 {
                     writeBatch.BatchCommands.Add(c.BuildUpsertCommand(targetId));
                     ledgerUpdates.Add((c.V1Id, targetId, v1Hash, v1Hash));
+                    fieldHistoryUpdates?.Add(new FieldHistoryBatchItem(c.V1Id, c.CanonicalFields, c.CanonicalFields));
                 }
             }
 
@@ -7368,6 +7423,10 @@ public sealed class Track1ClinicSyncEngine
             if (!isDryRun && ledgerUpdates.Count > 0)
             {
                 await _ledger.UpsertIdMapAndHashBatchAsync(binding.Id, entityType, ledgerUpdates, ct);
+            }
+            if (!isDryRun && fieldHistoryUpdates is { Count: > 0 })
+            {
+                await _ledger.UpsertFieldHistoryBatchAsync(binding.Id, entityType, fieldHistoryUpdates, ct);
             }
         }
 

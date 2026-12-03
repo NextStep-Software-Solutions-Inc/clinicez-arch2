@@ -95,6 +95,7 @@ public static class SyncConflictStatus
     public const string ResolvedKeepV2 = "RESOLVED_KEEP_V2";
     public const string ResolvedForceV1 = "RESOLVED_FORCE_V1";
     public const string ResolvedIgnore = "RESOLVED_IGNORE";
+    public const string ResolvedMerged = "RESOLVED_MERGED";
 }
 
 public sealed record SyncBinding(
@@ -182,15 +183,29 @@ public sealed record FreezeBindingRequest(
 );
 
 public sealed record ResolveConflictRequest(
-    string Resolution, // "KEEP_V2" | "FORCE_V1" | "IGNORE"
-    string? ResolvedBy = null
+    string Resolution, // "KEEP_V2" | "FORCE_V1" | "IGNORE" | "MERGE_FIELDS"
+    string? ResolvedBy = null,
+    Dictionary<string, string>? FieldDecisions = null,
+    Dictionary<string, string>? SubFieldDecisions = null,
+    string? ExpectedV1Hash = null,
+    string? ExpectedV2Hash = null
+);
+
+public sealed record MergeFieldsResultSummary(
+    IReadOnlyList<string> V1FieldsPulled,
+    IReadOnlyList<string> V2FieldsKept,
+    IReadOnlyList<string> V1SubFieldsPulled,
+    IReadOnlyList<string> V2SubFieldsKept,
+    string UpdatedV1Hash,
+    string UpdatedV2Hash
 );
 
 public sealed record ResolveConflictResponse(
     SyncConflictRecord Conflict,
     SyncRunRecord? SyncResult = null,
     SyncRunRecord? Run = null,
-    string? Message = null
+    string? Message = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MergeFieldsResultSummary? MergeSummary = null
 );
 
 public sealed record PaginatedSyncResponse<T>(

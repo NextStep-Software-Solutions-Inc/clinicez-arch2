@@ -7,6 +7,7 @@ using System.Text.Encodings.Web;
 using System.Threading.Tasks;
 using ClinicEz.V1Sync.Api.Auth;
 using ClinicEz.V1Sync.Api.Models;
+using ClinicEz.V1Sync.Api.Services;
 using ClinicEz.V1Sync.Api.Services.ConflictDiff;
 using FluentAssertions;
 using Microsoft.AspNetCore.Authentication;
@@ -334,5 +335,110 @@ public sealed class ConflictDiffUnitAndAuthTests
         using var badFormatResp = await client.GetAsync($"/api/v1/v1-sync/bindings/{bindingId}/conflicts/report?format=xml");
         badFormatResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         badFormatResp.Headers.CacheControl?.NoStore.Should().BeTrue();
+
+        // 4. MERGE_FIELDS with empty fieldDecisions & subFieldDecisions -> 400 BadRequest
+        using var emptyMergeReq = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"/api/v1/v1-sync/conflicts/{conflictId}/resolve")
+        {
+            Content = new StringContent(
+                """{"resolution":"MERGE_FIELDS","fieldDecisions":{}}""",
+                System.Text.Encoding.UTF8,
+                "application/json")
+        };
+        using var emptyMergeResp = await client.SendAsync(emptyMergeReq);
+        emptyMergeResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public void ConflictFieldClassifier_DistinguishesV1FilledEmpty_V2ClearedValue_AndUnknownOrigin()
+    {
+        // Tracked field that was NULL at last sync, now populated in V1 -> V1_FILLED_EMPTY
+        ConflictFieldClassifier.Classify("juan@example.test", null, hasHistoryBaseline: true, lastSyncedHadValue: false)
+            .Should().Be(FieldDiffClassification.V1FilledEmpty);
+
+        // Tracked field that had a value at last sync, now cleared in V2 -> V2_CLEARED_VALUE
+        ConflictFieldClassifier.Classify("Cruz", null, hasHistoryBaseline: true, lastSyncedHadValue: true)
+            .Should().Be(FieldDiffClassification.V2ClearedValue);
+
+        // Pre-tracking legacy record (no sync_field_history baseline) -> V2_EMPTY_UNKNOWN_ORIGIN
+        ConflictFieldClassifier.Classify("Cruz", null, hasHistoryBaseline: false, lastSyncedHadValue: false)
+            .Should().Be(FieldDiffClassification.V2EmptyUnknownOrigin);
+
+        // Populated V2 with empty V1 is always V2_FILLED_EMPTY regardless of baseline
+        ConflictFieldClassifier.Classify(null, "0888123456", hasHistoryBaseline: false, lastSyncedHadValue: false)
+            .Should().Be(FieldDiffClassification.V2FilledEmpty);
+        ConflictFieldClassifier.Classify(null, "0888123456", hasHistoryBaseline: true, lastSyncedHadValue: false)
+            .Should().Be(FieldDiffClassification.V2FilledEmpty);
+    }
+
+    [Fact]
+    public void ComputeFieldValueHash_AndStatusFilter_AndCdcMappings_WorkForAll9Entities()
+    {
+        DeterministicUuid.ComputeFieldValueHash(null).Should().BeNull();
+        DeterministicUuid.ComputeFieldValueHash("   ").Should().BeNull();
+        var hashA = DeterministicUuid.ComputeFieldValueHash("Juan");
+        hashA.Should().NotBeNull().And.HaveLength(64);
+        hashA.Should().Be(DeterministicUuid.ComputeFieldValueHash("Juan"));
+        hashA.Should().NotBe(DeterministicUuid.ComputeFieldValueHash("juan"));
+
+        ConflictDiffService.NormalizeStatusFilter("resolved_merged")
+            .Should().Be(SyncConflictStatus.ResolvedMerged);
+
+        var all9 = new (string Track, string Entity, string V1Id, string ExpectedTable, string ExpectedRowId)[]
+        {
+            (SyncTrack.Track2Patient, "PatientAccount", "101", "User", "101"),
+            (SyncTrack.Track2Patient, "PatientSocialHistory", "202", "PersonalHistory", "202"),
+            (SyncTrack.Track2Patient, "PatientObstetricProfile", "303", "ObGyneHistory", "303"),
+            (SyncTrack.Track2Patient, "PatientNcdQuestionnaire", "404", "PatientNcdQuestionnaire", "404"),
+            (SyncTrack.Track1Clinic, "Patient", "101", "User", "101"),
+            (SyncTrack.Track1Clinic, "PatientSocialHistory", "202", "PersonalHistory", "202"),
+            (SyncTrack.Track1Clinic, "PatientReproductiveHistory", "303", "ObGyneHistory", "303"),
+            (SyncTrack.Track1Clinic, "NcdRiskAssessment", "404", "PatientNcdQuestionnaire", "404"),
+            (SyncTrack.Track1Clinic, "PatientVitals", "vital:505", "VitalSign", "505"),
+            (SyncTrack.Track1Clinic, "PatientVitals", "preassess:606", "PreAssessmentNote", "606"),
+        };
+
+        foreach (var (track, entity, v1Id, expectedTable, expectedRowId) in all9)
+        {
+            V1CdcColumnTimestampResolver.TryResolveSourceMapping(
+                track, entity, v1Id, out var tbl, out var rid, out var colMap)
+                .Should().BeTrue($"mapping should exist for ({track}, {entity}, {v1Id})");
+            tbl.Should().Be(expectedTable);
+            rid.Should().Be(expectedRowId);
+            colMap.Should().NotBeEmpty();
+        }
+    }
+
+    [Fact]
+    public void BuildJsonSubFieldDiffs_AppliesBaselineClassificationAndPerSubKeyTimestamps()
+    {
+        var v1Ts = new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+        var v2Ts = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
+
+        var subDiffs = ConflictFieldMasker.BuildJsonSubFieldDiffs(
+            v1Json: """{"city":"Manila","tin":"123-456-789","legacyCaseNumber":"CASE-1"}""",
+            v2Json: """{"city":"Quezon City"}""",
+            revealValues: false,
+            parentFieldName: "customFields",
+            hasParentBaseline: true,
+            subFieldHadSyncedValue: key => key is "city" or "legacyCaseNumber",
+            resolveSubFieldTimestamp: key => key == "tin"
+                ? new ConflictFieldMasker.ResolvedFieldTimestamp(v1Ts, v2Ts, FieldTimestampSource.ExactCdc, FieldTimestampSource.RowFallback)
+                : new ConflictFieldMasker.ResolvedFieldTimestamp(v2Ts, v1Ts, FieldTimestampSource.RowFallback, FieldTimestampSource.SyncObserved));
+
+        subDiffs.Should().NotBeNull();
+        var tin = subDiffs!.Single(s => s.Key == "tin");
+        tin.Classification.Should().Be(FieldDiffClassification.V1FilledEmpty);
+        tin.V1LastChangedAtUtc.Should().Be(v1Ts);
+        tin.V1TimestampSource.Should().Be(FieldTimestampSource.ExactCdc);
+        tin.V1Value.Should().BeNull();
+
+        var legacyCase = subDiffs!.Single(s => s.Key == "legacyCaseNumber");
+        legacyCase.Classification.Should().Be(FieldDiffClassification.V2ClearedValue);
+        legacyCase.V2TimestampSource.Should().Be(FieldTimestampSource.SyncObserved);
+
+        var city = subDiffs!.Single(s => s.Key == "city");
+        city.Classification.Should().Be(FieldDiffClassification.Modified);
     }
 }

@@ -192,7 +192,6 @@ builder.Services.AddSingleton<Track3EnvelopeEncryptor>();
 builder.Services.AddSingleton<Track3R2ClientPool>();
 builder.Services.AddSingleton(sp => ActivatorUtilities.CreateInstance<LegacyBlobSourceDownloader>(sp));
 builder.Services.AddSingleton<Track3StorageSyncEngine>();
-builder.Services.AddSingleton<SyncCoordinator>();
 builder.Services.AddSingleton<IConflictDiffInspector, Track2PatientAccountConflictInspector>();
 builder.Services.AddSingleton<IConflictDiffInspector, Track2PatientSocialHistoryConflictInspector>();
 builder.Services.AddSingleton<IConflictDiffInspector, Track2PatientObstetricProfileConflictInspector>();
@@ -203,6 +202,8 @@ builder.Services.AddSingleton<IConflictDiffInspector, Track1PatientReproductiveH
 builder.Services.AddSingleton<IConflictDiffInspector, Track1NcdRiskAssessmentConflictInspector>();
 builder.Services.AddSingleton<IConflictDiffInspector, Track1PatientVitalsConflictInspector>();
 builder.Services.AddSingleton<ConflictDiffService>();
+builder.Services.AddSingleton<ConflictMergeService>();
+builder.Services.AddSingleton<SyncCoordinator>();
 builder.Services.AddSingleton<V1SyncAdminGuard>();
 builder.Services.AddSingleton<V1SyncCdcWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<V1SyncCdcWorker>());
@@ -823,16 +824,23 @@ group.MapPost("/conflicts/{conflictId:guid}/resolve", async (
     CancellationToken ct) =>
 {
     var normRes = req.Resolution?.Trim().ToUpperInvariant();
-    if (normRes is not ("KEEP_V2" or "FORCE_V1" or "IGNORE"))
+    if (normRes is not ("KEEP_V2" or "FORCE_V1" or "IGNORE" or "MERGE_FIELDS"))
     {
-        return Results.BadRequest(new { message = "Resolution must be KEEP_V2, FORCE_V1, or IGNORE." });
+        return Results.BadRequest(new { message = "Resolution must be KEEP_V2, FORCE_V1, MERGE_FIELDS, or IGNORE." });
+    }
+
+    if (normRes == "MERGE_FIELDS" &&
+        (req.FieldDecisions is null || req.FieldDecisions.Count == 0) &&
+        (req.SubFieldDecisions is null || req.SubFieldDecisions.Count == 0))
+    {
+        return Results.BadRequest(new { message = "MERGE_FIELDS requires at least one entry in fieldDecisions or subFieldDecisions." });
     }
 
     var actor = !string.IsNullOrWhiteSpace(req.ResolvedBy)
         ? req.ResolvedBy.Trim()
         : ActorOf(ctx);
 
-    var resolved = await coord.ResolveConflictAsync(conflictId, normRes, actor, ct);
+    var resolved = await coord.ResolveConflictAsync(conflictId, req with { Resolution = normRes }, actor, ct);
     return resolved is null ? Results.NotFound() : Results.Ok(resolved);
 });
 

@@ -20,7 +20,19 @@ public static class ConflictFieldClassifier
     private static readonly Regex MultiWhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
     private static readonly Regex StripPunctuationRegex = new(@"[\s\-_.()+/]+", RegexOptions.Compiled);
 
-    public static string Classify(string? v1Value, string? v2Value)
+    public static string Classify(string? v1Value, string? v2Value) =>
+        Classify(v1Value, v2Value, hasHistoryBaseline: true, lastSyncedHadValue: true);
+
+    /// <summary>
+    /// Baseline-aware field delta classifier that distinguishes true V2 removals
+    /// (<c>V2_CLEARED_VALUE</c>) from newly populated V1 fields where V2 was empty at last sync
+    /// (<c>V1_FILLED_EMPTY</c>) and legacy pre-tracking records (<c>V2_EMPTY_UNKNOWN_ORIGIN</c>).
+    /// </summary>
+    public static string Classify(
+        string? v1Value,
+        string? v2Value,
+        bool hasHistoryBaseline,
+        bool lastSyncedHadValue)
     {
         var v1Empty = string.IsNullOrWhiteSpace(v1Value);
         var v2Empty = string.IsNullOrWhiteSpace(v2Value);
@@ -37,7 +49,14 @@ public static class ConflictFieldClassifier
 
         if (v2Empty)
         {
-            return FieldDiffClassification.V2ClearedValue;
+            if (!hasHistoryBaseline)
+            {
+                return FieldDiffClassification.V2EmptyUnknownOrigin;
+            }
+
+            return lastSyncedHadValue
+                ? FieldDiffClassification.V2ClearedValue
+                : FieldDiffClassification.V1FilledEmpty;
         }
 
         if (string.Equals(v1Value, v2Value, StringComparison.Ordinal))
@@ -149,10 +168,34 @@ public static class ConflictFieldMasker
         };
     }
 
+    public sealed record ResolvedFieldTimestamp(
+        DateTimeOffset? V1LastChangedAtUtc,
+        DateTimeOffset? V2LastChangedAtUtc,
+        string? V1TimestampSource,
+        string? V2TimestampSource
+    );
+
     public static IReadOnlyList<ConflictSubFieldDiffDto>? BuildJsonSubFieldDiffs(
         string? v1Json,
         string? v2Json,
-        bool revealValues)
+        bool revealValues) =>
+        BuildJsonSubFieldDiffs(
+            v1Json,
+            v2Json,
+            revealValues,
+            parentFieldName: null,
+            hasParentBaseline: true,
+            subFieldHadSyncedValue: null,
+            resolveSubFieldTimestamp: null);
+
+    public static IReadOnlyList<ConflictSubFieldDiffDto>? BuildJsonSubFieldDiffs(
+        string? v1Json,
+        string? v2Json,
+        bool revealValues,
+        string? parentFieldName,
+        bool hasParentBaseline,
+        Func<string, bool>? subFieldHadSyncedValue,
+        Func<string, ResolvedFieldTimestamp>? resolveSubFieldTimestamp)
     {
         var v1Map = ParseFlatJsonObject(v1Json);
         var v2Map = ParseFlatJsonObject(v2Json);
@@ -172,8 +215,14 @@ public static class ConflictFieldMasker
         {
             v1Map.TryGetValue(key, out var v1Raw);
             v2Map.TryGetValue(key, out var v2Raw);
-            var classification = ConflictFieldClassifier.Classify(v1Raw, v2Raw);
+            var hadSynced = subFieldHadSyncedValue?.Invoke(key) ?? true;
+            var classification = ConflictFieldClassifier.Classify(
+                v1Raw,
+                v2Raw,
+                hasHistoryBaseline: hasParentBaseline,
+                lastSyncedHadValue: hadSynced);
             var isChanged = !string.Equals(classification, FieldDiffClassification.Unchanged, StringComparison.Ordinal);
+            var ts = resolveSubFieldTimestamp?.Invoke(key);
 
             diffs.Add(new ConflictSubFieldDiffDto(
                 Key: key,
@@ -182,7 +231,11 @@ public static class ConflictFieldMasker
                 V1Preview: MaskPreview(key, FieldSensitivity.PiiMasked, v1Raw),
                 V2Preview: MaskPreview(key, FieldSensitivity.PiiMasked, v2Raw),
                 V1Value: revealValues ? v1Raw : null,
-                V2Value: revealValues ? v2Raw : null
+                V2Value: revealValues ? v2Raw : null,
+                V1LastChangedAtUtc: ts?.V1LastChangedAtUtc,
+                V2LastChangedAtUtc: ts?.V2LastChangedAtUtc,
+                V1TimestampSource: ts?.V1TimestampSource,
+                V2TimestampSource: ts?.V2TimestampSource
             ));
         }
 
@@ -273,7 +326,7 @@ public static class ConflictFieldMasker
         return $"[Structured JSON · {trimmed.Length} chars]";
     }
 
-    private static Dictionary<string, string?> ParseFlatJsonObject(string? rawJson)
+    internal static Dictionary<string, string?> ParseFlatJsonObject(string? rawJson)
     {
         var map = new Dictionary<string, string?>(StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(rawJson))

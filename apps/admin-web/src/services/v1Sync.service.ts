@@ -8,7 +8,13 @@ import type {
 
 export type SyncTrack = 'TRACK1_CLINIC' | 'TRACK2_PATIENT' | 'TRACK3_STORAGE';
 export type SyncCohortMode = 'SCOPED' | 'GLOBAL';
-export type ConflictResolution = 'KEEP_V2' | 'FORCE_V1' | 'IGNORE';
+export type ConflictResolution = 'KEEP_V2' | 'FORCE_V1' | 'IGNORE' | 'MERGE_FIELDS';
+export type FieldDecisionChoice = 'V1' | 'V2';
+export type FieldTimestampSource =
+  | 'EXACT_CDC'
+  | 'EXACT_V2_LOG'
+  | 'SYNC_OBSERVED'
+  | 'ROW_FALLBACK';
 export type StorageProviderFilter = 'ALL' | 'AZURE_BLOB_1' | 'VERCEL_BLOB';
 export type StorageTargetPlaneFilter = 'BOTH' | 'CLINIC_ONLY' | 'PATIENT_ONLY';
 export type StorageTargetPlane =
@@ -380,10 +386,32 @@ export interface SyncConflictDto {
   v2Id: string;
   conflictType: string;
   changedFields: string[];
-  status: 'OPEN' | 'RESOLVED_KEEP_V2' | 'RESOLVED_FORCE_V1' | 'RESOLVED_IGNORE' | 'IGNORED';
+  status:
+    | 'OPEN'
+    | 'RESOLVED_KEEP_V2'
+    | 'RESOLVED_FORCE_V1'
+    | 'RESOLVED_MERGED'
+    | 'RESOLVED_IGNORE'
+    | 'IGNORED';
   resolvedBy: string | null;
   resolvedAt: string | null;
   createdAt: string;
+}
+
+export interface MergeFieldsPayload {
+  fieldDecisions: Record<string, FieldDecisionChoice>;
+  subFieldDecisions?: Record<string, FieldDecisionChoice>;
+  expectedV1Hash?: string | null;
+  expectedV2Hash?: string | null;
+}
+
+export interface MergeFieldsResultSummaryDto {
+  v1FieldsPulled: string[];
+  v2FieldsKept: string[];
+  v1SubFieldsPulled: string[];
+  v2SubFieldsKept: string[];
+  updatedV1Hash: string;
+  updatedV2Hash: string;
 }
 
 export interface ResolveConflictResponseDto {
@@ -391,11 +419,14 @@ export interface ResolveConflictResponseDto {
   syncResult?: unknown;
   run?: SyncRunRecordDto | null;
   message?: string | null;
+  mergeSummary?: MergeFieldsResultSummaryDto | null;
 }
 
 export type FieldDiffClassification =
+  | 'V1_FILLED_EMPTY'
   | 'V2_FILLED_EMPTY'
   | 'V2_CLEARED_VALUE'
+  | 'V2_EMPTY_UNKNOWN_ORIGIN'
   | 'FORMAT_ONLY'
   | 'MODIFIED'
   | 'UNCHANGED';
@@ -424,6 +455,10 @@ export interface ConflictSubFieldDiffDto {
   v2Preview: string | null;
   v1Value?: string | null;
   v2Value?: string | null;
+  v1LastChangedAtUtc?: string | null;
+  v2LastChangedAtUtc?: string | null;
+  v1TimestampSource?: FieldTimestampSource | null;
+  v2TimestampSource?: FieldTimestampSource | null;
 }
 
 export interface ConflictFieldDiffDto {
@@ -437,6 +472,10 @@ export interface ConflictFieldDiffDto {
   v1Value?: string | null;
   v2Value?: string | null;
   subFieldDiffs?: ConflictSubFieldDiffDto[] | null;
+  v1LastChangedAtUtc?: string | null;
+  v2LastChangedAtUtc?: string | null;
+  v1TimestampSource?: FieldTimestampSource | null;
+  v2TimestampSource?: FieldTimestampSource | null;
 }
 
 export interface ConflictDetailDto {
@@ -856,11 +895,34 @@ export const v1SyncService = {
   async resolveConflict(
     conflictId: string,
     resolution: ConflictResolution,
-    resolvedBy?: string
+    resolvedBy?: string,
+    mergePayload?: MergeFieldsPayload
   ): Promise<ResolveConflictResponseDto> {
-    const payload: { resolution: ConflictResolution; resolvedBy?: string } = { resolution };
+    const payload: {
+      resolution: ConflictResolution;
+      resolvedBy?: string;
+      fieldDecisions?: Record<string, FieldDecisionChoice>;
+      subFieldDecisions?: Record<string, FieldDecisionChoice>;
+      expectedV1Hash?: string | null;
+      expectedV2Hash?: string | null;
+    } = { resolution };
     if (resolvedBy) {
       payload.resolvedBy = resolvedBy;
+    }
+    if (mergePayload) {
+      payload.fieldDecisions = mergePayload.fieldDecisions;
+      if (
+        mergePayload.subFieldDecisions &&
+        Object.keys(mergePayload.subFieldDecisions).length > 0
+      ) {
+        payload.subFieldDecisions = mergePayload.subFieldDecisions;
+      }
+      if (mergePayload.expectedV1Hash) {
+        payload.expectedV1Hash = mergePayload.expectedV1Hash;
+      }
+      if (mergePayload.expectedV2Hash) {
+        payload.expectedV2Hash = mergePayload.expectedV2Hash;
+      }
     }
     const { data } = await v1SyncClient.post<
       | SyncConflictDto
@@ -869,6 +931,7 @@ export const v1SyncService = {
           syncResult?: unknown;
           run?: SyncRunRecordDto | null;
           message?: string | null;
+          mergeSummary?: MergeFieldsResultSummaryDto | null;
         }
     >(`/conflicts/${conflictId}/resolve`, payload);
 
@@ -878,6 +941,7 @@ export const v1SyncService = {
         syncResult: data.syncResult ?? data.run ?? undefined,
         run: data.run ?? null,
         message: data.message ?? null,
+        mergeSummary: data.mergeSummary ?? null,
       };
     }
 

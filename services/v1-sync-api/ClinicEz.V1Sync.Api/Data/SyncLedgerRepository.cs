@@ -6,12 +6,32 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.V1Sync.Api.Models;
 using ClinicEz.V1Sync.Api.Services;
+using ClinicEz.V1Sync.Api.Services.ConflictDiff;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace ClinicEz.V1Sync.Api.Data;
 
 public sealed record StoredRowHash(Guid V2Id, string V1PayloadHash, string V2ExpectedHash);
+
+public sealed record StoredFieldHistory(
+    string FieldName,
+    string? LastSyncedHash,
+    string? LastV1Hash,
+    string? LastV2Hash,
+    DateTimeOffset? V1LastChangedAtUtc,
+    string V1TimestampSource,
+    DateTimeOffset? V2LastChangedAtUtc,
+    string V2TimestampSource
+);
+
+public sealed record FieldHistoryBatchItem(
+    string V1Id,
+    IReadOnlyDictionary<string, string?> V1Fields,
+    IReadOnlyDictionary<string, string?> V2Fields,
+    DateTimeOffset? V1UpdatedAtUtc = null,
+    DateTimeOffset? V2UpdatedAtUtc = null
+);
 
 public sealed class SyncLedgerRepository
 {
@@ -118,7 +138,7 @@ public sealed class SyncLedgerRepository
                 changed_fields_json JSONB       NOT NULL DEFAULT '[]'::jsonb,
                 incoming_v1_hash    TEXT,
                 live_v2_hash        TEXT,
-                status              TEXT        NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'RESOLVED_KEEP_V2', 'RESOLVED_FORCE_V1', 'RESOLVED_IGNORE')),
+                status              TEXT        NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'RESOLVED_KEEP_V2', 'RESOLVED_FORCE_V1', 'RESOLVED_IGNORE', 'RESOLVED_MERGED')),
                 resolved_by         TEXT,
                 resolved_at         TIMESTAMPTZ,
                 created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -128,11 +148,32 @@ public sealed class SyncLedgerRepository
             ALTER TABLE sync_conflicts ADD COLUMN IF NOT EXISTS live_v2_hash TEXT;
             ALTER TABLE sync_conflicts DROP CONSTRAINT IF EXISTS sync_conflicts_status_check;
             ALTER TABLE sync_conflicts ADD CONSTRAINT sync_conflicts_status_check
-                CHECK (status IN ('OPEN', 'RESOLVED_KEEP_V2', 'RESOLVED_FORCE_V1', 'RESOLVED_IGNORE'));
+                CHECK (status IN ('OPEN', 'RESOLVED_KEEP_V2', 'RESOLVED_FORCE_V1', 'RESOLVED_IGNORE', 'RESOLVED_MERGED'));
 
             CREATE UNIQUE INDEX IF NOT EXISTS uq_sync_conflicts_open_key
                 ON sync_conflicts (binding_id, entity_type, v1_id, conflict_type)
                 WHERE status = 'OPEN';
+
+            CREATE TABLE IF NOT EXISTS sync_field_history (
+                binding_id          UUID        NOT NULL REFERENCES sync_bindings(id) ON DELETE CASCADE,
+                entity_type         TEXT        NOT NULL,
+                v1_id               TEXT        NOT NULL,
+                field_name          TEXT        NOT NULL,
+                last_synced_hash    TEXT,
+                last_v1_hash        TEXT,
+                last_v2_hash        TEXT,
+                v1_last_changed_at  TIMESTAMPTZ,
+                v1_timestamp_source TEXT        NOT NULL DEFAULT 'ROW_FALLBACK'
+                                    CHECK (v1_timestamp_source IN ('EXACT_CDC', 'EXACT_V2_LOG', 'SYNC_OBSERVED', 'ROW_FALLBACK')),
+                v2_last_changed_at  TIMESTAMPTZ,
+                v2_timestamp_source TEXT        NOT NULL DEFAULT 'ROW_FALLBACK'
+                                    CHECK (v2_timestamp_source IN ('EXACT_CDC', 'EXACT_V2_LOG', 'SYNC_OBSERVED', 'ROW_FALLBACK')),
+                updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+                PRIMARY KEY (binding_id, entity_type, v1_id, field_name)
+            );
+
+            CREATE INDEX IF NOT EXISTS ix_sync_field_history_lookup
+                ON sync_field_history (binding_id, entity_type, v1_id);
 
             CREATE TABLE IF NOT EXISTS sync_cursors (
                 binding_id        UUID        PRIMARY KEY REFERENCES sync_bindings(id) ON DELETE CASCADE,
@@ -470,6 +511,7 @@ public sealed class SyncLedgerRepository
                 const string resetSql = """
                     DELETE FROM sync_id_map WHERE binding_id = @id;
                     DELETE FROM sync_row_hashes WHERE binding_id = @id;
+                    DELETE FROM sync_field_history WHERE binding_id = @id;
                     DELETE FROM sync_conflicts WHERE binding_id = @id;
                     DELETE FROM sync_storage_objects WHERE binding_id = @id;
                     UPDATE sync_cursors
@@ -1057,6 +1099,323 @@ public sealed class SyncLedgerRepository
         await tx.CommitAsync(ct);
     }
 
+    private static readonly HashSet<string> FieldHistoryTrackedEntities = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "PatientAccount",
+        "PatientSocialHistory",
+        "PatientObstetricProfile",
+        "PatientNcdQuestionnaire",
+        "Patient",
+        "PatientReproductiveHistory",
+        "NcdRiskAssessment",
+        "PatientVitals"
+    };
+
+    public static bool IsFieldHistoryTrackedEntity(string entityType) =>
+        FieldHistoryTrackedEntities.Contains(entityType);
+
+    private static Dictionary<string, string?> ExpandFieldHashes(IReadOnlyDictionary<string, string?>? fields)
+    {
+        var result = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (fields is null || fields.Count == 0) return result;
+
+        foreach (var (fieldName, rawValue) in fields)
+        {
+            if (string.IsNullOrWhiteSpace(fieldName)) continue;
+            result[fieldName] = DeterministicUuid.ComputeFieldValueHash(rawValue);
+
+            if (string.Equals(fieldName, "customFields", StringComparison.Ordinal) &&
+                !string.IsNullOrWhiteSpace(rawValue))
+            {
+                var flat = ConflictFieldMasker.ParseFlatJsonObject(rawValue);
+                foreach (var (subKey, subVal) in flat)
+                {
+                    if (string.IsNullOrWhiteSpace(subKey)) continue;
+                    result[$"customFields.{subKey}"] = DeterministicUuid.ComputeFieldValueHash(subVal);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    public async Task<Dictionary<string, StoredFieldHistory>> LoadFieldHistoryAsync(
+        Guid bindingId,
+        string entityType,
+        string v1Id,
+        CancellationToken ct = default)
+    {
+        var map = new Dictionary<string, StoredFieldHistory>(StringComparer.Ordinal);
+        await using var conn = await _connections.OpenSyncLedgerDbAsync(ct);
+        const string sql = """
+            SELECT field_name, last_synced_hash, last_v1_hash, last_v2_hash,
+                   v1_last_changed_at, v1_timestamp_source,
+                   v2_last_changed_at, v2_timestamp_source
+            FROM sync_field_history
+            WHERE binding_id = @bindingId
+              AND entity_type = @entityType
+              AND v1_id = @v1Id
+            """;
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("bindingId", bindingId);
+        cmd.Parameters.AddWithValue("entityType", entityType);
+        cmd.Parameters.AddWithValue("v1Id", v1Id);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            var fieldName = r.GetString(0);
+            map[fieldName] = new StoredFieldHistory(
+                FieldName: fieldName,
+                LastSyncedHash: r.IsDBNull(1) ? null : r.GetString(1),
+                LastV1Hash: r.IsDBNull(2) ? null : r.GetString(2),
+                LastV2Hash: r.IsDBNull(3) ? null : r.GetString(3),
+                V1LastChangedAtUtc: r.IsDBNull(4) ? null : r.GetFieldValue<DateTimeOffset>(4),
+                V1TimestampSource: r.GetString(5),
+                V2LastChangedAtUtc: r.IsDBNull(6) ? null : r.GetFieldValue<DateTimeOffset>(6),
+                V2TimestampSource: r.GetString(7));
+        }
+
+        return map;
+    }
+
+    /// <summary>
+    /// Bulk-upserts Zero-PHI per-field SHA-256 hashes &amp; sync-observed timestamps after a sync write
+    /// or conflict resolution (KEEP_V2 / MERGE_FIELDS). Sets <c>last_synced_hash</c> to the accepted V2
+    /// field hash so future conflicts can distinguish true V2 removals from never-populated V2 fields.
+    /// </summary>
+    public async Task UpsertFieldHistoryBatchAsync(
+        Guid bindingId,
+        string entityType,
+        IReadOnlyList<FieldHistoryBatchItem> items,
+        CancellationToken ct = default)
+    {
+        if (items.Count == 0 || !IsFieldHistoryTrackedEntity(entityType)) return;
+
+        var dedup = new Dictionary<(string V1Id, string FieldName), (string? SyncedHash, string? V1Hash, string? V2Hash, DateTimeOffset? V1Ts, DateTimeOffset? V2Ts)>();
+        foreach (var item in items)
+        {
+            if (string.IsNullOrWhiteSpace(item.V1Id)) continue;
+            var v1Expanded = ExpandFieldHashes(item.V1Fields);
+            var v2Expanded = ExpandFieldHashes(item.V2Fields);
+            var keys = new HashSet<string>(v1Expanded.Keys, StringComparer.Ordinal);
+            foreach (var k in v2Expanded.Keys) keys.Add(k);
+
+            foreach (var fieldName in keys)
+            {
+                v1Expanded.TryGetValue(fieldName, out var v1Hash);
+                v2Expanded.TryGetValue(fieldName, out var v2Hash);
+                dedup[(item.V1Id, fieldName)] = (v2Hash, v1Hash, v2Hash, item.V1UpdatedAtUtc, item.V2UpdatedAtUtc);
+            }
+        }
+
+        if (dedup.Count == 0) return;
+
+        var count = dedup.Count;
+        var v1Ids = new string[count];
+        var fieldNames = new string[count];
+        var syncedHashes = new string?[count];
+        var v1Hashes = new string?[count];
+        var v2Hashes = new string?[count];
+        var v1Timestamps = new DateTimeOffset?[count];
+        var v2Timestamps = new DateTimeOffset?[count];
+
+        var idx = 0;
+        foreach (var ((v1Id, fieldName), val) in dedup)
+        {
+            v1Ids[idx] = v1Id;
+            fieldNames[idx] = fieldName;
+            syncedHashes[idx] = val.SyncedHash;
+            v1Hashes[idx] = val.V1Hash;
+            v2Hashes[idx] = val.V2Hash;
+            v1Timestamps[idx] = val.V1Ts;
+            v2Timestamps[idx] = val.V2Ts;
+            idx++;
+        }
+
+        await using var conn = await _connections.OpenSyncLedgerDbAsync(ct);
+        const string sql = """
+            INSERT INTO sync_field_history (
+                binding_id, entity_type, v1_id, field_name,
+                last_synced_hash, last_v1_hash, last_v2_hash,
+                v1_last_changed_at, v1_timestamp_source,
+                v2_last_changed_at, v2_timestamp_source,
+                updated_at
+            )
+            SELECT
+                @bindingId, @entityType, u.v1_id, u.field_name,
+                u.synced_hash, u.v1_hash, u.v2_hash,
+                u.v1_ts, 'ROW_FALLBACK',
+                u.v2_ts, 'ROW_FALLBACK',
+                now()
+            FROM UNNEST(
+                @v1Ids, @fieldNames, @syncedHashes, @v1Hashes, @v2Hashes, @v1Ts, @v2Ts
+            ) AS u(v1_id, field_name, synced_hash, v1_hash, v2_hash, v1_ts, v2_ts)
+            ON CONFLICT (binding_id, entity_type, v1_id, field_name)
+            DO UPDATE SET
+                last_synced_hash = EXCLUDED.last_synced_hash,
+                v1_last_changed_at = CASE
+                    WHEN sync_field_history.last_v1_hash IS DISTINCT FROM EXCLUDED.last_v1_hash
+                        THEN COALESCE(EXCLUDED.v1_last_changed_at, now())
+                    ELSE sync_field_history.v1_last_changed_at
+                END,
+                v1_timestamp_source = CASE
+                    WHEN sync_field_history.last_v1_hash IS DISTINCT FROM EXCLUDED.last_v1_hash
+                        THEN 'SYNC_OBSERVED'
+                    ELSE sync_field_history.v1_timestamp_source
+                END,
+                v2_last_changed_at = CASE
+                    WHEN sync_field_history.last_v2_hash IS DISTINCT FROM EXCLUDED.last_v2_hash
+                        THEN COALESCE(EXCLUDED.v2_last_changed_at, now())
+                    ELSE sync_field_history.v2_last_changed_at
+                END,
+                v2_timestamp_source = CASE
+                    WHEN sync_field_history.last_v2_hash IS DISTINCT FROM EXCLUDED.last_v2_hash
+                        THEN 'SYNC_OBSERVED'
+                    ELSE sync_field_history.v2_timestamp_source
+                END,
+                last_v1_hash = EXCLUDED.last_v1_hash,
+                last_v2_hash = EXCLUDED.last_v2_hash,
+                updated_at = now()
+            """;
+
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("bindingId", bindingId);
+        cmd.Parameters.AddWithValue("entityType", entityType);
+        cmd.Parameters.Add(new NpgsqlParameter("v1Ids", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = v1Ids });
+        cmd.Parameters.Add(new NpgsqlParameter("fieldNames", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = fieldNames });
+        cmd.Parameters.Add(new NpgsqlParameter("syncedHashes", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = syncedHashes });
+        cmd.Parameters.Add(new NpgsqlParameter("v1Hashes", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = v1Hashes });
+        cmd.Parameters.Add(new NpgsqlParameter("v2Hashes", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = v2Hashes });
+        cmd.Parameters.Add(new NpgsqlParameter("v1Ts", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz) { Value = v1Timestamps });
+        cmd.Parameters.Add(new NpgsqlParameter("v2Ts", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz) { Value = v2Timestamps });
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>
+    /// Updates <c>last_v1_hash</c>, <c>last_v2_hash</c>, and <c>SYNC_OBSERVED</c> timestamps ONLY for
+    /// records already tracked in <c>sync_field_history</c> when a <c>V2_MODIFIED</c> conflict is detected.
+    /// Never modifies <c>last_synced_hash</c> and never fabricates baseline rows for untracked legacy records.
+    /// </summary>
+    public async Task ObserveFieldHistoryOnConflictAsync(
+        Guid bindingId,
+        string entityType,
+        string v1Id,
+        IReadOnlyDictionary<string, string?> v1Fields,
+        IReadOnlyDictionary<string, string?> v2Fields,
+        DateTimeOffset? v1ObservedAtUtc = null,
+        DateTimeOffset? v2ObservedAtUtc = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(v1Id) || !IsFieldHistoryTrackedEntity(entityType)) return;
+
+        var v1Expanded = ExpandFieldHashes(v1Fields);
+        var v2Expanded = ExpandFieldHashes(v2Fields);
+        var keys = new HashSet<string>(v1Expanded.Keys, StringComparer.Ordinal);
+        foreach (var k in v2Expanded.Keys) keys.Add(k);
+        if (keys.Count == 0) return;
+
+        var fieldNames = keys.ToArray();
+        var v1Hashes = new string?[fieldNames.Length];
+        var v2Hashes = new string?[fieldNames.Length];
+        for (var i = 0; i < fieldNames.Length; i++)
+        {
+            v1Expanded.TryGetValue(fieldNames[i], out v1Hashes[i]);
+            v2Expanded.TryGetValue(fieldNames[i], out v2Hashes[i]);
+        }
+
+        await using var conn = await _connections.OpenSyncLedgerDbAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        const string updateSql = """
+            UPDATE sync_field_history AS h
+            SET v1_last_changed_at = CASE
+                    WHEN h.last_v1_hash IS DISTINCT FROM u.v1_hash
+                        THEN COALESCE(@v1Obs, now())
+                    ELSE h.v1_last_changed_at
+                END,
+                v1_timestamp_source = CASE
+                    WHEN h.last_v1_hash IS DISTINCT FROM u.v1_hash
+                        THEN 'SYNC_OBSERVED'
+                    ELSE h.v1_timestamp_source
+                END,
+                v2_last_changed_at = CASE
+                    WHEN h.last_v2_hash IS DISTINCT FROM u.v2_hash
+                        THEN COALESCE(@v2Obs, now())
+                    ELSE h.v2_last_changed_at
+                END,
+                v2_timestamp_source = CASE
+                    WHEN h.last_v2_hash IS DISTINCT FROM u.v2_hash
+                        THEN 'SYNC_OBSERVED'
+                    ELSE h.v2_timestamp_source
+                END,
+                last_v1_hash = u.v1_hash,
+                last_v2_hash = u.v2_hash,
+                updated_at = now()
+            FROM UNNEST(@fieldNames, @v1Hashes, @v2Hashes) AS u(field_name, v1_hash, v2_hash)
+            WHERE h.binding_id = @bindingId
+              AND h.entity_type = @entityType
+              AND h.v1_id = @v1Id
+              AND h.field_name = u.field_name
+              AND (h.last_v1_hash IS DISTINCT FROM u.v1_hash OR h.last_v2_hash IS DISTINCT FROM u.v2_hash)
+            """;
+
+        await using (var cmd = new NpgsqlCommand(updateSql, conn, tx))
+        {
+            cmd.Parameters.AddWithValue("bindingId", bindingId);
+            cmd.Parameters.AddWithValue("entityType", entityType);
+            cmd.Parameters.AddWithValue("v1Id", v1Id);
+            cmd.Parameters.Add(new NpgsqlParameter("v1Obs", NpgsqlDbType.TimestampTz) { Value = (object?)v1ObservedAtUtc ?? DBNull.Value });
+            cmd.Parameters.Add(new NpgsqlParameter("v2Obs", NpgsqlDbType.TimestampTz) { Value = (object?)v2ObservedAtUtc ?? DBNull.Value });
+            cmd.Parameters.Add(new NpgsqlParameter("fieldNames", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = fieldNames });
+            cmd.Parameters.Add(new NpgsqlParameter("v1Hashes", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = v1Hashes });
+            cmd.Parameters.Add(new NpgsqlParameter("v2Hashes", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = v2Hashes });
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        if (keys.Any(k => k.StartsWith("customFields.", StringComparison.Ordinal)))
+        {
+            const string subInsertSql = """
+                INSERT INTO sync_field_history (
+                    binding_id, entity_type, v1_id, field_name,
+                    last_synced_hash, last_v1_hash, last_v2_hash,
+                    v1_last_changed_at, v1_timestamp_source,
+                    v2_last_changed_at, v2_timestamp_source,
+                    updated_at
+                )
+                SELECT
+                    @bindingId, @entityType, @v1Id, u.field_name,
+                    NULL, u.v1_hash, u.v2_hash,
+                    CASE WHEN u.v1_hash IS NOT NULL THEN COALESCE(@v1Obs, now()) ELSE NULL END,
+                    CASE WHEN u.v1_hash IS NOT NULL THEN 'SYNC_OBSERVED' ELSE 'ROW_FALLBACK' END,
+                    CASE WHEN u.v2_hash IS NOT NULL THEN COALESCE(@v2Obs, now()) ELSE NULL END,
+                    CASE WHEN u.v2_hash IS NOT NULL THEN 'SYNC_OBSERVED' ELSE 'ROW_FALLBACK' END,
+                    now()
+                FROM UNNEST(@fieldNames, @v1Hashes, @v2Hashes) AS u(field_name, v1_hash, v2_hash)
+                WHERE u.field_name LIKE 'customFields.%'
+                  AND EXISTS (
+                      SELECT 1 FROM sync_field_history p
+                      WHERE p.binding_id = @bindingId
+                        AND p.entity_type = @entityType
+                        AND p.v1_id = @v1Id
+                        AND p.field_name = 'customFields'
+                  )
+                ON CONFLICT (binding_id, entity_type, v1_id, field_name) DO NOTHING
+                """;
+            await using var subCmd = new NpgsqlCommand(subInsertSql, conn, tx);
+            subCmd.Parameters.AddWithValue("bindingId", bindingId);
+            subCmd.Parameters.AddWithValue("entityType", entityType);
+            subCmd.Parameters.AddWithValue("v1Id", v1Id);
+            subCmd.Parameters.Add(new NpgsqlParameter("v1Obs", NpgsqlDbType.TimestampTz) { Value = (object?)v1ObservedAtUtc ?? DBNull.Value });
+            subCmd.Parameters.Add(new NpgsqlParameter("v2Obs", NpgsqlDbType.TimestampTz) { Value = (object?)v2ObservedAtUtc ?? DBNull.Value });
+            subCmd.Parameters.Add(new NpgsqlParameter("fieldNames", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = fieldNames });
+            subCmd.Parameters.Add(new NpgsqlParameter("v1Hashes", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = v1Hashes });
+            subCmd.Parameters.Add(new NpgsqlParameter("v2Hashes", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = v2Hashes });
+            await subCmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+    }
+
     public async Task RecordDiffsBatchAsync(
         Guid runId,
         Guid bindingId,
@@ -1472,7 +1831,9 @@ public sealed class SyncLedgerRepository
         string actor,
         string? updateV1Hash = null,
         string? updateV2ExpectedHash = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? auditAction = null,
+        object? auditDetails = null)
     {
         await using var conn = await _connections.OpenSyncLedgerDbAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
@@ -1501,7 +1862,8 @@ public sealed class SyncLedgerRepository
             rec = ReadConflict(r);
         }
 
-        if (string.Equals(nextStatus, SyncConflictStatus.ResolvedKeepV2, StringComparison.Ordinal))
+        if (string.Equals(nextStatus, SyncConflictStatus.ResolvedKeepV2, StringComparison.Ordinal) ||
+            string.Equals(nextStatus, SyncConflictStatus.ResolvedMerged, StringComparison.Ordinal))
         {
             if (rec.V2Id != Guid.Empty && !string.IsNullOrWhiteSpace(rec.V1Id))
             {
@@ -1550,7 +1912,12 @@ public sealed class SyncLedgerRepository
         }
 
         await tx.CommitAsync(ct);
-        await AppendAuditAsync(rec.BindingId, "CONFLICT_RESOLVED", actor, new { conflictId, nextStatus, rec.EntityType, rec.V1Id }, ct);
+        await AppendAuditAsync(
+            rec.BindingId,
+            string.IsNullOrWhiteSpace(auditAction) ? "CONFLICT_RESOLVED" : auditAction,
+            actor,
+            auditDetails ?? new { conflictId, nextStatus, rec.EntityType, rec.V1Id },
+            ct);
         return rec;
     }
 

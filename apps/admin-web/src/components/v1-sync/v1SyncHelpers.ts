@@ -2,8 +2,11 @@ import type { AdminMeDto, AdminTenantDto } from '@/services/admin.service';
 import { canManageMigrations } from '@/constants/permissions';
 import type { SelectFieldOption } from '@/components/ui';
 import type {
+  ConflictFieldDiffDto,
   ConflictRecordStatus,
+  FieldDecisionChoice,
   FieldDiffClassification,
+  FieldTimestampSource,
   StorageObjectStatus,
   StorageSourceProvider,
   StorageTargetPlane,
@@ -340,6 +343,7 @@ export const STORAGE_LOG_SOURCE_FILTER_OPTIONS: readonly SelectFieldOption[] = [
 export const CONFLICT_STATUS_OPTIONS: readonly SelectFieldOption[] = [
   { value: '', label: 'All statuses' },
   { value: 'OPEN', label: 'Needs review' },
+  { value: 'RESOLVED_MERGED', label: 'Merged fields' },
   { value: 'RESOLVED_FORCE_V1', label: 'Replaced with v1' },
   { value: 'RESOLVED_KEEP_V2', label: 'Kept v2' },
   { value: 'RESOLVED_IGNORE', label: 'Dismissed' },
@@ -615,6 +619,8 @@ export function formatConflictStatus(status: SyncConflictDto['status'] | string)
       return 'Kept v2';
     case 'RESOLVED_FORCE_V1':
       return 'Replaced with v1';
+    case 'RESOLVED_MERGED':
+      return 'Merged Fields';
     case 'RESOLVED_IGNORE':
     case 'IGNORED':
       return 'Dismissed';
@@ -1034,12 +1040,16 @@ export function buildRunsHeadFingerprint(runs: readonly SyncRunRecordDto[]): str
 
 export function formatFieldDiffClassification(
   classification: FieldDiffClassification | string
-): { label: string; tone: 'success' | 'danger' | 'warning' | 'info' | 'neutral' } {
+): { label: string; tone: 'primary' | 'success' | 'danger' | 'warning' | 'info' | 'neutral' } {
   switch (classification) {
+    case 'V1_FILLED_EMPTY':
+      return { label: 'v1 Filled Empty', tone: 'primary' };
     case 'V2_FILLED_EMPTY':
       return { label: 'v2 Filled Empty', tone: 'success' };
     case 'V2_CLEARED_VALUE':
       return { label: 'v2 Cleared Value', tone: 'danger' };
+    case 'V2_EMPTY_UNKNOWN_ORIGIN':
+      return { label: 'Origin Unknown', tone: 'warning' };
     case 'FORMAT_ONLY':
       return { label: 'Format Only', tone: 'info' };
     case 'MODIFIED':
@@ -1048,6 +1058,104 @@ export function formatFieldDiffClassification(
     default:
       return { label: 'Unchanged', tone: 'neutral' };
   }
+}
+
+export function formatTimestampPrecisionSource(
+  source: FieldTimestampSource | string | null | undefined
+): { shortLabel: string; tooltip: string } | null {
+  switch (source) {
+    case 'EXACT_CDC':
+      return {
+        shortLabel: 'Exact V1 CDC',
+        tooltip: 'Exact column-level update timestamp captured by Classic (v1) CDC trigger',
+      };
+    case 'EXACT_V2_LOG':
+      return {
+        shortLabel: 'Exact v2 Log',
+        tooltip: 'Exact field-level change timestamp logged by Clinic EZ v2',
+      };
+    case 'SYNC_OBSERVED':
+      return {
+        shortLabel: 'Sync-observed',
+        tooltip: 'Timestamp when the sync engine first observed this parameter change',
+      };
+    case 'ROW_FALLBACK':
+      return {
+        shortLabel: 'Row-level fallback',
+        tooltip: 'Estimated from record-level updated_at because column-level history was unavailable',
+      };
+    default:
+      return null;
+  }
+}
+
+export type MergeStrategyPreset = 'LATEST_UPDATED' | 'FILL_EMPTY_V2' | 'ALL_V2' | 'ALL_V1';
+
+function resolvePresetChoiceForItem(
+  classification: FieldDiffClassification | string,
+  v1LastChangedAtUtc: string | null | undefined,
+  v2LastChangedAtUtc: string | null | undefined,
+  preset: MergeStrategyPreset
+): FieldDecisionChoice {
+  // Safety guarantee: presets NEVER auto-pull an empty v1 value over populated v2 data.
+  if (classification === 'V2_FILLED_EMPTY') {
+    return 'V2';
+  }
+
+  switch (preset) {
+    case 'ALL_V2':
+      return 'V2';
+    case 'ALL_V1':
+      return 'V1';
+    case 'FILL_EMPTY_V2':
+      // Pull ONLY fields that were empty at last sync and newly populated in v1.
+      // True v2 removals (V2_CLEARED_VALUE) and untracked legacy empties (V2_EMPTY_UNKNOWN_ORIGIN)
+      // default safely to Keep v2.
+      return classification === 'V1_FILLED_EMPTY' ? 'V1' : 'V2';
+    case 'LATEST_UPDATED': {
+      const newer = compareConflictTimestamps(v1LastChangedAtUtc, v2LastChangedAtUtc);
+      return newer === 'v1' ? 'V1' : 'V2';
+    }
+    default:
+      return 'V2';
+  }
+}
+
+export function computePresetFieldDecisions(
+  fields: readonly ConflictFieldDiffDto[],
+  preset: MergeStrategyPreset
+): {
+  fieldDecisions: Record<string, FieldDecisionChoice>;
+  subFieldDecisions: Record<string, FieldDecisionChoice>;
+} {
+  const fieldDecisions: Record<string, FieldDecisionChoice> = {};
+  const subFieldDecisions: Record<string, FieldDecisionChoice> = {};
+
+  for (const field of fields) {
+    if (!field.isChanged) continue;
+
+    const changedSubDiffs = (field.subFieldDiffs ?? []).filter((sf) => sf.isChanged);
+    if (field.sensitivity === 'STRUCTURED_JSON' && changedSubDiffs.length > 0) {
+      for (const sf of changedSubDiffs) {
+        subFieldDecisions[sf.key] = resolvePresetChoiceForItem(
+          sf.classification,
+          sf.v1LastChangedAtUtc,
+          sf.v2LastChangedAtUtc,
+          preset
+        );
+      }
+      fieldDecisions[field.fieldName] = 'V2';
+    } else {
+      fieldDecisions[field.fieldName] = resolvePresetChoiceForItem(
+        field.classification,
+        field.v1LastChangedAtUtc,
+        field.v2LastChangedAtUtc,
+        preset
+      );
+    }
+  }
+
+  return { fieldDecisions, subFieldDecisions };
 }
 
 export function formatConflictRecordStatus(
