@@ -25,6 +25,12 @@ import {
   UpdatePatientSocialHistoryPayload,
 } from '../../services/clinicService';
 import { useEhrOptions } from '../../hooks/useEhrOptions';
+import {
+  extractStoredPackYearsFallback,
+  normalizeSmokingStatus,
+  resolveSmokingPackYears,
+  type SubstanceTriState,
+} from '../../utils/socialHistorySmoking';
 
 interface LifestyleSocialTabProps {
   patient: ClinicPatient;
@@ -34,7 +40,6 @@ interface LifestyleSocialTabProps {
 }
 
 type AutoSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
-type SubstanceTriState = 'never' | 'current' | 'quit';
 type YesNoChoice = 'no' | 'yes';
 
 const SMOKING_STATUS_OPTIONS: ReadonlyArray<TabOption<SubstanceTriState>> = [
@@ -108,10 +113,22 @@ export default function LifestyleSocialTab({
   const alcoholFrequencyOptions = dynamicAlcoholOptions.map((o) => o.label);
 
   // Smoking Fields (Tri-state: 'never' | 'current' | 'quit')
-  const [smokingStatus, setSmokingStatus] = useState<'never' | 'current' | 'quit'>('never');
-  const [packsPerDay, setPacksPerDay] = useState('');
-  const [yearsSmoking, setYearsSmoking] = useState('');
-  const [smokingStoppedDate, setSmokingStoppedDate] = useState('');
+  const [smokingStatus, setSmokingStatus] = useState<SubstanceTriState>(() =>
+    normalizeSmokingStatus(initialSocialHistory)
+  );
+  const [packsPerDay, setPacksPerDay] = useState(() =>
+    initialSocialHistory?.packsPerDay != null ? String(initialSocialHistory.packsPerDay) : ''
+  );
+  const [yearsSmoking, setYearsSmoking] = useState(() =>
+    initialSocialHistory?.yearsSmoking != null ? String(initialSocialHistory.yearsSmoking) : ''
+  );
+  const [storedPackYears, setStoredPackYears] = useState<number | null>(() => {
+    const initialStatus = normalizeSmokingStatus(initialSocialHistory);
+    return initialStatus === 'never' ? null : extractStoredPackYearsFallback(initialSocialHistory);
+  });
+  const [smokingStoppedDate, setSmokingStoppedDate] = useState(() =>
+    initialSocialHistory?.smokingStoppedDate ? initialSocialHistory.smokingStoppedDate.split('T')[0] : ''
+  );
 
   // Alcohol Fields (Tri-state: 'never' | 'current' | 'quit')
   const [alcoholStatus, setAlcoholStatus] = useState<'never' | 'current' | 'quit'>('never');
@@ -133,15 +150,19 @@ export default function LifestyleSocialTab({
   const [selectedDietaryHabits, setSelectedDietaryHabits] = useState<string[]>([]);
   const [remarks, setRemarks] = useState('');
 
-  // Dynamic Pack-Years calculation: packsPerDay * yearsSmoking
-  const calcPacks = parseFloat(packsPerDay) || 0;
-  const calcYears = parseFloat(yearsSmoking) || 0;
-  const packYears = calcPacks > 0 && calcYears > 0 ? (calcPacks * calcYears).toFixed(1) : '0';
+  // Dynamic Pack-Years resolution: packsPerDay * yearsSmoking, with stored/imported fallback
+  const resolvedPackYears = resolveSmokingPackYears({
+    smokingStatus,
+    packsPerDay,
+    yearsSmoking,
+    storedPackYears,
+  });
 
   const formSnapshotRef = useRef({
     smokingStatus,
     packsPerDay,
     yearsSmoking,
+    storedPackYears,
     smokingStoppedDate,
     alcoholStatus,
     alcoholDrinksPerWeek,
@@ -160,6 +181,7 @@ export default function LifestyleSocialTab({
     smokingStatus,
     packsPerDay,
     yearsSmoking,
+    storedPackYears,
     smokingStoppedDate,
     alcoholStatus,
     alcoholDrinksPerWeek,
@@ -187,18 +209,11 @@ export default function LifestyleSocialTab({
   );
 
   const populateForm = (data: PatientSocialHistory) => {
-    let smk: 'never' | 'current' | 'quit' = 'never';
-    const statusVal = data.smokingStatus?.toLowerCase();
-    if (statusVal === 'current' || statusVal === 'y') {
-      smk = 'current';
-    } else if (statusVal === 'quit' || statusVal === 'former' || statusVal === 'x' || data.smokingStoppedDate) {
-      smk = 'quit';
-    } else if (data.isSmoker) {
-      smk = 'current';
-    }
+    const smk = normalizeSmokingStatus(data);
     setSmokingStatus(smk);
     setPacksPerDay(data.packsPerDay != null ? String(data.packsPerDay) : '');
     setYearsSmoking(data.yearsSmoking != null ? String(data.yearsSmoking) : '');
+    setStoredPackYears(smk === 'never' ? null : extractStoredPackYearsFallback(data));
     setSmokingStoppedDate(data.smokingStoppedDate ? data.smokingStoppedDate.split('T')[0] : '');
 
     let alc: 'never' | 'current' | 'quit' = 'never';
@@ -298,6 +313,11 @@ export default function LifestyleSocialTab({
     if (initialSocialHistory) {
       populateForm(initialSocialHistory);
     } else {
+      setSmokingStatus('never');
+      setPacksPerDay('');
+      setYearsSmoking('');
+      setStoredPackYears(null);
+      setSmokingStoppedDate('');
       fetchSocialHistory();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -336,7 +356,12 @@ export default function LifestyleSocialTab({
 
     const snapPacks = parseFloat(snap.packsPerDay) || 0;
     const snapYears = parseFloat(snap.yearsSmoking) || 0;
-    const snapPackYears = snapPacks > 0 && snapYears > 0 ? parseFloat((snapPacks * snapYears).toFixed(1)) : 0;
+    const snapResolvedPackYears = resolveSmokingPackYears({
+      smokingStatus: snap.smokingStatus,
+      packsPerDay: snap.packsPerDay,
+      yearsSmoking: snap.yearsSmoking,
+      storedPackYears: snap.storedPackYears,
+    });
     const isSmoker = snap.smokingStatus === 'current';
     const isAlcoholDrinker = snap.alcoholStatus === 'current';
 
@@ -355,10 +380,7 @@ export default function LifestyleSocialTab({
         (snap.smokingStatus === 'current' || snap.smokingStatus === 'quit') && snapYears > 0
           ? Math.round(snapYears)
           : undefined,
-      smokingPackYears:
-        (snap.smokingStatus === 'current' || snap.smokingStatus === 'quit') && snapPackYears > 0
-          ? snapPackYears
-          : undefined,
+      smokingPackYears: snapResolvedPackYears.value,
       smokingStoppedDate:
         snap.smokingStatus === 'quit' && trimmedStopDate ? trimmedStopDate : undefined,
 
@@ -430,6 +452,9 @@ export default function LifestyleSocialTab({
           savingEditVersion
         );
         const savedIso = updated?.updatedAt || new Date().toISOString();
+        if (snap.smokingStatus === 'never' || (snapPacks > 0 && snapYears > 0)) {
+          setStoredPackYears(null);
+        }
         setLastSavedAt(savedIso);
         setAutoSaveStatus('saved');
         onRefreshChartRef.current?.();
@@ -618,6 +643,12 @@ export default function LifestyleSocialTab({
             onChange={(next) => {
               if (!canWritePatients) return;
               setSmokingStatus(next);
+              if (next === 'never') {
+                setPacksPerDay('');
+                setYearsSmoking('');
+                setStoredPackYears(null);
+                setSmokingStoppedDate('');
+              }
               markUserEdited('discrete');
             }}
           />
@@ -656,9 +687,27 @@ export default function LifestyleSocialTab({
 
             <View style={styles.packYearsCallout}>
               <Icon name="cigarette" size={theme.sizes.iconSm} color={theme.colors.primary} />
-              <ThemedText variant="smallBold" color={theme.colors.primary}>
-                Calculated Smoking Pack-Years: {packYears} pack-years
+              <ThemedText
+                variant="smallBold"
+                color={theme.colors.primary}
+                style={styles.packYearsCalloutText}
+              >
+                {resolvedPackYears.source === 'recorded'
+                  ? `Recorded Smoking Pack-Years: ${resolvedPackYears.displayText} pack-years (imported / direct)`
+                  : `Calculated Smoking Pack-Years: ${resolvedPackYears.displayText} pack-years`}
               </ThemedText>
+              {resolvedPackYears.source === 'recorded' && canWritePatients ? (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  title="Clear"
+                  accessibilityLabel="Clear recorded smoking pack-years"
+                  onPress={() => {
+                    setStoredPackYears(null);
+                    markUserEdited('discrete');
+                  }}
+                />
+              ) : null}
             </View>
           </View>
         )}
@@ -705,12 +754,30 @@ export default function LifestyleSocialTab({
                 />
               </View>
             </View>
-            {calcPacks > 0 && calcYears > 0 && (
+            {resolvedPackYears.source !== 'none' && (
               <View style={styles.packYearsCallout}>
                 <Icon name="cigarette" size={theme.sizes.iconSm} color={theme.colors.primary} />
-                <ThemedText variant="smallBold" color={theme.colors.primary}>
-                  Calculated Cumulative Pack-Years: {packYears} pack-years
+                <ThemedText
+                  variant="smallBold"
+                  color={theme.colors.primary}
+                  style={styles.packYearsCalloutText}
+                >
+                  {resolvedPackYears.source === 'recorded'
+                    ? `Recorded Cumulative Pack-Years: ${resolvedPackYears.displayText} pack-years (imported / direct)`
+                    : `Calculated Cumulative Pack-Years: ${resolvedPackYears.displayText} pack-years`}
                 </ThemedText>
+                {resolvedPackYears.source === 'recorded' && canWritePatients ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    title="Clear"
+                    accessibilityLabel="Clear recorded smoking pack-years"
+                    onPress={() => {
+                      setStoredPackYears(null);
+                      markUserEdited('discrete');
+                    }}
+                  />
+                ) : null}
               </View>
             )}
           </View>
@@ -1155,6 +1222,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: theme.radii.md,
     padding: theme.spacing.sm,
+  },
+  packYearsCalloutText: {
+    flex: 1,
   },
   statusCallout: {
     flexDirection: 'row',
