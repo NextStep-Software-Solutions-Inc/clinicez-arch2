@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { hasMeasuredVitals, selectLatestMeasuredVitals } from '../components/chart/vitalsSelector';
+import {
+  hasMeasuredVitals,
+  resolveVitalMetrics,
+  selectLatestMeasuredVitals,
+} from '../components/chart/vitalsSelector';
 import type { TriageVitals } from '../services/clinicService';
 
 function makeVitals(overrides: Partial<TriageVitals> = {}): TriageVitals {
@@ -66,5 +70,60 @@ describe('vitalsSelector (Issue 344 standalone vitals protection)', () => {
     const latestMeasured = makeVitals({ id: 'v-latest', systolicBp: 118, diastolicBp: 76 });
     const olderMeasured = makeVitals({ id: 'v-older', systolicBp: 130, diastolicBp: 85 });
     expect(selectLatestMeasuredVitals([latestMeasured, olderMeasured])?.id).toBe('v-latest');
+  });
+
+  test('resolveVitalMetrics extracts all 8 vitals, supports legacy aliases, and calculates BMI fallback', () => {
+    const complete = makeVitals({
+      systolicBp: 120,
+      diastolicBp: 80,
+      heartRateBpm: 72,
+      temperatureCelsius: 37,
+      oxygenSaturationPercent: 98,
+      respiratoryRateBreathsPerMin: 16,
+      weightKg: 70,
+      heightCm: 175,
+    });
+    expect(resolveVitalMetrics(complete)).toEqual({
+      systolicBp: 120,
+      diastolicBp: 80,
+      heartRateBpm: 72,
+      respiratoryRateBreathsPerMin: 16,
+      temperatureCelsius: 37,
+      oxygenSaturationPercent: 98,
+      weightKg: 70,
+      heightCm: 175,
+      bmi: 22.86,
+    });
+
+    const legacyAliases = {
+      id: 'legacy-1',
+      queueItemId: 'q-1',
+      patientId: 'pat-1',
+      recordedAt: '2026-02-02T09:00:00Z',
+      systolicBp: 118,
+      diastolicBp: 76,
+      heartRate: 68,
+      respiratoryRate: 18,
+      temperature: 36.6,
+      oxygenSaturation: 99,
+      weight: 60,
+      height: 160,
+      bmi: 23.4375,
+    } as unknown as TriageVitals;
+
+    expect(resolveVitalMetrics(legacyAliases)).toEqual({
+      systolicBp: 118,
+      diastolicBp: 76,
+      heartRateBpm: 68,
+      respiratoryRateBreathsPerMin: 18,
+      temperatureCelsius: 36.6,
+      oxygenSaturationPercent: 99,
+      weightKg: 60,
+      heightCm: 160,
+      bmi: 23.44,
+    });
+
+    expect(resolveVitalMetrics(null)).toEqual({});
+    expect(resolveVitalMetrics(undefined)).toEqual({});
   });
 });
