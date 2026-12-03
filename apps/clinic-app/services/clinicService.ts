@@ -7960,6 +7960,72 @@ export function getManilaTodayStr(now: Date = new Date(), timeZoneId?: string): 
   return getClinicTodayStr(now, timeZoneId);
 }
 
+export interface FormatVitalsTimestampOptions {
+  now?: Date;
+  dateFormat?: string;
+  timeFormat?: string;
+  timeZoneId?: string;
+  separator?: string;
+}
+
+/**
+ * Formats a triage vitals `recordedAt` timestamp for display in Latest Triage Vitals headers.
+ * - Same clinic calendar day: time only (e.g. `09:31 AM`).
+ * - Previous/other calendar day (> today in clinic timezone): date + time (e.g. `Dec 1, 2026 • 09:31 AM`).
+ * - Pure date string (`YYYY-MM-DD`): formatted date without synthesizing a clock time.
+ */
+export function formatVitalsRecordedTimestamp(
+  recordedAt?: string | Date | number | null,
+  options?: FormatVitalsTimestampOptions,
+): string | null {
+  if (recordedAt === null || recordedAt === undefined || recordedAt === '') {
+    return null;
+  }
+
+  const timeZoneId = options?.timeZoneId;
+  const dateFormat = options?.dateFormat;
+  const timeFormat = options?.timeFormat;
+  const separator = options?.separator ?? ' • ';
+
+  if (typeof recordedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(recordedAt.trim())) {
+    const formatted = formatClinicDate(recordedAt.trim(), {
+      dateFormat,
+      timeZoneId,
+      fallback: '',
+    });
+    return formatted || null;
+  }
+
+  const parsed = recordedAt instanceof Date ? recordedAt : new Date(recordedAt);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+
+  const recordedYmd = formatClinicDate(parsed, {
+    dateFormat: 'yyyy-MM-dd',
+    timeZoneId,
+    fallback: '',
+  });
+  const todayYmd = getClinicTodayStr(options?.now ?? new Date(), timeZoneId);
+  const timeStr = formatClinicTime(parsed, {
+    timeFormat,
+    timeZoneId,
+    fallback: '',
+  });
+
+  if (recordedYmd && todayYmd && recordedYmd !== todayYmd) {
+    const dateStr = formatClinicDate(parsed, {
+      dateFormat,
+      timeZoneId,
+      fallback: '',
+    });
+    if (dateStr && timeStr) return `${dateStr}${separator}${timeStr}`;
+    return dateStr || timeStr || null;
+  }
+
+  return timeStr || null;
+}
+
 
 
 

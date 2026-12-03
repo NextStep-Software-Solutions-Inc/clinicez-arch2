@@ -14,20 +14,20 @@ import { collectOngoingMedications, formatOngoingMedicationLabel } from './ongoi
 import {
   selectLatestMeasuredVitals,
   resolveVitalMetrics,
-  formatVitalsRecordedTimestamp,
 } from './vitalsSelector';
-export { formatVitalsRecordedTimestamp };
 import type { IconName } from '../ui/Icon';
 import type { BadgeVariant } from '../ui/Badge';
 import { formatLongAge } from '../../utils/age';
-import type {
-  ClinicPatient,
-  PatientChart,
-  PatientDemographics,
-  TriageVitals,
-  PatientProblemRecord,
-  PatientAllergyRecord,
+import {
+  formatVitalsRecordedTimestamp,
+  type ClinicPatient,
+  type PatientChart,
+  type PatientDemographics,
+  type TriageVitals,
+  type PatientProblemRecord,
+  type PatientAllergyRecord,
 } from '../../services/clinicService';
+export { formatVitalsRecordedTimestamp };
 
 export type UrgencyLevel = 'routine' | 'warning' | 'urgent' | 'emergency';
 

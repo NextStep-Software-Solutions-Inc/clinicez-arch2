@@ -5,8 +5,7 @@ import ThemedText from '../ui/ThemedText';
 import MarkdownText from '../ui/MarkdownText';
 import Badge from '../ui/Badge';
 import { theme } from '../../constants/theme';
-import type { TriageVitals } from '../../services/clinicService';
-import { formatVitalsRecordedTimestamp } from '../chart/vitalsSelector';
+import { formatVitalsRecordedTimestamp, type TriageVitals } from '../../services/clinicService';
 
 export interface NursePreAssessmentCardProps {
   vitals: TriageVitals | null | undefined;

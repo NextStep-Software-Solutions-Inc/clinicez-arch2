@@ -58,11 +58,7 @@ import {
   type VitalsHistorySection,
 } from '../../components/chart';
 import { filterPastDraftConsultations } from '../../components/chart/encountersTimelineModel';
-import {
-  formatVitalsRecordedTimestamp,
-  hasMeasuredVitals,
-  selectLatestMeasuredVitals,
-} from '../../components/chart/vitalsSelector';
+import { hasMeasuredVitals, selectLatestMeasuredVitals } from '../../components/chart/vitalsSelector';
 import type {
   DentalToothRecord,
   VisitWorkflowMode,
@@ -150,6 +146,7 @@ import {
   getManilaTodayStr,
   formatClinicDate,
   formatClinicTime,
+  formatVitalsRecordedTimestamp,
   isPatientVisibleToStaff,
   resolveCallToRoom,
   PatientQueueItem,
