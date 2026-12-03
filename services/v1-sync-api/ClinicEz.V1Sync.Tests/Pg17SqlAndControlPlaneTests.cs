@@ -16,6 +16,7 @@ using Xunit;
 
 namespace ClinicEz.V1Sync.Tests;
 
+[Collection("Pg17Integration")]
 public sealed class Pg17SqlAndControlPlaneTests : IClassFixture<Pg17TestFixture>
 {
     private readonly Pg17TestFixture _fx;
