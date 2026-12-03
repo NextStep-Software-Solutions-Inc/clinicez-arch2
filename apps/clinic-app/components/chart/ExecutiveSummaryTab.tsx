@@ -1,13 +1,113 @@
-import React, { useMemo, useState, useEffect } from 'react';
-import { View, StyleSheet, ScrollView, Pressable, Platform } from 'react-native';
+import React, { useMemo, useState, useEffect, useCallback } from 'react';
+import {
+  View,
+  StyleSheet,
+  ScrollView,
+  Pressable,
+  Platform,
+  type LayoutChangeEvent,
+} from 'react-native';
 import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Icon, EmptyState, Button, StatCard, type BadgeVariant } from '../ui';
 import { ensureChartMotionStyles } from './chartMotion';
 import { collectOngoingMedications } from './ongoingMedications';
-import { selectLatestMeasuredVitals } from './vitalsSelector';
+import { selectLatestMeasuredVitals, resolveVitalMetrics } from './vitalsSelector';
 import PatientOtcDispensingCard from './PatientOtcDispensingCard';
 import { stripMarkdownSingleLine } from '../../utils/markdown';
 import type { VitalsHistorySection } from './types';
+
+export const SUMMARY_VITALS_FOUR_COL_MIN_WIDTH = 348;
+export const QUADRANT_FOUR_COL_MIN_WIDTH = 1076;
+export const QUADRANT_TWO_COL_MIN_WIDTH = 560;
+
+export interface SummaryVitalTile {
+  key: 'bp' | 'hr' | 'temp' | 'spo2' | 'rr' | 'bmi' | 'weight' | 'height';
+  label: string;
+  value: string;
+}
+
+/**
+ * Selects an even column count for the 8-vital summary grid (4x2 or 2x4)
+ * so there is never an orphan wrapped tile at any card width.
+ */
+export function resolveSummaryVitalsColumns(containerWidth: number): 2 | 4 {
+  return containerWidth >= SUMMARY_VITALS_FOUR_COL_MIN_WIDTH ? 4 : 2;
+}
+
+/**
+ * Selects an even column count for the 4 summary quadrant cards (4x1, 2x2, or 1x4)
+ * so all cards remain aligned and equal-height per row without an orphan 3+1 wrap.
+ */
+export function resolveQuadrantColumns(containerWidth: number): 1 | 2 | 4 {
+  if (containerWidth >= QUADRANT_FOUR_COL_MIN_WIDTH) return 4;
+  if (containerWidth >= QUADRANT_TWO_COL_MIN_WIDTH) return 2;
+  return 1;
+}
+
+export function chunkIntoRows<T>(items: readonly T[], columns: number): T[][] {
+  const size = Math.max(1, Math.floor(columns));
+  const rows: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    rows.push(items.slice(i, i + size));
+  }
+  return rows;
+}
+
+export function buildSummaryVitalTiles(latestVitals?: TriageVitals | null): SummaryVitalTile[] {
+  const metrics = resolveVitalMetrics(latestVitals);
+  return [
+    {
+      key: 'bp',
+      label: 'BP (mmHg)',
+      value:
+        metrics.systolicBp != null &&
+        metrics.diastolicBp != null &&
+        metrics.systolicBp > 0 &&
+        metrics.diastolicBp > 0
+          ? `${metrics.systolicBp}/${metrics.diastolicBp}`
+          : '—',
+    },
+    {
+      key: 'hr',
+      label: 'HR (bpm)',
+      value: metrics.heartRateBpm != null ? String(metrics.heartRateBpm) : '—',
+    },
+    {
+      key: 'temp',
+      label: 'Temp (°C)',
+      value: metrics.temperatureCelsius != null ? `${metrics.temperatureCelsius}°C` : '—',
+    },
+    {
+      key: 'spo2',
+      label: 'SpO2 (%)',
+      value:
+        metrics.oxygenSaturationPercent != null ? `${metrics.oxygenSaturationPercent}%` : '—',
+    },
+    {
+      key: 'rr',
+      label: 'RR (cpm)',
+      value:
+        metrics.respiratoryRateBreathsPerMin != null
+          ? String(metrics.respiratoryRateBreathsPerMin)
+          : '—',
+    },
+    {
+      key: 'bmi',
+      label: 'BMI (kg/m²)',
+      value: metrics.bmi != null ? String(metrics.bmi) : '—',
+    },
+    {
+      key: 'weight',
+      label: 'Weight',
+      value: metrics.weightKg != null ? `${metrics.weightKg} kg` : '—',
+    },
+    {
+      key: 'height',
+      label: 'Height',
+      value: metrics.heightCm != null ? `${metrics.heightCm} cm` : '—',
+    },
+  ];
+}
 
 export function formatLabOrderStatusBadge(status?: string | null): {
   label: string;
@@ -244,6 +344,33 @@ export default function ExecutiveSummaryTab({
 
   // Latest vitals and recent labs
   const latestVitals: TriageVitals | null = selectLatestMeasuredVitals(chart?.vitalsHistory);
+  const [gridWidth, setGridWidth] = useState(0);
+  const [vitalsGridWidth, setVitalsGridWidth] = useState(0);
+
+  const handleGridLayout = useCallback((event: LayoutChangeEvent) => {
+    const measured = Math.round(event.nativeEvent.layout.width);
+    if (measured > 0) {
+      setGridWidth((prev) => (prev === measured ? prev : measured));
+    }
+  }, []);
+
+  const handleVitalsGridLayout = useCallback((event: LayoutChangeEvent) => {
+    const measured = Math.round(event.nativeEvent.layout.width);
+    if (measured > 0) {
+      setVitalsGridWidth((prev) => (prev === measured ? prev : measured));
+    }
+  }, []);
+
+  const vitalTiles = useMemo(
+    () => (latestVitals ? buildSummaryVitalTiles(latestVitals) : []),
+    [latestVitals]
+  );
+  const vitalColumns = resolveSummaryVitalsColumns(vitalsGridWidth);
+  const vitalRows = useMemo(
+    () => chunkIntoRows(vitalTiles, vitalColumns),
+    [vitalTiles, vitalColumns]
+  );
+
   const recentLabs: ClinicLabOrderRecord[] = useMemo(() => {
     return (chart?.labOrdersHistory || []).slice(0, 3);
   }, [chart?.labOrdersHistory]);
@@ -253,6 +380,318 @@ export default function ExecutiveSummaryTab({
       (order: any) => order.hasCriticalPanicAlert && !order.isPanicAcknowledged
     );
   }, [chart?.labOrdersHistory]);
+
+  const isRowChunkedGrid = gridWidth > 0;
+  const quadrantCardLayoutStyle = isRowChunkedGrid ? styles.quadrantCardInRow : undefined;
+
+  const quadrantCards: React.ReactElement[] = [
+    /* QUADRANT 1: ACTIVE PROBLEMS & CHRONIC NCDs */
+    <View key="problems" style={[styles.quadrantCard, quadrantCardLayoutStyle]}>
+      <View style={styles.quadrantHeader}>
+        <View style={styles.headerTitleGroup}>
+          <Icon name="clipboard" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
+          <ThemedText variant="h3" color={theme.colors.text}>Active Problems</ThemedText>
+          <Badge label={String(activeProblems.length)} variant="routine" size="sm" />
+        </View>
+        {onOpenAddProblemModal ? (
+          <Button
+            variant="secondary"
+            size="xs"
+            icon="plus"
+            title="Add"
+            onPress={onOpenAddProblemModal}
+          />
+        ) : null}
+      </View>
+
+      <View style={styles.quadrantBody}>
+        {activeProblems.length > 0 ? (
+          activeProblems.map((prob) => (
+            <View key={prob.id} style={styles.problemItem}>
+              <View style={styles.problemItemTop}>
+                {prob.isChronicNcd ? (
+                  <Badge label="Chronic NCD" variant="info" size="sm" />
+                ) : null}
+                {prob.severity ? (
+                  <Badge
+                    label={prob.severity}
+                    variant={
+                      prob.severity === 'Severe'
+                        ? 'emergency'
+                        : prob.severity === 'Moderate'
+                        ? 'warning'
+                        : 'success'
+                    }
+                    size="sm"
+                  />
+                ) : null}
+                {!prob.isChronicNcd && !prob.severity ? (
+                  <Badge label="Active" variant="routine" size="sm" />
+                ) : null}
+              </View>
+              <ThemedText variant="bodyBold" color={theme.colors.text} style={{ marginTop: 4 }}>
+                {prob.problemTitle}
+              </ThemedText>
+              {prob.onsetDate ? (
+                <ThemedText variant="caption" color={theme.colors.textMuted}>
+                  Onset: {formatClinicDate(prob.onsetDate, { dateFormat, timeZoneId, fallback: prob.onsetDate })}
+                </ThemedText>
+              ) : null}
+            </View>
+          ))
+        ) : (
+          <EmptyState
+            icon="clipboard"
+            title="No active problems recorded"
+            description="Patient has zero documented active problems or NCDs."
+          />
+        )}
+      </View>
+    </View>,
+
+    /* QUADRANT 2: VERIFIED ALLERGIES & ANAPHYLAXIS */
+    <View
+      key="allergies"
+      style={[
+        styles.quadrantCard,
+        quadrantCardLayoutStyle,
+        hasAnaphylaxis && styles.quadrantCard_emergency,
+      ]}
+    >
+      <View style={styles.quadrantHeader}>
+        <View style={styles.headerTitleGroup}>
+          <Icon
+            name="shieldAlert"
+            size={theme.sizes.iconSm}
+            color={hasAnaphylaxis ? theme.colors.emergencyText : theme.colors.warningText}
+          />
+          <ThemedText variant="h3" color={hasAnaphylaxis ? theme.colors.emergencyText : theme.colors.text}>
+            Verified Allergies
+          </ThemedText>
+          <Badge
+            label={String(allergies.length)}
+            variant={hasAnaphylaxis ? 'emergency' : allergies.length > 0 ? 'warning' : 'neutral'}
+            size="sm"
+          />
+        </View>
+        {onOpenAddAllergyModal ? (
+          <Button
+            variant="secondary"
+            size="xs"
+            icon="plus"
+            title="Add"
+            onPress={onOpenAddAllergyModal}
+          />
+        ) : null}
+      </View>
+
+      {hasAnaphylaxis ? (
+        <View style={styles.anaphylaxisWarningBanner}>
+          <Icon name="emergency" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
+          <ThemedText variant="smallBold" color={theme.colors.emergencyText} style={{ flex: 1 }}>
+            CRITICAL SAFETY WARNING: Patient has confirmed life-threatening / anaphylactic allergies!
+          </ThemedText>
+        </View>
+      ) : null}
+
+      <View style={styles.quadrantBody}>
+        {allergies.length > 0 ? (
+          allergies.map((alg) => (
+            <View key={alg.id} style={[styles.allergyItem, alg.isAnaphylactic && styles.allergyItem_emergency]}>
+              <View style={styles.allergyItemTop}>
+                <Badge label={alg.category} variant="neutral" size="sm" />
+                <Badge
+                  label={alg.severity}
+                  variant={
+                    alg.severity === 'LifeThreatening' || alg.isAnaphylactic
+                      ? 'emergency'
+                      : alg.severity === 'Severe'
+                      ? 'urgent'
+                      : 'warning'
+                  }
+                  size="sm"
+                />
+              </View>
+              <ThemedText
+                variant="bodyBold"
+                color={alg.isAnaphylactic ? theme.colors.emergencyText : theme.colors.text}
+                style={{ marginTop: 4 }}
+              >
+                {alg.allergen}
+              </ThemedText>
+              {alg.reactionManifestation ? (
+                <ThemedText variant="small" color={theme.colors.textSecondary}>
+                  Reaction: {alg.reactionManifestation}
+                </ThemedText>
+              ) : null}
+            </View>
+          ))
+        ) : (
+          <EmptyState
+            icon="shieldCheck"
+            title="No known allergies recorded"
+            description="Zero documented drug, food, or environmental allergies."
+          />
+        )}
+      </View>
+    </View>,
+
+    /* QUADRANT 3: ONGOING MEDICATIONS & REGIMENS */
+    <View key="medications" style={[styles.quadrantCard, quadrantCardLayoutStyle]}>
+      <View style={styles.quadrantHeader}>
+        <View style={styles.headerTitleGroup}>
+          <Icon name="pill" size={theme.sizes.iconSm} color={theme.colors.routineText} />
+          <ThemedText variant="h3" color={theme.colors.text}>Ongoing Medications</ThemedText>
+          <Badge label={String(activePrescriptions.length)} variant="routine" size="sm" />
+        </View>
+        <Button
+          variant="ghost"
+          size="xs"
+          title="View E-Rx"
+          rightIcon="arrowRight"
+          onPress={() => onNavigateTab('encounters')}
+        />
+      </View>
+
+      <View style={styles.quadrantBody}>
+        {activePrescriptions.length > 0 ? (
+          activePrescriptions.slice(0, 5).map((rx) => (
+            <View key={rx.id} style={styles.medItem}>
+              <View style={styles.medItemTop}>
+                <ThemedText variant="bodyBold" color={theme.colors.text} numberOfLines={1} style={{ flex: 1 }}>
+                  {rx.genericName}
+                </ThemedText>
+                {rx.dosage ? (
+                  <Badge label={rx.dosage} variant="routine" size="sm" />
+                ) : null}
+                {rx.sourceLabel ? (
+                  <Badge label={rx.sourceLabel} variant="info" size="sm" />
+                ) : null}
+              </View>
+              {rx.sig ? (
+                <ThemedText variant="small" color={theme.colors.textSecondary}>
+                  Sig: {rx.sig}
+                </ThemedText>
+              ) : null}
+              {rx.doctorName ? (
+                <ThemedText variant="caption" color={theme.colors.textMuted}>
+                  Prescribed by {rx.doctorName}
+                </ThemedText>
+              ) : null}
+            </View>
+          ))
+        ) : (
+          <EmptyState
+            icon="pill"
+            title="No active medications"
+            description="No active prescriptions or patient-reported home medications found."
+          />
+        )}
+      </View>
+    </View>,
+
+    /* QUADRANT 4: LONGITUDINAL VITALS & LAB TIMELINE */
+    <View key="vitals-labs" style={[styles.quadrantCard, quadrantCardLayoutStyle]}>
+      <View style={styles.quadrantHeader}>
+        <View style={styles.headerTitleGroup}>
+          <Icon name="heartPulse" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
+          <ThemedText variant="h3" color={theme.colors.text}>Vitals & Lab Status</ThemedText>
+        </View>
+        <View style={styles.headerActionsGroup}>
+          <Button
+            variant="ghost"
+            size="xs"
+            title="Full Vitals"
+            rightIcon="arrowRight"
+            accessibilityLabel="View full vitals history and trends"
+            onPress={() => navigateToVitalsSection('vitals')}
+          />
+          <Button
+            variant="ghost"
+            size="xs"
+            title="Full Labs"
+            rightIcon="arrowRight"
+            onPress={() => onNavigateTab('diagnostics')}
+          />
+        </View>
+      </View>
+
+      {hasCriticalPanicAlert ? (
+        <View style={styles.panicWarningBanner}>
+          <Icon name="emergency" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
+          <ThemedText variant="smallBold" color={theme.colors.emergencyText} style={{ flex: 1 }}>
+            CRITICAL LAB PANIC: Critical value reported requiring verbal readback!
+          </ThemedText>
+        </View>
+      ) : null}
+
+      <View style={styles.quadrantBody}>
+        {latestVitals ? (
+          <Pressable
+            onPress={() => navigateToVitalsSection('vitals')}
+            accessibilityRole="button"
+            accessibilityLabel="Open full vitals history"
+            onLayout={handleVitalsGridLayout}
+            testID="summary-vitals-mini-grid"
+            style={({ pressed, hovered }: any) => [
+              styles.vitalsMiniGrid,
+              hovered && styles.vitalsMiniGridHovered,
+              pressed && styles.vitalsMiniGridPressed,
+            ]}
+          >
+            {vitalRows.map((row, rowIndex) => (
+              <View key={`vitals-row-${rowIndex}`} style={styles.vitalsMiniRow}>
+                {row.map((metric) => (
+                  <View key={metric.key} style={styles.vitalMiniItem}>
+                    <ThemedText variant="caption" color={theme.colors.textSecondary} truncate>
+                      {metric.label}
+                    </ThemedText>
+                    <ThemedText variant="bodyBold" color={theme.colors.text} truncate>
+                      {metric.value}
+                    </ThemedText>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </Pressable>
+        ) : (
+          <ThemedText variant="caption" color={theme.colors.textMuted} style={{ fontStyle: 'italic', marginBottom: 8 }}>
+            No vitals recorded for today.
+          </ThemedText>
+        )}
+
+        <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={{ marginTop: 8, marginBottom: 4 }}>
+          Recent Diagnostic Lab Orders
+        </ThemedText>
+        {recentLabs.length > 0 ? (
+          recentLabs.map((lab) => {
+            const statusBadge = formatLabOrderStatusBadge(lab.status);
+            return (
+              <View key={lab.id} style={styles.labMiniItem}>
+                <View style={styles.labMiniLeft}>
+                  <ThemedText variant="smallBold" color={theme.colors.text}>
+                    {lab.orderNumber}
+                  </ThemedText>
+                  <ThemedText variant="small" color={theme.colors.textMuted}>
+                    {(lab.items || []).map((i) => i.testName).join(', ') || 'Diagnostic tests'}
+                  </ThemedText>
+                </View>
+                <Badge label={statusBadge.label} variant={statusBadge.variant} size="sm" />
+              </View>
+            );
+          })
+        ) : (
+          <ThemedText variant="small" color={theme.colors.textMuted} style={{ fontStyle: 'italic' }}>
+            No recent laboratory orders.
+          </ThemedText>
+        )}
+      </View>
+    </View>,
+  ];
+
+  const quadrantRows = isRowChunkedGrid
+    ? chunkIntoRows(quadrantCards, resolveQuadrantColumns(gridWidth))
+    : [];
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
@@ -311,312 +750,18 @@ export default function ExecutiveSummaryTab({
       {/* ========================================================================= */}
       {/* 4-QUADRANT GRID                                                           */}
       {/* ========================================================================= */}
-      <View style={styles.grid}>
-        {/* QUADRANT 1: ACTIVE PROBLEMS & CHRONIC NCDs */}
-        <View style={styles.quadrantCard}>
-          <View style={styles.quadrantHeader}>
-            <View style={styles.headerTitleGroup}>
-              <Icon name="clipboard" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
-              <ThemedText variant="h3" color={theme.colors.text}>Active Problems</ThemedText>
-              <Badge label={String(activeProblems.length)} variant="routine" size="sm" />
-            </View>
-            {onOpenAddProblemModal ? (
-              <Button
-                variant="secondary"
-                size="xs"
-                icon="plus"
-                title="Add"
-                onPress={onOpenAddProblemModal}
-              />
-            ) : null}
+      <View style={styles.gridWrapper} onLayout={handleGridLayout}>
+        {isRowChunkedGrid ? (
+          <View style={styles.quadrantGridRows}>
+            {quadrantRows.map((row, rowIndex) => (
+              <View key={`quadrant-row-${rowIndex}`} style={styles.quadrantRow}>
+                {row}
+              </View>
+            ))}
           </View>
-
-          <View style={styles.quadrantBody}>
-            {activeProblems.length > 0 ? (
-              activeProblems.map((prob) => (
-                <View key={prob.id} style={styles.problemItem}>
-                  <View style={styles.problemItemTop}>
-                    {prob.isChronicNcd ? (
-                      <Badge label="Chronic NCD" variant="info" size="sm" />
-                    ) : null}
-                    {prob.severity ? (
-                      <Badge
-                        label={prob.severity}
-                        variant={
-                          prob.severity === 'Severe'
-                            ? 'emergency'
-                            : prob.severity === 'Moderate'
-                            ? 'warning'
-                            : 'success'
-                        }
-                        size="sm"
-                      />
-                    ) : null}
-                    {!prob.isChronicNcd && !prob.severity ? (
-                      <Badge label="Active" variant="routine" size="sm" />
-                    ) : null}
-                  </View>
-                  <ThemedText variant="bodyBold" color={theme.colors.text} style={{ marginTop: 4 }}>
-                    {prob.problemTitle}
-                  </ThemedText>
-                  {prob.onsetDate ? (
-                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                      Onset: {formatClinicDate(prob.onsetDate, { dateFormat, timeZoneId, fallback: prob.onsetDate })}
-                    </ThemedText>
-                  ) : null}
-                </View>
-              ))
-            ) : (
-              <EmptyState
-                icon="clipboard"
-                title="No active problems recorded"
-                description="Patient has zero documented active problems or NCDs."
-              />
-            )}
-          </View>
-        </View>
-
-        {/* QUADRANT 2: VERIFIED ALLERGIES & ANAPHYLAXIS */}
-        <View style={[styles.quadrantCard, hasAnaphylaxis && styles.quadrantCard_emergency]}>
-          <View style={styles.quadrantHeader}>
-            <View style={styles.headerTitleGroup}>
-              <Icon
-                name="shieldAlert"
-                size={theme.sizes.iconSm}
-                color={hasAnaphylaxis ? theme.colors.emergencyText : theme.colors.warningText}
-              />
-              <ThemedText variant="h3" color={hasAnaphylaxis ? theme.colors.emergencyText : theme.colors.text}>
-                Verified Allergies
-              </ThemedText>
-              <Badge
-                label={String(allergies.length)}
-                variant={hasAnaphylaxis ? 'emergency' : allergies.length > 0 ? 'warning' : 'neutral'}
-                size="sm"
-              />
-            </View>
-            {onOpenAddAllergyModal ? (
-              <Button
-                variant="secondary"
-                size="xs"
-                icon="plus"
-                title="Add"
-                onPress={onOpenAddAllergyModal}
-              />
-            ) : null}
-          </View>
-
-          {hasAnaphylaxis ? (
-            <View style={styles.anaphylaxisWarningBanner}>
-              <Icon name="emergency" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
-              <ThemedText variant="smallBold" color={theme.colors.emergencyText} style={{ flex: 1 }}>
-                CRITICAL SAFETY WARNING: Patient has confirmed life-threatening / anaphylactic allergies!
-              </ThemedText>
-            </View>
-          ) : null}
-
-          <View style={styles.quadrantBody}>
-            {allergies.length > 0 ? (
-              allergies.map((alg) => (
-                <View key={alg.id} style={[styles.allergyItem, alg.isAnaphylactic && styles.allergyItem_emergency]}>
-                  <View style={styles.allergyItemTop}>
-                    <Badge label={alg.category} variant="neutral" size="sm" />
-                    <Badge
-                      label={alg.severity}
-                      variant={
-                        alg.severity === 'LifeThreatening' || alg.isAnaphylactic
-                          ? 'emergency'
-                          : alg.severity === 'Severe'
-                          ? 'urgent'
-                          : 'warning'
-                      }
-                      size="sm"
-                    />
-                  </View>
-                  <ThemedText
-                    variant="bodyBold"
-                    color={alg.isAnaphylactic ? theme.colors.emergencyText : theme.colors.text}
-                    style={{ marginTop: 4 }}
-                  >
-                    {alg.allergen}
-                  </ThemedText>
-                  {alg.reactionManifestation ? (
-                    <ThemedText variant="small" color={theme.colors.textSecondary}>
-                      Reaction: {alg.reactionManifestation}
-                    </ThemedText>
-                  ) : null}
-                </View>
-              ))
-            ) : (
-              <EmptyState
-                icon="shieldCheck"
-                title="No known allergies recorded"
-                description="Zero documented drug, food, or environmental allergies."
-              />
-            )}
-          </View>
-        </View>
-
-        {/* QUADRANT 3: ONGOING MEDICATIONS & REGIMENS */}
-        <View style={styles.quadrantCard}>
-          <View style={styles.quadrantHeader}>
-            <View style={styles.headerTitleGroup}>
-              <Icon name="pill" size={theme.sizes.iconSm} color={theme.colors.routineText} />
-              <ThemedText variant="h3" color={theme.colors.text}>Ongoing Medications</ThemedText>
-              <Badge label={String(activePrescriptions.length)} variant="routine" size="sm" />
-            </View>
-            <Button
-              variant="ghost"
-              size="xs"
-              title="View E-Rx"
-              rightIcon="arrowRight"
-              onPress={() => onNavigateTab('encounters')}
-            />
-          </View>
-
-          <View style={styles.quadrantBody}>
-            {activePrescriptions.length > 0 ? (
-              activePrescriptions.slice(0, 5).map((rx) => (
-                <View key={rx.id} style={styles.medItem}>
-                  <View style={styles.medItemTop}>
-                    <ThemedText variant="bodyBold" color={theme.colors.text} numberOfLines={1} style={{ flex: 1 }}>
-                      {rx.genericName}
-                    </ThemedText>
-                    {rx.dosage ? (
-                      <Badge label={rx.dosage} variant="routine" size="sm" />
-                    ) : null}
-                    {rx.sourceLabel ? (
-                      <Badge label={rx.sourceLabel} variant="info" size="sm" />
-                    ) : null}
-                  </View>
-                  {rx.sig ? (
-                    <ThemedText variant="small" color={theme.colors.textSecondary}>
-                      Sig: {rx.sig}
-                    </ThemedText>
-                  ) : null}
-                  {rx.doctorName ? (
-                    <ThemedText variant="caption" color={theme.colors.textMuted}>
-                      Prescribed by {rx.doctorName}
-                    </ThemedText>
-                  ) : null}
-                </View>
-              ))
-            ) : (
-              <EmptyState
-                icon="pill"
-                title="No active medications"
-                description="No active prescriptions or patient-reported home medications found."
-              />
-            )}
-          </View>
-        </View>
-
-        {/* QUADRANT 4: LONGITUDINAL VITALS & LAB TIMELINE */}
-        <View style={styles.quadrantCard}>
-          <View style={styles.quadrantHeader}>
-            <View style={styles.headerTitleGroup}>
-              <Icon name="heartPulse" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
-              <ThemedText variant="h3" color={theme.colors.text}>Vitals & Lab Status</ThemedText>
-            </View>
-            <View style={styles.headerActionsGroup}>
-              <Button
-                variant="ghost"
-                size="xs"
-                title="Full Vitals"
-                rightIcon="arrowRight"
-                accessibilityLabel="View full vitals history and trends"
-                onPress={() => navigateToVitalsSection('vitals')}
-              />
-              <Button
-                variant="ghost"
-                size="xs"
-                title="Full Labs"
-                rightIcon="arrowRight"
-                onPress={() => onNavigateTab('diagnostics')}
-              />
-            </View>
-          </View>
-
-          {hasCriticalPanicAlert ? (
-            <View style={styles.panicWarningBanner}>
-              <Icon name="emergency" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
-              <ThemedText variant="smallBold" color={theme.colors.emergencyText} style={{ flex: 1 }}>
-                CRITICAL LAB PANIC: Critical value reported requiring verbal readback!
-              </ThemedText>
-            </View>
-          ) : null}
-
-          <View style={styles.quadrantBody}>
-            {latestVitals ? (
-              <Pressable
-                onPress={() => navigateToVitalsSection('vitals')}
-                accessibilityRole="button"
-                accessibilityLabel="Open full vitals history"
-                style={({ pressed, hovered }: any) => [
-                  styles.vitalsMiniGrid,
-                  hovered && styles.vitalsMiniGridHovered,
-                  pressed && styles.vitalsMiniGridPressed,
-                ]}
-              >
-                <View style={styles.vitalMiniItem}>
-                  <ThemedText variant="caption" color={theme.colors.textSecondary}>BP (mmHg)</ThemedText>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    {latestVitals.systolicBp && latestVitals.diastolicBp
-                      ? `${latestVitals.systolicBp}/${latestVitals.diastolicBp}`
-                      : '—'}
-                  </ThemedText>
-                </View>
-                <View style={styles.vitalMiniItem}>
-                  <ThemedText variant="caption" color={theme.colors.textSecondary}>HR (bpm)</ThemedText>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    {latestVitals.heartRateBpm ?? '—'}
-                  </ThemedText>
-                </View>
-                <View style={styles.vitalMiniItem}>
-                  <ThemedText variant="caption" color={theme.colors.textSecondary}>Temp (°C)</ThemedText>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    {latestVitals.temperatureCelsius ? `${latestVitals.temperatureCelsius}°C` : '—'}
-                  </ThemedText>
-                </View>
-                <View style={styles.vitalMiniItem}>
-                  <ThemedText variant="caption" color={theme.colors.textSecondary}>SpO2 (%)</ThemedText>
-                  <ThemedText variant="bodyBold" color={theme.colors.text}>
-                    {latestVitals.oxygenSaturationPercent ? `${latestVitals.oxygenSaturationPercent}%` : '—'}
-                  </ThemedText>
-                </View>
-              </Pressable>
-            ) : (
-              <ThemedText variant="caption" color={theme.colors.textMuted} style={{ fontStyle: 'italic', marginBottom: 8 }}>
-                No vitals recorded for today.
-              </ThemedText>
-            )}
-
-            <ThemedText variant="smallBold" color={theme.colors.textSecondary} style={{ marginTop: 8, marginBottom: 4 }}>
-              Recent Diagnostic Lab Orders
-            </ThemedText>
-            {recentLabs.length > 0 ? (
-              recentLabs.map((lab) => {
-                const statusBadge = formatLabOrderStatusBadge(lab.status);
-                return (
-                  <View key={lab.id} style={styles.labMiniItem}>
-                    <View style={styles.labMiniLeft}>
-                      <ThemedText variant="smallBold" color={theme.colors.text}>
-                        {lab.orderNumber}
-                      </ThemedText>
-                      <ThemedText variant="small" color={theme.colors.textMuted}>
-                        {(lab.items || []).map((i) => i.testName).join(', ') || 'Diagnostic tests'}
-                      </ThemedText>
-                    </View>
-                    <Badge label={statusBadge.label} variant={statusBadge.variant} size="sm" />
-                  </View>
-                );
-              })
-            ) : (
-              <ThemedText variant="small" color={theme.colors.textMuted} style={{ fontStyle: 'italic' }}>
-                No recent laboratory orders.
-              </ThemedText>
-            )}
-          </View>
-        </View>
+        ) : (
+          <View style={styles.grid}>{quadrantCards}</View>
+        )}
       </View>
 
       {/* ========================================================================= */}
@@ -718,10 +863,23 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.emergencyBg,
     borderColor: theme.colors.emergencyBorder,
   },
+  gridWrapper: {
+    width: '100%',
+  },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: theme.spacing.md,
+  },
+  quadrantGridRows: {
+    width: '100%',
+    gap: theme.spacing.md,
+  },
+  quadrantRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: theme.spacing.md,
+    width: '100%',
   },
   quadrantCard: {
     flex: 1,
@@ -733,6 +891,9 @@ const styles = StyleSheet.create({
     borderRadius: theme.radii.lg,
     padding: theme.spacing.md,
     ...theme.shadows.sm,
+  },
+  quadrantCardInRow: {
+    minWidth: 0,
   },
   quadrantCard_emergency: {
     borderColor: theme.colors.emergencyBorder,
@@ -843,18 +1004,24 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   vitalsMiniGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 4,
+    width: '100%',
+    gap: theme.spacing.xs,
     marginBottom: theme.spacing.xs,
+  },
+  vitalsMiniRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: theme.spacing.xs,
+    width: '100%',
   },
   vitalMiniItem: {
     flex: 1,
-    minWidth: 70,
+    minWidth: 0,
     backgroundColor: theme.colors.surfaceSubtle,
     borderRadius: theme.radii.sm,
-    padding: 6,
-    borderWidth: 1,
+    paddingVertical: theme.spacing.xs + 2,
+    paddingHorizontal: theme.spacing.xs + 2,
+    borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.borderLight,
   },
   labMiniItem: {

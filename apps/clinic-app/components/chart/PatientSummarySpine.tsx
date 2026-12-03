@@ -11,7 +11,7 @@ import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Icon, Skeleton, Button } from '../ui';
 import { CollapsibleSection, RotatingChevron, ensureChartMotionStyles } from './chartMotion';
 import { collectOngoingMedications, formatOngoingMedicationLabel } from './ongoingMedications';
-import { selectLatestMeasuredVitals } from './vitalsSelector';
+import { selectLatestMeasuredVitals, resolveVitalMetrics } from './vitalsSelector';
 import type { IconName } from '../ui/Icon';
 import type { BadgeVariant } from '../ui/Badge';
 import { formatLongAge } from '../../utils/age';
@@ -518,21 +518,15 @@ export default function PatientSummarySpine({
 
   // Latest Vitals
   const latestVitals = vitalsProp || selectLatestMeasuredVitals(chart?.vitalsHistory);
-  const rawVitals = latestVitals as any;
-  const hrValue: number | undefined = latestVitals?.heartRateBpm ?? rawVitals?.heartRate;
-  const rrValue: number | undefined = latestVitals?.respiratoryRateBreathsPerMin ?? rawVitals?.respiratoryRate;
-  const tempValue: number | undefined = latestVitals?.temperatureCelsius ?? rawVitals?.temperature;
-  const spo2Value: number | undefined = latestVitals?.oxygenSaturationPercent ?? rawVitals?.oxygenSaturation;
-  const weightValue: number | undefined = latestVitals?.weightKg ?? rawVitals?.weight;
-  const heightValue: number | undefined = latestVitals?.heightCm ?? rawVitals?.height;
-  const bmiValue: number | undefined = useMemo(() => {
-    if (latestVitals?.bmi && latestVitals.bmi > 0) return latestVitals.bmi;
-    if (weightValue && heightValue && weightValue > 0 && heightValue > 0) {
-      const heightM = heightValue / 100;
-      return Number((weightValue / (heightM * heightM)).toFixed(2));
-    }
-    return undefined;
-  }, [latestVitals?.bmi, weightValue, heightValue]);
+  const {
+    heartRateBpm: hrValue,
+    respiratoryRateBreathsPerMin: rrValue,
+    temperatureCelsius: tempValue,
+    oxygenSaturationPercent: spo2Value,
+    weightKg: weightValue,
+    heightCm: heightValue,
+    bmi: bmiValue,
+  } = useMemo(() => resolveVitalMetrics(latestVitals), [latestVitals]);
 
   const bpEval = evaluateBloodPressure(latestVitals?.systolicBp, latestVitals?.diastolicBp);
   const hrEval = evaluateHeartRate(hrValue);
