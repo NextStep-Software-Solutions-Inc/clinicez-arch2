@@ -366,10 +366,12 @@ clinicService.getDoctorAvailableSlots = (async () => [['09:00', '09:30', '10:00'
 // Load screen and exports
 const {
   default: AppointmentsScreen,
+  buildAppointmentsFetchOptions,
   buildPreselectedPatientFromRoute,
   AppointmentBookedSuccessView,
   defaultSlot,
 } = await import('../navigation/screens/Appointments.screen');
+const { stepCalendarDate } = await import('../components/calendar/calendarUtils');
 
 describe('Milestone 3: Screen Integration & Interactive Workflows', () => {
   afterAll(() => {
@@ -494,6 +496,7 @@ describe('Milestone 3: Screen Integration & Interactive Workflows', () => {
             name: 'Appointments',
             params: {
               view: 'agenda',
+              date: '2026-10-20',
               initialLoading: false,
               initialAppointments: sampleAppointments,
             },
@@ -507,6 +510,85 @@ describe('Milestone 3: Screen Integration & Interactive Workflows', () => {
       expect(markup).toContain('Filter by Checked In');
       expect(markup).toContain('Filter by Pending');
       expect(markup).toContain('Ambray, Cassandra');
+    });
+
+    test('1.6 Agenda fetch options scope to selected month and update across month navigation', () => {
+      const decOptions = buildAppointmentsFetchOptions({
+        viewMode: 'agenda',
+        currentDate: '2026-12-03',
+        calendarDoctorId: 'doc-maria',
+        statusFilter: 'ALL',
+      });
+      expect(decOptions).toEqual({
+        doctorId: 'doc-maria',
+        startDate: '2026-11-30',
+        endDate: '2027-01-01',
+      });
+
+      const prevMonthDate = stepCalendarDate('2026-12-03', 'agenda', -1);
+      expect(prevMonthDate).toBe('2026-11-01');
+      const novOptions = buildAppointmentsFetchOptions({
+        viewMode: 'agenda',
+        currentDate: prevMonthDate,
+        calendarDoctorId: 'ALL',
+        statusFilter: 'Confirmed',
+      });
+      expect(novOptions).toEqual({
+        startDate: '2026-10-31',
+        endDate: '2026-12-01',
+        status: 'Confirmed',
+      });
+
+      const nextMonthDate = stepCalendarDate('2026-12-03', 'agenda', 1);
+      expect(nextMonthDate).toBe('2027-01-01');
+      const janOptions = buildAppointmentsFetchOptions({
+        viewMode: 'agenda',
+        currentDate: nextMonthDate,
+      });
+      expect(janOptions).toEqual({
+        startDate: '2026-12-31',
+        endDate: '2027-02-01',
+      });
+    });
+
+    test('1.7 Agenda view with Today (2026-12-03) excludes historical 2025 appointments', () => {
+      const historicalAndCurrent: ExtendedAppointmentItem[] = [
+        {
+          ...sampleAppointments[0],
+          id: 'apt-hist-2025',
+          patientName: 'Old 2025 Historical Patient',
+          scheduledAt: '2025-07-29T01:00:00Z',
+          status: 'Completed',
+        },
+        {
+          ...sampleAppointments[1],
+          id: 'apt-dec-03',
+          patientName: 'Current December Patient',
+          scheduledAt: '2026-12-03T02:00:00Z',
+          status: 'Confirmed',
+        },
+      ];
+
+      const markup = renderToStaticMarkup(
+        React.createElement(AppointmentsScreen, {
+          route: {
+            key: 'appts-agenda-today',
+            name: 'Appointments',
+            params: {
+              view: 'agenda',
+              date: '2026-12-03',
+              initialLoading: false,
+              initialAppointments: historicalAndCurrent,
+            },
+          } as any,
+        })
+      );
+
+      expect(markup).toContain('data-testid="calendar-agenda-view"');
+      expect(markup).toContain('agenda-group-2026-12-03');
+      expect(markup).toContain('Current December Patient');
+      expect(markup).not.toContain('Old 2025 Historical Patient');
+      expect(markup).not.toContain('agenda-group-2025-07-29');
     });
   });
 

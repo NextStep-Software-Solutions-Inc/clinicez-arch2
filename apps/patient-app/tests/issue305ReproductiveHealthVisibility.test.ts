@@ -215,6 +215,7 @@ const schemaTables = {
   patientTravelHistory: makeTable('patient_travel_history'),
   patientPregnancies: makeTable('patient_pregnancies'),
   vitalSigns: makeTable('vital_signs'),
+  patientVitalTelemetry: makeTable('patient_vital_telemetry'),
   consultations: makeTable('consultations'),
   prescriptions: makeTable('prescriptions'),
   labResults: makeTable('lab_results'),

@@ -341,7 +341,7 @@ public sealed class UpdateTriageVitalsCommandHandler : IRequestHandler<UpdateTri
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        return RecordTriageVitalsCommandHandler.MapToDto(vitals, queueItem, dispensedDtos);
+        return TriageVitalsMapper.ToDto(vitals, queueItem, dispensedDtos);
     }
 
     private static string? UpdateTextField(string? requestValue, string? existingValue)

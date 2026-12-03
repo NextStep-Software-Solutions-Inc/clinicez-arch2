@@ -15,6 +15,7 @@ import { LabOrderStageChip } from '../interop/InteropBadges';
 import { PERMISSIONS } from '../../constants/permissions';
 import { useAuth, usePermission } from '../../context/AuthContext';
 import { useStaff } from '../../context/StaffContext';
+import { groupLabAnalyteTrends } from '@shared/safe';
 import type {
   ClinicPatient,
   ClinicLabOrderRecord,
@@ -30,6 +31,7 @@ export interface DiagnosticLabTabProps {
   onAttachExternalResult?: (orderId: string) => void;
   onAttachExternalLab?: (orderId: string) => void;
   onOrderDiagnostic?: () => void;
+  onViewLabTrends?: () => void;
   onAcknowledgePanic?: (orderId: string, readbackNotes: string) => Promise<void>;
   onRefreshChart?: () => void;
 }
@@ -79,10 +81,15 @@ export default function DiagnosticLabTab({
   onAttachExternalResult,
   onAttachExternalLab,
   onOrderDiagnostic,
+  onViewLabTrends,
   onAcknowledgePanic,
   onRefreshChart,
 }: DiagnosticLabTabProps) {
   const { isCompact } = useBreakpoint();
+  const hasLabTrends = useMemo(
+    () => groupLabAnalyteTrends({ clinicLabOrders: labOrders }, { minPoints: 1 }).length > 0,
+    [labOrders]
+  );
   const [topBarWidth, setTopBarWidth] = useState(0);
   const [filterScrollMetrics, setFilterScrollMetrics] = useState({
     scrollX: 0,
@@ -346,31 +353,47 @@ export default function DiagnosticLabTab({
           </ScrollView>
         </View>
 
-        {canOrderDiagnostic ? (
-          <Button
-            testID="order-diagnostic-button"
-            variant="primary"
-            size="sm"
-            icon="plus"
-            title="Order Diagnostic"
-            numberOfLines={1}
-            onPress={() => onOrderDiagnostic?.()}
-            style={styles.orderDiagnosticBtn}
-          />
-        ) : isDoctor && (user ? hasLabOrdersWrite : true) && !hasPrcLicense ? (
-          <Button
-            testID="order-diagnostic-prc-required"
-            variant="dangerOutline"
-            size="sm"
-            icon="alert"
-            title="PRC License Required"
-            accessibilityLabel="PRC License Required to order diagnostics"
-            onPress={() => {
-              notify.warning('Physicians must have a registered PRC license number on file to issue diagnostic orders.');
-            }}
-            style={styles.orderDiagnosticBtn}
-          />
-        ) : null}
+        <View style={styles.topBarActions}>
+          {onViewLabTrends && hasLabTrends ? (
+            <Button
+              testID="lab-trends-button"
+              variant="secondary"
+              size="sm"
+              icon="chart"
+              rightIcon="arrowRight"
+              title="Lab Trends"
+              accessibilityLabel="View quantitative lab trends"
+              onPress={onViewLabTrends}
+              style={styles.orderDiagnosticBtn}
+            />
+          ) : null}
+
+          {canOrderDiagnostic ? (
+            <Button
+              testID="order-diagnostic-button"
+              variant="primary"
+              size="sm"
+              icon="plus"
+              title="Order Diagnostic"
+              numberOfLines={1}
+              onPress={() => onOrderDiagnostic?.()}
+              style={styles.orderDiagnosticBtn}
+            />
+          ) : isDoctor && (user ? hasLabOrdersWrite : true) && !hasPrcLicense ? (
+            <Button
+              testID="order-diagnostic-prc-required"
+              variant="dangerOutline"
+              size="sm"
+              icon="alert"
+              title="PRC License Required"
+              accessibilityLabel="PRC License Required to order diagnostics"
+              onPress={() => {
+                notify.warning('Physicians must have a registered PRC license number on file to issue diagnostic orders.');
+              }}
+              style={styles.orderDiagnosticBtn}
+            />
+          ) : null}
+        </View>
       </View>
 
       {/* ========================================================================= */}
@@ -785,6 +808,13 @@ const styles = StyleSheet.create({
   filterScrollWrapCompact: {
     flexBasis: '100%',
     width: '100%',
+  },
+  topBarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+    flexShrink: 0,
   },
   orderDiagnosticBtn: {
     flexShrink: 0,

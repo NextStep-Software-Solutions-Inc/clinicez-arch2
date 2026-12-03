@@ -738,50 +738,7 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
                     .AsReadOnly();
             }
 
-            return new TriageVitalsDto(
-                v.Id,
-                v.TenantId ?? _clinicContext.TenantId,
-                v.ClinicId,
-                v.QueueItemId,
-                v.PatientId,
-                v.NurseId,
-                v.RecordedByNurseName,
-                v.RecordedAt,
-                v.SystolicBp,
-                v.DiastolicBp,
-                v.HeartRateBpm,
-                v.TemperatureCelsius,
-                v.RespiratoryRateBreathsPerMin,
-                v.OxygenSaturationPercent,
-                v.HeightCm,
-                v.WeightKg,
-                v.Bmi,
-                v.PainScore,
-                v.Notes,
-                v.VisualAcuityLeft,
-                v.VisualAcuityRight,
-                v.HeadCircumferenceCm,
-                v.MidUpperArmCircumferenceCm,
-                v.IsMeasuredRecumbent,
-                v.ZScoreWeightForAge,
-                v.ZScoreLengthForAge,
-                v.ZScoreWeightForLength,
-                v.GrowthZScoreCategory,
-                v.GrowthZScoreCode,
-                v.WaistCircumferenceCm,
-                v.HipCircumferenceCm,
-                v.BodyLengthCm,
-                v.SkinfoldThicknessMm,
-                v.LimbsCircumferenceCm,
-                v.PreAssessmentNotes,
-                v.PreAssessmentRemarks,
-                v.TriageAcuityReason,
-                HomeInstructions: v.HomeInstructions,
-                RosCategory: v.RosCategory?.ToString(),
-                RosCategoryLabel: v.RosCategory.HasValue ? RosCategoryHelper.ToDisplayLabel(v.RosCategory.Value) : null,
-                ChiefComplaint: qItem?.ChiefComplaint,
-                DispensedItems: dispensedDtos
-            );
+            return TriageVitalsMapper.ToDto(v, qItem, dispensedDtos, _clinicContext.TenantId);
         }).ToList();
 
         var procedureDtos = procedures.Select(p => new ClinicalProcedureDto(
@@ -871,6 +828,7 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
         PatientSocialHistoryDto? socialDto = null;
         PatientReproductiveHistoryDto? reproductiveDto = null;
         NcdRiskAssessmentDto? latestNcdDto = null;
+        List<NcdRiskAssessmentDto>? ncdHistoryDtos = null;
 
         if (_surgicalRepo != null)
         {
@@ -913,25 +871,18 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
 
         if (_ncdRepo != null)
         {
-            var ncd = await _ncdRepo.Query(n => n.PatientId == request.PatientId)
+            var ncdList = await _ncdRepo.Query(n => n.PatientId == request.PatientId && !n.IsDeleted)
                 .OrderByDescending(n => n.AssessmentDate)
-                .FirstOrDefaultAsync(cancellationToken);
-            if (ncd != null)
-            {
-                latestNcdDto = new NcdRiskAssessmentDto(
-                    ncd.Id, ncd.PatientId, ncd.ConsultationEncounterId, ncd.AssessmentDate, ncd.AssessedByStaffId,
-                    ncd.AssessedByStaffName, ncd.EatsProcessedFoodWeekly, ncd.ThreeServingsVegetablesDaily,
-                    ncd.TwoToThreeServingsFruitDaily, ncd.PhysicalActivityAtLeast150MinsWeekly, ncd.DiagnosedDiabetes,
-                    ncd.HasPolyphagia, ncd.HasPolydipsia, ncd.HasPolyuria, ncd.DiabetesMedicationStatus,
-                    ncd.HasRaisedBloodGlucose, ncd.FastingBloodSugarMgDl, ncd.FastingBloodSugarMmolL,
-                    ncd.FastingBloodSugarDate, ncd.HasChestPain, ncd.PainInCenterOfChestOrLeftArm,
-                    ncd.PainWhenWalkingUphill, ncd.SlowsDownWhenPainOccurs, ncd.PainRelievedWithin10Mins,
-                    ncd.PainRelievedByNitrates, ncd.SevereChestPainOver30Mins, ncd.TransientNeurologicalDeficits,
-                    ncd.HasRaisedBloodLipids, ncd.TotalCholesterolMgDl, ncd.TotalCholesterolDate,
-                    ncd.HasHistoryAnginaHeartAttack, ncd.HasHistoryStrokeOrTia, ncd.UrineKetonesPresent,
-                    ncd.UrineKetonesValue, ncd.UrineKetonesDate, ncd.UrineProteinPresent, ncd.UrineProteinValue,
-                    ncd.UrineProteinDate, ncd.RiskBand, ncd.CalculatedRiskScorePercent, ncd.Remarks, ncd.CreatedAt);
-            }
+                .ThenByDescending(n => n.CreatedAt)
+                .ToListAsync(cancellationToken);
+
+            ncdHistoryDtos = ncdList
+                .Select(n => HealthScreeningHelper.MapNcdAssessment(n))
+                .Where(dto => dto != null)
+                .Select(dto => dto!)
+                .ToList();
+
+            latestNcdDto = ncdHistoryDtos.FirstOrDefault();
         }
 
         List<PatientPhysicalExamDto>? physicalExamDtos = null;
@@ -1204,7 +1155,8 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
             HealthScreenings: healthScreeningDtos,
             HomeMedications: homeMedicationDtos,
             SharedPrescriptions: sharedPrescriptionDtos,
-            DraftConsultations: draftConsultationDtos
+            DraftConsultations: draftConsultationDtos,
+            NcdAssessmentsHistory: ncdHistoryDtos
         );
     }
 

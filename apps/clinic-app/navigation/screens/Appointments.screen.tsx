@@ -71,8 +71,8 @@ import {
   isAppointmentScheduledInPast,
   toDateString,
   parseDateOnly,
-  formatDateString,
-  getDaysInMonth,
+  getAgendaFetchWindow,
+  stepCalendarDate,
   validateFutureManilaDateTime,
   extractAppointmentScheduleError,
   type CalendarViewMode,
@@ -117,13 +117,6 @@ export function buildPreselectedPatientFromRoute(
   };
 }
 
-const STATUS_FILTERS: Array<{ key: string; label: string }> = [
-  { key: 'ALL', label: 'All' },
-  { key: 'Confirmed', label: 'Confirmed' },
-  { key: 'CheckedIn', label: 'Checked in' },
-  { key: 'Pending', label: 'Pending' },
-];
-
 export function formatTime(isoString?: string): string {
   if (!isoString) return '--';
   const d = new Date(isoString);
@@ -140,6 +133,49 @@ export function formatDay(isoString?: string): string {
 
 function pad(n: number): string {
   return String(n).padStart(2, '0');
+}
+
+export function buildAppointmentsFetchOptions(params: {
+  viewMode: CalendarViewMode;
+  currentDate: string;
+  calendarDoctorId?: string;
+  statusFilter?: string;
+}): GetAppointmentsOptions {
+  const { viewMode, currentDate, calendarDoctorId, statusFilter } = params;
+  const options: GetAppointmentsOptions = {};
+
+  if (calendarDoctorId && calendarDoctorId !== 'ALL') {
+    options.doctorId = calendarDoctorId;
+  }
+
+  const { year, month, day } = parseDateOnly(currentDate);
+
+  if (viewMode === 'month') {
+    const firstOfMonth = new Date(Date.UTC(year, month - 1, 1));
+    const firstDayOfWeek = firstOfMonth.getUTCDay(); // 0 = Sun
+    const gridStart = new Date(Date.UTC(year, month - 1, 1 - firstDayOfWeek));
+    const gridEnd = new Date(gridStart.getTime() + 41 * 86400000);
+    options.startDate = `${gridStart.getUTCFullYear()}-${pad(gridStart.getUTCMonth() + 1)}-${pad(gridStart.getUTCDate())}`;
+    options.endDate = `${gridEnd.getUTCFullYear()}-${pad(gridEnd.getUTCMonth() + 1)}-${pad(gridEnd.getUTCDate())}`;
+  } else if (viewMode === 'week') {
+    const current = new Date(year, month - 1, day, 12, 0, 0);
+    const dayOfWeek = current.getDay();
+    const startOfWeek = new Date(current.getTime() - dayOfWeek * 86400000);
+    const endOfWeek = new Date(startOfWeek.getTime() + 6 * 86400000);
+    options.startDate = toDateString(startOfWeek);
+    options.endDate = toDateString(endOfWeek);
+  } else if (viewMode === 'day') {
+    options.date = currentDate;
+  } else if (viewMode === 'agenda') {
+    const agendaWindow = getAgendaFetchWindow(currentDate);
+    options.startDate = agendaWindow.startDate;
+    options.endDate = agendaWindow.endDate;
+    if (statusFilter && statusFilter !== 'ALL') {
+      options.status = statusFilter as AppointmentStatus;
+    }
+  }
+
+  return options;
 }
 
 /** Two hours from now in Asia/Manila, as editable form values. */
@@ -309,9 +345,18 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
   const [checkInAppointment, setCheckInAppointment] = useState<AppointmentItem | null>(null);
   const [checkInDoctorId, setCheckInDoctorId] = useState<string>('');
   const [checkInRoomId, setCheckInRoomId] = useState<string>('');
-  const [statusFilter, setStatusFilter] = usePersistedTab<string>({
+  const [statusFilter] = usePersistedTab<string>({
     storageKey: 'clinicez_appointments_status_filter',
-    allowedValues: ['ALL', 'Scheduled', 'CheckedIn', 'Completed', 'Cancelled', 'NoShow'],
+    allowedValues: [
+      'ALL',
+      'Pending',
+      'Confirmed',
+      'CheckedIn',
+      'InConsultation',
+      'Completed',
+      'Cancelled',
+      'NoShow',
+    ],
     defaultValue: 'ALL',
     routeParam: route?.params?.status,
     queryParam: 'status',
@@ -469,35 +514,12 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
   }, [isEffectiveTeleconsultEnabled, formModality]);
 
   const fetchAppointments = useCallback(async () => {
-    const options: GetAppointmentsOptions = {};
-
-    if (calendarDoctorId && calendarDoctorId !== 'ALL') {
-      options.doctorId = calendarDoctorId;
-    }
-
-    const { year, month, day } = parseDateOnly(currentDate);
-
-    if (viewMode === 'month') {
-      const firstOfMonth = new Date(Date.UTC(year, month - 1, 1));
-      const firstDayOfWeek = firstOfMonth.getUTCDay(); // 0 = Sun
-      const gridStart = new Date(Date.UTC(year, month - 1, 1 - firstDayOfWeek));
-      const gridEnd = new Date(gridStart.getTime() + 41 * 86400000);
-      options.startDate = `${gridStart.getUTCFullYear()}-${pad(gridStart.getUTCMonth() + 1)}-${pad(gridStart.getUTCDate())}`;
-      options.endDate = `${gridEnd.getUTCFullYear()}-${pad(gridEnd.getUTCMonth() + 1)}-${pad(gridEnd.getUTCDate())}`;
-    } else if (viewMode === 'week') {
-      const current = new Date(year, month - 1, day, 12, 0, 0);
-      const dayOfWeek = current.getDay();
-      const startOfWeek = new Date(current.getTime() - dayOfWeek * 86400000);
-      const endOfWeek = new Date(startOfWeek.getTime() + 6 * 86400000);
-      options.startDate = toDateString(startOfWeek);
-      options.endDate = toDateString(endOfWeek);
-    } else if (viewMode === 'day') {
-      options.date = currentDate;
-    } else if (viewMode === 'agenda') {
-      if (statusFilter && statusFilter !== 'ALL') {
-        options.status = statusFilter as AppointmentStatus;
-      }
-    }
+    const options = buildAppointmentsFetchOptions({
+      viewMode,
+      currentDate,
+      calendarDoctorId,
+      statusFilter,
+    });
 
     const [data, err] = await clinicService.getAppointments(options);
     if (err) {
@@ -709,40 +731,16 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
 
 
   const handlePrev = useCallback(() => {
-    const { year, month, day } = parseDateOnly(currentDate);
-    if (viewMode === 'month') {
-      const prevMonth = month === 1 ? 12 : month - 1;
-      const prevYear = month === 1 ? year - 1 : year;
-      const maxDays = getDaysInMonth(prevYear, prevMonth);
-      setCurrentDate(formatDateString(prevYear, prevMonth, Math.min(day, maxDays)));
-    } else if (viewMode === 'week') {
-      const d = new Date(year, month - 1, day - 7, 12, 0, 0);
-      setCurrentDate(toDateString(d));
-    } else {
-      const d = new Date(year, month - 1, day - 1, 12, 0, 0);
-      setCurrentDate(toDateString(d));
-    }
-  }, [currentDate, viewMode]);
+    setCurrentDate(stepCalendarDate(currentDate, viewMode, -1));
+  }, [currentDate, viewMode, setCurrentDate]);
 
   const handleNext = useCallback(() => {
-    const { year, month, day } = parseDateOnly(currentDate);
-    if (viewMode === 'month') {
-      const nextMonth = month === 12 ? 1 : month + 1;
-      const nextYear = month === 12 ? year + 1 : year;
-      const maxDays = getDaysInMonth(nextYear, nextMonth);
-      setCurrentDate(formatDateString(nextYear, nextMonth, Math.min(day, maxDays)));
-    } else if (viewMode === 'week') {
-      const d = new Date(year, month - 1, day + 7, 12, 0, 0);
-      setCurrentDate(toDateString(d));
-    } else {
-      const d = new Date(year, month - 1, day + 1, 12, 0, 0);
-      setCurrentDate(toDateString(d));
-    }
-  }, [currentDate, viewMode]);
+    setCurrentDate(stepCalendarDate(currentDate, viewMode, 1));
+  }, [currentDate, viewMode, setCurrentDate]);
 
   const handleToday = useCallback(() => {
     setCurrentDate(getManilaTodayStr());
-  }, []);
+  }, [setCurrentDate]);
 
   const handleSelectDate = useCallback((d: Date) => {
     setCurrentDate(toDateString(d));

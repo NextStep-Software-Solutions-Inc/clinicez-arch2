@@ -1,5 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { View, StyleSheet, Pressable, Platform } from 'react-native';
+import {
+  evaluateBloodPressure as sharedEvaluateBloodPressure,
+  evaluateHeartRate as sharedEvaluateHeartRate,
+  evaluateRespiratoryRate as sharedEvaluateRespiratoryRate,
+  evaluateTemperature as sharedEvaluateTemperature,
+  evaluateOxygenSat as sharedEvaluateOxygenSat,
+} from '@shared/safe';
 import { theme } from '../../constants/theme';
 import { ThemedText, Badge, Icon, Skeleton, Button } from '../ui';
 import { CollapsibleSection, RotatingChevron, ensureChartMotionStyles } from './chartMotion';
@@ -70,103 +77,28 @@ export interface PatientSummarySpineProps {
   onPressRefresh?: () => void | Promise<void>;
   /** Optional callback to record/update triage vitals */
   onPressRecordVitals?: () => void;
+  /** Optional callback to view full longitudinal vitals history & trends */
+  onPressViewVitalsHistory?: () => void;
 }
 
 export function evaluateBloodPressure(systolic?: number, diastolic?: number): VitalsThresholdResult {
-  if (!systolic || !diastolic) return { level: 'routine', label: '—', isAbnormal: false };
-  if (systolic >= 180 || diastolic >= 120) {
-    return { level: 'emergency', label: 'Crisis', isAbnormal: true };
-  }
-  if (systolic >= 140 || diastolic >= 90) {
-    return { level: 'emergency', label: 'Stage 2 HTN', isAbnormal: true };
-  }
-  if (systolic < 90 || diastolic < 60) {
-    return { level: 'urgent', label: 'Hypotension', isAbnormal: true };
-  }
-  if (systolic >= 130 || diastolic >= 80) {
-    return { level: 'urgent', label: 'Stage 1 HTN', isAbnormal: true };
-  }
-  if (systolic >= 120 && diastolic < 80) {
-    return { level: 'warning', label: 'Elevated', isAbnormal: true };
-  }
-  return { level: 'routine', label: 'Normal', isAbnormal: false };
+  return sharedEvaluateBloodPressure(systolic, diastolic);
 }
 
 export function evaluateHeartRate(hr?: number): VitalsThresholdResult {
-  if (!hr) return { level: 'routine', label: '—', isAbnormal: false };
-  if (hr > 130) return { level: 'emergency', label: 'Marked Tachycardia', isAbnormal: true };
-  if (hr > 100) return { level: 'urgent', label: 'Tachycardia', isAbnormal: true };
-  if (hr < 45) return { level: 'emergency', label: 'Severe Bradycardia', isAbnormal: true };
-  if (hr < 60) return { level: 'urgent', label: 'Bradycardia', isAbnormal: true };
-  return { level: 'routine', label: 'Normal', isAbnormal: false };
+  return sharedEvaluateHeartRate(hr);
 }
 
 export function evaluateRespiratoryRate(rr?: number, ageYears?: number): VitalsThresholdResult {
-  if (!rr || rr <= 0) return { level: 'routine', label: '—', isAbnormal: false };
-
-  // Pediatric cohort evaluation (< 18 years)
-  if (ageYears !== undefined && ageYears !== null && ageYears >= 0 && ageYears < 18) {
-    if (ageYears < 1) {
-      // Infant (< 1 year): Normal 30–60
-      if (rr > 70) return { level: 'emergency', label: 'Severe Tachypnea', isAbnormal: true };
-      if (rr > 60) return { level: 'urgent', label: 'Tachypnea', isAbnormal: true };
-      if (rr < 20) return { level: 'emergency', label: 'Severe Bradypnea', isAbnormal: true };
-      if (rr < 30) return { level: 'urgent', label: 'Bradypnea', isAbnormal: true };
-      return { level: 'routine', label: 'Normal', isAbnormal: false };
-    }
-    if (ageYears < 3) {
-      // Toddler (1–2 years): Normal 24–40
-      if (rr > 50) return { level: 'emergency', label: 'Severe Tachypnea', isAbnormal: true };
-      if (rr > 40) return { level: 'urgent', label: 'Tachypnea', isAbnormal: true };
-      if (rr < 15) return { level: 'emergency', label: 'Severe Bradypnea', isAbnormal: true };
-      if (rr < 24) return { level: 'urgent', label: 'Bradypnea', isAbnormal: true };
-      return { level: 'routine', label: 'Normal', isAbnormal: false };
-    }
-    if (ageYears <= 5) {
-      // Preschool (3–5 years): Normal 20–30
-      if (rr > 40) return { level: 'emergency', label: 'Severe Tachypnea', isAbnormal: true };
-      if (rr > 30) return { level: 'urgent', label: 'Tachypnea', isAbnormal: true };
-      if (rr < 12) return { level: 'emergency', label: 'Severe Bradypnea', isAbnormal: true };
-      if (rr < 20) return { level: 'urgent', label: 'Bradypnea', isAbnormal: true };
-      return { level: 'routine', label: 'Normal', isAbnormal: false };
-    }
-    if (ageYears <= 12) {
-      // School-age (6–12 years): Normal 18–25
-      if (rr > 35) return { level: 'emergency', label: 'Severe Tachypnea', isAbnormal: true };
-      if (rr > 25) return { level: 'urgent', label: 'Tachypnea', isAbnormal: true };
-      if (rr < 10) return { level: 'emergency', label: 'Severe Bradypnea', isAbnormal: true };
-      if (rr < 18) return { level: 'urgent', label: 'Bradypnea', isAbnormal: true };
-      return { level: 'routine', label: 'Normal', isAbnormal: false };
-    }
-    // Adolescent (13–17 years): Normal 12–20
-    if (rr > 28) return { level: 'emergency', label: 'Severe Tachypnea', isAbnormal: true };
-    if (rr > 20) return { level: 'urgent', label: 'Tachypnea', isAbnormal: true };
-    if (rr < 8) return { level: 'emergency', label: 'Severe Bradypnea', isAbnormal: true };
-    if (rr < 12) return { level: 'urgent', label: 'Bradypnea', isAbnormal: true };
-    return { level: 'routine', label: 'Normal', isAbnormal: false };
-  }
-
-  // Adult thresholds (>= 18 years, or undefined/unspecified age)
-  if (rr > 28) return { level: 'emergency', label: 'Severe Tachypnea', isAbnormal: true };
-  if (rr > 20) return { level: 'urgent', label: 'Tachypnea', isAbnormal: true };
-  if (rr < 8) return { level: 'emergency', label: 'Severe Bradypnea', isAbnormal: true };
-  if (rr < 12) return { level: 'urgent', label: 'Bradypnea', isAbnormal: true };
-  return { level: 'routine', label: 'Normal', isAbnormal: false };
+  return sharedEvaluateRespiratoryRate(rr, ageYears);
 }
 
 export function evaluateTemperature(tempC?: number): VitalsThresholdResult {
-  if (!tempC) return { level: 'routine', label: '—', isAbnormal: false };
-  if (tempC >= 38.5) return { level: 'emergency', label: 'High Fever', isAbnormal: true };
-  if (tempC >= 37.6) return { level: 'warning', label: 'Pyrexia', isAbnormal: true };
-  if (tempC < 35.5) return { level: 'urgent', label: 'Hypothermia', isAbnormal: true };
-  return { level: 'routine', label: 'Normal', isAbnormal: false };
+  return sharedEvaluateTemperature(tempC);
 }
 
 export function evaluateOxygenSat(spo2?: number): VitalsThresholdResult {
-  if (!spo2) return { level: 'routine', label: '—', isAbnormal: false };
-  if (spo2 <= 90) return { level: 'emergency', label: 'Severe Hypoxia', isAbnormal: true };
-  if (spo2 <= 94) return { level: 'warning', label: 'Mild Hypoxia', isAbnormal: true };
-  return { level: 'routine', label: 'Normal', isAbnormal: false };
+  return sharedEvaluateOxygenSat(spo2);
 }
 
 export function evaluateZScoreCategory(category?: string): BadgeVariant {
@@ -447,6 +379,7 @@ export default function PatientSummarySpine({
   onPressEdit,
   onPressRefresh,
   onPressRecordVitals,
+  onPressViewVitalsHistory,
 }: PatientSummarySpineProps) {
   const [collapsed, setCollapsed] = useState(defaultCollapsed || compact || variant === 'compact');
   const [isLocalRefreshing, setIsLocalRefreshing] = useState(false);
@@ -1072,6 +1005,16 @@ export default function PatientSummarySpine({
                     {new Date(latestVitals.recordedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     {latestVitals.recordedByNurseName ? ` by ${latestVitals.recordedByNurseName}` : ''}
                   </ThemedText>
+                ) : null}
+                {onPressViewVitalsHistory ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    icon="activity"
+                    title="History"
+                    accessibilityLabel="View vitals history"
+                    onPress={onPressViewVitalsHistory}
+                  />
                 ) : null}
                 {onPressRecordVitals ? (
                   <Button

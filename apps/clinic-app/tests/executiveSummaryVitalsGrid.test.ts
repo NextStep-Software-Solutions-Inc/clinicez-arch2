@@ -240,6 +240,9 @@ describe('Issue 353: ExecutiveSummaryTab complete vitals and symmetrical grid al
 
     for (const expected of [
       'data-testid="summary-vitals-mini-grid"',
+      'aria-label="Open full vitals history"',
+      'Full Vitals',
+      'Full Labs',
       'BP (mmHg)',
       '120/80',
       'HR (bpm)',

@@ -14,6 +14,7 @@ import { collectOngoingMedications } from './ongoingMedications';
 import { selectLatestMeasuredVitals, resolveVitalMetrics } from './vitalsSelector';
 import PatientOtcDispensingCard from './PatientOtcDispensingCard';
 import { stripMarkdownSingleLine } from '../../utils/markdown';
+import type { VitalsHistorySection } from './types';
 
 export const SUMMARY_VITALS_FOUR_COL_MIN_WIDTH = 348;
 export const QUADRANT_FOUR_COL_MIN_WIDTH = 1076;
@@ -164,6 +165,7 @@ export interface ExecutiveSummaryTabProps {
   patientChart?: PatientChart | null;
   profile?: PhilHealthPatientProfile | null;
   onNavigateTab: (tab: any) => void;
+  onNavigateToVitalsSection?: (section: VitalsHistorySection) => void;
   onRefreshChart?: () => void;
   onOpenAddProblemModal?: () => void;
   onOpenAddAllergyModal?: () => void;
@@ -232,12 +234,22 @@ export default function ExecutiveSummaryTab({
   patientChart,
   profile: profileProp,
   onNavigateTab,
+  onNavigateToVitalsSection,
   onRefreshChart,
   onOpenAddProblemModal,
   onOpenAddAllergyModal,
 }: ExecutiveSummaryTabProps) {
   const { dateFormat, timeZoneId } = useClinic();
   const chart = chartProp || patientChart;
+  const historicalExamCount = chart?.physicalExams?.length ?? 0;
+
+  const navigateToVitalsSection = (section: VitalsHistorySection) => {
+    if (onNavigateToVitalsSection) {
+      onNavigateToVitalsSection(section);
+    } else {
+      onNavigateTab('vitals');
+    }
+  };
 
   useEffect(() => {
     ensureChartMotionStyles();
@@ -585,13 +597,23 @@ export default function ExecutiveSummaryTab({
           <Icon name="heartPulse" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
           <ThemedText variant="h3" color={theme.colors.text}>Vitals & Lab Status</ThemedText>
         </View>
-        <Button
-          variant="ghost"
-          size="xs"
-          title="Full Labs"
-          rightIcon="arrowRight"
-          onPress={() => onNavigateTab('diagnostics')}
-        />
+        <View style={styles.headerActionsGroup}>
+          <Button
+            variant="ghost"
+            size="xs"
+            title="Full Vitals"
+            rightIcon="arrowRight"
+            accessibilityLabel="View full vitals history and trends"
+            onPress={() => navigateToVitalsSection('vitals')}
+          />
+          <Button
+            variant="ghost"
+            size="xs"
+            title="Full Labs"
+            rightIcon="arrowRight"
+            onPress={() => onNavigateTab('diagnostics')}
+          />
+        </View>
       </View>
 
       {hasCriticalPanicAlert ? (
@@ -605,10 +627,17 @@ export default function ExecutiveSummaryTab({
 
       <View style={styles.quadrantBody}>
         {latestVitals ? (
-          <View
-            style={styles.vitalsMiniGrid}
+          <Pressable
+            onPress={() => navigateToVitalsSection('vitals')}
+            accessibilityRole="button"
+            accessibilityLabel="Open full vitals history"
             onLayout={handleVitalsGridLayout}
             testID="summary-vitals-mini-grid"
+            style={({ pressed, hovered }: any) => [
+              styles.vitalsMiniGrid,
+              hovered && styles.vitalsMiniGridHovered,
+              pressed && styles.vitalsMiniGridPressed,
+            ]}
           >
             {vitalRows.map((row, rowIndex) => (
               <View key={`vitals-row-${rowIndex}`} style={styles.vitalsMiniRow}>
@@ -624,7 +653,7 @@ export default function ExecutiveSummaryTab({
                 ))}
               </View>
             ))}
-          </View>
+          </Pressable>
         ) : (
           <ThemedText variant="caption" color={theme.colors.textMuted} style={{ fontStyle: 'italic', marginBottom: 8 }}>
             No vitals recorded for today.
@@ -755,14 +784,29 @@ export default function ExecutiveSummaryTab({
               size="sm"
             />
           </View>
-          <Button
-            variant="ghost"
-            size="xs"
-            title="Review & Edit"
-            rightIcon="arrowRight"
-            accessibilityLabel="Review and edit organ systems examination in health profiles"
-            onPress={() => onNavigateTab('profiles')}
-          />
+          <View style={styles.headerActionsGroup}>
+            <View style={styles.examHistoryActionWrap}>
+              <Button
+                variant="ghost"
+                size="xs"
+                title="Exam History"
+                rightIcon="arrowRight"
+                accessibilityLabel="View physical examination history"
+                onPress={() => navigateToVitalsSection('physical_exam')}
+              />
+              {historicalExamCount > 0 ? (
+                <Badge label={String(historicalExamCount)} variant="neutral" size="xs" />
+              ) : null}
+            </View>
+            <Button
+              variant="ghost"
+              size="xs"
+              title="Review & Edit"
+              rightIcon="arrowRight"
+              accessibilityLabel="Review and edit organ systems examination in health profiles"
+              onPress={() => onNavigateTab('profiles')}
+            />
+          </View>
         </View>
 
         <ThemedText variant="small" color={theme.colors.textSecondary} style={{ marginBottom: theme.spacing.sm }}>
@@ -873,6 +917,23 @@ const styles = StyleSheet.create({
     minWidth: 0,
     maxWidth: '100%',
     gap: theme.spacing.xs,
+  },
+  headerActionsGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+  },
+  examHistoryActionWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  vitalsMiniGridHovered: {
+    opacity: 0.9,
+  },
+  vitalsMiniGridPressed: {
+    opacity: 0.8,
   },
   anaphylaxisWarningBanner: {
     flexDirection: 'row',

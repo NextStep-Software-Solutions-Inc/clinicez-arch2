@@ -53,5 +53,6 @@ public record PatientChartDto(
     List<HealthScreeningDto>? HealthScreenings = null,
     List<PatientHomeMedicationDto>? HomeMedications = null,
     List<SharedPrescriptionDto>? SharedPrescriptions = null,
-    List<ConsultationEncounterDto>? DraftConsultations = null
+    List<ConsultationEncounterDto>? DraftConsultations = null,
+    List<NcdRiskAssessmentDto>? NcdAssessmentsHistory = null
 );

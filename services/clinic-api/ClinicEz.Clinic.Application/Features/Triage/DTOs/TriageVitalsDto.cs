@@ -46,7 +46,20 @@ public sealed record TriageVitalsDto(
     string? RosCategory = null,
     string? RosCategoryLabel = null,
     string? ChiefComplaint = null,
-    IReadOnlyList<ClinicDispensingLogDto>? DispensedItems = null)
+    IReadOnlyList<ClinicDispensingLogDto>? DispensedItems = null,
+    Guid? ConsultationEncounterId = null,
+    decimal? BloodGlucoseRandomMgDl = null,
+    string? VisionChartTypeCode = null,
+    string? VisionBothEyes = null,
+    string? VisionCorrectedLeft = null,
+    string? VisionCorrectedRight = null,
+    string? VisionCorrectedBoth = null,
+    string? NearVisionLeft = null,
+    string? NearVisionRight = null,
+    string? NearVisionBoth = null,
+    string? VisualAcuityRemarks = null,
+    bool? HasSamFormAccomplished = null,
+    string? SamFormCode = null)
 {
     public string? PhilHealthZScoreCategory => GrowthZScoreCategory;
     public string? PhilHealthZScoreCode => GrowthZScoreCode;

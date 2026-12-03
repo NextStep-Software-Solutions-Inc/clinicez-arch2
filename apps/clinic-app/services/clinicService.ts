@@ -483,7 +483,7 @@ export interface TriageVitals {
   id: string;
   tenantId: string;
   clinicId: string;
-  queueItemId: string;
+  queueItemId: string | null;
   patientId: string;
   nurseId?: string;
   recordedByNurseName?: string;
@@ -524,6 +524,19 @@ export interface TriageVitals {
   rosCategoryLabel?: string;
   chiefComplaint?: string;
   dispensedItems?: ClinicDispensingLogRecord[];
+  consultationEncounterId?: string | null;
+  bloodGlucoseRandomMgDl?: number | null;
+  visionChartTypeCode?: string | null;
+  visionBothEyes?: string | null;
+  visionCorrectedLeft?: string | null;
+  visionCorrectedRight?: string | null;
+  visionCorrectedBoth?: string | null;
+  nearVisionLeft?: string | null;
+  nearVisionRight?: string | null;
+  nearVisionBoth?: string | null;
+  visualAcuityRemarks?: string | null;
+  hasSamFormAccomplished?: boolean | null;
+  samFormCode?: string | null;
 }
 
 export interface EncounterDiagnosis {
@@ -609,6 +622,7 @@ export interface PatientPhysicalExamFindingDto {
   isNormal: boolean;
   findingTitle: string;
   optionCode?: string | null;
+  philHealthFindingCode?: string | null;
   bodySite?: string | null;
   laterality?: string | null;
   remarks?: string | null;
@@ -616,9 +630,25 @@ export interface PatientPhysicalExamFindingDto {
 
 export interface PatientPhysicalExamDto {
   id?: string;
+  examDate?: string;
+  consultationEncounterId?: string | null;
+  examinedByStaffId?: string | null;
+  examinedByStaffName?: string | null;
+  generalSurveyStatus?: string;
   generalSurveyId?: string;
   generalSurveyRemarks?: string;
-  findings: PatientPhysicalExamFindingDto[];
+  musculoskeletalRemarks?: string | null;
+  psychiatricRemarks?: string | null;
+  lymphaticRemarks?: string | null;
+  heentRemarks?: string | null;
+  chestRemarks?: string | null;
+  heartRemarks?: string | null;
+  abdomenRemarks?: string | null;
+  genitourinaryRemarks?: string | null;
+  digitalRectalRemarks?: string | null;
+  skinExtremitiesRemarks?: string | null;
+  neurologicalRemarks?: string | null;
+  findings: PatientPhysicalExamFindingDto[] | null;
 }
 
 export interface EncounterObGyneExamDto {
@@ -1326,6 +1356,7 @@ export interface ClinicLabOrderRecord {
   externalReportUrl?: string;
   externalReportType?: string;
   uploadedBy?: string;
+  observations?: LabResultObservation[] | null;
   observationsJson?: string;
   pathologistImpression?: string;
   verifiedByPathologist?: string;
@@ -2880,7 +2911,7 @@ export type UpdatePatientPhysicalExamPayload = Partial<
 
 export interface NcdRiskAssessment {
   id: string;
-  clinicId: string;
+  clinicId?: string;
   patientId: string;
   consultationEncounterId?: string;
   assessmentDate?: string;
@@ -3168,6 +3199,10 @@ export interface PatientChart {
   socialHistory?: PatientSocialHistory;
   reproductiveHistory?: PatientReproductiveHistory;
   latestNcdAssessment?: NcdRiskAssessment;
+  ncdAssessmentsHistory?: NcdRiskAssessment[] | null;
+  physicalExams?: PatientPhysicalExamDto[] | null;
+  latestPhysicalExam?: PatientPhysicalExamDto | null;
+  physicalExamProfile?: PatientPhysicalExamProfile | null;
   dentalChart?: DentalChart | null;
   dentalTeeth?: DentalToothRecord[];
   dentalProcedures?: ClinicalProcedureRecord[];

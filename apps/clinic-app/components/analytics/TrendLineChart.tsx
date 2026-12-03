@@ -154,7 +154,7 @@ export default function TrendLineChart({
   const rawMin = Math.min(...values, 0);
   const effectiveMax = rawMax > 0 ? rawMax : selectedMetric === 'revenue' ? 1000 : 10;
   const effectiveMin = rawMin < 0 ? rawMin : 0;
-  const valueRange = Math.max(1, effectiveMax - effectiveMin);
+  const valueRange = effectiveMax > effectiveMin ? effectiveMax - effectiveMin : 1;
 
   const points = data.map((d, index) => {
     const val = selectedMetric === 'revenue' ? Number(d.revenue) || 0 : Number(d.patientCount) || 0;
