@@ -91,3 +91,5 @@ app.MapControllers();
 app.MapHub<CommsHub>("/hubs/comms");
 
 app.Run();
+
+public partial class Program { }

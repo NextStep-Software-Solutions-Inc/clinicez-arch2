@@ -273,7 +273,8 @@ public class Program
         services.AddSingleton<ITenantMigrationGate, TenantMigrationGate>();
         services.AddSingleton(sp => CommsEncryptionKeyRing.FromConfiguration(sp.GetRequiredService<IConfiguration>()));
         services.AddScoped<ICommsStorageService, LocalCommsStorageService>();
-        services.AddScoped<IAttachmentCryptoService, AttachmentCryptoService>();
+        services.AddScoped<IAttachmentCryptoService>(sp =>
+            new AttachmentCryptoService(sp.GetRequiredService<CommsEncryptionKeyRing>()));
         services.AddScoped<IOutboxDrainService, OutboxDrainService>();
         services.AddScoped<MigrationExportService>();
         services.AddScoped<MigrationImportService>();
