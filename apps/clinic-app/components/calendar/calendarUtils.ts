@@ -942,3 +942,136 @@ export function getNextAvailableSlotForToday(now: Date = new Date()): { date: st
   }
   return { date: parts.dateStr, time: parts.timeStr };
 }
+
+export interface AgendaFetchWindow {
+  /** YYYY-MM prefix of the selected agenda month. */
+  monthPrefix: string;
+  /** First calendar day of the selected month (YYYY-MM-01). */
+  monthStart: string;
+  /** Last calendar day of the selected month (YYYY-MM-DD). */
+  monthEnd: string;
+  /** UTC-padded startDate (monthStart - 1 day) for API querying across UTC+8 boundaries. */
+  startDate: string;
+  /** UTC-padded endDate (monthEnd + 1 day) for symmetric timezone boundary safety. */
+  endDate: string;
+}
+
+function normalizeDateOnlyOrToday(dateStr: string): string {
+  const trimmed = (dateStr || '').trim().split('T')[0];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const { year, month, day } = parseDateOnly(trimmed);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= getDaysInMonth(year, month)) {
+      return trimmed;
+    }
+  }
+  return getManilaTodayStr();
+}
+
+/**
+ * Computes the API fetch range for Agenda view scoped to the selected date's month,
+ * padded by ±1 day so UTC-bounded backend queries never drop Asia/Manila (UTC+8) edge slots.
+ */
+export function getAgendaFetchWindow(currentDateStr: string): AgendaFetchWindow {
+  const safeDate = normalizeDateOnlyOrToday(currentDateStr);
+  const { year, month } = parseDateOnly(safeDate);
+  const lastDay = getDaysInMonth(year, month);
+  const monthPrefix = `${year}-${padZero(month)}`;
+  const monthStart = formatDateString(year, month, 1);
+  const monthEnd = formatDateString(year, month, lastDay);
+
+  // Day 0 of month is the last day of the preceding month; day 1 of next month is monthEnd + 1
+  const prevDayUtc = new Date(Date.UTC(year, month - 1, 0));
+  const nextDayUtc = new Date(Date.UTC(year, month, 1));
+  const startDate = formatDateString(
+    prevDayUtc.getUTCFullYear(),
+    prevDayUtc.getUTCMonth() + 1,
+    prevDayUtc.getUTCDate()
+  );
+  const endDate = formatDateString(
+    nextDayUtc.getUTCFullYear(),
+    nextDayUtc.getUTCMonth() + 1,
+    nextDayUtc.getUTCDate()
+  );
+
+  return {
+    monthPrefix,
+    monthStart,
+    monthEnd,
+    startDate,
+    endDate,
+  };
+}
+
+/**
+ * Steps a calendar date forward or backward according to the active view mode.
+ * - `month`: ±1 month, preserving day (clamped to target month length).
+ * - `agenda`: ±1 month, landing on day 1 of the target month so the full month's agenda displays.
+ * - `week`: ±7 days.
+ * - `day`: ±1 day.
+ */
+export function stepCalendarDate(
+  currentDateStr: string,
+  viewMode: CalendarViewMode,
+  direction: -1 | 1
+): string {
+  const safeDate = normalizeDateOnlyOrToday(currentDateStr);
+  const { year, month, day } = parseDateOnly(safeDate);
+
+  if (viewMode === 'month' || viewMode === 'agenda') {
+    let targetMonth = month + direction;
+    let targetYear = year;
+    if (targetMonth < 1) {
+      targetMonth = 12;
+      targetYear -= 1;
+    } else if (targetMonth > 12) {
+      targetMonth = 1;
+      targetYear += 1;
+    }
+    if (viewMode === 'agenda') {
+      return formatDateString(targetYear, targetMonth, 1);
+    }
+    const maxDays = getDaysInMonth(targetYear, targetMonth);
+    return formatDateString(targetYear, targetMonth, Math.min(day, maxDays));
+  }
+
+  const dayOffset = viewMode === 'week' ? direction * 7 : direction;
+  const d = new Date(year, month - 1, day + dayOffset, 12, 0, 0);
+  return toDateString(d);
+}
+
+export interface PartitionedAgendaAppointments {
+  /** Appointments in the selected month on or after `currentDateStr`. */
+  upcoming: ExtendedAppointmentItem[];
+  /** Appointments in the selected month strictly before `currentDateStr`. */
+  earlier: ExtendedAppointmentItem[];
+}
+
+/**
+ * Scopes agenda appointments to the selected date's month in clinic local time (default Asia/Manila)
+ * and partitions them into `upcoming` (>= currentDateStr) and `earlier` (< currentDateStr).
+ * Excludes appointments from other months or prior years (and any ±1 day API query padding bleed).
+ */
+export function partitionAgendaAppointments(
+  appointments: ExtendedAppointmentItem[],
+  currentDateStr: string,
+  timeZoneId: string = 'Asia/Manila'
+): PartitionedAgendaAppointments {
+  const safeDate = normalizeDateOnlyOrToday(currentDateStr);
+  const monthPrefix = safeDate.slice(0, 7);
+  const upcoming: ExtendedAppointmentItem[] = [];
+  const earlier: ExtendedAppointmentItem[] = [];
+
+  for (const appt of appointments) {
+    const localDate = getAppointmentLocalDateTime(appt.scheduledAt, timeZoneId).dateStr;
+    if (!localDate || !localDate.startsWith(monthPrefix)) {
+      continue;
+    }
+    if (localDate >= safeDate) {
+      upcoming.push(appt);
+    } else {
+      earlier.push(appt);
+    }
+  }
+
+  return { upcoming, earlier };
+}

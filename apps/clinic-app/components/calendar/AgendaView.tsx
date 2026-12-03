@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { ScrollView, View, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
 import ThemedText from '../ui/ThemedText';
@@ -10,7 +10,14 @@ import ErrorState from '../ui/ErrorState';
 import { CalendarSkeleton } from './CalendarSkeleton';
 import { AppointmentCard } from './AppointmentCard';
 import type { CalendarViewProps, ExtendedAppointmentItem } from './types';
-import { formatHumanDate, getAppointmentLocalDateTime } from './calendarUtils';
+import {
+  formatHumanDate,
+  getAppointmentLocalDateTime,
+  getManilaTodayStr,
+  parseAppointmentTimestampMs,
+  partitionAgendaAppointments,
+  toDateString,
+} from './calendarUtils';
 
 const STATUS_FILTERS: { label: string; value: string }[] = [
   { label: 'All', value: 'ALL' },
@@ -32,33 +39,60 @@ export function AgendaView({
   onCancel,
 }: CalendarViewProps) {
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
+  const [showEarlierInMonth, setShowEarlierInMonth] = useState<boolean>(false);
+
+  const currentDateStr = toDateString(currentDate);
+  const todayStr = getManilaTodayStr();
+
+  // Reset the earlier-in-month toggle whenever the selected date/month changes (Today, <, >)
+  useEffect(() => {
+    setShowEarlierInMonth(false);
+  }, [currentDateStr]);
+
+  const { upcoming: upcomingAppointments, earlier: earlierAppointments } = useMemo(
+    () => partitionAgendaAppointments(appointments, currentDateStr),
+    [appointments, currentDateStr]
+  );
+
+  const dateScopedAppointments = useMemo(
+    () =>
+      showEarlierInMonth
+        ? [...earlierAppointments, ...upcomingAppointments]
+        : upcomingAppointments,
+    [showEarlierInMonth, earlierAppointments, upcomingAppointments]
+  );
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = {
-      ALL: appointments.length,
+      ALL: dateScopedAppointments.length,
       Confirmed: 0,
       CheckedIn: 0,
       Pending: 0,
     };
-    for (const appt of appointments) {
+    for (const appt of dateScopedAppointments) {
       if (appt.status in counts) {
         counts[appt.status] += 1;
       }
     }
     return counts;
-  }, [appointments]);
+  }, [dateScopedAppointments]);
 
   const filteredAppointments = useMemo(() => {
-    if (selectedFilter === 'ALL') return appointments;
-    return appointments.filter((a) => a.status === selectedFilter);
-  }, [appointments, selectedFilter]);
+    if (selectedFilter === 'ALL') return dateScopedAppointments;
+    return dateScopedAppointments.filter((a) => a.status === selectedFilter);
+  }, [dateScopedAppointments, selectedFilter]);
 
-  // Group chronologically by date
+  // Group chronologically by clinic-local date
   const grouped = useMemo(() => {
     const map: Record<string, ExtendedAppointmentItem[]> = {};
-    const sorted = [...filteredAppointments].sort((a, b) =>
-      a.scheduledAt.localeCompare(b.scheduledAt)
-    );
+    const sorted = [...filteredAppointments].sort((a, b) => {
+      const msA = parseAppointmentTimestampMs(a.scheduledAt);
+      const msB = parseAppointmentTimestampMs(b.scheduledAt);
+      if (Number.isFinite(msA) && Number.isFinite(msB) && msA !== msB) {
+        return msA - msB;
+      }
+      return a.scheduledAt.localeCompare(b.scheduledAt);
+    });
 
     for (const a of sorted) {
       const d = getAppointmentLocalDateTime(a.scheduledAt).dateStr;
@@ -85,6 +119,10 @@ export function AgendaView({
   }
 
   const groupKeys = Object.keys(grouped);
+  const emptyDescription =
+    earlierAppointments.length > 0 && !showEarlierInMonth
+      ? `No appointments from ${formatHumanDate(currentDateStr)} onward in this month. ${earlierAppointments.length} earlier ${earlierAppointments.length === 1 ? 'appointment is' : 'appointments are'} available via "Earlier in month".`
+      : 'There are no scheduled appointments matching your criteria.';
 
   return (
     <View
@@ -92,7 +130,7 @@ export function AgendaView({
       testID="calendar-agenda-view"
       style={styles.container}
     >
-      {/* Status Filter Bar */}
+      {/* Status & Period Scope Filter Bar */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -115,6 +153,24 @@ export function AgendaView({
             />
           );
         })}
+
+        {earlierAppointments.length > 0 ? (
+          <Chip
+            label="Earlier in month"
+            icon="clock"
+            count={earlierAppointments.length}
+            active={showEarlierInMonth}
+            tone="neutral"
+            size="sm"
+            testID="agenda-toggle-earlier"
+            accessibilityLabel={
+              showEarlierInMonth
+                ? 'Hide earlier appointments in this month'
+                : 'Include earlier appointments in this month'
+            }
+            onPress={() => setShowEarlierInMonth((prev) => !prev)}
+          />
+        ) : null}
       </ScrollView>
 
       {/* Empty State */}
@@ -123,7 +179,7 @@ export function AgendaView({
           <EmptyState
             icon="calendar"
             title="No appointments scheduled"
-            description="There are no scheduled appointments matching your criteria."
+            description={emptyDescription}
             actionTitle="New appointment"
             onAction={() => {
               if (onSelectSlot) {
@@ -136,6 +192,7 @@ export function AgendaView({
         /* Grouped list of appointments */
         groupKeys.map((dateStr) => {
           const list = grouped[dateStr];
+          const isTodayGroup = dateStr === todayStr;
           return (
             <View
               key={dateStr}
@@ -157,6 +214,9 @@ export function AgendaView({
                   <ThemedText variant="smallBold" color={theme.colors.text}>
                     {formatHumanDate(dateStr)}
                   </ThemedText>
+                  {isTodayGroup ? (
+                    <Badge variant="primary" size="xs" label="Today" />
+                  ) : null}
                 </View>
                 <Badge
                   variant="neutral"
