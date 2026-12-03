@@ -350,6 +350,7 @@ function YesNoSegmented({
 export interface CardiometabolicRiskTabProps {
   patient: ClinicPatient;
   initialLatestAssessment?: NcdRiskAssessment;
+  onViewRiskTrends?: () => void;
   onRefreshChart?: () => void;
   readOnly?: boolean;
 }
@@ -357,6 +358,7 @@ export interface CardiometabolicRiskTabProps {
 export default function CardiometabolicRiskTab({
   patient,
   initialLatestAssessment,
+  onViewRiskTrends,
   onRefreshChart,
   readOnly,
 }: CardiometabolicRiskTabProps) {
@@ -1169,6 +1171,21 @@ export default function CardiometabolicRiskTab({
             size="sm"
           />
           {renderSaveStatusBadge()}
+          {onViewRiskTrends &&
+          (activeAssessments.length > 0 ||
+            voidedAssessments.length > 0 ||
+            Boolean(initialLatestAssessment)) ? (
+            <Button
+              testID="risk-history-trends-button"
+              title="Risk History & Trends"
+              variant="ghost"
+              size="xs"
+              icon="chart"
+              rightIcon="arrowRight"
+              accessibilityLabel="View cardiometabolic risk history and trends"
+              onPress={onViewRiskTrends}
+            />
+          ) : null}
         </View>
       </View>
 

@@ -52,6 +52,7 @@ export interface EditVitalsModalProps {
   currentStaffId?: string;
   currentStaffName?: string;
   onEscalatedToConsultation?: (updatedVisit: PatientQueueItem) => void;
+  onViewVitalsHistory?: () => void;
   onSuccess: (
     updatedVitals: TriageVitals,
     summaryData?: { priority?: QueuePriority; vitalsSummary?: string; chiefComplaint?: string }
@@ -70,6 +71,7 @@ export default function EditVitalsModal({
   currentStaffId,
   currentStaffName,
   onEscalatedToConsultation,
+  onViewVitalsHistory,
   onSuccess,
   title = 'Edit Vitals',
 }: EditVitalsModalProps) {
@@ -450,6 +452,17 @@ export default function EditVitalsModal({
       maxWidth={680}
       footer={
         <View style={styles.modalFooter}>
+          {onViewVitalsHistory ? (
+            <Button
+              title="View Vitals History"
+              variant="ghost"
+              size="sm"
+              icon="activity"
+              onPress={onViewVitalsHistory}
+              disabled={saving}
+              style={styles.historyLinkBtn}
+            />
+          ) : null}
           <Button
             title="Cancel"
             variant="outline"
@@ -531,6 +544,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: theme.spacing.sm,
+  },
+  historyLinkBtn: {
+    marginRight: 'auto',
   },
   loadingContainer: {
     padding: theme.spacing.md,

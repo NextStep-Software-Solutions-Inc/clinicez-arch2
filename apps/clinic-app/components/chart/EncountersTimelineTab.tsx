@@ -40,6 +40,7 @@ export interface EncountersTimelineTabProps {
   onViewPrescriptionSlip?: (consultation: ConsultationRecord) => void | Promise<void>;
   onOpenExternalDispense?: (consultation: ConsultationRecord) => void;
   onResumeDraftConsultation?: (consultation: ConsultationRecord) => void;
+  onCompareVitalsAndExams?: () => void;
   onRefreshChart?: () => void;
 }
 
@@ -154,6 +155,7 @@ export default function EncountersTimelineTab({
   onViewPrescriptionSlip,
   onOpenExternalDispense,
   onResumeDraftConsultation,
+  onCompareVitalsAndExams,
   onRefreshChart,
 }: EncountersTimelineTabProps) {
   const { dateFormat, timeFormat, timeZoneId } = useClinic();
@@ -431,6 +433,18 @@ export default function EncountersTimelineTab({
               onPress={() => setStatusFilter('ALL')}
             />
           </ScrollView>
+          {onCompareVitalsAndExams ? (
+            <Button
+              testID="compare-vitals-exams-button"
+              variant="ghost"
+              size="xs"
+              icon="stethoscope"
+              rightIcon="arrowRight"
+              title="Compare Vitals & Exams"
+              accessibilityLabel="Compare longitudinal vitals and physical exams"
+              onPress={onCompareVitalsAndExams}
+            />
+          ) : null}
         </View>
 
         <View style={styles.filtersRow}>

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Features.Patients.Queries;
+using ClinicEz.Clinic.Application.Features.Triage.DTOs;
 using ClinicEz.Clinic.Application.Tests;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
@@ -934,5 +935,432 @@ public class GetPatientChartQueryHandlerTests
         draftDto.Prescriptions[0].UniquePrescriptionSecurityCode.Should().Be("EZDN83DH1");
         draftDto.Prescriptions[0].IsDispensed.Should().BeTrue();
         draftDto.Prescriptions[0].DispensingPersonnel.Should().Be("RPh One");
+    }
+
+    [Fact]
+    public async Task Handle_VitalsHistory_ProjectsAll13EnrichedFieldsAndMapperFallback()
+    {
+        // Arrange
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var consultRepo = TestDbHelper.CreateRepository<ConsultationEncounter>(context, sieve);
+        var triageRepo = TestDbHelper.CreateRepository<PatientVitals>(context, sieve);
+        var procRepo = TestDbHelper.CreateRepository<Procedure>(context, sieve);
+        var labRepo = TestDbHelper.CreateRepository<LabOrder>(context, sieve);
+        var invoiceRepo = TestDbHelper.CreateRepository<Invoice>(context, sieve);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+
+        var patientId = Guid.NewGuid();
+        var encounterId = Guid.NewGuid();
+        await patientRepo.AddAsync(new Patient
+        {
+            Id = patientId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientCode = "PAT-2026-VIT13",
+            FirstName = "Elena",
+            LastName = "Gomez",
+            DateOfBirth = new DateOnly(1990, 5, 12),
+            Sex = BiologicalSex.Female,
+            ContactNumber = "09171230013"
+        }, CancellationToken.None);
+
+        var enrichedVitalsId = Guid.NewGuid();
+        await triageRepo.AddAsync(new PatientVitals
+        {
+            Id = enrichedVitalsId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            ConsultationEncounterId = encounterId,
+            RecordedAt = new DateTime(2026, 11, 20, 10, 0, 0, DateTimeKind.Utc),
+            SystolicBp = 128,
+            DiastolicBp = 82,
+            BloodGlucoseRandomMgDl = 142.5m,
+            VisionChartTypeCode = "SNELLEN",
+            VisualAcuityLeft = "20/40",
+            VisualAcuityRight = "20/30",
+            VisionBothEyes = "20/25",
+            VisionCorrectedLeft = "20/20",
+            VisionCorrectedRight = "20/20",
+            VisionCorrectedBoth = "20/20",
+            NearVisionLeft = "J1",
+            NearVisionRight = "J2",
+            NearVisionBoth = "J1",
+            VisualAcuityRemarks = "Wears progressive lenses",
+            HasSamFormAccomplished = true,
+            SamFormCode = "SAM-2026-01",
+            RosCategory = RosSystem.Heent
+        }, CancellationToken.None);
+
+        var minimalVitalsId = Guid.NewGuid();
+        await triageRepo.AddAsync(new PatientVitals
+        {
+            Id = minimalVitalsId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            RecordedAt = new DateTime(2026, 11, 10, 8, 0, 0, DateTimeKind.Utc),
+            HeartRateBpm = 74
+        }, CancellationToken.None);
+
+        await uow.SaveChangesAsync(CancellationToken.None);
+
+        var handler = new GetPatientChartQueryHandler(
+            consultRepo, triageRepo, procRepo, labRepo, invoiceRepo, _clinicContext,
+            patientRepo: patientRepo);
+
+        // Act
+        var chart = await handler.Handle(new GetPatientChartQuery(patientId), CancellationToken.None);
+
+        // Assert enriched fields round-trip on newest measured record
+        chart.VitalsHistory.Should().HaveCount(2);
+        var enriched = chart.VitalsHistory[0];
+        enriched.Id.Should().Be(enrichedVitalsId);
+        enriched.TenantId.Should().Be(_tenantId);
+        enriched.ConsultationEncounterId.Should().Be(encounterId);
+        enriched.BloodGlucoseRandomMgDl.Should().Be(142.5m);
+        enriched.VisionChartTypeCode.Should().Be("SNELLEN");
+        enriched.VisualAcuityLeft.Should().Be("20/40");
+        enriched.VisualAcuityRight.Should().Be("20/30");
+        enriched.VisionBothEyes.Should().Be("20/25");
+        enriched.VisionCorrectedLeft.Should().Be("20/20");
+        enriched.VisionCorrectedRight.Should().Be("20/20");
+        enriched.VisionCorrectedBoth.Should().Be("20/20");
+        enriched.NearVisionLeft.Should().Be("J1");
+        enriched.NearVisionRight.Should().Be("J2");
+        enriched.NearVisionBoth.Should().Be("J1");
+        enriched.VisualAcuityRemarks.Should().Be("Wears progressive lenses");
+        enriched.HasSamFormAccomplished.Should().BeTrue();
+        enriched.SamFormCode.Should().Be("SAM-2026-01");
+        enriched.RosCategory.Should().Be(RosSystem.Heent.ToString());
+        enriched.RosCategoryLabel.Should().NotBeNullOrWhiteSpace();
+
+        // Assert null defaults on minimal row
+        var minimal = chart.VitalsHistory[1];
+        minimal.Id.Should().Be(minimalVitalsId);
+        minimal.ConsultationEncounterId.Should().BeNull();
+        minimal.BloodGlucoseRandomMgDl.Should().BeNull();
+        minimal.VisionChartTypeCode.Should().BeNull();
+        minimal.VisionBothEyes.Should().BeNull();
+        minimal.VisionCorrectedLeft.Should().BeNull();
+        minimal.VisionCorrectedRight.Should().BeNull();
+        minimal.VisionCorrectedBoth.Should().BeNull();
+        minimal.NearVisionLeft.Should().BeNull();
+        minimal.NearVisionRight.Should().BeNull();
+        minimal.NearVisionBoth.Should().BeNull();
+        minimal.VisualAcuityRemarks.Should().BeNull();
+        minimal.HasSamFormAccomplished.Should().BeNull();
+        minimal.SamFormCode.Should().BeNull();
+
+        // Assert TriageVitalsMapper tenantIdFallback behavior directly for null and empty TenantId
+        var nullTenantEntity = new PatientVitals { Id = Guid.NewGuid(), ClinicId = _clinicId, PatientId = patientId, TenantId = null! };
+        TriageVitalsMapper.ToDto(nullTenantEntity, tenantIdFallback: _tenantId).TenantId.Should().Be(_tenantId);
+        TriageVitalsMapper.ToDto(nullTenantEntity).TenantId.Should().BeEmpty();
+
+        var emptyTenantEntity = new PatientVitals { Id = Guid.NewGuid(), ClinicId = _clinicId, PatientId = patientId, TenantId = string.Empty };
+        TriageVitalsMapper.ToDto(emptyTenantEntity, tenantIdFallback: _tenantId).TenantId.Should().Be(_tenantId);
+        TriageVitalsMapper.ToDto(emptyTenantEntity).TenantId.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Handle_NcdRiskAssessments_ReturnsFullNewestFirstHistoryExcludesSoftDeletedAndMatchesLatest()
+    {
+        // Arrange
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var consultRepo = TestDbHelper.CreateRepository<ConsultationEncounter>(context, sieve);
+        var triageRepo = TestDbHelper.CreateRepository<PatientVitals>(context, sieve);
+        var procRepo = TestDbHelper.CreateRepository<Procedure>(context, sieve);
+        var labRepo = TestDbHelper.CreateRepository<LabOrder>(context, sieve);
+        var invoiceRepo = TestDbHelper.CreateRepository<Invoice>(context, sieve);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+        var ncdRepo = TestDbHelper.CreateRepository<NcdRiskAssessment>(context, sieve);
+
+        var patientId = Guid.NewGuid();
+        await patientRepo.AddAsync(new Patient
+        {
+            Id = patientId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientCode = "PAT-2026-NCD01",
+            FirstName = "Marco",
+            LastName = "Santos",
+            DateOfBirth = new DateOnly(1972, 3, 15),
+            Sex = BiologicalSex.Male,
+            ContactNumber = "09171239901"
+        }, CancellationToken.None);
+
+        var oldestId = Guid.NewGuid();
+        var tieOlderCreatedId = Guid.NewGuid();
+        var tieNewerCreatedId = Guid.NewGuid();
+        var deletedNewerId = Guid.NewGuid();
+
+        await ncdRepo.AddAsync(new NcdRiskAssessment
+        {
+            Id = oldestId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            AssessmentDate = new DateTime(2026, 1, 10, 9, 0, 0, DateTimeKind.Utc),
+            CreatedAt = new DateTime(2026, 1, 10, 9, 5, 0, DateTimeKind.Utc),
+            CreatedBy = "Nurse A",
+            RiskBand = "BandB",
+            CalculatedRiskScorePercent = 14.5m,
+            FastingBloodSugarMgDl = 112m,
+            TotalCholesterolMgDl = 210m,
+            Remarks = "Baseline assessment"
+        }, CancellationToken.None);
+
+        await ncdRepo.AddAsync(new NcdRiskAssessment
+        {
+            Id = tieOlderCreatedId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            AssessmentDate = new DateTime(2026, 6, 15, 0, 0, 0, DateTimeKind.Utc),
+            CreatedAt = new DateTime(2026, 6, 15, 8, 0, 0, DateTimeKind.Utc),
+            CreatedBy = "Nurse B",
+            RiskBand = "BandC",
+            CalculatedRiskScorePercent = 22.0m,
+            FastingBloodSugarMgDl = 128m,
+            TotalCholesterolMgDl = 230m,
+            Remarks = "Morning check"
+        }, CancellationToken.None);
+
+        await ncdRepo.AddAsync(new NcdRiskAssessment
+        {
+            Id = tieNewerCreatedId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            AssessmentDate = new DateTime(2026, 6, 15, 0, 0, 0, DateTimeKind.Utc),
+            CreatedAt = new DateTime(2026, 6, 15, 14, 0, 0, DateTimeKind.Utc),
+            CreatedBy = "Dr. Cruz",
+            RiskBand = "BandA",
+            CalculatedRiskScorePercent = 8.2m,
+            FastingBloodSugarMgDl = 95m,
+            TotalCholesterolMgDl = 175m,
+            Remarks = "Confirmed repeat"
+        }, CancellationToken.None);
+
+        await ncdRepo.AddAsync(new NcdRiskAssessment
+        {
+            Id = deletedNewerId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            AssessmentDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+            CreatedAt = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc),
+            RiskBand = "BandE",
+            CalculatedRiskScorePercent = 35.0m,
+            IsDeleted = true,
+            DeletedAt = new DateTime(2026, 12, 1, 10, 5, 0, DateTimeKind.Utc),
+            DeletedBy = "Dr. Cruz",
+            VoidReason = "Entered for wrong patient"
+        }, CancellationToken.None);
+
+        await uow.SaveChangesAsync(CancellationToken.None);
+
+        var handler = new GetPatientChartQueryHandler(
+            consultRepo, triageRepo, procRepo, labRepo, invoiceRepo, _clinicContext,
+            ncdRepo: ncdRepo,
+            patientRepo: patientRepo);
+
+        // Act
+        var chart = await handler.Handle(new GetPatientChartQuery(patientId), CancellationToken.None);
+
+        // Assert
+        chart.NcdAssessmentsHistory.Should().NotBeNull();
+        chart.NcdAssessmentsHistory!.Should().HaveCount(3);
+        chart.NcdAssessmentsHistory!.Select(n => n.Id).Should().ContainInOrder(
+            tieNewerCreatedId,
+            tieOlderCreatedId,
+            oldestId);
+        chart.NcdAssessmentsHistory!.Should().NotContain(n => n.Id == deletedNewerId);
+
+        chart.LatestNcdAssessment.Should().NotBeNull();
+        chart.LatestNcdAssessment.Should().BeEquivalentTo(chart.NcdAssessmentsHistory![0]);
+        chart.LatestNcdAssessment!.CreatedBy.Should().Be("Dr. Cruz");
+        chart.LatestNcdAssessment.RiskBand.Should().Be("BandA");
+        chart.LatestNcdAssessment.CalculatedRiskScorePercent.Should().Be(8.2m);
+        chart.LatestNcdAssessment.FastingBloodSugarMgDl.Should().Be(95m);
+        chart.LatestNcdAssessment.TotalCholesterolMgDl.Should().Be(175m);
+        chart.LatestNcdAssessment.Remarks.Should().Be("Confirmed repeat");
+    }
+
+    [Fact]
+    public async Task Handle_NcdRiskAssessments_WhenEmpty_ReturnsEmptyHistoryAndNullLatest()
+    {
+        // Arrange
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var consultRepo = TestDbHelper.CreateRepository<ConsultationEncounter>(context, sieve);
+        var triageRepo = TestDbHelper.CreateRepository<PatientVitals>(context, sieve);
+        var procRepo = TestDbHelper.CreateRepository<Procedure>(context, sieve);
+        var labRepo = TestDbHelper.CreateRepository<LabOrder>(context, sieve);
+        var invoiceRepo = TestDbHelper.CreateRepository<Invoice>(context, sieve);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+        var ncdRepo = TestDbHelper.CreateRepository<NcdRiskAssessment>(context, sieve);
+
+        var patientId = Guid.NewGuid();
+        await patientRepo.AddAsync(new Patient
+        {
+            Id = patientId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientCode = "PAT-2026-NCD00",
+            FirstName = "Lina",
+            LastName = "Torres",
+            ContactNumber = "09171230000"
+        }, CancellationToken.None);
+        await uow.SaveChangesAsync(CancellationToken.None);
+
+        var handler = new GetPatientChartQueryHandler(
+            consultRepo, triageRepo, procRepo, labRepo, invoiceRepo, _clinicContext,
+            ncdRepo: ncdRepo,
+            patientRepo: patientRepo);
+
+        // Act
+        var chart = await handler.Handle(new GetPatientChartQuery(patientId), CancellationToken.None);
+
+        // Assert
+        chart.NcdAssessmentsHistory.Should().NotBeNull();
+        chart.NcdAssessmentsHistory!.Should().BeEmpty();
+        chart.LatestNcdAssessment.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Handle_PhysicalExams_ProjectsOrderedExamsFindingsAndProfile()
+    {
+        // Arrange
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var consultRepo = TestDbHelper.CreateRepository<ConsultationEncounter>(context, sieve);
+        var triageRepo = TestDbHelper.CreateRepository<PatientVitals>(context, sieve);
+        var procRepo = TestDbHelper.CreateRepository<Procedure>(context, sieve);
+        var labRepo = TestDbHelper.CreateRepository<LabOrder>(context, sieve);
+        var invoiceRepo = TestDbHelper.CreateRepository<Invoice>(context, sieve);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+        var peRepo = TestDbHelper.CreateRepository<PatientPhysicalExam>(context, sieve);
+
+        var patientId = Guid.NewGuid();
+        await patientRepo.AddAsync(new Patient
+        {
+            Id = patientId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientCode = "PAT-2026-PE01",
+            FirstName = "Ramon",
+            LastName = "Bautista",
+            ContactNumber = "09171234444"
+        }, CancellationToken.None);
+
+        var olderExamId = Guid.NewGuid();
+        var olderExam = new PatientPhysicalExam
+        {
+            Id = olderExamId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            ExamDate = new DateTime(2026, 2, 1, 9, 0, 0, DateTimeKind.Utc),
+            ExaminedByStaffName = "Dr. Reyes",
+            GeneralSurveyStatus = GeneralSurveyStatus.Normal,
+            ChestLungsRemarks = "Clear breath sounds"
+        };
+        olderExam.Findings.Add(new PatientPhysicalExamFinding
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PhysicalExamId = olderExamId,
+            System = PhysicalExamSystem.Chest,
+            IsNormal = true,
+            FindingTitle = "Essentially normal",
+            PhilHealthFindingCode = "6"
+        });
+
+        var latestExamId = Guid.NewGuid();
+        var encounterId = Guid.NewGuid();
+        var latestExam = new PatientPhysicalExam
+        {
+            Id = latestExamId,
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PatientId = patientId,
+            ConsultationEncounterId = encounterId,
+            ExamDate = new DateTime(2026, 10, 12, 11, 30, 0, DateTimeKind.Utc),
+            ExaminedByStaffId = Guid.NewGuid(),
+            ExaminedByStaffName = "Dr. Villanueva",
+            GeneralSurveyStatus = GeneralSurveyStatus.Abnormal,
+            GeneralSurveyRemarks = "Mild respiratory distress",
+            HeentRemarks = "Tonsillar congestion",
+            ChestLungsRemarks = "Bilateral wheezes",
+            HeartRemarks = "Regular rate and rhythm"
+        };
+        latestExam.Findings.Add(new PatientPhysicalExamFinding
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PhysicalExamId = latestExamId,
+            System = PhysicalExamSystem.Chest,
+            IsNormal = false,
+            FindingTitle = "Wheezes",
+            PhilHealthFindingCode = "5",
+            BodySite = "Lower lung fields",
+            Laterality = "Bilateral"
+        });
+        latestExam.Findings.Add(new PatientPhysicalExamFinding
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantId,
+            ClinicId = _clinicId,
+            PhysicalExamId = latestExamId,
+            System = PhysicalExamSystem.Heent,
+            IsNormal = false,
+            FindingTitle = "Tonsillopharyngeal congestion",
+            PhilHealthFindingCode = "4"
+        });
+
+        await peRepo.AddAsync(olderExam, CancellationToken.None);
+        await peRepo.AddAsync(latestExam, CancellationToken.None);
+        await uow.SaveChangesAsync(CancellationToken.None);
+
+        var handler = new GetPatientChartQueryHandler(
+            consultRepo, triageRepo, procRepo, labRepo, invoiceRepo, _clinicContext,
+            patientRepo: patientRepo,
+            physicalExamRepo: peRepo);
+
+        // Act
+        var chart = await handler.Handle(new GetPatientChartQuery(patientId), CancellationToken.None);
+
+        // Assert
+        chart.PhysicalExams.Should().NotBeNull();
+        chart.PhysicalExams!.Should().HaveCount(2);
+        chart.PhysicalExams![0].Id.Should().Be(latestExamId);
+        chart.PhysicalExams![0].ConsultationEncounterId.Should().Be(encounterId);
+        chart.PhysicalExams![0].ExamDate.Should().Be(new DateOnly(2026, 10, 12));
+        chart.PhysicalExams![0].ExaminedByStaffName.Should().Be("Dr. Villanueva");
+        chart.PhysicalExams![0].GeneralSurveyStatus.Should().Be("Abnormal");
+        chart.PhysicalExams![0].GeneralSurveyRemarks.Should().Be("Mild respiratory distress");
+        chart.PhysicalExams![0].ChestRemarks.Should().Be("Bilateral wheezes");
+        chart.PhysicalExams![0].HeentRemarks.Should().Be("Tonsillar congestion");
+        chart.PhysicalExams![0].Findings.Should().HaveCount(2);
+        chart.PhysicalExams![0].Findings!.Should().ContainSingle(f =>
+            f.System == "Chest" &&
+            !f.IsNormal &&
+            f.FindingTitle == "Wheezes" &&
+            f.PhilHealthFindingCode == "5" &&
+            f.BodySite == "Lower lung fields" &&
+            f.Laterality == "Bilateral");
+        chart.PhysicalExams![1].Id.Should().Be(olderExamId);
+
+        chart.LatestPhysicalExam.Should().NotBeNull();
+        chart.LatestPhysicalExam!.Id.Should().Be(latestExamId);
+
+        chart.PhysicalExamProfile.Should().NotBeNull();
+        chart.PhysicalExamProfile!.Id.Should().Be(latestExamId);
+        chart.PhysicalExamProfile.ChestId.Should().Be("5");
+        chart.PhysicalExamProfile.ChestRemarks.Should().Be("Bilateral wheezes");
+        chart.PhysicalExamProfile.HeentId.Should().Be("4");
+        chart.PhysicalExamProfile.HeentRemarks.Should().Be("Tonsillar congestion");
+        chart.PhysicalExamProfile.HeartId.Should().Be("5");
     }
 }

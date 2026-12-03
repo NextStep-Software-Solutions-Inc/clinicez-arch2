@@ -225,11 +225,12 @@ describe('PatientChartModal — Workstation Sizing & Responsive Longitudinal EHR
     ],
   };
 
-  test('1. CHART_TABS exports canonical 8 longitudinal sections without truncation', () => {
-    expect(CHART_TABS.length).toBe(8);
+  test('1. CHART_TABS exports canonical 9 longitudinal sections without truncation', () => {
+    expect(CHART_TABS.length).toBe(9);
     const tabValues = CHART_TABS.map((t) => t.value);
     expect(tabValues).toEqual([
       'summary',
+      'vitals',
       'encounters',
       'diagnostics',
       'procedures',
@@ -240,6 +241,7 @@ describe('PatientChartModal — Workstation Sizing & Responsive Longitudinal EHR
     ]);
 
     const tabLabels = CHART_TABS.map((t) => t.label);
+    expect(tabLabels).toContain('Vitals & Exams');
     expect(tabLabels).toContain('Doc Vault');
     expect(tabLabels).toContain('Admin Vault');
     expect(tabLabels).toContain('Vaccines');

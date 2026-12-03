@@ -5242,6 +5242,20 @@ export default function DashboardScreen({
         currentStaffId={currentStaff?.id}
         currentStaffName={currentName}
         onClose={() => setEditVitalsItem(null)}
+        onViewVitalsHistory={
+          editVitalsItem?.patientId
+            ? () => {
+                const targetPatientId = editVitalsItem.patientId;
+                setEditVitalsItem(null);
+                navigation.navigate('Patients', {
+                  patientId: targetPatientId,
+                  openChartTab: 'vitals',
+                  tab: 'vitals',
+                  vitalsSection: 'vitals',
+                });
+              }
+            : undefined
+        }
         onEscalatedToConsultation={(updatedVisit) => {
           setQueue((prev) =>
             (prev ?? []).map((q) => (q.id === updatedVisit.id ? { ...q, ...updatedVisit } : q))

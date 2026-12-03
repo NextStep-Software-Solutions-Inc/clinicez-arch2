@@ -10,8 +10,16 @@ import type {
   ConsultationRecord,
 } from '../../services/clinicService';
 
+export type VitalsHistorySection =
+  | 'vitals'
+  | 'physical_exam'
+  | 'ros'
+  | 'labs_ncd'
+  | 'specialty';
+
 export type ChartTab =
   | 'summary'
+  | 'vitals'
   | 'encounters'
   | 'diagnostics'
   | 'procedures'
@@ -23,6 +31,7 @@ export type ChartTab =
 
 export const CHART_TABS: TabOption<ChartTab>[] = [
   { value: 'summary', label: 'Summary', icon: 'dashboard' },
+  { value: 'vitals', label: 'Vitals & Exams', icon: 'heartPulse' },
   { value: 'encounters', label: 'Encounters', icon: 'calendarClock' },
   { value: 'diagnostics', label: 'Diagnostics', icon: 'lab' },
   { value: 'procedures', label: 'Procedures', icon: 'bandage' },
@@ -40,6 +49,7 @@ export const DENTAL_CHART_TAB: TabOption<ChartTab> = {
 
 export const CHART_TAB_LABELS: Record<ChartTab, string> = {
   summary: 'Summary',
+  vitals: 'Vitals & Exams',
   encounters: 'Encounters',
   diagnostics: 'Diagnostics',
   procedures: 'Procedures',
@@ -176,6 +186,10 @@ export interface ChartLayoutProps {
   onVoidDentalCondition?: (toothNumber: number, recordId: string, reason?: string) => void | Promise<void>;
   onOrderProcedure?: () => void;
   onOrderDiagnostic?: () => void;
+  initialVitalsSection?: VitalsHistorySection;
+  onVitalsSectionChange?: (section: VitalsHistorySection) => void;
+  onNavigateToVitalsSection?: (section: VitalsHistorySection) => void;
+  onPressRecordVitals?: () => void;
   queueItemId?: string | null;
   allowDuplicateActive?: boolean;
 }
@@ -202,6 +216,10 @@ export interface PatientChartModalProps {
   onVoidDentalCondition?: (toothNumber: number, recordId: string, reason?: string) => void | Promise<void>;
   onOrderProcedure?: () => void;
   onOrderDiagnostic?: () => void;
+  initialVitalsSection?: VitalsHistorySection;
+  onVitalsSectionChange?: (section: VitalsHistorySection) => void;
+  onNavigateToVitalsSection?: (section: VitalsHistorySection) => void;
+  onPressRecordVitals?: () => void;
   queueItemId?: string | null;
   allowDuplicateActive?: boolean;
 

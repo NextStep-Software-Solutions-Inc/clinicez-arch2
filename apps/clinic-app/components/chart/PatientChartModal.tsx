@@ -20,6 +20,7 @@ import {
   type ChartLayoutMode,
   type ChartLayoutProps,
   type PatientChartModalProps,
+  type VitalsHistorySection,
   CHART_TABS,
   CHART_TAB_LABELS,
   DEFAULT_CHART_LAYOUT,
@@ -31,7 +32,7 @@ import { getActiveAudioPreferences } from '../../utils/alertSounds';
 import { useBreakpoint } from '../../utils/useBreakpoint';
 
 export { CHART_TABS };
-export type { ChartTab, ChartLayoutMode, PatientChartModalProps };
+export type { ChartTab, ChartLayoutMode, PatientChartModalProps, VitalsHistorySection };
 
 /**
  * Top-Level Patient Chart Modal Orchestrator
@@ -75,6 +76,9 @@ export default function PatientChartModal({
   onVoidDentalCondition,
   onOrderProcedure,
   onOrderDiagnostic,
+  initialVitalsSection = 'vitals',
+  onNavigateToVitalsSection,
+  onPressRecordVitals,
   queueItemId,
   allowDuplicateActive = false,
 }: PatientChartModalProps) {
@@ -111,6 +115,7 @@ export default function PatientChartModal({
 
   const defaultInitialTab: ChartTab = activeTabProp || (focusToothNumber ? 'dental' : initialTab);
   const [internalTab, setInternalTab] = useState<ChartTab>(defaultInitialTab);
+  const [activeVitalsSection, setActiveVitalsSection] = useState<VitalsHistorySection>(initialVitalsSection);
   const [tabHistory, setTabHistory] = useState<ChartTab[]>([]);
   const [activeLayout, setActiveLayout] = useState<ChartLayoutMode>(configuredLayout);
   const [editDemographicsVisible, setEditDemographicsVisible] = useState(false);
@@ -134,8 +139,15 @@ export default function PatientChartModal({
       prevPatientIdRef.current = patient?.id;
       setTabHistory([]);
       setMaterializedQueueItemId(null);
+      setActiveVitalsSection(initialVitalsSection);
     }
-  }, [patient]);
+  }, [patient, initialVitalsSection]);
+
+  useEffect(() => {
+    if (initialVitalsSection) {
+      setActiveVitalsSection(initialVitalsSection);
+    }
+  }, [initialVitalsSection]);
 
   useEffect(() => {
     if (activeTabProp) {
@@ -146,6 +158,7 @@ export default function PatientChartModal({
   useEffect(() => {
     if (visible && !tabVisibleRef.current) {
       setTabHistory([]);
+      setActiveVitalsSection(initialVitalsSection);
       if (activeTabProp) {
         setInternalTab(activeTabProp);
       } else if (focusToothNumber) {
@@ -156,9 +169,10 @@ export default function PatientChartModal({
     } else if (!visible && tabVisibleRef.current) {
       setTabHistory([]);
       setMaterializedQueueItemId(null);
+      setActiveVitalsSection('vitals');
     }
     tabVisibleRef.current = visible;
-  }, [visible, activeTabProp, initialTab, focusToothNumber]);
+  }, [visible, activeTabProp, initialTab, focusToothNumber, initialVitalsSection]);
 
   useEffect(() => {
     if (focusToothNumber && !activeTabProp) {
@@ -261,6 +275,19 @@ export default function PatientChartModal({
     setInternalTab(target);
     onTabChange?.(target);
   }, [tabHistory, allowedTabIds, onTabChange]);
+
+  const handleNavigateToVitalsSection = useCallback(
+    (section: VitalsHistorySection) => {
+      setActiveVitalsSection(section);
+      onNavigateToVitalsSection?.(section);
+      if (activeTab !== 'vitals') {
+        setTabHistory((prev) => pushChartTabHistory(prev, activeTab, 'vitals'));
+        setInternalTab('vitals');
+        onTabChange?.('vitals');
+      }
+    },
+    [activeTab, onNavigateToVitalsSection, onTabChange]
+  );
 
   const resolvedQueueItemId =
     queueItemId ??
@@ -413,6 +440,10 @@ export default function PatientChartModal({
     onVoidDentalCondition,
     onOrderProcedure: onOrderProcedure ?? handleOpenBuiltInOrderProcedure,
     onOrderDiagnostic: onOrderDiagnostic ?? handleOpenBuiltInOrderDiagnostic,
+    initialVitalsSection: activeVitalsSection,
+    onVitalsSectionChange: setActiveVitalsSection,
+    onNavigateToVitalsSection: handleNavigateToVitalsSection,
+    onPressRecordVitals,
     queueItemId: resolvedQueueItemId,
     allowDuplicateActive: allowDuplicateActive && !materializedQueueItemId,
   };

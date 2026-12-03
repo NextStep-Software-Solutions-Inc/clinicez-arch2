@@ -42,6 +42,7 @@ import {
   PatientSummarySpine,
   reconcileChartWithPatient,
   ExecutiveSummaryTab,
+  VitalsHistoryTab,
   EncountersTimelineTab,
   DiagnosticLabTab,
   NursingProceduresTab,
@@ -54,6 +55,7 @@ import {
   CHART_TAB_LABELS,
   pushChartTabHistory,
   popChartTabHistory,
+  type VitalsHistorySection,
 } from '../../components/chart';
 import { filterPastDraftConsultations } from '../../components/chart/encountersTimelineModel';
 import { hasMeasuredVitals, selectLatestMeasuredVitals } from '../../components/chart/vitalsSelector';
@@ -469,6 +471,7 @@ export default function ConsultationsScreen() {
   // Split-Screen & Longitudinal Chart Review States (Feature 21)
   type ChartReviewTab =
     | 'summary'
+    | 'vitals'
     | 'encounters'
     | 'diagnostics'
     | 'procedures'
@@ -479,6 +482,7 @@ export default function ConsultationsScreen() {
     | 'dental';
   const CHART_TAB_DESCRIPTIONS: Record<ChartReviewTab, string> = {
     summary: 'Executive clinical summary, problems, and vital trends',
+    vitals: 'Longitudinal vital signs, physical exam matrix, ROS & lab trends',
     encounters: 'Past visits and clinical notes',
     diagnostics: 'Diagnostic laboratory orders, results, and specimen requisitions',
     procedures: 'Nursing procedures, treatments, and clinical interventions',
@@ -490,7 +494,7 @@ export default function ConsultationsScreen() {
   };
   const [activeChartTab, setActiveChartTab] = usePersistedTab<ChartReviewTab>({
     storageKey: 'clinicez_consultations_active_chart_tab',
-    allowedValues: ['summary', 'encounters', 'diagnostics', 'procedures', 'immunizations', 'profiles', 'vault', 'documents', 'dental'],
+    allowedValues: ['summary', 'vitals', 'encounters', 'diagnostics', 'procedures', 'immunizations', 'profiles', 'vault', 'documents', 'dental'],
     defaultValue: 'summary',
     routeParam: (route?.params as any)?.chartTab,
     queryParam: 'chartTab',
@@ -499,6 +503,32 @@ export default function ConsultationsScreen() {
     clearUrlOnInactive: true,
     navigation,
     pathnameMatcher: (p) => (p || '').includes('consultations'),
+  });
+
+  const VALID_VITALS_SECTIONS: readonly VitalsHistorySection[] = [
+    'vitals',
+    'physical_exam',
+    'ros',
+    'labs_ncd',
+    'specialty',
+  ];
+  const normalizeVitalsSection = (raw?: string | null): VitalsHistorySection =>
+    raw && (VALID_VITALS_SECTIONS as readonly string[]).includes(raw)
+      ? (raw as VitalsHistorySection)
+      : 'vitals';
+
+  const [vitalsSection, setVitalsSection] = useState<VitalsHistorySection>(() => {
+    const paramSection = (route?.params as any)?.vitalsSection as string | undefined;
+    if (paramSection) return normalizeVitalsSection(paramSection);
+    if (typeof window !== 'undefined' && window.location?.search) {
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        return normalizeVitalsSection(sp.get('vitalsSection'));
+      } catch {
+        // Ignore URL parse error
+      }
+    }
+    return 'vitals';
   });
 
   const [chartTabHistory, setChartTabHistory] = useState<ChartReviewTab[]>([]);
@@ -828,6 +858,7 @@ export default function ConsultationsScreen() {
   const availableChartTabIds = useMemo<ChartReviewTab[]>(
     () => [
       'summary',
+      'vitals',
       'encounters',
       'diagnostics',
       'procedures',
@@ -3141,6 +3172,25 @@ export default function ConsultationsScreen() {
     });
     handleSelectPatient(historicalVisit, explicitTab, { preserveResumedDraft: true });
   };
+
+  const handleNavigateToVitalsSection = (section: VitalsHistorySection) => {
+    setVitalsSection(section);
+    handleSelectChartTab('vitals');
+    if (isWorkspaceExpanded) {
+      setIsWorkspaceExpanded(false);
+      setSessionItem('clinicez_consultations_workspace_expanded', 'false');
+    }
+    if (!isDesktopWorkstation) {
+      setMobileWorkstationView('chart');
+    }
+  };
+
+  useEffect(() => {
+    const paramSection = (route.params as any)?.vitalsSection as string | undefined;
+    if (paramSection) {
+      setVitalsSection(normalizeVitalsSection(paramSection));
+    }
+  }, [(route.params as any)?.vitalsSection]);
 
   useEffect(() => {
     const params = route.params as
@@ -5588,6 +5638,7 @@ export default function ConsultationsScreen() {
               testID="patient-chart-tabs"
               options={[
                 { value: 'summary', label: 'Summary', icon: 'dashboard' },
+                { value: 'vitals', label: 'Vitals & Exams', icon: 'heartPulse' },
                 { value: 'encounters', label: 'Encounters', icon: 'calendarClock' },
                 { value: 'diagnostics', label: 'Diagnostics', icon: 'lab' },
                 { value: 'procedures', label: 'Procedures', icon: 'bandage' },
@@ -5608,7 +5659,21 @@ export default function ConsultationsScreen() {
           patient={patientRecord}
           chart={patientChart}
           onNavigateTab={(tab: any) => handleSelectChartTab(tab)}
+          onNavigateToVitalsSection={handleNavigateToVitalsSection}
           onRefreshChart={refreshPatientChart}
+        />
+      )}
+      {activeChartTab === 'vitals' && (
+        <VitalsHistoryTab
+          patient={patientRecord}
+          patientChart={patientChart}
+          loading={contextLoading}
+          error={recordError}
+          onRetry={refreshPatientChart}
+          initialSection={vitalsSection}
+          onSectionChange={setVitalsSection}
+          onPressRecordVitals={!isSigned && canRecordVitals ? handleOpenVitalsModal : undefined}
+          letterhead={letterhead}
         />
       )}
       {activeChartTab === 'encounters' && (
@@ -5617,6 +5682,9 @@ export default function ConsultationsScreen() {
           patientId={selectedPatient?.patientId}
           consultations={patientChart?.consultations || []}
           draftConsultations={patientChart?.draftConsultations || []}
+          vitalsHistory={patientChart?.vitalsHistory}
+          latestNcdAssessment={patientChart?.latestNcdAssessment}
+          onCompareVitalsAndExams={() => handleNavigateToVitalsSection('physical_exam')}
           onViewPrescriptionSlip={handleViewChartPrescriptionSlip}
           onOpenExternalDispense={handleOpenChartExternalDispense}
           onResumeDraftConsultation={(draft) => handleOpenHistoricalDraft(draft)}
@@ -5628,6 +5696,7 @@ export default function ConsultationsScreen() {
           patient={patientRecord}
           patientId={selectedPatient?.patientId}
           labOrders={labOrders}
+          onViewLabTrends={() => handleNavigateToVitalsSection('labs_ncd')}
           onRefreshChart={refreshDiagnosticsTab}
           onOpenLabSlip={handleOpenLabSlip}
           onViewLabSlip={handleOpenLabSlip}
@@ -5709,6 +5778,7 @@ export default function ConsultationsScreen() {
           socialHistory={patientChart?.socialHistory}
           reproductiveHistory={patientChart?.reproductiveHistory}
           latestNcdAssessment={patientChart?.latestNcdAssessment}
+          onViewRiskTrends={() => handleNavigateToVitalsSection('labs_ncd')}
           onRefreshChart={refreshPatientChart}
         />
       )}
@@ -7803,6 +7873,7 @@ export default function ConsultationsScreen() {
                 onPressRecordVitals={
                   !isSigned && canRecordVitals ? handleOpenVitalsModal : undefined
                 }
+                onPressViewVitalsHistory={() => handleNavigateToVitalsSection('vitals')}
               />
             </View>
 
@@ -8814,6 +8885,10 @@ export default function ConsultationsScreen() {
             initialVitals={latestDisplayedVitals}
             currentStaffId={signer?.id}
             currentStaffName={signerStaff ? formatStaffName(signerStaff) : signer?.name}
+            onViewVitalsHistory={() => {
+              setEditVitalsModalVisible(false);
+              handleNavigateToVitalsSection('vitals');
+            }}
             onSuccess={(updatedVitals) => {
               setVitals(updatedVitals);
               if (!signedConsultationId && updatedVitals.rosCategory && rosCategory === 'EssentiallyNormal') {

@@ -510,6 +510,12 @@ export default function HomeScreen() {
             <RecentVitalsGrid
               vitals={dashboard.recentVitals}
               onHistoryPress={() => navigateToMainRoute('VitalSignsScreen')}
+              onMetricPress={(metric) =>
+                navigateToMainRoute('VitalSignsScreen', {
+                  initialView: 'trends',
+                  initialMetric: metric,
+                })
+              }
               onConnectOrLogPress={() => setVitalsModalVisible(true)}
             />
 

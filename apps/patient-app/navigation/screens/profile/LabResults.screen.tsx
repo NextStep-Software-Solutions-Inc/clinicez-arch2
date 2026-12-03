@@ -1,16 +1,17 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { FlatList, StyleSheet, View, Pressable, Modal, ScrollView } from 'react-native';
 import ThemedText from '@ui/ThemedText';
 import Badge from '@ui/Badge';
 import { AppIcon } from '@ui/Icon';
 import Screen from 'components/layout/Screen';
+import SegmentedControl from 'components/appointments/SegmentedControl';
+import PatientLabTrendsView from 'components/clinical/PatientLabTrendsView';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { useBreakpoint } from 'hooks/useBreakpoint';
 import { db } from '@db/index';
 import { labResults } from '@db/schema/labResults';
 import { eq, desc } from 'drizzle-orm';
 import ProfileReadOnlyField from 'components/profile/ProfileReadOnlyField';
-import ProfileSectionHeader from 'components/profile/ProfileSectionHeader';
 import { useClinicNameMap } from 'hooks/useClinicNameMap';
 import { usePatientId } from 'hooks/usePatientId';
 import * as Sharing from 'expo-sharing';
@@ -18,6 +19,7 @@ import { dialog } from '@utils/dialog';
 import { useProfileSync } from 'hooks/useProfileSync';
 import EmptyState from '@ui/EmptyState';
 import { RecordSkeletonList } from 'components/records/RecordSkeletonList';
+import { groupLabAnalyteTrends } from '@shared/safe';
 
 export default function LabResultsScreen() {
   const patientId = usePatientId();
@@ -27,6 +29,7 @@ export default function LabResultsScreen() {
 
   const [records, setRecords] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [viewMode, setViewMode] = useState<'reports' | 'trends'>('reports');
   const [selectedReport, setSelectedReport] = useState<any | null>(null);
   const [reportModalVisible, setReportModalVisible] = useState(false);
 
@@ -51,6 +54,19 @@ export default function LabResultsScreen() {
 
   useProfileSync(load);
 
+  const plottableTrends = useMemo(() => {
+    const allSeries = groupLabAnalyteTrends({ patientLabResults: records });
+    return allSeries.filter((s) => s.hasPlottableTrend && s.points.length >= 2);
+  }, [records]);
+
+  const hasBiomarkerTrends = plottableTrends.length > 0;
+
+  useEffect(() => {
+    if (!hasBiomarkerTrends && viewMode === 'trends') {
+      setViewMode('reports');
+    }
+  }, [hasBiomarkerTrends, viewMode]);
+
   const handleOpenReport = (item: any) => {
     setSelectedReport(item);
     setReportModalVisible(true);
@@ -73,6 +89,21 @@ export default function LabResultsScreen() {
     <Screen width="content" scroll={false} padded={false}>
       {isLoading ? (
         <RecordSkeletonList count={3} />
+      ) : viewMode === 'trends' && hasBiomarkerTrends ? (
+        <ScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={[
+            styles.content,
+            { padding: spacing.lg, paddingBottom: spacing['4xl'], gap: spacing.md },
+          ]}
+        >
+          <SegmentedControl
+            options={['Reports', 'Biomarker Trends']}
+            selectedIndex={1}
+            onChange={(idx) => setViewMode(idx === 1 ? 'trends' : 'reports')}
+          />
+          <PatientLabTrendsView seriesList={plottableTrends} />
+        </ScrollView>
       ) : (
         <FlatList
           key={isDesktop ? 'grid-2' : 'list-1'}
@@ -86,27 +117,36 @@ export default function LabResultsScreen() {
           ]}
           columnWrapperStyle={isDesktop ? { gap: spacing.md } : undefined}
           ListHeaderComponent={
-            <View
-              style={[
-                styles.headerBanner,
-                {
-                  backgroundColor: colors.successBg,
-                  borderColor: colors.successBorder,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.xs,
-                },
-              ]}
-            >
-              <View style={styles.bannerHeaderRow}>
-                <AppIcon name="lab" color={colors.successText} size={20} />
-                <ThemedText variant="title" style={{ color: colors.successText, fontWeight: '700' }}>
-                  Official Diagnostic Laboratory Results
+            <View style={{ gap: spacing.md }}>
+              {hasBiomarkerTrends ? (
+                <SegmentedControl
+                  options={['Reports', 'Biomarker Trends']}
+                  selectedIndex={0}
+                  onChange={(idx) => setViewMode(idx === 1 ? 'trends' : 'reports')}
+                />
+              ) : null}
+              <View
+                style={[
+                  styles.headerBanner,
+                  {
+                    backgroundColor: colors.successBg,
+                    borderColor: colors.successBorder,
+                    borderRadius: radii.lg,
+                    padding: spacing.md,
+                    gap: spacing.xs,
+                  },
+                ]}
+              >
+                <View style={styles.bannerHeaderRow}>
+                  <AppIcon name="lab" color={colors.successText} size={20} />
+                  <ThemedText variant="title" style={{ color: colors.successText, fontWeight: '700' }}>
+                    Official Diagnostic Laboratory Results
+                  </ThemedText>
+                </View>
+                <ThemedText variant="caption" style={{ color: colors.textSecondary, lineHeight: 18 }}>
+                  Signed and verified clinical laboratory reports ordered by your healthcare providers. View analyte findings, reference ranges, and export certified records.
                 </ThemedText>
               </View>
-              <ThemedText variant="caption" style={{ color: colors.textSecondary, lineHeight: 18 }}>
-                Signed and verified clinical laboratory reports ordered by your healthcare providers. View analyte findings, reference ranges, and export certified PDF records.
-              </ThemedText>
             </View>
           }
           ListEmptyComponent={
