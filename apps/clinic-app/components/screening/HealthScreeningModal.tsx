@@ -103,6 +103,11 @@ import {
   normalizeContraceptiveMethod,
 } from '../../constants/reproductiveHealth';
 import { toIsoDateString } from '../../utils/formatDateTime';
+import {
+  extractStoredPackYearsFallback,
+  normalizeSmokingStatus,
+  resolveSmokingPackYears,
+} from '../../utils/socialHistorySmoking';
 import { openAvailmentSlipPdf } from '../../utils/philhealthSlip';
 import PatientIdentityCheckModal from '../patient/PatientIdentityCheckModal';
 import type { YakapStandingCheckDto } from '../../services/clinicService';
@@ -922,7 +927,12 @@ export default function HealthScreeningModal({
         if (chartData) {
           setChart(chartData);
           if (chartData.socialHistory) {
-            setSocialHistory(chartData.socialHistory);
+            const normalizedSmoking = normalizeSmokingStatus(chartData.socialHistory);
+            setSocialHistory({
+              ...chartData.socialHistory,
+              smokingStatus: normalizedSmoking,
+              isSmoker: normalizedSmoking === 'current',
+            });
           } else {
             setSocialHistory(createDefaultSocialHistory());
           }
@@ -1886,12 +1896,26 @@ export default function HealthScreeningModal({
     }
 
     if (socialEdited && !cohort.isPediatric) {
-      const [, socErr] = await clinicService.updateSocialHistory(patient.id, {
-        isSmoker: socialHistory.smokingStatus === 'current' || Boolean(socialHistory.isSmoker),
-        smokingStatus: socialHistory.smokingStatus || 'never',
+      const normalizedSmoking = normalizeSmokingStatus(socialHistory);
+      const hasSmokingHistory = normalizedSmoking === 'current' || normalizedSmoking === 'quit';
+      const resolvedPackYears = resolveSmokingPackYears({
+        smokingStatus: normalizedSmoking,
         packsPerDay: socialHistory.packsPerDay,
         yearsSmoking: socialHistory.yearsSmoking,
-        smokingStoppedDate: socialHistory.smokingStoppedDate,
+        storedPackYears: extractStoredPackYearsFallback(socialHistory),
+      });
+      const [, socErr] = await clinicService.updateSocialHistory(patient.id, {
+        isSmoker: normalizedSmoking === 'current',
+        smokingStatus: normalizedSmoking,
+        packsPerDay: hasSmokingHistory ? socialHistory.packsPerDay : undefined,
+        cigarettesPerDay:
+          hasSmokingHistory && socialHistory.packsPerDay && socialHistory.packsPerDay > 0
+            ? Math.round(socialHistory.packsPerDay * 20)
+            : undefined,
+        yearsSmoking: hasSmokingHistory ? socialHistory.yearsSmoking : undefined,
+        smokingPackYears: resolvedPackYears.value,
+        smokingStoppedDate:
+          normalizedSmoking === 'quit' ? socialHistory.smokingStoppedDate : undefined,
         isAlcoholDrinker:
           socialHistory.alcoholStatus === 'current' || Boolean(socialHistory.isAlcoholDrinker),
         alcoholStatus: socialHistory.alcoholStatus || 'never',
@@ -3735,6 +3759,14 @@ export default function HealthScreeningModal({
                                 ...prev,
                                 smokingStatus: status,
                                 isSmoker: status === 'current',
+                                ...(status === 'never'
+                                  ? {
+                                      packsPerDay: undefined,
+                                      yearsSmoking: undefined,
+                                      smokingPackYears: undefined,
+                                      smokingStoppedDate: undefined,
+                                    }
+                                  : {}),
                               }));
                               setSocialEdited(true);
                             }}
@@ -3773,6 +3805,28 @@ export default function HealthScreeningModal({
                         />
                       </View>
                     ) : null}
+
+                    {(() => {
+                      const screeningSmoking = normalizeSmokingStatus(socialHistory);
+                      if (screeningSmoking === 'never') return null;
+                      const screeningPackYears = resolveSmokingPackYears({
+                        smokingStatus: screeningSmoking,
+                        packsPerDay: socialHistory.packsPerDay,
+                        yearsSmoking: socialHistory.yearsSmoking,
+                        storedPackYears: extractStoredPackYearsFallback(socialHistory),
+                      });
+                      if (screeningPackYears.source === 'none') return null;
+                      return (
+                        <View style={styles.packYearsCallout}>
+                          <Icon name="cigarette" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                          <ThemedText variant="smallBold" color={theme.colors.primary} style={styles.flexOne}>
+                            {screeningPackYears.source === 'recorded'
+                              ? `Recorded Smoking Pack-Years: ${screeningPackYears.displayText} pack-years (imported / direct)`
+                              : `Calculated Smoking Pack-Years: ${screeningPackYears.displayText} pack-years`}
+                          </ThemedText>
+                        </View>
+                      );
+                    })()}
 
                     <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
                       Alcohol Consumption
@@ -5445,5 +5499,15 @@ const styles = StyleSheet.create({
   dispositionCardDanger: {
     borderColor: theme.colors.emergency,
     backgroundColor: theme.colors.emergencyBg,
+  },
+  packYearsCallout: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    backgroundColor: theme.colors.primaryLight,
+    borderColor: theme.colors.primaryBorder,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.sm,
   },
 });

@@ -219,12 +219,12 @@ public static class V1SyncMappingGuideCatalog
                 [
                     "SmokingStatus maps to CurrentSmoker, FormerSmoker, or NeverSmoked; IsSmoker derived from active smoking statuses.",
                     "AlcoholStatus maps to Heavy, Moderate, Occasional, or Never; IsAlcoholDrinker derived accordingly.",
-                    "SmokingPackYears outside 0..999.99 is safely nulled to avoid numeric overflow."
+                    "SmokingPackYears outside 0..999.99 is safely nulled to avoid numeric overflow (v1 PersonalHistory.numberOfPacksPerYear, labeled 'PACKS PER YEAR', represents cumulative Pack-Years per PhilHealth Konsulta/Yakap convention)."
                 ],
                 Columns:
                 [
                     Col("PersonalHistory.userId", "Id, PatientId", "1 row per patient (latest active v1 row)"),
-                    Col("PersonalHistory.smokingStatus, packYears", "IsSmoker, SmokingStatus, SmokingPackYears", "Normalized enum + clamped to 0..999.99"),
+                    Col("PersonalHistory.smokingStatus, numberOfPacksPerYear", "IsSmoker, SmokingStatus, SmokingPackYears", "Normalized enum + Pack-Years clamped to 0..999.99"),
                     Col("PersonalHistory.alcoholStatus, alcoholBottlesPerDay", "IsAlcoholDrinker, AlcoholStatus, AlcoholBottlesPerDay", "Normalized enum"),
                     Col("PersonalHistory.illicitDrugs, sexuallyActive, physicallyActive, fluorideToothpaste", "UsesIllicitDrugs, IsSexuallyActive, IsPhysicallyActive, UsesFluorideToothpaste", "Boolean normalization")
                 ],
@@ -782,12 +782,12 @@ public static class V1SyncMappingGuideCatalog
                 Rules:
                 [
                     "smoking_status maps to CurrentSmoker | FormerSmoker | NeverSmoked; alcohol_use maps to Heavy | Moderate | Occasional | Never.",
-                    "pack_years outside 0..9999.9 is safely nulled."
+                    "pack_years outside 0..9999.9 is safely nulled (v1 PersonalHistory.numberOfPacksPerYear, labeled 'PACKS PER YEAR', represents cumulative Pack-Years per PhilHealth Konsulta/Yakap convention)."
                 ],
                 Columns:
                 [
                     Col("PersonalHistory.userId", "id, client_id, patient_id", "1 row per patient"),
-                    Col("PersonalHistory.smokingStatus, packYears", "smoking_status, pack_years", "Enum normalized + clamped 0..9999.9"),
+                    Col("PersonalHistory.smokingStatus, numberOfPacksPerYear", "smoking_status, pack_years", "Enum normalized + Pack-Years clamped 0..9999.9"),
                     Col("PersonalHistory.alcoholStatus, illicitDrugs, sexuallyActive", "alcohol_use, uses_substances, is_sexually_active", "Normalized enum & flags")
                 ],
                 ConflictPolicy: "v2-Wins with Deletion Shield."
