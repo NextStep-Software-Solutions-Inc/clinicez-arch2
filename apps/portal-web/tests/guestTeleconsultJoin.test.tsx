@@ -1,4 +1,4 @@
-import { describe, test, expect, mock } from "bun:test";
+import { describe, test, expect, mock, beforeEach, afterEach } from "bun:test";
 import React from "react";
 import * as fs from "fs";
 import * as path from "path";
@@ -169,6 +169,19 @@ function findTreeElement(element: any, predicate: (el: any) => boolean): any {
 }
 
 describe("Milestone M7: Guest Teleconsultation Experience in Portal Web", () => {
+  const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
+  });
+
+  afterEach(() => {
+    if (originalPortalApiUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+    } else {
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+    }
+  });
   describe("1. Routing & Proxy Whitelisting (Zero Next.js BFF)", () => {
     test("T1.1: /teleconsult and subroutes are whitelisted as public routes without Clerk redirect", () => {
       expect(PUBLIC_ROUTE_PATTERNS).toContain("/teleconsult(.*)");

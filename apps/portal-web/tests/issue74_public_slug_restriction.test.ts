@@ -167,10 +167,20 @@ describe("Issue #74: public/[...slug]/route.ts Route Elimination & Decoupling Gu
     });
 
     test("T4.1: Downstream decoupled architecture uses portal-api directly via getPortalApiUrl", async () => {
-      const { getPortalApiUrl } = await import("../src/utils/domain");
-      const portalUrl = getPortalApiUrl();
-      expect(portalUrl).toBeDefined();
-      expect(portalUrl).not.toContain(":5245"); // Not clinic-api
+      const prevPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
+      try {
+        const { getPortalApiUrl } = await import("../src/utils/domain");
+        const portalUrl = getPortalApiUrl();
+        expect(portalUrl).toBe("https://portal.api.test/api/v1");
+        expect(portalUrl).not.toContain(":5245"); // Not clinic-api
+      } finally {
+        if (prevPortalApiUrl === undefined) {
+          delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+        } else {
+          process.env.NEXT_PUBLIC_PORTAL_API_URL = prevPortalApiUrl;
+        }
+      }
     });
 
     test("T4.2 (Security Hardening): Path traversal attempts cannot exploit BFF as route is eliminated", () => {

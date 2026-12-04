@@ -1,5 +1,5 @@
 import { joinApiUrl } from "@shared/safe";
-import { getPortalApiUrl } from "../utils/domain";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "../utils/domain";
 
 export interface GuestTeleconsultVerifyPayload {
   inviteToken?: string;
@@ -31,7 +31,27 @@ export async function verifyGuestTeleconsult(
     };
   }
 
-  const baseUrl = (options?.apiBaseUrl || getPortalApiUrl()).replace(/\/+$/, "");
+  let baseUrl: string;
+  try {
+    baseUrl = (options?.apiBaseUrl || getPortalApiUrl()).replace(/\/+$/, "");
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "Missing required environment variable NEXT_PUBLIC_PORTAL_API_URL.";
+    console.error("[verifyGuestTeleconsult] Configuration error:", message);
+    return {
+      status: 500,
+      body: {
+        success: false,
+        message,
+        errorCode:
+          err instanceof MissingEnvironmentVariableError
+            ? "CONFIGURATION_ERROR"
+            : "CONFIGURATION_ERROR",
+      },
+    };
+  }
   const targetUrl = joinApiUrl(baseUrl, "/portal/guest/teleconsult/verify");
 
   const headers: Record<string, string> = {

@@ -1,4 +1,10 @@
-import { getPortalApiUrl, resolveBaseDomain } from "./urls";
+import {
+  getPortalApiUrl,
+  resolveBaseDomain,
+  MissingEnvironmentVariableError,
+  MISSING_PATIENT_API_URL_ERROR_MESSAGE,
+  MISSING_PORTAL_API_URL_ERROR_MESSAGE,
+} from "./urls";
 
 /**
  * Resolves the active base domain across environments without hardcoded domain fallbacks.
@@ -10,21 +16,27 @@ export function getConsoleBaseDomain(hostname?: string): string {
 export const getFacilityBaseDomain = getConsoleBaseDomain;
 
 /**
- * Resolves the patient-api base URL following the architecture contract:
- * 1. Explicit NEXT_PUBLIC_PATIENT_API_URL override if configured
- * 2. Domain-derived https://patient-api.<baseDomain>/api/v1 if running on a real domain
- * 3. Localhost development fallback http://localhost:5150/api/v1
+ * Resolves the patient-api base URL strictly from NEXT_PUBLIC_PATIENT_API_URL.
+ * Zero fallback, zero localhost assumption, and zero hostname synthesis or derivation.
+ *
+ * NOTE: Reads `process.env.NEXT_PUBLIC_PATIENT_API_URL` via literal dot-notation
+ * so Next.js statically inlines it into client bundles at build time.
  */
-export function getPatientApiUrl(hostname?: string): string {
-  if (process.env.NEXT_PUBLIC_PATIENT_API_URL) {
-    const configured = process.env.NEXT_PUBLIC_PATIENT_API_URL.trim().replace(/\/+$/, "");
-    return configured.endsWith("/api/v1") ? configured : `${configured}/api/v1`;
+export function getPatientApiUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_PATIENT_API_URL?.trim().replace(/\/+$/, "");
+  if (!configured) {
+    throw new MissingEnvironmentVariableError(
+      "NEXT_PUBLIC_PATIENT_API_URL",
+      MISSING_PATIENT_API_URL_ERROR_MESSAGE
+    );
   }
-  const baseDomain = resolveBaseDomain(hostname);
-  if (baseDomain) {
-    return `https://patient-api.${baseDomain}/api/v1`;
-  }
-  return "http://localhost:5150/api/v1";
+  return configured.endsWith("/api/v1") ? configured : `${configured}/api/v1`;
 }
 
-export { getPortalApiUrl, resolveBaseDomain };
+export {
+  getPortalApiUrl,
+  resolveBaseDomain,
+  MissingEnvironmentVariableError,
+  MISSING_PATIENT_API_URL_ERROR_MESSAGE,
+  MISSING_PORTAL_API_URL_ERROR_MESSAGE,
+};

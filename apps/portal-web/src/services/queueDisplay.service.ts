@@ -1,5 +1,5 @@
 import { joinApiUrl } from "@shared/safe";
-import { getPortalApiUrl } from "@/utils/domain";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 import { PublicQueueDisplayData } from "@/components/queue-display/types";
 
 export interface QueueDisplayQueryParams {
@@ -38,10 +38,9 @@ export const queueDisplayService = {
       endpoint = `${endpoint}?${queryStr}`;
     }
 
-    const portalApiUrl = getPortalApiUrl();
-    const targetUrl = joinApiUrl(portalApiUrl, endpoint);
-
     try {
+      const portalApiUrl = getPortalApiUrl();
+      const targetUrl = joinApiUrl(portalApiUrl, endpoint);
       const headers: Record<string, string> = {
         Accept: "application/json",
         "Cache-Control": "no-cache, no-store, must-revalidate",
@@ -64,10 +63,16 @@ export const queueDisplayService = {
         success: false,
         message: json.message || "Failed to load queue display data.",
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[queueDisplayService] Configuration error:", err.message);
+      }
       return {
         success: false,
-        message: err.message || "Network error loading queue display.",
+        message:
+          err instanceof Error && err.message
+            ? err.message
+            : "Network error loading queue display.",
       };
     }
   },

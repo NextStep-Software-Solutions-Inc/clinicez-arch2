@@ -1,4 +1,4 @@
-import { getPortalApiUrl } from "@/utils/domain";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 
 export type InvalidLinkCode =
   | "missing"
@@ -160,10 +160,10 @@ export async function preflightInvite(
     return MISSING_INVITE_RESULT;
   }
 
-  const baseUrl = (portalApiUrl || getPortalApiUrl()).replace(/\/+$/, "");
-  const url = `${baseUrl}/portal/guest/teleconsult/status?token=${encodeURIComponent(cleanToken)}&inviteToken=${encodeURIComponent(cleanToken)}`;
-
   try {
+    const baseUrl = (portalApiUrl || getPortalApiUrl()).replace(/\/+$/, "");
+    const url = `${baseUrl}/portal/guest/teleconsult/status?token=${encodeURIComponent(cleanToken)}&inviteToken=${encodeURIComponent(cleanToken)}`;
+
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timeoutId = controller ? setTimeout(() => controller.abort(), 2500) : null;
     try {
@@ -175,7 +175,10 @@ export async function preflightInvite(
     } finally {
       if (timeoutId) clearTimeout(timeoutId);
     }
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof MissingEnvironmentVariableError) {
+      console.error("[preflightInvite] Configuration error:", err.message);
+    }
     return { outcome: "unknown" };
   }
 }

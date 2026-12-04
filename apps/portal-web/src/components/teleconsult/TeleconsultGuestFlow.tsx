@@ -67,7 +67,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { getPortalApiUrl } from "@/utils/domain";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 import {
   MISSING_INVITE_RESULT,
   parsePreflightStatusResponse,
@@ -336,6 +336,7 @@ export function TeleconsultGuestFlow({
   }, []);
 
   // Metadata Hydration State
+  const [portalApiConfigError, setPortalApiConfigError] = useState<string | null>(null);
   const [metaClinicName, setMetaClinicName] = useState<string | null>(null);
   const [metaClinicSupportPhone, setMetaClinicSupportPhone] = useState<string | null>(null);
   const [metaClinicianName, setMetaClinicianName] = useState<string | null>(null);
@@ -411,7 +412,8 @@ export function TeleconsultGuestFlow({
 
     const checkPreflight = async () => {
       try {
-        const url = `${getPortalApiUrl()}/portal/guest/teleconsult/status?token=${encodeURIComponent(inviteToken)}&inviteToken=${encodeURIComponent(inviteToken)}`;
+        const portalApiUrl = getPortalApiUrl();
+        const url = `${portalApiUrl}/portal/guest/teleconsult/status?token=${encodeURIComponent(inviteToken)}&inviteToken=${encodeURIComponent(inviteToken)}`;
         const res = await fetch(url);
         if (!isMounted) return;
         const parsed = await parsePreflightStatusResponse(res);
@@ -433,7 +435,11 @@ export function TeleconsultGuestFlow({
             setIsReadyToAdmit(parsed.isClinicianAdmitted);
           }
         }
-      } catch {
+      } catch (err: unknown) {
+        if (err instanceof MissingEnvironmentVariableError) {
+          console.error("[TeleconsultGuestFlow] Configuration error:", err.message);
+          if (isMounted) setPortalApiConfigError(err.message);
+        }
         // Preflight network failure fallback
       }
     };
@@ -1219,10 +1225,53 @@ export function TeleconsultGuestFlow({
 
   // State 1: Verification Form (GuestJoinPage directly targeting portal-api)
   if (stage === "verify") {
+    let resolvedPortalApiUrl = "";
+    let activeConfigError = portalApiConfigError;
+    if (!mockVerificationHandler && !activeConfigError) {
+      try {
+        resolvedPortalApiUrl = getPortalApiUrl();
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Missing required environment variable NEXT_PUBLIC_PORTAL_API_URL.";
+        console.error("[TeleconsultGuestFlow] Configuration error:", message);
+        activeConfigError = message;
+      }
+    }
+
+    if (!mockVerificationHandler && activeConfigError) {
+      return (
+        <main className={`min-h-dvh w-full flex items-center justify-center px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] bg-background text-foreground ${className}`}>
+          <Card
+            role="alert"
+            aria-live="polite"
+            data-testid="portal-api-config-error"
+            className="w-full max-w-md p-6 sm:p-8 text-center shadow-xs gap-5"
+          >
+            <div className="w-14 h-14 mx-auto rounded-xl bg-destructive/10 text-destructive border border-destructive/20 flex items-center justify-center">
+              <ShieldAlert className="w-7 h-7" />
+            </div>
+            <div className="space-y-2">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+                Required Action: Portal API Not Configured
+              </h1>
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                {activeConfigError}
+              </p>
+            </div>
+            <p className="text-xs sm:text-sm text-muted-foreground pt-3 border-t border-border">
+              Need help? Contact {effectiveClinicName} at {effectiveSupportPhone}.
+            </p>
+          </Card>
+        </main>
+      );
+    }
+
     return (
       <GuestJoinPage
         inviteToken={inviteToken}
-        apiBaseUrl={getPortalApiUrl()}
+        apiBaseUrl={resolvedPortalApiUrl}
         clinicName={effectiveClinicName}
         clinicLogoUrl={clinicLogoUrl}
         clinicSupportPhone={effectiveSupportPhone}

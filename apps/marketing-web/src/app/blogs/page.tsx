@@ -1,5 +1,5 @@
 import { joinApiUrl } from "@shared/safe";
-import { getPortalApiUrl } from "@/utils/urls";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/urls";
 import { BlogsClient, type BlogArticleSummary } from "./_components/BlogsClient";
 
 export const revalidate = 60;
@@ -14,7 +14,10 @@ async function fetchInitialBlogs(): Promise<BlogArticleSummary[]> {
     if (!res.ok) return [];
     const data = await res.json().catch(() => []);
     return Array.isArray(data) ? data : [];
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof MissingEnvironmentVariableError) {
+      console.error("[BlogsPage] Configuration error:", err.message);
+    }
     return [];
   }
 }

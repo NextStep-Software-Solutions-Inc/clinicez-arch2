@@ -1,5 +1,5 @@
 import { joinApiUrl } from "@shared/safe";
-import { getPortalApiUrl } from "@/utils/urls";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/urls";
 import {
   BlogDetailClient,
   type BlogArticleDetail,
@@ -20,7 +20,10 @@ async function fetchInitialBlogDetail(slug: string): Promise<BlogArticleDetail |
     });
     if (!res.ok) return null;
     return await res.json().catch(() => null);
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof MissingEnvironmentVariableError) {
+      console.error("[BlogDetailPage] Configuration error:", err.message);
+    }
     return null;
   }
 }

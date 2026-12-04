@@ -151,10 +151,10 @@ GitHub Actions Vercel deployment workflows (`deploy-marketing-web-dev.yml` / `de
 
 | Variable | Purpose |
 |---|---|
-| `NEXT_PUBLIC_BASE_DOMAIN` | Shared platform base domain (`<base domain>`), used to derive `https://<base domain>`, `https://portal.<base domain>`, and `https://portal-api.<base domain>/api/v1`. |
+| `NEXT_PUBLIC_BASE_DOMAIN` | Shared platform base domain (`<base domain>`), used to derive web surface origins (`https://<base domain>`, `https://portal.<base domain>`, `https://patient.<base domain>`). Never used to synthesize backend API URLs. |
 | `NEXT_PUBLIC_MARKETING_URL` | Optional explicit canonical marketing site origin override (e.g. `https://<base domain>` or `http://localhost:3002`). |
 | `NEXT_PUBLIC_PORTAL_URL` | Optional explicit Tenant Portal entry origin override for `Log in` / `Get Started` / plan CTAs (defaults to `https://portal.<base domain>` or `http://localhost:3000`). |
-| `NEXT_PUBLIC_PORTAL_API_URL` | Optional explicit Portal API URL override for `/public/plans`, `/public/blogs`, `/contact`, and `/newsletter/subscribe`. |
+| `NEXT_PUBLIC_PORTAL_API_URL` | **Required** explicit Portal API URL (no automatic hostname synthesis or localhost fallback; e.g. `https://portal.api.<base domain>/api/v1`) for `/public/plans`, `/public/blogs`, `/contact`, `/newsletter/subscribe`, and public directory endpoints. |
 
 ### `apps/admin-web` (`admin.<BASE_DOMAIN>`)
 
@@ -192,7 +192,9 @@ Without `EXPO_PUBLIC_CLINIC_API_URL`/`EXPO_PUBLIC_BASE_DOMAIN`, the API URL is i
 
 Attach both `portal.<BASE_DOMAIN>` and wildcard `*.<BASE_DOMAIN>` to the `apps/portal-web` Vercel project (Root Directory: `apps/portal-web`).
 
-`NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_PORTAL_API_URL`, `PORTAL_API_URL`, `NEXT_PUBLIC_BASE_DOMAIN`, `NEXT_PUBLIC_PORTAL_URL`, `NEXT_PUBLIC_MARKETING_URL`,
+`NEXT_PUBLIC_PATIENT_API_URL` (**required**, no hostname synthesis or localhost fallback; e.g. `https://patient.api.<base domain>/api/v1`),
+`NEXT_PUBLIC_PORTAL_API_URL` / `PORTAL_API_URL` / `NEXT_PUBLIC_API_URL` (**required** explicit Portal API URL, no fallback),
+`NEXT_PUBLIC_BASE_DOMAIN` (e.g. `dev.clinicez.net` / `clinicez.net` — without `portal.` prefix), `NEXT_PUBLIC_PORTAL_URL`, `NEXT_PUBLIC_MARKETING_URL`,
 `NEXT_PUBLIC_SERVICE_SUBDOMAINS`, `NEXT_PUBLIC_SUBDOMAIN_{CLINIC,LABORATORY,PHARMACY,ORGANIZATION}`,
 `NEXT_PUBLIC_STORAGE_PUBLIC_URL`. See `apps/portal-web/.env.example`.
 

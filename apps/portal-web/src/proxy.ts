@@ -6,6 +6,7 @@ import {
     MULTI_PART_TLDS,
     RESERVED_TENANT_SLUGS,
     getPortalApiUrl,
+    MissingEnvironmentVariableError,
     isLocalOrIpHostname,
     isReservedTenantSlug,
 } from '@/utils/domain';
@@ -201,7 +202,22 @@ export default clerkMiddleware(async (auth, req) => {
     if (subdomain && !isReservedSubdomain(subdomain) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(subdomain)) {
         // Bypass auth/shared portal paths on tenant subdomains so Clerk sign-in/sign-up/sync-auth never loop
         if (!isTenantSubdomainBypassPath(pathname)) {
-            const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || getPortalApiUrl(cleanHost);
+            let apiBaseUrl: string;
+            try {
+                apiBaseUrl = getPortalApiUrl();
+            } catch (err: unknown) {
+                const message =
+                    err instanceof MissingEnvironmentVariableError
+                        ? err.message
+                        : err instanceof Error
+                            ? err.message
+                            : "Missing required environment variable NEXT_PUBLIC_PORTAL_API_URL.";
+                console.error("[Proxy] Configuration error:", message);
+                return new NextResponse(message, {
+                    status: 503,
+                    headers: { "Content-Type": "text/plain; charset=utf-8" },
+                });
+            }
             const exists = await checkSlugExists(subdomain, apiBaseUrl);
 
             if (!exists) {

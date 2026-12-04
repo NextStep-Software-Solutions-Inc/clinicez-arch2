@@ -1,5 +1,5 @@
 import { joinApiUrl } from "@shared/safe";
-import { getPortalApiUrl } from "@/utils/domain";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 
 export interface JoinCodeValidationResult {
   success: boolean;
@@ -51,13 +51,13 @@ export const joinService = {
     }
 
     const cleanCode = code.trim().toUpperCase();
-    const portalApiUrl = getPortalApiUrl();
-    const targetUrl = joinApiUrl(
-      portalApiUrl,
-      `/public/join/validate/${encodeURIComponent(cleanCode)}`
-    );
 
     try {
+      const portalApiUrl = getPortalApiUrl();
+      const targetUrl = joinApiUrl(
+        portalApiUrl,
+        `/public/join/validate/${encodeURIComponent(cleanCode)}`
+      );
       const res = await fetch(targetUrl, {
         cache: "no-store",
         headers: { Accept: "application/json" },
@@ -102,7 +102,16 @@ export const joinService = {
         errorCode,
         message: json.message || "Invalid or expired clinic join code.",
       };
-    } catch (_err) {
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[joinService.validateJoinCode] Configuration error:", err.message);
+        return {
+          success: false,
+          statusCode: 500,
+          errorCode: "CONFIGURATION_ERROR",
+          message: err.message,
+        };
+      }
       return {
         success: false,
         statusCode: 500,
@@ -130,13 +139,13 @@ export const joinService = {
 
     const cleanTenant = tenantSlug.trim().toLowerCase();
     const cleanFacility = facilitySlug.trim().toLowerCase();
-    const portalApiUrl = getPortalApiUrl();
-    const targetUrl = joinApiUrl(
-      portalApiUrl,
-      `/public/join/facility/${encodeURIComponent(cleanTenant)}/${encodeURIComponent(cleanFacility)}`
-    );
 
     try {
+      const portalApiUrl = getPortalApiUrl();
+      const targetUrl = joinApiUrl(
+        portalApiUrl,
+        `/public/join/facility/${encodeURIComponent(cleanTenant)}/${encodeURIComponent(cleanFacility)}`
+      );
       const res = await fetch(targetUrl, {
         cache: "no-store",
         headers: { Accept: "application/json" },
@@ -181,7 +190,16 @@ export const joinService = {
         errorCode,
         message: json.message || "Unable to retrieve facility join data.",
       };
-    } catch (_err) {
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[joinService.getFacilityJoinData] Configuration error:", err.message);
+        return {
+          success: false,
+          statusCode: 500,
+          errorCode: "CONFIGURATION_ERROR",
+          message: err.message,
+        };
+      }
       return {
         success: false,
         statusCode: 500,

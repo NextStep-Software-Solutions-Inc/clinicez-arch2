@@ -1,17 +1,17 @@
-import { headers } from "next/headers";
-import { getPortalApiUrl } from "@/utils/domain";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 import { preflightInvite, type PreflightInviteResult } from "./preflightInvite";
 
-/** Runs invite preflight on the server using incoming request headers to derive portal-api host. */
+/** Runs invite preflight on the server using the explicitly configured portal-api URL. */
 export async function preflightInviteOnServer(
   inviteToken: string
 ): Promise<PreflightInviteResult> {
-  let requestHost: string | undefined;
   try {
-    const hdrs = await headers();
-    requestHost = hdrs.get("x-forwarded-host") || hdrs.get("host") || undefined;
-  } catch {
-    requestHost = undefined;
+    const portalApiUrl = getPortalApiUrl();
+    return await preflightInvite(inviteToken, portalApiUrl);
+  } catch (err: unknown) {
+    if (err instanceof MissingEnvironmentVariableError) {
+      console.error("[preflightInviteOnServer] Configuration error:", err.message);
+    }
+    return { outcome: "unknown" };
   }
-  return preflightInvite(inviteToken, getPortalApiUrl(requestHost));
 }

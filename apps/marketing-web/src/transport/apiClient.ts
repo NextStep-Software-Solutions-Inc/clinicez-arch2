@@ -1,10 +1,9 @@
 import axios from "axios";
 import { getPortalApiUrl } from "@/utils/urls";
 
-export const apiBaseUrl = getPortalApiUrl();
-
+// Create the Axios instance without eager module-load URL resolution;
+// the request interceptor resolves getPortalApiUrl() lazily per request.
 export const apiClient = axios.create({
-  baseURL: apiBaseUrl,
   headers: {
     "Content-Type": "application/json",
   },

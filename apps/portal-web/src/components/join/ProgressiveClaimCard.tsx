@@ -17,7 +17,7 @@ import {
 import { useUser, useAuth, SignInButton } from "@clerk/nextjs";
 import { type DigitalRegistrationPass } from "./types";
 import { MobileAppStoreBadges } from "./MobileAppStoreBadges";
-import { getPatientApiUrl } from "@/utils/domain";
+import { getPatientApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 
 export interface ProgressiveClaimBenefit {
   id: string;
@@ -121,6 +121,7 @@ export function ProgressiveClaimCard({
   );
   const [internalError, setInternalError] = useState<string | null>(null);
   const [isPrivacyMismatch, setIsPrivacyMismatch] = useState(false);
+  const [isConfigError, setIsConfigError] = useState(false);
   const [linkedClinicEzId, setLinkedClinicEzId] = useState<string>(
     pass?.clinicEzId || pass?.patientCode || "CLINICEZ-PHR-PASS"
   );
@@ -138,6 +139,15 @@ export function ProgressiveClaimCard({
               activeError.toLowerCase().includes("medical privacy") ||
               activeError.toLowerCase().includes("foreign health records"))
         );
+
+  const isConfigErrorActive =
+    !isPrivacyMismatchActive &&
+    (isConfigError ||
+      Boolean(
+        activeError &&
+          (activeError.includes("NEXT_PUBLIC_PATIENT_API_URL") ||
+            activeError.includes("Missing required environment variable"))
+      ));
 
   // Multi-Identity Safety Check
   const checkIdentityCollision = (): "ok" | "dependent" | "alternate_email" | "privacy_block" => {
@@ -188,13 +198,29 @@ export function ProgressiveClaimCard({
       return;
     }
 
+    let patientApiUrl: string;
+    try {
+      patientApiUrl = getPatientApiUrl();
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Missing required environment variable NEXT_PUBLIC_PATIENT_API_URL.";
+      console.error("[ProgressiveClaimCard] Configuration error:", message);
+      setIsConfigError(true);
+      setInternalError(message);
+      setInternalState("error");
+      return;
+    }
+
     setInternalState("loading");
     setInternalError(null);
+    setIsConfigError(false);
 
     try {
       const token = getToken ? await getToken() : null;
       // Dispatch claim-intake command to backend
-      const res = await fetch(`${getPatientApiUrl()}/patients/claim-intake`, {
+      const res = await fetch(`${patientApiUrl}/patients/claim-intake`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -221,8 +247,16 @@ export function ProgressiveClaimCard({
       setLinkedClinicEzId(assignedId);
       setInternalState("success");
       onClaimSuccess?.({ clinicEzId: assignedId });
-    } catch (err: any) {
-      setInternalError(err.message || "Failed to link your account. Please try again.");
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[ProgressiveClaimCard] Configuration error:", err.message);
+        setIsConfigError(true);
+      }
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : "Failed to link your account. Please try again.";
+      setInternalError(message);
       setInternalState("error");
     }
   };
@@ -234,6 +268,7 @@ export function ProgressiveClaimCard({
     }
     setInternalError(null);
     setIsPrivacyMismatch(false);
+    setIsConfigError(false);
     setInternalState("empty");
   };
 
@@ -357,7 +392,9 @@ export function ProgressiveClaimCard({
             <h4 className="font-bold">
               {isPrivacyMismatchActive
                 ? "Medical Privacy Notice (RA 10173)"
-                : "Unable to Complete Account Claim"}
+                : isConfigErrorActive
+                  ? "Required Action: Configuration Error"
+                  : "Unable to Complete Account Claim"}
             </h4>
             <p className="text-xs text-destructive/90 leading-relaxed">
               {activeError ||
@@ -365,6 +402,21 @@ export function ProgressiveClaimCard({
             </p>
           </div>
         </div>
+
+        {isConfigErrorActive && (
+          <div
+            className="p-3.5 bg-muted/60 rounded-xl text-xs text-muted-foreground space-y-1.5 border border-border"
+            data-testid="claim-card-config-action"
+          >
+            <p className="font-semibold text-foreground">Required Action:</p>
+            <ul className="list-disc pl-4 space-y-1">
+              <li>
+                Configure <code className="font-mono font-semibold text-foreground">NEXT_PUBLIC_PATIENT_API_URL</code> in your deployment environment variables or <code className="font-mono text-foreground">.env.local</code>.
+              </li>
+              <li>Redeploy or restart the application so Next.js inlines the updated environment variable.</li>
+            </ul>
+          </div>
+        )}
 
         {isPrivacyMismatchActive && (
           <div className="p-3.5 bg-muted/60 rounded-xl text-xs text-muted-foreground space-y-1.5 border border-border">

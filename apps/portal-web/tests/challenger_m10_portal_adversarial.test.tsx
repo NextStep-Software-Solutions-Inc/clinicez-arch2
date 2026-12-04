@@ -1,4 +1,4 @@
-import { describe, test, expect, mock, it } from "bun:test";
+import { describe, test, expect, mock, it, beforeEach, afterEach } from "bun:test";
 import React from "react";
 import * as fs from "fs";
 import * as path from "path";
@@ -16,6 +16,19 @@ import { CallStage } from "@clinicez/comms-sdk/web-ui";
 import type { GuestVerificationResult } from "@clinicez/comms-sdk/web-ui";
 
 describe("Milestone 10 Challenger 2: Adversarial Portal Web Live Video Suite", () => {
+  const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
+  });
+
+  afterEach(() => {
+    if (originalPortalApiUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+    } else {
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+    }
+  });
   const mockValidSession: GuestVerificationResult = {
     callId: "call-adv-uuid-001",
     roomName: "teleconsult-room-adv-001",
@@ -42,6 +55,23 @@ describe("Milestone 10 Challenger 2: Adversarial Portal Web Live Video Suite", (
         expect(html).toContain("Continue");
         expect(html).toContain("min-h-dvh");
       }).not.toThrow();
+    });
+
+    it("1.1b: Default verify stage renders Required Action card without crashing when Portal API env is unset", () => {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+      delete process.env.PORTAL_API_URL;
+      delete process.env.NEXT_PUBLIC_API_URL;
+
+      const html = renderToString(
+        <TeleconsultGuestFlow
+          inviteToken="INV-SSR-001"
+          clinicName="Metro Health Clinic"
+          clinicSupportPhone="(02) 8123-4567"
+        />
+      );
+      expect(html).toContain('data-testid="portal-api-config-error"');
+      expect(html).toContain("Required Action: Portal API Not Configured");
+      expect(html).toContain("NEXT_PUBLIC_PORTAL_API_URL");
     });
 
     it("1.2: Waiting room stage renders cleanly under SSR without hardware access", () => {

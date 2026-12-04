@@ -1,4 +1,4 @@
-import { describe, test, expect, mock } from "bun:test";
+import { describe, test, expect, mock, beforeEach, afterEach } from "bun:test";
 import React from "react";
 import * as fs from "fs";
 import * as path from "path";
@@ -15,6 +15,19 @@ import { getPortalApiUrl } from "../src/utils/domain";
 import { renderToString } from "react-dom/server";
 
 describe("Milestone M15 Challenger 2: Session Termination Signaling & Preflight Checks", () => {
+  const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
+  });
+
+  afterEach(() => {
+    if (originalPortalApiUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+    } else {
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+    }
+  });
   describe("Focus 1: Preflight Status Check on Mount (/portal/guest/teleconsult/status)", () => {
     test("Preflight endpoint contract: HTTP 410 Gone resolves to ended consultation", async () => {
       const inviteToken = "INV-REVOKED-12345";

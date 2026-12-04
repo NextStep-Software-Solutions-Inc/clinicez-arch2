@@ -1,7 +1,7 @@
 import React from 'react';
 import { notFound } from 'next/navigation';
 import { joinApiUrl, type EhrOptionDescriptor } from '@shared/safe';
-import { getPortalApiUrl } from '@/utils/domain';
+import { getPortalApiUrl, MissingEnvironmentVariableError } from '@/utils/domain';
 import VerifyClient, { DocumentVerificationData } from './VerifyClient';
 import RxVerifyClient, { RxVerificationData } from './RxVerifyClient';
 
@@ -91,12 +91,11 @@ export default async function DynamicVerifyPage({ params, searchParams }: Dynami
   const rawSig = sp.sig || (sp as Record<string, string | undefined>).SIG;
   const sig = rawSig ? rawSig.trim().replace(/^SEC-SHA256-/i, '') : undefined;
 
-  const portalApiUrl = getPortalApiUrl();
-
   // Branch 1: kind === 'rx' or 'prescription' delegates to RxVerifyClient (Pharmacist Verification & Dispense Flow)
   if (kind === 'rx' || kind === 'prescription') {
     let initialDrugstoreOptions: EhrOptionDescriptor[] = [];
     try {
+      const portalApiUrl = getPortalApiUrl();
       const optResponse = await fetch(
         joinApiUrl(portalApiUrl, '/public/options/common_drugstore'),
         { next: { revalidate: 3600 } }
@@ -116,13 +115,17 @@ export default async function DynamicVerifyPage({ params, searchParams }: Dynami
           (item: any) => item && typeof item.code === 'string' && typeof item.label === 'string'
         );
       }
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error('[DynamicVerifyPage] Configuration error:', err.message);
+      }
       initialDrugstoreOptions = [];
     }
 
     let rxData: RxVerificationData;
 
     try {
+      const portalApiUrl = getPortalApiUrl();
       const response = await fetch(
         joinApiUrl(portalApiUrl, `/public/rx-verify/${encodeURIComponent(token)}`),
         { cache: 'no-store' }
@@ -137,6 +140,9 @@ export default async function DynamicVerifyPage({ params, searchParams }: Dynami
         throw new Error(errMsg);
       }
     } catch (err: any) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error('[DynamicVerifyPage] Configuration error:', err.message);
+      }
       const errorMsg =
         err?.message && !err.message.startsWith('API returned')
           ? err.message
@@ -183,6 +189,7 @@ export default async function DynamicVerifyPage({ params, searchParams }: Dynami
   let verificationData: DocumentVerificationData;
 
   try {
+    const portalApiUrl = getPortalApiUrl();
     const query = sig ? `?sig=${encodeURIComponent(sig)}` : '';
     const targetUrl = joinApiUrl(
       portalApiUrl,
@@ -220,6 +227,9 @@ export default async function DynamicVerifyPage({ params, searchParams }: Dynami
       throw new Error(errMsg);
     }
   } catch (err: any) {
+    if (err instanceof MissingEnvironmentVariableError) {
+      console.error('[DynamicVerifyPage] Configuration error:', err.message);
+    }
     const errorMsg =
       err?.message && !err.message.startsWith('API returned')
         ? err.message
