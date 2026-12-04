@@ -211,6 +211,10 @@ function ensureRequiredColumns(rawDb: Database): boolean {
     sync_queue: [
       { name: 'error_message', type: 'text' },
     ],
+    booking_drafts: [
+      { name: 'provider_id', type: 'text' },
+      { name: 'provider_name', type: 'text' },
+    ],
   };
 
   for (const [table, cols] of Object.entries(tableColumns)) {

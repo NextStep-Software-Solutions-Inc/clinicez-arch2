@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using ClinicEz.Patient.Application.Common.DTOs;
 using ClinicEz.Patient.Application.Features.Appointments;
@@ -83,6 +84,11 @@ public sealed class RescheduleAppointmentCommandHandler
             ?? throw new NotFoundException($"Patient '{request.PatientId}' was not found.");
 
         var scheduledUtc = BookingScheduleValidation.NormalizeToUtc(request.ScheduledAt);
+        var scheduledManila = TimeZoneInfo.ConvertTimeFromUtc(
+            scheduledUtc,
+            BookingScheduleValidation.ResolveManilaTimeZone());
+        var preferredDate = DateOnly.FromDateTime(scheduledManila);
+        var preferredTime = scheduledManila.ToString("HH:mm", CultureInfo.InvariantCulture);
 
         var rescheduleNote = !string.IsNullOrWhiteSpace(request.Reason)
             ? $"Reschedule request: {request.Reason.Trim()}"
@@ -175,8 +181,8 @@ public sealed class RescheduleAppointmentCommandHandler
                         ProviderName = AppointmentProviderResolver.FirstConcreteProviderName(resolvedProvider.Name),
                         CanonicalProviderId = matchedClinicProvider?.PractitionerId,
                         TenantId = clinic.TenantId,
-                        PreferredDate = DateOnly.FromDateTime(scheduledUtc),
-                        PreferredTime = scheduledUtc.ToString("HH:mm"),
+                        PreferredDate = preferredDate,
+                        PreferredTime = preferredTime,
                         Reason = appt.Subject ?? clinicDto?.Subject ?? "Consultation",
                         Notes = updatedNotes,
                         CreatedAt = DateTime.UtcNow,
@@ -205,7 +211,8 @@ public sealed class RescheduleAppointmentCommandHandler
                 clinicDto?.ClinicalAssessment,
                 clinicDto?.DoctorPlan,
                 clinicDto?.PrescriptionsSummary,
-                clinicDto?.PrescriptionPublicVerificationUrl);
+                clinicDto?.PrescriptionPublicVerificationUrl,
+                DraftId: clinicDto?.DraftId is { } d2 && d2 != Guid.Empty ? d2 : null);
         }
 
         var draft = await _bookingDraftRepository.GetByIdAsync(request.AppointmentId, cancellationToken)
@@ -219,8 +226,8 @@ public sealed class RescheduleAppointmentCommandHandler
             ? rescheduleNote
             : $"{draft.Notes}\n\n{rescheduleNote}";
 
-        draft.PreferredDate = DateOnly.FromDateTime(scheduledUtc);
-        draft.PreferredTime = scheduledUtc.ToString("HH:mm");
+        draft.PreferredDate = preferredDate;
+        draft.PreferredTime = preferredTime;
         draft.Notes = updatedDraftNotes;
         _bookingDraftRepository.Update(draft);
 
@@ -281,6 +288,7 @@ public sealed class RescheduleAppointmentCommandHandler
             AppointmentStatus.Pending.ToString(),
             updatedDraftNotes,
             draft.Reason,
-            null);
+            null,
+            DraftId: draft.Id);
     }
 }

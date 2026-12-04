@@ -309,7 +309,9 @@ function createHealthMetrics(snapshot: Awaited<ReturnType<typeof loadCatalogSnap
 }
 
 function createAppointmentLineup(snapshot: Awaited<ReturnType<typeof loadCatalogSnapshot>>): AppointmentLineupItem[] {
-    const draftLineup = snapshot.bookingDraftRows.map((row) => ({
+    const draftLineup = snapshot.bookingDraftRows
+        .filter((row) => row.status === 'draft')
+        .map((row) => ({
         id: String(row.id),
         clinicId: String(row.clinicId),
         title: 'Booking draft',
@@ -1041,6 +1043,8 @@ export async function getBookingDraft(patientId: string, clinicId: string): Prom
         id: String(row.id),
         clinicId: String(row.clinicId),
         organizationId: row.organizationId ?? null,
+        providerId: row.providerId ?? null,
+        providerName: row.providerName ?? null,
         preferredDate: row.preferredDate ?? null,
         preferredTime: row.preferredTime ?? null,
         reason: row.reason ?? null,
@@ -1059,12 +1063,18 @@ export async function saveBookingDraft(
 ): Promise<BookingDraftRecord> {
     const timestamp = now();
 
-    // Check if draft exists for the clinic
-    const existing = await db
-        .select()
-        .from(bookingDrafts)
-        .where(and(eq(bookingDrafts.patientId, patientId), eq(bookingDrafts.clinicId, input.clinicId)))
-        .limit(1);
+    // Look up existing row by serverId when supplied so distinct bookings at the same clinic don't share createdAt
+    const existing = serverId
+        ? await db
+            .select()
+            .from(bookingDrafts)
+            .where(eq(bookingDrafts.id, serverId))
+            .limit(1)
+        : await db
+            .select()
+            .from(bookingDrafts)
+            .where(and(eq(bookingDrafts.patientId, patientId), eq(bookingDrafts.clinicId, input.clinicId)))
+            .limit(1);
 
     const rowId = serverId || (existing.length > 0 ? existing[0].id : getMembershipId('booking-draft', patientId, input.clinicId));
 
@@ -1073,6 +1083,8 @@ export async function saveBookingDraft(
         patientId,
         clinicId: input.clinicId,
         organizationId: input.organizationId ?? null,
+        providerId: input.providerId ?? null,
+        providerName: input.providerName ?? null,
         preferredDate: input.preferredDate ?? null,
         preferredTime: input.preferredTime ?? null,
         reason: input.reason,
@@ -1092,6 +1104,8 @@ export async function saveBookingDraft(
         id: row.id,
         clinicId: row.clinicId,
         organizationId: row.organizationId,
+        providerId: row.providerId,
+        providerName: row.providerName,
         preferredDate: row.preferredDate,
         preferredTime: row.preferredTime,
         reason: row.reason,
@@ -1125,6 +1139,8 @@ export async function listBookingDrafts(patientId: string): Promise<BookingDraft
         id: String(row.id),
         clinicId: String(row.clinicId),
         organizationId: row.organizationId ?? null,
+        providerId: row.providerId ?? null,
+        providerName: row.providerName ?? null,
         preferredDate: row.preferredDate ?? null,
         preferredTime: row.preferredTime ?? null,
         reason: row.reason ?? null,

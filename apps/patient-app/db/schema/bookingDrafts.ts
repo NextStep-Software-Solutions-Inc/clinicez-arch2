@@ -12,6 +12,8 @@ export const bookingDrafts = sqliteTable('booking_drafts', {
         .notNull()
         .references(() => clinics.id, { onDelete: 'cascade' }),
     organizationId: text('organization_id').references(() => organizations.id, { onDelete: 'set null' }),
+    providerId: text('provider_id'),
+    providerName: text('provider_name'),
     preferredDate: text('preferred_date'),
     preferredTime: text('preferred_time'),
     reason: text('reason'),

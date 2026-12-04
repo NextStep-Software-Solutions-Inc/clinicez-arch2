@@ -110,7 +110,8 @@ public sealed class GetAppointmentsQueryHandler
                 isTeleconsult,
                 clinicDto?.CallId,
                 clinicDto?.PaymentPolicy,
-                clinicDto?.PaymentStatus
+                clinicDto?.PaymentStatus,
+                clinicDto?.DraftId is { } snapshotDraftId && snapshotDraftId != Guid.Empty ? snapshotDraftId : null
             ));
         }
 

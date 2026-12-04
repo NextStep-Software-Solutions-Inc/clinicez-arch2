@@ -125,7 +125,8 @@ public sealed class CancelAppointmentCommandHandler
                 clinicDto?.ClinicalAssessment,
                 clinicDto?.DoctorPlan,
                 clinicDto?.PrescriptionsSummary,
-                clinicDto?.PrescriptionPublicVerificationUrl);
+                clinicDto?.PrescriptionPublicVerificationUrl,
+                DraftId: clinicDto?.DraftId is { } resolvedDraftId && resolvedDraftId != Guid.Empty ? resolvedDraftId : null);
         }
 
         var draft = await _bookingDraftRepository.GetByIdAsync(request.AppointmentId, cancellationToken)
@@ -149,10 +150,11 @@ public sealed class CancelAppointmentCommandHandler
         _bookingDraftRepository.Delete(draft);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        var prefDate = draft.PreferredDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
-        var scheduledUtc = prefDate.ToDateTime(
-            TimeOnly.TryParse(draft.PreferredTime, out var pt) ? pt : TimeOnly.MinValue,
-            DateTimeKind.Utc);
+        var prefDate = draft.PreferredDate ?? BookingScheduleValidation.GetManilaToday();
+        var parsedPrefTime = BookingScheduleValidation.TryParsePreferredTime(draft.PreferredTime, out var pt)
+            ? pt
+            : new TimeOnly(9, 0);
+        var scheduledUtc = BookingScheduleValidation.ToManilaDateTimeOffset(prefDate, parsedPrefTime).UtcDateTime;
 
         return new AppointmentDto(
             draft.Id,
@@ -165,6 +167,7 @@ public sealed class CancelAppointmentCommandHandler
             AppointmentStatus.Cancelled.ToString(),
             updatedDraftNotes,
             draft.Reason,
-            null);
+            null,
+            DraftId: draft.Id);
     }
 }

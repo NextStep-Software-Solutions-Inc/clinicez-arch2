@@ -140,6 +140,8 @@ export interface BookingDraftRecord {
     id: string;
     clinicId: string;
     organizationId?: string | null;
+    providerId?: string | null;
+    providerName?: string | null;
     preferredDate?: string | null;
     preferredTime?: string | null;
     reason?: string | null;
@@ -153,6 +155,8 @@ export interface BookingDraftRecord {
 export interface BookingDraftInput {
     clinicId: string;
     organizationId?: string | null;
+    providerId?: string | null;
+    providerName?: string | null;
     preferredDate?: string;
     preferredTime?: string;
     reason: string;
