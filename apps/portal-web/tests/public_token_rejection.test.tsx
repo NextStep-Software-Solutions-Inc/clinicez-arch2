@@ -1,4 +1,4 @@
-import { describe, expect, test, mock, afterEach } from "bun:test";
+import { describe, expect, test, mock, beforeEach, afterEach } from "bun:test";
 import React from "react";
 
 try {
@@ -39,9 +39,19 @@ import { joinService } from "../src/services/join.service";
 
 describe("Public Route Token & Kind Strict Validation", () => {
   const originalFetch = globalThis.fetch;
+  const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
+  });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    if (originalPortalApiUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+    } else {
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+    }
   });
 
   describe("DynamicVerifyPage (/verify/[kind]/[token])", () => {

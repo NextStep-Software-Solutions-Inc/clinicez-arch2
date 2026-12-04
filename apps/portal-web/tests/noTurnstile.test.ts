@@ -6,19 +6,31 @@ import {
   getPublicContactInfo,
   DEFAULT_CONTACT_INFO,
 } from "../src/services/contact.service";
-import { apiBaseUrl } from "../src/transport/apiClient";
+import {
+  getPortalApiUrl,
+  MissingEnvironmentVariableError,
+} from "../src/utils/domain";
 import type { PatientJoinRequestedPayload } from "../src/components/join/types";
+
+const TEST_PORTAL_API_URL = "https://portal.api.test/api/v1";
 
 describe("Cloudflare Turnstile Complete Removal & Direct Transport Suite", () => {
   const portalWebRoot = resolve(__dirname, "..");
   const originalFetch = globalThis.fetch;
+  const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
 
   beforeEach(() => {
     globalThis.fetch = originalFetch;
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = TEST_PORTAL_API_URL;
   });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    if (originalPortalApiUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+    } else {
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+    }
   });
 
   describe("Architectural Deletion Assertions", () => {
@@ -134,7 +146,7 @@ describe("Cloudflare Turnstile Complete Removal & Direct Transport Suite", () =>
         message: "Requesting a demo for multi-tenant clinics.",
       });
 
-      expect(capturedUrl).toBe(`${apiBaseUrl}/contact`);
+      expect(capturedUrl).toBe(`${getPortalApiUrl()}/contact`);
       expect(capturedMethod).toBe("POST");
       expect(capturedBody).toEqual({
         name: "Dr. Juan dela Cruz",
@@ -181,7 +193,7 @@ describe("Cloudflare Turnstile Complete Removal & Direct Transport Suite", () =>
 
     test("T3.4: getPublicContactInfo fetches from portal-api and falls back gracefully", async () => {
       globalThis.fetch = mock(async (url: string | URL | Request) => {
-        expect(url.toString()).toBe(`${apiBaseUrl}/contact/info`);
+        expect(url.toString()).toBe(`${getPortalApiUrl()}/contact/info`);
         return new Response(
           JSON.stringify({
             headquartersAddress: "Custom HQ CDO",
@@ -206,6 +218,27 @@ describe("Cloudflare Turnstile Complete Removal & Direct Transport Suite", () =>
       const fallback = await getPublicContactInfo();
       expect(fallback.headquartersAddress).toBe(DEFAULT_CONTACT_INFO.headquartersAddress);
       expect(fallback.supportEmail).toBe(DEFAULT_CONTACT_INFO.supportEmail);
+    });
+
+    test("T3.4b: sendContactUsMessage fails explicitly without calling fetch when Portal API env vars are unset", async () => {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+      delete process.env.PORTAL_API_URL;
+      delete process.env.NEXT_PUBLIC_API_URL;
+
+      let fetchCalls = 0;
+      globalThis.fetch = mock(async () => {
+        fetchCalls++;
+        return new Response("{}", { status: 200 });
+      }) as unknown as typeof globalThis.fetch;
+
+      await expect(
+        sendContactUsMessage({
+          name: "Test",
+          email: "test@example.com",
+          message: "Hello",
+        })
+      ).rejects.toThrow(MissingEnvironmentVariableError);
+      expect(fetchCalls).toBe(0);
     });
 
     test("T3.5: PatientJoinRequestedPayload TypeScript interface excludes turnstileToken", () => {

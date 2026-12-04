@@ -44,9 +44,11 @@ class MockLocalStorage {
 
 describe("Milestone M4-B Challenger Suite: Dynamic Options ETag & PSGC Concurrency", () => {
   const originalFetch = globalThis.fetch;
+  const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
   let mockStorage: MockLocalStorage;
 
   beforeEach(() => {
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
     mockStorage = new MockLocalStorage();
     (globalThis as any).window = {
       localStorage: mockStorage,
@@ -58,6 +60,11 @@ describe("Milestone M4-B Challenger Suite: Dynamic Options ETag & PSGC Concurren
   afterEach(() => {
     globalThis.fetch = originalFetch;
     delete (globalThis as any).window;
+    if (originalPortalApiUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+    } else {
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+    }
   });
 
   // =========================================================================

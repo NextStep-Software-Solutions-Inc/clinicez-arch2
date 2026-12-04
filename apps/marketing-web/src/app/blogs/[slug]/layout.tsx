@@ -1,7 +1,7 @@
 import { Metadata } from "next";
 import { absoluteUrl } from "@/config/site";
 import { joinApiUrl } from "@shared/safe";
-import { getPortalApiUrl } from "@/utils/urls";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/urls";
 
 export const revalidate = 60;
 
@@ -34,7 +34,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         images: blog.bannerUrl ? [{ url: blog.bannerUrl }] : [],
       },
     };
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof MissingEnvironmentVariableError) {
+      console.error("[BlogDetailLayout] Configuration error:", err.message);
+    }
     return {
       title: "Clinic EZ Blog Article",
       description:

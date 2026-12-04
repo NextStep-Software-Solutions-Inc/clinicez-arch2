@@ -46,7 +46,11 @@ import {
 import { JoinCodeModal } from "@/components/join/JoinCodeModal";
 import { OutsideDocumentDropzone } from "@/components/join/OutsideDocumentDropzone";
 import { DigitalPassCard } from "@/components/join/DigitalPassCard";
-import { getPatientApiUrl, getPortalApiUrl } from "@/utils/domain";
+import {
+  getPatientApiUrl,
+  getPortalApiUrl,
+  MissingEnvironmentVariableError,
+} from "@/utils/domain";
 import PsgcAddressPicker, { type PsgcAddressValue } from "@/components/common/PsgcAddressPicker";
 import { useEhrOptions } from "@/hooks/useEhrOptions";
 
@@ -193,16 +197,33 @@ export default function JoinClient({
 
   const [isAutofilled, setIsAutofilled] = useState(false);
   const [isHydratingProfile, setIsHydratingProfile] = useState(false);
+  const [patientApiConfigError, setPatientApiConfigError] = useState<string | null>(null);
   const hasAutoHydratedRef = useRef(false);
 
-  // Profile Hydration from patient-api or BFF proxy
+  // Profile Hydration from patient-api
   const hydrateProfileFromPatientRecord = useCallback(async () => {
     if (!isSignedIn || !clerkUser) return;
+    setPatientApiConfigError(null);
+
+    let patientApiUrl: string;
+    try {
+      patientApiUrl = getPatientApiUrl();
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Missing required environment variable NEXT_PUBLIC_PATIENT_API_URL.";
+      console.error("[JoinClient] Configuration error:", message);
+      setPatientApiConfigError(message);
+      setIsHydratingProfile(false);
+      return;
+    }
+
     setIsHydratingProfile(true);
 
     try {
       const token = getToken ? await getToken() : null;
-      const response = await fetch(`${getPatientApiUrl()}/patients/me`, {
+      const response = await fetch(`${patientApiUrl}/patients/me`, {
         headers: {
           Accept: "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -492,10 +513,23 @@ export default function JoinClient({
       attachments,
     };
 
+    let portalApiUrl: string;
+    try {
+      portalApiUrl = getPortalApiUrl();
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Missing required environment variable NEXT_PUBLIC_PORTAL_API_URL.";
+      console.error("[JoinClient] Configuration error:", msg);
+      setFormError(msg);
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
-      const joinUrl = `${getPortalApiUrl()}/public/join`;
+      const joinUrl = `${portalApiUrl}/public/join`;
       const response = await fetch(joinUrl, {
         method: "POST",
         headers: {
@@ -542,8 +576,13 @@ export default function JoinClient({
 
       setConfirmedPass(extendedPass);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setFormError(`Registration relay error: ${msg}`);
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[JoinClient] Configuration error:", err.message);
+        setFormError(err.message);
+      } else {
+        const msg = err instanceof Error ? err.message : String(err);
+        setFormError(`Registration relay error: ${msg}`);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -741,12 +780,33 @@ export default function JoinClient({
           </div>
         )}
 
+        {/* Patient API Configuration Error Banner (Required Action) */}
+        {patientApiConfigError && (
+          <div
+            role="alert"
+            data-testid="patient-api-config-error"
+            className="p-4 rounded-2xl bg-destructive/10 border border-destructive/20 text-destructive text-sm flex items-start gap-3 animate-in fade-in"
+          >
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Required Action: Patient API Not Configured</p>
+              <p className="text-xs mt-0.5 text-destructive/90 leading-relaxed">
+                {patientApiConfigError}
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Global Error Banner */}
         {formError && (
           <div className="p-4 rounded-2xl bg-destructive/10 border border-destructive/20 text-destructive text-sm flex items-start gap-3 animate-in fade-in">
             <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
             <div>
-              <p className="font-bold">Registration Incomplete</p>
+              <p className="font-bold">
+                {formError.includes("Missing required environment variable")
+                  ? "Required Action: Configuration Error"
+                  : "Registration Incomplete"}
+              </p>
               <p className="text-xs mt-0.5 text-destructive/80">{formError}</p>
             </div>
           </div>

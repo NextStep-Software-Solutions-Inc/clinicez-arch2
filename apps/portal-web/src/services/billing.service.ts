@@ -1,4 +1,5 @@
-import { apiClient, apiBaseUrl } from "@/transport/apiClient"
+import { apiClient } from "@/transport/apiClient"
+import { getPortalApiUrl } from "@/utils/domain"
 
 export interface BillingPlan {
   id: string
@@ -151,7 +152,7 @@ export const billingService = {
     return res.data
   },
   getPublicConfig: async (): Promise<BillingPublicConfig> => {
-    const url = `${apiBaseUrl.replace(/\/+$/, "")}/billing/public-config`
+    const url = `${getPortalApiUrl().replace(/\/+$/, "")}/billing/public-config`
     const res = await fetch(url, {
       cache: "no-store",
       headers: { Accept: "application/json" },

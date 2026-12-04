@@ -241,6 +241,8 @@ describe('Feature 17: PhilHealth PIN Mod-11 Check Digit Algorithm & Masking', ()
 describe('Feature 18: PhilHealth Member Type (MM vs DD) & Principal Sponsor Credentials', () => {
   test('T1.1: Verifies dynamic options resolution via optionsService.getOptionSet("guardian_relationship")', async () => {
     const originalFetch = globalThis.fetch;
+    const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = 'https://portal.api.test/api/v1';
     const mockOptions = [
       { code: 'MOTHER', label: 'Mother', philHealthCode: '1' },
       { code: 'FATHER', label: 'Father', philHealthCode: '2' },
@@ -272,6 +274,11 @@ describe('Feature 18: PhilHealth Member Type (MM vs DD) & Principal Sponsor Cred
       expect(options.find((r) => r.code === 'MOTHER')?.label).toContain('Mother');
     } finally {
       globalThis.fetch = originalFetch;
+      if (originalPortalApiUrl === undefined) {
+        delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+      } else {
+        process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+      }
     }
   });
 

@@ -1,4 +1,4 @@
-import { describe, expect, test, mock } from "bun:test";
+import { describe, expect, test, mock, beforeEach, afterEach } from "bun:test";
 import * as fs from "fs";
 import * as path from "path";
 import axios from "axios";
@@ -196,6 +196,19 @@ describe("Architectural Decoupling & BFF Elimination Guard Suite", () => {
       const originalFetch = globalThis.fetch;
       const originalAxiosGet = axios.get;
       const originalAxiosPost = axios.post;
+      const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+
+      beforeEach(() => {
+        process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
+      });
+
+      afterEach(() => {
+        if (originalPortalApiUrl === undefined) {
+          delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+        } else {
+          process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+        }
+      });
 
       test("T4.4: joinService.validateJoinCode dispatches directly to portal-api endpoint", async () => {
         const { joinService } = await import("../src/services/join.service");

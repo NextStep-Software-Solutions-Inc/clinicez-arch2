@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { getPortalApiUrl } from "@/utils/domain";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 
 export interface MobileAppStoreBadgesProps {
   appleStoreUrl?: string;
@@ -44,7 +44,8 @@ export function MobileAppStoreBadges({
     if (propAppleUrl === undefined && propGoogleUrl === undefined) {
       const fetchPlatformSettings = async () => {
         try {
-          const res = await fetch(`${getPortalApiUrl()}/public/settings`, {
+          const portalApiUrl = getPortalApiUrl();
+          const res = await fetch(`${portalApiUrl}/public/settings`, {
             headers: { Accept: "application/json" },
           });
           if (res.ok) {
@@ -52,8 +53,11 @@ export function MobileAppStoreBadges({
             if (data?.appleAppStoreUrl) setAppleUrl(data.appleAppStoreUrl);
             if (data?.googlePlayStoreUrl) setGoogleUrl(data.googlePlayStoreUrl);
           }
-        } catch {
-          // Gracefully retain default production fallbacks
+        } catch (err: unknown) {
+          if (err instanceof MissingEnvironmentVariableError) {
+            console.error("[MobileAppStoreBadges] Configuration error:", err.message);
+          }
+          // Gracefully retain default production store badges
         }
       };
       fetchPlatformSettings();

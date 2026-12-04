@@ -1,4 +1,4 @@
-import { apiBaseUrl } from "@/transport/apiClient";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 import { siteEmails } from "@/config/site";
 
 export interface ContactMessageDto {
@@ -26,7 +26,8 @@ export const DEFAULT_CONTACT_INFO: PublicContactInfo = {
 
 export const getPublicContactInfo = async (): Promise<PublicContactInfo> => {
   try {
-    const res = await fetch(`${apiBaseUrl}/contact/info`, {
+    const portalApiUrl = getPortalApiUrl();
+    const res = await fetch(`${portalApiUrl}/contact/info`, {
       method: "GET",
       headers: { Accept: "application/json" },
       cache: "no-store",
@@ -43,7 +44,10 @@ export const getPublicContactInfo = async (): Promise<PublicContactInfo> => {
       };
     }
     return DEFAULT_CONTACT_INFO;
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof MissingEnvironmentVariableError) {
+      console.error("[contactService] Configuration error:", err.message);
+    }
     return DEFAULT_CONTACT_INFO;
   }
 };
@@ -52,7 +56,8 @@ export const getPublicContactInfo = async (): Promise<PublicContactInfo> => {
 export const sendContactUsMessage = async (
   data: ContactMessageDto
 ): Promise<{ success: boolean; message: string }> => {
-  const res = await fetch(`${apiBaseUrl}/contact`, {
+  const portalApiUrl = getPortalApiUrl();
+  const res = await fetch(`${portalApiUrl}/contact`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

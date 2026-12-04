@@ -448,6 +448,8 @@ describe("Milestone M4-B Adversarial Challenger Security Suite", () => {
     test("ADV4.2: optionsService retrieves dynamic guardian_relationship options with ETag caching", async () => {
       optionsService.clearCache();
       const originalFetch = globalThis.fetch;
+      const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
 
       let fetchCallCount = 0;
       let lastIfNoneMatch: string | undefined;
@@ -471,21 +473,28 @@ describe("Milestone M4-B Adversarial Challenger Security Suite", () => {
         );
       }) as any;
 
-      // First call: initial 200 fetch without If-None-Match
-      const options1 = await optionsService.getOptionSet("guardian_relationship");
-      expect(options1.length).toBe(2);
-      expect(options1[0].code).toBe("CHILD");
-      expect(fetchCallCount).toBe(1);
-      expect(lastIfNoneMatch).toBeUndefined();
+      try {
+        // First call: initial 200 fetch without If-None-Match
+        const options1 = await optionsService.getOptionSet("guardian_relationship");
+        expect(options1.length).toBe(2);
+        expect(options1[0].code).toBe("CHILD");
+        expect(fetchCallCount).toBe(1);
+        expect(lastIfNoneMatch).toBeUndefined();
 
-      // Second call: sends If-None-Match and receives 304 Not Modified, serving cached data
-      const optionsCached = await optionsService.getOptionSet("guardian_relationship");
-      expect(optionsCached.length).toBe(2);
-      expect(optionsCached[0].code).toBe("CHILD");
-      expect(fetchCallCount).toBe(2);
-      expect(lastIfNoneMatch).toBe('"etag-hash-rel-1"');
-
-      globalThis.fetch = originalFetch;
+        // Second call: sends If-None-Match and receives 304 Not Modified, serving cached data
+        const optionsCached = await optionsService.getOptionSet("guardian_relationship");
+        expect(optionsCached.length).toBe(2);
+        expect(optionsCached[0].code).toBe("CHILD");
+        expect(fetchCallCount).toBe(2);
+        expect(lastIfNoneMatch).toBe('"etag-hash-rel-1"');
+      } finally {
+        globalThis.fetch = originalFetch;
+        if (originalPortalApiUrl === undefined) {
+          delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+        } else {
+          process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+        }
+      }
     });
 
     test("ADV4.3: locationService retrieves dynamic regions without static fallback arrays", async () => {

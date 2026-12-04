@@ -193,26 +193,44 @@ export function getPatientAppUrl(
   return appendPathAndParams(origin, path, params);
 }
 
+export const MISSING_PATIENT_API_URL_ERROR_MESSAGE =
+  "Missing required environment variable NEXT_PUBLIC_PATIENT_API_URL. Set NEXT_PUBLIC_PATIENT_API_URL in your deployment environment or .env.local.";
+
+export const MISSING_PORTAL_API_URL_ERROR_MESSAGE =
+  "Missing required environment variable NEXT_PUBLIC_PORTAL_API_URL (or PORTAL_API_URL / NEXT_PUBLIC_API_URL). Set NEXT_PUBLIC_PORTAL_API_URL in your deployment environment or .env.local.";
+
+export class MissingEnvironmentVariableError extends Error {
+  readonly envVar: string;
+  readonly requiredAction: string;
+
+  constructor(envVar: string, message?: string) {
+    const requiredAction = `Set ${envVar} in your deployment environment or .env.local.`;
+    super(
+      message ?? `Missing required environment variable ${envVar}. ${requiredAction}`
+    );
+    this.name = "MissingEnvironmentVariableError";
+    this.envVar = envVar;
+    this.requiredAction = requiredAction;
+  }
+}
+
 /**
- * Resolves the `portal-api` `/api/v1` base URL.
- * 1) `NEXT_PUBLIC_PORTAL_API_URL` || `PORTAL_API_URL` || `NEXT_PUBLIC_API_URL` (ensuring `/api/v1` suffix)
- * 2) `https://portal-api.${baseDomain}/api/v1` when a base domain is resolved
- * 3) `http://localhost:5000/api/v1`
+ * Resolves the `portal-api` `/api/v1` base URL strictly from explicit Portal API
+ * environment variables (`NEXT_PUBLIC_PORTAL_API_URL`, `PORTAL_API_URL`, or `NEXT_PUBLIC_API_URL`).
+ * Zero fallback, zero localhost assumption, and zero hostname synthesis or derivation.
  */
-export function getPortalApiUrl(hostname?: string): string {
+export function getPortalApiUrl(): string {
   const configured =
-    process.env.NEXT_PUBLIC_PORTAL_API_URL?.trim() ||
-    process.env.PORTAL_API_URL?.trim() ||
-    process.env.NEXT_PUBLIC_API_URL?.trim();
+    ensureApiV1Suffix(process.env.NEXT_PUBLIC_PORTAL_API_URL ?? "") ||
+    ensureApiV1Suffix(process.env.PORTAL_API_URL ?? "") ||
+    ensureApiV1Suffix(process.env.NEXT_PUBLIC_API_URL ?? "");
 
-  if (configured) {
-    return ensureApiV1Suffix(configured);
+  if (!configured) {
+    throw new MissingEnvironmentVariableError(
+      "NEXT_PUBLIC_PORTAL_API_URL",
+      MISSING_PORTAL_API_URL_ERROR_MESSAGE
+    );
   }
 
-  const baseDomain = resolveBaseDomain(hostname);
-  if (baseDomain) {
-    return `https://portal-api.${baseDomain}/api/v1`;
-  }
-
-  return "http://localhost:5000/api/v1";
+  return configured;
 }

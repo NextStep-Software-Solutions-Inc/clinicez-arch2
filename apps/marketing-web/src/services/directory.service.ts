@@ -1,6 +1,6 @@
 import { joinApiUrl } from "@shared/safe";
 import type { ClinicItem, OrganizationItem, HpItem } from "@/components/Shell";
-import { getPortalApiUrl } from "@/utils/urls";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/urls";
 
 export interface PublicDirectoryClinicDto {
   id: string;
@@ -57,9 +57,9 @@ export const directoryService = {
     if (q?.trim()) params.set("q", q.trim());
     if (city?.trim()) params.set("city", city.trim());
     const qs = params.toString() ? `?${params.toString()}` : "";
-    const targetUrl = joinApiUrl(getPortalApiUrl(), `/public/directory/clinics${qs}`);
 
     try {
+      const targetUrl = joinApiUrl(getPortalApiUrl(), `/public/directory/clinics${qs}`);
       const res = await fetch(targetUrl, {
         next: { revalidate: 60 },
         headers: { Accept: "application/json" },
@@ -88,7 +88,10 @@ export const directoryService = {
         privacyPolicyUrl: c.privacyPolicyUrl || "/privacy",
         termsUrl: c.termsUrl || "/terms",
       }));
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[directoryService.getClinics] Configuration error:", err.message);
+      }
       return [];
     }
   },
@@ -98,9 +101,9 @@ export const directoryService = {
     if (q?.trim()) params.set("q", q.trim());
     if (city?.trim()) params.set("city", city.trim());
     const qs = params.toString() ? `?${params.toString()}` : "";
-    const targetUrl = joinApiUrl(getPortalApiUrl(), `/public/directory/organizations${qs}`);
 
     try {
+      const targetUrl = joinApiUrl(getPortalApiUrl(), `/public/directory/organizations${qs}`);
       const res = await fetch(targetUrl, {
         next: { revalidate: 60 },
         headers: { Accept: "application/json" },
@@ -129,7 +132,10 @@ export const directoryService = {
         privacyPolicyUrl: o.privacyPolicyUrl || "/privacy",
         termsUrl: o.termsUrl || "/terms",
       }));
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[directoryService.getOrganizations] Configuration error:", err.message);
+      }
       return [];
     }
   },
@@ -139,9 +145,9 @@ export const directoryService = {
     if (q?.trim()) params.set("q", q.trim());
     if (facilitySlug?.trim()) params.set("facilitySlug", facilitySlug.trim());
     const qs = params.toString() ? `?${params.toString()}` : "";
-    const targetUrl = joinApiUrl(getPortalApiUrl(), `/public/directory/providers${qs}`);
 
     try {
+      const targetUrl = joinApiUrl(getPortalApiUrl(), `/public/directory/providers${qs}`);
       const res = await fetch(targetUrl, {
         next: { revalidate: 60 },
         headers: { Accept: "application/json" },
@@ -171,7 +177,10 @@ export const directoryService = {
         privacyPolicyUrl: p.privacyPolicyUrl || "/privacy",
         termsUrl: p.termsUrl || "/terms",
       }));
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[directoryService.getProviders] Configuration error:", err.message);
+      }
       return [];
     }
   },

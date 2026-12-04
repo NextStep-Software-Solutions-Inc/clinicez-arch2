@@ -38,6 +38,20 @@ import { discoverRoutes } from "./dynamic_route_slug_consistency.test";
 
 const APP_DIR = path.resolve(__dirname, "..", "src", "app");
 
+const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+
+beforeEach(() => {
+  process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
+});
+
+afterEach(() => {
+  if (originalPortalApiUrl === undefined) {
+    delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+  } else {
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+  }
+});
+
 // =============================================================================
 // TIER 1: CANONICAL ROUTE EXISTENCE & HAPPY PATH (45 Tests, >=5 per feature)
 // =============================================================================

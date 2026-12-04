@@ -3,7 +3,7 @@ import { joinApiUrl } from "@shared/safe";
 import { PricingClient } from "./_components/PricingClient";
 import { absoluteUrl } from "@/config/site";
 import { BillingPlan, BillingPublicConfig } from "@/services/billing.service";
-import { getPortalApiUrl } from "@/utils/urls";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/urls";
 
 export const revalidate = 60;
 
@@ -38,7 +38,15 @@ async function fetchInitialPricingData(): Promise<{
   plans: BillingPlan[];
   publicConfig: BillingPublicConfig | null;
 }> {
-  const apiUrl = getPortalApiUrl();
+  let apiUrl: string;
+  try {
+    apiUrl = getPortalApiUrl();
+  } catch (err: unknown) {
+    if (err instanceof MissingEnvironmentVariableError) {
+      console.error("[PricingPage] Configuration error:", err.message);
+    }
+    return { plans: [], publicConfig: null };
+  }
   const [plansResult, configResult] = await Promise.allSettled([
     fetch(joinApiUrl(apiUrl, "/billing/plans"), {
       next: { revalidate: 60 },

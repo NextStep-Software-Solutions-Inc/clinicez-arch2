@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { toast } from "sonner";
 import { Loader2, CheckCircle2 } from "lucide-react";
-import { getPortalApiUrl } from "@/utils/domain";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 
 export function NewsletterForm() {
   const [email, setEmail] = useState("");
@@ -24,9 +24,22 @@ export function NewsletterForm() {
       return;
     }
 
+    let portalApiUrl: string;
+    try {
+      portalApiUrl = getPortalApiUrl();
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Missing required environment variable NEXT_PUBLIC_PORTAL_API_URL.";
+      console.error("[NewsletterForm] Configuration error:", message);
+      toast.error(message);
+      return;
+    }
+
     try {
       setLoading(true);
-      const res = await fetch(`${getPortalApiUrl()}/public/newsletter`, {
+      const res = await fetch(`${portalApiUrl}/public/newsletter`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -47,8 +60,13 @@ export function NewsletterForm() {
       } else {
         toast.error(data.message || "Unable to subscribe. Please try again later.");
       }
-    } catch {
-      toast.error("Network error. Please check your connection and try again.");
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[NewsletterForm] Configuration error:", err.message);
+        toast.error(err.message);
+      } else {
+        toast.error("Network error. Please check your connection and try again.");
+      }
     } finally {
       setLoading(false);
     }

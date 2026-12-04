@@ -1,14 +1,19 @@
 import axios from "axios";
-import { ensureApiPrefix } from "@shared/safe";
+import { getPortalApiUrl } from "@/utils/domain";
 
-export const apiBaseUrl = ensureApiPrefix(process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api/v1");
-
-// Create the Axios instance
+// Create the Axios instance without eager module-load URL resolution or localhost fallback.
+// Each outgoing request resolves the explicit Portal API URL lazily via getPortalApiUrl().
 export const apiClient = axios.create({
-  baseURL: apiBaseUrl,
   headers: {
     "Content-Type": "application/json",
   },
+});
+
+apiClient.interceptors.request.use((config) => {
+  if (!config.baseURL) {
+    config.baseURL = getPortalApiUrl();
+  }
+  return config;
 });
 
 // A variable to track if interceptors have been setup to avoid duplicates

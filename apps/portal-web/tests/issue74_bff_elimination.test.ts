@@ -137,87 +137,123 @@ describe("Issue #74: BFF Route Elimination & Direct API Audit", () => {
     });
   });
 
-  describe("Tier 3: Standardized Direct URL Resolution Helpers (domain.ts)", () => {
+  describe("Tier 3: Standardized Direct URL Resolution Helpers (domain.ts — Strict No-Fallback Policy)", () => {
     const originalEnv = { ...process.env };
+    const originalWindow = (globalThis as { window?: unknown }).window;
 
     beforeEach(() => {
       delete process.env.NEXT_PUBLIC_PATIENT_API_URL;
       delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+      delete process.env.PORTAL_API_URL;
+      delete process.env.NEXT_PUBLIC_API_URL;
+      delete process.env.NEXT_PUBLIC_BASE_DOMAIN;
+      delete (globalThis as { window?: unknown }).window;
+    });
+
+    afterEach(() => {
+      process.env = { ...originalEnv };
+      if (originalWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = originalWindow;
+      }
+    });
+
+    test("T3.1: getPatientApiUrl uses explicit NEXT_PUBLIC_PATIENT_API_URL directly and normalizes trailing /api/v1", async () => {
+      const { getPatientApiUrl } = await import("../src/utils/domain");
+
+      process.env.NEXT_PUBLIC_PATIENT_API_URL = "https://patient.api.dev.clinicez.net";
+      expect(getPatientApiUrl()).toBe("https://patient.api.dev.clinicez.net/api/v1");
+
+      process.env.NEXT_PUBLIC_PATIENT_API_URL = "https://patient.api.dev.clinicez.net/api/v1/";
+      expect(getPatientApiUrl()).toBe("https://patient.api.dev.clinicez.net/api/v1");
+
+      process.env.NEXT_PUBLIC_PATIENT_API_URL = "  http://localhost:5154/api/v1  ";
+      expect(getPatientApiUrl()).toBe("http://localhost:5154/api/v1");
+    });
+
+    test("T3.2: getPatientApiUrl fails explicitly without synthesizing patient-api.<baseDomain> when NEXT_PUBLIC_PATIENT_API_URL is unset", async () => {
+      const {
+        getPatientApiUrl,
+        MissingEnvironmentVariableError,
+        MISSING_PATIENT_API_URL_ERROR_MESSAGE,
+      } = await import("../src/utils/domain");
+
+      process.env.NEXT_PUBLIC_BASE_DOMAIN = "dev.clinicez.net";
+      (globalThis as { window?: unknown }).window = {
+        location: { hostname: "portal.dev.clinicez.net" },
+      };
+
+      expect(() => getPatientApiUrl()).toThrow(MissingEnvironmentVariableError);
+      expect(() => getPatientApiUrl()).toThrow(MISSING_PATIENT_API_URL_ERROR_MESSAGE);
+      expect(() => getPatientApiUrl()).toThrow(/NEXT_PUBLIC_PATIENT_API_URL/);
+    });
+
+    test("T3.3: getPatientApiUrl fails explicitly without localhost fallback when unset, empty, whitespace, or slashes-only", async () => {
+      const { getPatientApiUrl, MissingEnvironmentVariableError } = await import("../src/utils/domain");
+
+      for (const badValue of [undefined, "", "   ", "///"]) {
+        if (badValue === undefined) {
+          delete process.env.NEXT_PUBLIC_PATIENT_API_URL;
+        } else {
+          process.env.NEXT_PUBLIC_PATIENT_API_URL = badValue;
+        }
+        expect(() => getPatientApiUrl()).toThrow(MissingEnvironmentVariableError);
+        expect(() => getPatientApiUrl()).toThrow(/NEXT_PUBLIC_PATIENT_API_URL/);
+      }
+    });
+
+    test("T3.4: getPortalApiUrl uses explicit Portal API env vars and fails explicitly with zero fallback or synthesis when unset", async () => {
+      const {
+        getPortalApiUrl,
+        MissingEnvironmentVariableError,
+        MISSING_PORTAL_API_URL_ERROR_MESSAGE,
+      } = await import("../src/utils/domain");
+
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.dev.clinicez.net";
+      expect(getPortalApiUrl()).toBe("https://portal.api.dev.clinicez.net/api/v1");
+
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+      process.env.PORTAL_API_URL = "https://portal.internal.clinicez.net/api/v1/";
+      expect(getPortalApiUrl()).toBe("https://portal.internal.clinicez.net/api/v1");
+
+      delete process.env.PORTAL_API_URL;
+      process.env.NEXT_PUBLIC_API_URL = "https://portal.api.clinicez.net/api/v1/";
+      expect(getPortalApiUrl()).toBe("https://portal.api.clinicez.net/api/v1");
+
+      // Unset all explicit Portal API env vars — must throw even when BASE_DOMAIN and window.location are present
+      delete process.env.NEXT_PUBLIC_API_URL;
+      process.env.NEXT_PUBLIC_BASE_DOMAIN = "dev.clinicez.net";
+      (globalThis as { window?: unknown }).window = {
+        location: { hostname: "portal.dev.clinicez.net" },
+      };
+
+      expect(() => getPortalApiUrl()).toThrow(MissingEnvironmentVariableError);
+      expect(() => getPortalApiUrl()).toThrow(MISSING_PORTAL_API_URL_ERROR_MESSAGE);
+
+      // Whitespace-only must also throw
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = "   ";
+      expect(() => getPortalApiUrl()).toThrow(MissingEnvironmentVariableError);
+    });
+  });
+
+  describe("Tier 4: Real-World Scenario, Caller Auth Contract & Zero-Fabricated-Fetch Verification", () => {
+    const originalEnv = { ...process.env };
+    const originalFetch = globalThis.fetch;
+
+    beforeEach(() => {
+      delete process.env.NEXT_PUBLIC_PATIENT_API_URL;
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+      delete process.env.PORTAL_API_URL;
       delete process.env.NEXT_PUBLIC_API_URL;
       delete process.env.NEXT_PUBLIC_BASE_DOMAIN;
     });
 
     afterEach(() => {
       process.env = { ...originalEnv };
+      globalThis.fetch = originalFetch;
     });
 
-    interface DomainModule {
-      getPatientApiUrl?: () => string;
-      getPortalApiUrl?: () => string;
-      getConsoleBaseDomain?: () => string;
-      getFacilityBaseDomain?: () => string;
-    }
-
-    test("T3.1: getPatientApiUrl priority 1 — uses explicit NEXT_PUBLIC_PATIENT_API_URL and normalizes trailing /api/v1", async () => {
-      const domainModule = (await import("../src/utils/domain")) as DomainModule;
-      if (typeof domainModule.getPatientApiUrl !== "function") {
-        throw new Error("getPatientApiUrl is not yet exported from src/utils/domain.ts");
-      }
-
-      const getPatientApiUrl = domainModule.getPatientApiUrl;
-
-      process.env.NEXT_PUBLIC_PATIENT_API_URL = "https://patient-custom.clinicez.ph";
-      expect(getPatientApiUrl()).toBe("https://patient-custom.clinicez.ph/api/v1");
-
-      process.env.NEXT_PUBLIC_PATIENT_API_URL = "https://patient-custom.clinicez.ph/api/v1/";
-      expect(getPatientApiUrl()).toBe("https://patient-custom.clinicez.ph/api/v1");
-    });
-
-    test("T3.2: getPatientApiUrl priority 2 — derives patient-api subdomain from NEXT_PUBLIC_BASE_DOMAIN", async () => {
-      const domainModule = (await import("../src/utils/domain")) as DomainModule;
-      if (typeof domainModule.getPatientApiUrl !== "function") {
-        throw new Error("getPatientApiUrl is not yet exported from src/utils/domain.ts");
-      }
-
-      const getPatientApiUrl = domainModule.getPatientApiUrl;
-
-      process.env.NEXT_PUBLIC_BASE_DOMAIN = "staging.clinicez.ph";
-      expect(getPatientApiUrl()).toBe("https://patient-api.staging.clinicez.ph/api/v1");
-    });
-
-    test("T3.3: getPatientApiUrl priority 3 — localhost development fallback is http://localhost:5150/api/v1", async () => {
-      const domainModule = (await import("../src/utils/domain")) as DomainModule;
-      if (typeof domainModule.getPatientApiUrl !== "function") {
-        throw new Error("getPatientApiUrl is not yet exported from src/utils/domain.ts");
-      }
-
-      const getPatientApiUrl = domainModule.getPatientApiUrl;
-
-      // No environment variables set, running outside browser window
-      expect(getPatientApiUrl()).toBe("http://localhost:5150/api/v1");
-    });
-
-    test("T3.4: getPortalApiUrl priority 1 & fallback — handles overrides and defaults to http://localhost:5000/api/v1", async () => {
-      const domainModule = (await import("../src/utils/domain")) as DomainModule;
-      if (typeof domainModule.getPortalApiUrl !== "function") {
-        throw new Error("getPortalApiUrl is not yet exported from src/utils/domain.ts");
-      }
-
-      const getPortalApiUrl = domainModule.getPortalApiUrl;
-
-      process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal-svc.clinicez.ph";
-      expect(getPortalApiUrl()).toBe("https://portal-svc.clinicez.ph/api/v1");
-
-      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
-      process.env.NEXT_PUBLIC_API_URL = "https://portal-legacy.clinicez.ph/api/v1/";
-      expect(getPortalApiUrl()).toBe("https://portal-legacy.clinicez.ph/api/v1");
-
-      delete process.env.NEXT_PUBLIC_API_URL;
-      expect(getPortalApiUrl()).toBe("http://localhost:5000/api/v1");
-    });
-  });
-
-  describe("Tier 4: Real-World Scenario & Caller Auth Contract Verification", () => {
     test("T4.1: ProgressiveClaimCard source uses getPatientApiUrl and passes Authorization Bearer", () => {
       const claimCardPath = path.join(SRC_DIR, "components", "join", "ProgressiveClaimCard.tsx");
       const content = fs.readFileSync(claimCardPath, "utf-8");
@@ -242,6 +278,85 @@ describe("Issue #74: BFF Route Elimination & Direct API Audit", () => {
 
       expect(content).not.toContain('"/api/v1/public/join"');
       expect(content).toContain("getPortalApiUrl");
+    });
+
+    test("T4.4: ProgressiveClaimCard renders Required Action configuration error state for missing NEXT_PUBLIC_PATIENT_API_URL", async () => {
+      const React = (await import("react")).default;
+      const { renderToString } = await import("react-dom/server");
+      const { ProgressiveClaimCard } = await import("../src/components/join/ProgressiveClaimCard");
+      const { MISSING_PATIENT_API_URL_ERROR_MESSAGE } = await import("../src/utils/domain");
+
+      const html = renderToString(
+        React.createElement(ProgressiveClaimCard, {
+          state: "error",
+          errorMessage: MISSING_PATIENT_API_URL_ERROR_MESSAGE,
+        })
+      );
+
+      expect(html).toContain('data-testid="claim-card-error"');
+      expect(html).toContain('data-testid="claim-card-config-action"');
+      expect(html).toContain("Required Action: Configuration Error");
+      expect(html).toContain("NEXT_PUBLIC_PATIENT_API_URL");
+    });
+
+    test("T4.5: JoinClient & ProgressiveClaimCard resolve getPatientApiUrl before fetch (zero network requests when unset)", () => {
+      const claimCardSrc = fs.readFileSync(
+        path.join(SRC_DIR, "components", "join", "ProgressiveClaimCard.tsx"),
+        "utf-8"
+      );
+      const joinClientSrc = fs.readFileSync(
+        path.join(SRC_DIR, "components", "join", "JoinClient.tsx"),
+        "utf-8"
+      );
+
+      // ProgressiveClaimCard resolves patientApiUrl before calling fetch
+      expect(claimCardSrc.indexOf("patientApiUrl = getPatientApiUrl()")).toBeGreaterThan(-1);
+      expect(claimCardSrc.indexOf("patientApiUrl = getPatientApiUrl()")).toBeLessThan(
+        claimCardSrc.indexOf("fetch(`${patientApiUrl}/patients/claim-intake`")
+      );
+
+      // JoinClient resolves patientApiUrl before calling fetch and renders explicit alert banner
+      expect(joinClientSrc.indexOf("patientApiUrl = getPatientApiUrl()")).toBeGreaterThan(-1);
+      expect(joinClientSrc.indexOf("patientApiUrl = getPatientApiUrl()")).toBeLessThan(
+        joinClientSrc.indexOf("fetch(`${patientApiUrl}/patients/me`")
+      );
+      expect(joinClientSrc).toContain('data-testid="patient-api-config-error"');
+      expect(joinClientSrc).toContain("Required Action: Patient API Not Configured");
+    });
+
+    test("T4.6: Services (joinService, queueDisplayService, verifyGuestTeleconsult) fire ZERO fetch requests and return explicit error when Portal API env is unset", async () => {
+      let fetchCalls = 0;
+      globalThis.fetch = (async () => {
+        fetchCalls++;
+        return new Response("{}", { status: 200 });
+      }) as unknown as typeof globalThis.fetch;
+
+      const { joinService } = await import("../src/services/join.service");
+      const { queueDisplayService } = await import("../src/services/queueDisplay.service");
+      const { verifyGuestTeleconsult } = await import("../src/services/guestTeleconsult.service");
+
+      const joinRes = await joinService.validateJoinCode("METRO123");
+      expect(joinRes.success).toBe(false);
+      expect(joinRes.errorCode).toBe("CONFIGURATION_ERROR");
+      expect(joinRes.message).toContain("NEXT_PUBLIC_PORTAL_API_URL");
+
+      const queueRes = await queueDisplayService.getDisplayData({
+        tenantSlug: "acme",
+        facilitySlug: "main",
+      });
+      expect(queueRes.success).toBe(false);
+      expect(queueRes.message).toContain("NEXT_PUBLIC_PORTAL_API_URL");
+
+      const teleconsultRes = await verifyGuestTeleconsult({
+        inviteToken: "INV-123",
+        dateOfBirth: "1990-01-01",
+        otp: "123456",
+      });
+      expect(teleconsultRes.status).toBe(500);
+      expect(teleconsultRes.body.errorCode).toBe("CONFIGURATION_ERROR");
+      expect(teleconsultRes.body.message).toContain("NEXT_PUBLIC_PORTAL_API_URL");
+
+      expect(fetchCalls).toBe(0);
     });
   });
 });
