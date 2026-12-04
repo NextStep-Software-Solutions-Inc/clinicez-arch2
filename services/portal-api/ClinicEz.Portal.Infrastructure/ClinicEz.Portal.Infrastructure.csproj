@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ClinicEz.Portal.Application\ClinicEz.Portal.Application.csproj" />
+    <InternalsVisibleTo Include="ClinicEz.Portal.Tests" />
   </ItemGroup>
 
   <ItemGroup>

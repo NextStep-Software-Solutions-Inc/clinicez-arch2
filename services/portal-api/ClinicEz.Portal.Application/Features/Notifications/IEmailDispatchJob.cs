@@ -1,3 +1,7 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interoperability;
 
 namespace ClinicEz.Portal.Application.Features.Notifications;
@@ -8,4 +12,7 @@ namespace ClinicEz.Portal.Application.Features.Notifications;
 public interface IEmailDispatchJob
 {
     Task SendEmailAsync(NotificationEmailRequestedPayload payload, Guid correlationId, CancellationToken ct);
+
+    Task SendEmailAsync(NotificationEmailRequestedPayload payload, Guid correlationId, Party? replyTo, CancellationToken ct) =>
+        SendEmailAsync(payload, correlationId, ct);
 }

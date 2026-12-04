@@ -4484,6 +4484,16 @@ export const clinicService = {
     return clinicApiClient.post<ConsultationRecord>(`/consultations/${id}/sign`, payload);
   },
 
+  async emailConsultationDocuments(
+    consultationId: string,
+    options?: { wet?: boolean; idempotencyKey?: string }
+  ) {
+    return clinicApiClient.post<EmailDocumentsResponse>(
+      `/consultations/${consultationId}/email-documents`,
+      options ?? {}
+    );
+  },
+
   // PhilHealth Konsulta (Yakap) Statutory Claim Readiness
   async validateConsultationYakapReadiness(consultationId: string) {
     return clinicApiClient.get<YakapClaimReadinessDto>(`/consultations/${consultationId}/yakap-readiness`);
@@ -4516,6 +4526,16 @@ export const clinicService = {
   getPrescriptionSlipPdfByNumberUrl(prescriptionNumber: string, options?: { wet?: boolean }) {
     const qs = options?.wet !== undefined ? `?wet=${options.wet ? 'true' : 'false'}` : '';
     return clinicApiUrl(`/prescriptions/by-number/${encodeURIComponent(prescriptionNumber)}/slip-pdf${qs}`);
+  },
+
+  async emailPrescriptionSlip(
+    consultationId: string,
+    options?: { wet?: boolean; idempotencyKey?: string }
+  ) {
+    return clinicApiClient.post<EmailDocumentsResponse>(
+      `/prescriptions/${consultationId}/email`,
+      options ?? {}
+    );
   },
 
   // ICD-10 Search
@@ -4764,6 +4784,16 @@ export const clinicService = {
   getLabOrderSlipPdfUrl(orderId: string, options?: { wet?: boolean }) {
     const qs = options?.wet !== undefined ? `?wet=${options.wet ? 'true' : 'false'}` : '';
     return clinicApiUrl(`/lab-orders/${orderId}/slip-pdf${qs}`);
+  },
+
+  async emailLabOrderDocument(
+    orderId: string,
+    payload: { documentKind: 'Requisition' | 'Report'; wet?: boolean; idempotencyKey?: string }
+  ) {
+    return clinicApiClient.post<EmailDocumentsResponse>(
+      `/lab-orders/${orderId}/email`,
+      payload
+    );
   },
 
   // Interop: patient share-token import (scan-to-fetch)
@@ -5633,6 +5663,16 @@ export const clinicService = {
     return clinicApiUrl(`/documents/medical-certificates/${id}/pdf${qs}`);
   },
 
+  async emailMedicalCertificate(
+    id: string,
+    options?: { wet?: boolean; idempotencyKey?: string }
+  ) {
+    return clinicApiClient.post<EmailDocumentsResponse>(
+      `/documents/medical-certificates/${id}/email`,
+      options ?? {}
+    );
+  },
+
   async issueReferralLetter(payload: {
     patientId: string;
     patientName: string;
@@ -5669,6 +5709,16 @@ export const clinicService = {
   getReferralLetterPdfUrl(id: string, options?: { wet?: boolean }) {
     const qs = options?.wet !== undefined ? `?wet=${options.wet ? 'true' : 'false'}` : '';
     return clinicApiUrl(`/documents/referrals/${id}/pdf${qs}`);
+  },
+
+  async emailReferralLetter(
+    id: string,
+    options?: { wet?: boolean; idempotencyKey?: string }
+  ) {
+    return clinicApiClient.post<EmailDocumentsResponse>(
+      `/documents/referrals/${id}/email`,
+      options ?? {}
+    );
   },
 
   getPatientVitalsPdfUrl(
@@ -6661,6 +6711,23 @@ export interface LabOrderSlipData {
   items: { testName: string; category: string; instructions?: string }[];
   publicUploadUrl: string;
   qrPayload: string;
+  patientEmail?: string | null;
+}
+
+export interface EmailedDocumentSummary {
+  documentType: 'Prescription' | 'MedicalCertificate' | 'ReferralLetter' | 'LabRequisition' | 'LabReport' | string;
+  documentId: string;
+  referenceNumber: string;
+  fileName: string;
+  sizeBytes: number;
+}
+
+export interface EmailDocumentsResponse {
+  correlationId: string;
+  recipientEmail: string;
+  attachmentCount: number;
+  documents: EmailedDocumentSummary[];
+  warnings?: string[] | null;
 }
 
 export interface PrescriptionSlipItem {
@@ -6718,6 +6785,7 @@ export interface PrescriptionSlipData {
   dispenseNotes?: string;
   /** Where the prescription stands at the pharmacy, as last reported by it. */
   pharmacyStatus?: RxPharmacyStatus | null;
+  patientEmail?: string | null;
 }
 
 export type RxStage = 'Issued' | 'Accepted' | 'PartiallyAccepted' | 'Rejected' | 'Dispensed' | 'ExternalDispensed';

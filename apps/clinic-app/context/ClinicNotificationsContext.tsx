@@ -37,6 +37,8 @@ export interface ClinicNotificationsContextValue {
   refreshing: boolean;
   error: string | null;
   refresh: () => Promise<void>;
+  /** Schedules lightweight one-shot checks (4s, 12s) so async callbacks like document emails surface promptly. */
+  scheduleFastCheck: () => void;
   markAsRead: (id: string) => Promise<boolean>;
   markAllAsRead: () => Promise<void>;
   isDrawerOpen: boolean;
@@ -108,6 +110,12 @@ export function useClinicNotificationsStore(
   const scopeGenerationRef = useRef<number>(0);
   const fetchSeqRef = useRef<number>(0);
   const mutationSeqRef = useRef<number>(0);
+  const fastCheckTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  const clearFastCheckTimers = useCallback(() => {
+    fastCheckTimersRef.current.forEach((t) => clearTimeout(t));
+    fastCheckTimersRef.current = [];
+  }, []);
 
   const openDrawer = useCallback(() => {
     setIsDrawerOpen(true);
@@ -126,6 +134,7 @@ export function useClinicNotificationsStore(
       mutationSeqRef.current += 1;
       seenNotificationIdsRef.current = new Set();
       inFlightReadIdsRef.current = new Set();
+      clearFastCheckTimers();
       isFirstLoadRef.current = true;
       hasAttemptedLoadRef.current = false;
       notificationsRef.current = [];
@@ -183,7 +192,7 @@ export function useClinicNotificationsStore(
       const newHasStat =
         res.hasStatAlert ?? items.some((n) => !n.isRead && n.urgency === 'Stat');
 
-      // Play STAT audio/vibration chime once per unseen unread STAT notification after initial baseline
+      // Play STAT audio/vibration chime and surface unseen document email delivery callbacks after initial baseline
       if (!isFirstLoadRef.current) {
         const hasNewStatAlert = items.some(
           (n) =>
@@ -199,6 +208,21 @@ export function useClinicNotificationsStore(
           }
           if (activeSettings?.enableStatVibrationAlert !== false) {
             triggerStatVibration();
+          }
+        }
+
+        const newDocEmailNotifications = items.filter(
+          (n) =>
+            !n.isRead &&
+            n.sourceType === 'DocumentEmail' &&
+            !seenNotificationIdsRef.current.has(n.id)
+        );
+
+        for (const docNotif of newDocEmailNotifications) {
+          if (docNotif.urgency === 'Urgent' || docNotif.urgency === 'Stat') {
+            notify.error(docNotif.body || docNotif.title);
+          } else {
+            notify.success(docNotif.body || docNotif.title);
           }
         }
       }
@@ -231,6 +255,26 @@ export function useClinicNotificationsStore(
       }
     }
   }, [enabled, isAuthenticated]);
+
+  const scheduleFastCheck = useCallback(() => {
+    if (!enabled || !isAuthenticated) return;
+    clearFastCheckTimers();
+    const generation = scopeGenerationRef.current;
+    const delays = [4_000, 12_000];
+    fastCheckTimersRef.current = delays.map((delayMs) =>
+      setTimeout(() => {
+        if (generation === scopeGenerationRef.current) {
+          void refresh();
+        }
+      }, delayMs)
+    );
+  }, [enabled, isAuthenticated, clearFastCheckTimers, refresh]);
+
+  useEffect(() => {
+    return () => {
+      clearFastCheckTimers();
+    };
+  }, [clearFastCheckTimers]);
 
   const markAsRead = useCallback(async (id: string): Promise<boolean> => {
     if (!enabled) return false;
@@ -445,6 +489,7 @@ export function useClinicNotificationsStore(
       refreshing,
       error,
       refresh,
+      scheduleFastCheck,
       markAsRead,
       markAllAsRead,
       isDrawerOpen,
@@ -460,6 +505,7 @@ export function useClinicNotificationsStore(
       refreshing,
       error,
       refresh,
+      scheduleFastCheck,
       markAsRead,
       markAllAsRead,
       isDrawerOpen,

@@ -128,8 +128,10 @@ public static class InteropTypes
     /// <summary>Billing -> requesting facility and portal. Payload: <c>BillingInvoiceVoidedPayload</c> (void of an unpaid invoice, or refund of a paid one).</summary>
     public const string BillingInvoiceVoided = "billing.invoice.voided";
 
-    // Notifications (any facility -> portal mail)
+    // Notifications (any facility -> portal mail, and portal -> facility delivery status callback)
     public const string NotificationEmailRequested = "notification.email.requested";
+    /// <summary>Portal -> requesting facility. Payload: <c>NotificationEmailStatusPayload</c> (async delivery result: Sent or Failed).</summary>
+    public const string NotificationEmailStatus = "notification.email.status";
 
     // PhilHealth YAKAP 2.0 Submissions (Portal <-> Clinic request/reply through the hub)
     /// <summary>Portal -> clinic. Payload: <c>YakapSubmissionRequestedPayload</c>. Reply type: <see cref="YakapSubmissionResponded"/>.</summary>

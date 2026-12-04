@@ -17,6 +17,14 @@ import { pickLabResultDocument, type PickedDocumentResult } from '../../utils/do
 import { filterPhilHealthSexLabels } from '../../utils/philhealthSex';
 import { stripMarkdownSingleLine } from '../../utils/markdown';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
+import { useIsolatedActionState } from '../../hooks/useIsolatedActionState';
+import { useOptionalClinicNotificationsContext } from '@context/ClinicNotificationsContext';
+import {
+  announceEmailQueued,
+  hasPatientEmailOnFile,
+  NO_PATIENT_EMAIL_NOTICE,
+  NO_PATIENT_EMAIL_TOOLTIP,
+} from '../../utils/documentEmailFeedback';
 import {
   PatientSummarySpine,
   reconcileChartWithPatient,
@@ -290,6 +298,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     return !isNaN(parsed) && parsed > 0 ? parsed : undefined;
   }, [rawRouteTooth]);
   const { letterhead, rooms = [], accreditationNumber } = useClinic();
+  const notifications = useOptionalClinicNotificationsContext();
+  const { isBusy: isDocEmailBusy, runAction: runDocEmailAction } = useIsolatedActionState();
   const hasPhilHealthAccreditation = Boolean(accreditationNumber && accreditationNumber.trim());
   const { currentName, staff: staffList, current: currentStaff } = useStaff();
   const { user: authUser } = useAuth();
@@ -3141,30 +3151,85 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
               </View>
             </ScrollView>
 
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
-              {selectedSlip?.orderId && (
-                <Button
-                  title="Download Official Requisition PDF"
-                  variant="success"
-                  size="md"
-                  icon="download"
-                  onPress={async () => {
-                    const url = clinicService.getLabOrderSlipPdfUrl(selectedSlip.orderId);
-                    try {
-                      if (!(await openDocument(url))) throw new Error('Could not open the document');
-                    } catch {
-                      Alert.alert('Download Error', 'Could not open requisition slip PDF. Please check connection and try again.');
-                    }
-                  }}
-                />
-              )}
-              <Button
-                title="Close"
-                variant="secondary"
-                size="md"
-                onPress={() => setSlipModalVisible(false)}
-              />
-            </View>
+            {(() => {
+              const slipEmail = selectedSlip?.patientEmail ?? selectedPatient?.email ?? null;
+              const hasSlipEmail = hasPatientEmailOnFile(slipEmail);
+              const emailKey = `patients-email-lab-slip-${selectedSlip?.orderId ?? ''}`;
+              return (
+                <>
+                  {!hasSlipEmail ? (
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: theme.spacing.sm,
+                        backgroundColor: theme.colors.warningBg,
+                        borderColor: theme.colors.warningBorder,
+                        borderWidth: theme.sizes.borderWidth,
+                        borderRadius: theme.radii.md,
+                        padding: theme.spacing.sm,
+                        marginTop: theme.spacing.sm,
+                      }}
+                      testID="patients-lab-slip-no-email-notice"
+                    >
+                      <Icon name="alert" size={theme.sizes.iconSm} color={theme.colors.warningText} />
+                      <ThemedText variant="caption" color={theme.colors.warningText} style={{ flex: 1 }}>
+                        {NO_PATIENT_EMAIL_NOTICE}
+                      </ThemedText>
+                    </View>
+                  ) : null}
+
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
+                    {selectedSlip?.orderId && (
+                      <>
+                        <Button
+                          title="Send Copy via Email"
+                          variant="ghost"
+                          size="md"
+                          icon="mail"
+                          testID="email-lab-slip-modal-btn"
+                          loading={isDocEmailBusy(emailKey)}
+                          disabled={!hasSlipEmail || isDocEmailBusy(emailKey)}
+                          tooltip={!hasSlipEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                          onPress={() => {
+                            void runDocEmailAction(emailKey, async () => {
+                              const [res, err] = await clinicService.emailLabOrderDocument(selectedSlip.orderId, {
+                                documentKind: 'Requisition',
+                              });
+                              if (err || !res) {
+                                notify.error(err?.message || 'Failed to queue laboratory requisition email.');
+                                return;
+                              }
+                              announceEmailQueued(res, notifications?.scheduleFastCheck);
+                            });
+                          }}
+                        />
+                        <Button
+                          title="Download Official Requisition PDF"
+                          variant="success"
+                          size="md"
+                          icon="download"
+                          onPress={async () => {
+                            const url = clinicService.getLabOrderSlipPdfUrl(selectedSlip.orderId);
+                            try {
+                              if (!(await openDocument(url))) throw new Error('Could not open the document');
+                            } catch {
+                              Alert.alert('Download Error', 'Could not open requisition slip PDF. Please check connection and try again.');
+                            }
+                          }}
+                        />
+                      </>
+                    )}
+                    <Button
+                      title="Close"
+                      variant="secondary"
+                      size="md"
+                      onPress={() => setSlipModalVisible(false)}
+                    />
+                  </View>
+                </>
+              );
+            })()}
           </View>
         </View>
       </Modal>
@@ -3306,6 +3371,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         visible={rxSlipModalVisible}
         onClose={() => setRxSlipModalVisible(false)}
         slip={selectedRxSlip}
+        patientEmail={selectedPatient?.email}
         onOpenExternalDispense={() => {
           setRxSlipModalVisible(false);
           setExternalDispenseModalVisible(true);

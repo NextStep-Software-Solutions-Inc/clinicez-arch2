@@ -91,15 +91,7 @@ public sealed class SmtpEmailSender(
 
         var defaultReplyTo = (await settingsService.GetSettingValueAsync("Mailer:SmtpReplyTo", string.Empty, cancellationToken))?.Trim();
 
-        var mime = new MimeMessage();
-        mime.From.Add(new MailboxAddress(DisplayName(fromName, message), fromEmail));
-        mime.To.Add(MailboxAddress.Parse(message.To));
-
-        var replyTo = message.ReplyTo ?? defaultReplyTo;
-        if (!string.IsNullOrWhiteSpace(replyTo)) mime.ReplyTo.Add(MailboxAddress.Parse(replyTo));
-
-        mime.Subject = message.Subject;
-        mime.Body = new BodyBuilder { HtmlBody = message.HtmlBody, TextBody = message.TextBody }.ToMessageBody();
+        var mime = BuildMimeMessage(fromName, fromEmail, defaultReplyTo, message);
 
         using var client = new SmtpClient();
         client.CheckCertificateRevocation = false;
@@ -131,6 +123,31 @@ public sealed class SmtpEmailSender(
         }
     }
 
+    internal static MimeMessage BuildMimeMessage(string fromName, string fromEmail, string? defaultReplyTo, EmailMessage message)
+    {
+        var mime = new MimeMessage();
+        mime.From.Add(new MailboxAddress(DisplayName(fromName, message), fromEmail));
+        mime.To.Add(MailboxAddress.Parse(message.To));
+
+        var replyTo = message.ReplyTo ?? defaultReplyTo;
+        if (!string.IsNullOrWhiteSpace(replyTo)) mime.ReplyTo.Add(MailboxAddress.Parse(replyTo));
+
+        mime.Subject = message.Subject;
+        var bodyBuilder = new BodyBuilder { HtmlBody = message.HtmlBody, TextBody = message.TextBody };
+        if (message.Attachments is { Count: > 0 })
+        {
+            foreach (var attachment in message.Attachments)
+            {
+                bodyBuilder.Attachments.Add(
+                    attachment.FileName,
+                    attachment.Content,
+                    ContentType.Parse(attachment.ContentType));
+            }
+        }
+        mime.Body = bodyBuilder.ToMessageBody();
+        return mime;
+    }
+
     private static string DisplayName(string fromName, EmailMessage message) =>
         string.IsNullOrWhiteSpace(message.FromDisplayName) ? fromName : $"{message.FromDisplayName} (via {fromName})";
 
@@ -148,9 +165,12 @@ public sealed class LogEmailSender(ILogger<LogEmailSender> logger) : IEmailSende
 {
     public Task SendAsync(EmailMessage message, CancellationToken cancellationToken)
     {
+        var attachmentSummary = message.Attachments is { Count: > 0 }
+            ? string.Join(", ", message.Attachments.Select(a => $"{a.FileName} ({a.ContentType}, {a.Content.Length} B)"))
+            : "none";
         logger.LogInformation(
-            "[Smtp:Mode=Log] Email not sent. To: {To}; Subject: {Subject}; From: {From}; ReplyTo: {ReplyTo}\n{Body}",
-            message.To, message.Subject, message.FromDisplayName, message.ReplyTo, message.TextBody);
+            "[Smtp:Mode=Log] Email not sent. To: {To}; Subject: {Subject}; From: {From}; ReplyTo: {ReplyTo}; Attachments: {Attachments}\n{Body}",
+            message.To, message.Subject, message.FromDisplayName, message.ReplyTo, attachmentSummary, message.TextBody);
         return Task.CompletedTask;
     }
 }

@@ -68,7 +68,7 @@ public static class AuditRequestMetadataRegistry
             Severity = severity,
             SeverityResolver = CreateSeverityResolver(type, name, severity),
             TargetEntityType = targetEntity,
-            TargetEntityIdGetter = CreatePropertyGetter(type, "Id", "LogIds", "HealthScreeningId", "InvoiceId", "PatientId", "AppointmentId", "ConsultationId", "QueueItemId", "StaffId", "RoleId", "RoomId", "NotificationId", "ResultId", "AllergyId", "TransmittalId", "LeaveId", "TemplateId", "PrescriptionItemId", "LabOrderId", "OrderId", "Token"),
+            TargetEntityIdGetter = CreatePropertyGetter(type, "Id", "DocumentId", "LogIds", "HealthScreeningId", "InvoiceId", "PatientId", "AppointmentId", "ConsultationId", "QueueItemId", "StaffId", "RoleId", "RoomId", "NotificationId", "ResultId", "AllergyId", "TransmittalId", "LeaveId", "TemplateId", "PrescriptionItemId", "LabOrderId", "OrderId", "Token"),
             ResponseIdGetter = ExtractResponseId,
             PatientIdGetter = CreateGuidPropertyGetter(type, "PatientId"),
             PatientNameGetter = CreateStringPropertyGetter(type, "PatientName"),
@@ -400,6 +400,10 @@ public static class AuditRequestMetadataRegistry
                 return (ClinicAuditCategories.Clinical, "clinical.medical_certificate.issued", ClinicAuditSeverities.Routine, "MedicalCertificate", "Issued authenticated clinical medical certificate");
             case "IssueReferralLetterCommand":
                 return (ClinicAuditCategories.Clinical, "clinical.referral_letter.issued", ClinicAuditSeverities.Routine, "ReferralLetter", "Issued clinical specialist referral letter");
+            case "EmailConsultationDocumentsCommand":
+                return (ClinicAuditCategories.Clinical, "clinical.consultation.documents_emailed", ClinicAuditSeverities.Routine, "ConsultationEncounter", "Queued signed consultation documents for patient email delivery");
+            case "EmailDocumentCopyCommand":
+                return (ClinicAuditCategories.Clinical, "clinical.document.copy_emailed", ClinicAuditSeverities.Routine, "ClinicalDocument", "Queued signed clinical document copy for patient email delivery");
             case "UploadRecordAttachmentCommand":
                 return (ClinicAuditCategories.Clinical, "clinical.record_attachment.uploaded", ClinicAuditSeverities.Routine, "RecordAttachment", "Uploaded document/film to patient medical chart");
             case "UploadAndEncryptRecordAttachmentCommand":

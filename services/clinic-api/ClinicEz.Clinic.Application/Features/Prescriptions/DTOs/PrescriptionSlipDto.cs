@@ -53,7 +53,8 @@ public record PrescriptionSlipDto(
     string? DispenseNotes,
     RxPharmacyStatusDto? PharmacyStatus = null,
     DateOnly? PatientDateOfBirth = null,
-    Guid? DoctorId = null
+    Guid? DoctorId = null,
+    string? PatientEmail = null
 );
 
 public record PublicRxVerificationInfoDto(

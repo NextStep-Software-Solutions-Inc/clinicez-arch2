@@ -15,11 +15,20 @@ import { LabOrderStageChip } from '../interop/InteropBadges';
 import { PERMISSIONS } from '../../constants/permissions';
 import { useAuth, usePermission } from '../../context/AuthContext';
 import { useStaff } from '../../context/StaffContext';
+import { useOptionalClinicNotificationsContext } from '../../context/ClinicNotificationsContext';
+import { useIsolatedActionState } from '../../hooks/useIsolatedActionState';
 import { groupLabAnalyteTrends } from '@shared/safe';
 import type {
   ClinicPatient,
   ClinicLabOrderRecord,
+  LabOrderSlipData,
 } from '../../services/clinicService';
+import {
+  announceEmailQueued,
+  hasPatientEmailOnFile,
+  NO_PATIENT_EMAIL_TOOLTIP,
+} from '../../utils/documentEmailFeedback';
+import LabDocumentPreviewModal from './LabDocumentPreviewModal';
 
 export interface DiagnosticLabTabProps {
   patient?: ClinicPatient | null;
@@ -166,6 +175,15 @@ export default function DiagnosticLabTab({
   const [targetPanicOrder, setTargetPanicOrder] = useState<any | null>(null);
   const [readbackNotes, setReadbackNotes] = useState('');
   const [submittingPanic, setSubmittingPanic] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<{
+    kind: 'Requisition' | 'Report';
+    order: ClinicLabOrderRecord;
+    slip?: LabOrderSlipData | null;
+  } | null>(null);
+  const notifications = useOptionalClinicNotificationsContext();
+  const { isBusy, runAction } = useIsolatedActionState();
+  const patientEmail = patient?.email ?? null;
+  const hasEmail = hasPatientEmailOnFile(patientEmail);
 
   // Critical panic values requiring acknowledgment
   const activePanicOrders = useMemo(() => {
@@ -217,15 +235,25 @@ export default function DiagnosticLabTab({
     } else if (onViewLabSlip) {
       onViewLabSlip(order.id);
     } else {
-      const url = clinicService.getLabOrderSlipPdfUrl(order.id);
-      try {
-        if (!(await openDocument(url))) {
-          throw new Error('Could not open requisition slip');
-        }
-      } catch (err: any) {
-        notify.error(err?.message || 'Unable to open laboratory requisition slip.');
-      }
+      const [slip] = await clinicService.getLabOrderSlip(order.id);
+      setPreviewDoc({ kind: 'Requisition', order, slip: slip ?? null });
     }
+  };
+
+  const handleOpenReportPreview = (order: ClinicLabOrderRecord) => {
+    setPreviewDoc({ kind: 'Report', order, slip: null });
+  };
+
+  const handleEmailLabDocument = (order: ClinicLabOrderRecord, documentKind: 'Requisition' | 'Report') => {
+    if (!hasEmail) return;
+    void runAction(`email-lab-${documentKind}-${order.id}`, async () => {
+      const [res, err] = await clinicService.emailLabOrderDocument(order.id, { documentKind });
+      if (err || !res) {
+        notify.error(err?.message || 'Failed to queue diagnostic document email.');
+        return;
+      }
+      announceEmailQueued(res, notifications?.scheduleFastCheck);
+    });
   };
 
   const handleAttachAction = (orderId: string) => {
@@ -515,6 +543,31 @@ export default function DiagnosticLabTab({
                     onPress={() => handleSlipAction(order)}
                   />
 
+                  {isCompleted && order.isSigned !== false && order.status !== 'Draft' && order.status !== 'Cancelled' ? (
+                    <Button
+                      testID={`view-lab-report-${order.id}`}
+                      variant="outline"
+                      size="xs"
+                      icon="file"
+                      title="PDF report"
+                      onPress={() => handleOpenReportPreview(order)}
+                    />
+                  ) : null}
+
+                  {order.isSigned !== false && order.status !== 'Draft' && order.status !== 'Cancelled' ? (
+                    <Button
+                      testID={`email-lab-order-${order.id}`}
+                      variant="ghost"
+                      size="xs"
+                      icon="mail"
+                      title="Send Copy via Email"
+                      loading={isBusy(`email-lab-${isCompleted ? 'Report' : 'Requisition'}-${order.id}`)}
+                      disabled={!hasEmail || isBusy(`email-lab-${isCompleted ? 'Report' : 'Requisition'}-${order.id}`)}
+                      tooltip={!hasEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                      onPress={() => handleEmailLabDocument(order, isCompleted ? 'Report' : 'Requisition')}
+                    />
+                  ) : null}
+
                   {!isCompleted && order.status !== 'Cancelled' ? (
                     <Button
                       testID={`attach-external-result-${order.id}`}
@@ -620,6 +673,16 @@ export default function DiagnosticLabTab({
           setTargetAttachOrderId(null);
           onRefreshChart?.();
         }}
+      />
+
+      {/* Pre-Download Diagnostic Requisition / Lab Report Preview Modal */}
+      <LabDocumentPreviewModal
+        visible={Boolean(previewDoc)}
+        onClose={() => setPreviewDoc(null)}
+        documentKind={previewDoc?.kind ?? 'Requisition'}
+        order={previewDoc?.order ?? null}
+        slip={previewDoc?.slip ?? null}
+        patientEmail={patientEmail}
       />
     </ScrollView>
   );
