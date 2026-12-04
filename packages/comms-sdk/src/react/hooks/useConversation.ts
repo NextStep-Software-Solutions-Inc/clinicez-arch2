@@ -20,33 +20,75 @@ export function useConversation(
     staffId
   } = useCommsContext();
 
-  const [conversation, setConversation] = useState<ConversationDto | null>(null);
-  const [messages, setMessages] = useState<MessageDto[]>(() =>
-    conversationId ? store.getMessages(conversationId) : []
-  );
+  const activeConversationIdRef = useRef<string | null>(conversationId);
+  activeConversationIdRef.current = conversationId;
+
+  const [conversationState, setConversationState] = useState<{
+    convId: string | null;
+    dto: ConversationDto | null;
+  }>({ convId: conversationId, dto: null });
+  const [messagesState, setMessagesState] = useState<{
+    convId: string | null;
+    items: MessageDto[];
+  }>(() => ({
+    convId: conversationId,
+    items: conversationId ? store.getMessages(conversationId) : []
+  }));
   const [participants, setParticipants] = useState<ParticipantDto[]>([]);
   const [typingParticipants, setTypingParticipants] = useState<TypingParticipant[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(() =>
-    Boolean(conversationId && store.getMessages(conversationId).length === 0)
-  );
+  const [loadingState, setLoadingState] = useState<{
+    convId: string | null;
+    loading: boolean;
+  }>(() => ({
+    convId: conversationId,
+    loading: Boolean(conversationId && store.getMessages(conversationId).length === 0)
+  }));
   const [isLoadingEarlier, setIsLoadingEarlier] = useState<boolean>(false);
   const [hasEarlierMessages, setHasEarlierMessages] = useState<boolean>(false);
   const [error, setError] = useState<Error | null>(null);
+
+  const conversation =
+    conversationState.convId === conversationId ? conversationState.dto : null;
+  const messages =
+    messagesState.convId === conversationId
+      ? messagesState.items
+      : conversationId
+        ? store.getMessages(conversationId)
+        : [];
+  const isLoading =
+    loadingState.convId === conversationId
+      ? loadingState.loading
+      : Boolean(conversationId && messages.length === 0);
 
   const typingTimeoutRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const oldestCursorRef = useRef<number | null>(null);
   const isLoadingEarlierRef = useRef<boolean>(false);
   const initialPageLoadedForRef = useRef<string | null>(null);
+  const prevConversationIdRef = useRef<string | null>(conversationId);
   const PAGE_SIZE = 30;
 
-  // Reset pagination cursors when switching conversations
+  // Reset pagination cursors and synchronously align state when switching conversations in-place
   useEffect(() => {
     oldestCursorRef.current = null;
     isLoadingEarlierRef.current = false;
     initialPageLoadedForRef.current = null;
     setHasEarlierMessages(false);
     setIsLoadingEarlier(false);
-  }, [conversationId]);
+
+    if (prevConversationIdRef.current !== conversationId) {
+      prevConversationIdRef.current = conversationId;
+      const cached = conversationId ? [...store.getMessages(conversationId)] : [];
+      setConversationState({ convId: conversationId, dto: null });
+      setMessagesState({ convId: conversationId, items: cached });
+      setLoadingState({
+        convId: conversationId,
+        loading: Boolean(conversationId && cached.length === 0)
+      });
+      setParticipants([]);
+      setTypingParticipants([]);
+      setError(null);
+    }
+  }, [conversationId, store]);
 
   const fetchCursorPage = useCallback(
     async (
@@ -82,21 +124,25 @@ export function useConversation(
   );
 
   const refresh = useCallback(async (): Promise<void> => {
-    if (!conversationId) return;
+    const targetConvId = conversationId;
+    if (!targetConvId) return;
     try {
-      const current = store.getMessages(conversationId);
+      const current = store.getMessages(targetConvId);
       const maxSeq = current.reduce((max, m) => Math.max(max, m.seq), 0);
 
       // On first load of a thread, fetch only the most recent cursor page (30 latest messages)
       // so deep conversations stay instant and memory-bounded.
-      if (maxSeq === 0 && initialPageLoadedForRef.current !== conversationId && baseUrl) {
+      if (maxSeq === 0 && initialPageLoadedForRef.current !== targetConvId && baseUrl) {
         try {
-          const page = await fetchCursorPage(conversationId, null, PAGE_SIZE);
+          const page = await fetchCursorPage(targetConvId, null, PAGE_SIZE);
           if (page) {
-            initialPageLoadedForRef.current = conversationId;
             if (page.items.length > 0) {
-              store.mergeMessages(conversationId, page.items);
+              store.mergeMessages(targetConvId, page.items);
             }
+            if (activeConversationIdRef.current !== targetConvId) {
+              return;
+            }
+            initialPageLoadedForRef.current = targetConvId;
             oldestCursorRef.current =
               page.nextBeforeSeq ?? (page.items.length > 0 ? page.items[0].seq : null);
             setHasEarlierMessages(page.hasMore);
@@ -108,27 +154,31 @@ export function useConversation(
         }
       }
 
-      const missed = await client.getMessagesAfterSeq(conversationId, maxSeq);
+      const missed = await client.getMessagesAfterSeq(targetConvId, maxSeq);
       if (Array.isArray(missed) && missed.length > 0) {
-        store.mergeMessages(conversationId, missed);
+        store.mergeMessages(targetConvId, missed);
+      }
+      if (activeConversationIdRef.current !== targetConvId) {
+        return;
       }
       setError(null);
     } catch (err: any) {
       console.warn('refresh messages error:', err);
     } finally {
-      setIsLoading(false);
+      if (activeConversationIdRef.current === targetConvId) {
+        setLoadingState({ convId: targetConvId, loading: false });
+      }
     }
   }, [baseUrl, client, conversationId, fetchCursorPage, store]);
 
   const refreshRef = useRef(refresh);
-  useEffect(() => {
-    refreshRef.current = refresh;
-  }, [refresh]);
+  refreshRef.current = refresh;
 
   // Fetch conversation metadata from server if baseUrl is present
   useEffect(() => {
-    if (!conversationId) {
-      setConversation(null);
+    const targetConvId = conversationId;
+    if (!targetConvId) {
+      setConversationState({ convId: null, dto: null });
       return;
     }
 
@@ -138,7 +188,7 @@ export function useConversation(
       try {
         const cleanBase = baseUrl.replace(/\/$/, '');
         const headers = await resolveCommsAuthHeaders(activeTicket, refreshTicket);
-        const url = `${cleanBase}/api/v1/comms/conversations/${conversationId}`;
+        const url = `${cleanBase}/api/v1/comms/conversations/${targetConvId}`;
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = controller ? setTimeout(() => controller.abort(), 4000) : null;
         try {
@@ -149,8 +199,8 @@ export function useConversation(
           });
           if (res.ok) {
             const data: ConversationDto = await res.json();
-            if (isMounted) {
-              setConversation(data);
+            if (isMounted && activeConversationIdRef.current === targetConvId) {
+              setConversationState({ convId: targetConvId, dto: data });
               if (data.participants && Array.isArray(data.participants)) {
                 setParticipants(data.participants);
               }
@@ -184,7 +234,11 @@ export function useConversation(
           : undefined;
       const lastReadMessageId = explicitMsgId ?? latestServerMsg?.messageId ?? null;
 
-      setConversation((prev) => (prev ? { ...prev, unreadCount: 0 } : prev));
+      setConversationState((prev) =>
+        prev.convId === conversationId && prev.dto
+          ? { convId: conversationId, dto: { ...prev.dto, unreadCount: 0 } }
+          : prev
+      );
       client.events.emit('conversationUpdated', {
         id: conversationId,
         unreadCount: 0
@@ -232,8 +286,8 @@ export function useConversation(
   // Room subscription retain/release, initial message load, and mark-as-read on mount
   useEffect(() => {
     if (!conversationId) {
-      setMessages([]);
-      setIsLoading(false);
+      setMessagesState({ convId: null, items: [] });
+      setLoadingState({ convId: null, loading: false });
       return;
     }
 
@@ -296,7 +350,8 @@ export function useConversation(
     if (!conversationId) return;
 
     const unsub = store.subscribe(() => {
-      setMessages([...store.getMessages(conversationId)]);
+      if (activeConversationIdRef.current !== conversationId) return;
+      setMessagesState({ convId: conversationId, items: [...store.getMessages(conversationId)] });
     });
 
     return () => {
@@ -335,7 +390,10 @@ export function useConversation(
     const unsubConvUpdated = client.events.on('conversationUpdated', (conv) => {
       const targetId = conv.id || (conv as { conversationId?: string }).conversationId;
       if (targetId !== conversationId) return;
-      setConversation((prev) => (prev ? { ...prev, ...conv, id: prev.id } : conv));
+      setConversationState((prev) => ({
+        convId: conversationId,
+        dto: prev.convId === conversationId && prev.dto ? { ...prev.dto, ...conv, id: prev.dto.id } : conv
+      }));
       if (Array.isArray(conv.participants)) {
         setParticipants(conv.participants);
       }
@@ -364,21 +422,24 @@ export function useConversation(
 
     const unsubThreadState = client.events.on('threadStateChanged', (payload) => {
       if (payload.conversationId !== conversationId) return;
-      setConversation((prev) => {
-        if (!prev) return prev;
+      setConversationState((prev) => {
+        if (prev.convId !== conversationId || !prev.dto) return prev;
         const isTerminal = TERMINAL_CONVERSATION_STATUSES.has(payload.newStatus);
         return {
-          ...prev,
-          status: payload.newStatus,
-          triageDisposition:
-            payload.disposition !== undefined ? payload.disposition : prev.triageDisposition,
-          assignedStaffId:
-            payload.assignedStaffId !== undefined ? payload.assignedStaffId : prev.assignedStaffId,
-          assignedStaffName:
-            payload.assignedStaffName !== undefined
-              ? payload.assignedStaffName
-              : prev.assignedStaffName,
-          closedAtUtc: isTerminal ? (prev.closedAtUtc ?? new Date().toISOString()) : null,
+          convId: conversationId,
+          dto: {
+            ...prev.dto,
+            status: payload.newStatus,
+            triageDisposition:
+              payload.disposition !== undefined ? payload.disposition : prev.dto.triageDisposition,
+            assignedStaffId:
+              payload.assignedStaffId !== undefined ? payload.assignedStaffId : prev.dto.assignedStaffId,
+            assignedStaffName:
+              payload.assignedStaffName !== undefined
+                ? payload.assignedStaffName
+                : prev.dto.assignedStaffName,
+            closedAtUtc: isTerminal ? (prev.dto.closedAtUtc ?? new Date().toISOString()) : null,
+          }
         };
       });
     });
@@ -392,11 +453,12 @@ export function useConversation(
   }, [client, conversationId, options?.markAsReadOnMount, staffId, store]);
 
   const loadEarlierMessages = useCallback(async (): Promise<void> => {
-    if (!conversationId || isLoadingEarlierRef.current || !hasEarlierMessages) return;
+    const targetConvId = conversationId;
+    if (!targetConvId || isLoadingEarlierRef.current || !hasEarlierMessages) return;
     isLoadingEarlierRef.current = true;
     setIsLoadingEarlier(true);
     try {
-      const currentMessages = store.getMessages(conversationId);
+      const currentMessages = store.getMessages(targetConvId);
       const lowestServerSeq = currentMessages.reduce((min, m) => {
         if (m.messageId.startsWith('opt-') || m.seq <= 0) return min;
         return min === 0 ? m.seq : Math.min(min, m.seq);
@@ -404,25 +466,32 @@ export function useConversation(
       const cursor = oldestCursorRef.current ?? (lowestServerSeq > 0 ? lowestServerSeq : null);
 
       if (cursor !== null && cursor > 1 && baseUrl) {
-        const page = await fetchCursorPage(conversationId, cursor, PAGE_SIZE);
+        const page = await fetchCursorPage(targetConvId, cursor, PAGE_SIZE);
         if (page) {
           if (page.items.length > 0) {
-            store.mergeMessages(conversationId, page.items);
+            store.mergeMessages(targetConvId, page.items);
+          }
+          if (activeConversationIdRef.current !== targetConvId) {
+            return;
           }
           oldestCursorRef.current =
             page.nextBeforeSeq ?? (page.items.length > 0 ? page.items[0].seq : cursor);
           setHasEarlierMessages(page.hasMore && page.items.length > 0);
-        } else {
+        } else if (activeConversationIdRef.current === targetConvId) {
           setHasEarlierMessages(false);
         }
-      } else {
+      } else if (activeConversationIdRef.current === targetConvId) {
         setHasEarlierMessages(false);
       }
     } catch (err: any) {
-      setError(err instanceof Error ? err : new Error(String(err)));
+      if (activeConversationIdRef.current === targetConvId) {
+        setError(err instanceof Error ? err : new Error(String(err)));
+      }
     } finally {
-      isLoadingEarlierRef.current = false;
-      setIsLoadingEarlier(false);
+      if (activeConversationIdRef.current === targetConvId) {
+        isLoadingEarlierRef.current = false;
+        setIsLoadingEarlier(false);
+      }
     }
   }, [baseUrl, conversationId, fetchCursorPage, hasEarlierMessages, store]);
 

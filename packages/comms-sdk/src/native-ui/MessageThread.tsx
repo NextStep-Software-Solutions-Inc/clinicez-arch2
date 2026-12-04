@@ -391,6 +391,22 @@ function parseShiftHandoffSummary(text?: string | null): ParsedShiftHandoffSumma
   return hasStructuredField ? result : null;
 }
 
+function isMessageFromCurrentUser(
+  msg: ThreadMessage | undefined,
+  viewerType: 'Staff' | 'Patient',
+  currentUserId: string
+): boolean {
+  if (!msg) return false;
+  return viewerType === 'Patient'
+    ? msg.senderType === 'Patient' ||
+      (msg.senderType as string) === 'Guardian' ||
+      (Boolean(msg.senderId) &&
+        msg.senderId === currentUserId &&
+        msg.senderType !== 'Staff' &&
+        msg.senderType !== 'System')
+    : msg.senderType === 'Staff' && msg.senderId === currentUserId;
+}
+
 export const MessageThread: React.FC<MessageThreadProps> = ({
   conversationId,
   conversationTitle,
@@ -836,7 +852,14 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   }, [onStopVoiceRecording]);
 
   const scrollViewRef = useRef<ScrollView>(null);
+  const activeConversationIdRef = useRef<string>(conversationId);
   const isNearBottomRef = useRef(true);
+  const needsInitialScrollRef = useRef<boolean>(true);
+  const initialScrollGuardUntilRef = useRef<number>(Date.now() + 250);
+  const lastMeasuredContentHeightRef = useRef<number>(0);
+  const lastMeasuredViewportHeightRef = useRef<number>(0);
+  const pendingSmoothScrollRef = useRef<boolean>(false);
+  const scrollOwnSendPendingRef = useRef<boolean>(false);
   const [showNewMessagesPill, setShowNewMessagesPill] = useState(false);
   const prevMessagesCountRef = useRef(messages.length);
   const prevFirstMsgIdRef = useRef<string | null>(messages[0]?.id ?? null);
@@ -852,6 +875,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   const historyTriggerLockRef = useRef<boolean>(false);
   const historyCooldownUntilRef = useRef<number>(0);
   const pendingBottomScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingScrollRafRef = useRef<number | null>(null);
   const [windowStartIdx, setWindowStartIdx] = useState<number>(() =>
     Math.max(0, messages.length - RENDER_WINDOW_SIZE)
   );
@@ -863,25 +887,19 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     }
   }, []);
 
-  // Reset virtual window anchor when switching conversations
-  useEffect(() => {
-    clearPendingBottomScroll();
-    setWindowStartIdx(Math.max(0, messages.length - RENDER_WINDOW_SIZE));
-    historyTriggerLockRef.current = false;
-    isPrependingHistoryRef.current = false;
-    pendingAnchorRef.current = null;
-    historyCooldownUntilRef.current = 0;
-    isNearBottomRef.current = true;
-    prevFirstMsgIdRef.current = messages[0]?.id ?? null;
-    prevLastMsgIdRef.current = messages[messages.length - 1]?.id ?? null;
-    prevMessagesCountRef.current = messages.length;
-  }, [clearPendingBottomScroll, conversationId]);
+  const cancelPendingScrollRaf = useCallback(() => {
+    if (pendingScrollRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(pendingScrollRafRef.current);
+      pendingScrollRafRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
       clearPendingBottomScroll();
+      cancelPendingScrollRaf();
     };
-  }, [clearPendingBottomScroll]);
+  }, [cancelPendingScrollRaf, clearPendingBottomScroll]);
 
   const clampedWindowStart = useMemo(() => {
     if (messages.length <= RENDER_WINDOW_SIZE) return 0;
@@ -977,7 +995,10 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     historyTriggerLockRef.current = true;
     isPrependingHistoryRef.current = true;
     isNearBottomRef.current = false;
+    needsInitialScrollRef.current = false;
+    pendingSmoothScrollRef.current = false;
     clearPendingBottomScroll();
+    cancelPendingScrollRaf();
 
     const scrollNode = getWebScrollNode();
     if (scrollNode) {
@@ -986,6 +1007,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     }
     onLoadMoreHistory();
   }, [
+    cancelPendingScrollRaf,
     captureVisibleTopAnchor,
     clearPendingBottomScroll,
     getWebScrollNode,
@@ -1009,11 +1031,38 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     return undefined;
   }, [isLoadingMoreHistory]);
 
+  const handleUserScrollIntent = useCallback(() => {
+    needsInitialScrollRef.current = false;
+    initialScrollGuardUntilRef.current = 0;
+    pendingSmoothScrollRef.current = false;
+    scrollOwnSendPendingRef.current = false;
+    clearPendingBottomScroll();
+    cancelPendingScrollRaf();
+  }, [cancelPendingScrollRaf, clearPendingBottomScroll]);
+
   const handleScroll = useCallback(
     (event: any) => {
       const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
       const paddingToBottom = 80;
       const isNearBottom = layoutMeasurement.height + contentOffset.y >= contentSize.height - paddingToBottom;
+
+      // Ignore synthetic y=0 scroll events fired while initial bottom positioning is settling
+      // (e.g. initial mount or Web DOM scrollTop clamping when switching to a shorter thread).
+      if (
+        !isNearBottom &&
+        contentOffset.y === 0 &&
+        (needsInitialScrollRef.current || Date.now() < initialScrollGuardUntilRef.current)
+      ) {
+        return;
+      }
+
+      if (!isNearBottom && contentOffset.y > 0) {
+        needsInitialScrollRef.current = false;
+        initialScrollGuardUntilRef.current = 0;
+        pendingSmoothScrollRef.current = false;
+        cancelPendingScrollRaf();
+      }
+
       isNearBottomRef.current = isNearBottom;
       if (isNearBottom) {
         setShowNewMessagesPill(false);
@@ -1041,8 +1090,10 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
         }
       }
 
-      // Auto-trigger backward cursor pagination when scrolled near the top
+      // Auto-trigger backward cursor pagination when scrolled near the top (never during initial snap)
       if (
+        !needsInitialScrollRef.current &&
+        Date.now() >= initialScrollGuardUntilRef.current &&
         contentOffset.y <= 140 &&
         hasMoreHistory &&
         onLoadMoreHistory &&
@@ -1053,6 +1104,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
       }
     },
     [
+      cancelPendingScrollRaf,
       clampedWindowStart,
       clearPendingBottomScroll,
       hasMoreHistory,
@@ -1065,11 +1117,12 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
 
   const scrollToBottom = useCallback((animated: boolean = true) => {
     if (messages.length > RENDER_WINDOW_SIZE) {
-      setWindowStartIdx(Math.max(0, messages.length - RENDER_WINDOW_SIZE));
+      const maxStart = Math.max(0, messages.length - RENDER_WINDOW_SIZE);
+      setWindowStartIdx((prev) => (prev === maxStart ? prev : maxStart));
     }
     if (!animated && isLiveWebDom) {
       const scrollNode = getWebScrollNode();
-      if (scrollNode) {
+      if (scrollNode && typeof scrollNode.scrollHeight === 'number') {
         scrollNode.scrollTop = scrollNode.scrollHeight;
       } else {
         scrollViewRef.current?.scrollToEnd({ animated: false });
@@ -1081,23 +1134,276 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     isNearBottomRef.current = true;
   }, [getWebScrollNode, messages.length]);
 
+  const attemptInitialScrollToBottom = useCallback(
+    (source: 'effect' | 'contentSize' | 'layout', contentHeight?: number) => {
+      if (!needsInitialScrollRef.current) return;
+      if (isLoading || Boolean(error) || messages.length === 0) return;
+      if (isPrependingHistoryRef.current || pendingAnchorRef.current !== null) return;
+
+      // For deep cached threads (> RENDER_WINDOW_SIZE), align to bottom window before clearing pending flag
+      const targetWindowStart =
+        messages.length > RENDER_WINDOW_SIZE
+          ? Math.max(0, messages.length - RENDER_WINDOW_SIZE)
+          : 0;
+      if (clampedWindowStart !== targetWindowStart) {
+        setWindowStartIdx(targetWindowStart);
+        return;
+      }
+
+      if (!scrollViewRef.current) return;
+
+      scrollToBottom(false);
+
+      if (source === 'contentSize') {
+        if (typeof contentHeight === 'number' && contentHeight > 0) {
+          lastMeasuredContentHeightRef.current = contentHeight;
+          if (isLiveWebDom) {
+            const scrollNode = getWebScrollNode();
+            if (!scrollNode || typeof scrollNode.clientHeight !== 'number' || scrollNode.clientHeight > 0) {
+              needsInitialScrollRef.current = false;
+              initialScrollGuardUntilRef.current = Date.now() + 200;
+            }
+          } else {
+            needsInitialScrollRef.current = false;
+            initialScrollGuardUntilRef.current = Date.now() + 200;
+          }
+        }
+        return;
+      }
+
+      if (source === 'layout') {
+        if (lastMeasuredContentHeightRef.current > 0) {
+          needsInitialScrollRef.current = false;
+          initialScrollGuardUntilRef.current = Date.now() + 200;
+        } else if (isLiveWebDom) {
+          const scrollNode = getWebScrollNode();
+          if (
+            scrollNode &&
+            typeof scrollNode.scrollHeight === 'number' &&
+            scrollNode.scrollHeight > 0 &&
+            scrollNode.clientHeight > 0
+          ) {
+            lastMeasuredContentHeightRef.current = scrollNode.scrollHeight;
+            needsInitialScrollRef.current = false;
+            initialScrollGuardUntilRef.current = Date.now() + 200;
+          }
+        }
+        return;
+      }
+
+      // source === 'effect':
+      // On Web DOM, useLayoutEffect runs synchronously before browser paint so scrollTop is set
+      // without a visible jump; schedule a single rAF follow-up for late frame-1 layout shifts.
+      // On Native (iOS/Android), keep needsInitialScrollRef pending until onContentSizeChange fires
+      // with measured height > 0 after Yoga layout completes.
+      if (isLiveWebDom) {
+        const scrollNode = getWebScrollNode();
+        if (
+          scrollNode &&
+          typeof scrollNode.scrollHeight === 'number' &&
+          scrollNode.scrollHeight > 0 &&
+          scrollNode.clientHeight > 0
+        ) {
+          lastMeasuredContentHeightRef.current = scrollNode.scrollHeight;
+          lastMeasuredViewportHeightRef.current = scrollNode.clientHeight;
+          needsInitialScrollRef.current = false;
+          initialScrollGuardUntilRef.current = Date.now() + 200;
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          cancelPendingScrollRaf();
+          const targetConversationId = conversationId;
+          pendingScrollRafRef.current = requestAnimationFrame(() => {
+            pendingScrollRafRef.current = null;
+            if (activeConversationIdRef.current !== targetConversationId) return;
+            if (
+              (needsInitialScrollRef.current || isNearBottomRef.current) &&
+              !isPrependingHistoryRef.current &&
+              pendingAnchorRef.current === null &&
+              !isLoadingMoreHistory &&
+              Date.now() >= historyCooldownUntilRef.current
+            ) {
+              const node = getWebScrollNode();
+              if (
+                node &&
+                typeof node.scrollHeight === 'number' &&
+                node.scrollHeight > 0 &&
+                node.clientHeight > 0
+              ) {
+                node.scrollTop = node.scrollHeight;
+                lastMeasuredContentHeightRef.current = node.scrollHeight;
+                lastMeasuredViewportHeightRef.current = node.clientHeight;
+                needsInitialScrollRef.current = false;
+              }
+            }
+          });
+        }
+      }
+    },
+    [
+      cancelPendingScrollRaf,
+      clampedWindowStart,
+      conversationId,
+      error,
+      getWebScrollNode,
+      isLoading,
+      isLoadingMoreHistory,
+      messages.length,
+      scrollToBottom,
+    ]
+  );
+
+  const handleContentSizeChange = useCallback(
+    (_width: number, height: number) => {
+      if (!Number.isFinite(height) || height <= 0) return;
+      const prevHeight = lastMeasuredContentHeightRef.current;
+
+      if (
+        isPrependingHistoryRef.current ||
+        pendingAnchorRef.current !== null ||
+        isLoadingMoreHistory ||
+        Date.now() < historyCooldownUntilRef.current
+      ) {
+        lastMeasuredContentHeightRef.current = height;
+        return;
+      }
+
+      if (needsInitialScrollRef.current) {
+        attemptInitialScrollToBottom('contentSize', height);
+        return;
+      }
+
+      if (pendingSmoothScrollRef.current && isNearBottomRef.current) {
+        pendingSmoothScrollRef.current = false;
+        clearPendingBottomScroll();
+        lastMeasuredContentHeightRef.current = height;
+        scrollToBottom(true);
+        return;
+      }
+
+      lastMeasuredContentHeightRef.current = height;
+      if (isNearBottomRef.current && height > prevHeight) {
+        scrollToBottom(false);
+      }
+    },
+    [
+      attemptInitialScrollToBottom,
+      clearPendingBottomScroll,
+      isLoadingMoreHistory,
+      scrollToBottom,
+    ]
+  );
+
+  const handleScrollViewLayout = useCallback(
+    (event: any) => {
+      const nextHeight = event?.nativeEvent?.layout?.height;
+      if (typeof nextHeight !== 'number' || !Number.isFinite(nextHeight) || nextHeight <= 0) {
+        return;
+      }
+      const prevHeight = lastMeasuredViewportHeightRef.current;
+      lastMeasuredViewportHeightRef.current = nextHeight;
+
+      if (
+        isPrependingHistoryRef.current ||
+        pendingAnchorRef.current !== null ||
+        isLoadingMoreHistory ||
+        Date.now() < historyCooldownUntilRef.current
+      ) {
+        return;
+      }
+
+      if (needsInitialScrollRef.current) {
+        attemptInitialScrollToBottom('layout');
+        return;
+      }
+
+      if (isNearBottomRef.current && (prevHeight === 0 || nextHeight < prevHeight)) {
+        scrollToBottom(false);
+      }
+    },
+    [attemptInitialScrollToBottom, isLoadingMoreHistory, scrollToBottom]
+  );
+
   const useIsomorphicLayoutEffect = isLiveWebDom ? useLayoutEffect : useEffect;
 
   useIsomorphicLayoutEffect(() => {
-    const prevCount = prevMessagesCountRef.current;
     const nextFirstId = messages[0]?.id ?? null;
     const nextLastId = messages[messages.length - 1]?.id ?? null;
+    const conversationChanged = activeConversationIdRef.current !== conversationId;
+
+    // 1. In-place conversation switch: synchronously reset per-thread scroll state before paint
+    if (conversationChanged) {
+      activeConversationIdRef.current = conversationId;
+      clearPendingBottomScroll();
+      cancelPendingScrollRaf();
+      historyTriggerLockRef.current = false;
+      isPrependingHistoryRef.current = false;
+      pendingAnchorRef.current = null;
+      historyCooldownUntilRef.current = 0;
+      pendingSmoothScrollRef.current = false;
+      scrollOwnSendPendingRef.current = false;
+      lastMeasuredContentHeightRef.current = 0;
+      lastMeasuredViewportHeightRef.current = 0;
+      isNearBottomRef.current = true;
+      needsInitialScrollRef.current = true;
+      initialScrollGuardUntilRef.current = Date.now() + 250;
+      setShowNewMessagesPill(false);
+      setWindowStartIdx(Math.max(0, messages.length - RENDER_WINDOW_SIZE));
+      prevMessagesCountRef.current = messages.length;
+      prevFirstMsgIdRef.current = nextFirstId;
+      prevLastMsgIdRef.current = nextLastId;
+
+      if (!isLoading && !error && messages.length > 0) {
+        attemptInitialScrollToBottom('effect');
+      }
+      return;
+    }
+
+    // 2. ScrollView unmounted during loading / error / empty state: re-arm initial bottom snap
+    if (isLoading || Boolean(error) || messages.length === 0) {
+      clearPendingBottomScroll();
+      cancelPendingScrollRaf();
+      historyTriggerLockRef.current = false;
+      isPrependingHistoryRef.current = false;
+      pendingAnchorRef.current = null;
+      historyCooldownUntilRef.current = 0;
+      pendingSmoothScrollRef.current = false;
+      lastMeasuredContentHeightRef.current = 0;
+      lastMeasuredViewportHeightRef.current = 0;
+      needsInitialScrollRef.current = true;
+      isNearBottomRef.current = true;
+      setShowNewMessagesPill(false);
+      prevMessagesCountRef.current = messages.length;
+      prevFirstMsgIdRef.current = nextFirstId;
+      prevLastMsgIdRef.current = nextLastId;
+      return;
+    }
+
+    // 3. Initial positioning still pending (cached mount, async hydration, or deep window alignment)
+    if (needsInitialScrollRef.current) {
+      prevMessagesCountRef.current = messages.length;
+      prevFirstMsgIdRef.current = nextFirstId;
+      prevLastMsgIdRef.current = nextLastId;
+      attemptInitialScrollToBottom('effect');
+      return;
+    }
+
+    // 4. Live updates within the active conversation after initial bottom positioning completed
+    const prevCount = prevMessagesCountRef.current;
 
     if (messages.length > prevCount) {
       const prependedEarlier =
         prevCount > 0 &&
         (isPrependingHistoryRef.current ||
           pendingAnchorRef.current !== null ||
-          (prevFirstMsgIdRef.current !== null && nextFirstId !== prevFirstMsgIdRef.current));
+          (prevFirstMsgIdRef.current !== null &&
+            nextFirstId !== prevFirstMsgIdRef.current &&
+            nextLastId === prevLastMsgIdRef.current));
 
       if (prependedEarlier) {
         // Older history prepended: NEVER scroll to bottom! Lock exact visible anchor pixel before paint.
         clearPendingBottomScroll();
+        cancelPendingScrollRaf();
+        pendingSmoothScrollRef.current = false;
         isNearBottomRef.current = false;
         if (clampedWindowStart !== 0) {
           setWindowStartIdx(0);
@@ -1133,44 +1439,56 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
         pendingAnchorRef.current = null;
         isPrependingHistoryRef.current = false;
         historyCooldownUntilRef.current = Date.now() + 300;
-      } else if (prevCount === 0) {
-        // Initial thread hydration: snap immediately to newest messages without animated scroll race
-        if (messages.length > RENDER_WINDOW_SIZE) {
-          setWindowStartIdx(Math.max(0, messages.length - RENDER_WINDOW_SIZE));
-        }
-        scrollToBottom(false);
-      } else if (
-        nextLastId !== prevLastMsgIdRef.current &&
-        isNearBottomRef.current &&
-        !isLoadingMoreHistory &&
-        !isPrependingHistoryRef.current
-      ) {
-        // Brand-new message arrived at the bottom while user is at the bottom
-        if (messages.length > RENDER_WINDOW_SIZE) {
-          setWindowStartIdx(Math.max(0, messages.length - RENDER_WINDOW_SIZE));
-        }
-        clearPendingBottomScroll();
-        pendingBottomScrollTimerRef.current = setTimeout(() => {
-          pendingBottomScrollTimerRef.current = null;
-          if (isNearBottomRef.current && !isPrependingHistoryRef.current) {
-            scrollToBottom(true);
-          }
-        }, 40);
       } else if (nextLastId !== prevLastMsgIdRef.current) {
-        // User has scrolled up to read history: show subtle pill and NEVER yank scroll position!
-        setShowNewMessagesPill(true);
+        const lastMsg = messages[messages.length - 1];
+        const isFromCurrentUser = isMessageFromCurrentUser(lastMsg, viewerType, currentUserId);
+        const isOwnSend =
+          isFromCurrentUser &&
+          (scrollOwnSendPendingRef.current || lastMsg?.state === 'Sending');
+
+        if (isOwnSend) {
+          scrollOwnSendPendingRef.current = false;
+        }
+
+        if ((isOwnSend || isNearBottomRef.current) && !isLoadingMoreHistory && !isPrependingHistoryRef.current) {
+          // Brand-new message arrived while near bottom, or current user explicitly sent a message
+          isNearBottomRef.current = true;
+          setShowNewMessagesPill(false);
+          if (messages.length > RENDER_WINDOW_SIZE) {
+            setWindowStartIdx(Math.max(0, messages.length - RENDER_WINDOW_SIZE));
+          }
+          pendingSmoothScrollRef.current = true;
+          clearPendingBottomScroll();
+          pendingBottomScrollTimerRef.current = setTimeout(() => {
+            pendingBottomScrollTimerRef.current = null;
+            if (pendingSmoothScrollRef.current && isNearBottomRef.current && !isPrependingHistoryRef.current) {
+              pendingSmoothScrollRef.current = false;
+              scrollToBottom(true);
+            }
+          }, 40);
+        } else {
+          // User has scrolled up to read history: show subtle pill and NEVER yank scroll position!
+          setShowNewMessagesPill(true);
+        }
       }
     }
     prevMessagesCountRef.current = messages.length;
     prevFirstMsgIdRef.current = nextFirstId;
     prevLastMsgIdRef.current = nextLastId;
   }, [
+    attemptInitialScrollToBottom,
+    cancelPendingScrollRaf,
     clampedWindowStart,
     clearPendingBottomScroll,
+    conversationId,
+    currentUserId,
+    error,
     getWebScrollNode,
+    isLoading,
     isLoadingMoreHistory,
     messages,
     scrollToBottom,
+    viewerType,
   ]);
 
   const handleKeyPress = (e: any) => {
@@ -1270,6 +1588,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
         attachmentsToSend && attachmentsToSend.length > 0 && attachmentsToSend.every(isAudioAttachment)
           ? 'Voice message'
           : 'Sent attachment';
+      scrollOwnSendPendingRef.current = true;
       await onSendMessage(trimmed || fallbackText, isInternal, attachmentsToSend);
       setInputText('');
       setIsInternal(false);
@@ -1277,6 +1596,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
       setEditingAttachmentKey(null);
       setEditingAttachmentDraft('');
     } catch {
+      scrollOwnSendPendingRef.current = false;
       // Handled by parent or queue
     } finally {
       setIsSubmitting(false);
@@ -1610,6 +1930,10 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                   : styles.messageListContentWithFloatingComposer)
             ]}
             onScroll={handleScroll}
+            onContentSizeChange={handleContentSizeChange}
+            onLayout={handleScrollViewLayout}
+            onScrollBeginDrag={handleUserScrollIntent}
+            {...(isLiveWebDom ? ({ onWheel: handleUserScrollIntent } as Record<string, unknown>) : {})}
             scrollEventThrottle={16}
           >
             {hasMoreHistory && onLoadMoreHistory ? (
@@ -1635,15 +1959,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
 
           {visibleMessages.map((msg, visibleIdx) => {
             const idx = clampedWindowStart + visibleIdx;
-            const isMe =
-              viewerType === 'Patient'
-                ? msg.senderType === 'Patient' ||
-                  (msg.senderType as string) === 'Guardian' ||
-                  (Boolean(msg.senderId) &&
-                    msg.senderId === currentUserId &&
-                    msg.senderType !== 'Staff' &&
-                    msg.senderType !== 'System')
-                : msg.senderType === 'Staff' && msg.senderId === currentUserId;
+            const isMe = isMessageFromCurrentUser(msg, viewerType, currentUserId);
             const isInternalNote = msg.visibility === 'Internal';
             const isObscured = privacyBlurEnabled && peekingMessageId !== msg.id;
 
