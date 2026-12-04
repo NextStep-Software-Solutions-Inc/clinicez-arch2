@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Domain.Entities;
@@ -21,6 +22,18 @@ public static class ClinicTimeZoneResolver
     public const string DefaultTimeZoneId = "Asia/Manila";
     public const string DefaultDateFormat = "MMM d, yyyy";
     public const string DefaultTimeFormat = "12h";
+
+    private static readonly string[] SupportedWallClockTimeFormats =
+    [
+        "HH:mm",
+        "H:mm",
+        "HH:mm:ss",
+        "H:mm:ss",
+        "h:mm tt",
+        "hh:mm tt",
+        "h:mmtt",
+        "hh:mmtt"
+    ];
 
     /// <summary>
     /// Resolves today's calendar date in the clinic's effective timezone (clinic override -> workspace profile -> "Asia/Manila")
@@ -114,9 +127,59 @@ public static class ClinicTimeZoneResolver
             }
             catch
             {
-                return TimeZoneInfo.CreateCustomTimeZone("PHT", TimeSpan.FromHours(8), "Philippine Standard Time", "PHT");
+                try
+                {
+                    return TimeZoneInfo.FindSystemTimeZoneById("Singapore Standard Time");
+                }
+                catch
+                {
+                    return TimeZoneInfo.CreateCustomTimeZone("PHT", TimeSpan.FromHours(8), "Philippine Standard Time", "PHT");
+                }
             }
         }
+    }
+
+    public static bool TryParseClinicWallClockTime(string? preferredTime, out TimeOnly parsedTime)
+    {
+        if (string.IsNullOrWhiteSpace(preferredTime))
+        {
+            parsedTime = default;
+            return false;
+        }
+
+        var trimmed = preferredTime.Trim();
+        if (TimeOnly.TryParseExact(
+                trimmed,
+                SupportedWallClockTimeFormats,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AllowWhiteSpaces,
+                out parsedTime))
+        {
+            return true;
+        }
+
+        return TimeOnly.TryParse(
+            trimmed,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AllowWhiteSpaces,
+            out parsedTime);
+    }
+
+    public static DateTime ConvertClinicLocalToUtc(DateOnly date, TimeOnly time, string? timeZoneId = null)
+    {
+        var tz = ResolveTimeZone(timeZoneId);
+        var local = date.ToDateTime(time, DateTimeKind.Unspecified);
+        if (tz.IsInvalidTime(local))
+        {
+            var adjustment = tz.GetAdjustmentRules()
+                .FirstOrDefault(r => r.DateStart <= local && local <= r.DateEnd);
+            var delta = adjustment is not null && adjustment.DaylightDelta > TimeSpan.Zero
+                ? adjustment.DaylightDelta
+                : TimeSpan.FromHours(1);
+            local = local.Add(delta);
+        }
+
+        return TimeZoneInfo.ConvertTimeToUtc(local, tz);
     }
 
     public static string FormatDate(DateTime date, string? dateFormat = null)

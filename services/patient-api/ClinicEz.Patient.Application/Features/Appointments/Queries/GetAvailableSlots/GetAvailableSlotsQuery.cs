@@ -4,6 +4,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using ClinicEz.Patient.Application.Common.Interfaces;
 using ClinicEz.Patient.Domain.Entities;
+using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.Patient.Domain.Interfaces;
 
 namespace ClinicEz.Patient.Application.Features.Appointments.Queries.GetAvailableSlots;
@@ -92,17 +93,21 @@ public sealed class GetAvailableSlotsQueryHandler : IRequestHandler<GetAvailable
             pa => pa.ClinicHealthcareProviderId == request.ProviderId && pa.DayOfWeek == dayOfWeek && pa.IsActive,
             cancellationToken);
 
-        var year = request.Date.Year;
-        var month = request.Date.Month;
-        var day = request.Date.Day;
-        var startOfDay = new DateTime(year, month, day, 0, 0, 0, DateTimeKind.Utc);
-        var endOfDay = startOfDay.AddDays(1);
+        var dayStartUtc = BookingScheduleValidation
+            .ToManilaDateTimeOffset(request.Date, TimeOnly.MinValue)
+            .UtcDateTime;
+        var dayEndUtc = BookingScheduleValidation
+            .ToManilaDateTimeOffset(request.Date.AddDays(1), TimeOnly.MinValue)
+            .UtcDateTime;
+        // Include appointments starting before Manila midnight that may still overlap early-morning slots
+        var queryStartUtc = dayStartUtc.AddHours(-12);
 
         var existingAppointments = await _appointmentRepository.FindAsync(
-            a => a.ClinicId == request.ClinicId 
-                        && a.ProviderId == request.ProviderId 
-                        && a.ScheduledAt >= startOfDay 
-                        && a.ScheduledAt < endOfDay,
+            a => a.ClinicId == request.ClinicId
+                        && a.ProviderId == request.ProviderId
+                        && a.Status != AppointmentStatus.Cancelled
+                        && a.ScheduledAt >= queryStartUtc
+                        && a.ScheduledAt < dayEndUtc,
             cancellationToken);
 
         var intervalMinutes = 30;
@@ -123,12 +128,17 @@ public sealed class GetAvailableSlotsQueryHandler : IRequestHandler<GetAvailable
                     TimeOnly.FromTimeSpan(currentTime),
                     _timeProvider);
 
-                var isAvailable = !isPast && !existingAppointments.Any(a => 
+                var slotStartUtc = BookingScheduleValidation
+                    .ToManilaDateTimeOffset(request.Date, TimeOnly.FromTimeSpan(currentTime))
+                    .UtcDateTime;
+                var slotEndUtc = slotStartUtc.AddMinutes(intervalMinutes);
+
+                var isAvailable = !isPast && !existingAppointments.Any(a =>
                 {
-                    var apptTime = a.ScheduledAt.TimeOfDay;
-                    var apptEndTime = apptTime.Add(TimeSpan.FromMinutes(a.DurationMinutes));
-                    return (currentTime >= apptTime && currentTime < apptEndTime) || 
-                           (currentTime.Add(TimeSpan.FromMinutes(intervalMinutes)) > apptTime && currentTime.Add(TimeSpan.FromMinutes(intervalMinutes)) <= apptEndTime);
+                    var apptStartUtc = BookingScheduleValidation.NormalizeToUtc(a.ScheduledAt);
+                    var duration = a.DurationMinutes > 0 ? a.DurationMinutes : intervalMinutes;
+                    var apptEndUtc = apptStartUtc.AddMinutes(duration);
+                    return slotStartUtc < apptEndUtc && apptStartUtc < slotEndUtc;
                 });
 
                 slots.Add(new AvailableSlotDto(id, timeString, displayTime, period, isAvailable));

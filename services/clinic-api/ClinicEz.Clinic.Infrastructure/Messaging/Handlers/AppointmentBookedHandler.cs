@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Settings.Services;
 using ClinicEz.Clinic.Application.Features.Staff;
@@ -14,6 +15,7 @@ using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Contracts;
 using ClinicEz.Shared.Interop.Handling;
 using ClinicEz.Shared.Interoperability;
+using ClinicEz.Shared.Workspace;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -30,19 +32,22 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
     private readonly IInteropPublisher _publisher;
     private readonly ILogger<AppointmentBookedHandler> _logger;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly IWorkspaceProfileProvider? _workspaceProfiles;
 
     public AppointmentBookedHandler(
         ApplicationDbContext dbContext,
         ClinicRecipientResolver recipient,
         IInteropPublisher publisher,
         ILogger<AppointmentBookedHandler> logger,
-        ICommsEligibilityPublisher? eligibilityPublisher = null)
+        ICommsEligibilityPublisher? eligibilityPublisher = null,
+        IWorkspaceProfileProvider? workspaceProfiles = null)
     {
         _dbContext = dbContext;
         _recipient = recipient;
         _publisher = publisher;
         _logger = logger;
         _eligibilityPublisher = eligibilityPublisher;
+        _workspaceProfiles = workspaceProfiles;
     }
 
     public async Task HandleAsync(AppointmentBookedEvent message, InteropMessageContext context, CancellationToken ct)
@@ -79,16 +84,13 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
             {
                 if (message.PreferredDate.HasValue)
                 {
-                    var date = message.PreferredDate.Value;
-                    if (!string.IsNullOrWhiteSpace(message.PreferredTime) &&
-                        TimeOnly.TryParse(message.PreferredTime, out var parsedRescheduleTime))
-                    {
-                        existing.ScheduledAt = new DateTime(date.Year, date.Month, date.Day, parsedRescheduleTime.Hour, parsedRescheduleTime.Minute, 0, DateTimeKind.Utc);
-                    }
-                    else
-                    {
-                        existing.ScheduledAt = new DateTime(date.Year, date.Month, date.Day, 9, 0, 0, DateTimeKind.Utc);
-                    }
+                    var clinicTimeZoneId = await ResolveClinicTimeZoneIdAsync(clinic, ct);
+                    existing.ScheduledAt = ResolveScheduledAtUtc(
+                        message.PreferredDate.Value,
+                        message.PreferredTime,
+                        clinicTimeZoneId);
+                    existing.EndTimeUtc = existing.ScheduledAt.AddMinutes(
+                        existing.DurationMinutes > 0 ? existing.DurationMinutes : 30);
                 }
 
                 existing.Status = AppointmentStatus.Pending;
@@ -405,20 +407,15 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
             _dbContext.Patients.Update(clinicPatient);
         }
 
-        // Parse scheduled time
+        // Parse scheduled time in clinic local timezone (default Asia/Manila, UTC+8) and convert to UTC
         var scheduledAt = DateTime.UtcNow;
         if (message.PreferredDate.HasValue)
         {
-            var date = message.PreferredDate.Value;
-            if (!string.IsNullOrWhiteSpace(message.PreferredTime) &&
-                TimeOnly.TryParse(message.PreferredTime, out var parsedTime))
-            {
-                scheduledAt = new DateTime(date.Year, date.Month, date.Day, parsedTime.Hour, parsedTime.Minute, 0, DateTimeKind.Utc);
-            }
-            else
-            {
-                scheduledAt = new DateTime(date.Year, date.Month, date.Day, 9, 0, 0, DateTimeKind.Utc);
-            }
+            var clinicTimeZoneId = await ResolveClinicTimeZoneIdAsync(clinic, ct);
+            scheduledAt = ResolveScheduledAtUtc(
+                message.PreferredDate.Value,
+                message.PreferredTime,
+                clinicTimeZoneId);
         }
 
         var patientDisplayName = $"{clinicPatient.FirstName} {clinicPatient.LastName}".Trim();
@@ -550,6 +547,7 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
             DoctorName = resolvedDoctorName,
             ScheduledAt = scheduledAt,
             DurationMinutes = 30,
+            EndTimeUtc = scheduledAt.AddMinutes(30),
             Status = AppointmentStatus.Confirmed,
             AppointmentType = appointmentType,
             ServiceType = isTeleconsultModality ? "Teleconsult" : null,
@@ -689,6 +687,37 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
         await _dbContext.SaveChangesAsync(ct);
 
         _logger.LogInformation("[AppointmentBookedHandler] Ingested appointment {AppointmentId} and synchronized patient {PatientId} successfully", appointment.Id, clinicPatient.Id);
+    }
+
+    private async Task<string> ResolveClinicTimeZoneIdAsync(FacilitySettings clinic, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(clinic.TimeZoneId))
+        {
+            return clinic.TimeZoneId.Trim();
+        }
+
+        WorkspaceProfile? workspaceProfile = null;
+        if (_workspaceProfiles is not null && !string.IsNullOrWhiteSpace(clinic.TenantId))
+        {
+            try
+            {
+                workspaceProfile = await _workspaceProfiles.GetAsync(clinic.TenantId, ct);
+            }
+            catch
+            {
+                // Fall back to default clinic timezone when workspace profile lookup is unavailable
+            }
+        }
+
+        return ClinicTimeZoneResolver.ResolveEffectiveTimeZoneId(clinic, workspaceProfile);
+    }
+
+    private static DateTime ResolveScheduledAtUtc(DateOnly date, string? preferredTime, string timeZoneId)
+    {
+        var wallClockTime = ClinicTimeZoneResolver.TryParseClinicWallClockTime(preferredTime, out var parsedTime)
+            ? parsedTime
+            : new TimeOnly(9, 0);
+        return ClinicTimeZoneResolver.ConvertClinicLocalToUtc(date, wallClockTime, timeZoneId);
     }
 
     private async Task<(Guid? DoctorId, string? DoctorName, string? Specialty, string? AvatarUrl)> ResolveBookedDoctorAsync(

@@ -134,6 +134,8 @@ function createUnseededDeepLinkTestDb() {
       patient_id TEXT NOT NULL,
       clinic_id TEXT NOT NULL,
       organization_id TEXT,
+      provider_id TEXT,
+      provider_name TEXT,
       preferred_date TEXT,
       preferred_time TEXT,
       reason TEXT,

@@ -49,6 +49,7 @@ export interface AttachedDocument {
 
 export interface AppointmentItem {
     id: string;
+    draftId?: string | null;
     patientId: string;
     clinic: ClinicSnapshot;
     provider: ProviderSnapshot;

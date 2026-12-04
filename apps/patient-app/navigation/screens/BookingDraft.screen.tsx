@@ -497,6 +497,8 @@ export default function BookingDraftScreen(props: Props) {
           patientId,
           {
             clinicId: selectedDoctor.clinicId,
+            providerId: selectedDoctor.id,
+            providerName: selectedDoctor.name,
             preferredDate: dateStr,
             preferredTime: timeStr,
             reason: effectiveReason,
