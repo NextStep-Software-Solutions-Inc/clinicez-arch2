@@ -267,11 +267,20 @@ public sealed class RecordingEmailSender : IEmailSender
 public sealed class TestNotificationService(IEmailDispatchJob job) : INotificationService
 {
     public List<(NotificationEmailRequestedPayload Payload, Guid CorrelationId)> Enqueued { get; } = [];
+    public List<(NotificationEmailRequestedPayload Payload, Guid CorrelationId, Party? ReplyTo)> EnqueuedWithReply { get; } = [];
 
     public string EnqueueEmail(NotificationEmailRequestedPayload payload, Guid correlationId)
     {
         Enqueued.Add((payload, correlationId));
         job.SendEmailAsync(payload, correlationId, CancellationToken.None).GetAwaiter().GetResult();
+        return Guid.NewGuid().ToString("N");
+    }
+
+    public string EnqueueEmail(NotificationEmailRequestedPayload payload, Guid correlationId, Party? replyTo)
+    {
+        Enqueued.Add((payload, correlationId));
+        EnqueuedWithReply.Add((payload, correlationId, replyTo));
+        job.SendEmailAsync(payload, correlationId, replyTo, CancellationToken.None).GetAwaiter().GetResult();
         return Guid.NewGuid().ToString("N");
     }
 }

@@ -226,6 +226,7 @@ public static class DependencyInjection
         services.AddScoped<ILabResultFileStore, LabResultFileStore>();
         services.AddScoped<ILabResultIntake, LabResultIntake>();
         services.AddScoped<IPatientDocumentPublisher, PatientDocumentPublisher>();
+        services.AddScoped<IPatientDocumentEmailService, PatientDocumentEmailService>();
         services.AddScoped<IClinicStaffInvitationNotifier, ClinicStaffInvitationNotifier>();
         services.AddScoped<IClaimSlipService, ClaimSlipService>();
         services.AddScoped<IBillingRequestPublisher, BillingRequestPublisher>();
@@ -328,6 +329,7 @@ public static class DependencyInjection
             .HandleReply(InteropTypes.FacilityVerificationUpdateResponded)
             .HandleReply(InteropTypes.PractitionerVerificationUpdateResponded)
             .Handle<CommsRecordingConsentLoggedPayload, CommsRecordingConsentLoggedHandler>(InteropTypes.CommsRecordingConsentLogged)
+            .Handle<NotificationEmailStatusPayload, NotificationEmailStatusHandler>(InteropTypes.NotificationEmailStatus)
             .HandleEntitlementsChanged());
 
         return services;

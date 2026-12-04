@@ -41,7 +41,8 @@ public record LabOrderSlipDto(
     string QrPayload,
     string? ClaimToken = null,
     DateOnly? PatientDateOfBirth = null,
-    Guid? DoctorId = null
+    Guid? DoctorId = null,
+    string? PatientEmail = null
 );
 
 /// <summary>
@@ -129,7 +130,8 @@ public class GetClinicLabOrderSlipQueryHandler : IRequestHandler<GetClinicLabOrd
             qrPayload,
             order.ClaimToken,
             patient?.DateOfBirth,
-            order.OrderedByDoctorId
+            order.OrderedByDoctorId,
+            patient?.Email
         );
     }
 }

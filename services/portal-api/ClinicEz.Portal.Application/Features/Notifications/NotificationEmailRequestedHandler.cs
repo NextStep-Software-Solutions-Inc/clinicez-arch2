@@ -10,16 +10,20 @@ using Microsoft.Extensions.Logging;
 namespace ClinicEz.Portal.Application.Features.Notifications;
 
 /// <summary>
-/// Sends the email asked for by a <c>notification.email.requested</c> message. A failed delivery throws, which makes
-/// the interop dispatcher retry the message later; a request that can never succeed (untrusted sender, bad address,
-/// unknown template) is logged and dropped so it does not retry forever.
+/// Handles <c>notification.email.requested</c> messages arriving via the interop bus.
+/// Validates sender trust, recipient, subject, template, and attachments upfront. When an
+/// <see cref="INotificationService"/> (Hangfire) is configured, hands SMTP delivery off asynchronously so
+/// the interop consumer thread never blocks on outbound mail I/O; otherwise falls back to direct
+/// <see cref="IEmailSender"/> dispatch (used by synchronous unit tests).
 /// </summary>
 public sealed class NotificationEmailRequestedHandler(
     IApplicationDbContext context,
     IEmailTemplateRenderer renderer,
     IEmailSender sender,
     ILogger<NotificationEmailRequestedHandler> logger,
-    Microsoft.Extensions.Hosting.IHostEnvironment? environment = null) : IInteropHandler<NotificationEmailRequestedPayload>
+    IHostEnvironment? environment = null,
+    INotificationService? notifications = null,
+    IInteropPublisher? publisher = null) : IInteropHandler<NotificationEmailRequestedPayload>
 {
     private const int MaxSubjectLength = 300;
     private const int MaxDisplayNameLength = 100;
@@ -38,6 +42,7 @@ public sealed class NotificationEmailRequestedHandler(
         if (!IsSingleEmailAddress(to) || !IsSafeSubject(subject))
         {
             logger.LogWarning("Dropping email request {MessageId} ({Template}): the recipient or subject is invalid.", message.MessageId, payload.TemplateKey);
+            await TryPublishFailureCallbackAsync(payload, message, "Recipient email address or subject is invalid.", ct);
             return;
         }
 
@@ -49,12 +54,97 @@ public sealed class NotificationEmailRequestedHandler(
         catch (EmailTemplateException ex)
         {
             logger.LogWarning("Dropping email request {MessageId} ({Template}): {Reason}", message.MessageId, payload.TemplateKey, ex.Message);
+            await TryPublishFailureCallbackAsync(payload, message, $"Email template validation failed: {ex.Message}", ct);
+            return;
+        }
+
+        if (!EmailAttachmentValidator.TryValidateAndDecode(payload.TemplateKey, payload.Attachments, out var attachments, out var attachmentError))
+        {
+            logger.LogWarning("Dropping email request {MessageId} ({Template}): {Reason}", message.MessageId, payload.TemplateKey, attachmentError);
+            await TryPublishFailureCallbackAsync(payload, message, attachmentError ?? "Invalid email attachments.", ct);
+            return;
+        }
+
+        if (notifications is not null)
+        {
+            var jobId = notifications.EnqueueEmail(payload, message.CorrelationId, replyTo: message.From);
+            logger.LogInformation(
+                "Handed off interop email request {MessageId} (CorrelationId: {CorrelationId}, Template: {Template}) to Hangfire job {JobId}.",
+                message.MessageId, message.CorrelationId, payload.TemplateKey, jobId);
             return;
         }
 
         await sender.SendAsync(
-            new EmailMessage(to, subject, rendered.Html, rendered.Text, SafeDisplayName(payload.FromFacilityName), rendered.ReplyTo),
+            new EmailMessage(
+                to,
+                subject,
+                rendered.Html,
+                rendered.Text,
+                SafeDisplayName(payload.FromFacilityName),
+                rendered.ReplyTo,
+                attachments),
             ct);
+
+        await TryPublishSentCallbackAsync(payload, message, ct);
+    }
+
+    private async Task TryPublishSentCallbackAsync(NotificationEmailRequestedPayload payload, InteropMessageContext message, CancellationToken ct)
+    {
+        if (publisher is null || payload.DeliveryContext is null || message.From.Kind != PartyKind.Facility)
+            return;
+
+        try
+        {
+            publisher.Enqueue(
+                InteropTypes.NotificationEmailStatus,
+                Party.Portal,
+                message.From,
+                message.CorrelationId,
+                new NotificationEmailStatusPayload
+                {
+                    RequestCorrelationId = message.CorrelationId,
+                    TemplateKey = payload.TemplateKey,
+                    RecipientEmail = payload.To?.Trim() ?? string.Empty,
+                    Status = "Sent",
+                    CompletedAtUtc = DateTime.UtcNow,
+                    DeliveryContext = payload.DeliveryContext
+                });
+            await context.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to enqueue NotificationEmailStatus (Sent) callback for correlation {CorrelationId}.", message.CorrelationId);
+        }
+    }
+
+    private async Task TryPublishFailureCallbackAsync(NotificationEmailRequestedPayload payload, InteropMessageContext message, string errorMessage, CancellationToken ct)
+    {
+        if (publisher is null || payload.DeliveryContext is null || message.From.Kind != PartyKind.Facility)
+            return;
+
+        try
+        {
+            publisher.Enqueue(
+                InteropTypes.NotificationEmailStatus,
+                Party.Portal,
+                message.From,
+                message.CorrelationId,
+                new NotificationEmailStatusPayload
+                {
+                    RequestCorrelationId = message.CorrelationId,
+                    TemplateKey = payload.TemplateKey,
+                    RecipientEmail = payload.To?.Trim() ?? string.Empty,
+                    Status = "Failed",
+                    ErrorMessage = errorMessage,
+                    CompletedAtUtc = DateTime.UtcNow,
+                    DeliveryContext = payload.DeliveryContext
+                });
+            await context.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to enqueue NotificationEmailStatus (Failed) callback for correlation {CorrelationId}.", message.CorrelationId);
+        }
     }
 
     /// <summary>
