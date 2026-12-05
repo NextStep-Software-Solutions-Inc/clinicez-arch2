@@ -117,6 +117,7 @@ mock.module('react-native-svg', () => ({
 mock.module('../services/apiClient', () => ({
   API_PREFIX: '/api/v1',
   clinicApiUrl: (path: string) => `/api/v1${path}`,
+  clinicApiV1Url: (path: string) => `/api/v1${path}`,
   clinicApiClient: {
     get: () => Promise.resolve([null, null]),
     put: () => Promise.resolve([null, null]),

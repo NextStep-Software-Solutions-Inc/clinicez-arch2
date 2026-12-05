@@ -130,6 +130,7 @@ mock.module('../services/apiClient', () => ({
     sendKeepaliveJson: () => true,
   },
   clinicApiUrl: (p: string) => p,
+  clinicApiV1Url: (p: string) => p,
 }));
 
 mock.module('../context/StaffContext', () => ({

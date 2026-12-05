@@ -109,6 +109,7 @@ mock.module('../services/apiClient', () => ({
     },
   },
   clinicApiUrl: (p: string) => `http://localhost:5000/api/v1${p}`,
+  clinicApiV1Url: (p: string) => `http://localhost:5000/api/v1${p}`,
 }));
 
 const { validateDateString, formatDateMask, isLeapYear, getDaysInMonth } = await import(

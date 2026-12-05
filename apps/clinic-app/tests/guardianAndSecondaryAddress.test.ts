@@ -110,6 +110,7 @@ mock.module('../services/apiClient', () => ({
     delete: async () => [null, null],
   },
   clinicApiUrl: (p: string) => `http://localhost:5000/api/v1${p}`,
+  clinicApiV1Url: (p: string) => `http://localhost:5000/api/v1${p}`,
 }));
 
 const {
