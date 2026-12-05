@@ -103,7 +103,11 @@ public sealed record ClinicSettingsDto(
     bool EnableStaffOverdueAlerts = true,
     int IdleLockMinutes = 15,
     int MaxLockedSessionHours = 8,
-    bool AllowStaffPinUnlock = true)
+    bool AllowStaffPinUnlock = true,
+    int MaxActiveBookingsPerPatient = 2,
+    int MaxAdvanceBookingDays = 30,
+    double? Latitude = null,
+    double? Longitude = null)
 {
     public static ClinicSettingsDto FromEntity(FacilitySettings settings, bool isWorkspaceTeleconsultEntitled = false) => new(
         settings.Id,
@@ -203,5 +207,9 @@ public sealed record ClinicSettingsDto(
         EnableStaffOverdueAlerts: settings.EnableStaffOverdueAlerts,
         IdleLockMinutes: settings.IdleLockMinutes,
         MaxLockedSessionHours: settings.MaxLockedSessionHours,
-        AllowStaffPinUnlock: settings.AllowStaffPinUnlock);
+        AllowStaffPinUnlock: settings.AllowStaffPinUnlock,
+        MaxActiveBookingsPerPatient: settings.MaxActiveBookingsPerPatient,
+        MaxAdvanceBookingDays: settings.MaxAdvanceBookingDays,
+        Latitude: settings.Latitude,
+        Longitude: settings.Longitude);
 }

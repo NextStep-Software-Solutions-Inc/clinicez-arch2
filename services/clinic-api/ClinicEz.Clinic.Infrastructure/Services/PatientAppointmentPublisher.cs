@@ -86,6 +86,7 @@ public sealed class PatientAppointmentPublisher : IPatientAppointmentPublisher
         IsTeleconsult = a.IsTeleconsult,
         CallId = a.CallId,
         PaymentPolicy = a.PaymentPolicy,
-        PaymentStatus = a.PaymentStatus
+        PaymentStatus = a.PaymentStatus,
+        IsTimeSlotUnassigned = a.IsTimeSlotUnassigned
     };
 }

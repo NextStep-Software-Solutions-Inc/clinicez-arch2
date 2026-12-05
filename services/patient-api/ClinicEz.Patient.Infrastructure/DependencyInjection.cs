@@ -8,6 +8,7 @@ using ClinicEz.Shared.Interop.Contracts;
 using ClinicEz.Shared.Interoperability;
 using ClinicEz.Shared.Persistence;
 using ClinicEz.Patient.Application.Features.Appointments.Interop;
+using ClinicEz.Patient.Application.Features.BookingDrafts;
 using ClinicEz.Patient.Application.Features.Documents.Interop;
 using ClinicEz.Patient.Application.Features.Sharing;
 using ClinicEz.Patient.Application.Features.Sharing.Interop;
@@ -55,6 +56,7 @@ public static class DependencyInjection
         // ── Options ──────────────────────────────────────────────────────────
         services.Configure<R2Options>(configuration.GetSection("R2"));
         services.Configure<ClerkOptions>(configuration.GetSection("Clerk"));
+        services.Configure<BookingLimitOptions>(configuration.GetSection(BookingLimitOptions.SectionName));
         services.AddOptions<EncryptionOptions>()
             .Bind(configuration.GetSection("Encryption"))
             .ValidateOnStart();
@@ -116,8 +118,16 @@ public static class DependencyInjection
         services.AddPersistentDataProtection<ApplicationDbContext>(configuration, env, "ClinicEz.Patient");
         services.AddScoped<ClinicEz.Patient.Application.Common.Interfaces.IImageConversionService, ClinicEz.Patient.Infrastructure.Services.ImageConversionService>();
         services.AddSingleton<IPsgcLocationService, PsgcLocationService>();
+        services.AddHttpClient("PatientGeolocation", client =>
+        {
+            client.BaseAddress = new Uri("https://nominatim.openstreetmap.org/");
+            client.Timeout = TimeSpan.FromSeconds(5);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("ClinicEz-PatientApi/1.0 (+https://clinicez.ph)");
+            client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
+        });
         services.AddScoped<IPatientHomeService, PatientHomeService>();
         services.AddScoped<IDirectoryCatalogSearchService, DirectoryCatalogSearchService>();
+        services.AddScoped<ILiveClinicBookingGateway, LiveClinicBookingGateway>();
         services.AddPluggableSearch<DirectoryCatalogSearchService>();
 
         // ── Sync entity processors ────────────────────────────────────────────
@@ -208,6 +218,8 @@ public static class DependencyInjection
             .Handle<CommsCallStateChangedPayload, CommsCallStateChangedInteropHandler>(InteropTypes.CommsCallStateChanged)
             .HandleReply(InteropTypes.CommsCallTokenRefreshResponded)
             .Handle<CommsAttachmentChunkPayload, CommsAttachmentChunkInteropHandler>(InteropTypes.CommsAttachmentChunk)
+            .HandleReply(InteropTypes.ClinicBookingCapabilitiesResponded)
+            .HandleReply(InteropTypes.ClinicBookingValidationResponded)
             .Respond<PatientIdentityDirectoryRequestedPayload, PatientIdentityDirectoryRespondedPayload, PatientIdentityDirectoryResponder>(
                 InteropTypes.PatientIdentityDirectoryRequested, InteropTypes.PatientIdentityDirectoryResponded)
             .Respond<PatientIdentityReconcileRequestedPayload, PatientIdentityReconcileRespondedPayload, PatientIdentityReconcileResponder>(

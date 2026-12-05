@@ -249,7 +249,7 @@ describe('Patient App Plain-Text Stripping & Screen Integration Contracts', () =
     // 1. AfterVisitSummaryCard
     const avs = readAppFile('components/records/AfterVisitSummaryCard.tsx');
     expect(avs).toContain("import MarkdownText from '../ui/MarkdownText';");
-    expect(avs).toContain('{consultation.primaryDiagnosis || \'Clinical consultation review\'}');
+    expect(avs).toContain('{consultation.primaryDiagnosis || \'Consultation review\'}');
     expect(avs).toContain('{instructions}');
     expect(avs).toContain('{consultation.treatmentPlan}');
     expect((avs.match(/<MarkdownText/g) ?? []).length).toBeGreaterThanOrEqual(3);

@@ -37,85 +37,159 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
     expect(iconRegistrySrc.includes('shieldCheck:')).toBe(true);
   });
 
-  test('2. Step Indicator & Dedicated Seamless Chrome: renders 3 steps, seamless header, and sticky bottom CTA bar', () => {
+  test('2. Step Indicator & Dedicated Seamless Chrome: renders 4 single-word steps, seamless header, and sticky bottom CTA bar', () => {
     const indicatorSrc = readAppFile('components/booking/BookingStepIndicator.tsx');
-    expect(indicatorSrc.includes("label: 'Doctor'")).toBe(true);
-    expect(indicatorSrc.includes("label: 'Slot'")).toBe(true);
+    expect(indicatorSrc.includes("label: 'Location'")).toBe(true);
+    expect(indicatorSrc.includes("label: 'Provider'")).toBe(true);
+    expect(indicatorSrc.includes("label: 'Schedule'")).toBe(true);
     expect(indicatorSrc.includes("label: 'Confirm'")).toBe(true);
     expect(indicatorSrc.includes('isDone')).toBe(true);
     expect(indicatorSrc.includes('isCurrent')).toBe(true);
     expect(indicatorSrc.includes('onSelectStep')).toBe(true);
+    expect(indicatorSrc.includes('connectorLine')).toBe(true);
+    expect(indicatorSrc.includes('checkSlot')).toBe(true);
+    expect(indicatorSrc.includes('useClinicalEmpathyTheme')).toBe(false);
 
     const headerSrc = readAppFile('components/booking/BookingSeamlessHeader.tsx');
     expect(headerSrc.includes('Book Appointment')).toBe(true);
     expect(headerSrc.includes('Done')).toBe(true);
     expect(headerSrc.includes('ClinicEzLogo')).toBe(true);
-    expect(headerSrc.includes('HEADER_REVEAL_SCROLL_START')).toBe(true);
-    expect(headerSrc.includes('onHelpPress = NO_OP')).toBe(true);
+    expect(headerSrc.includes('colors.background')).toBe(true);
+    expect(headerSrc.includes('colors.surface')).toBe(false);
+    expect(headerSrc.includes('NO_OP')).toBe(false);
+    expect(headerSrc.includes('helpCircle')).toBe(false);
+    expect(headerSrc.includes('useClinicalEmpathyTheme')).toBe(false);
 
     const footerSrc = readAppFile('components/booking/BookingStickyFooter.tsx');
-    expect(footerSrc.includes('SELECTED CONSULTATION')).toBe(true);
+    expect(footerSrc.includes('Selected Location')).toBe(true);
+    expect(footerSrc.includes('Proceed to Provider')).toBe(true);
+    expect(footerSrc.includes('Proceed to Schedule')).toBe(false);
+    expect(footerSrc.includes('Selected Consultation')).toBe(true);
     expect(footerSrc.includes('Proceed to Choose Slot')).toBe(true);
-    expect(footerSrc.includes('SELECTED APPOINTMENT SLOT')).toBe(true);
+    expect(footerSrc.includes('Selected Appointment Slot')).toBe(true);
     expect(footerSrc.includes('Continue to Review & Confirm')).toBe(true);
     expect(footerSrc.includes('&amp;')).toBe(false);
     expect(footerSrc.includes('Estimated Copay')).toBe(true);
     expect(footerSrc.includes('Confirm & Book')).toBe(true);
+    expect(footerSrc.includes('formatDoctorDisplayName(')).toBe(true);
+    expect(footerSrc.includes('useClinicalEmpathyTheme')).toBe(false);
   });
 
-  test('3. Step 1 (Doctor Selection): renders search with strict no-op filter button, checkCircle specialty pill, provider cards, and real facility card', () => {
+  test('3. Step 1 (Doctor Selection): uses @ui SearchBar, FilterChipBar, SquircleThumb, building icon, and removes dead sliders & rescheduling copy', () => {
     const doctorStepSrc = readAppFile('components/booking/BookingDoctorStep.tsx');
-    expect(doctorStepSrc.includes('RECOMMENDED PROVIDERS')).toBe(true);
-    expect(doctorStepSrc.includes('SELECTED FACILITY LOCATION')).toBe(true);
-    expect(doctorStepSrc.includes('No-Hassle Rescheduling')).toBe(true);
-    expect(doctorStepSrc.includes('name="checkCircle"')).toBe(true);
-    expect(doctorStepSrc.includes('onFilterSlidersPress = NO_OP')).toBe(true);
+    const doctorCardSrc = readAppFile('components/booking/BookingDoctorCard.tsx');
+    const facilityCardSrc = readAppFile('components/booking/BookingFacilityCard.tsx');
+
+    expect(doctorStepSrc.includes('<SearchBar')).toBe(true);
+    expect(doctorStepSrc.includes('<FilterChipBar')).toBe(true);
+    expect(doctorStepSrc.includes('<MotionTransitionStage')).toBe(true);
+    expect(doctorStepSrc.includes('Animated.FlatList')).toBe(true);
+    expect(doctorStepSrc.includes('PROVIDER_PAGE_SIZE')).toBe(true);
+    expect(doctorStepSrc.includes('initialNumToRender={10}')).toBe(true);
+    expect(doctorStepSrc.includes('<EmptyState')).toBe(true);
+    expect(doctorStepSrc.includes('Recommended Providers')).toBe(true);
+    expect(doctorStepSrc.includes('Selected Facility')).toBe(true);
+    expect(doctorStepSrc.includes('useBreakpoint')).toBe(true);
     expect(doctorStepSrc.includes('onViewAllHubs')).toBe(true);
-    expect(doctorStepSrc.includes('onViewClinicInfo')).toBe(true);
-    expect(doctorStepSrc.includes('selectedClinic.openStatusLabel')).toBe(true);
+    expect(doctorStepSrc.includes('NO_OP')).toBe(false);
+    expect(doctorStepSrc.includes('onFilterSlidersPress')).toBe(false);
+    expect(doctorStepSrc.includes('No-Hassle Rescheduling')).toBe(false);
+    expect(doctorStepSrc.includes('useClinicalEmpathyTheme')).toBe(false);
+
+    expect(doctorCardSrc.includes('SquircleThumb')).toBe(true);
+    expect(doctorCardSrc.includes('formatDoctorDisplayName(')).toBe(true);
+    expect(doctorCardSrc.includes('name="building"')).toBe(true);
+    expect(doctorCardSrc.includes("'location'")).toBe(false);
+    expect(doctorCardSrc.includes('useClinicalEmpathyTheme')).toBe(false);
+
+    expect(facilityCardSrc.includes('onViewClinicInfo')).toBe(true);
+    expect(facilityCardSrc.includes('SquircleThumb')).toBe(true);
+    expect(facilityCardSrc.includes('numberOfLines={2}')).toBe(true);
+    expect(facilityCardSrc.includes('accessibilityLabel={clinic.name}')).toBe(true);
+    expect(facilityCardSrc.includes('coverImageUrl')).toBe(false);
+    expect(facilityCardSrc.includes('selectedClinic') || facilityCardSrc.includes('clinic.openStatusLabel')).toBe(true);
+    expect(facilityCardSrc.includes('useClinicalEmpathyTheme')).toBe(false);
   });
 
-  test('4. Step 2 (Slot Selection): renders selected doctor header, in-person vs telehealth toggle, Today pill, 6-day calendar strip, time period counts, and arrival guarantee', () => {
+  test('4. Step 2 (Slot Selection): renders modular doctor header, mode toggle, Today pill, 6-day strip, @ui FilterChipBar tabs, and omits arrival guarantee copy', () => {
     const slotStepSrc = readAppFile('components/booking/BookingSlotStep.tsx');
+    const dateStripSrc = readAppFile('components/booking/BookingDateStrip.tsx');
+    const slotGridSrc = readAppFile('components/booking/BookingSlotGrid.tsx');
+    const selectedDocCardSrc = readAppFile('components/booking/BookingSelectedDoctorCard.tsx');
+
     expect(slotStepSrc.includes('In-Person Visit')).toBe(true);
     expect(slotStepSrc.includes('Telehealth Video')).toBe(true);
-    expect(slotStepSrc.includes('Today')).toBe(true);
-    expect(slotStepSrc.includes('Morning')).toBe(true);
-    expect(slotStepSrc.includes('Afternoon')).toBe(true);
-    expect(slotStepSrc.includes('Evening')).toBe(true);
-    expect(slotStepSrc.includes('On-Time Clinic Arrival Guarantee')).toBe(true);
     expect(slotStepSrc.includes('s.available !== false')).toBe(true);
-    expect(slotStepSrc.includes('hasDateStripAvailability')).toBe(true);
-    expect(slotStepSrc.includes('{hasAvailability ? (')).toBe(true);
+    expect(slotStepSrc.includes('On-Time Clinic Arrival Guarantee')).toBe(false);
+    expect(slotStepSrc.includes('useClinicalEmpathyTheme')).toBe(false);
+
+    expect(selectedDocCardSrc.includes('SquircleThumb')).toBe(true);
+    expect(selectedDocCardSrc.includes('formatDoctorDisplayName(')).toBe(true);
+    expect(selectedDocCardSrc.includes('name="building"')).toBe(true);
+    expect(selectedDocCardSrc.includes('useClinicalEmpathyTheme')).toBe(false);
+
+    expect(dateStripSrc.includes('Today')).toBe(true);
+    expect(dateStripSrc.includes('hasDateStripAvailability(')).toBe(true);
+    expect(dateStripSrc.includes('checkedSlotCountsByDate')).toBe(true);
+    expect(dateStripSrc.includes('useClinicalEmpathyTheme')).toBe(false);
+
+    expect(slotGridSrc.includes('<FilterChipBar')).toBe(true);
+    expect(slotGridSrc.includes('<MotionTransitionStage')).toBe(true);
+    expect(slotGridSrc.includes('Morning')).toBe(true);
+    expect(slotGridSrc.includes('Afternoon')).toBe(true);
+    expect(slotGridSrc.includes('Evening')).toBe(true);
+    expect(slotGridSrc.includes('Fastest Option')).toBe(true);
+    expect(slotGridSrc.includes('useClinicalEmpathyTheme')).toBe(false);
   });
 
-  test('5. Step 3 (Review & Confirm): renders 15-minute live countdown timer, consultation mode, editable reason input, real cost breakdown, and guarantees', () => {
+  test('5. Step 3 (Review & Confirm): uses @ui Input, building icons, normalized provider name, DOM aria-checked, and strips fake timer & guarantees', () => {
     const reviewStepSrc = readAppFile('components/booking/BookingReviewStep.tsx');
-    expect(reviewStepSrc.includes('Slot reserved for')).toBe(true);
-    expect(reviewStepSrc.includes('Time &amp; Consultation Mode')).toBe(true);
-    expect(reviewStepSrc.includes('REASON FOR VISIT')).toBe(true);
+    const summaryCardSrc = readAppFile('components/booking/BookingReviewSummaryCard.tsx');
+    const costCardSrc = readAppFile('components/booking/BookingCostBreakdownCard.tsx');
+
+    expect(reviewStepSrc.includes('<Input')).toBe(true);
+    expect(reviewStepSrc.includes('label="Reason for Visit"')).toBe(true);
     expect(reviewStepSrc.includes('onChangeReasonForVisit')).toBe(true);
-    expect(reviewStepSrc.includes('Estimated Cost Breakdown')).toBe(true);
-    expect(reviewStepSrc.includes('Total Patient Responsibility')).toBe(true);
-    expect(reviewStepSrc.includes('Clinic EZ Guarantees')).toBe(true);
     expect(reviewStepSrc.includes('Appointment reminders')).toBe(true);
+    expect(reviewStepSrc.includes("'aria-checked': sendReminders")).toBe(true);
+    expect(reviewStepSrc.includes('Slot reserved for')).toBe(false);
+    expect(reviewStepSrc.includes('setInterval')).toBe(false);
+    expect(reviewStepSrc.includes('Clinic EZ Guarantees')).toBe(false);
+    expect(reviewStepSrc.includes('Apple/Google Wallet')).toBe(false);
     expect(reviewStepSrc.includes('SMS')).toBe(false);
-    expect(reviewStepSrc.includes('setInterval')).toBe(true);
+    expect(reviewStepSrc.includes('useClinicalEmpathyTheme')).toBe(false);
+
+    expect(summaryCardSrc.includes('Schedule &amp; Mode')).toBe(true);
+    expect(summaryCardSrc.includes('calendarCheck')).toBe(false);
+    expect(summaryCardSrc.includes('cornerUpRight')).toBe(true);
+    expect(summaryCardSrc.includes("'building'")).toBe(true);
+    expect(summaryCardSrc.includes("'location'")).toBe(false);
+    expect(summaryCardSrc.includes('formatDoctorDisplayName(')).toBe(true);
+    expect(summaryCardSrc.includes('useClinicalEmpathyTheme')).toBe(false);
+
+    expect(costCardSrc.includes('Estimated Cost Breakdown')).toBe(true);
+    expect(costCardSrc.includes('Total Patient Responsibility')).toBe(true);
+    expect(costCardSrc.includes('formatDoctorDisplayName(')).toBe(true);
+    expect(costCardSrc.includes('useClinicalEmpathyTheme')).toBe(false);
   });
 
-  test('6. Step 4 (Confirmation): renders 3-ring success hero, reference code with copy action, 3-task pre-visit checklist, and navigation actions', () => {
+  test('6. Step 4 (Confirmation): renders clean @ui hero, copyable reference with toast feedback, and strips hardcoded pre-visit checklist', () => {
     const confirmStepSrc = readAppFile('components/booking/BookingConfirmationStep.tsx');
-    expect(confirmStepSrc.includes('STEP 3 OF 3 • COMPLETED')).toBe(true);
+    expect(confirmStepSrc.includes('Booking Confirmed')).toBe(true);
     expect(confirmStepSrc.includes('Appointment Confirmed!')).toBe(true);
     expect(confirmStepSrc.includes('via SMS')).toBe(false);
     expect(confirmStepSrc.includes('Booking Ref')).toBe(true);
+    expect(confirmStepSrc.includes('Copied')).toBe(true);
     expect(confirmStepSrc.includes('setStringAsync')).toBe(true);
-    expect(confirmStepSrc.includes('Before Your Visit')).toBe(true);
+    expect(confirmStepSrc.includes('Before Your Visit')).toBe(false);
+    expect(confirmStepSrc.includes('No Fasting Required')).toBe(false);
+    expect(confirmStepSrc.includes('STEP 3 OF 3 • COMPLETED')).toBe(false);
     expect(confirmStepSrc.includes('View in My Appointments')).toBe(true);
     expect(confirmStepSrc.includes('Back to Home')).toBe(true);
+    expect(confirmStepSrc.includes('useClinicalEmpathyTheme')).toBe(false);
   });
 
-  test('7. Dedicated Screen Integration, Strict No-Ops & Zero Mock Data: configures full-screen presentation, wires backend, and purges fake clinical placeholders', () => {
+  test('7. Dedicated Screen Integration, Modular Hook & Zero Mock Data: configures shared flow hook, @ui motion/overscroll rules, and purges fake placeholders', () => {
     const webFrameSrc = readAppFile('components/layout/WebAppFrame.web.tsx');
     expect(webFrameSrc.includes("'BookingDraftScreen'")).toBe(true);
     expect(webFrameSrc.includes('{isWorkstation ? (')).toBe(true);
@@ -131,29 +205,42 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
 
     const screenNativeSrc = readAppFile('navigation/screens/BookingDraft.screen.tsx');
     const screenWebSrc = readAppFile('navigation/screens/BookingDraft.screen.web.tsx');
+    const flowHookSrc = readAppFile('components/booking/useBookingFlow.ts');
+    const flowContentSrc = readAppFile('components/booking/BookingFlowContent.tsx');
 
     for (const src of [screenNativeSrc, screenWebSrc]) {
       expect(src.includes('<BookingSeamlessHeader')).toBe(true);
       expect(src.includes('<BookingStickyFooter')).toBe(true);
+      expect(src.includes('<BookingFlowContent')).toBe(true);
       expect(src.includes('<HomeOfflinePillBanner')).toBe(true);
-      expect(src.includes('Animated.ScrollView')).toBe(true);
-      expect(src.includes('getTokenRef')).toBe(true);
-      expect(src.includes('hasLoadedCatalogRef')).toBe(true);
-      expect(src.includes('queryDirectorySearchCatalog')).toBe(true);
-      expect(src.includes('createBookingDraftOnline')).toBe(true);
-      expect(src.includes('submitBookingDraftOnline')).toBe(true);
-      expect(src.includes('saveBookingDraft')).toBe(true);
-      expect(src.includes('onHelpPress={NO_OP}')).toBe(true);
-      expect(src.includes('onFilterSlidersPress={NO_OP}')).toBe(true);
-      expect(src.includes('AppointmentsTab')).toBe(false);
-      expect(src.includes("'AppointmentsScreen'")).toBe(true);
-      expect(src.includes("'HomeScreen'")).toBe(true);
-      expect(src.includes("'ClinicDetailsScreen'")).toBe(true);
-      expect(src.includes("'ExploreClinicsScreen'")).toBe(true);
-      expect(src.includes('Booking Assistance')).toBe(false);
-      expect(src.includes('Booking Notice')).toBe(false);
-      expect(src.includes('Math.random()')).toBe(false);
+      expect(src.includes('useBookingFlow(')).toBe(true);
+      expect(src.includes('overScrollMode="never"')).toBe(true);
+      expect(src.includes('bounces={false}')).toBe(true);
+      expect(src.includes('NO_OP')).toBe(false);
+      expect(src.includes('useClinicalEmpathyTheme')).toBe(false);
     }
+
+    const loaderSrc = readAppFile('components/booking/bookingCatalogLoader.ts');
+
+    expect(flowHookSrc.includes('formatDoctorDisplayName(')).toBe(true);
+    expect(flowHookSrc.includes('getTokenRef')).toBe(true);
+    expect(flowHookSrc.includes('hasLoadedCatalogRef')).toBe(true);
+    expect(loaderSrc.includes('sortBookingDoctors(')).toBe(true);
+    expect(loaderSrc.includes('queryDirectorySearchCatalog')).toBe(true);
+    expect(flowHookSrc.includes('createBookingDraftOnline')).toBe(true);
+    expect(flowHookSrc.includes('submitBookingDraftOnline')).toBe(true);
+    expect(flowHookSrc.includes('saveBookingDraft')).toBe(true);
+    expect(flowHookSrc.includes('checkedSlotCountsByDate')).toBe(true);
+    expect(flowHookSrc.includes('AppointmentsTab')).toBe(false);
+    expect(flowHookSrc.includes("'AppointmentsScreen'")).toBe(true);
+    expect(flowHookSrc.includes("'HomeScreen'")).toBe(true);
+    expect(flowHookSrc.includes('Booking Assistance')).toBe(false);
+    expect(flowHookSrc.includes('Booking Notice')).toBe(false);
+    expect(flowHookSrc.includes('Math.random()')).toBe(false);
+
+    expect(flowContentSrc.includes('MotionTransitionStage')).toBe(true);
+    expect(flowContentSrc.includes("'ClinicDetailsScreen'")).toBe(true);
+    expect(flowContentSrc.includes("'ExploreClinicsScreen'")).toBe(true);
 
     // Keyboard avoidance & safe insets on native
     expect(screenNativeSrc.includes('useKeyboardVisible')).toBe(true);
@@ -173,15 +260,27 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
       'Routine Cardiology Follow-up',
       'Ste 320',
       'Open Now • Walk-ins Welcome',
+      'No Fasting Required',
     ];
     const bookingFiles = [
       'navigation/screens/BookingDraft.screen.tsx',
       'navigation/screens/BookingDraft.screen.web.tsx',
+      'components/booking/bookingUtils.ts',
+      'components/booking/useBookingFlow.ts',
+      'components/booking/BookingFlowContent.tsx',
       'components/booking/BookingSeamlessHeader.tsx',
       'components/booking/BookingStickyFooter.tsx',
       'components/booking/BookingStepIndicator.tsx',
+      'components/booking/BookingDoctorCard.tsx',
+      'components/booking/BookingFacilityCard.tsx',
+      'components/booking/BookingLocationStep.tsx',
       'components/booking/BookingDoctorStep.tsx',
+      'components/booking/BookingSelectedDoctorCard.tsx',
+      'components/booking/BookingDateStrip.tsx',
+      'components/booking/BookingSlotGrid.tsx',
       'components/booking/BookingSlotStep.tsx',
+      'components/booking/BookingReviewSummaryCard.tsx',
+      'components/booking/BookingCostBreakdownCard.tsx',
       'components/booking/BookingReviewStep.tsx',
       'components/booking/BookingConfirmationStep.tsx',
     ];
@@ -220,50 +319,119 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
       expect(src.includes("navigateToMainRoute('NotificationsScreen')")).toBe(false);
       expect(src.includes("navigateToMainRoute('ProfileScreen')")).toBe(true);
       expect(src.includes("navigateToMainRoute('BookingDraftScreen')")).toBe(true);
-      expect(src.includes('<HomeOfflinePillBanner isOnline={isOnline} />')).toBe(true);
+      expect(src.includes('<HomeOfflinePillBanner')).toBe(true);
+      expect(src.includes('isOnline={isOnline}')).toBe(true);
     }
+
+    const apptsWebSrc = readAppFile('navigation/screens/Appointments.screen.web.tsx');
+    expect(apptsWebSrc.includes('!isWorkstation')).toBe(true);
+    expect(apptsWebSrc.includes('showAccountActions={!isWorkstation}')).toBe(true);
   });
 
-  test('9. Button Wiring & Strict No-Ops: newly introduced buttons without screens stay no-ops and card buttons call stopPropagation', () => {
+  test('9. Wired Controls & Consistent UI Primitives: cards/screens use @ui primitives, active rings, clean headings, and omit unbacked clinical prep copy', () => {
+    const filterChipSrc = readAppFile('components/ui/FilterChipBar.tsx');
+    expect(filterChipSrc.includes("'aria-selected': isActive")).toBe(true);
+    expect(filterChipSrc.includes('boxShadow')).toBe(true);
+
     const upcomingCardSrc = readAppFile('components/appointments/UpcomingAppointmentCard.tsx');
-    expect(upcomingCardSrc.includes('onPrepGuidePress?: () => void')).toBe(true);
+    expect(upcomingCardSrc.includes('onPrepGuidePress')).toBe(false);
     expect(upcomingCardSrc.includes('stopPropagation?.()')).toBe(true);
-    expect(upcomingCardSrc.includes('onPrepGuidePress?.()')).toBe(true);
+    expect(upcomingCardSrc.includes('useAppTheme')).toBe(true);
+    expect(upcomingCardSrc.includes('ThemedText')).toBe(true);
+    expect(upcomingCardSrc.includes('Button')).toBe(true);
+    expect(upcomingCardSrc.includes('SquircleThumb')).toBe(true);
+    expect(upcomingCardSrc.includes('name="building"')).toBe(true);
+    expect(upcomingCardSrc.includes("'location'")).toBe(false);
 
     const pastCardSrc = readAppFile('components/appointments/PastAppointmentCard.tsx');
     expect(pastCardSrc.includes('stopPropagation?.()')).toBe(true);
+    expect(pastCardSrc.includes('SquircleThumb')).toBe(true);
+    expect(pastCardSrc.includes('useAppTheme')).toBe(true);
+    expect(pastCardSrc.includes('Button')).toBe(true);
 
     const emptyViewSrc = readAppFile('components/appointments/EmptyAppointmentsView.tsx');
-    expect(emptyViewSrc.includes('onQuickConnectPress ?? (() => {})')).toBe(true);
-    expect(emptyViewSrc.includes('service.onPress ?? (() => {})')).toBe(true);
+    expect(emptyViewSrc.includes('onQuickConnectPress ?')).toBe(true);
+    expect(emptyViewSrc.includes('onQuickConnectPress ?? (() => {})')).toBe(false);
+    expect(emptyViewSrc.includes('SquircleThumb')).toBe(true);
+    expect(emptyViewSrc.includes('<EmptyState')).toBe(true);
+    expect(emptyViewSrc.includes('MotionCardEnter')).toBe(true);
 
     const filterBarSrc = readAppFile('components/appointments/AppointmentsFilterBar.tsx');
-    expect(filterBarSrc.includes('onFilterSlidersPress ?? (() => {})')).toBe(true);
+    expect(filterBarSrc.includes('onFilterSlidersPress ?')).toBe(true);
+    expect(filterBarSrc.includes('onFilterSlidersPress ?? (() => {})')).toBe(false);
+    expect(filterBarSrc.includes('SearchBar')).toBe(true);
+    expect(filterBarSrc.includes('FilterChipBar')).toBe(true);
 
     for (const screenPath of [
       'navigation/screens/Appointments.screen.tsx',
       'navigation/screens/Appointments.screen.web.tsx',
     ]) {
       const src = readAppFile(screenPath);
-      // Newly introduced Instant Connect button is a no-op
-      expect(src.includes("buttonLabel: 'Instant Connect'")).toBe(true);
-      expect(src.includes('onPress: () => {}')).toBe(true);
-      // Prep Guide opens VisitPrepGuideModal; Quick Connect stays omitted; Reschedule passes full params
-      expect(src.includes('onPrepGuidePress={() => setPrepGuideAppointment(item)}')).toBe(true);
-      expect(src.includes('<VisitPrepGuideModal')).toBe(true);
+      expect(src.includes("buttonLabel: 'Book Virtual'")).toBe(true);
+      expect(src.includes('onPress: () => {}')).toBe(false);
+      expect(src.includes('formatDoctorDisplayName(')).toBe(true);
+      expect(src.includes('VisitPrepGuideModal')).toBe(false);
+      expect(src.includes('onPrepGuidePress')).toBe(false);
+      expect(src.includes('overScrollMode="never"')).toBe(true);
+      expect(src.includes('bounces={false}')).toBe(true);
+      expect(src.includes('MotionTransitionStage')).toBe(true);
+      expect(src.includes('MotionCardEnter')).toBe(true);
       expect(src.includes('onQuickConnectPress')).toBe(false);
       expect(src.includes('clinicId: item.clinic.id')).toBe(true);
       expect(src.includes('currentScheduledAt: item.scheduledAt')).toBe(true);
     }
 
     const detailSrc = readAppFile('navigation/screens/appointments/AppointmentDetail.screen.tsx');
-    expect(detailSrc.includes('onTapEnlarge')).toBe(false);
-    expect(detailSrc.includes('Share.share')).toBe(false);
-    expect(detailSrc.includes("dialog.alert('Calendar'")).toBe(false);
-    expect(detailSrc.includes('clinicPhone ? handleCallClinic : () => {}')).toBe(true);
+    expect(detailSrc.includes('CollapsibleHeader')).toBe(true);
+    expect(detailSrc.includes('useAppTheme')).toBe(true);
+    expect(detailSrc.includes('DigitalClinicPassCard')).toBe(false);
+    expect(detailSrc.includes('handleShareAppointment')).toBe(true);
+    expect(detailSrc.includes('handleAddToCalendar')).toBe(true);
+    expect(detailSrc.includes('BEGIN:VCALENDAR')).toBe(true);
+    expect(detailSrc.includes('clinicPhone ?')).toBe(true);
+    expect(detailSrc.includes('clinicPhone ? handleCallClinic : () => {}')).toBe(false);
+    expect(detailSrc.includes('isCheckInWindowOpen')).toBe(false);
+    expect(detailSrc.includes('RefreshControl')).toBe(true);
+    expect(detailSrc.includes('providerData: item.provider')).toBe(false);
+    expect(detailSrc.includes('id: item.provider.id')).toBe(true);
+    expect(detailSrc.includes('buildVisitPrepGuide')).toBe(false);
+    expect(detailSrc.includes('Pre-Visit Checklist')).toBe(false);
+    expect(detailSrc.includes('Pay at Clinic Reception')).toBe(false);
+    expect(detailSrc.includes('Standard Visit')).toBe(false);
+    expect(detailSrc.includes('overScrollMode="never"')).toBe(true);
 
     const passCardSrc = readAppFile('components/appointments/DigitalClinicPassCard.tsx');
-    expect(passCardSrc.includes('onTapEnlarge ?? (() => {})')).toBe(true);
+    expect(passCardSrc.includes('onTapEnlarge ?')).toBe(true);
+    expect(passCardSrc.includes('onTapEnlarge ?? (() => {})')).toBe(false);
+    expect(passCardSrc.includes('isCheckInEnabled')).toBe(true);
+    expect(passCardSrc.includes('DIGITAL CLINIC PASS')).toBe(false);
+    expect(passCardSrc.includes('Express Kiosk Pass')).toBe(false);
+    expect(passCardSrc.includes('Touchless Check-in')).toBe(false);
+  });
+
+  test('9b. Responsive Join Dialogs & WeeklyDatePicker Month Synchronization', () => {
+    const responsiveModalSrc = readAppFile('components/ui/ResponsiveModal.tsx');
+    expect(responsiveModalSrc.includes('useBreakpoint')).toBe(true);
+    expect(responsiveModalSrc.includes("alignItems: 'flex-start'")).toBe(true);
+    expect(responsiveModalSrc.includes('ResponsiveModalActions')).toBe(true);
+    expect(responsiveModalSrc.includes('ConsentToggleRow')).toBe(true);
+
+    const clinicSectionsSrc = readAppFile('components/clinics/ClinicDetailSections.tsx');
+    expect(clinicSectionsSrc.includes('<ResponsiveModal')).toBe(true);
+    expect(clinicSectionsSrc.includes('<ConsentToggleRow')).toBe(true);
+    expect(clinicSectionsSrc.includes('clinicLogoUrl')).toBe(false);
+
+    const orgSectionsSrc = readAppFile('components/organizations/OrganizationDetailSections.tsx');
+    expect(orgSectionsSrc.includes('<ResponsiveModal')).toBe(true);
+    expect(orgSectionsSrc.includes('<ConsentToggleRow')).toBe(true);
+    expect(orgSectionsSrc.includes('organizationLogoUrl')).toBe(false);
+
+    const joinCodeModalSrc = readAppFile('components/clinics/ClinicJoinCodeModal.tsx');
+    expect(joinCodeModalSrc.includes('<ResponsiveModal')).toBe(true);
+
+    const pickerSrc = readAppFile('components/appointments/WeeklyDatePicker.tsx');
+    expect(pickerSrc.includes('Math.floor(viewableItems.length / 2)')).toBe(true);
+    expect(pickerSrc.includes('viewableItems[0].item.date')).toBe(false);
   });
 
   test('10. Zero Mock Data: purges hardcoded demo clinical strings across all appointment screens and components', () => {
@@ -309,28 +477,34 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
     expect(discoverySrc.includes('providerId?: string | null')).toBe(true);
     expect(discoverySrc.includes('providerName?: string | null')).toBe(true);
 
+    const flowHookSrc = readAppFile('components/booking/useBookingFlow.ts');
+    expect(flowHookSrc.includes('providerId: selectedDoctor.id')).toBe(true);
+    expect(flowHookSrc.includes('providerName: selectedDoctor.name')).toBe(true);
+    expect(flowHookSrc.includes('if (isBookingPaused)')).toBe(true);
+    expect(flowHookSrc.includes('handleSelectClinic')).toBe(true);
+
     for (const screenPath of [
       'navigation/screens/BookingDraft.screen.tsx',
       'navigation/screens/BookingDraft.screen.web.tsx',
     ]) {
       const src = readAppFile(screenPath);
-      expect(src.includes('providerId: selectedDoctor.id')).toBe(true);
-      expect(src.includes('providerName: selectedDoctor.name')).toBe(true);
-      expect(src.includes('if (isBookingPaused)')).toBe(true);
-      expect(src.includes('onSelectClinic')).toBe(true);
+      expect(src.includes('useBookingFlow(')).toBe(true);
     }
 
-    const doctorStepSrc = readAppFile('components/booking/BookingDoctorStep.tsx');
+    const doctorCardSrc = readAppFile('components/booking/BookingDoctorCard.tsx');
+    const selectedDocCardSrc = readAppFile('components/booking/BookingSelectedDoctorCard.tsx');
     const slotStepSrc = readAppFile('components/booking/BookingSlotStep.tsx');
+    const slotGridSrc = readAppFile('components/booking/BookingSlotGrid.tsx');
     const reviewStepSrc = readAppFile('components/booking/BookingReviewStep.tsx');
     const footerSrc = readAppFile('components/booking/BookingStickyFooter.tsx');
-    expect(doctorStepSrc.includes('Booking Paused')).toBe(true);
-    expect(doctorStepSrc.includes('Clinic locations')).toBe(true);
-    expect(slotStepSrc.includes('Booking Paused')).toBe(true);
-    expect(slotStepSrc.includes('disabled={isBookingPaused}')).toBe(true);
+    expect(doctorCardSrc.includes('Booking Paused')).toBe(true);
+    expect(doctorCardSrc.includes('Clinic locations')).toBe(true);
+    expect(selectedDocCardSrc.includes('Booking Paused')).toBe(true);
+    expect(slotStepSrc.includes('isBookingPaused')).toBe(true);
+    expect(slotGridSrc.includes('disabled={isBookingPaused}')).toBe(true);
     expect(reviewStepSrc.includes('Booking Paused')).toBe(true);
     expect(footerSrc.includes('Booking Paused')).toBe(true);
-    expect(footerSrc.includes('disabled={isSubmitting || bookingPaused}')).toBe(true);
+    expect(footerSrc.includes('disabled: isSubmitting || bookingPaused')).toBe(true);
 
     const multiClinicDoctor = practitionerProfileToDoctorDto({
       id: 'prac-1',
@@ -472,6 +646,21 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
         isLoadingSlots: false,
         openSlotsCount: 4,
         availableDaysOfWeek: weekdaySet,
+      }),
+    ).toBe(false);
+
+    // Checked date with 0 open slots keeps dot hidden even when another day is selected
+    const checkedZero = new Map<string, number>([['2026-11-23', 0]]);
+    expect(
+      hasDateStripAvailability({
+        day: monday,
+        dateKey: '2026-11-23',
+        isSelected: false,
+        isBookingPaused: false,
+        isLoadingSlots: false,
+        openSlotsCount: 4,
+        availableDaysOfWeek: weekdaySet,
+        checkedSlotCountsByDate: checkedZero,
       }),
     ).toBe(false);
   });

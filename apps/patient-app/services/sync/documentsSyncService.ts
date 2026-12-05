@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { DeviceEventEmitter } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import { flushDatabaseSnapshot, originalDb } from '@db/index';
+import { ensureDatabaseReady, flushDatabaseSnapshot, originalDb } from '@db/index';
 import { inboxLabRequests } from '@db/schema/inboxLabRequests';
 import { inboxLabResults } from '@db/schema/inboxLabResults';
 import { inboxMedicalCertificates } from '@db/schema/inboxMedicalCertificates';
@@ -73,6 +73,7 @@ async function applyPage(patientId: string, page: SyncChangesPage): Promise<void
 }
 
 async function runPull(patientId: string, getToken: GetToken): Promise<boolean> {
+  await ensureDatabaseReady?.();
   let changed = false;
   await pullAllChanges({
     fetchPage: (since) => fetchSyncChanges(getToken, patientId, since),

@@ -130,10 +130,10 @@ export default function AfterVisitSummaryCard({
               <ThemedText variant="bodyBold" style={{ color: colors.text }}>
                 After-Visit Summary
               </ThemedText>
-              {isPinned && <Badge label="Recent Visit (7-Day)" tone="routine" size="sm" />}
+              {isPinned && <Badge label="Recent Visit" tone="routine" size="sm" />}
             </View>
             <ThemedText variant="caption" color="textSecondary">
-              {formattedDate} • {consultation.clinicName || 'Accredited Clinic'}
+              {formattedDate} • {consultation.clinicName || 'Clinic'}
             </ThemedText>
           </View>
         </View>
@@ -143,7 +143,7 @@ export default function AfterVisitSummaryCard({
       {consultation.doctorName && (
         <View style={[styles.doctorRow, { gap: spacing.xs }]}>
           <ThemedText variant="small" color="textSecondary">
-            Attending Physician:
+            Doctor:
           </ThemedText>
           <ThemedText variant="smallBold" style={{ color: colors.text }}>
             {consultation.doctorName}
@@ -155,10 +155,10 @@ export default function AfterVisitSummaryCard({
       {/* Primary & Secondary Diagnoses */}
       <View style={{ gap: spacing.xs }}>
         <ThemedText variant="captionBold" color="textMuted">
-          CLINICAL DIAGNOSIS & ASSESSMENT
+          CLINICAL DIAGNOSIS
         </ThemedText>
         <MarkdownText size="body" compact color="text" textStyle={styles.diagnosisText}>
-          {consultation.primaryDiagnosis || 'Clinical consultation review'}
+          {consultation.primaryDiagnosis || 'Consultation review'}
         </MarkdownText>
         {consultation.icd10Code ? (
           <ThemedText variant="captionBold" color="textMuted">
@@ -188,7 +188,7 @@ export default function AfterVisitSummaryCard({
         <View style={styles.rowAlign}>
           <AppIcon name="heart" size={16} color="primary" />
           <ThemedText variant="smallBold" color="primary">
-            Home Care & Discharge Instructions
+            Home Care &amp; Discharge Instructions
           </ThemedText>
         </View>
         <MarkdownText size="small" compact color="text">
@@ -345,7 +345,7 @@ export default function AfterVisitSummaryCard({
         </View>
       )}
 
-      {/* CTAs: Follow-up Booking & 14-Day Messaging */}
+      {/* CTAs: Follow-up Booking & Clinic Messaging */}
       <View style={[styles.ctaRow, { gap: spacing.sm, paddingTop: spacing.xs }]}>
         {onBookFollowUp && (
           <Button
@@ -368,10 +368,6 @@ export default function AfterVisitSummaryCard({
           />
         )}
       </View>
-
-      <ThemedText variant="caption" color="textSecondary" style={{ textAlign: 'center', marginTop: 2 }}>
-        Direct 14-day post-consultation messaging window is active with your care team.
-      </ThemedText>
     </Card>
   );
 }

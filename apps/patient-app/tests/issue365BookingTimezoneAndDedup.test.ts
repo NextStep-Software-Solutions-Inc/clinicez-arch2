@@ -456,15 +456,18 @@ describe('Issue #365: Booking Timezone Alignment & Local-vs-Remote Deduplication
     expect(rows[0].preferredTime).toBe('07:30');
   });
 
-  test('BookingDraft web and native screens pass providerId and providerName to saveBookingDraft and migration 0019 is registered', () => {
+  test('BookingDraft web/native screens delegate to useBookingFlow which passes providerId and providerName to saveBookingDraft', () => {
+    const flowSrc = readAppFile('components/booking/useBookingFlow.ts');
+    const saveSection = flowSrc.slice(flowSrc.indexOf('saveBookingDraft('));
+    expect(saveSection.includes('providerId: isClinicAssigned ? undefined : selectedDoctor!.id')).toBe(true);
+    expect(saveSection.includes('providerName: isClinicAssigned ? undefined : selectedDoctor!.name')).toBe(true);
+
     for (const file of [
       'navigation/screens/BookingDraft.screen.tsx',
       'navigation/screens/BookingDraft.screen.web.tsx',
     ]) {
       const src = readAppFile(file);
-      const saveSection = src.slice(src.indexOf('saveBookingDraft('));
-      expect(saveSection.includes('providerId: selectedDoctor.id')).toBe(true);
-      expect(saveSection.includes('providerName: selectedDoctor.name')).toBe(true);
+      expect(src.includes('useBookingFlow(')).toBe(true);
     }
 
     const migrationsJs = readAppFile('drizzle/migrations.js');

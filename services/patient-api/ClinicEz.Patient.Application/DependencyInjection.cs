@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ClinicEz.Patient.Application.Common.Behaviors;
 using System.Reflection;
 using ClinicEz.Patient.Application.Common.Interfaces;
+using ClinicEz.Patient.Application.Features.BookingDrafts;
 using ClinicEz.Patient.Application.Features.Documents;
 using ClinicEz.Patient.Application.Features.Documents.Interop;
 using ClinicEz.Patient.Application.Features.Sharing;
@@ -29,6 +30,7 @@ public static class DependencyInjection
         services.AddScoped<PatientShareSnapshotBuilder>();
         services.AddScoped<PatientDocumentMapper>();
         services.AddScoped<PatientDocumentNotifier>();
+        services.AddScoped<IPatientBookingQuotaService, PatientBookingQuotaService>();
         services.AddSingleton<ClinicEz.Patient.Application.Features.Patients.Commands.ClaimIntake.IPatientClaimConflictResolver, ClinicEz.Patient.Application.Features.Patients.Commands.ClaimIntake.PatientClaimConflictResolver>();
 
         return services;

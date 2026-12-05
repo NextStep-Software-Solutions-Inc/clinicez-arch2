@@ -1,4 +1,6 @@
+using ClinicEz.Patient.Application.Common.Interfaces;
 using ClinicEz.Patient.Application.Features.Appointments;
+using ClinicEz.Patient.Application.Features.Clinics;
 using ClinicEz.Patient.Application.Features.Sharing;
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Enums;
@@ -17,19 +19,31 @@ public sealed class CreateBookingDraftCommandHandler : IRequestHandler<CreateBoo
     private readonly IUnitOfWork _uow;
     private readonly IClinicRepository? _clinicRepo;
     private readonly TimeProvider _timeProvider;
+    private readonly IClinicMembershipRepository? _membershipRepo;
+    private readonly IOrganizationMembershipRepository? _orgMembershipRepo;
+    private readonly ILiveClinicBookingGateway? _liveGateway;
+    private readonly IPatientBookingQuotaService? _quotaService;
 
     public CreateBookingDraftCommandHandler(
         IPatientRepository patientRepo,
         IBookingDraftRepository draftRepo,
         IUnitOfWork uow,
         IClinicRepository? clinicRepo = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IClinicMembershipRepository? membershipRepo = null,
+        IOrganizationMembershipRepository? orgMembershipRepo = null,
+        ILiveClinicBookingGateway? liveGateway = null,
+        IPatientBookingQuotaService? quotaService = null)
     {
         _patientRepo = patientRepo;
         _draftRepo = draftRepo;
         _uow = uow;
         _clinicRepo = clinicRepo;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _membershipRepo = membershipRepo;
+        _orgMembershipRepo = orgMembershipRepo;
+        _liveGateway = liveGateway;
+        _quotaService = quotaService;
     }
 
     public async Task<Guid> Handle(CreateBookingDraftCommand request, CancellationToken cancellationToken)
@@ -37,11 +51,27 @@ public sealed class CreateBookingDraftCommandHandler : IRequestHandler<CreateBoo
         _ = await _patientRepo.GetByIdAsync(request.PatientId, cancellationToken)
             ?? throw new NotFoundException($"Patient '{request.PatientId}' was not found.");
 
+        if (request.TermsAccepted == false)
+        {
+            throw new BadRequestException("You must accept the clinic booking terms and conditions before booking.");
+        }
+
         Clinic? clinic = null;
         if (_clinicRepo is not null)
         {
             clinic = await _clinicRepo.GetByIdAsync(request.ClinicId, cancellationToken)
                 ?? throw new NotFoundException($"Clinic '{request.ClinicId}' was not found.");
+
+            var access = await ClinicAccessHelper.EvaluateAccessAsync(
+                clinic,
+                request.PatientId,
+                _membershipRepo,
+                _orgMembershipRepo,
+                cancellationToken);
+            if (!access.IsUnlocked)
+            {
+                throw new ConflictException(access.BlockReason ?? "Active clinic membership is required before booking.");
+            }
 
             if (!clinic.SupportsAppointments)
                 throw new ConflictException("Online booking is currently paused for this clinic.");
@@ -71,6 +101,31 @@ public sealed class CreateBookingDraftCommandHandler : IRequestHandler<CreateBoo
             }
         }
 
+        var normalizedType = BookingRequestHelper.NormalizeAppointmentType(
+            request.AppointmentType,
+            request.Notes,
+            request.Reason);
+
+        if (clinic is not null)
+        {
+            await BookingRequestHelper.ValidateLiveAndQuotaAsync(
+                _liveGateway,
+                _quotaService,
+                clinic,
+                request.PatientId,
+                resolvedProviderId,
+                request.PreferredDate,
+                request.PreferredTime,
+                normalizedType,
+                excludeDraftId: null,
+                cancellationToken);
+        }
+
+        var trimmedComplaint = string.IsNullOrWhiteSpace(request.ChiefComplaint)
+            ? null
+            : request.ChiefComplaint.Trim();
+        var termsAccepted = request.TermsAccepted ?? false;
+
         var draft = new BookingDraft
         {
             ClientId = Guid.NewGuid(),
@@ -81,8 +136,12 @@ public sealed class CreateBookingDraftCommandHandler : IRequestHandler<CreateBoo
             OrganizationId = request.OrganizationId,
             PreferredDate = request.PreferredDate,
             PreferredTime = request.PreferredTime,
+            AppointmentType = normalizedType,
             Reason = request.Reason,
+            ChiefComplaint = trimmedComplaint,
             Notes = request.Notes,
+            TermsAccepted = termsAccepted,
+            TermsAcceptedAtUtc = termsAccepted ? _timeProvider.GetUtcNow().UtcDateTime : null,
             ShareFieldsJson = request.ShareFieldsJson,
             ShareSections = ParseSections(request.ShareSections),
             AttachedFileIdsJson = request.AttachedFileIdsJson,

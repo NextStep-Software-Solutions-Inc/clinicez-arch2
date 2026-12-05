@@ -1,3 +1,4 @@
+using ClinicEz.Portal.Application.Features.Admin.Services;
 using ClinicEz.Portal.Application.Features.Hub;
 using ClinicEz.Portal.Application.Interfaces;
 using ClinicEz.Portal.Domain.Entities;
@@ -67,7 +68,10 @@ public class UpdateFacilityDeploymentCommandValidator : AbstractValidator<Update
     }
 }
 
-public class UpdateFacilityDeploymentCommandHandler(IApplicationDbContext context, IHubOnboardingService hubOnboarding)
+public class UpdateFacilityDeploymentCommandHandler(
+    IApplicationDbContext context,
+    IHubOnboardingService hubOnboarding,
+    IFacilityProvisioningPublisher? provisioningPublisher = null)
     : IRequestHandler<UpdateFacilityDeploymentCommand, FacilityDeploymentDto>
 {
     public async Task<FacilityDeploymentDto> Handle(UpdateFacilityDeploymentCommand request, CancellationToken cancellationToken)
@@ -95,6 +99,10 @@ public class UpdateFacilityDeploymentCommandHandler(IApplicationDbContext contex
         facility.ConsoleBaseUrl = url;
 
         changes.Stage(context, tenant.Id, request.Actor, section: "facilities");
+        if (provisioningPublisher is not null && facility.FacilityType == Shared.Common.FacilityType.Clinic)
+        {
+            await provisioningPublisher.StageDirectoryUpdateAsync(tenant, facility, cancellationToken);
+        }
         await context.SaveChangesAsync(cancellationToken);
         if (leftEdgeCell)
         {

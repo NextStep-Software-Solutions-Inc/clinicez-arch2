@@ -144,6 +144,7 @@ public sealed class SearchPatientCatalogEndpoint : IEndpoint
                 [FromQuery] bool availableTodayOnly = false,
                 [FromQuery] bool openNowOnly = false,
                 [FromQuery] int take = 20,
+                [FromQuery] int skip = 0,
                 ISender sender = null!,
                 CancellationToken ct = default) =>
             {
@@ -154,7 +155,8 @@ public sealed class SearchPatientCatalogEndpoint : IEndpoint
                         category ?? "all",
                         availableTodayOnly,
                         openNowOnly,
-                        take),
+                        take,
+                        skip),
                     ct);
                 return Results.Ok(ApiResponse<DirectorySearchResponseDto>.Success(result));
             })
@@ -177,6 +179,7 @@ public sealed class SearchDirectoryEndpoint : IEndpoint
                 [FromQuery] bool openNowOnly = false,
                 [FromQuery] int take = 20,
                 [FromQuery] Guid? forPatientId = null,
+                [FromQuery] int skip = 0,
                 ISender sender = null!,
                 CancellationToken ct = default) =>
             {
@@ -187,7 +190,8 @@ public sealed class SearchDirectoryEndpoint : IEndpoint
                         availableTodayOnly,
                         openNowOnly,
                         take,
-                        forPatientId),
+                        forPatientId,
+                        skip),
                     ct);
                 return Results.Ok(ApiResponse<DirectorySearchResponseDto>.Success(result));
             })

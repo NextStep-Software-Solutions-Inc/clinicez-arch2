@@ -320,11 +320,11 @@ describe('Challenger Milestone 3: Deep Links, Desktop Usability & Design Tokens 
       }
     });
 
-    test('Route 2 (providers/:id): screen source code contains safe fallback provider and EmptyState', () => {
+    test('Route 2 (providers/:id): screen source code contains safe missing-provider handling and EmptyState', () => {
       const src = readAppFile('navigation/screens/appointments/ProviderProfile.screen.tsx');
       expect(src.includes('Provider Not Found')).toBe(true);
       expect(src.includes('rawParams?.id ?? initialProvider?.id')).toBe(true);
-      expect(src.includes("specialty: 'General Practitioner'")).toBe(true);
+      expect(src.includes('setProvider(null)')).toBe(true);
     });
 
     // ── Route 3: explore/clinics/:id ─────────────────────────────────────────
@@ -397,11 +397,13 @@ describe('Challenger Milestone 3: Deep Links, Desktop Usability & Design Tokens 
       }
     });
 
-    test('Route 5 (appointments/:id): AppointmentDetailScreen safely renders SkeletonCard on missing appointment without null dereference', () => {
+    test('Route 5 (appointments/:id): AppointmentDetailScreen safely renders SkeletonCard and EmptyState on missing appointment without null dereference', () => {
       const src = readAppFile('navigation/screens/appointments/AppointmentDetail.screen.tsx');
       expect(src.includes('appointmentId = route.params?.appointmentId ?? (route.params as any)?.id')).toBe(true);
-      expect(src.includes('if (isLoading || !item)')).toBe(true);
+      expect(src.includes('if (isLoading)')).toBe(true);
+      expect(src.includes('if (notFound || !item)')).toBe(true);
       expect(src.includes('<SkeletonCard />')).toBe(true);
+      expect(src.includes('<EmptyState')).toBe(true);
       // Verify date parsing is guarded by try/catch
       expect(src.includes('try {')).toBe(true);
       expect(src.includes('parseISO(item.scheduledAt)')).toBe(true);
@@ -428,8 +430,8 @@ describe('Challenger Milestone 3: Deep Links, Desktop Usability & Design Tokens 
       const src = readAppFile('navigation/screens/appointments/Reschedule.screen.tsx');
       expect(src.includes('appointmentId = rawParams.appointmentId ?? rawParams.id ??')).toBe(true);
       expect(src.includes('currentDateLabel')).toBe(true);
-      expect(src.includes('WeeklyDatePicker')).toBe(true);
-      expect(src.includes('TimeSlotPicker')).toBe(true);
+      expect(src.includes('BookingDateStrip')).toBe(true);
+      expect(src.includes('BookingSlotGrid')).toBe(true);
     });
 
     // ── Route 7: appointments/:id/attach-files ───────────────────────────────

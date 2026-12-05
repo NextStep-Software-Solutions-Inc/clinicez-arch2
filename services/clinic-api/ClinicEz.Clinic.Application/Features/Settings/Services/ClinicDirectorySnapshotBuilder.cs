@@ -7,6 +7,7 @@ using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interoperability;
+using ClinicEz.Shared.Licensing;
 
 namespace ClinicEz.Clinic.Application.Features.Settings.Services;
 
@@ -157,7 +158,8 @@ public static class ClinicDirectorySnapshotBuilder
         FacilitySettings settings,
         IReadOnlyList<StaffMember> staffMembers,
         IReadOnlyList<ServiceItem> serviceItems,
-        IReadOnlyList<DoctorScheduleTemplate> scheduleTemplates)
+        IReadOnlyList<DoctorScheduleTemplate> scheduleTemplates,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         // Only opted-in active Doctor and Nurse clinicians may ever appear in the public directory.
         var eligibleClinicians = staffMembers
@@ -214,6 +216,8 @@ public static class ClinicDirectorySnapshotBuilder
             Slug = settings.FacilitySlug,
             OperatingHours = settings.OperatingHours,
             Address = settings.LetterheadAddress,
+            Latitude = settings.Latitude,
+            Longitude = settings.Longitude,
             ContactNumber = settings.LetterheadContact,
             Classification = MapClassification(settings.SpecialtyMode),
             IsPhilHealthAccredited = settings.IsPhilHealthConfigured,
@@ -229,6 +233,9 @@ public static class ClinicDirectorySnapshotBuilder
             IsJoinGated = settings.IsJoinEnabled && !string.IsNullOrWhiteSpace(settings.JoinCode),
             JoinCode = settings.JoinCode,
             JoinCodeExpiresAtUtc = settings.JoinCodeExpiresAt,
+            SupportsTeleconsult = ClinicTeleconsultEntitlementHelper.IsEffectivelyEnabled(settings, licenseValidator),
+            MaxActiveBookingsPerPatient = settings.MaxActiveBookingsPerPatient,
+            MaxAdvanceBookingDays = settings.MaxAdvanceBookingDays,
             Providers = providerDtos,
             Services = serviceDtos
         };
@@ -287,7 +294,8 @@ public static class ClinicDirectorySnapshotBuilder
         string requestKind,
         string? submittedByClinicUserId,
         string? submittedByDisplayName,
-        DateTime submittedAtUtc)
+        DateTime submittedAtUtc,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         var practitioners = BuildBundledPractitioners(staffMembers, scheduleTemplates);
         var serviceDtos = BuildActiveServiceDtos(serviceItems);
@@ -312,7 +320,7 @@ public static class ClinicDirectorySnapshotBuilder
             PhilHealthAccreditationNumber = ResolvePhilHealthAccreditationNumber(settings),
             IsPhilHealthAccredited = IsClinicPhilHealthAccredited(settings),
             SupportsInPerson = true,
-            SupportsTeleconsult = settings.EnableTeleconsultation,
+            SupportsTeleconsult = ClinicTeleconsultEntitlementHelper.IsEffectivelyEnabled(settings, licenseValidator),
             RequestKind = requestKind,
             SubmittedByClinicUserId = submittedByClinicUserId,
             SubmittedByDisplayName = submittedByDisplayName,
@@ -330,7 +338,8 @@ public static class ClinicDirectorySnapshotBuilder
         string? submittedByClinicUserId,
         string? submittedByDisplayName,
         DateTime updatedAtUtc,
-        Guid? expectedRequestId = null)
+        Guid? expectedRequestId = null,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         var practitioners = BuildBundledPractitioners(staffMembers, scheduleTemplates);
         var serviceDtos = BuildActiveServiceDtos(serviceItems);
@@ -354,7 +363,7 @@ public static class ClinicDirectorySnapshotBuilder
             PhilHealthAccreditationNumber = ResolvePhilHealthAccreditationNumber(settings),
             IsPhilHealthAccredited = IsClinicPhilHealthAccredited(settings),
             SupportsInPerson = true,
-            SupportsTeleconsult = settings.EnableTeleconsultation,
+            SupportsTeleconsult = ClinicTeleconsultEntitlementHelper.IsEffectivelyEnabled(settings, licenseValidator),
             SubmittedByClinicUserId = submittedByClinicUserId,
             SubmittedByDisplayName = submittedByDisplayName,
             UpdatedAtUtc = updatedAtUtc,

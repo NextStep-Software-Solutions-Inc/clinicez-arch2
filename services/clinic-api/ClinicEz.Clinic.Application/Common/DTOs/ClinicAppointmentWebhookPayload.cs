@@ -30,7 +30,8 @@ public sealed record ClinicAppointmentWebhookDto(
     bool? IsTeleconsult = null,
     Guid? CallId = null,
     string? PaymentPolicy = null,
-    string? PaymentStatus = null);
+    string? PaymentStatus = null,
+    bool IsTimeSlotUnassigned = false);
 
 public sealed record ClinicPushAppointmentsPayload(
     Guid ClinicId,

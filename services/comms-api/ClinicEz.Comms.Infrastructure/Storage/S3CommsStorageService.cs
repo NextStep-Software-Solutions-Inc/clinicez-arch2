@@ -29,6 +29,7 @@ public class S3CommsStorageService : ICommsStorageService, IAsyncDisposable
     private readonly Lazy<IAmazonS3> _lazyS3Client;
     private readonly string _bucketName;
     private readonly ILogger<S3CommsStorageService> _logger;
+    private readonly bool _useHttps;
 
     public S3CommsStorageService(
         IOptions<S3Options> s3Options,
@@ -48,6 +49,8 @@ public class S3CommsStorageService : ICommsStorageService, IAsyncDisposable
         var forcePathStyle = s3.ForcePathStyle;
 
         _bucketName = bucket;
+        _useHttps = string.IsNullOrWhiteSpace(serviceUrl) ||
+                    !serviceUrl.Trim().StartsWith("http://", StringComparison.OrdinalIgnoreCase);
 
         _lazyS3Client = new Lazy<IAmazonS3>(() =>
         {
@@ -103,6 +106,7 @@ public class S3CommsStorageService : ICommsStorageService, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(s3Client);
         _bucketName = bucketName ?? throw new ArgumentNullException(nameof(bucketName));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _useHttps = true;
         _lazyS3Client = new Lazy<IAmazonS3>(() => s3Client);
     }
 
@@ -338,7 +342,7 @@ public class S3CommsStorageService : ICommsStorageService, IAsyncDisposable
             InputStream = memoryStream,
             ContentType = "application/octet-stream",
             AutoCloseStream = false,
-            DisablePayloadSigning = true,
+            DisablePayloadSigning = _useHttps,
             UseChunkEncoding = false,
             DisableDefaultChecksumValidation = true
         };

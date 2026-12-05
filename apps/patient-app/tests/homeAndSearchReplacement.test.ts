@@ -121,7 +121,13 @@ describe('Patient Home & Dedicated Search Replacement Suite', () => {
     const webFrameSrc = readAppFile('components/layout/WebAppFrame.web.tsx');
     const linkingSrc = readAppFile('navigation/linking.ts');
     const searchSrc = readAppFile('navigation/screens/Search.screen.tsx');
+    const homeSearchBarSrc = readAppFile('components/home/HomeSearchBar.tsx');
     const homeApiSrc = readAppFile('services/api/homeApi.ts');
+
+    expect(homeSearchBarSrc.includes('name="mic"')).toBe(false);
+    expect(homeSearchBarSrc.includes('onPressVoice')).toBe(false);
+    expect(homeSearchBarSrc.includes('name="sliders"')).toBe(true);
+    expect(searchSrc.includes('voicePrompt')).toBe(false);
 
     expect(existsSync(join(APP_ROOT, 'services/search/patientSearchService.ts'))).toBe(false);
     expect(existsSync(join(APP_ROOT, 'services/search/directorySearchService.ts'))).toBe(true);
@@ -151,9 +157,9 @@ describe('Patient Home & Dedicated Search Replacement Suite', () => {
     expect(homeApiSrc.includes('/directory/search')).toBe(true);
     expect(homeApiSrc.includes('/practitioners/')).toBe(true);
 
-    expect(searchSrc.includes('DOCTORS & SPECIALISTS')).toBe(true);
-    expect(searchSrc.includes('CLINICS & CARE CENTERS')).toBe(true);
-    expect(searchSrc.includes('SPECIALIZED CARE PACKAGES')).toBe(true);
+    expect(searchSrc.includes('Doctors &amp; Specialists')).toBe(true);
+    expect(searchSrc.includes('Clinics &amp; Care Centers')).toBe(true);
+    expect(searchSrc.includes('Clinical Services')).toBe(true);
     expect(searchSrc.includes('Book Visit')).toBe(true);
     expect(searchSrc.includes('View Clinic')).toBe(true);
     expect(searchSrc.includes('Schedule')).toBe(true);
@@ -331,11 +337,11 @@ describe('Patient Home & Dedicated Search Replacement Suite', () => {
     const healthPassSrc = readAppFile('components/home/HealthPassCard.tsx');
     expect(healthPassSrc.includes('CLINIC EZ •')).toBe(false);
     expect(healthPassSrc.includes('Tap terminal or present barcode')).toBe(false);
-    expect(healthPassSrc.includes('Present QR code for quick record transfer')).toBe(true);
+    expect(healthPassSrc.includes('Show QR code at clinic check-in')).toBe(true);
     expect(healthPassSrc.includes('name="qrCode"')).toBe(true);
 
     const quickActionsSrc = readAppFile('components/home/QuickActionsGrid.tsx');
-    expect(quickActionsSrc.includes("title: 'Reach Dr.'")).toBe(true);
+    expect(quickActionsSrc.includes("title: 'Messages'")).toBe(true);
     expect(quickActionsSrc.includes("title: 'Services'")).toBe(true);
     expect(quickActionsSrc.includes("title: 'Records'")).toBe(true);
     expect(quickActionsSrc.includes("title: 'Prescriptions'")).toBe(true);
@@ -851,7 +857,7 @@ describe('Patient Home & Dedicated Search Replacement Suite', () => {
     expect(profileSrc.includes('getPractitionerProfile')).toBe(true);
     expect(profileSrc.includes('getCachedPractitionerProfile')).toBe(true);
     expect(profileSrc.includes('Booking Paused')).toBe(true);
-    expect(profileSrc.includes('SCHEDULE SLOTS')).toBe(true);
+    expect(profileSrc.includes('formatGroupedSchedule')).toBe(true);
     expect(profileSrc.includes('setIsVerified(false)')).toBe(true);
   });
 });

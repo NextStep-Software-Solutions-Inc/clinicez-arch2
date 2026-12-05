@@ -1,4 +1,4 @@
-import { db } from './index';
+import { db, ensureDatabaseReady } from './index';
 import { sql } from 'drizzle-orm';
 import * as schema from './schema/index';
 import { clinics } from './schema/clinics';
@@ -1388,6 +1388,7 @@ async function ensureAppointmentRows(patientId: string, primaryClinicId: string,
 }
 
 export async function clearAllData(currentPatientId?: string, clerkUserId?: string): Promise<void> {
+    await ensureDatabaseReady?.();
     const tables = [
         schema.patients,
         schema.patientGovernmentIds,

@@ -177,7 +177,8 @@ public sealed class AdversarialMilestone2ChallengerTests
         using var db = MessagingTestKit.CreateDbContext();
         var clinicId = Guid.NewGuid();
         var tenantId = "tenant-booked-casing";
-        MessagingTestKit.SeedClinic(db, clinicId, tenantId);
+        var settings = MessagingTestKit.SeedClinic(db, clinicId, tenantId);
+        settings.EnableTeleconsultation = true;
         await db.SaveChangesAsync();
 
         var publisher = Substitute.For<IInteropPublisher>();
@@ -228,7 +229,8 @@ public sealed class AdversarialMilestone2ChallengerTests
         using var db = MessagingTestKit.CreateDbContext();
         var clinicId = Guid.NewGuid();
         var tenantId = "tenant-booked-reason";
-        MessagingTestKit.SeedClinic(db, clinicId, tenantId);
+        var settings = MessagingTestKit.SeedClinic(db, clinicId, tenantId);
+        settings.EnableTeleconsultation = true;
         await db.SaveChangesAsync();
 
         var publisher = Substitute.For<IInteropPublisher>();

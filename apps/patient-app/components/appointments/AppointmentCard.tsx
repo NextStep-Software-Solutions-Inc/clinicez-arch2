@@ -118,7 +118,7 @@ export default function AppointmentCard({
   try {
     const d = parseISO(item.scheduledAt);
     dateLabel = format(d, 'EEE, MMM d');
-    timeLabel = format(d, 'h:mm a');
+    timeLabel = item.isTimeSlotUnassigned ? 'Time TBD' : format(d, 'h:mm a');
   } catch {
     dateLabel = item.scheduledAt.slice(0, 10);
   }
@@ -173,7 +173,7 @@ export default function AppointmentCard({
           ]}
         >
           <ThemedText variant="captionBold" color="textSecondary">
-            {item.durationMinutes} min
+            {item.isTimeSlotUnassigned ? 'Clinic assigns' : `${item.durationMinutes} min`}
           </ThemedText>
         </ThemedView>
       </ThemedView>

@@ -15,11 +15,19 @@ public sealed class Clinic
     public string? TenantId { get; set; }
     public string? Description { get; set; }
     public string? Address { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
     public bool IsWorkspaceEligible { get; set; } = false;
     public bool IsDirectoryPublished { get; set; } = false;
     public bool IsPlatformVerified { get; set; } = false;
     public bool IsPublic { get; set; } = false;
     public bool SupportsAppointments { get; set; } = true;
+    public bool SupportsTeleconsult { get; set; } = false;
+    public int MaxActiveBookingsPerPatient { get; set; } = 2;
+    public int MaxAdvanceBookingDays { get; set; } = 30;
+    public string DeploymentMode { get; set; } = "SharedCloud";
+    public DateTime? LastHeartbeatAtUtc { get; set; }
+    public bool IsClinicOnline { get; set; } = true;
     public string? OperatingHours { get; set; }
     public bool IsGated { get; set; } = false;
     public string? JoinCode { get; set; }

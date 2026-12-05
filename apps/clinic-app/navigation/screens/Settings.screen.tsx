@@ -284,9 +284,13 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
   const [operatingHours, setOperatingHours] = useState('');
   const [slotDuration, setSlotDuration] = useState('');
   const [consultationFee, setConsultationFee] = useState('');
+  const [maxActiveBookings, setMaxActiveBookings] = useState('2');
+  const [maxAdvanceBookingDays, setMaxAdvanceBookingDays] = useState('30');
   const [letterheadHeader, setLetterheadHeader] = useState('');
   const [letterheadAddress, setLetterheadAddress] = useState('');
   const [letterheadContact, setLetterheadContact] = useState('');
+  const [latitude, setLatitude] = useState<number | null>(null);
+  const [longitude, setLongitude] = useState<number | null>(null);
   const [preferredChartLayout, setPreferredChartLayout] = useState<'modal' | 'split' | 'drawer' | undefined>(undefined);
   const [specialtyMode, setSpecialtyMode] = useState<'Medical' | 'Dental' | 'Multi-Specialty' | undefined>(undefined);
   const [enableDentalModule, setEnableDentalModule] = useState<boolean | undefined>(undefined);
@@ -306,9 +310,17 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
     setConsultationFee(
       settingsData.defaultConsultationFee != null ? String(settingsData.defaultConsultationFee) : ''
     );
+    setMaxActiveBookings(
+      settingsData.maxActiveBookingsPerPatient != null ? String(settingsData.maxActiveBookingsPerPatient) : '2'
+    );
+    setMaxAdvanceBookingDays(
+      settingsData.maxAdvanceBookingDays != null ? String(settingsData.maxAdvanceBookingDays) : '30'
+    );
     setLetterheadHeader(settingsData.letterheadHeader ?? '');
     setLetterheadAddress(settingsData.letterheadAddress ?? '');
     setLetterheadContact(settingsData.letterheadContact ?? '');
+    setLatitude(settingsData.latitude ?? null);
+    setLongitude(settingsData.longitude ?? null);
   }, []);
 
   // Sync incoming route params WITHOUT clearing `tab` (fixes GitHub Issue #163)
@@ -517,6 +529,26 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
       Alert.alert('Check consultation fee', 'Consultation fee must be between ₱0 and ₱500,000.');
       return;
     }
+    const trimmedMaxBookings = maxActiveBookings.trim() || '2';
+    if (!STRICT_INT_REGEX.test(trimmedMaxBookings)) {
+      Alert.alert('Check booking limit', 'Enter a whole number between 1 and 20 active bookings per patient.');
+      return;
+    }
+    const maxBookings = Number(trimmedMaxBookings);
+    if (!Number.isInteger(maxBookings) || maxBookings < 1 || maxBookings > 20) {
+      Alert.alert('Check booking limit', 'Max active bookings per patient must be between 1 and 20.');
+      return;
+    }
+    const trimmedAdvanceDays = maxAdvanceBookingDays.trim() || '30';
+    if (!STRICT_INT_REGEX.test(trimmedAdvanceDays)) {
+      Alert.alert('Check advance booking window', 'Enter a whole number between 1 and 365 days.');
+      return;
+    }
+    const advanceDays = Number(trimmedAdvanceDays);
+    if (!Number.isInteger(advanceDays) || advanceDays < 1 || advanceDays > 365) {
+      Alert.alert('Check advance booking window', 'Advance booking window must be between 1 and 365 days.');
+      return;
+    }
 
     const isPendingFacility = effectiveVerificationStatus === 'PendingReview';
 
@@ -527,6 +559,8 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
       accreditationNumber: accreditationNumber.trim(),
       operatingHours: operatingHours.trim(),
       defaultSlotDurationMinutes: slotMinutes,
+      maxActiveBookingsPerPatient: maxBookings,
+      maxAdvanceBookingDays: advanceDays,
       queuePrefix: settings?.queuePrefix ?? '',
       invoicePrefix: settings?.invoicePrefix ?? '',
       defaultConsultationFee: fee,
@@ -534,6 +568,14 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
       letterheadHeader: letterheadHeader.trim(),
       letterheadAddress: letterheadAddress.trim(),
       letterheadContact: letterheadContact.trim(),
+      ...(typeof latitude === 'number' &&
+      Number.isFinite(latitude) &&
+      typeof longitude === 'number' &&
+      Number.isFinite(longitude)
+        ? { latitude, longitude }
+        : settings?.latitude != null || settings?.longitude != null
+          ? { clearCoordinates: true }
+          : {}),
       preferredChartLayout: preferredChartLayout ?? settings?.preferredChartLayout,
       specialtyMode: specialtyMode ?? (settings?.specialtyMode as any),
       enableDentalModule:
@@ -850,12 +892,20 @@ export default function SettingsScreen({ route }: Partial<SettingsScreenProps> =
             setSlotDuration={setSlotDuration}
             consultationFee={consultationFee}
             setConsultationFee={setConsultationFee}
+            maxActiveBookings={maxActiveBookings}
+            setMaxActiveBookings={setMaxActiveBookings}
+            maxAdvanceBookingDays={maxAdvanceBookingDays}
+            setMaxAdvanceBookingDays={setMaxAdvanceBookingDays}
             letterheadHeader={letterheadHeader}
             setLetterheadHeader={setLetterheadHeader}
             letterheadAddress={letterheadAddress}
             setLetterheadAddress={setLetterheadAddress}
             letterheadContact={letterheadContact}
             setLetterheadContact={setLetterheadContact}
+            latitude={latitude}
+            setLatitude={setLatitude}
+            longitude={longitude}
+            setLongitude={setLongitude}
             preferredChartLayout={preferredChartLayout}
             setPreferredChartLayout={setPreferredChartLayout}
             specialtyMode={specialtyMode}

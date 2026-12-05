@@ -21,4 +21,8 @@ public sealed class OrganizationFacility : BaseEntity
     public string PlanTier { get; set; } = "Community";
 
     public DateTime? LicenseExpiresAt { get; set; }
+
+    public double? Latitude { get; set; }
+
+    public double? Longitude { get; set; }
 }

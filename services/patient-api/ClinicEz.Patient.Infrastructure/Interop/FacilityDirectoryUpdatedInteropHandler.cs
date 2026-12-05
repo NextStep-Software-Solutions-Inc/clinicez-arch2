@@ -92,8 +92,22 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
                     Name = message.Name,
                     TenantId = message.TenantId,
                     Address = resolvedAddress,
+                    Latitude = message.Latitude,
+                    Longitude = message.Longitude,
                     Description = resolvedDescription,
                     SupportsAppointments = !(message.IsBookingPaused ?? false),
+                    SupportsTeleconsult = message.SupportsTeleconsult ?? false,
+                    MaxActiveBookingsPerPatient = message.MaxActiveBookingsPerPatient is >= 1 and <= 20
+                        ? message.MaxActiveBookingsPerPatient.Value
+                        : 2,
+                    MaxAdvanceBookingDays = message.MaxAdvanceBookingDays is >= 1 and <= 365
+                        ? message.MaxAdvanceBookingDays.Value
+                        : 30,
+                    DeploymentMode = !string.IsNullOrWhiteSpace(message.DeploymentMode)
+                        ? message.DeploymentMode.Trim()
+                        : "SharedCloud",
+                    LastHeartbeatAtUtc = message.LastHeartbeatAtUtc ?? (isClinicSender ? DateTime.UtcNow : null),
+                    IsClinicOnline = message.IsClinicOnline ?? true,
                     OperatingHours = message.OperatingHours?.Trim(),
                     IsGated = message.IsJoinGated ?? false,
                     JoinCode = string.IsNullOrWhiteSpace(message.JoinCode)
@@ -131,6 +145,16 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
                 existingClinic.TenantId = message.TenantId;
                 if (!string.IsNullOrWhiteSpace(resolvedAddress))
                     existingClinic.Address = resolvedAddress;
+                if (message.Latitude.HasValue && message.Longitude.HasValue)
+                {
+                    existingClinic.Latitude = message.Latitude.Value;
+                    existingClinic.Longitude = message.Longitude.Value;
+                }
+                else if (isClinicSender && !message.Latitude.HasValue && !message.Longitude.HasValue)
+                {
+                    existingClinic.Latitude = null;
+                    existingClinic.Longitude = null;
+                }
                 if (!string.IsNullOrWhiteSpace(resolvedDescription))
                     existingClinic.Description = resolvedDescription;
 
@@ -143,6 +167,13 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
 
                     if (resolvedPlatformVerified.HasValue)
                         existingClinic.SetPlatformVerified(resolvedPlatformVerified.Value);
+
+                    if (!string.IsNullOrWhiteSpace(message.DeploymentMode))
+                        existingClinic.DeploymentMode = message.DeploymentMode.Trim();
+                    if (message.LastHeartbeatAtUtc.HasValue)
+                        existingClinic.LastHeartbeatAtUtc = message.LastHeartbeatAtUtc.Value;
+                    if (message.IsClinicOnline.HasValue)
+                        existingClinic.IsClinicOnline = message.IsClinicOnline.Value;
                 }
                 else if (isClinicSender)
                 {
@@ -153,6 +184,8 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
 
                     if (message.IsBookingPaused.HasValue)
                         existingClinic.SupportsAppointments = !message.IsBookingPaused.Value;
+                    existingClinic.LastHeartbeatAtUtc = DateTime.UtcNow;
+                    existingClinic.IsClinicOnline = true;
                     if (message.OperatingHours != null)
                         existingClinic.OperatingHours = string.IsNullOrWhiteSpace(message.OperatingHours) ? null : message.OperatingHours.Trim();
                     if (message.IsJoinGated.HasValue)
@@ -175,6 +208,13 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
                 }
 
                 existingClinic.SyncPublicStatus();
+
+                if (message.SupportsTeleconsult.HasValue)
+                    existingClinic.SupportsTeleconsult = message.SupportsTeleconsult.Value;
+                if (message.MaxActiveBookingsPerPatient is >= 1 and <= 20)
+                    existingClinic.MaxActiveBookingsPerPatient = message.MaxActiveBookingsPerPatient.Value;
+                if (message.MaxAdvanceBookingDays is >= 1 and <= 365)
+                    existingClinic.MaxAdvanceBookingDays = message.MaxAdvanceBookingDays.Value;
 
                 if (existingClinic.FeaturedScore == 0)
                     existingClinic.FeaturedScore = 1000;
@@ -219,6 +259,8 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
                     Slug = slug,
                     Description = orgDescription,
                     AddressHint = FirstNonEmpty(message.City, message.Province, message.Region),
+                    Latitude = message.Latitude,
+                    Longitude = message.Longitude,
                     IsPublic = message.IsPublic ?? true,
                     PrivacyPolicyUrl = privacyUrl,
                     TermsAndConditionsUrl = termsUrl,
@@ -233,6 +275,11 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
                 existingOrg.Description = orgDescription;
                 if (!string.IsNullOrWhiteSpace(message.City) || !string.IsNullOrWhiteSpace(message.Province))
                     existingOrg.AddressHint = FirstNonEmpty(message.City, message.Province, message.Region);
+                if (message.Latitude.HasValue && message.Longitude.HasValue)
+                {
+                    existingOrg.Latitude = message.Latitude.Value;
+                    existingOrg.Longitude = message.Longitude.Value;
+                }
                 if (message.IsPublic.HasValue)
                     existingOrg.IsPublic = message.IsPublic.Value;
                 existingOrg.PrivacyPolicyUrl = privacyUrl;

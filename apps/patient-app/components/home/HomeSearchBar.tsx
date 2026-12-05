@@ -5,7 +5,6 @@ import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 
 export interface HomeSearchBarProps {
   onPressSearch: () => void;
-  onPressVoice: () => void;
   onPressFilter: () => void;
   /** Compact inline mode for workstation (>= 768px) top header row. */
   compact?: boolean;
@@ -13,7 +12,6 @@ export interface HomeSearchBarProps {
 
 function HomeSearchBarComponent({
   onPressSearch,
-  onPressVoice,
   onPressFilter,
   compact = false,
 }: HomeSearchBarProps) {
@@ -56,19 +54,6 @@ function HomeSearchBarComponent({
       </Pressable>
 
       <View style={[styles.actions, { gap: spacing.xxs }]}>
-        <Pressable
-          onPress={onPressVoice}
-          accessibilityRole="button"
-          accessibilityLabel="Search by voice or symptom query"
-          hitSlop={6}
-          style={({ pressed }) => [
-            compact ? styles.iconBtnCompact : styles.iconBtn,
-            { borderRadius: radii.full, opacity: pressed ? 0.7 : 1 },
-          ]}
-        >
-          <AppIcon name="mic" size={compact ? 16 : 18} color={colors.primary} />
-        </Pressable>
-
         <Pressable
           onPress={onPressFilter}
           accessibilityRole="button"

@@ -174,6 +174,12 @@ public static class DependencyInjection
         services.AddScoped<ILabRequisitionPublisher, LabRequisitionPublisher>();
         services.AddScoped<IPrescriptionPublisher, PrescriptionPublisher>();
         services.AddScoped<IImmunizationEventPublisher, ImmunizationEventPublisher>();
+        services.AddScoped<IClinicGeolocationService, NominatimClinicGeolocationService>();
+        services.AddHttpClient(NominatimClinicGeolocationService.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(5);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("ClinicEz-ClinicApi/1.0 (+https://clinicez.ph)");
+        });
         services.AddHttpClient(PatientRecordSharedHandler.HttpClientName, client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
@@ -302,6 +308,7 @@ public static class DependencyInjection
             .Handle<PractitionerVerificationRevokedPayload, PractitionerVerificationRevokedHandler>(InteropTypes.PractitionerVerificationRevoked)
             .HandleWorkspaceProfileUpdated()
             .Handle<AppointmentBookedEvent, AppointmentBookedHandler>(InteropTypes.PatientAppointmentBooked)
+            .Handle<AppointmentCancelledEvent, AppointmentCancelledHandler>(InteropTypes.PatientAppointmentCancelled)
             .Handle<PatientJoinRequestedPayload, PatientJoinRequestedHandler>(InteropTypes.PatientJoinRequested)
             .Handle<PatientLinkRequestedPayload, PatientLinkRequestedHandler>(InteropTypes.PatientLinkRequested)
             .Handle<DiagnosticReportFinalizedEvent, DiagnosticReportFinalizedHandler>(InteropTypes.LabResultFinalized)
@@ -323,6 +330,10 @@ public static class DependencyInjection
                 InteropTypes.VerificationEvidenceRequested, InteropTypes.VerificationEvidenceResponded)
             .Handle<CommsCallTokenRefreshRequestedPayload, ClinicEz.Clinic.Infrastructure.Messaging.Responders.TeleconsultPatientTokenRefreshResponder>(
                 InteropTypes.CommsCallTokenRefreshRequested)
+            .Respond<ClinicBookingCapabilitiesRequestedPayload, ClinicBookingCapabilitiesRespondedPayload, ClinicEz.Clinic.Infrastructure.Messaging.Responders.ClinicBookingCapabilitiesResponder>(
+                InteropTypes.ClinicBookingCapabilitiesRequested, InteropTypes.ClinicBookingCapabilitiesResponded)
+            .Respond<ClinicBookingValidationRequestedPayload, ClinicBookingValidationRespondedPayload, ClinicEz.Clinic.Infrastructure.Messaging.Responders.ClinicBookingValidationResponder>(
+                InteropTypes.ClinicBookingValidationRequested, InteropTypes.ClinicBookingValidationResponded)
             .HandleReply(InteropTypes.GamotLookupResponded)
             .HandleReply(InteropTypes.PhilHealthResponse)
             .HandleReply(InteropTypes.MediaRoomResponded)

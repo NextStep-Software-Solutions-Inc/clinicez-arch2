@@ -79,6 +79,10 @@ export function AppointmentCard({
     hasLegacyTeleconsultService;
 
   const { formattedTime } = getAppointmentLocalDateTime(appointment.scheduledAt);
+  const isTimeUnassigned = Boolean(appointment.isTimeSlotUnassigned);
+  const displayTimeLabel = isTimeUnassigned ? 'Time TBD' : formattedTime;
+  const displayDoctorName =
+    appointment.doctorName || (appointment.status === 'Pending' && !appointment.doctorId ? 'To be assigned' : undefined);
   const isTerminal = isAppointmentTerminal(appointment.status);
   const isOverdue = isAppointmentOverdue(appointment);
   const canCheckInQuick = Boolean(
@@ -121,7 +125,7 @@ export function AppointmentCard({
             ]}
             numberOfLines={1}
           >
-            {formattedTime ? `${formattedTime} ` : ''}
+            {displayTimeLabel ? `${displayTimeLabel} ` : ''}
             {appointment.patientName}
           </ThemedText>
           {isOverdue ? (
@@ -265,14 +269,23 @@ export function AppointmentCard({
               <Icon name="bell" size={12} color={theme.colors.primaryDark} />
             </View>
           ) : null}
-          {appointment.doctorName ? (
+          {displayDoctorName ? (
             <ThemedText
               data-testid="card-doctor-name"
               variant="caption"
               color={theme.colors.textSecondary}
               numberOfLines={1}
             >
-              {appointment.doctorName}
+              {isTimeUnassigned ? `${displayDoctorName} · Time TBD` : displayDoctorName}
+            </ThemedText>
+          ) : isTimeUnassigned ? (
+            <ThemedText
+              data-testid="card-time-tbd"
+              variant="caption"
+              color={theme.colors.warningText}
+              numberOfLines={1}
+            >
+              Time TBD
             </ThemedText>
           ) : null}
         </View>
@@ -318,16 +331,16 @@ export function AppointmentCard({
         ]}
       >
         {/* Left Time Block */}
-        {formattedTime ? (
+        {displayTimeLabel ? (
           <View style={styles.timeBlock}>
             <View style={styles.timeBlockTopRow}>
               <View style={[styles.urgencyDot, { backgroundColor: urgencyDotColor }]} />
               <ThemedText variant="smallBold" color={theme.colors.text} numberOfLines={1}>
-                {formattedTime}
+                {displayTimeLabel}
               </ThemedText>
             </View>
             <ThemedText variant="caption" color={theme.colors.textMuted} numberOfLines={1}>
-              {appointment.durationMinutes || 30} min
+              {isTimeUnassigned ? 'Clinic assigns' : `${appointment.durationMinutes || 30} min`}
             </ThemedText>
           </View>
         ) : null}
@@ -347,9 +360,9 @@ export function AppointmentCard({
               >
                 {appointment.patientName}
               </ThemedText>
-              {(appointment.doctorName || appointment.roomName) ? (
+              {(displayDoctorName || appointment.roomName) ? (
                 <View style={styles.providerRow}>
-                  {appointment.doctorName ? (
+                  {displayDoctorName ? (
                     <View style={styles.providerInline}>
                       <Icon
                         name="physician"
@@ -362,7 +375,7 @@ export function AppointmentCard({
                         color={theme.colors.textSecondary}
                         numberOfLines={1}
                       >
-                        {appointment.doctorName}
+                        {displayDoctorName}
                       </ThemedText>
                     </View>
                   ) : null}

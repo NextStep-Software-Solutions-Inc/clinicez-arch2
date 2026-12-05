@@ -16,9 +16,14 @@ public record AppointmentBookedEvent
     public string? TenantId { get; init; }
     public DateOnly? PreferredDate { get; init; }
     public string? PreferredTime { get; init; }
+    /// <summary>True when submitted as a provider/slot-optional request awaiting clinic assignment.</summary>
+    public bool RequiresClinicAssignment { get; init; } = false;
     public string? AppointmentType { get; init; }
     public string? Reason { get; init; }
+    public string? ChiefComplaint { get; init; }
     public string? Notes { get; init; }
+    public bool? TermsAccepted { get; init; }
+    public DateTime? TermsAcceptedAtUtc { get; init; }
     public string ShareFieldsJson { get; init; } = "[]";
     public string AttachedFileIdsJson { get; init; } = "[]";
     public DateTime CreatedAt { get; init; } = DateTime.UtcNow;

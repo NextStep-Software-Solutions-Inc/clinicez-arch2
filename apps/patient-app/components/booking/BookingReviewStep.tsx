@@ -1,603 +1,515 @@
-import React, { memo, useState, useEffect, useMemo } from 'react';
-import {
-  Linking,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { format, subDays } from 'date-fns';
-import { AppIcon } from '../ui/Icon';
-import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import React, { memo } from 'react';
+import { Linking, Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
+import { useAppTheme } from '../../contexts/ThemeContext';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type {
+  ClinicBookingCapabilitiesDto,
   DirectoryClinicDto,
   DirectoryDoctorDto,
   DirectoryServiceDto,
 } from '../../services/api/homeApi';
 import type { AvailableSlot } from '../../services/appointments/types';
-import type { ConsultationMode } from './BookingSlotStep';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
+import Chip from '../ui/Chip';
+import { AppIcon } from '../ui/Icon';
+import Input from '../ui/Input';
+import { MotionCollapsible } from '../ui/Motion';
+import ThemedText from '../ui/ThemedText';
+import BookingCostBreakdownCard from './BookingCostBreakdownCard';
+import BookingReviewSummaryCard from './BookingReviewSummaryCard';
+import {
+  BOOKING_VISIT_REASON_OPTIONS,
+  resolveMembershipRestriction,
+  type ConsultationMode,
+} from './bookingUtils';
 
 export interface BookingReviewStepProps {
-  doctor: DirectoryDoctorDto;
+  doctor: DirectoryDoctorDto | null;
   clinic?: DirectoryClinicDto | null;
+  isClinicAssigned?: boolean;
+  capabilities?: ClinicBookingCapabilitiesDto | null;
   service?: DirectoryServiceDto | null;
   isBookingPaused?: boolean;
+  quotaReason?: string | null;
+  privacyPolicyUrl?: string | null;
+  termsAndConditionsUrl?: string | null;
   selectedDate: Date;
-  selectedSlot: AvailableSlot;
+  selectedSlot: AvailableSlot | null;
   consultationMode: ConsultationMode;
   reasonForVisit: string;
   onChangeReasonForVisit: (value: string) => void;
+  chiefComplaint: string;
+  onChangeChiefComplaint: (value: string) => void;
+  termsAccepted: boolean;
+  onToggleTermsAccepted: () => void;
   sendReminders: boolean;
   onToggleSendReminders: () => void;
   onChangeTimeOrMode: () => void;
+  onViewAppointments?: () => void;
 }
 
-function shiftSlotTime(rawTime: string | undefined, deltaMinutes: number): string {
-  const parts = (rawTime || '10:30').split(':');
-  const hour = parseInt(parts[0] || '10', 10);
-  const min = parseInt(parts[1] || '30', 10);
-  if (Number.isNaN(hour) || Number.isNaN(min)) return rawTime || '';
-  const totalMinutes = (hour * 60 + min + deltaMinutes + 24 * 60) % (24 * 60);
-  const nextHour24 = Math.floor(totalMinutes / 60);
-  const nextMin = totalMinutes % 60;
-  const period = nextHour24 >= 12 ? 'PM' : 'AM';
-  const displayHour = nextHour24 > 12 ? nextHour24 - 12 : nextHour24 === 0 ? 12 : nextHour24;
-  return `${displayHour}:${nextMin < 10 ? '0' : ''}${nextMin} ${period}`;
-}
-
+/** Step 3: 2-column desktop review (details left, cost, consent & reminders right); stacked on mobile. */
 function BookingReviewStepComponent({
   doctor,
   clinic,
+  isClinicAssigned = false,
+  capabilities,
   service,
   isBookingPaused = false,
+  quotaReason,
+  privacyPolicyUrl,
+  termsAndConditionsUrl,
   selectedDate,
   selectedSlot,
   consultationMode,
   reasonForVisit,
   onChangeReasonForVisit,
+  chiefComplaint,
+  onChangeChiefComplaint,
+  termsAccepted,
+  onToggleTermsAccepted,
   sendReminders,
   onToggleSendReminders,
   onChangeTimeOrMode,
+  onViewAppointments,
 }: BookingReviewStepProps) {
-  const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
-  const [secondsRemaining, setSecondsRemaining] = useState<number>(15 * 60);
+  const { colors, radii, sizes, spacing } = useAppTheme();
+  const { isDesktop } = useBreakpoint();
+  const facilityName = clinic?.name || doctor?.clinicName || 'Selected Clinic';
+  const activeClinicId = clinic?.id ?? doctor?.clinicId;
   const bookingPaused = Boolean(
-    isBookingPaused || (clinic ? !clinic.supportsAppointments : !doctor.clinicSupportsAppointments),
+    isBookingPaused || (clinic ? !clinic.supportsAppointments : doctor ? !doctor.clinicSupportsAppointments : false),
   );
-
-  // Live 15-minute countdown
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setSecondsRemaining((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const formattedCountdown = useMemo(() => {
-    const mins = Math.floor(secondsRemaining / 60);
-    const secs = secondsRemaining % 60;
-    return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
-  }, [secondsRemaining]);
-
-  const cancellationCutoff = useMemo(() => {
-    const prevDay = subDays(selectedDate, 1);
-    return `${format(prevDay, 'EEEE, MMM d')} at ${selectedSlot.displayTime || selectedSlot.time}`;
-  }, [selectedDate, selectedSlot]);
-
-  const earlyArrivalTime = useMemo(
-    () => shiftSlotTime(selectedSlot.time, -10),
-    [selectedSlot.time],
-  );
-
+  const restriction = resolveMembershipRestriction(clinic, capabilities, activeClinicId);
+  const isClinicOffline =
+    capabilities && activeClinicId && capabilities.clinicId === activeClinicId
+      ? !capabilities.isClinicOnline
+      : clinic?.isClinicOnline === false;
   const durationMinutes =
-    service?.durationMinutes && service.durationMinutes > 0
-      ? service.durationMinutes
-      : 30;
+    capabilities && capabilities.defaultSlotDurationMinutes > 0
+      ? capabilities.defaultSlotDurationMinutes
+      : service?.durationMinutes && service.durationMinutes > 0
+        ? service.durationMinutes
+        : 30;
 
-  const endTime = useMemo(
-    () => shiftSlotTime(selectedSlot.time, durationMinutes),
-    [selectedSlot.time, durationMinutes],
-  );
-
-  const facilityName = clinic?.name || doctor.clinicName;
-  const facilityAddress = clinic?.address || doctor.clinicAddress || '';
-  const hasMapTarget = Boolean(facilityAddress || facilityName);
-
-  const handleGetDirections = () => {
-    if (!hasMapTarget) return;
-    const encoded = encodeURIComponent(
-      [facilityName, facilityAddress].filter(Boolean).join(', '),
-    );
-    const url = Platform.select({
-      ios: `http://maps.apple.com/?q=${encoded}`,
-      android: `geo:0,0?q=${encoded}`,
-      default: `https://www.google.com/maps/search/?api=1&query=${encoded}`,
-    });
-    if (url) {
-      Linking.openURL(url).catch(() => {});
-    }
+  const openPolicyUrl = (url?: string | null) => {
+    if (!url) return;
+    void Linking.openURL(url).catch(() => {});
   };
 
-  const unitPrice = typeof service?.price === 'number' && service.price > 0 ? service.price : 0;
-  const formattedPrice = `₱${unitPrice.toFixed(2)}`;
-  const costDescription =
-    service?.priceBadgeLabel ||
-    (unitPrice === 0
-      ? 'No upfront booking charge'
-      : consultationMode === 'telehealth'
-        ? 'Payable before or during teleconsultation'
-        : 'Payable at clinic reception');
+  const highestPriorityBanner = restriction.isRestricted
+    ? 'membership'
+    : isClinicOffline
+      ? 'offline'
+      : quotaReason
+        ? 'quota'
+        : bookingPaused
+          ? 'paused'
+          : null;
 
-  return (
-    <View style={styles.container}>
-      {bookingPaused ? (
-        <View
-          style={[
-            styles.pausedBanner,
-            {
-              backgroundColor: colors.amberSoftBg,
-              borderRadius: radii.xl,
-              padding: spacing.base,
-              marginBottom: spacing.md,
-              gap: spacing.sm,
-            },
-          ]}
-        >
-          <AppIcon name="alert" size={18} color={colors.amberText} />
-          <View style={{ flex: 1 }}>
-            <Text style={[typography.labelBold, { color: colors.amberText }]}>
-              Booking Paused
-            </Text>
-            <Text style={[typography.bodySm, { color: colors.navyText, marginTop: spacing.xxs }]}>
-              Online booking is currently paused for {facilityName}. Choose another clinic or check back later.
-            </Text>
-          </View>
-        </View>
-      ) : null}
-
-      {/* Live Reservation Countdown Banner */}
-      <View
-        style={[
-          styles.countdownBanner,
-          {
-            backgroundColor: colors.surfaceLow,
-            borderRadius: radii.xl,
-            padding: spacing.base,
-          },
-        ]}
-      >
-        <View
-          style={[
-            styles.timerIconBadge,
-            {
-              backgroundColor: colors.mintAvatarBg,
-              borderRadius: radii.full,
-            },
-          ]}
-        >
-          <AppIcon name="shieldCheck" size={18} color={colors.mintAvatarText} />
-        </View>
-
-        <View style={{ flex: 1, marginLeft: spacing.sm }}>
-          <Text style={[typography.labelBold, { color: colors.navyText }]}>
-            Slot reserved for {formattedCountdown} min
-          </Text>
-          <Text
-            style={[typography.bodySm, { color: colors.mutedText, marginTop: spacing.xxs }]}
-            numberOfLines={1}
-          >
-            {consultationMode === 'telehealth'
-              ? 'No charges until your consultation session begins.'
-              : 'No charges until your visit at the clinic reception.'}
-          </Text>
-        </View>
-
-        <View
-          style={[
-            styles.statusDot,
-            {
-              borderRadius: radii.full,
-              backgroundColor: colors.primary,
-              marginLeft: spacing.sm,
-            },
-          ]}
-        />
-      </View>
-
-      {/* Time & Consultation Mode Card */}
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.borderSubtle,
-            borderRadius: radii.xl,
-            padding: spacing.base,
-            marginTop: spacing.lg,
-          },
-          elevation.card,
-        ]}
-      >
-        <View style={styles.cardHeaderRow}>
-          <View style={styles.cardHeaderLeft}>
-            <View
-              style={[
-                styles.iconBox,
-                {
-                  backgroundColor: colors.surfaceLow,
-                  borderRadius: radii.full,
-                },
-              ]}
-            >
-              <AppIcon name="calendarCheck" size={18} color={colors.primary} />
-            </View>
-            <Text
-              style={[
-                typography.cardTitle,
-                { color: colors.navyText, marginLeft: spacing.sm, flexShrink: 1 },
-              ]}
-              numberOfLines={1}
-            >
-              Time &amp; Consultation Mode
-            </Text>
-          </View>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Change time or consultation mode"
-            onPress={onChangeTimeOrMode}
-            style={({ pressed }) => [
-              styles.changeBtn,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.full,
-                paddingHorizontal: spacing.md,
-                paddingVertical: spacing.xs + 1,
-                opacity: pressed ? 0.85 : 1,
-              },
-            ]}
-          >
-            <Text style={[typography.labelSm, { color: colors.primary }]}>Change</Text>
-          </Pressable>
-        </View>
-
-        {/* Date & Time Row */}
-        <View style={[styles.timeRow, { marginTop: spacing.base }]}>
+  const statusBanners = (
+    <MotionCollapsible expanded={Boolean(highestPriorityBanner)}>
+      <View style={{ paddingBottom: highestPriorityBanner ? spacing.lg : 0 }}>
+        {highestPriorityBanner === 'membership' ? (
           <View
             style={[
-              styles.subIconBox,
+              styles.pausedBanner,
               {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.md,
+                backgroundColor: colors.warningBg,
+                borderColor: colors.warningBorder,
+                borderWidth: sizes.borderWidth,
+                borderRadius: radii.xl,
+                padding: spacing.lg,
+                gap: spacing.sm,
               },
             ]}
           >
-            <AppIcon name="calendar" size={16} color={colors.primary} />
+            <AppIcon name={restriction.membershipStatus === 'Pending' ? 'clock' : 'lock'} size={18} color="warningText" />
+            <View style={styles.flexOne}>
+              <ThemedText variant="bodyBold" color="warningText">
+                Membership Required
+              </ThemedText>
+              <ThemedText variant="small" color="warningText" style={{ marginTop: spacing.xxs }}>
+                {restriction.reason}
+              </ThemedText>
+            </View>
           </View>
+        ) : highestPriorityBanner === 'offline' ? (
+          <View
+            style={[
+              styles.pausedBanner,
+              {
+                backgroundColor: colors.warningBg,
+                borderColor: colors.warningBorder,
+                borderWidth: sizes.borderWidth,
+                borderRadius: radii.xl,
+                padding: spacing.lg,
+                gap: spacing.sm,
+              },
+            ]}
+          >
+            <AppIcon name="cloudOff" size={18} color="warningText" />
+            <View style={styles.flexOne}>
+              <ThemedText variant="bodyBold" color="warningText">
+                Clinic Currently Offline
+              </ThemedText>
+              <ThemedText variant="small" color="warningText" style={{ marginTop: spacing.xxs }}>
+                {capabilities?.unavailableReason ||
+                  `${facilityName} is offline right now and cannot receive online bookings.`}
+              </ThemedText>
+            </View>
+          </View>
+        ) : highestPriorityBanner === 'quota' ? (
+          <View
+            style={[
+              styles.pausedBanner,
+              {
+                backgroundColor: colors.warningBg,
+                borderColor: colors.warningBorder,
+                borderWidth: sizes.borderWidth,
+                borderRadius: radii.xl,
+                padding: spacing.lg,
+                gap: spacing.sm,
+              },
+            ]}
+          >
+            <AppIcon name="alert" size={18} color="warningText" />
+            <View style={styles.flexOne}>
+              <ThemedText variant="bodyBold" color="warningText">
+                Booking Limit Reached
+              </ThemedText>
+              <ThemedText variant="small" color="warningText" style={{ marginTop: spacing.xxs }}>
+                {quotaReason}
+              </ThemedText>
+              {onViewAppointments ? (
+                <Button
+                  label="Manage My Appointments"
+                  size="sm"
+                  variant="secondary"
+                  onPress={onViewAppointments}
+                  style={{ marginTop: spacing.xs, alignSelf: 'flex-start' }}
+                />
+              ) : null}
+            </View>
+          </View>
+        ) : highestPriorityBanner === 'paused' ? (
+          <View
+            style={[
+              styles.pausedBanner,
+              {
+                backgroundColor: colors.warningBg,
+                borderColor: colors.warningBorder,
+                borderWidth: sizes.borderWidth,
+                borderRadius: radii.xl,
+                padding: spacing.lg,
+                gap: spacing.sm,
+              },
+            ]}
+          >
+            <AppIcon name="alert" size={18} color="warningText" />
+            <View style={styles.flexOne}>
+              <ThemedText variant="bodyBold" color="warningText">
+                Booking Paused
+              </ThemedText>
+              <ThemedText variant="small" color="warningText" style={{ marginTop: spacing.xxs }}>
+                Online booking is currently paused for {facilityName}. Choose another clinic or check
+                back later.
+              </ThemedText>
+            </View>
+          </View>
+        ) : null}
+      </View>
+    </MotionCollapsible>
+  );
 
-          <View style={{ marginLeft: spacing.sm }}>
-            <Text style={[typography.cardTitle, { color: colors.navyText }]}>
-              {format(selectedDate, 'EEEE, MMM d, yyyy')}
-            </Text>
-            <Text
-              style={[typography.bodyMd, { color: colors.bodyText, marginTop: spacing.xxs }]}
-            >
-              {selectedSlot.displayTime || selectedSlot.time} – {endTime}
-            </Text>
+  const summaryCard = (
+    <BookingReviewSummaryCard
+      doctor={doctor}
+      clinic={clinic}
+      isClinicAssigned={isClinicAssigned}
+      selectedDate={selectedDate}
+      selectedSlot={selectedSlot}
+      consultationMode={consultationMode}
+      durationMinutes={durationMinutes}
+      onChangeTimeOrMode={onChangeTimeOrMode}
+    />
+  );
+
+  const reasonCard = (
+    <Card padding="lg">
+      <View style={{ gap: spacing.md }}>
+        <View>
+          <ThemedText variant="h3" color="text">
+            Visit Purpose &amp; Symptoms
+          </ThemedText>
+          <ThemedText variant="caption" color="textSecondary" style={{ marginTop: spacing.xxs }}>
+            Planned visits only — for urgent emergencies, visit the nearest ER.
+          </ThemedText>
+        </View>
+
+        <View>
+          <ThemedText variant="captionBold" color="textSecondary" style={{ marginBottom: spacing.xs }}>
+            Quick Reason Options
+          </ThemedText>
+          <View style={[styles.chipWrap, { gap: spacing.xs }]}>
+            {BOOKING_VISIT_REASON_OPTIONS.map((opt) => {
+              const active = reasonForVisit.trim().toLowerCase() === opt.label.toLowerCase();
+              return (
+                <Chip
+                  key={opt.key}
+                  label={opt.label}
+                  icon={opt.icon}
+                  size="sm"
+                  selected={active}
+                  onPress={() => onChangeReasonForVisit(opt.label)}
+                />
+              );
+            })}
           </View>
         </View>
 
-        {/* Early Arrival Note Box */}
+        <Input
+          label="Reason for Visit"
+          value={reasonForVisit}
+          onChangeText={onChangeReasonForVisit}
+          placeholder="Select an option above or enter your visit purpose..."
+          variant="filled"
+          accessibilityLabel="Reason for visit"
+        />
+
+        <Input
+          label="Chief Complaint / Symptoms (Optional)"
+          value={chiefComplaint}
+          onChangeText={onChangeChiefComplaint}
+          placeholder="Optional: describe symptoms, duration, or questions to help your doctor prepare..."
+          multiline
+          maxLength={1000}
+          variant="filled"
+          accessibilityLabel="Chief complaint or symptoms"
+        />
+        <ThemedText variant="caption" color="textSecondary">
+          Shared securely only with this clinic for your upcoming consultation.
+        </ThemedText>
+      </View>
+    </Card>
+  );
+
+  const costCard = (
+    <BookingCostBreakdownCard
+      doctor={doctor}
+      service={service}
+      selectedDate={selectedDate}
+      consultationMode={consultationMode}
+    />
+  );
+
+  const consentCard = (
+    <Card
+      padding="md"
+      style={{
+        borderColor: termsAccepted ? colors.primaryBorder : colors.border,
+        backgroundColor: termsAccepted ? colors.surface : colors.card,
+      }}
+    >
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: termsAccepted }}
+        accessibilityLabel="Accept clinic booking terms and conditions"
+        {...(Platform.OS === 'web'
+          ? ({ 'aria-checked': termsAccepted } as Record<string, unknown>)
+          : {})}
+        onPress={onToggleTermsAccepted}
+        style={(state) => {
+          const s = state as { pressed: boolean; focused?: boolean };
+          return [
+            styles.remindersRow,
+            {
+              borderRadius: radii.md,
+              padding: spacing.xs,
+              gap: spacing.sm,
+              opacity: s.pressed ? 0.85 : 1,
+            },
+            Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : null,
+            Platform.OS === 'web' && s.focused
+              ? ({
+                  outlineColor: colors.focusRing,
+                  outlineWidth: 2,
+                  outlineOffset: 2,
+                  outlineStyle: 'solid',
+                } as unknown as ViewStyle)
+              : null,
+          ];
+        }}
+      >
         <View
           style={[
-            styles.earlyArrivalBox,
+            styles.optionIconBox,
             {
-              backgroundColor: colors.surfaceLow,
-              borderRadius: radii.lg,
-              padding: spacing.md,
-              marginTop: spacing.md,
+              backgroundColor: termsAccepted ? colors.primaryLight : colors.surfaceSubtle,
+              borderRadius: radii.md,
             },
           ]}
         >
-          <AppIcon name="clock" size={16} color={colors.primary} />
-          <View style={{ marginLeft: spacing.sm, flex: 1 }}>
-            <Text style={[typography.labelMd, { color: colors.navyText }]}>
-              {consultationMode === 'telehealth'
-                ? `Join 10 minutes early (${earlyArrivalTime})`
-                : `Arrive 10 minutes early (${earlyArrivalTime})`}
-            </Text>
-            <Text style={[typography.bodySm, { color: colors.bodyText, marginTop: spacing.xxs }]}>
-              {consultationMode === 'telehealth'
-                ? 'Allows time to verify your camera, microphone, and connection.'
-                : 'Allows reception team to process vitals & intake check-in smoothly.'}
-            </Text>
-          </View>
+          <AppIcon name="shieldCheck" size={18} color={termsAccepted ? 'primary' : 'textSecondary'} />
+        </View>
+        <View style={styles.flexOne}>
+          <ThemedText variant="smallBold" color="text">
+            Accept Clinic Booking Terms &amp; Conditions *
+          </ThemedText>
+          <ThemedText variant="caption" color="textSecondary" style={{ marginTop: spacing.xxs }}>
+            I confirm these appointment details are accurate and agree to {facilityName}&apos;s booking &amp; privacy policies.
+          </ThemedText>
         </View>
 
-        {/* Location / Mode Row */}
-        <View style={[styles.locationRow, { marginTop: spacing.base }]}>
-          <AppIcon
-            name={consultationMode === 'telehealth' ? 'video' : 'location'}
-            size={16}
-            color={colors.mutedText}
-          />
-          <View style={{ marginLeft: spacing.sm, flex: 1 }}>
-            <Text style={[typography.labelMd, { color: colors.navyText }]} numberOfLines={1}>
-              {consultationMode === 'telehealth'
-                ? 'Telehealth Video Consultation'
-                : facilityAddress || facilityName}
-            </Text>
-            <Text
-              style={[typography.bodySm, { color: colors.mutedText, marginTop: spacing.xxs }]}
-              numberOfLines={1}
-            >
-              {consultationMode === 'telehealth'
-                ? facilityName
-                : facilityAddress
-                  ? facilityName
-                  : 'In-Person Clinic Visit'}
-            </Text>
-          </View>
+        <View
+          style={[
+            styles.checkbox,
+            {
+              borderRadius: radii.xs,
+              backgroundColor: termsAccepted ? colors.primary : colors.card,
+              borderColor: termsAccepted ? colors.primary : colors.borderDark,
+              borderWidth: sizes.borderWidth,
+            },
+          ]}
+        >
+          {termsAccepted ? (
+            <AppIcon name="check" size={12} color="onPrimary" strokeWidth={2.5} />
+          ) : null}
+        </View>
+      </Pressable>
 
-          {consultationMode === 'in_person' && hasMapTarget ? (
-            <Pressable
-              accessibilityRole="link"
-              accessibilityLabel="Get directions in Google Maps"
-              onPress={handleGetDirections}
-              style={styles.directionsBtn}
-            >
-              <Text
-                style={[
-                  typography.labelSm,
-                  { color: colors.primary, marginRight: spacing.xxs },
-                ]}
-              >
-                Get Directions
-              </Text>
-              <AppIcon name="externalLink" size={12} color={colors.primary} />
+      {privacyPolicyUrl || termsAndConditionsUrl ? (
+        <View style={[styles.policyLinksRow, { marginTop: spacing.xs, paddingHorizontal: spacing.xs, gap: spacing.md }]}>
+          {termsAndConditionsUrl ? (
+            <Pressable accessibilityRole="link" onPress={() => openPolicyUrl(termsAndConditionsUrl)}>
+              <ThemedText variant="captionBold" color="primaryText">
+                Terms &amp; Conditions
+              </ThemedText>
+            </Pressable>
+          ) : null}
+          {privacyPolicyUrl ? (
+            <Pressable accessibilityRole="link" onPress={() => openPolicyUrl(privacyPolicyUrl)}>
+              <ThemedText variant="captionBold" color="primaryText">
+                Privacy Policy
+              </ThemedText>
             </Pressable>
           ) : null}
         </View>
-      </View>
+      ) : null}
+    </Card>
+  );
 
-      {/* Reason for Visit Card */}
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.borderSubtle,
-            borderRadius: radii.xl,
-            padding: spacing.base,
-            marginTop: spacing.lg,
-          },
-          elevation.card,
-        ]}
-      >
-        <Text style={[typography.overline, { color: colors.mutedText }]}>
-          REASON FOR VISIT
-        </Text>
-        <TextInput
-          value={reasonForVisit}
-          onChangeText={onChangeReasonForVisit}
-          placeholder="Describe your reason for this consultation..."
-          placeholderTextColor={colors.mutedText}
-          multiline
-          accessibilityLabel="Reason for visit"
-          style={[
-            typography.bodyMedium,
-            styles.reasonInput,
+  const remindersCard = (
+    <Card padding="md">
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: sendReminders }}
+        accessibilityLabel="Appointment reminders"
+        {...(Platform.OS === 'web'
+          ? ({ 'aria-checked': sendReminders } as Record<string, unknown>)
+          : {})}
+        onPress={onToggleSendReminders}
+        style={(state) => {
+          const s = state as { pressed: boolean; focused?: boolean };
+          return [
+            styles.remindersRow,
             {
-              color: colors.navyText,
-              backgroundColor: colors.surfaceLow,
               borderRadius: radii.md,
-              paddingHorizontal: spacing.md,
-              paddingVertical: spacing.sm,
-              marginTop: spacing.sm,
+              padding: spacing.xs,
+              gap: spacing.sm,
+              opacity: s.pressed ? 0.85 : 1,
+            },
+            Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : null,
+            Platform.OS === 'web' && s.focused
+              ? ({
+                  outlineColor: colors.focusRing,
+                  outlineWidth: 2,
+                  outlineOffset: 2,
+                  outlineStyle: 'solid',
+                } as unknown as ViewStyle)
+              : null,
+          ];
+        }}
+      >
+        <View
+          style={[
+            styles.optionIconBox,
+            {
+              backgroundColor: sendReminders ? colors.primaryLight : colors.surfaceSubtle,
+              borderRadius: radii.md,
             },
           ]}
-        />
-      </View>
-
-      {/* Estimated Cost Breakdown Card */}
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.borderSubtle,
-            borderRadius: radii.xl,
-            padding: spacing.base,
-            marginTop: spacing.lg,
-          },
-          elevation.card,
-        ]}
-      >
-        <View style={styles.cardHeaderLeft}>
-          <View
-            style={[
-              styles.iconBox,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.full,
-              },
-            ]}
-          >
-            <AppIcon name="document" size={18} color={colors.primary} />
-          </View>
-          <Text
-            style={[
-              typography.cardTitle,
-              { color: colors.navyText, marginLeft: spacing.sm },
-            ]}
-          >
-            Estimated Cost Breakdown
-          </Text>
+        >
+          <AppIcon
+            name="notifications"
+            size={18}
+            color={sendReminders ? 'primary' : 'textSecondary'}
+          />
+        </View>
+        <View style={styles.flexOne}>
+          <ThemedText variant="smallBold" color="text">
+            Appointment reminders
+          </ThemedText>
+          <ThemedText variant="caption" color="textSecondary" style={{ marginTop: spacing.xxs }}>
+            Sends in-app &amp; push updates 24h &amp; 2h before consultation
+          </ThemedText>
         </View>
 
-        <View style={{ marginTop: spacing.base, gap: spacing.md }}>
-          <View style={styles.costItemRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={[typography.labelBold, { color: colors.navyText }]}>
-                {service?.name
-                  ? `${service.name} (${doctor.name})`
-                  : `Consultation (${doctor.name})`}
-              </Text>
-              <Text
-                style={[
-                  typography.bodySm,
-                  { color: colors.emeraldText, marginTop: spacing.xxs },
-                ]}
-              >
-                {costDescription}
-              </Text>
-            </View>
+        <View
+          style={[
+            styles.checkbox,
+            {
+              borderRadius: radii.xs,
+              backgroundColor: sendReminders ? colors.primary : colors.card,
+              borderColor: sendReminders ? colors.primary : colors.borderDark,
+              borderWidth: sizes.borderWidth,
+            },
+          ]}
+        >
+          {sendReminders ? (
+            <AppIcon name="check" size={12} color="onPrimary" strokeWidth={2.5} />
+          ) : null}
+        </View>
+      </Pressable>
+    </Card>
+  );
 
-            <View style={styles.priceColumn}>
-              <Text
-                style={[
-                  typography.labelBold,
-                  { color: unitPrice === 0 ? colors.emeraldText : colors.navyText },
-                ]}
-              >
-                {formattedPrice}
-              </Text>
-            </View>
+  if (isDesktop) {
+    return (
+      <View style={styles.container}>
+        {statusBanners}
+        <View style={[styles.desktopGrid, { gap: spacing.xl }]}>
+          <View style={[styles.primaryCol, { gap: spacing.lg }]}>
+            {summaryCard}
+            {reasonCard}
           </View>
-
-          {/* Total Patient Responsibility Box */}
           <View
             style={[
-              styles.totalResponsibilityBox,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.lg,
-                padding: spacing.base,
-                marginTop: spacing.xs,
-              },
+              styles.secondaryCol,
+              { gap: spacing.lg },
+              Platform.OS === 'web'
+                ? ({ position: 'sticky', top: spacing.md } as unknown as ViewStyle)
+                : null,
             ]}
           >
-            <View style={{ flex: 1 }}>
-              <Text style={[typography.labelBold, { color: colors.navyText }]}>
-                Total Patient Responsibility
-              </Text>
-              <Text
-                style={[typography.bodySm, { color: colors.mutedText, marginTop: spacing.xxs }]}
-              >
-                {consultationMode === 'telehealth'
-                  ? unitPrice === 0
-                    ? `No upfront charge for ${format(selectedDate, 'MMM d')}`
-                    : `Due before teleconsultation on ${format(selectedDate, 'MMM d')}`
-                  : `Due at clinic check-in on ${format(selectedDate, 'MMM d')}`}
-              </Text>
-            </View>
-
-            <Text style={[typography.headlineMd, { color: colors.primary }]}>
-              {formattedPrice}
-            </Text>
+            {costCard}
+            {consentCard}
+            {remindersCard}
           </View>
         </View>
       </View>
+    );
+  }
 
-      {/* Clinic EZ Guarantees Card */}
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.borderSubtle,
-            borderRadius: radii.xl,
-            padding: spacing.base,
-            marginTop: spacing.lg,
-          },
-          elevation.card,
-        ]}
-      >
-        <View style={styles.cardHeaderLeft}>
-          <View
-            style={[
-              styles.iconBox,
-              {
-                backgroundColor: colors.mintAvatarBg,
-                borderRadius: radii.full,
-              },
-            ]}
-          >
-            <AppIcon name="shieldCheck" size={18} color={colors.mintAvatarText} />
-          </View>
-          <Text
-            style={[
-              typography.cardTitle,
-              { color: colors.navyText, marginLeft: spacing.sm },
-            ]}
-          >
-            Clinic EZ Guarantees
-          </Text>
-        </View>
-
-        <View style={{ marginTop: spacing.base, gap: spacing.md }}>
-          <View style={styles.guaranteeRow}>
-            <AppIcon name="calendarCheck" size={18} color={colors.primary} />
-            <Text style={[typography.bodySm, { color: colors.bodyText, marginLeft: spacing.sm, flex: 1 }]}>
-              <Text style={{ fontWeight: '700', color: colors.navyText }}>Free cancellation </Text>
-              up to 24 hours prior ({cancellationCutoff}) with zero cancellation fees.
-            </Text>
-          </View>
-
-          <View style={styles.guaranteeRow}>
-            <AppIcon name="qrCode" size={18} color={colors.primary} />
-            <Text style={[typography.bodySm, { color: colors.bodyText, marginLeft: spacing.sm, flex: 1 }]}>
-              <Text style={{ fontWeight: '700', color: colors.navyText }}>Instant digital pass </Text>
-              added automatically to your Clinic EZ Health Pass &amp; Apple/Google Wallet.
-            </Text>
-          </View>
-
-          <Pressable
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: sendReminders }}
-            accessibilityLabel="Appointment reminders"
-            onPress={onToggleSendReminders}
-            style={[
-              styles.remindersBox,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-                marginTop: spacing.xs,
-              },
-            ]}
-          >
-            <AppIcon name="notifications" size={18} color={colors.primary} />
-            <View style={{ flex: 1, marginLeft: spacing.sm }}>
-              <Text style={[typography.labelSm, { color: colors.navyText }]}>
-                Appointment reminders
-              </Text>
-              <Text
-                style={[typography.bodySm, { color: colors.mutedText, marginTop: spacing.xxs }]}
-              >
-                Sends in-app &amp; push updates 24h &amp; 2h before consultation
-              </Text>
-            </View>
-
-            <View
-              style={[
-                styles.checkbox,
-                {
-                  borderRadius: radii.xs,
-                  backgroundColor: sendReminders ? colors.primary : colors.surface,
-                  borderColor: sendReminders ? colors.primary : colors.border,
-                },
-              ]}
-            >
-              {sendReminders ? (
-                <AppIcon name="check" size={12} color={colors.onPrimary} strokeWidth={2.5} />
-              ) : null}
-            </View>
-          </Pressable>
-        </View>
-      </View>
+  return (
+    <View style={[styles.container, { gap: spacing.lg }]}>
+      {statusBanners}
+      {summaryCard}
+      {reasonCard}
+      {costCard}
+      {consentCard}
+      {remindersCard}
     </View>
   );
 }
@@ -606,102 +518,51 @@ const styles = StyleSheet.create({
   container: {
     width: '100%',
   },
-  countdownBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   pausedBanner: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
   },
-  timerIconBadge: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-  },
-  card: {
-    width: '100%',
-    borderWidth: 1,
-  },
-  cardHeaderRow: {
+  desktopGrid: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    alignItems: 'flex-start',
   },
-  cardHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  primaryCol: {
     flex: 1,
-    paddingRight: 8,
+    minWidth: 0,
   },
-  iconBox: {
+  secondaryCol: {
+    width: 340,
+    flexShrink: 0,
+  },
+  flexOne: {
+    flex: 1,
+    minWidth: 0,
+  },
+  remindersRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  optionIconBox: {
     width: 34,
     height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  subIconBox: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  changeBtn: {},
-  timeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  earlyArrivalBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  locationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  directionsBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingLeft: 8,
-  },
-  reasonInput: {
-    minHeight: 48,
-    textAlignVertical: 'top',
-  },
-  costItemRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-  },
-  priceColumn: {
-    alignItems: 'flex-end',
-    marginLeft: 12,
-  },
-  totalResponsibilityBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  guaranteeRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  remindersBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexShrink: 0,
   },
   checkbox: {
-    width: 20,
-    height: 20,
-    borderWidth: 1.5,
+    width: 22,
+    height: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: 12,
+  },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  policyLinksRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
   },
 });
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Interfaces;
@@ -7,6 +8,7 @@ using ClinicEz.Clinic.Application.Features.Appointments;
 using ClinicEz.Clinic.Application.Features.Appointments.Services;
 using ClinicEz.Clinic.Application.Features.Settings.Commands;
 using ClinicEz.Clinic.Application.Features.Settings.Queries;
+using ClinicEz.Clinic.Application.Features.Settings.Services;
 using ClinicEz.Clinic.Application.Features.Teleconsult.Commands;
 using ClinicEz.Clinic.Application.Features.TeleconsultRecordings.Commands;
 using ClinicEz.Clinic.Domain.Constants;
@@ -14,10 +16,12 @@ using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Clinic.Infrastructure.Messaging;
+using ClinicEz.Clinic.Infrastructure.Services;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Contracts;
+using ClinicEz.Shared.Interop.Facility;
 using ClinicEz.Shared.Interop.Requests;
 using ClinicEz.Shared.Licensing;
 using FluentAssertions;
@@ -907,5 +911,107 @@ public class ClinicTeleconsultGovernanceTests
                 p.CallId == callId &&
                 p.Status == "Ended" &&
                 p.StateVersion == 2));
+    }
+
+    [Fact]
+    public async Task DirectorySnapshots_WhenCustomLicenseKeyEntitledAndEnabled_EmitSupportsTeleconsultTrue()
+    {
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var signer = new FacilityLicenseSigner(ecdsa.ExportECPrivateKeyPem());
+        var validator = new FacilityLicenseValidator(ecdsa.ExportSubjectPublicKeyInfoPem());
+
+        var token = signer.SignLicense(new FacilityLicensePayload
+        {
+            FacilityId = _testClinicId,
+            TenantId = _testTenantId,
+            FacilityName = "Metro Multi-Specialty Clinic",
+            PlanTier = "Pro",
+            EntitlementVersion = 2,
+            ExpiresAtUtc = DateTime.UtcNow.AddDays(30),
+            EnabledFeatures = [FacilityFeatureKeys.Teleconsultation]
+        });
+
+        var settings = new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _testTenantId,
+            ClinicId = _testClinicId,
+            ClinicName = "Metro Multi-Specialty Clinic",
+            FacilitySlug = "metro-clinic",
+            LicenseToken = token,
+            EntitlementVersion = 2,
+            EnableTeleconsultation = true,
+            IsDirectoryPublished = true,
+            IsWorkspaceEligible = true,
+            PlatformVerificationStatus = PlatformVerificationStatus.Verified,
+            CreatedAt = DateTime.UtcNow,
+            CreatedBy = "test"
+        };
+
+        ClinicDirectorySnapshotBuilder.BuildFacilityDirectoryEvent(settings, [], [], [])
+            .SupportsTeleconsult.Should().BeFalse("default key fallback cannot verify a custom authority key");
+
+        ClinicDirectorySnapshotBuilder.BuildFacilityDirectoryEvent(settings, [], [], [], validator)
+            .SupportsTeleconsult.Should().BeTrue();
+        ClinicDirectorySnapshotBuilder.BuildVerificationRequestedPayload(
+                settings, [], [], [], "Initial", "admin", "Admin", DateTime.UtcNow, validator)
+            .SupportsTeleconsult.Should().BeTrue();
+        ClinicDirectorySnapshotBuilder.BuildFacilityUpdatePayload(
+                settings, [], [], [], "admin", "Admin", DateTime.UtcNow, licenseValidator: validator)
+            .SupportsTeleconsult.Should().BeTrue();
+
+        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var staffRepo = TestDbHelper.CreateRepository<StaffMember>(context, sieve);
+        var serviceRepo = TestDbHelper.CreateRepository<ServiceItem>(context, sieve);
+        var scheduleRepo = TestDbHelper.CreateRepository<DoctorScheduleTemplate>(context, sieve);
+        var settingsRepo = TestDbHelper.CreateRepository<FacilitySettings>(context, sieve);
+        await settingsRepo.AddAsync(settings);
+        await uow.SaveChangesAsync();
+
+        var publisher = Substitute.For<IInteropPublisher>();
+        var syncService = new ClinicDirectorySyncService(
+            staffRepo,
+            serviceRepo,
+            publisher,
+            scheduleRepo,
+            settingsRepo,
+            unitOfWork: uow,
+            clinicContext: _clinicContext,
+            licenseValidator: validator);
+
+        await syncService.EnqueueDirectoryUpdateAsync(settings, CancellationToken.None);
+
+        publisher.Received(1).Enqueue(
+            InteropTypes.FacilityDirectoryUpdated,
+            Arg.Any<Party>(),
+            Arg.Any<Party>(),
+            _testClinicId,
+            Arg.Is<FacilityCreatedEvent>(e => e.SupportsTeleconsult == true));
+
+        var unentitledToken = signer.SignLicense(new FacilityLicensePayload
+        {
+            FacilityId = _testClinicId,
+            TenantId = _testTenantId,
+            FacilityName = "Metro Multi-Specialty Clinic",
+            PlanTier = "Standard",
+            EntitlementVersion = 1,
+            ExpiresAtUtc = DateTime.UtcNow.AddDays(30),
+            EnabledFeatures = []
+        });
+        settings.LicenseToken = unentitledToken;
+        settings.EntitlementVersion = 1;
+        await uow.SaveChangesAsync();
+
+        var licenseStore = new ClinicLicenseStore(context, new InteropPublisher(context), validator);
+        var entitledPayload = validator.Validate(token, _testClinicId, _testTenantId).Payload!;
+        await licenseStore.SaveAsync(_testTenantId, _testClinicId, new FacilityLicenseUpdate(token, entitledPayload), CancellationToken.None);
+
+        var outboxMessages = await context.InteropOutbox
+            .Where(m => m.Type == InteropTypes.FacilityDirectoryUpdated)
+            .ToListAsync();
+        outboxMessages.Should().ContainSingle();
+        InteropEnvelope.FromJson(outboxMessages[0].EnvelopeJson)
+            .GetPayload<FacilityCreatedEvent>()
+            .SupportsTeleconsult.Should().BeTrue();
     }
 }

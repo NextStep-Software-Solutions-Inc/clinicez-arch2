@@ -49,6 +49,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<Guid?>("CallId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ChiefComplaint")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
                     b.Property<Guid>("ClinicId")
                         .HasColumnType("uuid");
 
@@ -106,6 +110,11 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
 
                     b.Property<bool>("IsEmergencyOverride")
                         .HasColumnType("boolean");
+
+                    b.Property<bool>("IsTimeSlotUnassigned")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<DateTime?>("LastReminderSentAt")
                         .HasColumnType("timestamp with time zone");
@@ -197,6 +206,14 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<bool>("TermsAccepted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime?>("TermsAcceptedAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -2344,6 +2361,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<DateTime?>("LastVerificationSubmittedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("double precision");
+
                     b.Property<string>("LetterheadAccentColorHex")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
@@ -2373,9 +2393,22 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<string>("LicenseToken")
                         .HasColumnType("text");
 
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("double precision");
+
                     b.Property<string>("LtoEvidenceObjectKey")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<int>("MaxActiveBookingsPerPatient")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(2);
+
+                    b.Property<int>("MaxAdvanceBookingDays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(30);
 
                     b.Property<int>("MaxLockedSessionHours")
                         .ValueGeneratedOnAdd()

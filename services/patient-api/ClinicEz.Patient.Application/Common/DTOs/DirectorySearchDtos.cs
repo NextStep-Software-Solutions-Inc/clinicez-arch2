@@ -17,7 +17,9 @@ public sealed record DirectoryDoctorAffiliationDto(
     DateTime? NextAvailableAt,
     string NextAvailableLabel,
     IReadOnlyList<ProviderAvailabilityWindowDto> Availabilities,
-    Guid ProviderId = default);
+    Guid ProviderId = default,
+    bool SupportsTeleconsult = false,
+    bool IsClinicOnline = true);
 
 public sealed record DirectoryDoctorDto(
     Guid Id,
@@ -36,7 +38,9 @@ public sealed record DirectoryDoctorDto(
     string NextAvailableLabel,
     IReadOnlyList<string> Tags,
     string? Bio = null,
-    IReadOnlyList<DirectoryDoctorAffiliationDto>? Affiliations = null);
+    IReadOnlyList<DirectoryDoctorAffiliationDto>? Affiliations = null,
+    bool ClinicSupportsTeleconsult = false,
+    bool ClinicIsOnline = true);
 
 public sealed record DirectoryClinicDto(
     Guid Id,
@@ -57,7 +61,14 @@ public sealed record DirectoryClinicDto(
     DateTime? NextAvailableAt,
     string? NextAvailableLabel,
     IReadOnlyList<string> Tags,
-    bool IsPlatformVerified = false);
+    bool IsPlatformVerified = false,
+    bool SupportsTeleconsult = false,
+    bool IsClinicOnline = true,
+    string DeploymentMode = "SharedCloud",
+    int MaxActiveBookingsPerPatient = 2,
+    int MaxAdvanceBookingDays = 30,
+    double? Latitude = null,
+    double? Longitude = null);
 
 public sealed record DirectoryServiceDto(
     Guid Id,
@@ -69,7 +80,9 @@ public sealed record DirectoryServiceDto(
     int? DurationMinutes,
     decimal? Price,
     string PriceBadgeLabel,
-    IReadOnlyList<string> Tags);
+    IReadOnlyList<string> Tags,
+    bool ClinicSupportsAppointments = true,
+    bool IsClinicOnline = true);
 
 public sealed record DirectorySearchResponseDto(
     string Query,

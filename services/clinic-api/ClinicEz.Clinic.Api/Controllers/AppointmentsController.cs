@@ -62,6 +62,22 @@ public sealed class AppointmentsController : ControllerBase
         return Ok(ApiResponse<AppointmentDto>.Success(result, "Appointment scheduled successfully."));
     }
 
+    [HttpPut("{id:guid}/confirm")]
+    [HasPermission(ClinicPermissions.AppointmentsManage)]
+    public async Task<ActionResult<ApiResponse<AppointmentDto>>> ConfirmAppointment(
+        Guid id,
+        [FromBody] ConfirmAppointmentRequest? request = null,
+        CancellationToken ct = default)
+    {
+        var result = await _sender.Send(new ConfirmAppointmentCommand(
+            id,
+            request?.DoctorId,
+            request?.ScheduledAt,
+            request?.DurationMinutes,
+            request?.AssignmentNote), ct);
+        return Ok(ApiResponse<AppointmentDto>.Success(result, "Appointment confirmed successfully."));
+    }
+
     [HttpPut("{id:guid}/reschedule")]
     [HasPermission(ClinicPermissions.AppointmentsManage)]
     public async Task<ActionResult<ApiResponse<AppointmentDto>>> RescheduleAppointment(
@@ -109,6 +125,12 @@ public sealed class AppointmentsController : ControllerBase
         return Ok(ApiResponse<AppointmentDto>.Success(result, "Appointment reminder sent successfully."));
     }
 }
+
+public sealed record ConfirmAppointmentRequest(
+    Guid? DoctorId = null,
+    DateTime? ScheduledAt = null,
+    int? DurationMinutes = null,
+    string? AssignmentNote = null);
 
 public sealed record RescheduleAppointmentRequest(
     DateTime NewScheduledAt,

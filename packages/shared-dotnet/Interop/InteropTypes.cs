@@ -62,6 +62,8 @@ public static class InteropTypes
     // Patient <-> clinic
     /// <summary>Patient-api -> clinic. Payload: <c>AppointmentBookedEvent</c> (scope-filtered).</summary>
     public const string PatientAppointmentBooked = "patient.appointment.booked";
+    /// <summary>Patient-api -> clinic. Payload: <c>AppointmentCancelledEvent</c> (patient-initiated cancellation).</summary>
+    public const string PatientAppointmentCancelled = "patient.appointment.cancelled";
     /// <summary>Clinic -> patient-api. Payload: <c>ClinicAppointmentUpdatedEvent</c>.</summary>
     public const string ClinicAppointmentUpdated = "clinic.appointment.updated";
     /// <summary>Clinic -> patient-api. Payload: <c>ClinicRecordVerifiedEvent</c>.</summary>
@@ -85,6 +87,14 @@ public static class InteropTypes
     public const string PatientQueueAlert = "patient.queue.alert";
     /// <summary>Clinic -> patient-api. Payload: <c>PatientAppointmentAlertPayload</c> (appointment lifecycle and reminder push alert).</summary>
     public const string PatientAppointmentAlert = "patient.appointment.alert";
+    /// <summary>Patient-api -> clinic. Queries live clinic capabilities, active services, doctor duty status, and open slots. Reply type: <see cref="ClinicBookingCapabilitiesResponded"/>.</summary>
+    public const string ClinicBookingCapabilitiesRequested = "clinic.booking.capabilities.requested";
+    /// <summary>Clinic -> patient-api. Returns live clinic capabilities, teleconsult support, and available slots. Payload: <c>ClinicBookingCapabilitiesRespondedPayload</c>.</summary>
+    public const string ClinicBookingCapabilitiesResponded = "clinic.booking.capabilities.responded";
+    /// <summary>Patient-api -> clinic. Validates an appointment booking/reschedule against live clinic rules, teleconsult entitlement, and slot availability. Reply type: <see cref="ClinicBookingValidationResponded"/>.</summary>
+    public const string ClinicBookingValidationRequested = "clinic.booking.validation.requested";
+    /// <summary>Clinic -> patient-api. Returns live booking validation result. Payload: <c>ClinicBookingValidationRespondedPayload</c>.</summary>
+    public const string ClinicBookingValidationResponded = "clinic.booking.validation.responded";
 
     // Laboratory
     public const string LabOrderIssued = "lab.order.issued";

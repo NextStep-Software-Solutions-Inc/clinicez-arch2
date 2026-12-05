@@ -58,6 +58,7 @@ export interface AppointmentInspectionModalProps {
   appointment: ExtendedAppointmentItem | null;
   onClose: () => void;
   onCheckIn?: (appointment: ExtendedAppointmentItem) => void;
+  onConfirm?: (appointment: ExtendedAppointmentItem) => void | boolean | Promise<void | boolean>;
   onReschedule?: (appointment: ExtendedAppointmentItem) => void;
   onCancel?: (appointment: ExtendedAppointmentItem) => void;
   onMarkNoShow?: (appointment: ExtendedAppointmentItem, reason?: string) => void | boolean | Promise<void | boolean>;
@@ -141,6 +142,7 @@ export function AppointmentInspectionModal({
   appointment,
   onClose,
   onCheckIn,
+  onConfirm,
   onReschedule,
   onCancel,
   onMarkNoShow,
@@ -158,6 +160,7 @@ export function AppointmentInspectionModal({
   const [showCancelConfirm, setShowCancelConfirm] = useState<boolean>(false);
   const [showNoShowConfirm, setShowNoShowConfirm] = useState<boolean>(false);
   const [markingNoShow, setMarkingNoShow] = useState<boolean>(false);
+  const [confirmingAppointment, setConfirmingAppointment] = useState<boolean>(false);
   const [lateVisitAction, setLateVisitAction] = useState<'checkin' | 'teleconsult' | null>(null);
   const [activeInvite, setActiveInvite] = useState<TeleconsultGuestInviteDto | null>(null);
   const [missingPatientDob, setMissingPatientDob] = useState<boolean>(false);
@@ -311,11 +314,17 @@ export function AppointmentInspectionModal({
     clinicTimeZoneId,
   );
   const scheduledTimeMs = parseAppointmentTimestampMs(currentAppointment.scheduledAt);
-  const isPastSchedule = Number.isFinite(scheduledTimeMs) && scheduledTimeMs < nowMs;
+  const isTimeSlotUnassigned = Boolean(currentAppointment.isTimeSlotUnassigned);
+  const needsScheduleAssignment =
+    currentAppointment.status === 'Pending' &&
+    (!currentAppointment.doctorId || isTimeSlotUnassigned);
   const isPastDate =
     Boolean(scheduledLocalDateStr) &&
     Boolean(todayLocalDateStr) &&
     scheduledLocalDateStr < todayLocalDateStr;
+  const isPastSchedule = isTimeSlotUnassigned
+    ? isPastDate
+    : Number.isFinite(scheduledTimeMs) && scheduledTimeMs < nowMs;
 
   const isReminderDisabled =
     currentAppointment.status === 'Cancelled' ||
@@ -385,13 +394,18 @@ export function AppointmentInspectionModal({
   const urgencyTokens = resolveUrgencyTokens(urgency);
   const statusTokens = resolveStatusTokens(currentAppointment.status);
 
-  const formattedScheduledAt = scheduledLocalDateStr && formattedTime
-    ? `${scheduledLocalDateStr} at ${formattedTime}`
-    : currentAppointment.scheduledAt;
+  const formattedScheduledAt = isTimeSlotUnassigned
+    ? scheduledLocalDateStr
+    : scheduledLocalDateStr && formattedTime
+      ? `${scheduledLocalDateStr} at ${formattedTime}`
+      : currentAppointment.scheduledAt;
 
   const canCheckIn =
     (currentAppointment.status === 'Confirmed' || currentAppointment.status === 'Pending') &&
     !!onCheckIn;
+  const canConfirm =
+    currentAppointment.status === 'Pending' &&
+    (typeof onConfirm === 'function' || typeof clinicService?.confirmAppointment === 'function');
   const isTerminalStatus = isAppointmentTerminal(currentAppointment.status);
   const isOverdue = isAppointmentOverdue(currentAppointment);
   const isPastDateOverdue = isOverdue && isPastDate;
@@ -416,6 +430,42 @@ export function AppointmentInspectionModal({
       initialInvite: activeInvite,
       patientHasDateOfBirth: currentAppointment.patientHasDateOfBirth,
     });
+  };
+
+  const handleConfirmPendingAppointment = async () => {
+    if (!canConfirm || confirmingAppointment) return;
+    setConfirmingAppointment(true);
+    try {
+      if (onConfirm) {
+        const result = await onConfirm(currentAppointment);
+        if (result !== false) {
+          const confirmedItem: ExtendedAppointmentItem = {
+            ...currentAppointment,
+            status: 'Confirmed',
+          };
+          setCurrentAppointment(confirmedItem);
+          onAppointmentSynced?.(confirmedItem);
+        }
+        return;
+      }
+      const [updated, err] = await clinicService.confirmAppointment(currentAppointment.id);
+      if (err || !updated) {
+        notify.error(err?.message || 'Failed to confirm appointment.');
+        return;
+      }
+      const merged: ExtendedAppointmentItem = {
+        ...currentAppointment,
+        ...updated,
+        status: updated.status ?? 'Confirmed',
+      };
+      setCurrentAppointment(merged);
+      onAppointmentSynced?.(merged);
+      notify.success(`Confirmed appointment for ${currentAppointment.patientName}.`);
+    } catch {
+      notify.error('Failed to confirm appointment.');
+    } finally {
+      setConfirmingAppointment(false);
+    }
   };
 
   const handleConfirmNoShow = async () => {
@@ -463,8 +513,11 @@ export function AppointmentInspectionModal({
 
   const urgencyBadgeVariant = mapUrgencyToBadgeVariant(urgency);
   const statusBadgeVariant = mapStatusToBadgeVariant(currentAppointment.status);
-  const humanScheduledAt =
-    scheduledLocalDateStr && formattedTime
+  const humanScheduledAt = isTimeSlotUnassigned
+    ? scheduledLocalDateStr
+      ? `${formatHumanDate(scheduledLocalDateStr)} · Time TBD (Clinic to assign)`
+      : 'Date/Time TBD (Clinic to assign)'
+    : scheduledLocalDateStr && formattedTime
       ? formatHumanDateTime(scheduledLocalDateStr, formattedTime)
       : formattedScheduledAt;
 
@@ -549,7 +602,7 @@ export function AppointmentInspectionModal({
                       style={styles.flexFill}
                     >
                       {humanScheduledAt}
-                      {currentAppointment.durationMinutes
+                      {!isTimeSlotUnassigned && currentAppointment.durationMinutes
                         ? ` · ${currentAppointment.durationMinutes} min`
                         : ''}
                     </ThemedText>
@@ -608,6 +661,26 @@ export function AppointmentInspectionModal({
             </View>
 
             <ScrollView style={styles.scrollBody} contentContainerStyle={styles.modalBody} showsVerticalScrollIndicator={false}>
+        {/* Unassigned Clinic-Assignment Guidance Banner */}
+        {needsScheduleAssignment ? (
+          <View
+            data-testid="unassigned-schedule-banner"
+            testID="unassigned-schedule-banner"
+            role="status"
+            style={[styles.overdueBanner, styles.overdueBannerSameDay]}
+          >
+            <Icon name="clock" size={theme.sizes.iconMd} color={theme.colors.warningText} />
+            <View style={styles.overdueBannerTextWrap}>
+              <ThemedText variant="smallBold" color={theme.colors.warningText}>
+                Clinic Assignment Requested
+              </ThemedText>
+              <ThemedText variant="caption" color={theme.colors.warningText}>
+                Assign an attending physician, confirm or adjust to the closest available date, and select a time slot to confirm this booking.
+              </ThemedText>
+            </View>
+          </View>
+        ) : null}
+
         {/* Overdue Resolution Banner */}
         {isOverdue ? (
           <View
@@ -816,7 +889,7 @@ export function AppointmentInspectionModal({
                   numberOfLines={1}
                   style={styles.flexFill}
                 >
-                  {currentAppointment.doctorName || 'Unassigned'}
+                  {currentAppointment.doctorName || 'To be assigned'}
                 </ThemedText>
               </View>
             </View>
@@ -864,6 +937,27 @@ export function AppointmentInspectionModal({
                 {currentAppointment.reason || 'General Consultation'}
               </ThemedText>
             </View>
+
+            {currentAppointment.chiefComplaint?.trim() &&
+            currentAppointment.chiefComplaint.trim() !== (currentAppointment.reason || '').trim() ? (
+              <View style={styles.fieldItem}>
+                <ThemedText variant="caption" color={theme.colors.textMuted}>
+                  Chief Complaint / Symptoms
+                </ThemedText>
+                <View style={styles.noteCallout}>
+                  <Icon name="file" size={theme.sizes.iconSm - 1} color={theme.colors.textMuted} />
+                  <ThemedText
+                    data-testid="drawer-chief-complaint"
+                    testID="drawer-chief-complaint"
+                    variant="small"
+                    color={theme.colors.textSecondary}
+                    style={styles.noteText}
+                  >
+                    {currentAppointment.chiefComplaint.trim()}
+                  </ThemedText>
+                </View>
+              </View>
+            ) : null}
 
             <View style={styles.fieldItem}>
               <ThemedText variant="caption" color={theme.colors.textMuted}>
@@ -1083,10 +1177,31 @@ export function AppointmentInspectionModal({
                     />
                   ) : null}
 
-                  {canCheckIn ? (
+                  {canConfirm ? (
                     <Button
                       size="sm"
                       variant="primary"
+                      icon="check"
+                      title={
+                        confirmingAppointment
+                          ? 'Confirming...'
+                          : needsScheduleAssignment
+                            ? 'Assign & Confirm'
+                            : 'Confirm'
+                      }
+                      testID="btn-drawer-confirm"
+                      {...({ 'data-testid': 'btn-drawer-confirm' } as Record<string, unknown>)}
+                      accessibilityLabel="Confirm pending appointment"
+                      loading={confirmingAppointment}
+                      style={isCompact ? styles.touchTargetControl : undefined}
+                      onPress={handleConfirmPendingAppointment}
+                    />
+                  ) : null}
+
+                  {canCheckIn ? (
+                    <Button
+                      size="sm"
+                      variant={canConfirm ? 'secondary' : 'primary'}
                       icon="check"
                       title="Check In"
                       testID="btn-drawer-checkin"

@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Clinic EZ Local Full-Stack Orchestrator (Docker Desktop + Local Web Frontends)
-# Secret-safe: reads dev keys dynamically from gitignored configuration.txt and writes
-# runtime env files strictly outside git under $CLINICEZ_LOCAL_ENV_DIR (chmod 600).
+# Secret-safe: reads dev keys dynamically from ~/.config/clinicez/configuration.txt
+# (with CLINICEZ_CONFIG_FILE / worktree fallbacks) and writes runtime env files strictly
+# outside git under $CLINICEZ_LOCAL_ENV_DIR (chmod 600).
 set -euo pipefail
+export NO_PROXY="${NO_PROXY:+${NO_PROXY},}127.0.0.1,localhost"
+export no_proxy="${NO_PROXY}"
 
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 ENV_DIR="${CLINICEZ_LOCAL_ENV_DIR:-/tmp/clinicez-local-stack}"
@@ -25,9 +28,23 @@ MINIO_VOL="v1-sync-api_clinicez_local_minio_data"
 CLINIC_STORAGE_VOL="v1-sync-api_clinicez_local_clinic_storage"
 COMMS_STORAGE_VOL="v1-sync-api_clinicez_local_comms_storage"
 
+MINIO_USER="${CLINICEZ_LOCAL_MINIO_USER:-clinicez_minio}"
+MINIO_PASS="${CLINICEZ_LOCAL_MINIO_PASS:-clinicez_minio_local_pass}"
+MINIO_ENDPOINT="http://${MINIO_CONTAINER}:9000"
+MINIO_HOST_ENDPOINT="http://127.0.0.1:9000"
+MINIO_BUCKET_PATIENT="${CLINICEZ_LOCAL_MINIO_BUCKET_PATIENT:-clinicez-patient-local}"
+MINIO_BUCKET_CLINIC="${CLINICEZ_LOCAL_MINIO_BUCKET_CLINIC:-clinicez-clinic-local}"
+MINIO_BUCKET_PORTAL="${CLINICEZ_LOCAL_MINIO_BUCKET_PORTAL:-clinicez-portal-local}"
+MINIO_BUCKET_COMMS="${CLINICEZ_LOCAL_MINIO_BUCKET_COMMS:-clinicez-comms-local}"
+
 find_config_file() {
   if [[ -n "${CLINICEZ_CONFIG_FILE:-}" && -f "${CLINICEZ_CONFIG_FILE}" ]]; then
     echo "${CLINICEZ_CONFIG_FILE}"
+    return 0
+  fi
+  local home_cfg="${XDG_CONFIG_HOME:-${HOME}/.config}/clinicez/configuration.txt"
+  if [[ -f "${home_cfg}" ]]; then
+    echo "${home_cfg}"
     return 0
   fi
   if [[ -f "${REPO_ROOT}/configuration.txt" ]]; then
@@ -215,6 +232,12 @@ Messaging__HubUrl=http://${HUB_CONTAINER}:8080
 Messaging__Service=portal
 Messaging__ClientId=${portal_hub_id}
 Messaging__ClientSecret=${portal_hub_sec}
+R2__ServiceUrl=${MINIO_ENDPOINT}
+R2__BucketName=${MINIO_BUCKET_PORTAL}
+R2__AccessKeyId=${MINIO_USER}
+R2__SecretAccessKey=${MINIO_PASS}
+R2__Region=us-east-1
+R2__PublicUrl=${MINIO_HOST_ENDPOINT}/${MINIO_BUCKET_PORTAL}
 EOF
 
   cat > "${ENV_DIR}/clinic-api.local.env" <<EOF
@@ -231,9 +254,15 @@ Jwt__SigningKey=${clinic_jwt}
 ClinicEncryption__MasterSecret=${clinic_enc}
 Documents__SigningKey=${clinic_doc}
 FacilityLicense__PublicKeyPem=${lic_pub}
-Storage__Provider=Local
+Storage__Provider=S3
 Storage__EnableLocalFallback=true
 Storage__BasePath=/tmp/clinicez-clinic-storage
+S3__ServiceUrl=${MINIO_ENDPOINT}
+S3__BucketName=${MINIO_BUCKET_CLINIC}
+S3__AccessKeyId=${MINIO_USER}
+S3__SecretAccessKey=${MINIO_PASS}
+S3__Region=us-east-1
+S3__ForcePathStyle=true
 Messaging__Transport=Hub
 Messaging__HubUrl=http://${HUB_CONTAINER}:8080
 Messaging__Service=clinic
@@ -246,8 +275,15 @@ EOF
 ASPNETCORE_ENVIRONMENT=Development
 ASPNETCORE_URLS=http://+:8080
 ConnectionStrings__DefaultConnection=Host=${PG_CONTAINER};Port=5432;Database=CLINICEZ-PATIENT_DB;Username=${PG_USER};Password=${PG_PASS}
+Facility__BaseDomain=localhost
 Clerk__Authority=${clerk_auth}
 LIVEKIT_URL=${livekit_url}
+R2__ServiceUrl=${MINIO_ENDPOINT}
+R2__BucketName=${MINIO_BUCKET_PATIENT}
+R2__AccessKeyId=${MINIO_USER}
+R2__SecretAccessKey=${MINIO_PASS}
+R2__Region=us-east-1
+R2__PublicUrl=${MINIO_HOST_ENDPOINT}/${MINIO_BUCKET_PATIENT}
 Messaging__Transport=Hub
 Messaging__HubUrl=http://${HUB_CONTAINER}:8080
 Messaging__Service=patient
@@ -279,9 +315,15 @@ ASPNETCORE_URLS=http://+:8080
 ConnectionStrings__DefaultConnection=Host=${PG_CONTAINER};Port=5432;Database=CLINICEZ_COMMS_DB;Username=${PG_USER};Password=${PG_PASS}
 DbSchema=comms
 ClinicEncryption__MasterSecret=${clinic_enc}
-Storage__Provider=Local
+Storage__Provider=S3
 Storage__EnableLocalFallback=true
 Storage__BasePath=/tmp/clinicez-comms-storage
+S3__ServiceUrl=${MINIO_ENDPOINT}
+S3__BucketName=${MINIO_BUCKET_COMMS}
+S3__AccessKeyId=${MINIO_USER}
+S3__SecretAccessKey=${MINIO_PASS}
+S3__Region=us-east-1
+S3__ForcePathStyle=true
 Messaging__Transport=Hub
 Messaging__HubUrl=http://${HUB_CONTAINER}:8080
 Messaging__Service=comms
@@ -291,6 +333,141 @@ EOF
 
   chmod 600 "${ENV_DIR}"/*.local.env
   echo "Generated secret-safe local env files in ${ENV_DIR} (source: ${cfg_file:-defaults})"
+}
+
+ensure_local_databases() {
+  local db
+  for db in \
+    "CLINICEZ-CLINIC_DB" \
+    "CLINICEZ-PATIENT_DB" \
+    "CLINICEZ-PORTAL_DB" \
+    "CLINICEZ-INTEROP_DB" \
+    "CLINICEZ-V1_SYNC_DB" \
+    "CLINICEZ_MEDIA_DB" \
+    "CLINICEZ_COMMS_DB"; do
+    if ! docker exec "${PG_CONTAINER}" psql -U "${PG_USER}" -d postgres -tc "SELECT 1 FROM pg_database WHERE datname = '${db}'" | grep -q 1; then
+      docker exec "${PG_CONTAINER}" psql -U "${PG_USER}" -d postgres -c "CREATE DATABASE \"${db}\";" >/dev/null
+      echo "Created local database: ${db}"
+    fi
+  done
+
+  for db in \
+    "CLINICEZ-CLINIC_DB" \
+    "CLINICEZ-PATIENT_DB" \
+    "CLINICEZ-PORTAL_DB" \
+    "CLINICEZ-INTEROP_DB" \
+    "CLINICEZ-V1_SYNC_DB"; do
+    docker exec "${PG_CONTAINER}" psql -U "${PG_USER}" -d "${db}" -c 'CREATE EXTENSION IF NOT EXISTS vector;' >/dev/null 2>&1 || true
+  done
+}
+
+ensure_minio_buckets() {
+  local ready=0
+  for i in $(seq 1 30); do
+    local code
+    code="$(curl --noproxy '127.0.0.1,localhost' -s -o /dev/null -w '%{http_code}' "${MINIO_HOST_ENDPOINT}/minio/health/live" || echo 000)"
+    if [[ "$code" == "200" ]]; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$ready" != "1" ]]; then
+    echo "MinIO did not become healthy at ${MINIO_HOST_ENDPOINT}/minio/health/live" >&2
+    return 1
+  fi
+
+  MINIO_ACCESS_KEY="${MINIO_USER}" \
+  MINIO_SECRET_KEY="${MINIO_PASS}" \
+  python3 - \
+    "${MINIO_HOST_ENDPOINT}" \
+    "${MINIO_BUCKET_PATIENT}" \
+    "${MINIO_BUCKET_CLINIC}" \
+    "${MINIO_BUCKET_PORTAL}" \
+    "${MINIO_BUCKET_COMMS}" <<'PY'
+import datetime
+import hashlib
+import hmac
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+endpoint = sys.argv[1].rstrip("/")
+buckets = sys.argv[2:]
+access_key = os.environ["MINIO_ACCESS_KEY"]
+secret_key = os.environ["MINIO_SECRET_KEY"]
+parsed = urllib.parse.urlparse(endpoint)
+host = parsed.netloc
+region = "us-east-1"
+service = "s3"
+
+def sign(key: bytes, msg: str) -> bytes:
+    return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+def s3_request(method: str, bucket: str):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    datestamp = now.strftime("%Y%m%d")
+    payload_hash = hashlib.sha256(b"").hexdigest()
+    canonical_uri = f"/{bucket}"
+    canonical_headers = f"host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+    signed_headers = "host;x-amz-content-sha256;x-amz-date"
+    canonical_request = (
+        f"{method}\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+    )
+    algorithm = "AWS4-HMAC-SHA256"
+    credential_scope = f"{datestamp}/{region}/{service}/aws4_request"
+    string_to_sign = (
+        f"{algorithm}\n{amz_date}\n{credential_scope}\n"
+        f"{hashlib.sha256(canonical_request.encode('utf-8')).hexdigest()}"
+    )
+    k_date = sign(("AWS4" + secret_key).encode("utf-8"), datestamp)
+    k_region = sign(k_date, region)
+    k_service = sign(k_region, service)
+    k_signing = sign(k_service, "aws4_request")
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    auth = (
+        f"{algorithm} Credential={access_key}/{credential_scope}, "
+        f"SignedHeaders={signed_headers}, Signature={signature}"
+    )
+    headers = {
+        "Host": host,
+        "x-amz-date": amz_date,
+        "x-amz-content-sha256": payload_hash,
+        "Authorization": auth,
+    }
+    data = b"" if method == "PUT" else None
+    req = urllib.request.Request(f"{endpoint}{canonical_uri}", data=data, headers=headers, method=method)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=10) as resp:
+        return resp.status
+
+for bucket in buckets:
+    status_label = "verified"
+    try:
+        code = s3_request("PUT", bucket)
+        if code == 200:
+            status_label = "created"
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="ignore")
+        if exc.code == 409 and ("BucketAlreadyOwnedByYou" in body or "BucketAlreadyExists" in body):
+            status_label = "exists"
+        else:
+            print(f"Failed creating MinIO bucket '{bucket}': HTTP {exc.code}", file=sys.stderr)
+            sys.exit(1)
+
+    try:
+        head_code = s3_request("HEAD", bucket)
+    except urllib.error.HTTPError as exc:
+        print(f"Failed verifying MinIO bucket '{bucket}': HTTP {exc.code}", file=sys.stderr)
+        sys.exit(1)
+    if head_code != 200:
+        print(f"Unexpected HEAD status for MinIO bucket '{bucket}': HTTP {head_code}", file=sys.stderr)
+        sys.exit(1)
+    print(f"MinIO bucket {status_label}: {bucket}")
+PY
 }
 
 start_infra() {
@@ -318,6 +495,7 @@ start_infra() {
     fi
     sleep 1
   done
+  ensure_local_databases
 
   if ! docker ps --format '{{.Names}}' | grep -qx "${MINIO_CONTAINER}"; then
     if docker ps -a --format '{{.Names}}' | grep -qx "${MINIO_CONTAINER}"; then
@@ -325,13 +503,14 @@ start_infra() {
     else
       docker run -d --name "${MINIO_CONTAINER}" --network "${DOCKER_NET}" \
         -p 127.0.0.1:9000:9000 -p 127.0.0.1:9001:9001 \
-        -e MINIO_ROOT_USER=clinicez_minio \
-        -e MINIO_ROOT_PASSWORD=clinicez_minio_local_pass \
+        -e "MINIO_ROOT_USER=${MINIO_USER}" \
+        -e "MINIO_ROOT_PASSWORD=${MINIO_PASS}" \
         -v "${MINIO_VOL}:/data" \
         ghcr.io/coollabsio/minio:latest server /data --console-address :9001 >/dev/null
     fi
     echo "Started ${MINIO_CONTAINER} on 127.0.0.1:9000-9001"
   fi
+  ensure_minio_buckets
 
   if ! docker ps --format '{{.Names}}' | grep -qx "${MAILPIT_CONTAINER}"; then
     if docker ps -a --format '{{.Names}}' | grep -qx "${MAILPIT_CONTAINER}"; then
@@ -409,7 +588,7 @@ wait_healthy() {
   local svc="$1" url="$2"
   for i in $(seq 1 30); do
     local code
-    code="$(curl -s -o /dev/null -w '%{http_code}' "$url" || echo 000)"
+    code="$(curl --noproxy '127.0.0.1,localhost' -s -o /dev/null -w '%{http_code}' "$url" || echo 000)"
     if [[ "$code" == "200" ]]; then
       printf "  %-14s %s -> HTTP %s\n" "$svc" "$url" "$code"
       return 0
@@ -429,13 +608,14 @@ cmd_health() {
     "patient-api|http://127.0.0.1:5100/api/v1/directory/search?q=health" \
     "media-broker|http://127.0.0.1:5260/health" \
     "comms-api|http://127.0.0.1:5270/health" \
+    "minio|http://127.0.0.1:9000/minio/health/live" \
     "mailpit|http://127.0.0.1:8025/api/v1/info" \
     "portal-web|http://127.0.0.1:3000/verify/practitioner" \
     "admin-web|http://127.0.0.1:3001/" \
     "clinic-app|http://127.0.0.1:8081/" \
     "patient-app|http://127.0.0.1:8082/"; do
     IFS='|' read -r name url <<< "$entry"
-    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$url" || echo 000)"
+    code="$(curl --noproxy '127.0.0.1,localhost' -s -o /dev/null -w '%{http_code}' --max-time 3 "$url" || echo 000)"
     printf "  %-14s %-45s HTTP %s\n" "$name" "$url" "$code"
   done
 }
@@ -558,7 +738,7 @@ cmd_start_frontend() {
 }
 
 cmd_mailpit() {
-  curl -s "http://127.0.0.1:8025/api/v1/messages" | python3 -c '
+  curl --noproxy '127.0.0.1,localhost' -s "http://127.0.0.1:8025/api/v1/messages" | python3 -c '
 import sys, json
 d = json.load(sys.stdin)
 print(f"Total captured emails: {d.get(\"total\", 0)}")

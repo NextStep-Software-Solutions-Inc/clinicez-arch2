@@ -184,4 +184,5 @@ Before completing any UI screen or feature, perform this UI/UX audit:
 3. **4-State Completion**: Explicit Skeleton, Empty, Error, and Active states verified.
 4. **Clinical Clarity**: Urgency levels properly mapped with semantic badges (`STAT`, `Urgent`, `Routine`).
 5. **Cross-Device Parity**: UI scales cleanly on desktop workstation (>=1024px), tablet (768px-1023px), and mobile (<768px).
-6. **Token Automated Tests**: `bun test packages/design-tokens/src/tokens.test.ts` passes with 0 failures.
+6. **First-Line Icon Alignment for Text Rows**: In icon + text metadata rows (addresses, operating hours, location lines, notes), never center icons vertically with `alignItems: 'center'` when text can wrap onto 2+ lines. Use `alignItems: 'flex-start'` with an icon wrapper whose `height` matches the text variant's `lineHeight` (`justifyContent: 'center'`) so the icon remains aligned with the first line across all viewports.
+7. **Token Automated Tests**: `bun test packages/design-tokens/src/tokens.test.ts` passes with 0 failures.

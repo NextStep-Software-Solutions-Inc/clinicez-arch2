@@ -163,6 +163,7 @@ export function localBookingToAppointmentItem(
         serviceType: serviceName,
         scheduledAt,
         durationMinutes: 30,
+        isTimeSlotUnassigned: !draft.preferredTime?.trim(),
         status: 'pending',
         notes: cleanNotes,
         attachedDocuments: [],
@@ -182,8 +183,8 @@ function remoteToLocalItem(remote: RemoteAppointment, patientId = ''): Appointme
         clinic: {
             id: remote.clinicId,
             name: remote.clinicName,
-            address: '',
-            logoUrl: null,
+            address: remote.clinicAddress ?? '',
+            logoUrl: remote.clinicLogoUrl ?? null,
             coverImageUrl: null,
             phoneNumber: '',
         },
@@ -200,6 +201,8 @@ function remoteToLocalItem(remote: RemoteAppointment, patientId = ''): Appointme
         serviceType: remote.serviceType ?? 'Consultation',
         scheduledAt: remote.scheduledAt,
         durationMinutes: remote.durationMinutes,
+        isTimeSlotUnassigned: Boolean(remote.isTimeSlotUnassigned),
+        checkedInAt: remote.checkedInAt ?? null,
         status: localAppointmentStatus(remote.status),
         notes: remote.notes ?? null,
         subject: remote.subject ?? null,
@@ -465,7 +468,26 @@ export async function fetchAppointments(
 
     try {
         const res = await fetchAppointmentsLive(getToken, patientId);
-        const apiItems = res.items.map((item) => remoteToLocalItem(item, patientId));
+        const rawItems = res.items.map((item) => remoteToLocalItem(item, patientId));
+        const clinicIds = [...new Set(rawItems.map((i) => i.clinic.id).filter(Boolean))];
+        const cachedClinicRows =
+            clinicIds.length > 0
+                ? await db.select().from(clinics).where(inArray(clinics.id, clinicIds))
+                : [];
+        const clinicById = new Map(cachedClinicRows.map((c) => [c.id, c]));
+        const apiItems = rawItems.map((item) => {
+            const cachedClinic = clinicById.get(item.clinic.id);
+            if (!cachedClinic) return item;
+            return {
+                ...item,
+                clinic: {
+                    ...item.clinic,
+                    address: item.clinic.address || cachedClinic.address || '',
+                    logoUrl: item.clinic.logoUrl ?? cachedClinic.logoUrl ?? null,
+                    coverImageUrl: item.clinic.coverImageUrl ?? cachedClinic.coverImageUrl ?? null,
+                },
+            };
+        });
 
         apiItems.sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime());
 
@@ -528,7 +550,25 @@ export async function getAppointmentDetail(
         .from(appointments)
         .where(eq(appointments.id, appointmentId));
 
-    if (rows.length > 0) return rowToItem(rows[0]);
+    if (rows.length > 0) {
+        const item = rowToItem(rows[0]);
+        if (item.clinic.id && (!item.clinic.address || !item.clinic.logoUrl)) {
+            const clinicRows = await db.select().from(clinics).where(eq(clinics.id, item.clinic.id));
+            const cachedClinic = clinicRows[0];
+            if (cachedClinic) {
+                return {
+                    ...item,
+                    clinic: {
+                        ...item.clinic,
+                        address: item.clinic.address || cachedClinic.address || '',
+                        logoUrl: item.clinic.logoUrl ?? cachedClinic.logoUrl ?? null,
+                        coverImageUrl: item.clinic.coverImageUrl ?? cachedClinic.coverImageUrl ?? null,
+                    },
+                };
+            }
+        }
+        return item;
+    }
 
     // 1b. If caller holds a draftId (e.g. tapped a pending card or deep-link after sync pruned the draft),
     //     resolve the synced appointment whose rawJson carries that draftId.
@@ -579,6 +619,7 @@ export async function rescheduleAppointment(
     db: ExpoSQLiteDatabase<any>,
     getToken?: () => Promise<string | null>,
     patientId?: string,
+    isTimeSlotUnassigned = false,
 ): Promise<AppointmentItem | null> {
     const network = await NetInfo.fetch();
     if (!network.isConnected) {
@@ -606,6 +647,7 @@ export async function rescheduleAppointment(
             appointmentId,
             newScheduledAt,
             reason.trim(),
+            isTimeSlotUnassigned,
         );
     }
 
@@ -622,6 +664,7 @@ export async function rescheduleAppointment(
         ...existing,
         patientId: resolvedPatientId || existing.patientId,
         scheduledAt: newScheduledAt,
+        isTimeSlotUnassigned,
         status: 'pending',
         notes: updatedNotes,
         cachedAt: now,
@@ -650,7 +693,7 @@ export async function rescheduleAppointment(
         .update(bookingDrafts)
         .set({
             preferredDate: manilaParts.dateStr,
-            preferredTime: manilaParts.timeStr,
+            preferredTime: isTimeSlotUnassigned ? '' : manilaParts.timeStr,
             notes: (() => {
                 // Preserve the [[service:...]] metadata prefix if present
                 const raw = existing.notes ?? '';
@@ -768,6 +811,7 @@ export async function checkInAppointment(
                 const updated: AppointmentItem = {
                     ...existing,
                     status: 'confirmed',
+                    checkedInAt: res.checkedInAt ?? now,
                     cachedAt: now,
                 };
                 await db
@@ -811,8 +855,9 @@ export async function fetchAvailableSlots(
     date: string,
     getToken: () => Promise<string | null>,
     forPatientId?: string,
+    signal?: AbortSignal,
 ): Promise<AvailableSlotsResponse> {
-    const live = await fetchAvailableSlotsLive(getToken, clinicId, providerId, date, forPatientId);
+    const live = await fetchAvailableSlotsLive(getToken, clinicId, providerId, date, forPatientId, signal);
     return live as AvailableSlotsResponse;
 }
 

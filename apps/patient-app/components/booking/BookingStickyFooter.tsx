@@ -1,49 +1,239 @@
 import React, { memo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { AppIcon } from '../ui/Icon';
-import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import { StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppTheme } from '../../contexts/ThemeContext';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type { DirectoryDoctorDto } from '../../services/api/homeApi';
-import type { BookingStep } from './BookingStepIndicator';
-import type { ConsultationMode } from './BookingSlotStep';
+import Button from '../ui/Button';
+import ThemedText from '../ui/ThemedText';
+import {
+  formatDoctorDisplayName,
+  type BookingStep,
+  type ConsultationMode,
+} from './bookingUtils';
 
 export interface BookingStickyFooterProps {
   currentStep: BookingStep;
-  selectedDoctor?: DirectoryDoctorDto | null;
+  selectedDoctor: DirectoryDoctorDto | null;
+  hasSelectedClinic?: boolean;
+  isClinicAssigned?: boolean;
+  selectedClinicName?: string | null;
+  clinicSupportsAppointments?: boolean;
   isBookingPaused?: boolean;
-  selectedSlotSummary?: string | null;
-  formattedCopay?: string;
+  isClinicOffline?: boolean;
+  isMembershipRestricted?: boolean;
+  isQuotaBlocked?: boolean;
+  termsAccepted?: boolean;
+  selectedSlotSummary: string | null;
+  formattedCopay: string;
   consultationMode?: ConsultationMode;
-  isSubmitting?: boolean;
-  bottomInset?: number;
+  isSubmitting: boolean;
   maxContentWidth?: number;
   horizontalPadding?: number;
   onProceedStep1: () => void;
   onProceedStep2: () => void;
+  onProceedStep3?: () => void;
   onConfirmAndBook: () => void;
 }
 
-/**
- * Fixed bottom confirmation bar pinned outside the scroll view for Steps 1–3.
- */
+/** Sticky `@ui` footer bar: full-width workstation row on desktop, adaptive stack on mobile. */
 function BookingStickyFooterComponent({
   currentStep,
   selectedDoctor,
+  hasSelectedClinic,
+  isClinicAssigned = false,
+  selectedClinicName,
+  clinicSupportsAppointments,
   isBookingPaused = false,
+  isClinicOffline = false,
+  isMembershipRestricted = false,
+  isQuotaBlocked = false,
+  termsAccepted = false,
   selectedSlotSummary,
-  formattedCopay = '₱0.00',
+  formattedCopay,
   consultationMode = 'in_person',
-  isSubmitting = false,
-  bottomInset = 0,
+  isSubmitting,
   maxContentWidth,
   horizontalPadding,
   onProceedStep1,
   onProceedStep2,
+  onProceedStep3,
   onConfirmAndBook,
 }: BookingStickyFooterProps) {
-  const { colors, typography, radii, spacing } = useClinicalEmpathyTheme();
+  const { colors, sizes, spacing } = useAppTheme();
+  const { isDesktop, width } = useBreakpoint();
+  const insets = useSafeAreaInsets();
+  const bottomPad = Math.max(insets.bottom, spacing.md);
+  const isWorkstation = isDesktop || width >= 768;
+  const isVeryNarrow = width < 360;
+
+  const clinicChosen = Boolean(hasSelectedClinic ?? selectedClinicName);
   const bookingPaused = Boolean(
-    isBookingPaused || (selectedDoctor && !selectedDoctor.clinicSupportsAppointments),
+    isBookingPaused ||
+      (selectedDoctor
+        ? !selectedDoctor.clinicSupportsAppointments
+        : clinicChosen && clinicSupportsAppointments === false),
   );
+  const hasStep1Selection = clinicChosen;
+  const hasStep2Selection = Boolean(selectedDoctor || isClinicAssigned);
+  const step1Blocked = Boolean(
+    !hasStep1Selection || bookingPaused || isMembershipRestricted || isClinicOffline,
+  );
+  const step2Blocked = Boolean(
+    !hasStep2Selection || bookingPaused || isMembershipRestricted || isClinicOffline,
+  );
+  const step3Blocked = Boolean(
+    (!isClinicAssigned && !selectedSlotSummary) || bookingPaused || isMembershipRestricted || isClinicOffline,
+  );
+  const dueLabel = consultationMode === 'telehealth' ? 'due at session' : 'due at visit';
+  const step1LocationLabel = selectedClinicName || 'Select a facility to continue';
+  const step2ProviderLabel = isClinicAssigned
+    ? `Any Available Provider · ${selectedClinicName || 'Clinic assigns doctor & time'}`
+    : selectedDoctor
+      ? `${formatDoctorDisplayName(selectedDoctor.name)} · ${selectedClinicName || selectedDoctor.specialty}`
+      : 'Select a provider to continue';
+
+  const summaryTitle =
+    currentStep === 1
+      ? 'Selected Location'
+      : currentStep === 2
+        ? 'Selected Consultation'
+        : currentStep === 3
+          ? isClinicAssigned
+            ? 'Preferred Date'
+            : 'Selected Appointment Slot'
+          : 'Estimated Copay';
+  const summaryValue =
+    currentStep === 1
+      ? isMembershipRestricted && hasStep1Selection
+        ? 'Join this clinic first to unlock booking'
+        : isClinicOffline && hasStep1Selection
+          ? 'Clinic currently offline'
+          : bookingPaused && hasStep1Selection
+            ? 'Online booking paused for this clinic'
+            : step1LocationLabel
+      : currentStep === 2
+        ? isMembershipRestricted
+          ? 'Join this clinic first to unlock booking'
+          : isClinicOffline
+            ? 'Clinic currently offline'
+            : step2ProviderLabel
+        : currentStep === 3
+          ? isMembershipRestricted
+            ? 'Membership required to view schedules'
+            : isClinicOffline
+              ? 'Clinic currently offline'
+              : bookingPaused
+                ? 'Online booking paused for this clinic'
+                : selectedSlotSummary ?? 'Select an available time slot'
+          : formattedCopay;
+
+  const ctaProps =
+    currentStep === 1
+      ? {
+          label: isMembershipRestricted && hasStep1Selection
+            ? 'Membership Required'
+            : isClinicOffline && hasStep1Selection
+              ? 'Clinic Offline'
+              : bookingPaused && hasStep1Selection
+                ? 'Booking Paused'
+                : 'Proceed to Provider',
+          icon: undefined,
+          iconRight: ((bookingPaused || isMembershipRestricted || isClinicOffline) && hasStep1Selection
+            ? 'alert'
+            : 'arrowRight') as 'alert' | 'arrowRight',
+          disabled: step1Blocked,
+          loading: false,
+          accessibilityLabel: isMembershipRestricted && hasStep1Selection
+            ? 'Membership required before scheduling'
+            : isClinicOffline && hasStep1Selection
+              ? 'Selected clinic is currently offline'
+              : bookingPaused && hasStep1Selection
+                ? 'Booking paused for selected clinic'
+                : 'Proceed to provider selection',
+          onPress: onProceedStep1,
+        }
+      : currentStep === 2
+        ? {
+            label: isMembershipRestricted
+              ? 'Membership Required'
+              : isClinicOffline
+                ? 'Clinic Offline'
+                : bookingPaused && hasStep2Selection
+                  ? 'Booking Paused'
+                  : isClinicAssigned
+                    ? 'Proceed to Choose Date'
+                    : 'Proceed to Choose Slot',
+            icon: undefined,
+            iconRight: ((bookingPaused || isMembershipRestricted || isClinicOffline) && hasStep2Selection
+              ? 'alert'
+              : 'arrowRight') as 'alert' | 'arrowRight',
+            disabled: step2Blocked,
+            loading: false,
+            accessibilityLabel: isMembershipRestricted
+              ? 'Membership required before scheduling'
+              : isClinicOffline
+                ? 'Selected clinic is currently offline'
+                : bookingPaused && hasStep2Selection
+                  ? 'Booking paused for selected clinic'
+                  : isClinicAssigned
+                    ? 'Proceed to choose preferred date'
+                    : 'Proceed to choose slot',
+            onPress: onProceedStep2,
+          }
+        : currentStep === 3
+          ? {
+              label: isMembershipRestricted
+                ? 'Membership Required'
+                : isClinicOffline
+                  ? 'Clinic Offline'
+                  : bookingPaused
+                    ? 'Booking Paused'
+                    : 'Continue to Review & Confirm',
+              icon: undefined,
+              iconRight: (bookingPaused || isMembershipRestricted || isClinicOffline
+                ? 'alert'
+                : 'arrowRight') as 'alert' | 'arrowRight',
+              disabled: step3Blocked,
+              loading: false,
+              accessibilityLabel: isMembershipRestricted
+                ? 'Membership required before continuing'
+                : isClinicOffline
+                  ? 'Selected clinic is currently offline'
+                  : bookingPaused
+                    ? 'Booking paused for selected clinic'
+                    : 'Continue to review and confirm',
+              onPress: onProceedStep3 ?? onProceedStep2,
+            }
+          : {
+              label: isMembershipRestricted
+                ? 'Membership Required'
+                : isClinicOffline
+                  ? 'Clinic Offline'
+                  : isQuotaBlocked
+                    ? 'Booking Limit Reached'
+                    : bookingPaused
+                      ? 'Booking Paused'
+                      : isSubmitting
+                        ? 'Booking...'
+                        : isClinicAssigned
+                          ? 'Submit Request'
+                          : 'Confirm & Book',
+              icon: (bookingPaused || isMembershipRestricted || isClinicOffline || isQuotaBlocked
+                ? 'alert'
+                : 'lock') as 'alert' | 'lock',
+              iconRight: (!isSubmitting && !bookingPaused && !isMembershipRestricted && !isClinicOffline && !isQuotaBlocked && termsAccepted
+                ? 'arrowRight'
+                : undefined) as 'arrowRight' | undefined,
+              disabled: isSubmitting || bookingPaused || isMembershipRestricted || isClinicOffline || isQuotaBlocked || !termsAccepted,
+              loading: isSubmitting,
+              accessibilityLabel: bookingPaused
+                ? 'Booking paused for selected clinic'
+                : !termsAccepted
+                  ? 'Accept terms and conditions to confirm booking'
+                  : 'Confirm and book appointment',
+              onPress: onConfirmAndBook,
+            };
 
   return (
     <View
@@ -52,9 +242,10 @@ function BookingStickyFooterComponent({
         {
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
-          paddingHorizontal: horizontalPadding ?? spacing.base,
+          borderTopWidth: sizes.borderWidth,
+          paddingHorizontal: horizontalPadding ?? spacing.lg,
           paddingTop: spacing.md,
-          paddingBottom: Math.max(bottomInset, spacing.md),
+          paddingBottom: bottomPad,
         },
       ]}
     >
@@ -64,200 +255,77 @@ function BookingStickyFooterComponent({
           maxContentWidth ? { maxWidth: maxContentWidth, alignSelf: 'center' } : null,
         ]}
       >
-        {currentStep === 1 ? (
-          <>
-            <Text style={[typography.overline, { color: colors.mutedText }]}>
-              SELECTED CONSULTATION
-            </Text>
-            <Text
-              style={[
-                typography.labelBold,
-                { color: colors.navyText, marginTop: spacing.xxs },
-              ]}
-              numberOfLines={1}
-            >
-              {selectedDoctor
-                ? `${selectedDoctor.name} • ${selectedDoctor.specialty}`
-                : 'Select a provider to continue'}
-            </Text>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                bookingPaused && selectedDoctor
-                  ? 'Booking paused for selected clinic'
-                  : 'Proceed to choose slot'
-              }
-              accessibilityState={{ disabled: !selectedDoctor || bookingPaused }}
-              disabled={!selectedDoctor || bookingPaused}
-              onPress={() => {
-                if (!selectedDoctor || bookingPaused) return;
-                onProceedStep1();
-              }}
-              style={({ pressed }) => [
-                styles.fullCtaButton,
-                {
-                  backgroundColor:
-                    selectedDoctor && !bookingPaused ? colors.primary : colors.border,
-                  borderRadius: radii.full,
-                  paddingVertical: spacing.md + 2,
-                  marginTop: spacing.md,
-                  opacity: pressed && selectedDoctor && !bookingPaused ? 0.9 : 1,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  typography.labelLg,
-                  {
-                    color:
-                      selectedDoctor && !bookingPaused ? colors.onPrimary : colors.mutedText,
-                    marginRight: spacing.xs,
-                  },
-                ]}
-              >
-                {bookingPaused && selectedDoctor ? 'Booking Paused' : 'Proceed to Choose Slot'}
-              </Text>
-              <AppIcon
-                name={bookingPaused && selectedDoctor ? 'alert' : 'arrowRight'}
-                size={18}
-                color={selectedDoctor && !bookingPaused ? colors.onPrimary : colors.mutedText}
-              />
-            </Pressable>
-          </>
-        ) : currentStep === 2 ? (
-          <>
-            <Text style={[typography.overline, { color: colors.mutedText }]}>
-              SELECTED APPOINTMENT SLOT
-            </Text>
-            <Text
-              style={[
-                typography.labelBold,
-                { color: colors.navyText, marginTop: spacing.xxs },
-              ]}
-              numberOfLines={1}
-            >
-              {bookingPaused
-                ? 'Online booking paused for this clinic'
-                : selectedSlotSummary ?? 'Select an available time slot'}
-            </Text>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                bookingPaused
-                  ? 'Booking paused for selected clinic'
-                  : 'Continue to review and confirm'
-              }
-              accessibilityState={{ disabled: !selectedSlotSummary || bookingPaused }}
-              disabled={!selectedSlotSummary || bookingPaused}
-              onPress={() => {
-                if (!selectedSlotSummary || bookingPaused) return;
-                onProceedStep2();
-              }}
-              style={({ pressed }) => [
-                styles.fullCtaButton,
-                {
-                  backgroundColor:
-                    selectedSlotSummary && !bookingPaused ? colors.primary : colors.border,
-                  borderRadius: radii.full,
-                  paddingVertical: spacing.md + 2,
-                  marginTop: spacing.md,
-                  opacity: pressed && selectedSlotSummary && !bookingPaused ? 0.9 : 1,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  typography.labelLg,
-                  {
-                    color:
-                      selectedSlotSummary && !bookingPaused
-                        ? colors.onPrimary
-                        : colors.mutedText,
-                    marginRight: spacing.xs,
-                  },
-                ]}
-              >
-                {bookingPaused ? 'Booking Paused' : 'Continue to Review & Confirm'}
-              </Text>
-              <AppIcon
-                name={bookingPaused ? 'alert' : 'arrowRight'}
-                size={18}
-                color={
-                  selectedSlotSummary && !bookingPaused ? colors.onPrimary : colors.mutedText
-                }
-              />
-            </Pressable>
-          </>
-        ) : (
-          <View style={styles.confirmRow}>
-            <View>
-              <Text style={[typography.bodySm, { color: colors.mutedText }]}>
-                Estimated Copay
-              </Text>
-              <Text
-                style={[
-                  typography.numericMetricCompact,
-                  { color: colors.navyText, marginTop: spacing.xxs },
-                ]}
-              >
-                {formattedCopay}
-              </Text>
-              <Text style={[typography.labelSm, { color: colors.primary }]}>
-                {consultationMode === 'telehealth' ? 'due at session' : 'due at visit'}
-              </Text>
+        {isWorkstation ? (
+          <View style={[styles.workstationRow, { gap: spacing.xl }]}>
+            <View style={styles.workstationSummary}>
+              <ThemedText variant="captionBold" color="textSecondary">
+                {summaryTitle}
+              </ThemedText>
+              {currentStep === 4 ? (
+                <View style={[styles.copayInlineRow, { gap: spacing.xs, marginTop: spacing.xxs }]}>
+                  <ThemedText variant="h3" color="text">
+                    {formattedCopay}
+                  </ThemedText>
+                  <ThemedText variant="smallBold" color="primaryText">
+                    · {dueLabel}
+                  </ThemedText>
+                </View>
+              ) : (
+                <ThemedText variant="bodyBold" color="text" truncate style={{ marginTop: spacing.xxs }}>
+                  {summaryValue}
+                </ThemedText>
+              )}
             </View>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                bookingPaused ? 'Booking paused for selected clinic' : 'Confirm and book appointment'
-              }
-              accessibilityState={{ disabled: isSubmitting || bookingPaused }}
-              disabled={isSubmitting || bookingPaused}
-              onPress={() => {
-                if (isSubmitting || bookingPaused) return;
-                onConfirmAndBook();
-              }}
-              style={({ pressed }) => [
-                styles.confirmButton,
-                {
-                  backgroundColor: bookingPaused ? colors.border : colors.primary,
-                  borderRadius: radii.full,
-                  paddingVertical: spacing.md + 2,
-                  paddingHorizontal: spacing.lg,
-                  marginLeft: spacing.lg,
-                  opacity: bookingPaused ? 0.75 : isSubmitting ? 0.7 : pressed ? 0.9 : 1,
-                },
-              ]}
-            >
-              <AppIcon
-                name={bookingPaused ? 'alert' : 'lock'}
-                size={16}
-                color={bookingPaused ? colors.mutedText : colors.onPrimary}
-              />
-              <Text
-                style={[
-                  typography.labelLg,
-                  {
-                    color: bookingPaused ? colors.mutedText : colors.onPrimary,
-                    marginLeft: spacing.xs,
-                  },
-                ]}
-              >
-                {bookingPaused
-                  ? 'Booking Paused'
-                  : isSubmitting
-                    ? 'Booking...'
-                    : 'Confirm & Book'}
-              </Text>
-              {!isSubmitting && !bookingPaused ? (
-                <View style={{ marginLeft: spacing.xs }}>
-                  <AppIcon name="arrowRight" size={16} color={colors.onPrimary} />
-                </View>
-              ) : null}
-            </Pressable>
+            <View style={styles.workstationAction}>
+              <Button {...ctaProps} variant="primary" size="lg" shape="pill" />
+            </View>
+          </View>
+        ) : currentStep === 4 && isVeryNarrow ? (
+          <View style={{ gap: spacing.sm }}>
+            <View style={styles.narrowCopayRow}>
+              <ThemedText variant="small" color="textSecondary">
+                {summaryTitle}
+              </ThemedText>
+              <View style={[styles.copayInlineRow, { gap: spacing.xs }]}>
+                <ThemedText variant="h3" color="text">
+                  {formattedCopay}
+                </ThemedText>
+                <ThemedText variant="captionBold" color="primaryText">
+                  · {dueLabel}
+                </ThemedText>
+              </View>
+            </View>
+            <Button {...ctaProps} variant="primary" size="lg" shape="pill" fullWidth />
+          </View>
+        ) : currentStep === 4 ? (
+          <View style={[styles.workstationRow, { gap: spacing.lg }]}>
+            <View style={styles.copayBlock}>
+              <ThemedText variant="caption" color="textSecondary">
+                {summaryTitle}
+              </ThemedText>
+              <ThemedText variant="h3" color="text" style={{ marginTop: spacing.xxs }}>
+                {formattedCopay}
+              </ThemedText>
+              <ThemedText variant="captionBold" color="primaryText">
+                {dueLabel}
+              </ThemedText>
+            </View>
+            <View style={styles.confirmBtnWrap}>
+              <Button {...ctaProps} variant="primary" size="lg" shape="pill" fullWidth />
+            </View>
+          </View>
+        ) : (
+          <View style={{ gap: spacing.sm }}>
+            <View>
+              <ThemedText variant="captionBold" color="textSecondary">
+                {summaryTitle}
+              </ThemedText>
+              <ThemedText variant="bodyBold" color="text" truncate style={{ marginTop: spacing.xxs }}>
+                {summaryValue}
+              </ThemedText>
+            </View>
+            <Button {...ctaProps} variant="primary" size="lg" shape="pill" fullWidth />
           </View>
         )}
       </View>
@@ -268,27 +336,38 @@ function BookingStickyFooterComponent({
 const styles = StyleSheet.create({
   wrapper: {
     width: '100%',
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
   innerContainer: {
     width: '100%',
   },
-  fullCtaButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
-  },
-  confirmRow: {
+  workstationRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  confirmButton: {
+  workstationSummary: {
     flex: 1,
+    minWidth: 0,
+  },
+  workstationAction: {
+    flexShrink: 0,
+    minWidth: 220,
+  },
+  copayBlock: {
+    flexShrink: 0,
+  },
+  confirmBtnWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  narrowCopayRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+  },
+  copayInlineRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
   },
 });
 

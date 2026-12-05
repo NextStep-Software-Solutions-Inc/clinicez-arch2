@@ -293,6 +293,7 @@ for (const key of iconNames) {
 /** Extra aliases for symbol names that appear across screens. */
 const ALIASES: Record<string, IconName> = {
   chevron: 'forward',
+  chevronright: 'forward',
   arrow_forward: 'forward',
   checkmark: 'check',
   xmark: 'close',

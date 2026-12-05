@@ -1,5 +1,6 @@
 import { createNativeStackNavigator, createNativeStackScreen } from '@react-navigation/native-stack';
 import { isLiquidGlassSupported } from '@callstack/liquid-glass';
+import { unifiedNativeStackHeaderOptions } from './headerOptions';
 
 import RecordsScreen from '../screens/records/Records.screen';
 import FilesUploadScreen from '../screens/files/FilesUpload.screen';
@@ -9,6 +10,7 @@ import BottomTabsHeaderRight from '../../components/BottomTabsHeaderRight';
 
 const FilesStack = createNativeStackNavigator({
   screenOptions: {
+    ...unifiedNativeStackHeaderOptions,
     headerStyle: {
       backgroundColor: isLiquidGlassSupported ? 'transparent' : undefined,
     },

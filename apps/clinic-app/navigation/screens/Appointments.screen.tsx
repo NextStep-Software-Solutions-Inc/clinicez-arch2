@@ -64,6 +64,7 @@ import {
   AgendaView,
   AppointmentInspectionModal,
   AppointmentRescheduleModal,
+  AppointmentAssignConfirmModal,
   getManilaTodayStr,
   getManilaTimeParts,
   getAppointmentLocalDateTime,
@@ -428,6 +429,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
   const [rescheduleAppointment, setRescheduleAppointment] = useState<ExtendedAppointmentItem | null>(
     () => (route?.params as any)?.rescheduleAppointment || null
   );
+  const [assignConfirmAppointment, setAssignConfirmAppointment] = useState<AppointmentItem | null>(null);
 
   const currentDateObj = useMemo(() => {
     const { year, month, day } = parseDateOnly(currentDate);
@@ -886,6 +888,32 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
       prev && prev.id === item.id ? { ...prev, ...nextItem } : prev
     );
     notify.success(`Appointment for ${item.patientName} was marked as No-Show.`);
+    return true;
+  };
+
+  const executeConfirmAppointment = async (item: AppointmentItem): Promise<boolean> => {
+    if (!item.doctorId || item.isTimeSlotUnassigned) {
+      setInspectedAppointment(null);
+      setAssignConfirmAppointment(item);
+      return false;
+    }
+    const [updated, err] = await clinicService.confirmAppointment(item.id);
+    if (err) {
+      notify.error(err.message || 'The appointment could not be confirmed.');
+      return false;
+    }
+    const nextItem: AppointmentItem = {
+      ...item,
+      ...(updated ?? {}),
+      status: (updated?.status ?? 'Confirmed') as AppointmentStatus,
+    };
+    setAppointments((prev) =>
+      prev.map((a) => (a.id === item.id ? { ...a, ...nextItem } : a))
+    );
+    setInspectedAppointment((prev) =>
+      prev && prev.id === item.id ? { ...prev, ...nextItem } : prev
+    );
+    notify.success(`Appointment for ${item.patientName} is now confirmed.`);
     return true;
   };
 
@@ -1592,6 +1620,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
           setInspectedAppointment(null);
           handleOpenCheckInModal(appt);
         }}
+        onConfirm={executeConfirmAppointment}
         onReschedule={(appt) => {
           setInspectedAppointment(null);
           setRescheduleAppointment(appt);
@@ -1624,6 +1653,25 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
             prev.map((a) => (a.id === updated.id ? { ...a, ...updated } : a))
           );
           setRescheduleAppointment(null);
+          fetchAppointments();
+        }}
+      />
+
+      {/* Assign Doctor & Time Slot Confirmation Modal */}
+      <AppointmentAssignConfirmModal
+        visible={!!assignConfirmAppointment}
+        appointment={assignConfirmAppointment}
+        doctors={activeDoctors.map((d) => ({
+          id: d.id,
+          name: formatStaffName(d),
+          avatarUrl: d.avatarUrl,
+        }))}
+        onClose={() => setAssignConfirmAppointment(null)}
+        onSuccess={(updated) => {
+          setAppointments((prev) =>
+            prev.map((a) => (a.id === updated.id ? { ...a, ...updated } : a))
+          );
+          setAssignConfirmAppointment(null);
           fetchAppointments();
         }}
       />

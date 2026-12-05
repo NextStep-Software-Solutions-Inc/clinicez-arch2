@@ -54,6 +54,8 @@ public record FacilityCreatedEvent
     public string? City { get; init; }
     public string? Province { get; init; }
     public string? Region { get; init; }
+    public double? Latitude { get; init; }
+    public double? Longitude { get; init; }
     public string? ContactNumber { get; init; }
     public string? ContactEmail { get; init; }
     public string? OperatingHours { get; init; }
@@ -73,6 +75,12 @@ public record FacilityCreatedEvent
     public string? VerificationRejectionReason { get; init; }
     public DirectorySourceKind DirectorySource { get; init; } = DirectorySourceKind.Unspecified;
     public bool ReplaceProvidersSnapshot { get; init; } = true;
+    public bool? SupportsTeleconsult { get; init; }
+    public int? MaxActiveBookingsPerPatient { get; init; }
+    public int? MaxAdvanceBookingDays { get; init; }
+    public string? DeploymentMode { get; init; }
+    public DateTime? LastHeartbeatAtUtc { get; init; }
+    public bool? IsClinicOnline { get; init; }
 
     // Central Workspace Branch baseline (non-secret metadata propagated from Portal)
     public Guid? BranchId { get; init; }

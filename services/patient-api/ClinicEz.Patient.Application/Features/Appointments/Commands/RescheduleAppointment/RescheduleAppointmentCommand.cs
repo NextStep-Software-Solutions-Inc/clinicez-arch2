@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text.Json;
 using ClinicEz.Patient.Application.Common.DTOs;
+using ClinicEz.Patient.Application.Common.Interfaces;
 using ClinicEz.Patient.Application.Features.Appointments;
+using ClinicEz.Patient.Application.Features.BookingDrafts;
 using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.Patient.Domain.Interfaces;
 using ClinicEz.Shared.Common;
@@ -17,7 +19,8 @@ public sealed record RescheduleAppointmentCommand(
     Guid PatientId,
     Guid AppointmentId,
     DateTime ScheduledAt,
-    string? Reason) : IRequest<AppointmentDto>;
+    string? Reason,
+    bool IsTimeSlotUnassigned = false) : IRequest<AppointmentDto>;
 
 public sealed class RescheduleAppointmentCommandValidator : AbstractValidator<RescheduleAppointmentCommand>
 {
@@ -46,6 +49,8 @@ public sealed class RescheduleAppointmentCommandHandler
     private readonly IInteropPublisher _publisher;
     private readonly IUnitOfWork _unitOfWork;
     private readonly TimeProvider _timeProvider;
+    private readonly ILiveClinicBookingGateway? _liveGateway;
+    private readonly IPatientBookingQuotaService? _quotaService;
 
     public RescheduleAppointmentCommandHandler(
         IAppointmentRepository appointmentRepository,
@@ -54,7 +59,9 @@ public sealed class RescheduleAppointmentCommandHandler
         IPatientRepository patientRepository,
         IInteropPublisher publisher,
         IUnitOfWork unitOfWork,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        ILiveClinicBookingGateway? liveGateway = null,
+        IPatientBookingQuotaService? quotaService = null)
     {
         _appointmentRepository = appointmentRepository;
         _bookingDraftRepository = bookingDraftRepository;
@@ -63,6 +70,8 @@ public sealed class RescheduleAppointmentCommandHandler
         _publisher = publisher;
         _unitOfWork = unitOfWork;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _liveGateway = liveGateway;
+        _quotaService = quotaService;
     }
 
     public async Task<AppointmentDto> Handle(
@@ -100,6 +109,9 @@ public sealed class RescheduleAppointmentCommandHandler
             if (appt.PatientId != request.PatientId)
                 throw new ForbiddenException("This appointment does not belong to the requesting patient.");
 
+            if (appt.Status is AppointmentStatus.Cancelled or AppointmentStatus.Completed or AppointmentStatus.NoShow)
+                throw new ConflictException($"Cannot reschedule an appointment with status '{appt.Status}'.");
+
             var clinic = await _clinicRepository.GetByIdAsync(appt.ClinicId, cancellationToken);
 
             var updatedNotes = string.IsNullOrWhiteSpace(appt.Notes)
@@ -121,24 +133,6 @@ public sealed class RescheduleAppointmentCommandHandler
                 }
             }
 
-            appt.ScheduledAt = scheduledUtc;
-            appt.Status = AppointmentStatus.Pending;
-            appt.Notes = updatedNotes;
-            appt.CachedAt = DateTime.UtcNow;
-
-            if (clinicDto is not null)
-            {
-                clinicDto = clinicDto with
-                {
-                    ScheduledAt = scheduledUtc.ToString("O"),
-                    Status = AppointmentStatus.Pending.ToString(),
-                    Notes = updatedNotes
-                };
-                appt.RawJson = JsonSerializer.Serialize(clinicDto);
-            }
-
-            _appointmentRepository.Update(appt);
-
             ClinicEz.Patient.Domain.Entities.BookingDraft? linkedDraft = null;
             if (clinicDto?.DraftId is { } existingDraftId && existingDraftId != Guid.Empty)
             {
@@ -153,7 +147,7 @@ public sealed class RescheduleAppointmentCommandHandler
 
             var resolvedProvider = AppointmentProviderResolver.ResolveProviderSnapshot(
                 appt.ProviderId,
-                appt.Status,
+                AppointmentStatus.Pending,
                 clinic?.HealthcareProviders,
                 clinicDto,
                 linkedDraft);
@@ -162,6 +156,58 @@ public sealed class RescheduleAppointmentCommandHandler
                 appt.ProviderId,
                 clinicDto,
                 linkedDraft);
+
+            var normalizedApptType = BookingRequestHelper.NormalizeAppointmentType(
+                clinicDto?.AppointmentType,
+                appt.Notes,
+                appt.Subject ?? appt.ServiceType);
+            var isTeleconsult =
+                clinicDto?.IsTeleconsult == true ||
+                string.Equals(normalizedApptType, "Teleconsult", StringComparison.OrdinalIgnoreCase);
+            var effectiveTimeSlotUnassigned = request.IsTimeSlotUnassigned;
+            var effectivePreferredTime = effectiveTimeSlotUnassigned ? null : preferredTime;
+
+            if (clinic is not null)
+            {
+                if (!clinic.SupportsAppointments)
+                    throw new ConflictException("Online booking is currently paused for this clinic.");
+
+                var validationProviderId = resolvedProvider.Id != Guid.Empty
+                    ? resolvedProvider.Id
+                    : (appt.ProviderId != Guid.Empty ? appt.ProviderId : (Guid?)null);
+
+                await BookingRequestHelper.ValidateLiveAndQuotaAsync(
+                    _liveGateway,
+                    _quotaService,
+                    clinic,
+                    request.PatientId,
+                    validationProviderId,
+                    preferredDate,
+                    effectivePreferredTime,
+                    normalizedApptType,
+                    excludeDraftId: linkedDraft?.Id,
+                    cancellationToken,
+                    rescheduledAppointmentId: appt.Id);
+            }
+
+            appt.ScheduledAt = scheduledUtc;
+            appt.Status = AppointmentStatus.Pending;
+            appt.Notes = updatedNotes;
+            appt.CachedAt = _timeProvider.GetUtcNow().UtcDateTime;
+
+            if (clinicDto is not null)
+            {
+                clinicDto = clinicDto with
+                {
+                    ScheduledAt = scheduledUtc.ToString("O"),
+                    Status = AppointmentStatus.Pending.ToString(),
+                    Notes = updatedNotes,
+                    IsTimeSlotUnassigned = effectiveTimeSlotUnassigned
+                };
+                appt.RawJson = JsonSerializer.Serialize(clinicDto);
+            }
+
+            _appointmentRepository.Update(appt);
 
             if (clinic is not null && !string.IsNullOrWhiteSpace(clinic.TenantId))
             {
@@ -182,10 +228,12 @@ public sealed class RescheduleAppointmentCommandHandler
                         CanonicalProviderId = matchedClinicProvider?.PractitionerId,
                         TenantId = clinic.TenantId,
                         PreferredDate = preferredDate,
-                        PreferredTime = preferredTime,
+                        PreferredTime = effectivePreferredTime,
+                        AppointmentType = normalizedApptType,
                         Reason = appt.Subject ?? clinicDto?.Subject ?? "Consultation",
+                        ChiefComplaint = appt.ChiefComplaint ?? clinicDto?.ChiefComplaint,
                         Notes = updatedNotes,
-                        CreatedAt = DateTime.UtcNow,
+                        CreatedAt = _timeProvider.GetUtcNow().UtcDateTime,
                         PatientFirstName = patient.FirstName,
                         PatientMiddleName = patient.MiddleName,
                         PatientLastName = patient.LastName,
@@ -212,7 +260,16 @@ public sealed class RescheduleAppointmentCommandHandler
                 clinicDto?.DoctorPlan,
                 clinicDto?.PrescriptionsSummary,
                 clinicDto?.PrescriptionPublicVerificationUrl,
-                DraftId: clinicDto?.DraftId is { } d2 && d2 != Guid.Empty ? d2 : null);
+                clinicDto?.AppointmentType ?? (isTeleconsult ? "Teleconsult" : "InPerson"),
+                isTeleconsult,
+                clinicDto?.CallId,
+                clinicDto?.PaymentPolicy,
+                clinicDto?.PaymentStatus,
+                DraftId: clinicDto?.DraftId is { } d2 && d2 != Guid.Empty ? d2 : null,
+                IsTimeSlotUnassigned: effectiveTimeSlotUnassigned,
+                ClinicAddress: clinic?.Address,
+                ClinicLogoUrl: clinic?.LogoUrl,
+                CheckedInAt: appt.CheckedInAt?.ToString("O"));
         }
 
         var draft = await _bookingDraftRepository.GetByIdAsync(request.AppointmentId, cancellationToken)
@@ -226,11 +283,6 @@ public sealed class RescheduleAppointmentCommandHandler
             ? rescheduleNote
             : $"{draft.Notes}\n\n{rescheduleNote}";
 
-        draft.PreferredDate = preferredDate;
-        draft.PreferredTime = preferredTime;
-        draft.Notes = updatedDraftNotes;
-        _bookingDraftRepository.Update(draft);
-
         var draftProviderSnapshot = AppointmentProviderResolver.ResolveProviderSnapshot(
             draft.ProviderId ?? Guid.Empty,
             AppointmentStatus.Pending,
@@ -242,6 +294,38 @@ public sealed class RescheduleAppointmentCommandHandler
             draft.ProviderId ?? Guid.Empty,
             null,
             draft);
+
+        var normalizedDraftType = BookingRequestHelper.NormalizeAppointmentType(
+            draft.AppointmentType,
+            draft.Notes,
+            draft.Reason);
+        var isDraftTeleconsult = string.Equals(normalizedDraftType, "Teleconsult", StringComparison.OrdinalIgnoreCase);
+        var effectiveDraftUnassigned = request.IsTimeSlotUnassigned;
+        var effectiveDraftPreferredTime = effectiveDraftUnassigned ? null : preferredTime;
+
+        if (draft.Status == BookingDraftStatus.Ready && draftClinic is not null)
+        {
+            if (!draftClinic.SupportsAppointments)
+                throw new ConflictException("Online booking is currently paused for this clinic.");
+
+            await BookingRequestHelper.ValidateLiveAndQuotaAsync(
+                _liveGateway,
+                _quotaService,
+                draftClinic,
+                request.PatientId,
+                draftProviderSnapshot.Id != Guid.Empty ? draftProviderSnapshot.Id : draft.ProviderId,
+                preferredDate,
+                effectiveDraftPreferredTime,
+                normalizedDraftType,
+                excludeDraftId: draft.Id,
+                cancellationToken,
+                rescheduledAppointmentId: draft.Id);
+        }
+
+        draft.PreferredDate = preferredDate;
+        draft.PreferredTime = effectiveDraftPreferredTime;
+        draft.Notes = updatedDraftNotes;
+        _bookingDraftRepository.Update(draft);
 
         if (draft.Status == BookingDraftStatus.Ready && draftClinic is not null && !string.IsNullOrWhiteSpace(draftClinic.TenantId))
         {
@@ -262,11 +346,13 @@ public sealed class RescheduleAppointmentCommandHandler
                     TenantId = draftClinic.TenantId,
                     PreferredDate = draft.PreferredDate,
                     PreferredTime = draft.PreferredTime,
+                    AppointmentType = normalizedDraftType,
                     Reason = draft.Reason ?? "Consultation",
+                    ChiefComplaint = draft.ChiefComplaint,
                     Notes = updatedDraftNotes,
                     ShareFieldsJson = draft.ShareFieldsJson,
                     AttachedFileIdsJson = draft.AttachedFileIdsJson,
-                    CreatedAt = DateTime.UtcNow,
+                    CreatedAt = _timeProvider.GetUtcNow().UtcDateTime,
                     PatientFirstName = patient.FirstName,
                     PatientMiddleName = patient.MiddleName,
                     PatientLastName = patient.LastName,
@@ -289,6 +375,11 @@ public sealed class RescheduleAppointmentCommandHandler
             updatedDraftNotes,
             draft.Reason,
             null,
-            DraftId: draft.Id);
+            AppointmentType: normalizedDraftType,
+            IsTeleconsult: isDraftTeleconsult,
+            DraftId: draft.Id,
+            IsTimeSlotUnassigned: effectiveDraftUnassigned,
+            ClinicAddress: draftClinic?.Address,
+            ClinicLogoUrl: draftClinic?.LogoUrl);
     }
 }

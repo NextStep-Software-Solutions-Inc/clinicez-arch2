@@ -302,7 +302,12 @@ export default function ExploreClinicsScreenWeb() {
                 />
             ) : (
                 <View style={[styles.grid, { gap: spacing.lg }]}>
-                    {clinics.map((item) => (
+                    {clinics.map((item) => {
+                        const isOffline = item.isClinicOnline === false;
+                        const canBook = Boolean(
+                            item.supportsAppointments && !isOffline && !item.isOnlineBookingPaused,
+                        );
+                        return (
                         <View
                             key={item.id}
                             style={[
@@ -321,8 +326,24 @@ export default function ExploreClinicsScreenWeb() {
                                 name={item.name}
                                 logoUrl={item.logoUrl}
                                 coverImageUrl={item.coverImageUrl}
-                                badgeLabel={item.isJoined ? 'Joined' : item.isPublic ? 'Public' : 'Private'}
-                                badgeColor={item.isJoined ? colors.success : item.isPublic ? colors.primary : colors.warning}
+                                badgeLabel={
+                                    isOffline
+                                        ? 'Clinic Offline'
+                                        : item.isJoined
+                                            ? 'Joined'
+                                            : item.isPublic
+                                                ? 'Public'
+                                                : 'Private'
+                                }
+                                badgeColor={
+                                    isOffline
+                                        ? colors.warning
+                                        : item.isJoined
+                                            ? colors.success
+                                            : item.isPublic
+                                                ? colors.primary
+                                                : colors.warning
+                                }
                             />
                             <View style={[styles.cardBody, { padding: spacing.lg, gap: spacing.sm }]}>
                                 <ThemedText variant="title" numberOfLines={1}>{item.name}</ThemedText>
@@ -336,9 +357,21 @@ export default function ExploreClinicsScreenWeb() {
                                     </ThemedText>
                                 </View>
                                 <View style={[styles.metaRow, { gap: spacing.xs }]}>
-                                    <AppIcon name="calendar" size={sizes.iconSm} color="textMuted" />
-                                    <ThemedText variant="caption" color="textMuted">
-                                        Appointments: {item.supportsAppointments ? 'Supported' : 'Not available'}
+                                    <AppIcon
+                                        name={isOffline ? 'cloudOff' : 'calendar'}
+                                        size={sizes.iconSm}
+                                        color={isOffline ? 'warningText' : 'textMuted'}
+                                    />
+                                    <ThemedText variant="caption" color={isOffline ? 'warningText' : 'textMuted'}>
+                                        {isOffline
+                                            ? 'Clinic offline right now'
+                                            : `Appointments: ${
+                                                  !item.supportsAppointments
+                                                      ? 'Not available'
+                                                      : item.isOnlineBookingPaused
+                                                        ? 'Booking paused'
+                                                        : 'Supported'
+                                              }`}
                                     </ThemedText>
                                 </View>
 
@@ -404,29 +437,36 @@ export default function ExploreClinicsScreenWeb() {
                                     )}
 
                                     <Pressable
-                                        disabled={!item.supportsAppointments}
+                                        disabled={!canBook}
                                         onPress={() => navigation.navigate('Main', { screen: 'BookingDraftScreen', params: { clinicId: item.id } })}
                                         accessibilityRole="button"
-                                        accessibilityLabel={`Book appointment at ${item.name}`}
+                                        accessibilityLabel={
+                                            isOffline
+                                                ? `${item.name} is offline`
+                                                : `Book appointment at ${item.name}`
+                                        }
                                         style={({ pressed, hovered }: any) => [
                                             styles.secondaryAction,
                                             {
-                                                borderColor: hovered && item.supportsAppointments ? colors.borderDark : colors.border,
-                                                backgroundColor: hovered && item.supportsAppointments ? colors.surfaceSubtle : colors.transparent,
+                                                borderColor: hovered && canBook ? colors.borderDark : colors.border,
+                                                backgroundColor: hovered && canBook ? colors.surfaceSubtle : colors.transparent,
                                                 borderRadius: radii.md,
                                                 borderWidth: sizes.borderWidth,
                                                 minHeight: sizes.controlMd,
                                                 paddingHorizontal: spacing.md,
-                                                opacity: !item.supportsAppointments ? 0.4 : pressed ? 0.75 : 1,
+                                                opacity: !canBook ? 0.4 : pressed ? 0.75 : 1,
                                             },
                                         ]}
                                     >
-                                        <ThemedText variant="smallBold" color={item.supportsAppointments ? 'text' : 'textMuted'}>Book</ThemedText>
+                                        <ThemedText variant="smallBold" color={canBook ? 'text' : 'textMuted'}>
+                                            {isOffline ? 'Offline' : 'Book'}
+                                        </ThemedText>
                                     </Pressable>
                                 </View>
                             </View>
                         </View>
-                    ))}
+                        );
+                    })}
                 </View>
             )}
 

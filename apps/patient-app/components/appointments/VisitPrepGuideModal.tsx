@@ -7,9 +7,14 @@ import {
   StyleSheet,
   Text,
   View,
+  type ViewStyle,
 } from 'react-native';
 import { format, isToday, parseISO } from 'date-fns';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '../ui/Icon';
+import Button from '../ui/Button';
+import { SquircleThumb } from '../discovery/DetailUiParts';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 import type { AppointmentItem } from '../../services/appointments/types';
 import { buildVisitPrepGuide } from './prepGuideModel';
@@ -28,8 +33,11 @@ export function VisitPrepGuideModal({
   onViewDetails,
 }: VisitPrepGuideModalProps) {
   const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
+  const { isCompact, width, height } = useBreakpoint();
+  const insets = useSafeAreaInsets();
   const overlayRef = useRef<View>(null);
   const [completedIds, setCompletedIds] = useState<Record<string, boolean>>({});
+  const safeHeight = Math.max(height, 360);
 
   useEffect(() => {
     setCompletedIds({});
@@ -96,17 +104,24 @@ export function VisitPrepGuideModal({
   };
 
   const completedCount = guide.items.filter((item) => Boolean(completedIds[item.id])).length;
+  const stackFooter = width < 420;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType={isCompact ? 'slide' : 'fade'}
+      presentationStyle="overFullScreen"
+      onRequestClose={onClose}
+    >
       <View
         ref={overlayRef}
         style={[
           styles.overlay,
-          {
-            backgroundColor: colors.backdropScrim,
-            padding: spacing.base,
-          },
+          isCompact
+            ? styles.overlayCompact
+            : [styles.overlayDesktop, { padding: spacing.base }],
+          { backgroundColor: colors.backdropScrim },
         ]}
       >
         <Pressable
@@ -117,36 +132,56 @@ export function VisitPrepGuideModal({
         />
 
         <View
-          accessibilityRole="none"
+          accessibilityViewIsModal
+          {...(Platform.OS === 'web'
+            ? ({ role: 'dialog', 'aria-modal': true, 'aria-label': guide.title } as Record<string, unknown>)
+            : {})}
           testID="visit-prep-guide-modal"
           style={[
             styles.dialog,
-            elevation.card,
+            !isCompact ? elevation.card : null,
             {
               backgroundColor: colors.surface,
               borderColor: colors.borderSubtle,
-              borderRadius: radii.xxl,
-              padding: spacing.lg,
+              borderTopLeftRadius: radii.xxl,
+              borderTopRightRadius: radii.xxl,
+              borderBottomLeftRadius: isCompact ? 0 : radii.xxl,
+              borderBottomRightRadius: isCompact ? 0 : radii.xxl,
+              maxWidth: isCompact ? undefined : 520,
+              maxHeight: isCompact
+                ? Math.round(safeHeight * 0.88)
+                : Math.round(safeHeight * 0.85),
+              paddingHorizontal: isCompact && width < 380 ? spacing.base : spacing.lg,
+              paddingTop: isCompact ? spacing.sm : spacing.lg,
+              paddingBottom: isCompact ? Math.max(insets.bottom, spacing.lg) : spacing.lg,
             },
           ]}
         >
+          {isCompact ? (
+            <View
+              style={[
+                styles.grabHandle,
+                {
+                  backgroundColor: colors.border,
+                  borderRadius: radii.full,
+                  marginBottom: spacing.sm,
+                },
+              ]}
+            />
+          ) : null}
+
           {/* Header */}
           <View style={styles.headerRow}>
             <View style={styles.headerTitleWrap}>
-              <View
-                style={[
-                  styles.headerIconBadge,
-                  {
-                    backgroundColor: colors.mintSoftBg,
-                    borderRadius: radii.md,
-                  },
-                ]}
-              >
-                <AppIcon name="clipboardCheck" size={20} color={colors.primary} />
-              </View>
+              <SquircleThumb
+                name={guide.title}
+                fallbackIcon="clipboardCheck"
+                tone="subtle"
+                size={40}
+              />
               <View style={styles.headerTextCol}>
                 <Text
-                  numberOfLines={1}
+                  numberOfLines={2}
                   style={[typography.headlineSm, { color: colors.navyText }]}
                 >
                   {guide.title}
@@ -172,6 +207,7 @@ export function VisitPrepGuideModal({
                   borderRadius: radii.full,
                   opacity: pressed ? 0.75 : 1,
                 },
+                Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : null,
               ]}
             >
               <AppIcon name="close" size={18} color={colors.navyText} />
@@ -224,9 +260,11 @@ export function VisitPrepGuideModal({
             </View>
 
             <View style={[styles.summaryMetaRow, { marginTop: spacing.xs }]}>
-              <AppIcon name="location" size={13} color={colors.primary} />
+              <View style={styles.iconLineWrap}>
+                <AppIcon name="building" size={13} color={colors.primary} />
+              </View>
               <Text
-                numberOfLines={1}
+                numberOfLines={2}
                 style={[typography.bodySm, { color: colors.mutedText, marginLeft: spacing.xs, flex: 1 }]}
               >
                 {appointment.clinic.name || 'Clinic'}
@@ -234,7 +272,9 @@ export function VisitPrepGuideModal({
             </View>
 
             <View style={[styles.summaryMetaRow, { marginTop: spacing.xxs }]}>
-              <AppIcon name="clock" size={13} color={colors.primary} />
+              <View style={styles.iconLineWrap}>
+                <AppIcon name="clock" size={13} color={colors.primary} />
+              </View>
               <Text
                 numberOfLines={1}
                 style={[typography.bodySmMedium, { color: colors.navyText, marginLeft: spacing.xs, flex: 1 }]}
@@ -268,6 +308,9 @@ export function VisitPrepGuideModal({
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked }}
                   accessibilityLabel={item.title}
+                  {...(Platform.OS === 'web'
+                    ? ({ 'aria-checked': checked } as Record<string, unknown>)
+                    : {})}
                   onPress={() => toggleItem(item.id)}
                   style={({ pressed }) => [
                     styles.checklistRow,
@@ -278,6 +321,7 @@ export function VisitPrepGuideModal({
                       padding: spacing.md,
                       opacity: pressed ? 0.9 : 1,
                     },
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : null,
                   ]}
                 >
                   <View
@@ -297,7 +341,9 @@ export function VisitPrepGuideModal({
 
                   <View style={[styles.checklistTextCol, { marginLeft: spacing.sm }]}>
                     <View style={styles.checklistTitleRow}>
-                      <AppIcon name={item.icon} size={14} color={colors.primary} />
+                      <View style={styles.iconLineWrap}>
+                        <AppIcon name={item.icon} size={14} color={colors.primary} />
+                      </View>
                       <Text
                         style={[
                           typography.labelMd,
@@ -327,51 +373,37 @@ export function VisitPrepGuideModal({
           </ScrollView>
 
           {/* Footer Actions */}
-          <View style={[styles.footerRow, { marginTop: spacing.lg, gap: spacing.sm }]}>
+          <View
+            style={[
+              stackFooter ? styles.footerStacked : styles.footerRow,
+              { marginTop: spacing.lg, gap: spacing.sm },
+            ]}
+          >
             {onViewDetails ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="View Appointment Details"
-                onPress={() => onViewDetails(appointment)}
-                style={({ pressed }) => [
-                  styles.secondaryBtn,
-                  {
-                    backgroundColor: colors.surfaceLow,
-                    borderColor: colors.border,
-                    borderRadius: radii.full,
-                    opacity: pressed ? 0.85 : 1,
-                  },
-                ]}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={[typography.labelBold, { color: colors.navyText }]}
-                >
-                  View Details
-                </Text>
-              </Pressable>
+              <View style={stackFooter ? styles.fullSlot : styles.equalSlot}>
+                <Button
+                  label="View Details"
+                  variant="outline"
+                  size="md"
+                  shape="pill"
+                  fullWidth
+                  accessibilityLabel="View Appointment Details"
+                  onPress={() => onViewDetails(appointment)}
+                />
+              </View>
             ) : null}
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Got It"
-              onPress={onClose}
-              style={({ pressed }) => [
-                styles.primaryBtn,
-                {
-                  backgroundColor: colors.primary,
-                  borderRadius: radii.full,
-                  opacity: pressed ? 0.9 : 1,
-                },
-              ]}
-            >
-              <Text
-                numberOfLines={1}
-                style={[typography.labelBold, { color: colors.onPrimary }]}
-              >
-                Got It
-              </Text>
-            </Pressable>
+            <View style={stackFooter ? styles.fullSlot : styles.equalSlot}>
+              <Button
+                label="Got It"
+                variant="primary"
+                size="md"
+                shape="pill"
+                fullWidth
+                accessibilityLabel="Got It"
+                onPress={onClose}
+              />
+            </View>
           </View>
         </View>
       </View>
@@ -384,14 +416,24 @@ export default VisitPrepGuideModal;
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
+  },
+  overlayCompact: {
+    justifyContent: 'flex-end',
+    alignItems: 'stretch',
+  },
+  overlayDesktop: {
     alignItems: 'center',
     justifyContent: 'center',
   },
   dialog: {
     width: '100%',
-    maxWidth: 520,
-    maxHeight: '88%',
     borderWidth: 1,
+    overflow: 'hidden',
+  },
+  grabHandle: {
+    width: 36,
+    height: 4,
+    alignSelf: 'center',
   },
   headerRow: {
     flexDirection: 'row',
@@ -404,13 +446,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     minWidth: 0,
-  },
-  headerIconBadge: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
   },
   headerTextCol: {
     flex: 1,
@@ -442,7 +477,12 @@ const styles = StyleSheet.create({
   },
   summaryMetaRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+  },
+  iconLineWrap: {
+    height: 18,
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   checklistSectionHeader: {
     flexDirection: 'row',
@@ -451,6 +491,7 @@ const styles = StyleSheet.create({
   },
   listScroll: {
     flexGrow: 0,
+    flexShrink: 1,
   },
   checklistRow: {
     flexDirection: 'row',
@@ -472,27 +513,20 @@ const styles = StyleSheet.create({
   },
   checklistTitleRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
   },
   footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-  secondaryBtn: {
-    flex: 1,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderWidth: 1,
+  footerStacked: {
+    flexDirection: 'column-reverse',
   },
-  primaryBtn: {
+  equalSlot: {
     flex: 1,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    minWidth: 0,
+  },
+  fullSlot: {
+    width: '100%',
   },
 });

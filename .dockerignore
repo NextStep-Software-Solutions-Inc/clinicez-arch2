@@ -12,3 +12,21 @@
 **/build
 *.user
 *.suo
+
+# Secrets & Local Config
+configuration.txt
+configuration*.txt
+configurations*.txt
+credentials.txt
+credentials*.txt
+credentials*.md
+credentials*.json
+local-dev-credentials*
+**/.env
+**/.env.*
+!**/.env.example
+**/secrets.json
+keys/
+**/*.pem
+**/*.key
+.agents/teamwork/

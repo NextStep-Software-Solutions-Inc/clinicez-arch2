@@ -1,7 +1,6 @@
 import React, { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { AppIcon } from '../ui/Icon';
-import type { IconName } from '../ui/iconNames';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 import type { WelcomeChecklistDto, WelcomeStepKey } from '../../services/api/homeApi';
 
@@ -10,7 +9,6 @@ interface StepDefinition {
   stepNumber: number;
   title: string;
   subtitle: string;
-  actionIcon: IconName;
 }
 
 const STEPS: readonly StepDefinition[] = [
@@ -18,42 +16,54 @@ const STEPS: readonly StepDefinition[] = [
     key: 'health_profile',
     stepNumber: 1,
     title: 'Complete health profile',
-    subtitle: 'Allergies, emergency contact & blood group',
-    actionIcon: 'arrowRight',
+    subtitle: 'Blood type, allergies & emergency contact',
   },
   {
     key: 'link_insurance',
     stepNumber: 2,
-    title: 'Link health insurance & benefits',
-    subtitle: 'Instant copay & coverage verification',
-    actionIcon: 'plusCircle',
+    title: 'Add PhilHealth or HMO',
+    subtitle: 'Save your insurance details for visits',
   },
   {
     key: 'primary_clinic',
     stepNumber: 3,
-    title: 'Find and bookmark primary clinic',
-    subtitle: 'Select doctor or center near your home',
-    actionIcon: 'navigation',
+    title: 'Choose a clinic',
+    subtitle: 'Browse and connect with a clinic near you',
   },
 ];
 
+function isStepComplete(key: WelcomeStepKey, checklist: WelcomeChecklistDto): boolean {
+  switch (key) {
+    case 'health_profile':
+      return Boolean(checklist.hasHealthProfileData);
+    case 'link_insurance':
+      return Boolean(checklist.hasInsuranceLinked);
+    case 'primary_clinic':
+      return Boolean(checklist.hasPrimaryClinic);
+  }
+}
+
 export interface WelcomeChecklistBannerProps {
   checklist: WelcomeChecklistDto;
+  dismissed?: boolean;
   onStepPress: (stepKey: WelcomeStepKey) => void;
+  onDismiss?: () => void;
 }
 
 function WelcomeChecklistBannerComponent({
   checklist,
+  dismissed = false,
   onStepPress,
+  onDismiss,
 }: WelcomeChecklistBannerProps) {
   const { colors, typography, radii, spacing } = useClinicalEmpathyTheme();
 
-  if (checklist.isHidden) {
+  const completedCount = STEPS.filter((step) => isStepComplete(step.key, checklist)).length;
+  if (dismissed || checklist.isHidden || completedCount >= STEPS.length) {
     return null;
   }
 
-  const visitedSet = new Set(checklist.visitedSteps.map((s) => s.toLowerCase()));
-  const firstPendingIndex = STEPS.findIndex((s) => !visitedSet.has(s.key));
+  const firstPendingIndex = STEPS.findIndex((step) => !isStepComplete(step.key, checklist));
   const activeStepNumber =
     firstPendingIndex >= 0 ? STEPS[firstPendingIndex].stepNumber : STEPS.length;
 
@@ -62,124 +72,126 @@ function WelcomeChecklistBannerComponent({
       style={[
         styles.container,
         {
-          backgroundColor: colors.welcomeSurface,
-          borderColor: colors.welcomeBorder,
+          backgroundColor: colors.surface,
+          borderColor: colors.borderSubtle,
           borderRadius: radii.xl,
           padding: spacing.base,
-          gap: spacing.md,
+          gap: spacing.xs,
         },
       ]}
     >
-      <View style={[styles.headerRow, { gap: spacing.sm }]}>
+      <View style={[styles.headerRow, { gap: spacing.sm, marginBottom: spacing.xs }]}>
         <View style={[styles.headerLeft, { gap: spacing.sm }]}>
+          <Text style={[typography.cardTitle, { color: colors.navyText }]}>Get Started</Text>
           <View
             style={[
-              styles.flagBadge,
+              styles.stepBadge,
               {
-                backgroundColor: colors.mintBadgeBg,
+                backgroundColor: colors.mintSoftBg,
                 borderRadius: radii.full,
+                paddingHorizontal: spacing.sm,
+                paddingVertical: spacing.xxs,
               },
             ]}
           >
-            <AppIcon name="flag" size={15} color={colors.primary} />
+            <Text style={[typography.labelSm, { color: colors.primary }]}>
+              {completedCount} of {STEPS.length} done
+            </Text>
           </View>
-          <Text style={[typography.cardTitle, { color: colors.navyText }]}>
-            Welcome to Clinic EZ
-          </Text>
         </View>
 
-        <View
-          style={[
-            styles.stepBadge,
-            {
-              backgroundColor: colors.mintBadgeBg,
-              borderRadius: radii.full,
-              paddingHorizontal: spacing.md,
-              paddingVertical: spacing.xs,
-            },
-          ]}
-        >
-          <Text style={[typography.labelSm, { color: colors.primary }]}>
-            Step {activeStepNumber} of {STEPS.length}
-          </Text>
-        </View>
+        {onDismiss ? (
+          <Pressable
+            onPress={onDismiss}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss getting started checklist"
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.dismissBtn,
+              { borderRadius: radii.full, opacity: pressed ? 0.65 : 1 },
+            ]}
+          >
+            <AppIcon name="close" size={16} color={colors.mutedText} />
+          </Pressable>
+        ) : null}
       </View>
 
-      <Text style={[typography.bodySm, { color: colors.bodyText }]}>
-        Your universal patient network is ready. Follow these quick steps to get the most out of
-        your care:
-      </Text>
-
-      <View style={{ gap: spacing.sm }}>
-        {STEPS.map((step) => {
-          const isVisited = visitedSet.has(step.key);
-          const isCurrent = !isVisited && step.stepNumber === activeStepNumber;
+      <View>
+        {STEPS.map((step, index) => {
+          const isComplete = isStepComplete(step.key, checklist);
+          const isCurrent = !isComplete && step.stepNumber === activeStepNumber;
 
           return (
-            <Pressable
-              key={step.key}
-              onPress={() => onStepPress(step.key)}
-              accessibilityRole="button"
-              accessibilityLabel={`${step.title}. ${step.subtitle}`}
-              style={({ pressed }) => [
-                styles.stepCard,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: isCurrent ? colors.mintBadgeBorder : colors.borderSubtle,
-                  borderRadius: radii.lg,
-                  paddingHorizontal: spacing.md,
-                  paddingVertical: spacing.md,
-                  gap: spacing.md,
-                  opacity: pressed ? 0.85 : 1,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.numberCircle,
-                  {
-                    borderRadius: radii.full,
-                    backgroundColor: isVisited ? colors.primary : colors.surface,
-                    borderColor: isVisited || isCurrent ? colors.primary : colors.border,
-                    borderWidth: isCurrent ? 1.5 : 1,
-                  },
-                ]}
+            <View key={step.key}>
+              {index > 0 ? (
+                <View style={[styles.divider, { backgroundColor: colors.borderSubtle }]} />
+              ) : null}
+              <Pressable
+                onPress={() => onStepPress(step.key)}
+                accessibilityRole="button"
+                accessibilityLabel={`${step.title}. ${step.subtitle}`}
+                style={(state) => {
+                  const hovered = Boolean((state as { hovered?: boolean }).hovered);
+                  return [
+                    styles.stepRow,
+                    {
+                      borderRadius: radii.md,
+                      paddingHorizontal: spacing.xs,
+                      paddingVertical: spacing.sm,
+                      gap: spacing.md,
+                      backgroundColor: hovered ? colors.surfaceLow : colors.surface,
+                      opacity: state.pressed ? 0.8 : 1,
+                    },
+                  ];
+                }}
               >
-                {isVisited ? (
-                  <AppIcon name="check" size={13} color={colors.onPrimary} />
-                ) : (
+                <View
+                  style={[
+                    styles.numberCircle,
+                    {
+                      borderRadius: radii.full,
+                      backgroundColor: isComplete ? colors.primary : colors.surface,
+                      borderColor: isComplete || isCurrent ? colors.primary : colors.border,
+                      borderWidth: isCurrent ? 1.5 : 1,
+                    },
+                  ]}
+                >
+                  {isComplete ? (
+                    <AppIcon name="check" size={13} color={colors.onPrimary} />
+                  ) : (
+                    <Text
+                      style={[
+                        typography.labelSm,
+                        { color: isCurrent ? colors.primary : colors.mutedText },
+                      ]}
+                    >
+                      {step.stepNumber}
+                    </Text>
+                  )}
+                </View>
+
+                <View style={styles.stepCopy}>
                   <Text
+                    numberOfLines={1}
                     style={[
-                      typography.labelSm,
-                      { color: isCurrent ? colors.primary : colors.mutedText },
+                      typography.labelMd,
+                      { color: isComplete ? colors.mutedText : colors.navyText },
                     ]}
                   >
-                    {step.stepNumber}
+                    {step.title}
                   </Text>
-                )}
-              </View>
+                  <Text numberOfLines={1} style={[typography.bodySm, { color: colors.mutedText }]}>
+                    {step.subtitle}
+                  </Text>
+                </View>
 
-              <View style={styles.stepCopy}>
-                <Text
-                  numberOfLines={1}
-                  style={[typography.labelMd, { color: colors.navyText }]}
-                >
-                  {step.title}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={[typography.bodySm, { color: colors.mutedText }]}
-                >
-                  {step.subtitle}
-                </Text>
-              </View>
-
-              <AppIcon
-                name={isVisited ? 'checkCircle' : step.actionIcon}
-                size={18}
-                color={isVisited || isCurrent ? colors.primary : colors.mutedText}
-              />
-            </Pressable>
+                <AppIcon
+                  name={isComplete ? 'checkCircle' : 'forward'}
+                  size={16}
+                  color={isComplete || isCurrent ? colors.primary : colors.subtleText}
+                />
+              </Pressable>
+            </View>
           );
         })}
       </View>
@@ -203,25 +215,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     minWidth: 0,
   },
-  flagBadge: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   stepBadge: {
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stepCard: {
+  dismissBtn: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+  },
+  stepRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    minHeight: 58,
+    minHeight: 50,
   },
   numberCircle: {
-    width: 26,
-    height: 26,
+    width: 24,
+    height: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },

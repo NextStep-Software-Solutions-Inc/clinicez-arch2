@@ -50,6 +50,12 @@ public sealed class FacilitySettings : ClinicScopedEntity
 
     public int DefaultSlotDurationMinutes { get; set; } = 30;
 
+    /// <summary>Maximum active upcoming patient-booked/confirmed appointments allowed per patient at this clinic (1..20).</summary>
+    public int MaxActiveBookingsPerPatient { get; set; } = 2;
+
+    /// <summary>Maximum number of days ahead (including today) patients may book appointments (1..365, default 30).</summary>
+    public int MaxAdvanceBookingDays { get; set; } = 30;
+
     public string QueuePrefix { get; set; } = "Q";
     public string InvoicePrefix { get; set; } = "INV";
 
@@ -68,6 +74,8 @@ public sealed class FacilitySettings : ClinicScopedEntity
     public string? LetterheadHeader { get; set; }
     public string? LetterheadSubHeader { get; set; }
     public string? LetterheadAddress { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
     public string? LetterheadContact { get; set; }
     public string? LetterheadDohLto { get; set; }
     public DateOnly? DohLtoExpiryDate { get; set; }

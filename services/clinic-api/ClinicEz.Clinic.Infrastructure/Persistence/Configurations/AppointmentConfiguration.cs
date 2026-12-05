@@ -25,7 +25,10 @@ public sealed class AppointmentConfiguration : IEntityTypeConfiguration<Appointm
             entity.Property(e => e.PatientName).IsRequired().HasMaxLength(150);
             entity.Property(e => e.ServiceType).HasMaxLength(255);
             entity.Property(e => e.Reason).HasMaxLength(255);
+            entity.Property(e => e.ChiefComplaint).HasMaxLength(1000);
+            entity.Property(e => e.TermsAccepted).HasDefaultValue(false);
             entity.Property(e => e.VisitWorkflowMode).IsRequired().HasConversion<string>().HasMaxLength(50);
+            entity.Property(e => e.IsTimeSlotUnassigned).HasDefaultValue(false);
             entity.Property(e => e.EndTimeUtc).IsRequired();
             entity.Property(e => e.Version).IsRowVersion();
 

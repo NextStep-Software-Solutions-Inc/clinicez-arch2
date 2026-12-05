@@ -95,7 +95,12 @@ public sealed record UpdateClinicSettingsCommand(
     int? IdleLockMinutes = null,
     int? MaxLockedSessionHours = null,
     bool? AllowStaffPinUnlock = null,
-    string? LtoEvidenceObjectKey = null) : IRequest<ClinicSettingsDto>;
+    string? LtoEvidenceObjectKey = null,
+    int? MaxActiveBookingsPerPatient = null,
+    int? MaxAdvanceBookingDays = null,
+    double? Latitude = null,
+    double? Longitude = null,
+    bool ClearCoordinates = false) : IRequest<ClinicSettingsDto>;
 
 public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateClinicSettingsCommand, ClinicSettingsDto>
 {
@@ -159,6 +164,8 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
         var prevClinicName = settings.ClinicName;
         var prevOperatingHours = settings.OperatingHours;
         var prevLetterheadAddress = settings.LetterheadAddress;
+        var prevLatitude = settings.Latitude;
+        var prevLongitude = settings.Longitude;
         var prevLetterheadContact = settings.LetterheadContact;
         var prevLetterheadDohLto = settings.LetterheadDohLto;
         var prevDohLtoExpiryDate = settings.DohLtoExpiryDate;
@@ -168,6 +175,8 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
         var prevAccreditationNumber = settings.AccreditationNumber;
         var prevIsPhilHealthConfigured = settings.IsPhilHealthConfigured;
         var prevEnableTeleconsultation = settings.EnableTeleconsultation;
+        var prevMaxActiveBookings = settings.MaxActiveBookingsPerPatient;
+        var prevMaxAdvanceBookingDays = settings.MaxAdvanceBookingDays;
         var prevIsJoinEnabled = settings.IsJoinEnabled;
         var prevJoinCode = settings.JoinCode;
         var prevJoinCodeExpiresAt = settings.JoinCodeExpiresAt;
@@ -186,6 +195,24 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
 
         if (request.DefaultSlotDurationMinutes.HasValue && request.DefaultSlotDurationMinutes.Value > 0)
             settings.DefaultSlotDurationMinutes = request.DefaultSlotDurationMinutes.Value;
+
+        if (request.MaxActiveBookingsPerPatient.HasValue)
+        {
+            if (request.MaxActiveBookingsPerPatient.Value is < 1 or > 20)
+            {
+                throw new ValidationException("Maximum active bookings per patient must be between 1 and 20.");
+            }
+            settings.MaxActiveBookingsPerPatient = request.MaxActiveBookingsPerPatient.Value;
+        }
+
+        if (request.MaxAdvanceBookingDays.HasValue)
+        {
+            if (request.MaxAdvanceBookingDays.Value is < 1 or > 365)
+            {
+                throw new ValidationException("Advance booking window must be between 1 and 365 days.");
+            }
+            settings.MaxAdvanceBookingDays = request.MaxAdvanceBookingDays.Value;
+        }
 
         if (!string.IsNullOrWhiteSpace(request.QueuePrefix))
             settings.QueuePrefix = request.QueuePrefix.Trim();
@@ -207,6 +234,29 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
 
         if (request.LetterheadAddress != null)
             settings.LetterheadAddress = string.IsNullOrWhiteSpace(request.LetterheadAddress) ? null : request.LetterheadAddress.Trim();
+
+        if (request.ClearCoordinates)
+        {
+            settings.Latitude = null;
+            settings.Longitude = null;
+        }
+        else if (request.Latitude.HasValue || request.Longitude.HasValue)
+        {
+            if (!request.Latitude.HasValue || !request.Longitude.HasValue)
+            {
+                throw new ValidationException("Both Latitude and Longitude must be provided together.");
+            }
+            if (!double.IsFinite(request.Latitude.Value) || request.Latitude.Value is < -90 or > 90)
+            {
+                throw new ValidationException("Latitude must be between -90 and 90.");
+            }
+            if (!double.IsFinite(request.Longitude.Value) || request.Longitude.Value is < -180 or > 180)
+            {
+                throw new ValidationException("Longitude must be between -180 and 180.");
+            }
+            settings.Latitude = Math.Round(request.Latitude.Value, 6);
+            settings.Longitude = Math.Round(request.Longitude.Value, 6);
+        }
 
         if (request.LetterheadContact != null)
             settings.LetterheadContact = string.IsNullOrWhiteSpace(request.LetterheadContact) ? null : request.LetterheadContact.Trim();
@@ -518,7 +568,8 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
                 _serviceRepo,
                 _scheduleRepo,
                 _auditRepo,
-                ct);
+                ct,
+                _licenseValidator);
             triggeredLtoUpdateResubmission = true;
         }
 
@@ -528,6 +579,8 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
             !string.Equals(prevClinicName, settings.ClinicName, StringComparison.Ordinal) ||
             !string.Equals(prevOperatingHours, settings.OperatingHours, StringComparison.Ordinal) ||
             !string.Equals(prevLetterheadAddress, settings.LetterheadAddress, StringComparison.Ordinal) ||
+            prevLatitude != settings.Latitude ||
+            prevLongitude != settings.Longitude ||
             !string.Equals(prevLetterheadContact, settings.LetterheadContact, StringComparison.Ordinal) ||
             !string.Equals(prevLetterheadDohLto, settings.LetterheadDohLto, StringComparison.Ordinal) ||
             prevDohLtoExpiryDate != settings.DohLtoExpiryDate ||
@@ -535,7 +588,9 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
             !string.Equals(prevSpecialtyMode, settings.SpecialtyMode, StringComparison.Ordinal) ||
             !string.Equals(prevAccreditationNumber, settings.AccreditationNumber, StringComparison.Ordinal) ||
             prevIsPhilHealthConfigured != settings.IsPhilHealthConfigured ||
-            prevEnableTeleconsultation != settings.EnableTeleconsultation;
+            prevEnableTeleconsultation != settings.EnableTeleconsultation ||
+            prevMaxActiveBookings != settings.MaxActiveBookingsPerPatient ||
+            prevMaxAdvanceBookingDays != settings.MaxAdvanceBookingDays;
 
         var joinGatingChanged =
             prevIsJoinEnabled != settings.IsJoinEnabled ||

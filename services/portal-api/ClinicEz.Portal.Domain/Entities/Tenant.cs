@@ -29,6 +29,8 @@ public class Tenant : BaseEntity
     public string? City { get; set; }
     public string? Province { get; set; }
     public string? PostalCode { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
 
     // Business Details (Xendit Mapping)
     public string? TradingName { get; set; }

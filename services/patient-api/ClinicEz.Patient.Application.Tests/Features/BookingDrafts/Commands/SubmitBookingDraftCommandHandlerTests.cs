@@ -541,7 +541,8 @@ public sealed class SubmitBookingDraftCommandHandlerTests
             Address = "123 Ayala Ave, Makati",
             TenantId = "tenant-a",
             IsPublic = true,
-            SupportsAppointments = true
+            SupportsAppointments = true,
+            SupportsTeleconsult = true
         };
         _clinicRepo.GetByIdAsync(_clinicId, Arg.Any<CancellationToken>()).Returns(clinic);
 
@@ -706,5 +707,48 @@ public sealed class SubmitBookingDraftCommandHandlerTests
 
         capturedEmail.Should().NotBeNull();
         capturedEmail!.Model["appointmentsUrl"].Should().Be(expectedAppointmentsUrl);
+    }
+
+    [Fact]
+    public async Task Handle_ClinicAssignedDraftWithoutProviderOrTime_SendsRequestReceivedSubjectAndNullProvider()
+    {
+        var draft = ArrangeDraft();
+        draft.ProviderId = null;
+        draft.ProviderName = null;
+        draft.PreferredTime = null;
+
+        NotificationEmailRequestedPayload? capturedEmail = null;
+        _publisher.Enqueue(
+                InteropTypes.NotificationEmailRequested,
+                Arg.Any<Party>(),
+                Arg.Any<Party>(),
+                _draftId,
+                Arg.Any<NotificationEmailRequestedPayload>(),
+                Arg.Any<int>(),
+                Arg.Any<TimeSpan?>())
+            .Returns(call =>
+            {
+                capturedEmail = call.ArgAt<NotificationEmailRequestedPayload>(4);
+                return InteropEnvelope.Create(
+                    InteropTypes.NotificationEmailRequested,
+                    call.ArgAt<Party>(1),
+                    call.ArgAt<Party>(2),
+                    _draftId,
+                    capturedEmail);
+            });
+
+        var result = await CreateHandler().Handle(new SubmitBookingDraftCommand(_patientId, _draftId), CancellationToken.None);
+
+        result.Should().StartWith("PENDING-");
+        _published.Should().NotBeNull();
+        _published!.ProviderId.Should().BeNull();
+        _published.PreferredTime.Should().BeNull();
+        _published.PreferredDate.Should().Be(FuturePreferredDate);
+        _published.RequiresClinicAssignment.Should().BeTrue();
+
+        capturedEmail.Should().NotBeNull();
+        capturedEmail!.Subject.Should().StartWith("Appointment Request Received");
+        capturedEmail.Model["doctorName"].Should().Be("To be assigned");
+        capturedEmail.Model["scheduledTime"].Should().Be("To be confirmed");
     }
 }

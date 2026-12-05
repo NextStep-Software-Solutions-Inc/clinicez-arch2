@@ -23,7 +23,11 @@ interface WebAppFrameProps {
 
 const SELF_HEADER_PUSHED_SCREENS = new Set([
   'DirectorySearchScreen',
+  'ProviderProfileScreen',
+  'ClinicDetailsScreen',
+  'OrganizationDetailsScreen',
   'AppointmentDetailScreen',
+  'RescheduleScreen',
   'BookingDraftScreen',
   'ConversationThreadScreen',
   'TeleconsultWaitingRoomScreen',

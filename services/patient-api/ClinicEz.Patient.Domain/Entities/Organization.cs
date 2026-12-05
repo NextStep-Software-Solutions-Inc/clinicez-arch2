@@ -15,6 +15,8 @@ public sealed class Organization
     public string? LogoUrl { get; set; }
     public string? CoverImageUrl { get; set; }
     public string? AddressHint { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
     public bool IsPublic { get; set; } = true;
     /// <summary>Patients join an organization by supplying this code.</summary>
     public string? InviteCode { get; set; }

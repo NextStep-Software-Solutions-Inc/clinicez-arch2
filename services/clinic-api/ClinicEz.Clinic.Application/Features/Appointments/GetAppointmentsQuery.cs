@@ -55,7 +55,10 @@ public sealed record AppointmentDto(
     string? UpdatedBy = null,
     DateTime? StaffPreSlotNotifiedAt = null,
     DateTime? StaffOverdueNotifiedAt = null,
-    bool? PatientHasDateOfBirth = null)
+    bool? PatientHasDateOfBirth = null,
+    string? ChiefComplaint = null,
+    bool TermsAccepted = false,
+    bool IsTimeSlotUnassigned = false)
 {
     public static AppointmentDto From(Appointment a, bool? patientHasDateOfBirth = null) => new(
         a.Id,
@@ -97,7 +100,10 @@ public sealed record AppointmentDto(
         a.UpdatedBy,
         a.StaffPreSlotNotifiedAt,
         a.StaffOverdueNotifiedAt,
-        patientHasDateOfBirth ?? (a.Patient != null ? a.Patient.DateOfBirth.HasValue : (bool?)null));
+        patientHasDateOfBirth ?? (a.Patient != null ? a.Patient.DateOfBirth.HasValue : (bool?)null),
+        a.ChiefComplaint,
+        a.TermsAccepted,
+        a.IsTimeSlotUnassigned);
 
     private static IReadOnlyList<ShareItemDto> ParseItems(string? json) =>
         string.IsNullOrWhiteSpace(json)

@@ -217,6 +217,7 @@ public sealed class ClinicApiEndpointsIntegrationTests : IAsyncLifetime
         builder.Services.AddSingleton(Substitute.For<IStaffAccessInvalidator>());
         builder.Services.AddSingleton(Substitute.For<IFacilityLicenseValidator>());
         builder.Services.AddSingleton(Substitute.For<IBillingRequestPublisher>());
+        builder.Services.AddSingleton(Substitute.For<IClinicGeolocationService>());
 
         _app = builder.Build();
         _app.UseExceptionHandler();

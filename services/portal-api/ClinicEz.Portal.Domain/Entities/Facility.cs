@@ -75,6 +75,8 @@ public class Facility : BaseEntity
     public string? Barangay { get; set; }
     public string? ZipCode { get; set; }
     public string? StreetAddress { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
     public string? ContactNumber { get; set; }
     public string? ContactEmail { get; set; }
 

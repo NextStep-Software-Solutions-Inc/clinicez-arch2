@@ -12,7 +12,6 @@ import { useNavigation } from '@react-navigation/native';
 import type { StaticScreenProps } from '@react-navigation/native';
 import { useAutoVideoOrientation } from '@clinicez/comms-sdk/react';
 import {
-  ArrowLeft,
   Calendar,
   Clock,
   Lock,
@@ -26,6 +25,7 @@ import {
   Video as VideoIcon,
   VideoOff,
 } from 'lucide-react-native';
+import BackButton from '../../../components/ui/BackButton';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useClinicalEmpathyTheme } from '../../../constants/clinicalEmpathy';
 import { useBreakpoint } from '../../../hooks/useBreakpoint';
@@ -588,23 +588,11 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
       >
         <View style={styles.topOverlayRow} pointerEvents="box-none">
           <View style={styles.topLeftCluster}>
-            <Pressable
-              accessibilityRole="button"
+            <BackButton
+              variant="overlay"
               accessibilityLabel="Back to Appointment"
               onPress={() => navigation.goBack()}
-              style={({ pressed }) => [
-                styles.backCircleBtn,
-                glassBackdropWebStyle,
-                {
-                  backgroundColor: ce.backdropScrim,
-                  borderColor: ce.glassPillBorder,
-                  borderRadius: radii.full,
-                  opacity: pressed ? 0.78 : 1,
-                },
-              ]}
-            >
-              <ArrowLeft size={18} color={ce.inverseText} />
-            </Pressable>
+            />
 
             <View
               testID="waiting-room-clinician-pill"
@@ -717,33 +705,6 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
                 </Text>
               </View>
             ) : null}
-
-            {(!isCameraEnabled || !localStream) && !isCompactWidth ? (
-              <View
-                style={[
-                  styles.glassPill,
-                  glassBackdropWebStyle,
-                  {
-                    backgroundColor: ce.backdropScrim,
-                    borderColor: ce.glassPillBorder,
-                    borderRadius: radii.full,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.liveDotSm,
-                    {
-                      backgroundColor: isCameraEnabled ? ce.emeraldDot : ce.amberText,
-                      borderRadius: radii.full,
-                    },
-                  ]}
-                />
-                <Text style={[typ.labelSm, { color: ce.inverseText }]}>
-                  {isCameraEnabled ? hardwareNote : 'Camera Paused'}
-                </Text>
-              </View>
-            ) : null}
           </View>
         </View>
       </SafeAreaView>
@@ -822,8 +783,8 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
                 isCompactWidth && styles.actionBtnCompactPad,
                 glassBackdropWebStyle,
                 {
-                  backgroundColor: ce.backdropScrim,
-                  borderColor: ce.glassPillBorder,
+                  backgroundColor: ce.dangerGlassBg,
+                  borderColor: ce.dangerGlassBorder,
                   borderRadius: radii.full,
                   opacity: pressed ? 0.82 : 1,
                 },
@@ -948,14 +909,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    flexShrink: 0,
-  },
-  backCircleBtn: {
-    width: 42,
-    height: 42,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
     flexShrink: 0,
   },
   clinicianGlassPill: {

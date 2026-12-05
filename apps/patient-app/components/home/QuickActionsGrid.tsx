@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { AppIcon } from '../ui/Icon';
 import type { IconName } from '../ui/iconNames';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
@@ -17,29 +17,29 @@ interface QuickActionItem {
 const QUICK_ACTIONS: readonly QuickActionItem[] = [
   {
     key: 'reach_dr',
-    title: 'Reach Dr.',
-    subtitle: 'Direct Chat',
-    icon: 'headset',
+    title: 'Messages',
+    subtitle: 'Clinic chat',
+    icon: 'chat',
     tone: 'mint',
   },
   {
     key: 'services',
     title: 'Services',
-    subtitle: 'Packages',
+    subtitle: 'Browse care',
     icon: 'squarePlus',
     tone: 'mint',
   },
   {
     key: 'records',
     title: 'Records',
-    subtitle: 'Charts & Labs',
+    subtitle: 'Visits & labs',
     icon: 'folderHeart',
     tone: 'lavender',
   },
   {
     key: 'prescriptions',
     title: 'Prescriptions',
-    subtitle: 'Refills',
+    subtitle: 'My medicines',
     icon: 'clipboardPen',
     tone: 'mint',
   },
@@ -47,36 +47,27 @@ const QUICK_ACTIONS: readonly QuickActionItem[] = [
 
 export interface QuickActionsGridProps {
   onSelectAction: (action: QuickActionKey) => void;
-  onSelfServicePress: () => void;
+  onSelfServicePress?: () => void;
 }
 
-function QuickActionsGridComponent({
-  onSelectAction,
-  onSelfServicePress,
-}: QuickActionsGridProps) {
-  const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
+function QuickActionsGridComponent({ onSelectAction }: QuickActionsGridProps) {
+  const { colors, typography, radii, spacing } = useClinicalEmpathyTheme();
+  const { width } = useWindowDimensions();
+  const isNarrow = width < 420;
 
   return (
-    <View style={{ gap: spacing.md }}>
-      <View style={styles.headerRow}>
-        <Text style={[typography.headlineSm, { color: colors.navyText }]}>Quick Actions</Text>
-        <Pressable
-          onPress={onSelfServicePress}
-          accessibilityRole="button"
-          accessibilityLabel="Explore Self-Service options"
-          hitSlop={8}
-          style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
-        >
-          <Text style={[typography.labelMd, { color: colors.primary }]}>Self-Service</Text>
-        </Pressable>
-      </View>
+    <View style={{ gap: spacing.sm }}>
+      <Text style={[typography.headlineSm, { color: colors.navyText }]}>Quick Actions</Text>
 
-      <View style={[styles.grid, { gap: spacing.sm }]}>
+      <View
+        style={[
+          isNarrow ? styles.gridWrap : styles.gridRow,
+          { gap: spacing.sm },
+        ]}
+      >
         {QUICK_ACTIONS.map((item) => {
-          const badgeBg =
-            item.tone === 'lavender' ? colors.lavenderSoftBg : colors.mintSoftBg;
-          const iconColor =
-            item.tone === 'lavender' ? colors.lavenderIcon : colors.primary;
+          const badgeBg = item.tone === 'lavender' ? colors.lavenderSoftBg : colors.mintSoftBg;
+          const iconColor = item.tone === 'lavender' ? colors.lavenderIcon : colors.primary;
 
           return (
             <Pressable
@@ -84,19 +75,21 @@ function QuickActionsGridComponent({
               onPress={() => onSelectAction(item.key)}
               accessibilityRole="button"
               accessibilityLabel={`${item.title}, ${item.subtitle}`}
-              style={({ pressed }) => [
-                styles.card,
-                elevation.card,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.borderSubtle,
-                  borderRadius: radii.lg,
-                  paddingVertical: spacing.md,
-                  paddingHorizontal: spacing.xs,
-                  gap: spacing.xs,
-                  opacity: pressed ? 0.85 : 1,
-                },
-              ]}
+              style={(state) => {
+                const hovered = Boolean((state as { hovered?: boolean }).hovered);
+                return [
+                  isNarrow ? styles.cardTwoCol : styles.cardRow,
+                  {
+                    backgroundColor: hovered ? colors.surfaceLow : colors.surface,
+                    borderColor: colors.borderSubtle,
+                    borderRadius: radii.lg,
+                    paddingVertical: spacing.md,
+                    paddingHorizontal: spacing.xs,
+                    gap: spacing.xs,
+                    opacity: state.pressed ? 0.85 : 1,
+                  },
+                ];
+              }}
             >
               <View
                 style={[
@@ -108,7 +101,7 @@ function QuickActionsGridComponent({
                   },
                 ]}
               >
-                <AppIcon name={item.icon} size={20} color={iconColor} />
+                <AppIcon name={item.icon} size={19} color={iconColor} />
               </View>
               <Text
                 numberOfLines={1}
@@ -131,25 +124,34 @@ function QuickActionsGridComponent({
 }
 
 const styles = StyleSheet.create({
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  grid: {
+  gridRow: {
     flexDirection: 'row',
     alignItems: 'stretch',
   },
-  card: {
+  gridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'stretch',
+  },
+  cardRow: {
     flex: 1,
     minWidth: 0,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  cardTwoCol: {
+    width: '48%',
+    flexGrow: 1,
+    flexBasis: '46%',
+    minWidth: 0,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   iconBadge: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },

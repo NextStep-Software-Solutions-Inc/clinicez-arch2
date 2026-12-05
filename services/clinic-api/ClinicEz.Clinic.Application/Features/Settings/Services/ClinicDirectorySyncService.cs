@@ -14,6 +14,7 @@ using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Requests;
 using ClinicEz.Shared.Interoperability;
+using ClinicEz.Shared.Licensing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -32,6 +33,7 @@ public sealed class ClinicDirectorySyncService : IClinicDirectorySyncService
     private readonly IUnitOfWork? _unitOfWork;
     private readonly IClinicContext? _clinicContext;
     private readonly ILogger<ClinicDirectorySyncService>? _logger;
+    private readonly IFacilityLicenseValidator? _licenseValidator;
 
     public ClinicDirectorySyncService(
         IRepository<StaffMember> staffRepo,
@@ -42,7 +44,8 @@ public sealed class ClinicDirectorySyncService : IClinicDirectorySyncService
         IInteropRequestClient? interopRequestClient = null,
         IUnitOfWork? unitOfWork = null,
         IClinicContext? clinicContext = null,
-        ILogger<ClinicDirectorySyncService>? logger = null)
+        ILogger<ClinicDirectorySyncService>? logger = null,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         _staffRepo = staffRepo;
         _servicesRepo = servicesRepo;
@@ -53,6 +56,7 @@ public sealed class ClinicDirectorySyncService : IClinicDirectorySyncService
         _unitOfWork = unitOfWork;
         _clinicContext = clinicContext;
         _logger = logger;
+        _licenseValidator = licenseValidator;
     }
 
     public async Task EnqueueVerificationRequestAsync(
@@ -97,7 +101,8 @@ public sealed class ClinicDirectorySyncService : IClinicDirectorySyncService
             requestKind,
             effectiveUserId,
             effectiveDisplayName,
-            settings.LastVerificationSubmittedAtUtc ?? DateTime.UtcNow);
+            settings.LastVerificationSubmittedAtUtc ?? DateTime.UtcNow,
+            _licenseValidator);
 
         var from = Party.ForFacility(settings.TenantId, settings.ClinicId.ToString(), FacilityType.Clinic);
         _interopPublisher.Enqueue(
@@ -125,7 +130,8 @@ public sealed class ClinicDirectorySyncService : IClinicDirectorySyncService
             settings,
             staffMembers,
             activeServices,
-            schedules);
+            schedules,
+            _licenseValidator);
 
         var from = Party.ForFacility(settings.TenantId, settings.ClinicId.ToString(), FacilityType.Clinic);
         var to = new Party { Kind = PartyKind.ControlPlane, Service = InteropServices.Patient };
@@ -222,7 +228,8 @@ public sealed class ClinicDirectorySyncService : IClinicDirectorySyncService
             schedules,
             effectiveUserId,
             effectiveDisplayName,
-            DateTime.UtcNow);
+            DateTime.UtcNow,
+            licenseValidator: _licenseValidator);
 
         var from = Party.ForFacility(settings.TenantId, settings.ClinicId.ToString(), FacilityType.Clinic);
 

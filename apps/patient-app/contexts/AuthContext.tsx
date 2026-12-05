@@ -8,7 +8,7 @@ import * as LocalAuthentication from 'expo-local-authentication';
 import { getPatientByClerkId, createPatient } from '../services/api/patientApi';
 import { hasFileApi } from '../services/api/filesApi';
 import { upsertPatientSummary } from '../db/hydrate';
-import { clearWebDatabaseSnapshot } from '../db/index';
+import { clearWebDatabaseSnapshot, ensureDatabaseReady } from '../db/index';
 import { clearAllData } from '../db/seedDemoData';
 import { blobStorage } from '../services/storage';
 import { refreshDocumentTypes } from '../services/files/filesShared';
@@ -124,6 +124,9 @@ const LOCAL_VAULT_KEYS = [
 ] as const;
 
 async function clearLocalVaultData(): Promise<void> {
+  await ensureDatabaseReady?.().catch((err) => {
+    console.warn('[AuthContext] WebDB init failed prior to vault wipe:', err);
+  });
   await clearAllData().catch((err) => {
     console.warn('[AuthContext] Failed to wipe local SQLite data:', err);
   });
@@ -270,14 +273,20 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   // Effect to verify user existence in the backend DB and retrieve their internal patient ID
   useEffect(() => {
+    let cancelled = false;
+
     const verifyUser = async () => {
       if (isSignedIn && userId) {
         try {
           setVerificationError(null);
+          await ensureDatabaseReady?.();
+          if (cancelled) return;
+
           const [storedId, storedBootstrap] = await Promise.all([
             SecureStore.getItemAsync(INTERNAL_PATIENT_ID_KEY),
             SecureStore.getItemAsync(BOOTSTRAP_COMPLETE_KEY),
           ]);
+          if (cancelled) return;
 
           let prefetchedPatient: Awaited<ReturnType<typeof getPatientByClerkId>> | undefined = undefined;
 
@@ -291,6 +300,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               lookupFailed = true;
               console.warn('[AuthContext] Re-auth patient lookup failed:', lookupErr);
             }
+            if (cancelled) return;
 
             if (lookupFailed && storedBootstrap === 'true') {
               setInternalPatientId(storedId);
@@ -314,6 +324,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
             if (!lookupFailed && (!reauthPatient?.id || reauthPatient.id !== storedId)) {
               await clearLocalVaultData();
+              if (cancelled) return;
               setHasPIN(false);
               setIsLocked(false);
               setIsInitialized(false);
@@ -324,11 +335,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             if (storedBootstrap === 'true') {
               setIsInitialized(true);
               setIsReauthenticating(false);
-              // Non-blocking background sync of profile and documents when online
+              // Verify cached patient ID matches active Clerk session before running background syncs
               getPatientByClerkId(getTokenRef.current, userId)
                 .then(async (patient) => {
+                  if (cancelled) return;
                   if (patient?.id && patient.id === storedId) {
                     await upsertPatientSummary(patient, userId);
+                    if (cancelled) return;
+                    pullDocumentChanges(storedId, getTokenRef.current).catch((err) =>
+                      console.warn('[AuthContext] Background document pull failed:', err)
+                    );
+                    refreshNetworkDirectory(getTokenRef.current, storedId).catch((err) =>
+                      console.warn('[AuthContext] Background network directory refresh failed:', err)
+                    );
                     return;
                   }
                   // Authoritative server response (404 null or different patient ID for this Clerk user):
@@ -337,6 +356,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                     '[AuthContext] Cached patient ID does not match active Clerk account; resetting local vault to re-sync.'
                   );
                   await clearLocalVaultData();
+                  if (cancelled) return;
                   setHasPIN(false);
                   setIsLocked(false);
                   setIsInitialized(false);
@@ -346,12 +366,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 .catch((err) =>
                   console.warn('[AuthContext] Background refresh of patient summary failed:', err)
                 );
-              pullDocumentChanges(storedId, getTokenRef.current).catch((err) =>
-                console.warn('[AuthContext] Background document pull failed:', err)
-              );
-              refreshNetworkDirectory(getTokenRef.current, storedId).catch((err) =>
-                console.warn('[AuthContext] Background network directory refresh failed:', err)
-              );
               return;
             }
           }
@@ -360,6 +374,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             prefetchedPatient !== undefined
               ? prefetchedPatient
               : await getPatientByClerkId(getTokenRef.current, userId);
+          if (cancelled) return;
 
           // JIT Auto-Provisioning: If Clerk authenticated user is missing from DB, create profile automatically
           if (!patient || !patient.id) {
@@ -371,9 +386,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 lastName: user?.lastName?.trim() || '',
                 nationality: 'Filipino',
               });
+              if (cancelled) return;
 
               if (newPatientId) {
                 patient = await getPatientByClerkId(getTokenRef.current, userId);
+                if (cancelled) return;
               }
             } catch (provisionErr) {
               console.error('[AuthContext] JIT auto-provisioning failed:', provisionErr);
@@ -387,6 +404,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               force: true,
               throwOnError: hasFileApi(),
             });
+            if (cancelled) return;
 
             await Promise.all([
               refreshOrganizationsFromApi(patient.id, '', getTokenRef.current).catch((err) =>
@@ -399,22 +417,27 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 console.warn('[AuthContext] Refresh network directory failed during bootstrap:', err)
               ),
             ]);
+            if (cancelled) return;
 
             await pullDocumentChanges(patient.id, getTokenRef.current).catch((err) =>
               console.warn('[AuthContext] Initial pull changes failed during bootstrap:', err)
             );
+            if (cancelled) return;
 
             // Persist demographics to local SQLite
             await upsertPatientSummary(patient, userId).catch((err) =>
               console.warn('[AuthContext] Failed to cache patient summary:', err)
             );
+            if (cancelled) return;
 
             if (patient.isLegacyAccountReclaimed) {
               await markLegacyWelcomeBannerPending(patient.id);
+              if (cancelled) return;
             }
 
             await SecureStore.setItemAsync(INTERNAL_PATIENT_ID_KEY, patient.id);
             await SecureStore.setItemAsync(BOOTSTRAP_COMPLETE_KEY, 'true');
+            if (cancelled) return;
             setInternalPatientId(patient.id);
             setIsInitialized(true);
             setIsReauthenticating(false);
@@ -423,6 +446,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             setShowUserNotFoundAlert(true);
           }
         } catch (err) {
+          if (cancelled) return;
           console.error('[AuthContext] Error verifying user in backend:', err);
           setVerificationError(err as Error);
         }
@@ -433,6 +457,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           SecureStore.getItemAsync(INTERNAL_PATIENT_ID_KEY),
           SecureStore.getItemAsync(BOOTSTRAP_COMPLETE_KEY),
         ]);
+        if (cancelled) return;
         if (storedId) {
           setInternalPatientId(storedId);
           if (storedBootstrap === 'true') {
@@ -447,6 +472,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
 
     verifyUser();
+    return () => {
+      cancelled = true;
+    };
   }, [isSignedIn, userId, retryCount, user]);
 
   // Lock only after real background time

@@ -22,7 +22,9 @@ internal static class AppointmentSyncPayloadFactory
             ClinicName: !string.IsNullOrWhiteSpace(clinicName) ? clinicName.Trim() : string.Empty,
             Provider: new ClinicProviderSnapshotDto(
                 Id: (appointment.DoctorId ?? Guid.Empty).ToString(),
-                Name: !string.IsNullOrWhiteSpace(appointment.DoctorName) ? appointment.DoctorName.Trim() : "Attending Physician",
+                Name: !string.IsNullOrWhiteSpace(appointment.DoctorName)
+                    ? appointment.DoctorName.Trim()
+                    : (appointment.Status == Domain.Enums.AppointmentStatus.Pending ? "To be assigned" : "Attending Physician"),
                 Specialty: null,
                 AvatarUrl: null),
             ServiceType: !string.IsNullOrWhiteSpace(appointment.ServiceType)
@@ -33,13 +35,16 @@ internal static class AppointmentSyncPayloadFactory
             Status: appointment.Status.ToString(),
             Notes: appointment.Notes,
             Subject: appointment.Reason,
-            ChiefComplaint: appointment.Reason,
+            ChiefComplaint: !string.IsNullOrWhiteSpace(appointment.ChiefComplaint)
+                ? appointment.ChiefComplaint
+                : appointment.Reason,
             DraftId: appointment.DraftId,
             AppointmentType: appointment.AppointmentType.ToString(),
             IsTeleconsult: appointment.IsTeleconsult,
             CallId: appointment.CallId,
             PaymentPolicy: appointment.PaymentPolicy.ToString(),
-            PaymentStatus: appointment.PaymentStatus.ToString());
+            PaymentStatus: appointment.PaymentStatus.ToString(),
+            IsTimeSlotUnassigned: appointment.IsTimeSlotUnassigned);
 
         return new ClinicPushAppointmentsPayload(
             appointment.ClinicId,

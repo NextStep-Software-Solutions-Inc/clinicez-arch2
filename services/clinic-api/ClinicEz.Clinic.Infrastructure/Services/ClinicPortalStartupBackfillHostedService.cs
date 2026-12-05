@@ -12,6 +12,7 @@ using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Documents.Security;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interoperability;
+using ClinicEz.Shared.Licensing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -103,6 +104,7 @@ public sealed class ClinicPortalStartupBackfillHostedService : BackgroundService
             }
 
             var publisher = new InteropPublisher(db);
+            var licenseValidator = scope.ServiceProvider.GetService<IFacilityLicenseValidator>();
             var tz = ClinicTimeZoneResolver.ResolveTimeZone("Asia/Manila");
             var todayManila = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
 
@@ -199,7 +201,8 @@ public sealed class ClinicPortalStartupBackfillHostedService : BackgroundService
                     db,
                     publisher,
                     clinic,
-                    stoppingToken);
+                    stoppingToken,
+                    licenseValidator);
             }
 
             await db.SaveChangesAsync(stoppingToken);

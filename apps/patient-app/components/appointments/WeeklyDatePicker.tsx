@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import ThemedText from '@ui/ThemedText';
 import { format, addDays, startOfDay, isToday, parseISO } from 'date-fns';
@@ -39,17 +39,33 @@ export default function WeeklyDatePicker({
   const { colors, radii } = useAppTheme();
   const listRef = useRef<FlatList<DayItem>>(null);
   const days = useRef(buildDays()).current;
-  const availableSet = useRef(new Set(availableDates)).current;
+  const availableSet = useMemo(() => new Set(availableDates), [availableDates]);
 
-  // Month label shown above the strip — reflects the first visible day
-  const [visibleMonth, setVisibleMonth] = useState(() =>
-    format(startOfDay(new Date()), 'MMMM yyyy')
-  );
+  const [visibleMonth, setVisibleMonth] = useState(() => {
+    try {
+      return selectedDate
+        ? format(parseISO(selectedDate), 'MMMM yyyy')
+        : format(startOfDay(new Date()), 'MMMM yyyy');
+    } catch {
+      return format(startOfDay(new Date()), 'MMMM yyyy');
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (selectedDate) {
+        setVisibleMonth(format(parseISO(selectedDate), 'MMMM yyyy'));
+      }
+    } catch {
+      // Keep current visible month if selectedDate is malformed
+    }
+  }, [selectedDate]);
 
   const onViewableItemsChanged = useCallback(
     ({ viewableItems }: { viewableItems: Array<{ item: DayItem }> }) => {
       if (viewableItems.length > 0) {
-        setVisibleMonth(format(viewableItems[0].item.date, 'MMMM yyyy'));
+        const focal = viewableItems[Math.floor(viewableItems.length / 2)] ?? viewableItems[0];
+        setVisibleMonth(format(focal.item.date, 'MMMM yyyy'));
       }
     },
     []
@@ -57,9 +73,10 @@ export default function WeeklyDatePicker({
 
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50 }).current;
 
-  // Scroll to today on mount
+  // Scroll to selectedDate (or today) on mount
   useEffect(() => {
-    const todayIndex = days.findIndex((d) => isToday(d.date));
+    const targetIdx = days.findIndex((d) => d.dateStr === selectedDate);
+    const todayIndex = targetIdx >= 0 ? targetIdx : days.findIndex((d) => isToday(d.date));
     if (todayIndex >= 0) {
       const timer = setTimeout(() => {
         listRef.current?.scrollToIndex({
@@ -70,7 +87,7 @@ export default function WeeklyDatePicker({
       }, 80);
       return () => clearTimeout(timer);
     }
-  }, [days]);
+  }, [days, selectedDate]);
 
   let selectedDate_ = selectedDate;
   try {

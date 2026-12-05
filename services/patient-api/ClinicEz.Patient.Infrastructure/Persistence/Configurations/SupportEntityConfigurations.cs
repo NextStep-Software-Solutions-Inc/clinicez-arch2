@@ -49,6 +49,11 @@ public sealed class ClinicConfiguration : IEntityTypeConfiguration<Clinic>
         builder.Property(e => e.IsDirectoryPublished).HasDefaultValue(false).IsRequired();
         builder.Property(e => e.IsPlatformVerified).HasDefaultValue(false).IsRequired();
         builder.Property(e => e.IsPublic).HasDefaultValue(false).IsRequired();
+        builder.Property(e => e.SupportsTeleconsult).HasDefaultValue(false).IsRequired();
+        builder.Property(e => e.MaxActiveBookingsPerPatient).HasDefaultValue(2).IsRequired();
+        builder.Property(e => e.MaxAdvanceBookingDays).HasDefaultValue(30).IsRequired();
+        builder.Property(e => e.DeploymentMode).HasMaxLength(30).HasDefaultValue("SharedCloud").IsRequired();
+        builder.Property(e => e.IsClinicOnline).HasDefaultValue(true).IsRequired();
         builder.HasIndex(e => e.FeaturedScore);
         builder.HasIndex(e => e.JoinCode);
         builder.HasIndex(e => e.IsPublic);
@@ -128,8 +133,11 @@ public sealed class BookingDraftConfiguration : IEntityTypeConfiguration<Booking
         builder.HasKey(e => e.Id);
         builder.Property(e => e.ProviderName).HasMaxLength(200);
         builder.Property(e => e.PreferredTime).HasMaxLength(20);
+        builder.Property(e => e.AppointmentType).HasMaxLength(30).HasDefaultValue("InPerson").IsRequired();
         builder.Property(e => e.Reason).HasMaxLength(500);
+        builder.Property(e => e.ChiefComplaint).HasMaxLength(1000);
         builder.Property(e => e.Notes).HasMaxLength(1000);
+        builder.Property(e => e.TermsAccepted).HasDefaultValue(false).IsRequired();
         builder.Property(e => e.ShareFieldsJson).HasColumnType("text").IsRequired();
         builder.Property(e => e.ShareSections).HasConversion<string>().HasMaxLength(200);
         builder.Property(e => e.Status).HasConversion<string>().HasMaxLength(20);

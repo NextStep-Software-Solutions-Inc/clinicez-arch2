@@ -9,6 +9,7 @@ using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Handling;
+using ClinicEz.Shared.Licensing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -72,7 +73,8 @@ internal static class DirectoryInteropSyncHelper
         ApplicationDbContext dbContext,
         IInteropPublisher publisher,
         FacilitySettings settings,
-        CancellationToken ct)
+        CancellationToken ct,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         if (settings.PlatformVerificationStatus != PlatformVerificationStatus.Verified || !settings.IsDirectoryPublished)
         {
@@ -116,7 +118,8 @@ internal static class DirectoryInteropSyncHelper
             settings,
             clinicians,
             services,
-            schedules);
+            schedules,
+            licenseValidator);
 
         var from = ClinicParties.Clinic(settings.TenantId, settings.ClinicId.ToString());
         var to = new Party { Kind = PartyKind.ControlPlane, Service = InteropServices.Patient };

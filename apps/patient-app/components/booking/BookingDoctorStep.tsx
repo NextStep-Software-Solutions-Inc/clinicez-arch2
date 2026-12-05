@@ -1,135 +1,174 @@
-import React, { memo, useState, useMemo } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Image,
+  Animated,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type ViewStyle,
 } from 'react-native';
-import { AppIcon } from '../ui/Icon';
-import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
-import {
-  formatAvailabilitySummary,
-  resolveDefaultAffiliation,
-  resolveDoctorAffiliations,
-} from '../../services/search/directorySearchService';
+import { useAppTheme } from '../../contexts/ThemeContext';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { resolveDefaultAffiliation } from '../../services/search/directorySearchService';
 import type {
+  ClinicBookingCapabilitiesDto,
   DirectoryClinicDto,
   DirectoryDoctorDto,
 } from '../../services/api/homeApi';
+import Badge from '../ui/Badge';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
+import EmptyState from '../ui/EmptyState';
+import FilterChipBar, { type FilterChipItem } from '../ui/FilterChipBar';
+import { AppIcon } from '../ui/Icon';
+import { MotionCollapsible, MotionTransitionStage } from '../ui/Motion';
+import SearchBar from '../ui/SearchBar';
+import ThemedText from '../ui/ThemedText';
+import { SquircleThumb } from '../discovery/DetailUiParts';
+import BookingDoctorCard from './BookingDoctorCard';
+import BookingFacilityCard from './BookingFacilityCard';
+import {
+  getClinicDoctors,
+  resolveMembershipRestriction,
+  sortBookingDoctors,
+  type DoctorSortMode,
+} from './bookingUtils';
 
 export interface BookingDoctorStepProps {
   doctors: DirectoryDoctorDto[];
   clinics: DirectoryClinicDto[];
   selectedDoctorId?: string;
   selectedClinicId?: string;
+  canChooseAnyProvider?: boolean;
+  isClinicAssigned?: boolean;
+  clinicProviderCount?: number;
+  capabilities?: ClinicBookingCapabilitiesDto | null;
+  scrollY?: Animated.Value;
+  listBottomPadding?: number;
+  headerSlot?: React.ReactNode;
   onSelectDoctor: (doctor: DirectoryDoctorDto) => void;
+  onSelectAnyProvider?: (clinicId: string) => void;
   onSelectClinic?: (clinicId: string, doctor: DirectoryDoctorDto) => void;
+  onChangeLocation?: () => void;
   onViewClinicInfo?: (clinicId: string) => void;
   onViewAllHubs?: () => void;
-  onFilterSlidersPress?: () => void;
 }
 
-const NO_OP = () => {};
+const PROVIDER_PAGE_SIZE = 15;
 
-function extractDoctorInitials(name: string): string {
-  const clean = name.replace(/^Dr\.\s*/i, '').trim();
-  const parts = clean.split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'DR';
-  return parts
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() ?? '')
-    .join('');
-}
-
+/** Step 2 (`Provider`): Scoped to the selected facility, with Any Available Provider + clinic doctors. */
 function BookingDoctorStepComponent({
   doctors,
   clinics,
   selectedDoctorId,
   selectedClinicId,
+  canChooseAnyProvider = false,
+  isClinicAssigned = false,
+  clinicProviderCount = 0,
+  capabilities,
+  scrollY,
+  listBottomPadding,
+  headerSlot,
   onSelectDoctor,
+  onSelectAnyProvider,
   onSelectClinic,
+  onChangeLocation,
   onViewClinicInfo,
   onViewAllHubs,
-  onFilterSlidersPress = NO_OP,
 }: BookingDoctorStepProps) {
-  const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
+  const { colors, radii, shadows, sizes, spacing } = useAppTheme();
+  const { isDesktop, isCompact } = useBreakpoint();
+  const ringClearance = spacing.xs + spacing.xxs;
+  const listRef = useRef<any>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedSpecialty, setSelectedSpecialty] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<'availability' | 'name'>('availability');
+  const [selectedSpecialty, setSelectedSpecialty] = useState('all');
+  const [sortBy, setSortBy] = useState<DoctorSortMode>('availability');
+  const [filterDirection, setFilterDirection] = useState<-1 | 0 | 1>(0);
+  const [visibleCount, setVisibleCount] = useState(PROVIDER_PAGE_SIZE);
 
-  const specialties = useMemo(() => {
+  const clinicDoctors = useMemo(
+    () => (selectedClinicId ? getClinicDoctors(selectedClinicId, doctors) : doctors),
+    [doctors, selectedClinicId],
+  );
+
+  useEffect(() => {
+    setVisibleCount(PROVIDER_PAGE_SIZE);
+  }, [searchQuery, selectedSpecialty, sortBy, clinicDoctors.length]);
+
+  const specialtyItems = useMemo<FilterChipItem[]>(() => {
     const map = new Map<string, number>();
-    doctors.forEach((d) => {
-      const spec = d.specialty || 'General Practice';
+    clinicDoctors.forEach((doc) => {
+      const affSpec = selectedClinicId
+        ? doc.affiliations?.find((a) => a.clinicId === selectedClinicId)?.localSpecialty
+        : undefined;
+      const spec = affSpec || doc.specialty || 'General Practice';
       map.set(spec, (map.get(spec) || 0) + 1);
     });
-
-    const items: Array<{ id: string; label: string; count: number }> = [
-      { id: 'all', label: `All Specialists (${doctors.length})`, count: doctors.length },
+    const list: FilterChipItem[] = [
+      { key: 'all', label: 'All Specialists', count: clinicDoctors.length },
     ];
     map.forEach((count, spec) => {
-      items.push({ id: spec, label: `${spec} (${count})`, count });
+      list.push({ key: spec, label: spec, count });
     });
-    return items;
-  }, [doctors]);
+    return list;
+  }, [clinicDoctors, selectedClinicId]);
+
+  const clinicsById = useMemo(() => {
+    const map = new Map<string, DirectoryClinicDto>();
+    clinics.forEach((c) => map.set(c.id, c));
+    return map;
+  }, [clinics]);
 
   const filteredDoctors = useMemo(() => {
-    let result = doctors;
-
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
+    let result = clinicDoctors;
+    const trimmed = searchQuery.trim().toLowerCase();
+    if (trimmed) {
       result = result.filter(
         (d) =>
-          d.name.toLowerCase().includes(q) ||
-          d.specialty.toLowerCase().includes(q) ||
-          d.clinicName.toLowerCase().includes(q) ||
-          (d.clinicAddress ?? '').toLowerCase().includes(q) ||
+          d.name.toLowerCase().includes(trimmed) ||
+          d.specialty.toLowerCase().includes(trimmed) ||
+          d.clinicName.toLowerCase().includes(trimmed) ||
+          (d.clinicAddress ?? '').toLowerCase().includes(trimmed) ||
           Boolean(
             d.affiliations?.some(
               (a) =>
-                a.clinicName.toLowerCase().includes(q) ||
-                (a.clinicAddress ?? '').toLowerCase().includes(q) ||
-                a.localSpecialty.toLowerCase().includes(q),
+                a.clinicName.toLowerCase().includes(trimmed) ||
+                (a.clinicAddress ?? '').toLowerCase().includes(trimmed) ||
+                a.localSpecialty.toLowerCase().includes(trimmed),
             ),
           ),
       );
     }
-
     if (selectedSpecialty !== 'all') {
-      result = result.filter((d) => (d.specialty || 'General Practice') === selectedSpecialty);
-    }
-
-    if (sortBy === 'availability') {
-      result = [...result].sort((a, b) => {
-        if (a.isVerified !== b.isVerified) return a.isVerified ? -1 : 1;
-        if (a.clinicSupportsAppointments !== b.clinicSupportsAppointments) {
-          return a.clinicSupportsAppointments ? -1 : 1;
-        }
-        if (a.nextAvailableAt && !b.nextAvailableAt) return -1;
-        if (!a.nextAvailableAt && b.nextAvailableAt) return 1;
-        return a.name.localeCompare(b.name);
+      result = result.filter((d) => {
+        const affSpec = selectedClinicId
+          ? d.affiliations?.find((a) => a.clinicId === selectedClinicId)?.localSpecialty
+          : undefined;
+        return (affSpec || d.specialty || 'General Practice') === selectedSpecialty;
       });
-    } else {
-      result = [...result].sort((a, b) => a.name.localeCompare(b.name));
     }
+    return sortBookingDoctors(result, sortBy, clinicsById);
+  }, [clinicDoctors, clinicsById, searchQuery, selectedClinicId, selectedSpecialty, sortBy]);
 
-    return result;
-  }, [doctors, searchQuery, selectedSpecialty, sortBy]);
+  const paginatedDoctors = useMemo(
+    () => filteredDoctors.slice(0, visibleCount),
+    [filteredDoctors, visibleCount],
+  );
+  const remainingCount = Math.max(0, filteredDoctors.length - paginatedDoctors.length);
+  const nextBatchSize = Math.min(PROVIDER_PAGE_SIZE, remainingCount);
 
   const selectedDoctor = useMemo(
     () =>
-      doctors.find(
-        (d) =>
-          d.id === selectedDoctorId ||
-          d.practitionerId === selectedDoctorId ||
-          Boolean(d.affiliations?.some((a) => a.providerId === selectedDoctorId)),
-      ) ??
-      doctors[0] ??
-      null,
+      selectedDoctorId
+        ? doctors.find(
+            (d) =>
+              d.id === selectedDoctorId ||
+              d.practitionerId === selectedDoctorId ||
+              Boolean(d.affiliations?.some((a) => a.providerId === selectedDoctorId)),
+          ) ?? null
+        : null,
     [doctors, selectedDoctorId],
   );
 
@@ -138,8 +177,8 @@ function BookingDoctorStepComponent({
     [selectedClinicId, selectedDoctor],
   );
 
-  const selectedClinic = useMemo(() => {
-    const targetClinicId = selectedAffiliation?.clinicId ?? selectedDoctor?.clinicId;
+  const selectedClinic = useMemo<DirectoryClinicDto | null>(() => {
+    const targetClinicId = selectedClinicId ?? selectedAffiliation?.clinicId ?? selectedDoctor?.clinicId;
     if (!targetClinicId) return clinics[0] ?? null;
     const matched = clinics.find((c) => c.id === targetClinicId);
     if (matched) return matched;
@@ -163,975 +202,545 @@ function BookingDoctorStepComponent({
         nextAvailableAt: selectedAffiliation.nextAvailableAt,
         nextAvailableLabel: selectedAffiliation.nextAvailableLabel,
         tags: [],
-      } satisfies DirectoryClinicDto;
+      };
     }
     return clinics[0] ?? null;
   }, [clinics, selectedAffiliation, selectedDoctor]);
 
-  return (
-    <View style={styles.container}>
-      {/* Search Input Bar */}
-      <View
-        style={[
-          styles.searchBox,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.borderSubtle,
-            borderRadius: radii.full,
-            paddingHorizontal: spacing.md,
-            paddingVertical: Platform.OS === 'ios' ? 10 : 8,
-          },
-          elevation.card,
-        ]}
-      >
-        <AppIcon name="search" size={18} color={colors.mutedText} />
-        <TextInput
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          placeholder="Search doctor, specialty, or clinic..."
-          placeholderTextColor={colors.mutedText}
-          style={[
-            styles.searchInput,
-            typography.bodyMd,
-            { color: colors.navyText, marginLeft: spacing.sm },
-          ]}
-          returnKeyType="search"
-          accessibilityLabel="Search doctor, specialty, or clinic"
-        />
-        {searchQuery.length > 0 ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Clear search"
-            onPress={() => setSearchQuery('')}
-            hitSlop={8}
-          >
-            <AppIcon name="close" size={16} color={colors.mutedText} />
-          </Pressable>
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Filter options"
-            onPress={onFilterSlidersPress}
-            hitSlop={8}
-          >
-            <AppIcon name="sliders" size={18} color={colors.navyText} />
-          </Pressable>
-        )}
-      </View>
+  const membershipRestriction = useMemo(
+    () => resolveMembershipRestriction(selectedClinic, capabilities, selectedClinic?.id),
+    [capabilities, selectedClinic],
+  );
+  const isClinicOffline =
+    capabilities && selectedClinic && capabilities.clinicId === selectedClinic.id
+      ? !capabilities.isClinicOnline
+      : selectedClinic?.isClinicOnline === false;
 
-      {/* Specialties Horizontal Pills */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={[
-          styles.specialtyRow,
-          { gap: spacing.sm, paddingTop: spacing.md },
-        ]}
-      >
-        {specialties.map((item) => {
-          const isActive = selectedSpecialty === item.id;
-          return (
-            <Pressable
-              key={item.id}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: isActive }}
-              onPress={() => setSelectedSpecialty(item.id)}
-              style={({ pressed }) => [
-                styles.specialtyPill,
-                {
-                  borderRadius: radii.full,
-                  paddingHorizontal: spacing.md,
-                  paddingVertical: spacing.sm,
-                  backgroundColor: isActive ? colors.primary : colors.surfaceLow,
-                  borderColor: isActive ? colors.primary : colors.surfaceLow,
-                  opacity: pressed ? 0.85 : 1,
-                },
-              ]}
-            >
-              {isActive ? (
-                <View style={{ marginRight: spacing.xs }}>
-                  <AppIcon name="checkCircle" size={14} color={colors.onPrimary} />
+  const showMembershipNotice = Boolean(membershipRestriction.isRestricted && selectedClinic);
+
+  const prerequisiteNotice = (
+    <MotionCollapsible expanded={showMembershipNotice}>
+      {selectedClinic ? (
+        <Card
+          padding="md"
+          style={{
+            marginBottom: spacing.md,
+            backgroundColor: colors.warningBg,
+            borderColor: colors.warningBorder,
+          }}
+        >
+          <View style={[styles.sectionHeaderRow, { gap: spacing.sm, alignItems: 'flex-start' }]}>
+            <AppIcon
+              name={membershipRestriction.membershipStatus === 'Pending' ? 'clock' : 'lock'}
+              size={18}
+              color="warningText"
+            />
+            <View style={styles.primaryCol}>
+              <ThemedText variant="bodyBold" color="warningText">
+                {membershipRestriction.membershipStatus === 'Pending'
+                  ? 'Clinic Membership Pending Approval'
+                  : 'Clinic Membership Required'}
+              </ThemedText>
+              <ThemedText variant="small" color="warningText" style={{ marginTop: spacing.xxs }}>
+                {membershipRestriction.reason}
+              </ThemedText>
+              {onViewClinicInfo ? (
+                <View style={{ marginTop: spacing.sm, alignSelf: 'flex-start' }}>
+                  <Button
+                    label="View Clinic & Join"
+                    variant="secondary"
+                    size="sm"
+                    shape="pill"
+                    iconRight="arrowRight"
+                    onPress={() => onViewClinicInfo(selectedClinic.id)}
+                  />
                 </View>
               ) : null}
-              <Text
-                style={[
-                  typography.labelMd,
-                  {
-                    color: isActive ? colors.onPrimary : colors.navyText,
-                  },
-                ]}
-              >
-                {item.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+            </View>
+          </View>
+        </Card>
+      ) : null}
+    </MotionCollapsible>
+  );
 
-      {/* Recommended Providers Header & Sort */}
-      <View style={[styles.sectionHeaderRow, { marginTop: spacing.xl, marginBottom: spacing.md }]}>
-        <View style={styles.sectionTitleWithDot}>
-          <View
-            style={[
-              styles.sectionDot,
-              { borderRadius: radii.full, backgroundColor: colors.emeraldDot },
-            ]}
+  const handleSelectSpecialty = (nextKey: string) => {
+    const prevIdx = specialtyItems.findIndex((i) => i.key === selectedSpecialty);
+    const nextIdx = specialtyItems.findIndex((i) => i.key === nextKey);
+    setFilterDirection(
+      prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx ? (nextIdx > prevIdx ? 1 : -1) : 0,
+    );
+    setSelectedSpecialty(nextKey);
+    listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
+  };
+
+  const handleScroll = useMemo(
+    () =>
+      scrollY
+        ? Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
+            useNativeDriver: false,
+          })
+        : (_e: NativeSyntheticEvent<NativeScrollEvent>) => {},
+    [scrollY],
+  );
+
+  const facilitySection = selectedClinic ? (
+    <View style={{ gap: spacing.md }}>
+      <View style={styles.sectionHeaderRow}>
+        <ThemedText variant="h3" color="text" truncate style={styles.sectionHeading}>
+          Selected Facility
+        </ThemedText>
+
+        {onViewAllHubs ? (
+          <Button
+            label="All Network Hubs"
+            variant="ghost"
+            size="sm"
+            accessibilityLabel="View all network hubs"
+            onPress={onViewAllHubs}
+            style={styles.headerActionBtn}
           />
-          <Text style={[typography.overline, { color: colors.navyText }]}>
-            RECOMMENDED PROVIDERS
-          </Text>
-        </View>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Change provider sort order"
-          onPress={() =>
-            setSortBy((prev) => (prev === 'availability' ? 'name' : 'availability'))
-          }
-          style={styles.sortButton}
-        >
-          <Text style={[typography.bodySm, { color: colors.mutedText }]}>
-            Sort:{' '}
-          </Text>
-          <Text style={[typography.labelSm, { color: colors.primary, marginRight: spacing.xxs }]}>
-            {sortBy === 'availability' ? 'Availability' : 'Name'}
-          </Text>
-          <AppIcon name="chevronDown" size={14} color={colors.primary} />
-        </Pressable>
+        ) : null}
       </View>
 
-      {/* Doctors List / Empty States */}
-      {doctors.length === 0 ? (
-        <View
-          style={[
-            styles.emptyCard,
+      <BookingFacilityCard
+        clinic={selectedClinic}
+        isClinicOffline={isClinicOffline}
+        showOfflineBadge={!isDesktop}
+        unavailableReason={
+          capabilities?.clinicId === selectedClinic.id ? capabilities.unavailableReason : null
+        }
+        onViewClinicInfo={onViewClinicInfo}
+      />
+    </View>
+  ) : null;
+
+  const anyProviderOptionCard =
+    canChooseAnyProvider && selectedClinic && onSelectAnyProvider ? (
+      <Pressable
+        testID="booking-any-provider-card"
+        accessibilityRole="radio"
+        accessibilityState={{ checked: isClinicAssigned }}
+        accessibilityLabel={`Any available provider, no preference, at ${selectedClinic.name}`}
+        onPress={() => onSelectAnyProvider(selectedClinic.id)}
+        style={(state) => {
+          const s = state as { pressed: boolean; hovered?: boolean; focused?: boolean };
+          return [
+            styles.anyProviderCard,
+            isClinicAssigned ? shadows.sm : null,
             {
-              backgroundColor: colors.surface,
-              borderColor: colors.borderSubtle,
+              backgroundColor: isClinicAssigned ? colors.primarySubtle : colors.surfaceSubtle,
+              borderColor: isClinicAssigned
+                ? colors.primary
+                : s.hovered
+                  ? colors.borderDark
+                  : colors.border,
+              borderWidth: 1.5,
+              borderStyle: isClinicAssigned ? 'solid' : 'dashed',
               borderRadius: radii.xl,
-              padding: spacing.xl,
+              padding: spacing.lg,
+              marginBottom: spacing.md,
+              opacity: s.pressed ? 0.92 : 1,
             },
-            elevation.card,
-          ]}
-        >
+            Platform.OS === 'web'
+              ? ({
+                  cursor: 'pointer',
+                  outlineStyle: 'none',
+                  transition: 'all 140ms ease',
+                } as unknown as ViewStyle)
+              : null,
+          ];
+        }}
+      >
+        <View style={[styles.anyProviderRow, { gap: spacing.md }]}>
           <View
             style={[
-              styles.emptyIconCircle,
-              { backgroundColor: colors.surfaceLow, borderRadius: radii.full },
-            ]}
-          >
-            <AppIcon name="calendarX" size={24} color={colors.primary} />
-          </View>
-          <Text
-            style={[
-              typography.cardTitle,
-              { color: colors.navyText, marginTop: spacing.md, textAlign: 'center' },
-            ]}
-          >
-            No providers available yet
-          </Text>
-          <Text
-            style={[
-              typography.bodyMd,
-              { color: colors.mutedText, marginTop: spacing.xs, textAlign: 'center' },
-            ]}
-          >
-            Explore partner clinics in your care network to find specialists with online booking.
-          </Text>
-          {onViewAllHubs ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Explore Clinics"
-              onPress={onViewAllHubs}
-              style={({ pressed }) => [
-                styles.emptyActionBtn,
-                {
-                  backgroundColor: colors.primary,
-                  borderRadius: radii.full,
-                  paddingHorizontal: spacing.lg,
-                  paddingVertical: spacing.sm + 2,
-                  marginTop: spacing.md,
-                  opacity: pressed ? 0.85 : 1,
-                },
-              ]}
-            >
-              <Text style={[typography.labelMd, { color: colors.onPrimary }]}>
-                Explore Clinics
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : filteredDoctors.length === 0 ? (
-        <View
-          style={[
-            styles.emptyCard,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.borderSubtle,
-              borderRadius: radii.xl,
-              padding: spacing.xl,
-            },
-          ]}
-        >
-          <Text style={[typography.cardTitle, { color: colors.navyText, textAlign: 'center' }]}>
-            No matching specialists found
-          </Text>
-          <Text
-            style={[
-              typography.bodyMd,
-              { color: colors.mutedText, marginTop: spacing.xs, textAlign: 'center' },
-            ]}
-          >
-            Try adjusting your search query or selecting All Specialists.
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Reset filters"
-            onPress={() => {
-              setSearchQuery('');
-              setSelectedSpecialty('all');
-            }}
-            style={({ pressed }) => [
-              styles.emptyActionBtn,
+              styles.noPrefIconBox,
               {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.full,
-                paddingHorizontal: spacing.lg,
-                paddingVertical: spacing.sm + 2,
-                marginTop: spacing.md,
-                opacity: pressed ? 0.85 : 1,
+                borderRadius: radii.lg,
+                backgroundColor: isClinicAssigned ? colors.primary : colors.card,
+                borderColor: isClinicAssigned ? colors.primary : colors.border,
+                borderWidth: sizes.borderWidth,
               },
             ]}
           >
-            <Text style={[typography.labelMd, { color: colors.primary }]}>
-              Reset Filters
-            </Text>
-          </Pressable>
-        </View>
-      ) : (
-        <View style={{ gap: spacing.md }}>
-          {filteredDoctors.map((doctor) => {
-            const isSelected = doctor.id === (selectedDoctor?.id ?? selectedDoctorId);
-            const affiliations = resolveDoctorAffiliations(doctor);
-            const activeAffiliation = isSelected
-              ? resolveDefaultAffiliation(doctor, selectedClinicId)
-              : resolveDefaultAffiliation(doctor);
-            const activeClinicName = activeAffiliation?.clinicName ?? doctor.clinicName;
-            const activeClinicAddress =
-              activeAffiliation?.clinicAddress ?? doctor.clinicAddress;
-            const activeSpecialty = activeAffiliation?.localSpecialty || doctor.specialty;
-            const activeSupportsAppointments = activeAffiliation
-              ? activeAffiliation.supportsAppointments
-              : doctor.clinicSupportsAppointments;
-            const activeNextLabel =
-              activeAffiliation?.nextAvailableLabel || doctor.nextAvailableLabel;
-            const activeNextAt = activeAffiliation
-              ? activeAffiliation.nextAvailableAt
-              : doctor.nextAvailableAt;
-            const scheduleSummary = formatAvailabilitySummary(
-              activeAffiliation?.availabilities,
-            );
-            const isTelehealth = doctor.tags.some((t) =>
-              t.toLowerCase().includes('telehealth'),
-            );
-            const locationLabel = activeClinicAddress
-              ? `${activeClinicName} • ${activeClinicAddress}`
-              : activeClinicName;
+            <AppIcon
+              name="users"
+              size={20}
+              color={isClinicAssigned ? 'onPrimary' : 'textSecondary'}
+            />
+          </View>
 
-            return (
-              <Pressable
-                key={doctor.id}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: isSelected }}
-                accessibilityLabel={`Select doctor ${doctor.name}`}
-                onPress={() => onSelectDoctor(doctor)}
-                style={({ pressed }) => [
-                  styles.doctorCard,
-                  {
-                    backgroundColor: isSelected ? colors.welcomeSurface : colors.surface,
-                    borderColor: isSelected ? colors.primary : colors.borderSubtle,
-                    borderWidth: isSelected ? 1.5 : 1,
-                    borderRadius: radii.xl,
-                    padding: spacing.base,
-                    opacity: pressed ? 0.92 : 1,
-                  },
-                  elevation.card,
-                ]}
-              >
-                <View style={styles.doctorHeaderRow}>
-                  <View style={styles.avatarContainer}>
-                    {doctor.avatarUrl ? (
-                      <Image
-                        source={{ uri: doctor.avatarUrl }}
-                        style={[styles.avatar, { borderRadius: radii.full }]}
-                      />
-                    ) : (
-                      <View
-                        style={[
-                          styles.avatarPlaceholder,
-                          {
-                            borderRadius: radii.full,
-                            backgroundColor: colors.mintSoftBg,
-                          },
-                        ]}
-                      >
-                        <Text style={[typography.cardTitle, { color: colors.primaryDeep }]}>
-                          {extractDoctorInitials(doctor.name)}
-                        </Text>
-                      </View>
-                    )}
+          <View style={styles.primaryCol}>
+            <View style={[styles.noPrefTitleRow, { gap: spacing.xs }]}>
+              <ThemedText variant="h3" color="text" truncate style={styles.sectionHeading}>
+                Any Available Provider
+              </ThemedText>
+            </View>
+            <ThemedText variant="small" color="textSecondary" style={{ marginTop: spacing.xxs }}>
+              No preferred doctor — let {selectedClinic.name} ({clinicProviderCount} doctors) assign an available clinician and time slot for your preferred date.
+            </ThemedText>
+          </View>
 
-                    <View
-                      style={[
-                        styles.onlineStatusDot,
-                        {
-                          backgroundColor: activeSupportsAppointments
-                            ? colors.emeraldDot
-                            : colors.amberText,
-                          borderColor: colors.surface,
-                          borderRadius: radii.full,
-                        },
-                      ]}
-                    />
-                  </View>
-
-                  <View style={styles.doctorInfoCol}>
-                    <View style={styles.doctorNameRow}>
-                      <Text
-                        style={[
-                          typography.cardTitle,
-                          { color: colors.navyText, flexShrink: 1 },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {doctor.name}
-                      </Text>
-                      {doctor.isVerified ? (
-                        <View style={{ marginLeft: spacing.xs }}>
-                          <AppIcon name="badgeCheck" size={16} color={colors.primary} />
-                        </View>
-                      ) : null}
-                    </View>
-
-                    <Text
-                      style={[
-                        typography.bodyMedium,
-                        {
-                          color: isSelected ? colors.primary : colors.bodyText,
-                          marginTop: spacing.xxs,
-                        },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {activeSpecialty}
-                    </Text>
-
-                    {doctor.professionalLicenseNo ? (
-                      <Text
-                        style={[
-                          typography.bodySm,
-                          { color: colors.mutedText, marginTop: spacing.xxs },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        License #{doctor.professionalLicenseNo}
-                      </Text>
-                    ) : null}
-                  </View>
-
-                  <View
-                    style={[
-                      styles.radioCircle,
-                      {
-                        borderRadius: radii.full,
-                        backgroundColor: isSelected ? colors.primary : colors.surfaceLow,
-                        borderColor: isSelected ? colors.primary : colors.border,
-                      },
-                    ]}
-                  >
-                    {isSelected ? (
-                      <AppIcon name="check" size={13} color={colors.onPrimary} strokeWidth={2.5} />
-                    ) : null}
-                  </View>
-                </View>
-
-                <View style={[styles.locationRow, { marginTop: spacing.sm }]}>
-                  <AppIcon
-                    name={isTelehealth ? 'video' : 'location'}
-                    size={14}
-                    color={colors.mutedText}
-                  />
-                  <Text
-                    style={[
-                      typography.bodySm,
-                      { color: colors.mutedText, marginLeft: spacing.xs, flex: 1 },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {locationLabel}
-                  </Text>
-                </View>
-
-                {scheduleSummary ? (
-                  <Text
-                    style={[
-                      typography.bodySm,
-                      { color: colors.mutedText, marginTop: spacing.xxs },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    Schedule: {scheduleSummary}
-                  </Text>
-                ) : null}
-
-                {/* Multi-clinic Selector */}
-                {affiliations.length > 1 ? (
-                  <View style={{ marginTop: spacing.sm, gap: spacing.xs }}>
-                    <Text style={[typography.labelSm, { color: colors.mutedText }]}>
-                      Clinic locations ({affiliations.length})
-                    </Text>
-                    <View style={[styles.badgesRow, { gap: spacing.xs }]}>
-                      {affiliations.map((aff) => {
-                        const isClinicChecked = activeAffiliation?.clinicId === aff.clinicId;
-                        return (
-                          <Pressable
-                            key={`${aff.clinicId}-${aff.providerId ?? 'primary'}`}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected: isClinicChecked }}
-                            onPress={(e) => {
-                              e.stopPropagation?.();
-                              if (onSelectClinic) {
-                                onSelectClinic(aff.clinicId, doctor);
-                              } else {
-                                onSelectDoctor(doctor);
-                              }
-                            }}
-                            style={[
-                              styles.clinicSelectorChip,
-                              {
-                                backgroundColor: isClinicChecked
-                                  ? colors.mintBadgeBg
-                                  : colors.surfaceLow,
-                                borderColor: isClinicChecked ? colors.primary : colors.border,
-                                borderRadius: radii.lg,
-                                paddingHorizontal: spacing.sm,
-                                paddingVertical: spacing.xs,
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                typography.labelSm,
-                                {
-                                  color: isClinicChecked ? colors.primary : colors.navyText,
-                                },
-                              ]}
-                              numberOfLines={1}
-                            >
-                              {aff.clinicName}
-                            </Text>
-                            {!aff.supportsAppointments ? (
-                              <Text
-                                style={[
-                                  typography.labelSm,
-                                  { color: colors.amberText, marginLeft: spacing.xs },
-                                ]}
-                              >
-                                Booking Paused
-                              </Text>
-                            ) : null}
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </View>
-                ) : null}
-
-                <View style={[styles.badgesRow, { marginTop: spacing.sm, gap: spacing.sm }]}>
-                  <View
-                    style={[
-                      styles.tagBadge,
-                      {
-                        backgroundColor: colors.surfaceLow,
-                        borderRadius: radii.full,
-                        paddingHorizontal: spacing.sm + 2,
-                        paddingVertical: spacing.xxs + 2,
-                      },
-                    ]}
-                  >
-                    <AppIcon
-                      name={isTelehealth ? 'video' : 'stethoscope'}
-                      size={12}
-                      color={isTelehealth ? colors.navyText : colors.primary}
-                    />
-                    <Text
-                      style={[
-                        typography.labelSm,
-                        {
-                          color: isTelehealth ? colors.navyText : colors.primary,
-                          marginLeft: spacing.xxs + 2,
-                        },
-                      ]}
-                    >
-                      {isTelehealth ? 'Telehealth' : 'In Person'}
-                    </Text>
-                  </View>
-
-                  <View
-                    style={[
-                      styles.tagBadge,
-                      {
-                        backgroundColor: !activeSupportsAppointments
-                          ? colors.amberSoftBg
-                          : activeNextAt
-                            ? colors.mintBadgeBg
-                            : colors.surfaceLow,
-                        borderRadius: radii.full,
-                        paddingHorizontal: spacing.sm + 2,
-                        paddingVertical: spacing.xxs + 2,
-                      },
-                    ]}
-                  >
-                    <AppIcon
-                      name={
-                        !activeSupportsAppointments
-                          ? 'alert'
-                          : activeNextAt
-                            ? 'zap'
-                            : 'calendar'
-                      }
-                      size={12}
-                      color={!activeSupportsAppointments ? colors.amberText : colors.primary}
-                    />
-                    <Text
-                      style={[
-                        typography.labelSm,
-                        {
-                          color: !activeSupportsAppointments ? colors.amberText : colors.primary,
-                          marginLeft: spacing.xxs + 2,
-                        },
-                      ]}
-                    >
-                      {!activeSupportsAppointments
-                        ? 'Booking Paused'
-                        : activeNextLabel || 'Schedule online'}
-                    </Text>
-                  </View>
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
-
-      {/* Selected Facility Location Card */}
-      {selectedClinic ? (
-        <View style={{ marginTop: spacing.xxl }}>
-          <View style={[styles.sectionHeaderRow, { marginBottom: spacing.md }]}>
-            <View style={styles.sectionTitleWithDot}>
+          <View
+            style={[
+              styles.radioCircle,
+              {
+                borderRadius: radii.full,
+                backgroundColor: isClinicAssigned ? colors.primary : colors.surfaceSubtle,
+                borderColor: isClinicAssigned ? colors.primary : colors.borderDark,
+                borderWidth: sizes.borderWidth,
+              },
+            ]}
+          >
+            {isClinicAssigned ? (
               <View
                 style={[
-                  styles.sectionDot,
-                  { borderRadius: radii.full, backgroundColor: colors.emeraldDot },
+                  styles.radioDot,
+                  { backgroundColor: colors.onPrimary, borderRadius: radii.full },
                 ]}
               />
-              <Text style={[typography.overline, { color: colors.navyText }]}>
-                SELECTED FACILITY LOCATION
-              </Text>
-            </View>
-
-            <Pressable
-              accessibilityRole="link"
-              accessibilityLabel="View all network hubs"
-              onPress={onViewAllHubs}
-            >
-              <Text style={[typography.labelSm, { color: colors.primary }]}>
-                All Network Hubs
-              </Text>
-            </Pressable>
-          </View>
-
-          <View
-            style={[
-              styles.facilityCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.borderSubtle,
-                borderRadius: radii.xl,
-                overflow: 'hidden',
-              },
-              elevation.card,
-            ]}
-          >
-            <View style={[styles.facilityBanner, { backgroundColor: colors.primaryDeep }]}>
-              {selectedClinic.coverImageUrl ? (
-                <>
-                  <Image
-                    source={{ uri: selectedClinic.coverImageUrl }}
-                    style={StyleSheet.absoluteFill}
-                    resizeMode="cover"
-                  />
-                  <View
-                    style={[
-                      StyleSheet.absoluteFill,
-                      { backgroundColor: colors.backdropScrim },
-                    ]}
-                  />
-                </>
-              ) : null}
-
-              <View style={[styles.facilityBannerTopRow, { gap: spacing.sm }]}>
-                <View
-                  style={[
-                    styles.openBadge,
-                    {
-                      backgroundColor: colors.surface,
-                      borderRadius: radii.full,
-                      paddingHorizontal: spacing.sm + 2,
-                      paddingVertical: spacing.xxs + 2,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.sectionDot,
-                      {
-                        borderRadius: radii.full,
-                        backgroundColor: selectedClinic.isOpenNow
-                          ? colors.emeraldDot
-                          : colors.mutedText,
-                      },
-                    ]}
-                  />
-                  <Text
-                    style={[
-                      typography.labelSm,
-                      { color: colors.navyText, marginLeft: spacing.xs },
-                    ]}
-                  >
-                    {selectedClinic.openStatusLabel}
-                  </Text>
-                </View>
-
-                {!selectedClinic.supportsAppointments ? (
-                  <View
-                    style={[
-                      styles.openBadge,
-                      {
-                        backgroundColor: colors.amberSoftBg,
-                        borderRadius: radii.full,
-                        paddingHorizontal: spacing.sm + 2,
-                        paddingVertical: spacing.xxs + 2,
-                      },
-                    ]}
-                  >
-                    <AppIcon name="alert" size={12} color={colors.amberText} />
-                    <Text
-                      style={[
-                        typography.labelSm,
-                        { color: colors.amberText, marginLeft: spacing.xs },
-                      ]}
-                    >
-                      Booking Paused
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-
-              <View style={{ marginTop: spacing.lg }}>
-                <Text
-                  style={[typography.headlineSm, { color: colors.onPrimary }]}
-                  numberOfLines={1}
-                >
-                  {selectedClinic.name}
-                </Text>
-                {selectedClinic.address ? (
-                  <Text
-                    style={[
-                      typography.bodySm,
-                      { color: colors.healthPassMuted, marginTop: spacing.xxs },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {selectedClinic.address}
-                  </Text>
-                ) : null}
-                {selectedClinic.operatingHours ? (
-                  <Text
-                    style={[
-                      typography.bodySm,
-                      { color: colors.healthPassMuted, marginTop: spacing.xxs },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    Hours: {selectedClinic.operatingHours}
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-
-            {/* Facility Attributes + View Info CTA */}
-            <View
-              style={[
-                styles.facilityAmenitiesRow,
-                { padding: spacing.base, backgroundColor: colors.surface },
-              ]}
-            >
-              <View style={styles.amenityItem}>
-                <AppIcon
-                  name={selectedClinic.supportsAppointments ? 'calendarCheck' : 'alert'}
-                  size={16}
-                  color={selectedClinic.supportsAppointments ? colors.primary : colors.amberText}
-                />
-                <View style={{ marginLeft: spacing.xs }}>
-                  <Text style={[typography.labelSm, { color: colors.navyText }]}>
-                    {selectedClinic.supportsAppointments ? 'Online' : 'Booking'}
-                  </Text>
-                  <Text
-                    style={[
-                      typography.bodySm,
-                      {
-                        color: selectedClinic.supportsAppointments
-                          ? colors.mutedText
-                          : colors.amberText,
-                      },
-                    ]}
-                  >
-                    {selectedClinic.supportsAppointments ? 'Booking' : 'Paused'}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.amenityItem}>
-                <AppIcon name="shieldCheck" size={16} color={colors.primary} />
-                <View style={{ marginLeft: spacing.xs }}>
-                  <Text style={[typography.labelSm, { color: colors.navyText }]}>
-                    {selectedClinic.isPublic ? 'Open' : 'Partner'}
-                  </Text>
-                  <Text style={[typography.bodySm, { color: colors.mutedText }]}>
-                    Network
-                  </Text>
-                </View>
-              </View>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="View facility information"
-                onPress={() => onViewClinicInfo?.(selectedClinic.id)}
-                style={({ pressed }) => [
-                  styles.viewInfoBtn,
-                  {
-                    backgroundColor: colors.surfaceLow,
-                    borderRadius: radii.full,
-                    paddingHorizontal: spacing.md,
-                    paddingVertical: spacing.sm,
-                    opacity: pressed ? 0.85 : 1,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    typography.labelMd,
-                    { color: colors.primary, marginRight: spacing.xxs },
-                  ]}
-                >
-                  View Info
-                </Text>
-                <AppIcon name="arrowRight" size={14} color={colors.primary} />
-              </Pressable>
-            </View>
+            ) : null}
           </View>
         </View>
-      ) : null}
+      </Pressable>
+    ) : null;
 
-      {/* Rescheduling Policy Callout */}
+  const listHeaderNode = (
+    <View style={styles.listHeaderPad}>
       <View
         style={[
-          styles.policyBox,
+          styles.sectionHeaderRow,
           {
-            backgroundColor: colors.surfaceLow,
-            borderRadius: radii.lg,
-            padding: spacing.base,
-            marginTop: spacing.xl,
-            gap: spacing.sm,
+            marginBottom: spacing.md,
+            paddingVertical: spacing.xxs,
           },
         ]}
       >
-        <View
-          style={[
-            styles.policyIconBadge,
-            { backgroundColor: colors.surface, borderRadius: radii.full },
-          ]}
-        >
-          <AppIcon name="shieldCheck" size={16} color={colors.primary} />
-        </View>
-        <Text style={[typography.bodySm, { color: colors.bodyText, flex: 1 }]}>
-          <Text style={{ color: colors.navyText, fontWeight: '700' }}>
-            No-Hassle Rescheduling:{' '}
-          </Text>
-          Cancel or modify your timeslot up to 2 hours before with zero penalty.
-        </Text>
+        <ThemedText variant="h3" color="text" style={styles.sectionHeading}>
+          Recommended Providers
+        </ThemedText>
+
+        {filteredDoctors.length > 1 ? (
+          <Button
+            label={sortBy === 'availability' ? 'Sort: Availability' : 'Sort: Name'}
+            variant={sortBy === 'name' ? 'secondary' : 'outline'}
+            size="sm"
+            shape="pill"
+            icon="sort"
+            accessibilityLabel="Change provider sort order"
+            accessibilityState={{ selected: sortBy === 'name' }}
+            onPress={() => {
+              setFilterDirection(0);
+              setSortBy((prev) => (prev === 'availability' ? 'name' : 'availability'));
+              listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
+            }}
+            style={styles.headerActionBtn}
+          />
+        ) : null}
       </View>
+
+      {anyProviderOptionCard}
+    </View>
+  );
+
+  const listFooterNode =
+    remainingCount > 0 ? (
+      <View style={{ marginTop: spacing.xs }}>
+        <Button
+          label={`Show ${nextBatchSize} more (${remainingCount} left)`}
+          variant="outline"
+          size="md"
+          shape="pill"
+          fullWidth
+          accessibilityLabel={`Show ${nextBatchSize} more providers`}
+          onPress={() => setVisibleCount((prev) => prev + PROVIDER_PAGE_SIZE)}
+        />
+      </View>
+    ) : null;
+
+  const emptyNode =
+    clinicDoctors.length === 0 ? (
+      <EmptyState
+        centered
+        icon="calendarX"
+        title="No providers available yet"
+        message="Explore partner clinics in your care network to find specialists with online booking."
+        actionLabel={onViewAllHubs ? 'Explore Clinics' : undefined}
+        onActionPress={onViewAllHubs}
+      />
+    ) : (
+      <EmptyState
+        centered
+        icon="search"
+        title="No matching specialists found"
+        message="Try adjusting your search query or selecting All Specialists."
+        actionLabel="Reset Filters"
+        onActionPress={() => {
+          setFilterDirection(-1);
+          setSearchQuery('');
+          setSelectedSpecialty('all');
+        }}
+      />
+    );
+
+  const renderDoctorItem = useCallback(
+    ({ item, index }: { item: DirectoryDoctorDto; index: number }) => {
+      const isSelectedItem = !isClinicAssigned && item.id === (selectedDoctor?.id ?? selectedDoctorId);
+      const targetClinicId =
+        isSelectedItem && selectedClinicId ? selectedClinicId : item.clinicId;
+      const liveSelectedOffline =
+        isSelectedItem && capabilities && capabilities.clinicId === targetClinicId
+          ? !capabilities.isClinicOnline
+          : undefined;
+      return (
+        <View style={{ marginBottom: spacing.md }}>
+          <BookingDoctorCard
+            doctor={item}
+            index={index}
+            isSelected={isSelectedItem}
+            selectedClinicId={selectedClinicId}
+            clinic={clinicsById.get(targetClinicId) ?? null}
+            showOfflinePill={true}
+            isClinicOfflineOverride={liveSelectedOffline}
+            onSelectDoctor={onSelectDoctor}
+            onSelectClinic={onSelectClinic}
+          />
+        </View>
+      );
+    },
+    [
+      capabilities,
+      clinicsById,
+      isClinicAssigned,
+      isDesktop,
+      onSelectClinic,
+      onSelectDoctor,
+      selectedClinicId,
+      selectedDoctor?.id,
+      selectedDoctorId,
+      spacing.md,
+    ],
+  );
+
+  const virtualizedList = (
+    <MotionTransitionStage
+      stageKey={`doctors-${selectedSpecialty}-${sortBy}`}
+      direction={filterDirection}
+      style={styles.flexList}
+    >
+      <Animated.FlatList
+        ref={listRef}
+        data={paginatedDoctors}
+        keyExtractor={(item: DirectoryDoctorDto) => item.id}
+        renderItem={renderDoctorItem}
+        ListHeaderComponent={listHeaderNode}
+        ListFooterComponent={listFooterNode}
+        ListEmptyComponent={emptyNode}
+        initialNumToRender={10}
+        maxToRenderPerBatch={10}
+        windowSize={5}
+        updateCellsBatchingPeriod={40}
+        removeClippedSubviews={Platform.OS !== 'web'}
+        overScrollMode="never"
+        bounces={false}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+        onScroll={handleScroll}
+        scrollEventThrottle={16}
+        style={[
+          styles.flexList,
+          { marginHorizontal: -ringClearance },
+          Platform.OS === 'web'
+            ? ({ overscrollBehavior: 'none' } as unknown as ViewStyle)
+            : null,
+        ]}
+        contentContainerStyle={{
+          paddingTop: ringClearance,
+          paddingHorizontal: ringClearance,
+          paddingBottom: listBottomPadding ?? spacing['2xl'],
+        }}
+      />
+    </MotionTransitionStage>
+  );
+
+  const selectedLocationStrip = selectedClinic ? (
+    <Card
+      padding="md"
+      testID="booking-selected-location-banner"
+      style={{
+        marginBottom: spacing.md,
+        backgroundColor: colors.card,
+        borderColor: colors.border,
+      }}
+    >
+      <View style={[styles.sectionHeaderRow, { gap: spacing.sm }]}>
+        <View style={[styles.anyProviderRow, { gap: spacing.sm, flex: 1, minWidth: 0 }]}>
+          <SquircleThumb
+            name={selectedClinic.name}
+            logoUrl={selectedClinic.logoUrl}
+            size={38}
+            fallbackIcon="building"
+          />
+          <View style={styles.primaryCol}>
+            <View style={[styles.sectionHeaderRow, { justifyContent: 'flex-start', gap: spacing.xs }]}>
+              <ThemedText variant="smallBold" color="text" truncate>
+                {selectedClinic.name}
+              </ThemedText>
+              {isClinicOffline ? (
+                <Badge label="Clinic Offline" icon="cloudOff" tone="warning" size="sm" />
+              ) : !selectedClinic.supportsAppointments ? (
+                <Badge label="Booking Paused" icon="alert" tone="warning" size="sm" />
+              ) : (
+                <Badge
+                  label={`${clinicProviderCount} ${clinicProviderCount === 1 ? 'Doctor' : 'Doctors'}`}
+                  tone="primary"
+                  size="sm"
+                />
+              )}
+            </View>
+            {selectedClinic.address ? (
+              <ThemedText variant="caption" color="textMuted" truncate>
+                {selectedClinic.address}
+              </ThemedText>
+            ) : null}
+          </View>
+        </View>
+
+        {onChangeLocation ? (
+          <Button
+            label="Change"
+            variant="ghost"
+            size="xs"
+            onPress={onChangeLocation}
+            accessibilityLabel="Change facility location"
+          />
+        ) : null}
+      </View>
+    </Card>
+  ) : null;
+
+  return (
+    <View style={styles.container}>
+      {headerSlot}
+
+      {selectedLocationStrip}
+
+      <View style={{ marginBottom: spacing.lg }}>
+        <SearchBar
+          variant="pill"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          onClear={() => setSearchQuery('')}
+          placeholder={
+            selectedClinic
+              ? `Search doctors or specialties at ${selectedClinic.name}...`
+              : 'Search doctor, specialty, or clinic...'
+          }
+          accessibilityLabel="Search doctor, specialty, or clinic"
+        />
+
+        <FilterChipBar
+          items={specialtyItems}
+          selectedKey={selectedSpecialty}
+          onSelect={handleSelectSpecialty}
+          variant="solid"
+          style={
+            isCompact
+              ? { marginTop: spacing.xs, marginHorizontal: -spacing.lg }
+              : { marginTop: spacing.xs }
+          }
+          contentContainerStyle={{
+            gap: spacing.sm,
+            paddingHorizontal: isCompact ? spacing.lg : spacing.xs + spacing.xxs,
+          }}
+        />
+      </View>
+
+      {prerequisiteNotice}
+
+      {isDesktop ? (
+        <View style={[styles.desktopGrid, { gap: spacing.xl }]}>
+          <View style={styles.primaryCol}>{virtualizedList}</View>
+          {facilitySection ? <View style={styles.secondaryCol}>{facilitySection}</View> : null}
+        </View>
+      ) : (
+        virtualizedList
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    width: '100%',
-  },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-  },
-  searchInput: {
     flex: 1,
-    paddingVertical: 0,
-  },
-  specialtyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  specialtyPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
+    width: '100%',
+    minHeight: 0,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-  },
-  sectionTitleWithDot: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 8,
   },
-  sectionDot: {
-    width: 7,
-    height: 7,
+  listHeaderPad: {
+    overflow: 'visible',
   },
-  sortButton: {
+  sectionHeading: {
+    flexShrink: 1,
+  },
+  headerActionBtn: {
+    flexShrink: 0,
+  },
+  desktopGrid: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    minHeight: 0,
+  },
+  primaryCol: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 0,
+  },
+  secondaryCol: {
+    width: 340,
+    flexShrink: 0,
+  },
+  flexList: {
+    flex: 1,
+    minHeight: 0,
+  },
+  anyProviderCard: {
+    width: '100%',
+  },
+  anyProviderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 4,
   },
-  emptyCard: {
-    width: '100%',
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  emptyIconCircle: {
+  noPrefIconBox: {
     width: 48,
     height: 48,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
-  emptyActionBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  doctorCard: {
-    width: '100%',
-  },
-  doctorHeaderRow: {
+  noPrefTitleRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  avatarContainer: {
-    position: 'relative',
-  },
-  avatar: {
-    width: 52,
-    height: 52,
-  },
-  avatarPlaceholder: {
-    width: 52,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  onlineStatusDot: {
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 12,
-    height: 12,
-    borderWidth: 2,
-  },
-  doctorInfoCol: {
-    flex: 1,
-    marginLeft: 12,
-  },
-  doctorNameRow: {
-    flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
   },
   radioCircle: {
-    width: 24,
-    height: 24,
-    borderWidth: 1.5,
+    width: 22,
+    height: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: 8,
+    flexShrink: 0,
   },
-  locationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  badgesRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-  },
-  tagBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  clinicSelectorChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-  },
-  facilityCard: {
-    width: '100%',
-    borderWidth: 1,
-  },
-  facilityBanner: {
-    padding: 16,
-    position: 'relative',
-  },
-  facilityBannerTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  openBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  facilityAmenitiesRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  amenityItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  viewInfoBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  policyBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  policyIconBadge: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
+  radioDot: {
+    width: 10,
+    height: 10,
   },
 });
 

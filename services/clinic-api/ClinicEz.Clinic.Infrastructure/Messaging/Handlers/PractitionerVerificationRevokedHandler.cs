@@ -10,6 +10,7 @@ using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Handling;
 using ClinicEz.Shared.Interoperability;
+using ClinicEz.Shared.Licensing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -24,15 +25,18 @@ public sealed class PractitionerVerificationRevokedHandler : IInteropHandler<Pra
     private readonly ApplicationDbContext _dbContext;
     private readonly ILogger<PractitionerVerificationRevokedHandler> _logger;
     private readonly IInteropPublisher? _publisher;
+    private readonly IFacilityLicenseValidator? _licenseValidator;
 
     public PractitionerVerificationRevokedHandler(
         ApplicationDbContext dbContext,
         ILogger<PractitionerVerificationRevokedHandler> logger,
-        IInteropPublisher? publisher = null)
+        IInteropPublisher? publisher = null,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         _dbContext = dbContext;
         _logger = logger;
         _publisher = publisher;
+        _licenseValidator = licenseValidator;
     }
 
     public async Task HandleAsync(PractitionerVerificationRevokedPayload message, InteropMessageContext context, CancellationToken ct)
@@ -120,7 +124,8 @@ public sealed class PractitionerVerificationRevokedHandler : IInteropHandler<Pra
             _dbContext,
             _publisher ?? new InteropPublisher(_dbContext),
             settings,
-            ct);
+            ct,
+            _licenseValidator);
 
         await _dbContext.SaveChangesAsync(ct);
 

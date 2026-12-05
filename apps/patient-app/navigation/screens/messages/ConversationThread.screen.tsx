@@ -20,6 +20,7 @@ import {
 import Screen from '../../../components/layout/Screen';
 import Badge from '../../../components/ui/Badge';
 import { AppIcon } from '../../../components/ui/Icon';
+import BackButton from '../../../components/ui/BackButton';
 import IconButton from '../../../components/ui/IconButton';
 import ThemedText from '../../../components/ui/ThemedText';
 import {
@@ -67,7 +68,7 @@ type Props = StaticScreenProps<{
 }>;
 
 export default function ConversationThreadScreen({ route }: Props) {
-  const { colors, spacing } = useAppTheme();
+  const { colors, spacing, sizes } = useAppTheme();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const { getToken, internalPatientId, userId } = useAuth();
@@ -540,22 +541,21 @@ export default function ConversationThreadScreen({ route }: Props) {
         style={[
           styles.headerBar,
           {
-            backgroundColor: colors.surface,
-            borderBottomColor: colors.border,
-            paddingHorizontal: spacing.md,
+            minHeight: sizes.headerHeight,
+            backgroundColor: colors.background,
+            borderBottomColor: colors.borderLight,
+            paddingHorizontal: spacing.lg,
             paddingTop: Math.max(insets.top, spacing.sm),
             paddingBottom: spacing.sm,
           },
         ]}
       >
-        <IconButton
-          icon="back"
+        <BackButton
           accessibilityLabel="Back to Inbox"
-          hitSize={44}
           onPress={handleGoBack}
         />
 
-        <View style={styles.headerInfo}>
+        <View style={[styles.headerInfo, { marginHorizontal: spacing.md }]}>
           <View style={styles.headerTitleRow}>
             <ThemedText variant="bodyBold" numberOfLines={1} style={styles.headerTitleText}>
               {title}
@@ -576,21 +576,22 @@ export default function ConversationThreadScreen({ route }: Props) {
           </ThemedText>
         </View>
 
-        <View style={styles.headerActions}>
+        <View style={[styles.headerActions, { gap: spacing.sm }]}>
           <IconButton
             icon={privacyBlurEnabled ? 'eyeOff' : 'eye'}
             accessibilityLabel={
               privacyBlurEnabled ? 'Disable Privacy Blur' : 'Enable Privacy Blur'
             }
-            hitSize={44}
-            tone={privacyBlurEnabled ? 'filled' : 'plain'}
+            tone={privacyBlurEnabled ? 'tinted' : 'outline'}
+            tooltipPlacement="bottom"
             onPress={togglePrivacyBlur}
           />
 
           <IconButton
             icon="trash"
             accessibilityLabel="Hide My Copy"
-            hitSize={44}
+            tone="outline"
+            tooltipPlacement="bottom"
             onPress={handleHideCopy}
           />
         </View>
@@ -684,11 +685,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    minHeight: 56,
   },
   headerInfo: {
     flex: 1,
-    marginHorizontal: 8,
+    minWidth: 0,
   },
   headerTitleRow: {
     flexDirection: 'row',

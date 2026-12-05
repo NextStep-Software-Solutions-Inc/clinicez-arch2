@@ -1,57 +1,43 @@
-import React, { memo, useMemo } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
-import { AppIcon } from '../ui/Icon';
+import React, { memo } from 'react';
+import { Animated, StyleSheet, View } from 'react-native';
+import { useAppTheme } from '../../contexts/ThemeContext';
+import BackButton from '../ui/BackButton';
+import Button from '../ui/Button';
 import ClinicEzLogo from '../ui/ClinicEzLogo';
-import { HEADER_REVEAL_SCROLL_START } from '../home/HomeHeader';
-import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import ThemedText from '../ui/ThemedText';
 
 export interface BookingSeamlessHeaderProps {
-  scrollY: Animated.Value;
+  scrollY?: Animated.Value;
   isConfirmedStep: boolean;
   showBrandOnConfirmed?: boolean;
   maxContentWidth?: number;
   horizontalPadding?: number;
   onBackPress: () => void;
-  onHelpPress?: () => void;
   onDonePress: () => void;
 }
 
-const NO_OP = () => {};
-
 /**
- * Sticky seamless top bar for the dedicated Book Appointment flow.
- * Matches `colors.canvas` with a scroll-faded hairline border.
+ * Sticky seamless top bar matching `colors.background` even while scrolling
+ * so no stark white surface bar appears over scrolled content.
  */
 function BookingSeamlessHeaderComponent({
-  scrollY,
   isConfirmedStep,
   showBrandOnConfirmed = true,
   maxContentWidth,
   horizontalPadding,
   onBackPress,
-  onHelpPress = NO_OP,
   onDonePress,
 }: BookingSeamlessHeaderProps) {
-  const { colors, typography, radii, spacing } = useClinicalEmpathyTheme();
-
-  const borderOpacity = useMemo(
-    () =>
-      scrollY.interpolate({
-        inputRange: [0, HEADER_REVEAL_SCROLL_START],
-        outputRange: [0, 1],
-        extrapolate: 'clamp',
-      }),
-    [scrollY],
-  );
+  const { colors, spacing } = useAppTheme();
 
   return (
     <View
       style={[
         styles.wrapper,
         {
-          backgroundColor: colors.canvas,
-          paddingHorizontal: horizontalPadding ?? spacing.base,
-          paddingVertical: spacing.sm,
+          backgroundColor: colors.background,
+          paddingHorizontal: horizontalPadding ?? spacing.lg,
+          paddingVertical: spacing.sm + spacing.xxs,
         },
       ]}
     >
@@ -66,93 +52,32 @@ function BookingSeamlessHeaderComponent({
             {showBrandOnConfirmed ? (
               <ClinicEzLogo size={32} variant="inverted" showWordmark />
             ) : (
-              <Text style={[typography.headlineSm, { color: colors.navyText }]}>
+              <ThemedText variant="h3" color="text">
                 Booking Confirmed
-              </Text>
+              </ThemedText>
             )}
 
-            <Pressable
-              accessibilityRole="button"
+            <Button
+              label="Done"
+              variant="secondary"
+              size="sm"
+              shape="pill"
+              icon="check"
               accessibilityLabel="Done"
               onPress={onDonePress}
-              style={({ pressed }) => [
-                styles.donePill,
-                {
-                  backgroundColor: colors.surfaceLow,
-                  borderRadius: radii.full,
-                  paddingHorizontal: spacing.md,
-                  paddingVertical: spacing.sm,
-                  opacity: pressed ? 0.8 : 1,
-                },
-              ]}
-            >
-              <AppIcon name="check" size={14} color={colors.primary} strokeWidth={2.5} />
-              <Text
-                style={[
-                  typography.labelMd,
-                  { color: colors.primary, marginLeft: spacing.xs },
-                ]}
-              >
-                Done
-              </Text>
-            </Pressable>
+            />
           </View>
         ) : (
           <View style={styles.row}>
             <View style={[styles.leftCluster, { gap: spacing.md }]}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Go back"
-                onPress={onBackPress}
-                hitSlop={8}
-                style={({ pressed }) => [
-                  styles.iconButton,
-                  {
-                    borderRadius: radii.full,
-                    opacity: pressed ? 0.7 : 1,
-                  },
-                ]}
-              >
-                <AppIcon name="back" size={20} color={colors.navyText} />
-              </Pressable>
-
-              <Text
-                style={[typography.headlineSm, { color: colors.navyText }]}
-                numberOfLines={1}
-              >
+              <BackButton onPress={onBackPress} />
+              <ThemedText variant="h3" color="text" truncate>
                 Book Appointment
-              </Text>
+              </ThemedText>
             </View>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Booking help"
-              onPress={onHelpPress}
-              hitSlop={8}
-              style={({ pressed }) => [
-                styles.iconButton,
-                {
-                  borderRadius: radii.full,
-                  opacity: pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              <AppIcon name="helpCircle" size={20} color={colors.navyText} />
-            </Pressable>
           </View>
         )}
       </View>
-
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.bottomHairline,
-          {
-            backgroundColor: colors.border,
-            opacity: borderOpacity,
-          },
-        ]}
-      />
     </View>
   );
 }
@@ -170,31 +95,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 40,
+    minHeight: 44,
   },
   leftCluster: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     minWidth: 0,
-    paddingRight: 12,
-  },
-  iconButton: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  donePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  bottomHairline: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: StyleSheet.hairlineWidth,
   },
 });
 

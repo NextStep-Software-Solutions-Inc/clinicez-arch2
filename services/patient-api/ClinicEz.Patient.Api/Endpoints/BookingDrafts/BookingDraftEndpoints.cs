@@ -19,7 +19,10 @@ public sealed record CreateBookingDraftRequest(
     string AttachedFileIdsJson,
     IReadOnlyList<string>? ShareSections = null,
     Guid? ProviderId = null,
-    string? ProviderName = null);
+    string? ProviderName = null,
+    string? AppointmentType = null,
+    string? ChiefComplaint = null,
+    bool? TermsAccepted = null);
 
 public sealed class CreateBookingDraftEndpoint : IEndpoint
 {
@@ -46,7 +49,10 @@ public sealed class CreateBookingDraftEndpoint : IEndpoint
                     request.ShareSections,
                     remoteIp,
                     request.ProviderId,
-                    request.ProviderName), ct);
+                    request.ProviderName,
+                    request.AppointmentType,
+                    request.ChiefComplaint,
+                    request.TermsAccepted), ct);
 
                 return Results.Created(
                     $"/api/v1/patients/{patientId}/booking-drafts/{id}",

@@ -12,26 +12,34 @@ public sealed class R2StorageService : IStorageService, IAsyncDisposable
     private readonly Lazy<IAmazonS3> _lazyS3Client;
     private readonly string _bucketName;
     private readonly string _publicUrl;
+    private readonly bool _useHttps;
 
     public R2StorageService(IOptions<R2Options> options)
     {
         var opts = options.Value;
         _bucketName = opts.BucketName;
         _publicUrl = opts.PublicUrl?.TrimEnd('/') ?? string.Empty;
+        _useHttps = string.IsNullOrWhiteSpace(opts.ServiceUrl) ||
+                    !opts.ServiceUrl.Trim().StartsWith("http://", StringComparison.OrdinalIgnoreCase);
 
         _lazyS3Client = new Lazy<IAmazonS3>(() =>
         {
-            if (string.IsNullOrWhiteSpace(opts.AccountId))
+            var hasServiceUrl = !string.IsNullOrWhiteSpace(opts.ServiceUrl);
+            if (!hasServiceUrl && string.IsNullOrWhiteSpace(opts.AccountId))
             {
-                throw new InvalidOperationException("Cloudflare R2 AccountId is not configured. Please ensure R2:AccountId is set.");
+                throw new InvalidOperationException("Cloudflare R2 AccountId or ServiceUrl is not configured. Please ensure R2:ServiceUrl or R2:AccountId is set.");
             }
 
             var credentials = new BasicAWSCredentials(opts.AccessKeyId, opts.SecretAccessKey);
             var config = new AmazonS3Config
             {
-                ServiceURL = $"https://{opts.AccountId}.r2.cloudflarestorage.com",
+                ServiceURL = hasServiceUrl
+                    ? opts.ServiceUrl!.TrimEnd('/')
+                    : $"https://{opts.AccountId.Trim()}.r2.cloudflarestorage.com",
                 ForcePathStyle = true,
-                AuthenticationRegion = "auto",
+                AuthenticationRegion = hasServiceUrl && !string.IsNullOrWhiteSpace(opts.Region)
+                    ? opts.Region.Trim()
+                    : "auto",
             };
 
             return new AmazonS3Client(credentials, config);
@@ -53,9 +61,9 @@ public sealed class R2StorageService : IStorageService, IAsyncDisposable
             InputStream = stream,
             ContentType = contentType,
             AutoCloseStream = false,
-            // Cloudflare R2 streaming compatibility: disable chunked trailer payload signing
-            DisablePayloadSigning = true,
-            UseChunkEncoding = false,
+            // Cloudflare R2 streaming compatibility over HTTPS; plain HTTP S3 endpoints (e.g. local MinIO) require signed payloads.
+            DisablePayloadSigning = _useHttps,
+            UseChunkEncoding = !_useHttps && !stream.CanSeek,
             DisableDefaultChecksumValidation = true,
         };
 
@@ -85,8 +93,8 @@ public sealed class R2StorageService : IStorageService, IAsyncDisposable
             InputStream = ciphertextStream,
             ContentType = "application/octet-stream",
             AutoCloseStream = false,
-            DisablePayloadSigning = true,
-            UseChunkEncoding = false,
+            DisablePayloadSigning = _useHttps,
+            UseChunkEncoding = !_useHttps && !ciphertextStream.CanSeek,
             DisableDefaultChecksumValidation = true
         };
         request.Metadata.Add("x-amz-meta-encryption", "AES-256-GCM");

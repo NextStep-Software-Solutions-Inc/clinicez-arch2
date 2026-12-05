@@ -2,11 +2,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Authorization;
 using ClinicEz.Clinic.Application.Common.Helpers;
+using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Settings.Commands;
 using ClinicEz.Clinic.Application.Features.Settings.Queries;
 using ClinicEz.Clinic.Domain.Constants;
 using ClinicEz.Shared.Common;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -18,10 +20,12 @@ namespace ClinicEz.Clinic.Api.Controllers;
 public sealed class ClinicSettingsController : ControllerBase
 {
     private readonly ISender _sender;
+    private readonly IClinicGeolocationService _geolocationService;
 
-    public ClinicSettingsController(ISender sender)
+    public ClinicSettingsController(ISender sender, IClinicGeolocationService geolocationService)
     {
         _sender = sender;
+        _geolocationService = geolocationService;
     }
 
     /// <summary>Evaluates pre-flight publishing readiness checklist.</summary>
@@ -105,6 +109,54 @@ public sealed class ClinicSettingsController : ControllerBase
     {
         var result = await _sender.Send(new ToggleOnlineBookingPauseCommand(request.IsPaused, request.SkipPendingVerificationSync), ct);
         return Ok(ApiResponse<ClinicBookingPauseResultDto>.Success(result, result.Message));
+    }
+
+    /// <summary>Resolves coordinates into a human-readable address and optional place suggestion.</summary>
+    [HttpGet("geocode/reverse")]
+    [HasPermission(ClinicPermissions.SettingsRead)]
+    public async Task<ActionResult<ApiResponse<ClinicGeocodeResultDto>>> ReverseGeocode(
+        [FromQuery] double lat,
+        [FromQuery] double lng,
+        CancellationToken ct)
+    {
+        if (!double.IsFinite(lat) || lat is < -90 or > 90 || !double.IsFinite(lng) || lng is < -180 or > 180)
+        {
+            return BadRequest(ApiResponse<ClinicGeocodeResultDto>.Fail("Invalid coordinates. Latitude must be [-90, 90] and Longitude [-180, 180]."));
+        }
+
+        var result = await _geolocationService.ReverseGeocodeAsync(lat, lng, ct);
+        return Ok(ApiResponse<ClinicGeocodeResultDto>.Success(result));
+    }
+
+    /// <summary>Searches places/addresses for pinning a clinic location on the map.</summary>
+    [HttpGet("geocode/search")]
+    [HasPermission(ClinicPermissions.SettingsRead)]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<ClinicGeocodeSearchResultDto>>>> SearchGeocode(
+        [FromQuery] string q,
+        [FromQuery] int limit = 6,
+        CancellationToken ct = default)
+    {
+        var results = await _geolocationService.SearchAsync(q ?? string.Empty, limit, ct);
+        return Ok(ApiResponse<IReadOnlyList<ClinicGeocodeSearchResultDto>>.Success(results));
+    }
+
+    /// <summary>Proxies OpenStreetMap PNG tiles so browser clients never talk to external hosts directly.</summary>
+    [HttpGet("geocode/tile/{z:int}/{x:int}/{y:int}.png")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetMapTile(int z, int x, int y, CancellationToken ct)
+    {
+        if (z is < 3 or > 19)
+            return BadRequest();
+        var maxCoord = 1 << z;
+        if (x < 0 || x >= maxCoord || y < 0 || y >= maxCoord)
+            return BadRequest();
+
+        var bytes = await _geolocationService.GetMapTilePngAsync(z, x, y, ct);
+        if (bytes == null || bytes.Length == 0)
+            return NotFound();
+
+        Response.Headers.CacheControl = "public, max-age=86400";
+        return File(bytes, "image/png");
     }
 }
 

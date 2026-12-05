@@ -1,13 +1,18 @@
 import React, { memo } from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
-  Text,
   View,
+  type ViewStyle,
 } from 'react-native';
+import Badge from '../ui/Badge';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
 import { AppIcon } from '../ui/Icon';
+import ThemedText from '../ui/ThemedText';
 import QrCodeView from '../sharing/QrCodeView';
-import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import { useAppTheme } from '../../contexts/ThemeContext';
 
 export interface DigitalClinicPassCardProps {
   passNumber: string;
@@ -15,6 +20,8 @@ export interface DigitalClinicPassCardProps {
   terminalName?: string | null;
   qrPayload: string;
   isCheckedIn?: boolean;
+  isCheckInEnabled?: boolean;
+  checkInDisabledLabel?: string;
   readyTimeText?: string | null;
   onTapEnlarge?: () => void;
   onExpressCheckIn?: () => void;
@@ -27,218 +34,148 @@ function DigitalClinicPassCardComponent({
   terminalName,
   qrPayload,
   isCheckedIn = false,
+  isCheckInEnabled = true,
+  checkInDisabledLabel,
   readyTimeText,
   onTapEnlarge,
   onExpressCheckIn,
   isCheckInLoading = false,
 }: DigitalClinicPassCardProps) {
-  const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
+  const { colors, radii, spacing, sizes, shadows } = useAppTheme();
+
+  const qrTileContent = (
+    <>
+      <View
+        style={[
+          styles.qrInnerTile,
+          shadows.sm,
+          {
+            backgroundColor: colors.card,
+            borderColor: colors.borderLight,
+            borderWidth: sizes.borderWidth,
+            borderRadius: radii.lg,
+            padding: spacing.lg,
+          },
+        ]}
+      >
+        <QrCodeView
+          value={qrPayload}
+          size={150}
+          accessibilityLabel={`Clinic Pass QR code for ${passNumber}`}
+        />
+      </View>
+
+      {onTapEnlarge ? (
+        <View style={[styles.enlargeRow, { marginTop: spacing.md, gap: spacing.xs + spacing.xxs }]}>
+          <AppIcon name="maximize" size={14} color="primaryText" />
+          <ThemedText variant="small" color="textSecondary">
+            Tap to enlarge
+          </ThemedText>
+        </View>
+      ) : null}
+    </>
+  );
+
+  const checkInLabel = isCheckedIn
+    ? 'Checked In'
+    : isCheckInLoading
+      ? 'Checking In...'
+      : !isCheckInEnabled
+        ? (checkInDisabledLabel ??
+            (readyTimeText ? `Check-In Opens (${readyTimeText})` : 'Check-In Not Open Yet'))
+        : readyTimeText
+          ? `Express Check-In (${readyTimeText})`
+          : 'Express Check-In';
 
   return (
-    <View
-      style={[
-        styles.card,
-        {
-          backgroundColor: colors.surface,
-          borderColor: colors.borderSubtle,
-          borderRadius: radii.xxl,
-          padding: spacing.base,
-        },
-        elevation.card,
-      ]}
+    <Card
+      padding="md"
+      elevation="md"
+      style={{ borderRadius: radii.xl, gap: spacing.md }}
     >
-      {/* Top Header Row: Category & Pass ID */}
-      <View style={styles.topRow}>
+      {/* Top Header Row: Title, Facility & Pass Number */}
+      <View style={[styles.topRow, { gap: spacing.sm }]}>
         <View style={styles.titleColumn}>
-          <Text
-            style={[
-              typography.overline,
-              {
-                color: colors.mutedText,
-              },
-            ]}
-          >
-            DIGITAL CLINIC PASS
-          </Text>
-          <Text
-            style={[
-              typography.headlineSm,
-              {
-                color: colors.navyText,
-                fontWeight: '700',
-                marginTop: 2,
-              },
-            ]}
-          >
-            Express Kiosk Pass
-          </Text>
-          <Text
-            numberOfLines={1}
-            style={[
-              typography.bodySm,
-              {
-                color: colors.mutedText,
-                marginTop: 2,
-              },
-            ]}
-          >
+          <ThemedText variant="h3">Check-In Pass</ThemedText>
+          <ThemedText variant="small" color="textSecondary" numberOfLines={1}>
             {clinicName}
             {terminalName ? ` • ${terminalName}` : ''}
-          </Text>
+          </ThemedText>
         </View>
 
-        <View
-          style={[
-            styles.passIdBadge,
-            {
-              backgroundColor: colors.mintBadgeBg,
-              borderRadius: radii.full,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              typography.labelSm,
-              {
-                color: colors.primaryDeep,
-                fontWeight: '700',
-              },
-            ]}
-          >
-            {passNumber}
-          </Text>
-        </View>
+        <Badge label={passNumber} tone="primary" size="sm" />
       </View>
 
       {/* QR Code Outer Well & Crisp Inner White Tile */}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Tap to enlarge for reception scanner"
-        onPress={onTapEnlarge ?? (() => {})}
-        style={[
-          styles.qrWrapper,
-          {
-            backgroundColor: colors.surfaceLow,
-            borderRadius: radii.xl,
-            paddingVertical: spacing.lg,
-            paddingHorizontal: spacing.base,
-            marginTop: spacing.md,
-          },
-        ]}
-      >
+      {onTapEnlarge ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Tap to enlarge check-in QR pass"
+          onPress={onTapEnlarge}
+          style={(s) => {
+            const state = s as { pressed: boolean; hovered?: boolean; focused?: boolean };
+            return [
+              styles.qrWrapper,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: state.hovered ? colors.primaryBorder : colors.borderLight,
+                borderWidth: sizes.borderWidth,
+                borderRadius: radii.lg,
+                paddingVertical: spacing.lg,
+                paddingHorizontal: spacing.md,
+                opacity: state.pressed ? 0.92 : 1,
+              },
+              Platform.OS === 'web'
+                ? ({
+                    cursor: 'pointer',
+                    transition: 'border-color 140ms ease, background-color 140ms ease',
+                  } as unknown as ViewStyle)
+                : null,
+              Platform.OS === 'web' && state.focused
+                ? ({
+                    outlineColor: colors.focusRing,
+                    outlineWidth: 2,
+                    outlineOffset: 2,
+                    outlineStyle: 'solid',
+                  } as unknown as ViewStyle)
+                : null,
+            ];
+          }}
+        >
+          {qrTileContent}
+        </Pressable>
+      ) : (
         <View
           style={[
-            styles.qrInnerTile,
-            elevation.card,
+            styles.qrWrapper,
             {
-              backgroundColor: colors.surface,
+              backgroundColor: colors.surfaceSubtle,
               borderRadius: radii.lg,
-              padding: spacing.base,
+              paddingVertical: spacing.lg,
+              paddingHorizontal: spacing.md,
             },
           ]}
         >
-          <QrCodeView
-            value={qrPayload}
-            size={150}
-            accessibilityLabel={`Clinic Pass QR code for ${passNumber}`}
-          />
+          {qrTileContent}
         </View>
-
-        <View style={[styles.enlargeRow, { marginTop: spacing.md }]}>
-          <AppIcon name="maximize" size={14} color={colors.primary} />
-          <Text
-            style={[
-              typography.bodySmMedium,
-              {
-                color: colors.mutedText,
-                marginLeft: 6,
-              },
-            ]}
-          >
-            Tap to enlarge for reception scanner
-          </Text>
-        </View>
-      </Pressable>
-
-      {/* Touchless Check-in Note */}
-      <View
-        style={[
-          styles.nfcNoteBox,
-          {
-            backgroundColor: colors.surfaceLow,
-            borderRadius: radii.lg,
-            padding: spacing.md,
-            marginTop: spacing.md,
-          },
-        ]}
-      >
-        <View style={styles.nfcIconWrap}>
-          <AppIcon name="nfc" size={18} color={colors.primary} />
-        </View>
-        <Text
-          style={[
-            typography.bodySm,
-            {
-              color: colors.bodyText,
-              marginLeft: spacing.sm,
-              flex: 1,
-              lineHeight: 18,
-            },
-          ]}
-        >
-          Touchless Check-in: Present directly at clinic reception kiosk or tablet for priority queuing.
-        </Text>
-      </View>
+      )}
 
       {/* Express Check-In Action Button */}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={
-          isCheckedIn
-            ? 'Checked in successfully'
-            : readyTimeText
-              ? `Express Check-In, ${readyTimeText}`
-              : 'Express Check-In'
-        }
-        disabled={isCheckedIn || isCheckInLoading}
-        onPress={onExpressCheckIn}
-        style={({ pressed }) => [
-          styles.checkInBtn,
-          {
-            backgroundColor: isCheckedIn ? colors.mintSoftBg : colors.primary,
-            borderRadius: radii.full,
-            borderColor: isCheckedIn ? colors.mintBadgeBorder : 'transparent',
-            borderWidth: isCheckedIn ? 1 : 0,
-            paddingVertical: spacing.md,
-            marginTop: spacing.md,
-            opacity: pressed && !isCheckedIn ? 0.9 : 1,
-          },
-        ]}
-      >
-        <AppIcon
-          name={isCheckedIn ? 'checkCircle' : 'idCard'}
-          size={18}
-          color={isCheckedIn ? colors.primaryDeep : colors.onPrimary}
+      {onExpressCheckIn || isCheckedIn ? (
+        <Button
+          label={checkInLabel}
+          variant={isCheckedIn ? 'secondary' : 'primary'}
+          size="lg"
+          shape="pill"
+          fullWidth
+          icon={isCheckedIn ? 'checkCircle' : 'idCard'}
+          loading={isCheckInLoading}
+          disabled={isCheckedIn || isCheckInLoading || !isCheckInEnabled}
+          accessibilityLabel={isCheckedIn ? 'Checked in successfully' : checkInLabel}
+          onPress={onExpressCheckIn}
         />
-        <Text
-          style={[
-            typography.labelBold,
-            {
-              color: isCheckedIn ? colors.primaryDeep : colors.onPrimary,
-              marginLeft: 6,
-            },
-          ]}
-        >
-          {isCheckedIn
-            ? 'Checked In'
-            : isCheckInLoading
-              ? 'Checking In...'
-              : readyTimeText
-                ? `Express Check-In (${readyTimeText})`
-                : 'Express Check-In'}
-        </Text>
-      </Pressable>
-    </View>
+      ) : null}
+    </Card>
   );
 }
 
@@ -246,10 +183,6 @@ export const DigitalClinicPassCard = memo(DigitalClinicPassCardComponent);
 export default DigitalClinicPassCard;
 
 const styles = StyleSheet.create({
-  card: {
-    borderWidth: 1,
-    width: '100%',
-  },
   topRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -257,11 +190,8 @@ const styles = StyleSheet.create({
   },
   titleColumn: {
     flex: 1,
-    paddingRight: 12,
-  },
-  passIdBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+    minWidth: 0,
+    gap: 2,
   },
   qrWrapper: {
     alignItems: 'center',
@@ -274,19 +204,5 @@ const styles = StyleSheet.create({
   enlargeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  nfcNoteBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  nfcIconWrap: {
-    paddingTop: 1,
-  },
-  checkInBtn: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
   },
 });

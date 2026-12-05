@@ -3,6 +3,7 @@ import { isLiquidGlassSupported } from '@callstack/liquid-glass';
 import { radiusScale } from '@clinicez/design-tokens';
 
 import MainBottomTabs from './MainBottomTabs';
+import { unifiedNativeStackHeaderOptions } from './headerOptions';
 
 import SettingsScreen from '../screens/settings/Settings.screen';
 import SecuritySettingsScreen from '../screens/settings/SecuritySettings.screen';
@@ -88,6 +89,7 @@ import PrivacySettingsScreen from '../screens/settings/PrivacySettings.screen';
 
 const MainStack = createNativeStackNavigator({
   screenOptions: {
+    ...unifiedNativeStackHeaderOptions,
     headerStyle: {
       backgroundColor: isLiquidGlassSupported ? 'transparent' : undefined,
     },
@@ -168,11 +170,15 @@ const MainStack = createNativeStackNavigator({
     }),
     OrganizationDetailsScreen: createNativeStackScreen({
       screen: OrganizationDetailsScreen,
-      options: { title: 'Organization Details', headerLargeTitleEnabled: false },
+      options: {
+        title: 'Organization Details',
+        headerShown: false,
+        headerLargeTitleEnabled: false,
+      },
     }),
     ClinicDetailsScreen: createNativeStackScreen({
       screen: ClinicDetailsScreen,
-      options: { title: 'Clinic Details', headerLargeTitleEnabled: false },
+      options: { title: 'Clinic Details', headerShown: false },
     }),
     YakapDetailsScreen: createNativeStackScreen({
       screen: YakapDetailsScreen,
@@ -193,8 +199,7 @@ const MainStack = createNativeStackNavigator({
       screen: ProviderProfileScreen,
       options: {
         title: 'Provider Profile',
-        presentation: 'modal',
-        headerBackTitle: '',
+        headerShown: false,
       },
     }),
     RescheduleScreen: createNativeStackScreen({
@@ -205,7 +210,7 @@ const MainStack = createNativeStackNavigator({
         sheetAllowedDetents: [0.88],
         sheetGrabberVisible: true,
         sheetCornerRadius: radiusScale.xl,
-        headerShown: true,
+        headerShown: false,
       },
     }),
     AttachFilesScreen: createNativeStackScreen({

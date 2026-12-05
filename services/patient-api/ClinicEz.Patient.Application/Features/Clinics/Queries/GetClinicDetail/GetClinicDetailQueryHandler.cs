@@ -78,7 +78,8 @@ public sealed class GetClinicDetailQueryHandler
                 l.Organization.Description, l.Organization.IsPublic,
                 l.Organization.LogoUrl, l.Organization.CoverImageUrl, l.Organization.AddressHint,
                 l.Organization.FeaturedScore, l.Organization.ActiveMemberCount,
-                l.Organization.RequiredShareFieldsJson, l.Organization.RolesJson))
+                l.Organization.RequiredShareFieldsJson, l.Organization.RolesJson,
+                Latitude: l.Organization.Latitude, Longitude: l.Organization.Longitude))
             .ToList().AsReadOnly();
 
         var providers = clinic.HealthcareProviders
@@ -97,6 +98,9 @@ public sealed class GetClinicDetailQueryHandler
                 .ToList().AsReadOnly()
             : Array.Empty<ClinicServiceDto>();
 
+        var utcNow = DateTime.UtcNow;
+        var isClinicOnline = ClinicAccessHelper.IsClinicEffectivelyOnline(clinic, utcNow);
+
         return new ClinicDetailDto(
             clinic.Id, clinic.Name, clinic.Description, clinic.Address,
             clinic.IsPublic, clinic.SupportsAppointments,
@@ -104,6 +108,8 @@ public sealed class GetClinicDetailQueryHandler
             clinic.TermsAndConditionsUrl, clinic.SpecialtiesJson,
             clinic.RequiredShareFieldsJson, clinic.FeaturedScore,
             clinic.ActiveMemberCount, providers, services, linkedOrgs, membershipStatus,
-            isGated, isUnlocked);
+            isGated, isUnlocked, clinic.OperatingHours,
+            clinic.SupportsTeleconsult, isClinicOnline, clinic.DeploymentMode, clinic.MaxActiveBookingsPerPatient, clinic.MaxAdvanceBookingDays,
+            clinic.Latitude, clinic.Longitude);
     }
 }

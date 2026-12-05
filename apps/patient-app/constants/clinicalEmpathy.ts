@@ -89,6 +89,8 @@ export interface ClinicalEmpathyColors {
   glassPillBg: string;
   glassPillBorder: string;
   glassWaveBg: string;
+  dangerGlassBg: string;
+  dangerGlassBorder: string;
   healthPassMuted: string;
   sleepBarMuted: string;
   sleepBarActive: string;
@@ -141,6 +143,8 @@ export const clinicalEmpathyLightColors: ClinicalEmpathyColors = {
   glassPillBg: 'rgba(255, 255, 255, 0.16)',
   glassPillBorder: 'rgba(255, 255, 255, 0.24)',
   glassWaveBg: 'rgba(255, 255, 255, 0.18)',
+  dangerGlassBg: 'rgba(220, 38, 38, 0.28)',
+  dangerGlassBorder: 'rgba(248, 113, 113, 0.55)',
   healthPassMuted: 'rgba(244, 255, 252, 0.85)',
   sleepBarMuted: '#CBD5E1',
   sleepBarActive: '#334155',
@@ -193,6 +197,8 @@ export const clinicalEmpathyDarkColors: ClinicalEmpathyColors = {
   glassPillBg: 'rgba(255, 255, 255, 0.16)',
   glassPillBorder: 'rgba(255, 255, 255, 0.24)',
   glassWaveBg: 'rgba(255, 255, 255, 0.18)',
+  dangerGlassBg: 'rgba(220, 38, 38, 0.28)',
+  dangerGlassBorder: 'rgba(248, 113, 113, 0.55)',
   healthPassMuted: 'rgba(244, 255, 252, 0.85)',
   sleepBarMuted: '#334155',
   sleepBarActive: '#94A3B8',

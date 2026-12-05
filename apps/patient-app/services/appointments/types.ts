@@ -36,6 +36,8 @@ export interface ClinicSnapshot {
     logoUrl?: string | null;
     coverImageUrl?: string | null;
     phoneNumber?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
 }
 
 export interface AttachedDocument {
@@ -56,6 +58,8 @@ export interface AppointmentItem {
     serviceType: string;
     scheduledAt: string;          // ISO-8601 datetime
     durationMinutes: number;
+    isTimeSlotUnassigned?: boolean;
+    checkedInAt?: string | null;
     status: AppointmentStatus;
     subject?: string | null;         // optional visit subject/title set by patient
     chiefComplaint?: string | null;  // main reason for the visit (patient-entered)
@@ -100,6 +104,23 @@ export interface AvailableSlot {
 export interface AvailableSlotsResponse {
     date: string;                         // YYYY-MM-DD
     slots: AvailableSlot[];
+    isClinicOnline?: boolean;
+    isOnlineBookingEnabled?: boolean;
+    isGated?: boolean;
+    isUnlocked?: boolean;
+    membershipStatus?: string | null;
+    unavailableReason?: string | null;
+    supportsTeleconsult?: boolean;
+    defaultSlotDurationMinutes?: number;
+    maxActiveBookingsPerPatient?: number;
+    maxAdvanceBookingDays?: number;
+    doctorIsOnDuty?: boolean;
+    nonAvailabilityReason?: string | null;
+    activeGlobalBookings?: number | null;
+    maxGlobalBookings?: number | null;
+    activeClinicBookings?: number | null;
+    canBookAtClinic?: boolean;
+    limitReason?: string | null;
 }
 
 export interface BookingServiceOption {

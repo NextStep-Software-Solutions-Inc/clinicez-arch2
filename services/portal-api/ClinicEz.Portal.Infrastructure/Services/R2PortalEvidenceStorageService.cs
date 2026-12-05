@@ -30,6 +30,7 @@ public sealed class R2PortalEvidenceStorageService : IPortalEvidenceStorageServi
     private readonly string _bucketName;
     private readonly ILogger<R2PortalEvidenceStorageService> _logger;
     private readonly IPortalEvidenceStorageService? _fallbackReadStorage;
+    private readonly bool _useHttps;
 
     public R2PortalEvidenceStorageService(
         IOptions<R2Options> options,
@@ -43,14 +44,20 @@ public sealed class R2PortalEvidenceStorageService : IPortalEvidenceStorageServi
         if (!opts.IsConfigured())
         {
             throw new InvalidOperationException(
-                "Cloudflare R2 credentials (R2:AccountId, R2:AccessKeyId, R2:SecretAccessKey) are required.");
+                "Cloudflare R2 or S3-compatible credentials (R2:ServiceUrl or R2:AccountId, R2:AccessKeyId, R2:SecretAccessKey) are required.");
         }
 
+        var hasServiceUrl = !string.IsNullOrWhiteSpace(opts.ServiceUrl);
+        _useHttps = !hasServiceUrl || !opts.ServiceUrl!.Trim().StartsWith("http://", StringComparison.OrdinalIgnoreCase);
         var config = new AmazonS3Config
         {
-            ServiceURL = $"https://{opts.AccountId.Trim()}.r2.cloudflarestorage.com",
+            ServiceURL = hasServiceUrl
+                ? opts.ServiceUrl!.TrimEnd('/')
+                : $"https://{opts.AccountId.Trim()}.r2.cloudflarestorage.com",
             ForcePathStyle = true,
-            AuthenticationRegion = "auto",
+            AuthenticationRegion = hasServiceUrl && !string.IsNullOrWhiteSpace(opts.Region)
+                ? opts.Region.Trim()
+                : "auto",
             Timeout = TimeSpan.FromSeconds(30),
             MaxErrorRetry = 3,
         };
@@ -77,6 +84,7 @@ public sealed class R2PortalEvidenceStorageService : IPortalEvidenceStorageServi
             : bucketName.Trim();
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _fallbackReadStorage = fallbackReadStorage;
+        _useHttps = true;
     }
 
     public string BucketName => _bucketName;
@@ -267,8 +275,8 @@ public sealed class R2PortalEvidenceStorageService : IPortalEvidenceStorageServi
             InputStream = stream,
             ContentType = contentType,
             AutoCloseStream = false,
-            // Required for Cloudflare R2 S3-compatible PutObject requests.
-            DisablePayloadSigning = true,
+            // Required for Cloudflare R2 HTTPS requests; plain HTTP S3 endpoints (e.g. local MinIO) require signed payloads.
+            DisablePayloadSigning = _useHttps,
             UseChunkEncoding = false,
             DisableDefaultChecksumValidation = true,
         };

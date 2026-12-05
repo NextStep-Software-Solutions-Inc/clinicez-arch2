@@ -1,8 +1,10 @@
 import React from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import type { ColorToken } from '../../constants/theme';
 import ThemedText from './ThemedText';
 import { AppIcon, type IconName } from './Icon';
+import { buildWebTooltipProps, resolveUiTooltip } from './textUtils';
 
 export type BadgeTone =
   | 'neutral'
@@ -19,7 +21,12 @@ export interface BadgeProps {
   label: string;
   tone?: BadgeTone;
   icon?: IconName;
+  iconColor?: ColorToken;
   size?: 'sm' | 'md';
+  /** Optional Web hover tooltip override. Automatically shows full label when truncated; pass `false` to disable. */
+  tooltip?: string | false;
+  /** Optional Web tooltip placement override (`top` or `bottom`). */
+  tooltipPlacement?: 'top' | 'bottom';
   style?: StyleProp<ViewStyle>;
 }
 
@@ -48,11 +55,30 @@ export function useBadgeColors(tone: BadgeTone) {
   }
 }
 
-export default function Badge({ label, tone = 'neutral', icon, size = 'md', style }: BadgeProps) {
+export default function Badge({
+  label,
+  tone = 'neutral',
+  icon,
+  iconColor,
+  size = 'md',
+  tooltip,
+  tooltipPlacement,
+  style,
+}: BadgeProps) {
   const theme = useAppTheme();
   const p = useBadgeColors(tone);
+  const tooltipMeta = resolveUiTooltip({ tooltip, label });
+  const webTooltipProps = buildWebTooltipProps({
+    slot: 'badge',
+    tooltipText: tooltipMeta.tooltipText,
+    triggerMode: tooltipMeta.triggerMode,
+    truncate: true,
+    placement: tooltipPlacement,
+  });
+
   return (
     <View
+      {...webTooltipProps}
       style={[
         styles.base,
         {
@@ -65,8 +91,10 @@ export default function Badge({ label, tone = 'neutral', icon, size = 'md', styl
         style,
       ]}
     >
-      {icon ? <AppIcon name={icon} size={theme.sizes.iconSm - 2} color={p.fg} /> : null}
-      <ThemedText variant="badge" color={p.fg} numberOfLines={1}>
+      {icon ? (
+        <AppIcon name={icon} size={theme.sizes.iconSm - 2} color={iconColor ?? p.fg} />
+      ) : null}
+      <ThemedText variant="badge" color={p.fg} truncate tooltip={false}>
         {label}
       </ThemedText>
     </View>
@@ -76,8 +104,12 @@ export default function Badge({ label, tone = 'neutral', icon, size = 'md', styl
 const styles = StyleSheet.create({
   base: {
     flexDirection: 'row',
+    flexWrap: 'nowrap',
     alignItems: 'center',
     alignSelf: 'flex-start',
+    maxWidth: '100%',
+    minWidth: 0,
+    overflow: 'hidden',
     gap: 4,
     borderWidth: 1,
   },

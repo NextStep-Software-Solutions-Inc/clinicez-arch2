@@ -1,5 +1,5 @@
 import axios, { type AxiosRequestConfig } from 'axios';
-import { clinicApiClient, clinicApiUrl } from './apiClient';
+import { clinicApiClient, clinicApiUrl, clinicApiV1Url } from './apiClient';
 import {
   SyncStatus,
   ApiError,
@@ -1053,6 +1053,8 @@ export interface AppointmentItem {
   status: AppointmentStatus;
   serviceType?: string;
   reason?: string;
+  chiefComplaint?: string | null;
+  termsAccepted?: boolean;
   notes?: string;
   createdAt: string;
   reminder24hSent?: boolean;
@@ -1079,6 +1081,14 @@ export interface AppointmentItem {
   emergencyOverrideReasonCode?: string | null;
   hasActiveYakapEnlistment?: boolean;
   patientHasDateOfBirth?: boolean | null;
+  isTimeSlotUnassigned?: boolean;
+}
+
+export interface ConfirmAppointmentRequest {
+  doctorId?: string;
+  scheduledAt?: string;
+  durationMinutes?: number;
+  assignmentNote?: string;
 }
 
 export interface GetAppointmentsOptions {
@@ -3740,6 +3750,29 @@ export interface ClinicBookingPauseResult {
   message: string;
 }
 
+export interface ClinicGeocodeResult {
+  latitude: number;
+  longitude: number;
+  formattedAddress: string;
+  suggestedName?: string | null;
+  displayName?: string | null;
+  street?: string | null;
+  city?: string | null;
+  province?: string | null;
+  region?: string | null;
+  postalCode?: string | null;
+  country?: string | null;
+  source: string;
+}
+
+export interface ClinicGeocodeSearchResult {
+  displayName: string;
+  formattedAddress: string;
+  suggestedName?: string | null;
+  latitude: number;
+  longitude: number;
+}
+
 export interface ClinicOperationsSummary {
   clinicId: string;
   tenantId: string;
@@ -3777,6 +3810,8 @@ export interface ClinicSettingsRecord {
   accreditationNumber?: string;
   operatingHours: string;
   defaultSlotDurationMinutes: number;
+  maxActiveBookingsPerPatient?: number;
+  maxAdvanceBookingDays?: number;
   queuePrefix: string;
   invoicePrefix: string;
   defaultConsultationFee: number;
@@ -3785,6 +3820,9 @@ export interface ClinicSettingsRecord {
   letterheadSubHeader?: string;
   letterheadAddress?: string;
   letterheadContact?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  clearCoordinates?: boolean;
   letterheadFooter?: string;
   letterheadAccentColorHex?: string | null;
   documentAccentColorHex?: string | null;
@@ -5546,6 +5584,14 @@ export const clinicService = {
     return clinicApiClient.post<AppointmentItem>('/appointments', payload);
   },
 
+  async confirmAppointment(id: string) {
+    return clinicApiClient.put<AppointmentItem>(`/appointments/${id}/confirm`, {});
+  },
+
+  async assignAndConfirmAppointment(id: string, payload: ConfirmAppointmentRequest) {
+    return clinicApiClient.put<AppointmentItem>(`/appointments/${id}/confirm`, payload);
+  },
+
   async rescheduleAppointment(id: string, payload: RescheduleAppointmentRequest) {
     return clinicApiClient.put<AppointmentItem>(`/appointments/${id}/reschedule`, payload);
   },
@@ -5904,6 +5950,23 @@ export const clinicService = {
   // Clinic Publishing & Dynamic Booking Capacity
   async getPublishingReadiness() {
     return clinicApiClient.get<ClinicPublishingReadiness>('/clinic-settings/readiness');
+  },
+
+  async reverseGeocode(lat: number, lng: number) {
+    return clinicApiClient.get<ClinicGeocodeResult>('/clinic-settings/geocode/reverse', {
+      params: { lat, lng },
+    });
+  },
+
+  async searchGeocode(query: string, limit = 6, signal?: AbortSignal) {
+    return clinicApiClient.get<ClinicGeocodeSearchResult[]>('/clinic-settings/geocode/search', {
+      params: { q: query, limit },
+      signal,
+    });
+  },
+
+  getMapTileUrl(z: number, x: number, y: number): string {
+    return clinicApiV1Url(`/clinic-settings/geocode/tile/${z}/${x}/${y}.png`);
   },
 
   async uploadLtoProof(

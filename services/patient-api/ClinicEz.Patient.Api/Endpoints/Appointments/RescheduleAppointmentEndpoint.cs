@@ -8,7 +8,8 @@ namespace ClinicEz.Patient.Api.Endpoints.Appointments;
 
 public sealed record RescheduleAppointmentRequest(
     DateTime ScheduledAt,
-    string? Reason);
+    string? Reason,
+    bool IsTimeSlotUnassigned = false);
 
 public sealed class RescheduleAppointmentEndpoint : IEndpoint
 {
@@ -22,7 +23,12 @@ public sealed class RescheduleAppointmentEndpoint : IEndpoint
                 CancellationToken ct) =>
             {
                 var result = await sender.Send(
-                    new RescheduleAppointmentCommand(patientId, appointmentId, body.ScheduledAt, body.Reason),
+                    new RescheduleAppointmentCommand(
+                        patientId,
+                        appointmentId,
+                        body.ScheduledAt,
+                        body.Reason,
+                        body.IsTimeSlotUnassigned),
                     ct);
                 return Results.Ok(ApiResponse<AppointmentDto>.Success(result));
             })

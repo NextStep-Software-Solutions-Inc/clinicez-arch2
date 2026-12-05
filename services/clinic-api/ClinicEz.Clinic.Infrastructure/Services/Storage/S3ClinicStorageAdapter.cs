@@ -23,6 +23,7 @@ public class S3ClinicStorageAdapter : IClinicStorageService, IAsyncDisposable
     private readonly Lazy<IAmazonS3> _lazyS3Client;
     private readonly string _bucketName;
     private readonly ILogger<S3ClinicStorageAdapter> _logger;
+    private readonly bool _useHttps;
 
     public S3ClinicStorageAdapter(
         IOptions<S3Options> s3Options,
@@ -43,6 +44,8 @@ public class S3ClinicStorageAdapter : IClinicStorageService, IAsyncDisposable
         var forcePathStyle = s3.ForcePathStyle;
 
         _bucketName = bucket;
+        _useHttps = string.IsNullOrWhiteSpace(serviceUrl) ||
+                    !serviceUrl.Trim().StartsWith("http://", StringComparison.OrdinalIgnoreCase);
 
         _lazyS3Client = new Lazy<IAmazonS3>(() =>
         {
@@ -94,6 +97,7 @@ public class S3ClinicStorageAdapter : IClinicStorageService, IAsyncDisposable
     {
         _logger = logger;
         _bucketName = bucketName ?? throw new ArgumentNullException(nameof(bucketName));
+        _useHttps = true;
         _lazyS3Client = new Lazy<IAmazonS3>(() => s3Client);
     }
 
@@ -128,9 +132,9 @@ public class S3ClinicStorageAdapter : IClinicStorageService, IAsyncDisposable
             InputStream = ciphertextStream,
             ContentType = "application/octet-stream",
             AutoCloseStream = false,
-            // Cloudflare R2 & MinIO streaming compatibility: disable chunked trailer payload signing
-            DisablePayloadSigning = true,
-            UseChunkEncoding = false,
+            // Cloudflare R2 streaming compatibility over HTTPS; plain HTTP S3 endpoints (e.g. local MinIO) require signed payloads.
+            DisablePayloadSigning = _useHttps,
+            UseChunkEncoding = !_useHttps && !ciphertextStream.CanSeek,
             DisableDefaultChecksumValidation = true
         };
 

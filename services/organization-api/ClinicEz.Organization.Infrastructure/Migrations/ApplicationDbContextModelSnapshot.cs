@@ -51,11 +51,17 @@ namespace ClinicEz.Organization.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("double precision");
+
                     b.Property<DateTime?>("LicenseExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("LicenseToken")
                         .HasColumnType("text");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("double precision");
 
                     b.Property<string>("Name")
                         .IsRequired()

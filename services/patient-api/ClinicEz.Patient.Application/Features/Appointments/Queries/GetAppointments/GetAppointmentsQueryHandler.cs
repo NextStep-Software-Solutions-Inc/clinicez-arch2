@@ -111,7 +111,11 @@ public sealed class GetAppointmentsQueryHandler
                 clinicDto?.CallId,
                 clinicDto?.PaymentPolicy,
                 clinicDto?.PaymentStatus,
-                clinicDto?.DraftId is { } snapshotDraftId && snapshotDraftId != Guid.Empty ? snapshotDraftId : null
+                clinicDto?.DraftId is { } snapshotDraftId && snapshotDraftId != Guid.Empty ? snapshotDraftId : null,
+                clinicDto?.IsTimeSlotUnassigned == true,
+                ClinicAddress: clinic?.Address,
+                ClinicLogoUrl: clinic?.LogoUrl,
+                CheckedInAt: appt.CheckedInAt?.ToString("O")
             ));
         }
 

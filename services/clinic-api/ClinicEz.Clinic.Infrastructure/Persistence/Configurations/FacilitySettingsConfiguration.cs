@@ -95,6 +95,8 @@ public sealed class FacilitySettingsConfiguration : IEntityTypeConfiguration<Fac
             entity.Property(e => e.IdleLockMinutes).HasDefaultValue(15);
             entity.Property(e => e.MaxLockedSessionHours).HasDefaultValue(8);
             entity.Property(e => e.AllowStaffPinUnlock).HasDefaultValue(true);
+            entity.Property(e => e.MaxActiveBookingsPerPatient).HasDefaultValue(2);
+            entity.Property(e => e.MaxAdvanceBookingDays).HasDefaultValue(30);
 
             entity.HasIndex(e => new { e.TenantId, e.ClinicId })
                 .IsUnique()

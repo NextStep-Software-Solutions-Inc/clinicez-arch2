@@ -1,4 +1,5 @@
 import { createNativeStackNavigator, createNativeStackScreen } from '@react-navigation/native-stack';
+import { unifiedNativeStackHeaderOptions } from './headerOptions';
 
 import LoginScreen from '../screens/Login.screen';
 import SignupScreen from '../screens/Signup.screen';
@@ -6,6 +7,7 @@ import VerifyScreen from '../screens/Verify.screen';
 import ForgotPasswordScreen from '../screens/ForgotPassword.screen';
 
 const AuthStack = createNativeStackNavigator({
+  screenOptions: unifiedNativeStackHeaderOptions,
   screens: {
     Login: createNativeStackScreen({
       screen: LoginScreen,

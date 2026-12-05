@@ -71,6 +71,13 @@ export function resolveAvailableDaysOfWeek(
   return days;
 }
 
+function formatLocalYmd(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export function hasDateStripAvailability(params: {
   day: Date;
   isSelected: boolean;
@@ -78,10 +85,16 @@ export function hasDateStripAvailability(params: {
   isLoadingSlots: boolean;
   openSlotsCount: number;
   availableDaysOfWeek: ReadonlySet<number>;
+  dateKey?: string;
+  checkedSlotCountsByDate?: ReadonlyMap<string, number>;
 }): boolean {
   if (params.isBookingPaused) return false;
   if (params.isSelected && !params.isLoadingSlots) {
     return params.openSlotsCount > 0;
+  }
+  const key = params.dateKey ?? formatLocalYmd(params.day);
+  if (params.checkedSlotCountsByDate?.has(key)) {
+    return (params.checkedSlotCountsByDate.get(key) ?? 0) > 0;
   }
   return params.availableDaysOfWeek.has(params.day.getDay());
 }
@@ -121,6 +134,8 @@ export function resolveDoctorAffiliations(
       nextAvailableLabel: doctor.nextAvailableLabel,
       availabilities: [],
       providerId: doctor.id,
+      supportsTeleconsult: doctor.clinicSupportsTeleconsult,
+      isClinicOnline: doctor.clinicIsOnline,
     },
   ];
 }
@@ -136,6 +151,7 @@ export function resolveDefaultAffiliation(
     if (exact) return exact;
   }
   return (
+    affiliations.find((a) => a.supportsAppointments && a.isClinicOnline !== false) ??
     affiliations.find((a) => a.supportsAppointments) ??
     affiliations.find((a) => a.clinicId === doctor.clinicId) ??
     affiliations[0] ??
@@ -211,6 +227,8 @@ export function filterOfflineSearchCatalog(params: {
   services: DirectoryServiceDto[];
   openNowOnly?: boolean;
   availableTodayOnly?: boolean;
+  skip?: number;
+  take?: number;
 }): DirectorySearchResponseDto {
   const q = params.query.trim().toLowerCase();
 
@@ -273,13 +291,25 @@ export function filterOfflineSearchCatalog(params: {
     services: matchedServices.length,
   };
 
+  const skip = Math.max(0, params.skip ?? 0);
+  const take = Math.max(1, params.take ?? 25);
+
   return {
     query: params.query.trim(),
     category: params.category,
     counts,
-    doctors: params.category === 'all' || params.category === 'doctors' ? matchedDoctors : [],
-    clinics: params.category === 'all' || params.category === 'clinics' ? matchedClinics : [],
-    services: params.category === 'all' || params.category === 'services' ? matchedServices : [],
+    doctors:
+      params.category === 'all' || params.category === 'doctors'
+        ? matchedDoctors.slice(skip, skip + take)
+        : [],
+    clinics:
+      params.category === 'all' || params.category === 'clinics'
+        ? matchedClinics.slice(skip, skip + take)
+        : [],
+    services:
+      params.category === 'all' || params.category === 'services'
+        ? matchedServices.slice(skip, skip + take)
+        : [],
   };
 }
 
@@ -371,6 +401,8 @@ export function mapSqliteProviderToDirectoryDoctor(
               : 'Booking Paused',
             availabilities: [],
             providerId: p.id,
+            supportsTeleconsult: matchedClinic.supportsTeleconsult,
+            isClinicOnline: matchedClinic.isClinicOnline,
           },
         ]
       : [],

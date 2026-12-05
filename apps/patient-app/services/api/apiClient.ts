@@ -145,8 +145,11 @@ async function authRequest<T>(
 // ── api namespace ─────────────────────────────────────────────────────────────
 
 export const api = {
-    get: <T>(getToken: () => Promise<string | null>, path: string): Promise<T> =>
-        authRequest<T>(getToken, { method: 'GET', url: path }),
+    get: <T>(
+        getToken: () => Promise<string | null>,
+        path: string,
+        config?: Pick<AxiosRequestConfig, 'signal'>,
+    ): Promise<T> => authRequest<T>(getToken, { method: 'GET', url: path, ...config }),
 
     post: <T>(getToken: () => Promise<string | null>, path: string, body?: unknown): Promise<T> =>
         authRequest<T>(getToken, { method: 'POST', url: path, data: body }),

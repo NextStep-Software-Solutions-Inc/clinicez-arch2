@@ -277,6 +277,13 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
             ? string.Empty
             : $" for {appointment.ServiceType.Trim()}";
 
+        if (appointment.IsTimeSlotUnassigned &&
+            string.Equals(alertKind, AppointmentAlertKinds.Booked, StringComparison.OrdinalIgnoreCase))
+        {
+            var dateOnlyPart = scheduledLocal.ToString("MMM dd, yyyy", CultureInfo.InvariantCulture);
+            return $"Your appointment request{servicePart} at {clinicName} for {dateOnlyPart} has been received. The clinic will assign your doctor and appointment time shortly.";
+        }
+
         var datePart = scheduledLocal.ToString("MMM dd, yyyy 'at' h:mm tt", CultureInfo.InvariantCulture);
 
         return alertKind switch

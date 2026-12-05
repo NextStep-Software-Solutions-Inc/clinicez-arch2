@@ -10,8 +10,11 @@ export interface CreateBookingDraftRequest {
     preferredDate?: string | null;
     /** HH:mm */
     preferredTime?: string | null;
+    appointmentType?: 'InPerson' | 'Teleconsult';
     reason?: string | null;
+    chiefComplaint?: string | null;
     notes?: string | null;
+    termsAccepted?: boolean;
     /** JSON array of ShareableFieldKey values */
     shareFieldsJson: string;
     /** PascalCase sharing scope names, never Demographics (the API answers 400 otherwise) */

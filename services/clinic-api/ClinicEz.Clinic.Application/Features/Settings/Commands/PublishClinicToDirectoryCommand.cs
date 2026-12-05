@@ -11,6 +11,7 @@ using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
+using ClinicEz.Shared.Licensing;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 
@@ -36,6 +37,7 @@ public sealed class PublishClinicToDirectoryCommandHandler : IRequestHandler<Pub
     private readonly IClinicDirectorySyncService? _directorySyncService;
     private readonly IRepository<DoctorScheduleTemplate>? _scheduleRepo;
     private readonly IRepository<AuditEntry>? _auditRepo;
+    private readonly IFacilityLicenseValidator? _licenseValidator;
 
     public PublishClinicToDirectoryCommandHandler(
         IRepository<FacilitySettings> settingsRepo,
@@ -46,7 +48,8 @@ public sealed class PublishClinicToDirectoryCommandHandler : IRequestHandler<Pub
         IInteropPublisher interopPublisher,
         IClinicDirectorySyncService? directorySyncService = null,
         IRepository<DoctorScheduleTemplate>? scheduleRepo = null,
-        IRepository<AuditEntry>? auditRepo = null)
+        IRepository<AuditEntry>? auditRepo = null,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         _settingsRepo = settingsRepo;
         _staffRepo = staffRepo;
@@ -57,6 +60,7 @@ public sealed class PublishClinicToDirectoryCommandHandler : IRequestHandler<Pub
         _directorySyncService = directorySyncService;
         _scheduleRepo = scheduleRepo;
         _auditRepo = auditRepo;
+        _licenseValidator = licenseValidator;
     }
 
     public async Task<ClinicPublishingResultDto> Handle(PublishClinicToDirectoryCommand request, CancellationToken ct)
@@ -68,7 +72,7 @@ public sealed class PublishClinicToDirectoryCommandHandler : IRequestHandler<Pub
         }
 
         var syncService = _directorySyncService
-            ?? new ClinicDirectorySyncService(_staffRepo, _servicesRepo, _interopPublisher, _scheduleRepo);
+            ?? new ClinicDirectorySyncService(_staffRepo, _servicesRepo, _interopPublisher, _scheduleRepo, licenseValidator: _licenseValidator);
 
         if (request.IsPublished)
         {

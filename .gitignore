@@ -112,3 +112,8 @@ keys/*
 credentials.txt
 credentials.prod.txt
 credentials*.txt
+credentials*.md
+credentials*.json
+local-dev-credentials*
+*.pem
+*.key

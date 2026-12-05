@@ -823,6 +823,9 @@ namespace ClinicEz.Portal.Infrastructure.Migrations
                     b.Property<Guid?>("LatestVerificationRequestId")
                         .HasColumnType("uuid");
 
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("double precision");
+
                     b.Property<DateTime?>("LicenseExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -831,6 +834,9 @@ namespace ClinicEz.Portal.Infrastructure.Migrations
 
                     b.Property<string>("LicenseToken")
                         .HasColumnType("text");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("double precision");
 
                     b.Property<string>("LtoEvidenceObjectKey")
                         .HasMaxLength(512)
@@ -2495,6 +2501,12 @@ namespace ClinicEz.Portal.Infrastructure.Migrations
                     b.Property<string>("LastName")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("double precision");
 
                     b.Property<int>("MonthlyApiQuotaLimit")
                         .HasColumnType("integer");

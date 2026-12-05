@@ -39,7 +39,7 @@ All Docker backend containers run on the shared bridge network `v1-sync-api_defa
 ## 2. Security & Secret Hygiene Contract
 
 1. **Never commit secrets or edit tracked `.env` files.**
-2. Read development keys dynamically from the gitignored root `configuration.txt` (or sibling worktree `.env.local` if running in a worktree).
+2. Read development keys dynamically from `~/.config/clinicez/configuration.txt` (overridable via `CLINICEZ_CONFIG_FILE`, with fallback to legacy repo-root `configuration.txt` or sibling worktree `.env.local`). Local dummy test account credentials live outside git at `~/.config/clinicez/local-dev-credentials.md` (mode `0600`).
 3. Write generated runtime Docker `.env` files **only** outside git (default: `/tmp/clinicez-local-stack/`, mode `0600`) via [local-stack.sh](./scripts/local-stack.sh).
 4. **Never echo raw secret values** (Clerk secret keys, private PEM keys, JWT signing keys, SMTP passwords) in terminal output, artifacts, or chat replies.
 
@@ -72,7 +72,7 @@ This idempotently:
 1. Creates the `v1-sync-api_default` network.
 2. Starts `clinicez-local-pg17` (running `deploy/v1-sync-api/init-local-dbs.sql` on first boot), `clinicez-local-minio`, and `clinicez-local-mailpit` (`MP_SMTP_BIND_ADDR=0.0.0.0:2525`).
 3. Builds any missing Docker images (`interop-hub`, `portal-api`, `clinic-api`, `patient-api`).
-4. Generates secret-safe runtime `.env` files in `/tmp/clinicez-local-stack/` from `configuration.txt`.
+4. Generates secret-safe runtime `.env` files in `/tmp/clinicez-local-stack/` from `~/.config/clinicez/configuration.txt`.
 5. Starts `interop-hub`, `portal-api`, `clinic-api`, and `patient-api`, points `CLINICEZ-PORTAL_DB` mailer settings to `clinicez-local-mailpit:2525` (`Auto`), and waits for HTTP 200 on every `/health` endpoint.
 
 ### 3.3. Rapid Code-Fix & Rebuild Loop

@@ -209,6 +209,8 @@ public sealed class FacilityProvisioningPublisher(IApplicationDbContext context,
             City = city,
             Province = province,
             Region = region,
+            Latitude = source.Latitude ?? facility?.Latitude ?? tenant.Latitude,
+            Longitude = source.Longitude ?? facility?.Longitude ?? tenant.Longitude,
             ContactNumber = contactNumber,
             ContactEmail = contactEmail,
             OperatingHours = operatingHours,
@@ -228,8 +230,31 @@ public sealed class FacilityProvisioningPublisher(IApplicationDbContext context,
             BranchPmccNumber = branch?.PhilHealthPmccNumber ?? source.BranchPmccNumber,
             BranchSoftwareCertificateId = branch?.PhilHealthSoftwareCertificateId ?? source.BranchSoftwareCertificateId,
             BranchPhilHealthBaseUrl = branch?.PhilHealthBaseUrl ?? source.BranchPhilHealthBaseUrl,
-            IsBranchPhilHealthAccredited = isBranchAccredited || source.IsBranchPhilHealthAccredited
+            IsBranchPhilHealthAccredited = isBranchAccredited || source.IsBranchPhilHealthAccredited,
+            DeploymentMode = facility?.DeploymentMode.ToString() ?? source.DeploymentMode,
+            LastHeartbeatAtUtc = facility?.LastSeenAt ?? source.LastHeartbeatAtUtc,
+            IsClinicOnline = ComputeIsClinicOnline(facility, DateTime.UtcNow) ?? source.IsClinicOnline
         };
+    }
+
+    private static bool? ComputeIsClinicOnline(Facility? facility, DateTime utcNow)
+    {
+        if (facility is null)
+        {
+            return null;
+        }
+
+        if (facility.IsDeleted || facility.Status != FacilityStatus.Active)
+        {
+            return false;
+        }
+
+        if (facility.DeploymentMode == FacilityDeploymentMode.SharedCloud)
+        {
+            return true;
+        }
+
+        return facility.LastSeenAt.HasValue && (utcNow - facility.LastSeenAt.Value) <= TimeSpan.FromMinutes(45);
     }
 
     private static string? FirstNonEmpty(params string?[] values) =>

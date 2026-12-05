@@ -830,6 +830,7 @@ public sealed class TeleconsultPaymentGateTests
         var clinicId = Guid.NewGuid();
         var tenantId = "tenant-booked-teleconsult";
         var settings = MessagingTestKit.SeedClinic(db, clinicId, tenantId);
+        settings.EnableTeleconsultation = true;
         settings.TeleconsultPaymentPolicy = "Prepaid";
         settings.TeleconsultDefaultFee = 450.00m;
         settings.CashierMode = "CashierCounter";

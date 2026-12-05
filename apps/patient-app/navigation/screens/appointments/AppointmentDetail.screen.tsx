@@ -1,61 +1,95 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import {
   Animated,
-  Image,
   Linking,
   Platform,
   Pressable,
+  RefreshControl,
+  Share,
   StyleSheet,
-  Text,
   View,
+  type ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { StaticScreenProps } from '@react-navigation/native';
-import { differenceInMinutes, format, isToday, parseISO, subMinutes } from 'date-fns';
+import { addMinutes, format, isToday, parseISO } from 'date-fns';
 import { useAuth as useClerkAuth } from '@clerk/expo';
+import AppointmentStatusBadge from '../../../components/appointments/AppointmentStatusBadge';
 import { AppIcon } from '../../../components/ui/Icon';
+import Button from '../../../components/ui/Button';
+import CollapsibleHeader from '../../../components/ui/CollapsibleHeader';
+import EmptyState from '../../../components/ui/EmptyState';
+import IconButton from '../../../components/ui/IconButton';
 import MarkdownText from '../../../components/ui/MarkdownText';
-import Screen from '../../../components/layout/Screen';
+import { ResponsiveModal } from '../../../components/ui/ResponsiveModal';
 import { SkeletonCard } from '../../../components/ui/Skeleton';
-import DigitalClinicPassCard from '../../../components/appointments/DigitalClinicPassCard';
-import { resolveDisplayProviderName } from '../../../components/appointments/prepGuideModel';
-import HomeOfflinePillBanner from '../../../components/home/HomeOfflinePillBanner';
-import AfterVisitSummaryCard from '../../../components/records/AfterVisitSummaryCard';
-import TeleconsultRecordingPlayerModal from '../../../components/teleconsult/TeleconsultRecordingPlayerModal';
-import { useClinicalEmpathyTheme } from '../../../constants/clinicalEmpathy';
+import ThemedText from '../../../components/ui/ThemedText';
 import {
-  HEADER_REVEAL_SCROLL_END,
-  HEADER_REVEAL_SCROLL_START,
-} from '../../../components/home/HomeHeader';
+  DETAIL_HEADER_OFFSET,
+  DetailAmbientBackdrop,
+  DetailHeroTitle,
+  SquircleThumb,
+} from '../../../components/discovery/DetailUiParts';
+import {
+  isTelehealthAppointment,
+  resolveDisplayProviderName,
+} from '../../../components/appointments/prepGuideModel';
+import HomeOfflinePillBanner from '../../../components/home/HomeOfflinePillBanner';
+import AfterVisitSummaryCard, {
+  type LinkedVisitDocument,
+} from '../../../components/records/AfterVisitSummaryCard';
+import { useAppTheme } from '../../../contexts/ThemeContext';
+import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { useNetworkOnline } from '../../../hooks/useNetworkOnline';
 import { db } from '../../../db/index';
 import {
   getAppointmentDetail,
+  fetchAppointments,
   cancelAppointment,
-  checkInAppointment,
 } from '../../../services/appointments/appointmentsService';
-import { extractInitials } from '../../../services/home/homeDashboardService';
+import { fetchClinicDetailOnline } from '../../../services/discovery/discoveryService';
 import type { AppointmentItem } from '../../../services/appointments/types';
 import { usePatientId } from '../../../hooks/usePatientId';
 import { dialog } from '../../../utils/dialog';
 
 type Props = StaticScreenProps<{ appointmentId?: string; id?: string }>;
 
-interface ChecklistItem {
-  id: string;
-  title: string;
-  subtitle: string;
-  completed: boolean;
+function formatIcsUtc(date: Date): string {
+  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+function escapeIcsText(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+}
+
+function extractCancellationReason(notes: string | null | undefined): string | null {
+  if (!notes) return null;
+  const match = /Cancellation reason:\s*(.+)/i.exec(notes);
+  return match?.[1]?.trim() || null;
+}
+
+function formatAttachmentBytes(bytes: number | null | undefined): string | null {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return null;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1_048_576) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1_048_576).toFixed(1)} MB`;
 }
 
 export default function AppointmentDetailScreen({ route }: Props) {
-  const empathy = useClinicalEmpathyTheme();
-  const { colors, typography, radii, spacing, elevation } = empathy;
+  const { colors, radii, sizes, spacing } = useAppTheme();
   const navigation = useNavigation<any>();
   const { getToken } = useClerkAuth();
+  const getTokenRef = useRef(getToken);
+  getTokenRef.current = getToken;
   const patientId = usePatientId();
   const { isOnline } = useNetworkOnline();
+  const { isDesktop, width } = useBreakpoint();
+  const insets = useSafeAreaInsets();
+  const stackClinicActions = width < 360;
+
+  const horizontalPadding = isDesktop ? spacing.xl : spacing.lg;
+  const chromeMaxWidth = isDesktop ? 1120 : undefined;
 
   const appointmentId = route.params?.appointmentId ?? (route.params as any)?.id ?? '';
 
@@ -63,87 +97,109 @@ export default function AppointmentDetailScreen({ route }: Props) {
 
   const [item, setItem] = useState<AppointmentItem | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isCheckedIn, setIsCheckedIn] = useState(false);
-  const [isCheckInLoading, setIsCheckInLoading] = useState(false);
-  const [showPlayerModal, setShowPlayerModal] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [notFound, setNotFound] = useState(false);
+  const [isCanceling, setIsCanceling] = useState(false);
+  const [showCalendarModal, setShowCalendarModal] = useState(false);
+  const [clinicCoords, setClinicCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [liveClinicPhone, setLiveClinicPhone] = useState<string | null>(null);
 
-  const [checklist, setChecklist] = useState<ChecklistItem[]>([
-    {
-      id: 'task-1',
-      title: 'No Fasting Required',
-      subtitle: 'Normal meals and hydration permitted prior to appointment time.',
-      completed: false,
-    },
-    {
-      id: 'task-2',
-      title: 'Bring Current Medication Bottles',
-      subtitle: 'Bring current prescription bottles or medication list for reconciliation.',
-      completed: true,
-    },
-    {
-      id: 'task-3',
-      title: 'Arrive 10–15 Minutes Early',
-      subtitle: 'Allows smooth check-in at clinic reception and vitals prep.',
-      completed: false,
-    },
-  ]);
+  const loadAppointment = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!appointmentId) {
+        setNotFound(true);
+        setIsLoading(false);
+        return;
+      }
 
-  const titleOpacity = useMemo(
-    () =>
-      scrollY.interpolate({
-        inputRange: [HEADER_REVEAL_SCROLL_START, HEADER_REVEAL_SCROLL_END],
-        outputRange: [0, 1],
-        extrapolate: 'clamp',
-      }),
-    [scrollY],
+      const silent = Boolean(opts?.silent);
+      let hadCached = false;
+
+      try {
+        const cached = await getAppointmentDetail(appointmentId, db);
+        if (cached) {
+          hadCached = true;
+          setItem(cached);
+          setNotFound(false);
+          if (!silent) {
+            setIsLoading(false);
+          }
+        }
+
+        if (isOnline && patientId) {
+          try {
+            await fetchAppointments(patientId, db, () => getTokenRef.current());
+            const refreshed = await getAppointmentDetail(appointmentId, db);
+            if (refreshed) {
+              setItem(refreshed);
+              setNotFound(false);
+              return;
+            }
+          } catch {
+            // Keep cached appointment cleanly when background online refresh fails
+          }
+        }
+
+        if (!cached) {
+          setItem(null);
+          setNotFound(true);
+        }
+      } catch {
+        if (!hadCached) {
+          setNotFound(true);
+        }
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [appointmentId, isOnline, patientId],
   );
 
-  const titleTranslateY = useMemo(
-    () =>
-      scrollY.interpolate({
-        inputRange: [HEADER_REVEAL_SCROLL_START, HEADER_REVEAL_SCROLL_END],
-        outputRange: [6, 0],
-        extrapolate: 'clamp',
-      }),
-    [scrollY],
+  useFocusEffect(
+    useCallback(() => {
+      void loadAppointment();
+    }, [loadAppointment]),
   );
 
-  const borderOpacity = useMemo(
-    () =>
-      scrollY.interpolate({
-        inputRange: [0, HEADER_REVEAL_SCROLL_START],
-        outputRange: [0, 1],
-        extrapolate: 'clamp',
-      }),
-    [scrollY],
-  );
-
-  const loadAppointment = useCallback(async () => {
-    try {
-      const detail = await getAppointmentDetail(appointmentId, db);
-      setItem(detail);
-    } catch {
-      dialog.alert('Error', 'Unable to load appointment details.', [
-        { text: 'OK', onPress: () => navigation.goBack() },
-      ]);
-    }
-  }, [appointmentId, navigation]);
-
+  // Hydrate clinic coordinates and phone number cleanly for Directions & Call actions
   useEffect(() => {
-    let mounted = true;
-    loadAppointment().finally(() => {
-      if (mounted) setIsLoading(false);
-    });
-    return () => {
-      mounted = false;
-    };
-  }, [loadAppointment]);
+    const clinicId = item?.clinic.id;
+    if (!clinicId || !isOnline) return;
 
-  const toggleChecklist = (id: string) => {
-    setChecklist((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)),
-    );
-  };
+    let active = true;
+    fetchClinicDetailOnline(() => getTokenRef.current(), clinicId, patientId ?? undefined)
+      .then((detail) => {
+        if (!active || !detail) return;
+        if (
+          typeof detail.latitude === 'number' &&
+          Number.isFinite(detail.latitude) &&
+          typeof detail.longitude === 'number' &&
+          Number.isFinite(detail.longitude)
+        ) {
+          setClinicCoords({ lat: detail.latitude, lng: detail.longitude });
+        }
+        const phone = detail.contactNumber?.trim();
+        if (phone) {
+          setLiveClinicPhone(phone);
+        }
+      })
+      .catch(() => {
+        // Non-blocking enrichment
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOnline, item?.clinic.id, patientId]);
+
+  const handleRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      await loadAppointment({ silent: true });
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [loadAppointment]);
 
   const handleBack = () => {
     if (navigation.canGoBack()) {
@@ -156,54 +212,63 @@ export default function AppointmentDetailScreen({ route }: Props) {
     });
   };
 
+  const resolvedCoords = useMemo(() => {
+    if (
+      typeof item?.clinic.latitude === 'number' &&
+      Number.isFinite(item.clinic.latitude) &&
+      typeof item?.clinic.longitude === 'number' &&
+      Number.isFinite(item.clinic.longitude)
+    ) {
+      return { lat: item.clinic.latitude, lng: item.clinic.longitude };
+    }
+    return clinicCoords;
+  }, [clinicCoords, item?.clinic.latitude, item?.clinic.longitude]);
+
   const handleGetDirections = () => {
     if (!item) return;
-    const address = encodeURIComponent(
-      [item.clinic.name, item.clinic.address].filter(Boolean).join(', '),
-    );
+    const label = [item.clinic.name, item.clinic.address].filter(Boolean).join(', ');
+    const query = resolvedCoords
+      ? `${resolvedCoords.lat},${resolvedCoords.lng}`
+      : label;
+    const encodedQuery = encodeURIComponent(query);
     const url = Platform.select({
-      ios: `http://maps.apple.com/?q=${address}`,
-      android: `geo:0,0?q=${address}`,
-      default: `https://www.google.com/maps/search/?api=1&query=${address}`,
+      ios: `http://maps.apple.com/?q=${encodedQuery}`,
+      android: resolvedCoords
+        ? `geo:${resolvedCoords.lat},${resolvedCoords.lng}?q=${encodedQuery}(${encodeURIComponent(item.clinic.name)})`
+        : `geo:0,0?q=${encodedQuery}`,
+      default: `https://www.google.com/maps/search/?api=1&query=${encodedQuery}`,
     });
     if (url) {
       Linking.openURL(url).catch(() => {});
     }
   };
 
+  const clinicPhone = item?.clinic.phoneNumber?.trim() || liveClinicPhone || null;
+
   const handleCallClinic = () => {
-    if (!item) return;
-    const phone = item.clinic.phoneNumber?.trim();
-    if (!phone) return;
-    Linking.openURL(`tel:${phone}`).catch(() => {});
+    if (!clinicPhone) return;
+    Linking.openURL(`tel:${clinicPhone}`).catch(() => {});
   };
 
-  const handleViewProviderProfile = () => {
-    if (!item || item.provider.id === 'local-pending') return;
+  const handleViewClinicDetails = () => {
+    if (!item?.clinic.id) return;
     navigation.navigate('Main', {
-      screen: 'ProviderProfileScreen',
-      params: { providerData: item.provider },
+      screen: 'ClinicDetailsScreen',
+      params: { clinicId: item.clinic.id, id: item.clinic.id },
     });
   };
 
-  const handleExpressCheckIn = async () => {
-    if (!item) return;
-    setIsCheckInLoading(true);
-    try {
-      await checkInAppointment(item.id, db, getToken, patientId);
-      setIsCheckedIn(true);
-      dialog.alert(
-        'Check-In Confirmed',
-        'You are checked in! Please proceed to reception when called.',
-      );
-    } catch {
-      dialog.alert(
-        'Check-In Unavailable',
-        'Unable to submit check-in right now. Please present your pass at the clinic reception desk.',
-      );
-    } finally {
-      setIsCheckInLoading(false);
-    }
+  const hasAssignedProvider = Boolean(
+    item?.provider.id &&
+      item.provider.id !== 'local-pending' &&
+      item.provider.id !== '00000000-0000-0000-0000-000000000000',
+  );
+  const handleViewProviderProfile = () => {
+    if (!item || !hasAssignedProvider) return;
+    navigation.navigate('Main', {
+      screen: 'ProviderProfileScreen',
+      params: { id: item.provider.id, providerId: item.provider.id },
+    });
   };
 
   const handleReschedule = () => {
@@ -220,7 +285,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
   };
 
   const handleCancel = async () => {
-    if (!item) return;
+    if (!item || isCanceling) return;
     const confirmed = await dialog.confirm({
       title: 'Cancel Appointment',
       message:
@@ -230,83 +295,113 @@ export default function AppointmentDetailScreen({ route }: Props) {
       destructive: true,
     });
 
-    if (confirmed) {
-      try {
-        await cancelAppointment(item.id, 'Cancelled by patient', db, getToken, patientId);
-        dialog.alert('Appointment Canceled', 'Your appointment has been canceled successfully.', [
-          { text: 'OK', onPress: () => handleBack() },
-        ]);
-      } catch {
-        dialog.alert(
-          'Cancellation Failed',
-          'Could not cancel your appointment right now. Please check your connection and try again.',
-        );
-      }
+    if (!confirmed) return;
+
+    setIsCanceling(true);
+    try {
+      await cancelAppointment(item.id, 'Cancelled by patient', db, getToken, patientId);
+      dialog.alert('Appointment Canceled', 'Your appointment has been canceled successfully.', [
+        { text: 'OK', onPress: () => handleBack() },
+      ]);
+    } catch {
+      dialog.alert(
+        'Cancellation Failed',
+        'Could not cancel your appointment right now. Please check your connection and try again.',
+      );
+    } finally {
+      setIsCanceling(false);
     }
   };
 
-  if (isLoading || !item) {
+  if (isLoading) {
     return (
-      <Screen width="form" contentContainerStyle={{ gap: spacing.base }}>
-        <SkeletonCard />
-        <SkeletonCard />
-        <SkeletonCard />
-      </Screen>
+      <SafeAreaView edges={[]} style={[styles.root, { backgroundColor: colors.background }]}>
+        <CollapsibleHeader
+          scrollY={scrollY}
+          alwaysShowTitle
+          title="Appointment Details"
+          maxContentWidth={chromeMaxWidth}
+          horizontalPadding={horizontalPadding}
+          backAccessibilityLabel="Back to Appointments"
+          onBackPress={handleBack}
+        />
+        <View
+          style={[
+            styles.scrollInner,
+            {
+              maxWidth: chromeMaxWidth,
+              paddingHorizontal: horizontalPadding,
+              paddingTop: spacing.lg,
+              gap: spacing.lg,
+            },
+          ]}
+        >
+          <SkeletonCard />
+          <SkeletonCard />
+          <SkeletonCard />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (notFound || !item) {
+    return (
+      <SafeAreaView edges={[]} style={[styles.root, { backgroundColor: colors.background }]}>
+        <CollapsibleHeader
+          scrollY={scrollY}
+          alwaysShowTitle
+          title="Appointment Details"
+          maxContentWidth={chromeMaxWidth}
+          horizontalPadding={horizontalPadding}
+          backAccessibilityLabel="Back to Appointments"
+          onBackPress={handleBack}
+        />
+        <View
+          style={[
+            styles.scrollInner,
+            {
+              flex: 1,
+              paddingHorizontal: horizontalPadding,
+              paddingTop: spacing['2xl'],
+              maxWidth: chromeMaxWidth,
+            },
+          ]}
+        >
+          <EmptyState
+            centered
+            icon="calendarX"
+            title="Appointment Not Found"
+            message="This appointment may have been removed or is not yet available on this device."
+            actionLabel="Back to Appointments"
+            onActionPress={handleBack}
+          />
+        </View>
+      </SafeAreaView>
     );
   }
 
   const isFinalStatus =
     item.status === 'canceled' || item.status === 'completed' || item.status === 'no_show';
+  const isClosedStatus = item.status === 'canceled' || item.status === 'no_show';
 
+  const isTimeSlotUnassigned = Boolean(item.isTimeSlotUnassigned);
   let parsedDate: Date | null = null;
   let dateLabel = '';
   let shortDateLabel = '';
   let timeLabel = '';
-  let readyTimeText: string | undefined;
   let isTodayVisit = false;
   try {
     parsedDate = parseISO(item.scheduledAt);
     dateLabel = format(parsedDate, 'EEEE, MMMM d, yyyy');
     shortDateLabel = format(parsedDate, 'EEE, MMM d');
-    timeLabel = format(parsedDate, 'h:mm a');
-    readyTimeText = `Ready at ${format(subMinutes(parsedDate, 15), 'h:mm a')}`;
+    timeLabel = isTimeSlotUnassigned ? '' : format(parsedDate, 'h:mm a');
     isTodayVisit = isToday(parsedDate);
   } catch {
     dateLabel = item.scheduledAt;
     shortDateLabel = item.scheduledAt;
   }
 
-  const scheduleBannerText = (() => {
-    if (isCheckedIn) return 'Checked in — ready at reception';
-    if (!parsedDate) return item.scheduledAt;
-    const minsUntil = differenceInMinutes(parsedDate, new Date());
-    if (minsUntil > 15 && minsUntil <= 1440) {
-      return `Check-in window opens in ${minsUntil - 15}m`;
-    }
-    if (minsUntil >= -30 && minsUntil <= 15) {
-      return 'Check-in window open now';
-    }
-    return `${dateLabel}${timeLabel ? ` at ${timeLabel}` : ''}`;
-  })();
-
-  const scheduleStatusBadge =
-    item.status === 'confirmed'
-      ? 'On Schedule'
-      : item.status === 'pending'
-        ? 'Pending'
-        : item.status === 'action_required'
-          ? 'Action Required'
-          : item.status.replace('_', ' ');
-
   const passCode = `#APT-${item.id.replace(/-/g, '').slice(0, 5).toUpperCase()}`;
-  const qrData = JSON.stringify({
-    aptId: item.id,
-    patientId: item.patientId || patientId,
-    clinicId: item.clinic.id,
-    scheduledAt: item.scheduledAt,
-    passCode,
-  });
-
   const displayProviderName = resolveDisplayProviderName(item.provider.name, item.status);
 
   const providerCredentialsLine = [
@@ -316,116 +411,737 @@ export default function AppointmentDetailScreen({ route }: Props) {
     .filter(Boolean)
     .join(' • ');
 
-  const clinicPhone = item.clinic.phoneNumber?.trim() || null;
+  const isVirtualAppointment = isTelehealthAppointment(item);
+  const isYakapExempt =
+    item.teleconsultPaymentPolicy === 'Exempt' ||
+    item.teleconsultPaymentStatus === 'Exempt' ||
+    item.paymentStatus === 'waived';
 
-  const isVirtualAppointment = Boolean(
-    item.isTeleconsult ||
-      item.appointmentType?.toLowerCase() === 'teleconsult' ||
-      /^(teleconsult(ation)?|virtual)$/i.test((item.serviceType ?? '').trim()),
-  );
+  const handleShareAppointment = async () => {
+    const shareMessage = [
+      `Appointment with ${displayProviderName}`,
+      `${item.clinic.name}${!isVirtualAppointment && item.clinic.address ? ` (${item.clinic.address})` : ''}`,
+      `${dateLabel}${timeLabel ? ` at ${timeLabel}` : ''}`,
+      `Reference: ${passCode}`,
+    ].join('\n');
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+          await navigator.share({
+            title: `Appointment with ${displayProviderName}`,
+            text: shareMessage,
+            url: window.location.href,
+          });
+          return;
+        }
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(shareMessage);
+          dialog.alert('Summary Copied', 'Appointment summary copied to clipboard.');
+          return;
+        }
+      } catch {
+        return;
+      }
+      dialog.alert('Share Summary', shareMessage);
+      return;
+    }
+
+    try {
+      await Share.share({
+        title: `Appointment with ${displayProviderName}`,
+        message: shareMessage,
+      });
+    } catch {
+      // Ignore native share sheet dismissal
+    }
+  };
+
+  const buildCalendarEventDetails = () => {
+    const start = parsedDate ?? new Date();
+    const end = addMinutes(start, item.durationMinutes || 30);
+    const summary = `Consultation with ${displayProviderName} — ${item.clinic.name}`;
+    const location = isVirtualAppointment
+      ? 'Virtual Teleconsultation'
+      : [item.clinic.name, item.clinic.address].filter(Boolean).join(', ');
+    const description = `${item.serviceType || 'Consultation'} (${passCode})`;
+    return { start, end, summary, location, description };
+  };
+
+  const handleOpenGoogleCalendar = () => {
+    const { start, end, summary, location, description } = buildCalendarEventDetails();
+    const url =
+      `https://calendar.google.com/calendar/render?action=TEMPLATE` +
+      `&text=${encodeURIComponent(summary)}` +
+      `&dates=${formatIcsUtc(start)}/${formatIcsUtc(end)}` +
+      `&details=${encodeURIComponent(description)}` +
+      `&location=${encodeURIComponent(location)}`;
+    setShowCalendarModal(false);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    Linking.openURL(url).catch(() => {
+      dialog.alert('Calendar Unavailable', 'Unable to open Google Calendar right now.');
+    });
+  };
+
+  const handleOpenOutlookCalendar = () => {
+    const { start, end, summary, location, description } = buildCalendarEventDetails();
+    const url =
+      `https://outlook.live.com/calendar/0/deeplink/compose?path=/calendar/action/compose&rru=addevent` +
+      `&subject=${encodeURIComponent(summary)}` +
+      `&startdt=${encodeURIComponent(start.toISOString())}` +
+      `&enddt=${encodeURIComponent(end.toISOString())}` +
+      `&body=${encodeURIComponent(description)}` +
+      `&location=${encodeURIComponent(location)}`;
+    setShowCalendarModal(false);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    Linking.openURL(url).catch(() => {
+      dialog.alert('Calendar Unavailable', 'Unable to open Outlook Calendar right now.');
+    });
+  };
+
+  const handleSystemCalendarIcs = async () => {
+    const { start, end, summary, location, description } = buildCalendarEventDetails();
+    const icsLines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Clinic EZ//Patient Portal//EN',
+      'BEGIN:VEVENT',
+      `UID:${item.id}@clinicez.com`,
+      `DTSTAMP:${formatIcsUtc(new Date())}`,
+      `DTSTART:${formatIcsUtc(start)}`,
+      `DTEND:${formatIcsUtc(end)}`,
+      `SUMMARY:${escapeIcsText(summary)}`,
+      `LOCATION:${escapeIcsText(location)}`,
+      `DESCRIPTION:${escapeIcsText(description)}`,
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    const filename = `clinicez-appointment-${passCode.replace('#', '').toLowerCase()}.ics`;
+    setShowCalendarModal(false);
+
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      try {
+        const blob = new Blob([icsLines], { type: 'text/calendar;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {
+        dialog.alert('Calendar Export Failed', 'Unable to download the calendar event file.');
+      }
+      return;
+    }
+
+    try {
+      const { File, Paths } = await import('expo-file-system');
+      const Sharing = await import('expo-sharing');
+      const icsFile = new File(Paths.cache, filename);
+      icsFile.create({ overwrite: true });
+      icsFile.write(icsLines);
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(icsFile.uri, {
+          mimeType: 'text/calendar',
+          UTI: 'public.calendar-event',
+          dialogTitle: 'Add to Calendar',
+        });
+        return;
+      }
+    } catch {
+      // Fallback to native text share if calendar file sharing fails
+    }
+
+    try {
+      await Share.share({
+        title: summary,
+        message: `${summary}\n${dateLabel}${timeLabel ? ` at ${timeLabel}` : ''}\n${location}\n${passCode}`,
+      });
+    } catch {
+      // Ignore native share sheet dismissal
+    }
+  };
+
+  const handleAddToCalendar = () => {
+    if (isTimeSlotUnassigned) {
+      dialog.alert(
+        'Time Not Confirmed Yet',
+        'Your clinic will assign a doctor and exact time slot soon. You can add this visit to your calendar once confirmed.',
+      );
+      return;
+    }
+    setShowCalendarModal(true);
+  };
+
+  const hasRealBilling =
+    item.invoiceAmount != null ||
+    item.paymentStatus != null ||
+    (isVirtualAppointment && Boolean(item.teleconsultPaymentPolicy));
 
   const billingTitle =
     item.invoiceAmount != null
       ? `${item.currency ?? 'PHP'} ${item.invoiceAmount.toFixed(2)}`
-      : isVirtualAppointment
-        ? item.teleconsultPaymentPolicy === 'Postpaid'
-          ? 'Pay After Video Visit'
-          : item.teleconsultPaymentPolicy === 'Exempt'
-            ? 'No Payment Required'
-            : 'Online Teleconsultation Billing'
-        : 'Pay at Clinic Reception';
-  const billingBadgeLabel =
+      : isVirtualAppointment && item.teleconsultPaymentPolicy
+        ? `${item.teleconsultPaymentPolicy} Teleconsultation`
+        : 'Payment Status';
+
+  const billingStatusLabel =
     item.paymentStatus === 'paid'
       ? 'Paid'
       : item.paymentStatus === 'waived'
         ? 'Waived'
-        : isVirtualAppointment
-          ? 'Video Visit'
-          : 'Standard Visit';
+        : item.paymentStatus === 'unpaid'
+          ? 'Unpaid'
+          : null;
   const isPaidOrWaived = item.paymentStatus === 'paid' || item.paymentStatus === 'waived';
+
+  const isPendingVisit = item.status === 'pending' || item.status === 'action_required';
+  const isConfirmedVisit = item.status === 'confirmed';
+  const showHeaderShareAndCal = !isClosedStatus;
+  const showHeaderCalendar = !isFinalStatus && !isTimeSlotUnassigned;
+  const isCompactFooter = width < 520;
+  const isVeryNarrow = width < 360;
+  const cancellationReason = extractCancellationReason(item.notes);
+
+  const subjectText = (item.subject ?? '').trim();
+  const detailText = (item.chiefComplaint || item.notes || '').trim();
+  const hasVisitReason = Boolean(subjectText || detailText);
+  const showDetailNotes =
+    detailText.length > 0 && detailText.toLowerCase() !== subjectText.toLowerCase();
+  const hasConsultationDetails = hasVisitReason || hasRealBilling;
+
+  const hasClinicalSummary = Boolean(
+    item.clinicalAssessment || item.doctorPlan || item.prescriptionsSummary,
+  );
+  const isCompletedSummary = item.status === 'completed' && hasClinicalSummary;
+  const rxVerifyUrl = item.prescriptionPublicVerificationUrl?.trim() || null;
+
+  const completedLinkedDocs: LinkedVisitDocument[] = [];
+  if (rxVerifyUrl) {
+    completedLinkedDocs.push({
+      id: 'rx-verify',
+      type: 'prescription',
+      title: 'Verify Digital E-Prescription',
+      subtitle: 'Open official prescription verification record',
+      onPress: () => {
+        Linking.openURL(rxVerifyUrl).catch(() => {});
+      },
+    });
+  }
+
+  const headerActions = showHeaderShareAndCal ? (
+    <View style={[styles.navActions, { gap: spacing.xs }]}>
+      <IconButton
+        icon="share"
+        tone="outline"
+        size={18}
+        hitSize={34}
+        accessibilityLabel="Share appointment"
+        tooltipPlacement="bottom"
+        onPress={() => void handleShareAppointment()}
+      />
+      {showHeaderCalendar ? (
+        <IconButton
+          icon="calendarPlus"
+          tone="outline"
+          size={18}
+          hitSize={34}
+          accessibilityLabel="Add to Calendar"
+          tooltipPlacement="bottom"
+          onPress={handleAddToCalendar}
+        />
+      ) : null}
+    </View>
+  ) : null;
+
+  const handleBookAgain = () => {
+    navigation.navigate('Main', {
+      screen: 'BookingDraftScreen',
+      params: {
+        clinicId: item.clinic.id,
+        providerId: hasAssignedProvider ? item.provider.id : undefined,
+      },
+    });
+  };
+
+  const heroSection = (
+    <View style={{ gap: spacing.xs, marginTop: spacing.xs }}>
+      <View style={[styles.statusLeftCluster, { gap: spacing.sm }]}>
+        <AppointmentStatusBadge status={item.status} size="sm" />
+        <ThemedText variant="captionBold" color="textSecondary">
+          Ref {passCode}
+        </ThemedText>
+      </View>
+      <DetailHeroTitle>
+        {isVirtualAppointment
+          ? 'Virtual Teleconsultation'
+          : item.serviceType || 'Clinic Consultation'}
+      </DetailHeroTitle>
+      <View style={[styles.heroScheduleRow, { gap: spacing.xs, marginTop: spacing.xxs }]}>
+        <AppIcon name="calendar" size={15} color="primaryText" />
+        <ThemedText variant="small" color="textSecondary" style={styles.flexOne}>
+          {isTimeSlotUnassigned
+            ? `${dateLabel} · Time TBD by clinic`
+            : `${isTodayVisit ? 'Today · ' : ''}${dateLabel}${timeLabel ? ` · ${timeLabel}` : ''} · ${item.durationMinutes} min`}
+        </ThemedText>
+      </View>
+    </View>
+  );
+
+  const statusPrimarySection = isPendingVisit ? (
+    <View
+      testID="appointment-detail-pending-card"
+      style={{
+        borderRadius: radii.lg,
+        padding: spacing.md,
+        gap: spacing.xs,
+        backgroundColor: colors.warningBg,
+      }}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+        <AppIcon name="clock" size={18} color="warningText" />
+        <ThemedText variant="bodyBold" color="warningText">
+          {item.status === 'action_required'
+            ? 'Clinic Action Required'
+            : 'Awaiting Clinic Confirmation'}
+        </ThemedText>
+      </View>
+      <ThemedText variant="small" color="warningText">
+        {isTimeSlotUnassigned
+          ? `${item.clinic.name} will assign an available practitioner and confirm your exact appointment slot soon.`
+          : isVirtualAppointment
+            ? `Your telehealth room link will unlock once ${item.clinic.name} confirms your request.`
+            : `Your visit request is pending confirmation from ${item.clinic.name}.`}
+      </ThemedText>
+    </View>
+  ) : isClosedStatus ? (
+    <View
+      testID="appointment-detail-closed-card"
+      style={{
+        borderRadius: radii.lg,
+        padding: spacing.md,
+        gap: spacing.md,
+        backgroundColor: colors.surfaceSubtle,
+      }}
+    >
+      <View style={{ gap: spacing.xxs }}>
+        <ThemedText variant="h3" color="text">
+          {item.status === 'canceled' ? 'Appointment Canceled' : 'Missed Appointment'}
+        </ThemedText>
+        <ThemedText variant="small" color="textSecondary">
+          {cancellationReason
+            ? `Reason: ${cancellationReason}`
+            : item.status === 'canceled'
+              ? 'This visit slot was released and is no longer active.'
+              : 'This scheduled appointment window has closed.'}
+        </ThemedText>
+      </View>
+
+      <Button
+        label="Book Again"
+        variant="primary"
+        size="md"
+        shape="pill"
+        icon="calendarPlus"
+        fullWidth
+        accessibilityLabel="Book another appointment"
+        onPress={handleBookAgain}
+      />
+    </View>
+  ) : isConfirmedVisit && isVirtualAppointment ? (
+    <View
+      testID="appointment-detail-teleconsult-card"
+      style={{
+        borderRadius: radii.lg,
+        padding: spacing.md,
+        gap: spacing.sm,
+        backgroundColor: colors.primarySubtle,
+      }}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+        <AppIcon name="video" size={18} color="primaryText" />
+        <ThemedText variant="h3">Ready for Video Consultation</ThemedText>
+      </View>
+      <ThemedText variant="small" color="textSecondary">
+        Join the virtual waiting room ahead of time for camera preview and physician admission.
+      </ThemedText>
+      <View style={{ marginTop: spacing.xxs }}>
+        <Button
+          label="Enter Teleconsult Waiting Room"
+          variant="primary"
+          size="lg"
+          shape="pill"
+          fullWidth
+          icon="video"
+          accessibilityLabel="Enter Teleconsult Waiting Room"
+          onPress={() =>
+            navigation.navigate('Main', {
+              screen: 'TeleconsultWaitingRoomScreen',
+              params: {
+                appointmentId: item.id,
+                callId: item.callId ?? undefined,
+                clinicianName: displayProviderName,
+                scheduledTime: isTimeSlotUnassigned
+                  ? `${dateLabel} (Time TBD)`
+                  : `${dateLabel} ${timeLabel}`,
+                paymentPolicy:
+                  (item.teleconsultPaymentPolicy as 'Prepaid' | 'Postpaid' | 'Exempt' | undefined) ?? 'Prepaid',
+                paymentStatus:
+                  item.teleconsultPaymentStatus === 'Paid'
+                    ? 'Paid'
+                    : item.teleconsultPaymentStatus === 'Exempt'
+                      ? 'Exempt'
+                      : item.teleconsultPaymentStatus === 'Overridden'
+                        ? 'Overridden'
+                        : 'Unpaid',
+                isYakapExempt,
+              },
+            })
+          }
+        />
+      </View>
+    </View>
+  ) : isConfirmedVisit ? (
+    <View testID="appointment-detail-arrival-reminder" style={{ gap: spacing.xxs }}>
+      <ThemedText variant="captionBold" color="textMuted">
+        BEFORE YOUR VISIT
+      </ThemedText>
+      <ThemedText variant="small" color="textSecondary">
+        Please arrive 10–15 minutes early and share reference {passCode} at {item.clinic.name} reception.
+      </ThemedText>
+    </View>
+  ) : null;
+
+  const providerAndClinicSection = (
+    <View style={{ gap: spacing.lg }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`View provider ${displayProviderName}`}
+        disabled={!hasAssignedProvider}
+        onPress={handleViewProviderProfile}
+        style={(state: any) => [
+          styles.interactiveRow,
+          {
+            borderRadius: radii.lg,
+            padding: spacing.xs,
+            marginHorizontal: -spacing.xs,
+            backgroundColor:
+              hasAssignedProvider && state.hovered ? colors.surfaceSubtle : colors.transparent,
+            opacity: state.pressed && hasAssignedProvider ? 0.85 : 1,
+          },
+          Platform.OS === 'web' && hasAssignedProvider
+            ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+            : null,
+        ]}
+      >
+        <SquircleThumb
+          name={displayProviderName}
+          logoUrl={item.provider.avatarUrl}
+          size={52}
+        />
+
+        <View style={styles.doctorTextColumn}>
+          <ThemedText variant="h3">{displayProviderName}</ThemedText>
+          <ThemedText variant="small" color="textSecondary" style={{ marginTop: 2 }}>
+            {hasAssignedProvider ? providerCredentialsLine : 'Clinic assigns provider on confirmation'}
+          </ThemedText>
+          {item.provider.rating > 0 ? (
+            <View style={styles.ratingRow}>
+              <AppIcon name="star" size={13} color="warning" />
+              <ThemedText variant="captionBold" style={{ marginLeft: spacing.xs }}>
+                {item.provider.rating.toFixed(1)}
+              </ThemedText>
+            </View>
+          ) : null}
+        </View>
+
+        {hasAssignedProvider ? (
+          <AppIcon name="forward" size={18} color="textMuted" />
+        ) : null}
+      </Pressable>
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`View clinic ${item.clinic.name}`}
+        onPress={handleViewClinicDetails}
+        style={(state: any) => [
+          styles.interactiveRow,
+          {
+            borderRadius: radii.lg,
+            padding: spacing.xs,
+            marginHorizontal: -spacing.xs,
+            backgroundColor: state.hovered ? colors.surfaceSubtle : colors.transparent,
+            opacity: state.pressed ? 0.85 : 1,
+          },
+          Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : null,
+        ]}
+      >
+        <View style={styles.iconLineWrap}>
+          <AppIcon
+            name={isVirtualAppointment ? 'video' : 'building'}
+            size={18}
+            color="primaryText"
+          />
+        </View>
+        <View style={{ flex: 1, marginLeft: spacing.sm }}>
+          <ThemedText variant="smallBold">{item.clinic.name}</ThemedText>
+          {isVirtualAppointment ? (
+            <ThemedText variant="small" color="textSecondary" style={{ marginTop: 2 }}>
+              Online Video Consultation
+            </ThemedText>
+          ) : item.clinic.address ? (
+            <ThemedText variant="small" color="textSecondary" style={{ marginTop: 2 }}>
+              {item.clinic.address}
+            </ThemedText>
+          ) : null}
+        </View>
+        <AppIcon name="forward" size={16} color="textMuted" />
+      </Pressable>
+
+      {(clinicPhone || (!isVirtualAppointment && !isClosedStatus)) ? (
+        <View
+          style={[
+            stackClinicActions ? styles.doctorActionsStacked : styles.doctorActionsRow,
+            { gap: spacing.sm },
+          ]}
+        >
+          {clinicPhone ? (
+            <View
+              style={
+                stackClinicActions || isVirtualAppointment || isClosedStatus
+                  ? styles.fullSlot
+                  : styles.equalSlot
+              }
+            >
+              <Button
+                label="Call Clinic"
+                variant="outline"
+                size="md"
+                shape="pill"
+                icon="phone"
+                fullWidth
+                accessibilityLabel="Call Clinic"
+                onPress={handleCallClinic}
+              />
+            </View>
+          ) : null}
+
+          {!isVirtualAppointment && !isClosedStatus ? (
+            <View style={stackClinicActions || !clinicPhone ? styles.fullSlot : styles.equalSlot}>
+              <Button
+                label="Directions"
+                variant="outline"
+                size="md"
+                shape="pill"
+                icon="cornerUpRight"
+                fullWidth
+                accessibilityLabel="Get Directions to Clinic"
+                onPress={handleGetDirections}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+
+  const sectionDividerStyle = {
+    borderTopWidth: sizes.borderWidth,
+    borderTopColor: colors.borderLight,
+    paddingTop: spacing.lg,
+  };
+
+  const consultationDetailsSection = hasConsultationDetails ? (
+    <View
+      style={[
+        { gap: spacing.md },
+        statusPrimarySection ? sectionDividerStyle : null,
+      ]}
+    >
+      <ThemedText variant="h3">Consultation Details</ThemedText>
+
+      {hasVisitReason ? (
+        <View style={{ gap: spacing.xxs }}>
+          <ThemedText variant="captionBold" color="textMuted">
+            Reason for Visit
+          </ThemedText>
+          <ThemedText variant="smallBold">
+            {subjectText || detailText}
+          </ThemedText>
+          {showDetailNotes ? (
+            <MarkdownText
+              size="small"
+              compact
+              color={colors.textSecondary}
+              style={{ marginTop: spacing.xs }}
+            >
+              {detailText}
+            </MarkdownText>
+          ) : null}
+        </View>
+      ) : null}
+
+      {hasRealBilling ? (
+        <View style={[styles.insuranceTopRow, { gap: spacing.sm }]}>
+          <View style={styles.flexOne}>
+            <ThemedText variant="captionBold" color="textMuted" style={{ marginBottom: spacing.xxs }}>
+              Payment
+            </ThemedText>
+            <ThemedText variant="smallBold">{billingTitle}</ThemedText>
+          </View>
+          {billingStatusLabel ? (
+            <ThemedText
+              variant="smallBold"
+              color={isPaidOrWaived ? 'successText' : 'textSecondary'}
+            >
+              {billingStatusLabel}
+            </ThemedText>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  ) : null;
+
+  const clinicalSummarySection = isCompletedSummary ? (
+    <View style={sectionDividerStyle}>
+      <AfterVisitSummaryCard
+        consultation={{
+          id: item.id,
+          visitDate: item.scheduledAt,
+          visitType: item.serviceType,
+          clinicName: item.clinic.name,
+          clinicId: item.clinic.id,
+          doctorName: displayProviderName,
+          doctorSpecialty: item.provider.specialty,
+          chiefComplaint: item.chiefComplaint,
+          primaryDiagnosis: item.clinicalAssessment || undefined,
+          treatmentPlan: item.doctorPlan || undefined,
+        }}
+        linkedDocuments={completedLinkedDocs}
+        onBookFollowUp={handleBookAgain}
+      />
+    </View>
+  ) : hasClinicalSummary ? (
+    <View style={[sectionDividerStyle, { gap: spacing.sm }]}>
+      <ThemedText variant="h3">Clinical Visit Summary</ThemedText>
+      {item.clinicalAssessment ? (
+        <MarkdownText size="small" compact color={colors.text}>
+          {item.clinicalAssessment}
+        </MarkdownText>
+      ) : null}
+      {item.doctorPlan ? (
+        <MarkdownText size="small" compact color={colors.textSecondary}>
+          {item.doctorPlan}
+        </MarkdownText>
+      ) : null}
+      {item.prescriptionsSummary ? (
+        <ThemedText variant="smallBold" color="primaryText">
+          {item.prescriptionsSummary}
+        </ThemedText>
+      ) : null}
+      {rxVerifyUrl ? (
+        <View style={{ alignItems: 'flex-start', marginTop: spacing.xs }}>
+          <Button
+            label="Verify E-Prescription"
+            variant="outline"
+            size="sm"
+            shape="pill"
+            icon="externalLink"
+            onPress={() => {
+              Linking.openURL(rxVerifyUrl).catch(() => {});
+            }}
+          />
+        </View>
+      ) : null}
+    </View>
+  ) : null;
+
+  const attachedDocumentsSection =
+    item.attachedDocuments.length > 0 ? (
+      <View style={[sectionDividerStyle, { gap: spacing.sm }]}>
+        <ThemedText variant="h3">
+          Attached Documents ({item.attachedDocuments.length})
+        </ThemedText>
+        <View>
+          {item.attachedDocuments.map((doc, idx) => {
+            const sizeText = formatAttachmentBytes(doc.sizeBytes);
+            const metaLine = [
+              sizeText,
+              doc.uploadedBy === 'clinic' ? 'From Clinic' : 'Uploaded by Patient',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            return (
+              <View
+                key={doc.id}
+                style={{
+                  paddingVertical: spacing.sm,
+                  borderTopWidth: idx === 0 ? 0 : sizes.borderWidth,
+                  borderTopColor: colors.borderLight,
+                }}
+              >
+                <ThemedText variant="smallBold">{doc.name}</ThemedText>
+                <ThemedText variant="caption" color="textSecondary" style={{ marginTop: 2 }}>
+                  {metaLine}
+                </ThemedText>
+              </View>
+            );
+          })}
+        </View>
+      </View>
+    ) : null;
+
+  const hasRightRail = Boolean(statusPrimarySection || consultationDetailsSection);
 
   return (
     <SafeAreaView
-      edges={['top']}
-      style={[styles.root, { backgroundColor: colors.canvas }]}
+      edges={[]}
+      style={[styles.root, { backgroundColor: colors.background }]}
     >
-      {/* Seamless Sticky Header with Scroll-Animated Summary */}
-      <View style={[styles.stickyHeader, { backgroundColor: colors.canvas, paddingHorizontal: spacing.base }]}>
-        <View style={styles.navBar}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Back to Appointments"
-            onPress={handleBack}
-            hitSlop={8}
-            style={({ pressed }) => [styles.backBtn, { opacity: pressed ? 0.7 : 1 }]}
-          >
-            <AppIcon name="chevronLeft" size={22} color={colors.navyText} />
-            <Text
-              style={[
-                typography.headlineSm,
-                { color: colors.navyText, fontWeight: '700', marginLeft: spacing.xxs },
-              ]}
-            >
-              Appointments
-            </Text>
-          </Pressable>
-
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.scrolledSummary,
-              {
-                opacity: titleOpacity,
-                transform: [{ translateY: titleTranslateY }],
-              },
-            ]}
-          >
-            <Text numberOfLines={1} style={[typography.labelBold, { color: colors.navyText }]}>
-              {displayProviderName}
-            </Text>
-            {timeLabel ? (
-              <Text numberOfLines={1} style={[typography.bodySm, { color: colors.mutedText }]}>
-                {timeLabel}
-              </Text>
-            ) : null}
-          </Animated.View>
-
-          <View style={[styles.navActions, { gap: spacing.md }]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Share appointment"
-              // Newly introduced header action with no share flow wired yet: strict NO-OP
-              onPress={() => {}}
-              hitSlop={8}
-            >
-              <AppIcon name="share" size={20} color={colors.navyText} />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Add to Calendar"
-              // Newly introduced header action with no native calendar sync screen: strict NO-OP
-              onPress={() => {}}
-              hitSlop={8}
-            >
-              <AppIcon name="calendarPlus" size={20} color={colors.navyText} />
-            </Pressable>
-          </View>
-        </View>
-
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.headerHairline,
-            {
-              backgroundColor: colors.border,
-              opacity: borderOpacity,
-            },
-          ]}
-        />
-      </View>
+      <CollapsibleHeader
+        scrollY={scrollY}
+        title={displayProviderName}
+        subtitle={
+          isTimeSlotUnassigned
+            ? `${shortDateLabel} • Time TBD`
+            : timeLabel
+              ? `${shortDateLabel} • ${timeLabel}`
+              : shortDateLabel
+        }
+        revealRange={[48, 112]}
+        overlay
+        maxContentWidth={chromeMaxWidth}
+        horizontalPadding={horizontalPadding}
+        backAccessibilityLabel="Back to Appointments"
+        onBackPress={handleBack}
+        right={headerActions}
+      />
 
       <Animated.ScrollView
-        style={styles.flex}
+        style={[
+          styles.flex,
+          Platform.OS === 'web'
+            ? ({ overscrollBehavior: 'none' } as unknown as ViewStyle)
+            : null,
+        ]}
+        overScrollMode="never"
+        bounces={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => void handleRefresh()}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
         onScroll={Animated.event(
           [{ nativeEvent: { contentOffset: { y: scrollY } } }],
           { useNativeDriver: Platform.OS !== 'web' },
@@ -434,832 +1150,179 @@ export default function AppointmentDetailScreen({ route }: Props) {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingHorizontal: spacing.base,
-            paddingTop: spacing.xs,
-            paddingBottom: isOnline ? 48 : 92,
+            paddingHorizontal: horizontalPadding,
+            paddingTop: insets.top + DETAIL_HEADER_OFFSET + spacing.xs,
+            paddingBottom: isOnline ? spacing['2xl'] : 88,
           },
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Canvas Status Row (no outer white box) */}
-        <View style={[styles.statusCanvasRow, { marginTop: spacing.xs }]}>
-          <View style={styles.statusDotWrap}>
-            <View
-              style={[
-                styles.statusDot,
-                {
-                  backgroundColor:
-                    item.status === 'confirmed'
-                      ? colors.emeraldDot
-                      : item.status === 'canceled'
-                        ? colors.roseAccent
-                        : colors.amberText,
-                  borderRadius: radii.full,
-                },
-              ]}
-            />
-            <Text
-              numberOfLines={1}
-              style={[
-                typography.overline,
-                {
-                  color:
-                    item.status === 'confirmed'
-                      ? colors.primary
-                      : item.status === 'canceled'
-                        ? colors.roseAccent
-                        : colors.amberText,
-                },
-              ]}
-            >
-              {item.status.toUpperCase()} •{' '}
-              {isTodayVisit ? `TODAY, ${timeLabel}` : `${shortDateLabel.toUpperCase()}${timeLabel ? `, ${timeLabel}` : ''}`}
-            </Text>
-          </View>
+        <DetailAmbientBackdrop height={insets.top + 220} />
 
-          <Text style={[typography.bodySm, { color: colors.mutedText }]}>
-            {item.durationMinutes} min visit
-          </Text>
-        </View>
+        <View style={[styles.scrollInner, { maxWidth: chromeMaxWidth, gap: spacing.lg }]}>
+          {heroSection}
 
-        {/* Check-in Window Countdown Pill */}
-        {!isFinalStatus ? (
-          <View
-            style={[
-              styles.countdownCard,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.lg,
-                paddingHorizontal: spacing.md,
-                paddingVertical: spacing.sm + 2,
-                marginTop: spacing.sm,
-              },
-            ]}
-          >
-            <View style={styles.countdownLeft}>
-              <AppIcon name="clock" size={16} color={colors.primary} />
-              <Text
-                numberOfLines={1}
-                style={[
-                  typography.bodySmMedium,
-                  { color: colors.navyText, marginLeft: spacing.xs + 2, flexShrink: 1 },
-                ]}
-              >
-                {scheduleBannerText}
-              </Text>
-            </View>
-            <View
-              style={[
-                styles.onScheduleBadge,
-                {
-                  backgroundColor:
-                    item.status === 'confirmed' ? colors.mintBadgeBg : colors.amberSoftBg,
-                  borderRadius: radii.full,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  typography.labelSm,
-                  {
-                    color:
-                      item.status === 'confirmed' ? colors.primaryDeep : colors.amberText,
-                    fontWeight: '700',
-                  },
-                ]}
-              >
-                {scheduleStatusBadge}
-              </Text>
-            </View>
-          </View>
-        ) : null}
+          {isDesktop && hasRightRail ? (
+            <View style={[styles.desktopGrid, sectionDividerStyle, { gap: spacing['2xl'] }]}>
+              <View style={[styles.primaryCol, { gap: spacing.xl }]}>
+                {providerAndClinicSection}
+                {clinicalSummarySection}
+                {attachedDocumentsSection}
+              </View>
 
-        {/* Elevated Teleconsultation Join Card (replaces in-person Kiosk QR pass for virtual visits) */}
-        {!isFinalStatus && (
-          item.isTeleconsult ||
-          item.appointmentType?.toLowerCase() === 'teleconsult' ||
-          /^(teleconsult(ation)?|virtual)$/i.test((item.serviceType ?? '').trim())
-        ) ? (
-          <View
-            testID="appointment-detail-teleconsult-card"
-            style={[
-              styles.teleconsultCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.primary,
-                borderWidth: 1.5,
-                borderRadius: radii.xxl,
-                padding: spacing.base,
-                marginTop: spacing.md,
-              },
-              elevation.card,
-            ]}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <AppIcon name="camera" size={20} color={colors.primary} />
-              <Text
-                style={[
-                  typography.cardTitle,
-                  { color: colors.navyText, fontWeight: '700' },
-                ]}
-              >
-                Virtual Teleconsultation
-              </Text>
-            </View>
-            <Text style={[typography.bodySm, { color: colors.mutedText, marginTop: 4 }]}>
-              Join the virtual waiting room for camera self-preview, payment verification, and physician admission.
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Enter Teleconsult Waiting Room"
-              onPress={() =>
-                navigation.navigate('Main', {
-                  screen: 'TeleconsultWaitingRoomScreen',
-                  params: {
-                    appointmentId: item.id,
-                    callId: item.callId ?? undefined,
-                    clinicianName: displayProviderName,
-                    scheduledTime: `${dateLabel} ${timeLabel}`,
-                    paymentPolicy:
-                      (item.teleconsultPaymentPolicy as 'Prepaid' | 'Postpaid' | 'Exempt' | undefined) ?? 'Prepaid',
-                    paymentStatus:
-                      item.teleconsultPaymentStatus === 'Paid'
-                        ? 'Paid'
-                        : item.teleconsultPaymentStatus === 'Exempt'
-                          ? 'Exempt'
-                          : item.teleconsultPaymentStatus === 'Overridden'
-                            ? 'Overridden'
-                            : 'Unpaid',
-                    isYakapExempt: false,
-                  },
-                })
-              }
-              style={[
-                styles.teleconsultBtn,
-                {
-                  backgroundColor: colors.primary,
-                  borderRadius: radii.full,
-                  paddingVertical: spacing.md,
-                  marginTop: spacing.md,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  typography.labelBold,
-                  { color: colors.onPrimary },
-                ]}
-              >
-                Enter Teleconsult Waiting Room
-              </Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {/* Digital Clinic Pass Card (in-person reception kiosk QR pass only — omitted for virtual visits) */}
-        {!(
-          item.isTeleconsult ||
-          item.appointmentType?.toLowerCase() === 'teleconsult' ||
-          /^(teleconsult(ation)?|virtual)$/i.test((item.serviceType ?? '').trim())
-        ) ? (
-          <View style={{ marginTop: spacing.md }}>
-            <DigitalClinicPassCard
-              passNumber={passCode}
-              clinicName={item.clinic.name}
-              qrPayload={qrData}
-              isCheckedIn={isCheckedIn}
-              readyTimeText={readyTimeText}
-              onExpressCheckIn={handleExpressCheckIn}
-              isCheckInLoading={isCheckInLoading}
-            />
-          </View>
-        ) : null}
-
-        {/* Doctor & Clinic Card */}
-        <View
-          style={[
-            styles.doctorClinicCard,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.borderSubtle,
-              borderRadius: radii.xxl,
-              padding: spacing.base,
-              marginTop: spacing.md,
-            },
-            elevation.card,
-          ]}
-        >
-          {/* Doctor Header (wires to ProviderProfileScreen when provider is assigned) */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`View provider ${displayProviderName}`}
-            disabled={item.provider.id === 'local-pending'}
-            onPress={handleViewProviderProfile}
-            style={({ pressed }) => [
-              styles.doctorHeaderRow,
-              { opacity: pressed && item.provider.id !== 'local-pending' ? 0.85 : 1 },
-            ]}
-          >
-            {item.provider.avatarUrl ? (
-              <Image
-                source={{ uri: item.provider.avatarUrl }}
-                style={[styles.doctorAvatar, { borderRadius: radii.full }]}
-                resizeMode="cover"
-              />
-            ) : (
               <View
                 style={[
-                  styles.doctorAvatarFallback,
-                  {
-                    backgroundColor: colors.mintSoftBg,
-                    borderRadius: radii.full,
-                  },
+                  styles.secondaryCol,
+                  { gap: spacing.lg },
+                  Platform.OS === 'web'
+                    ? ({
+                        position: 'sticky',
+                        top: DETAIL_HEADER_OFFSET + spacing.md,
+                      } as unknown as ViewStyle)
+                    : null,
                 ]}
               >
-                <Text
-                  style={[
-                    typography.labelMd,
-                    { color: colors.primary, fontWeight: '700' },
-                  ]}
-                >
-                  {extractInitials(displayProviderName)}
-                </Text>
+                {statusPrimarySection}
+                {consultationDetailsSection}
               </View>
-            )}
-
-            <View style={styles.doctorTextColumn}>
-              <Text
-                style={[
-                  typography.cardTitle,
-                  { color: colors.navyText, fontWeight: '700' },
-                ]}
-              >
-                {displayProviderName}
-              </Text>
-              <Text
-                style={[
-                  typography.bodySm,
-                  { color: colors.mutedText, marginTop: 2 },
-                ]}
-              >
-                {providerCredentialsLine}
-              </Text>
-              {item.provider.rating > 0 ? (
-                <View style={styles.ratingRow}>
-                  <AppIcon name="star" size={13} color={colors.amberText} />
-                  <Text
-                    style={[
-                      typography.labelSm,
-                      { color: colors.navyText, fontWeight: '700', marginLeft: 4 },
-                    ]}
-                  >
-                    {item.provider.rating.toFixed(1)}
-                  </Text>
-                </View>
+            </View>
+          ) : (
+            <View style={{ gap: spacing.xl }}>
+              {statusPrimarySection ? (
+                <View style={sectionDividerStyle}>{statusPrimarySection}</View>
               ) : null}
+              <View style={sectionDividerStyle}>{providerAndClinicSection}</View>
+              {consultationDetailsSection}
+              {clinicalSummarySection}
+              {attachedDocumentsSection}
             </View>
-          </Pressable>
-
-          {/* Clinic Info Container (clean single box — shows Video Visit host for virtual appointments, no duplicate address box) */}
-          <View
-            style={[
-              styles.clinicAddressBox,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-                marginTop: spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.clinicAddressRow}>
-              <AppIcon
-                name={
-                  item.isTeleconsult ||
-                  item.appointmentType?.toLowerCase() === 'teleconsult' ||
-                  /^(teleconsult(ation)?|virtual)$/i.test((item.serviceType ?? '').trim())
-                    ? 'camera'
-                    : 'building'
-                }
-                size={16}
-                color={colors.primary}
-              />
-              <View style={{ flex: 1, marginLeft: spacing.sm }}>
-                <Text
-                  style={[
-                    typography.labelMd,
-                    { color: colors.navyText, fontWeight: '700' },
-                  ]}
-                >
-                  {item.clinic.name}
-                </Text>
-                {item.isTeleconsult ||
-                item.appointmentType?.toLowerCase() === 'teleconsult' ||
-                /^(teleconsult(ation)?|virtual)$/i.test((item.serviceType ?? '').trim()) ? (
-                  <Text
-                    style={[
-                      typography.bodySm,
-                      { color: colors.mutedText, marginTop: 2 },
-                    ]}
-                  >
-                    Online Video Consultation · Join from any device
-                  </Text>
-                ) : item.clinic.address ? (
-                  <Text
-                    style={[
-                      typography.bodySm,
-                      { color: colors.mutedText, marginTop: 2 },
-                    ]}
-                  >
-                    {item.clinic.address}
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-          </View>
-
-          {/* Quick Action Buttons: Call Clinic (plus Directions for in-person visits only) */}
-          <View style={[styles.doctorActionsRow, { marginTop: spacing.md, gap: spacing.sm }]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Call Clinic"
-              onPress={clinicPhone ? handleCallClinic : () => {}}
-              style={({ pressed }) => [
-                styles.subActionBtn,
-                {
-                  backgroundColor: colors.surfaceLow,
-                  borderRadius: radii.full,
-                  borderColor: colors.border,
-                  opacity: pressed ? 0.9 : 1,
-                },
-              ]}
-            >
-              <AppIcon name="phone" size={15} color={colors.primary} />
-              <Text
-                style={[
-                  typography.labelBold,
-                  { color: colors.navyText, marginLeft: 6 },
-                ]}
-              >
-                Call Clinic
-              </Text>
-            </Pressable>
-
-            {!(
-              item.isTeleconsult ||
-              item.appointmentType?.toLowerCase() === 'teleconsult' ||
-              /^(teleconsult(ation)?|virtual)$/i.test((item.serviceType ?? '').trim())
-            ) ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Get Directions to Clinic"
-                onPress={handleGetDirections}
-                style={({ pressed }) => [
-                  styles.subActionBtn,
-                  {
-                    backgroundColor: colors.surfaceLow,
-                    borderRadius: radii.full,
-                    borderColor: colors.border,
-                    opacity: pressed ? 0.9 : 1,
-                  },
-                ]}
-              >
-                <AppIcon name="cornerUpRight" size={15} color={colors.primary} />
-                <Text
-                  style={[
-                    typography.labelBold,
-                    { color: colors.navyText, marginLeft: 6 },
-                  ]}
-                >
-                  Directions
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
+          )}
         </View>
-
-        {/* Consultation Details Card */}
-        <View
-          style={[
-            styles.consultationCard,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.borderSubtle,
-              borderRadius: radii.xxl,
-              padding: spacing.base,
-              marginTop: spacing.md,
-            },
-            elevation.card,
-          ]}
-        >
-          <View style={styles.consultationHeaderRow}>
-            <Text
-              style={[
-                typography.cardTitle,
-                { color: colors.navyText, fontWeight: '700' },
-              ]}
-            >
-              Consultation Details
-            </Text>
-            <View
-              style={[
-                styles.categoryBadge,
-                {
-                  backgroundColor: colors.mintBadgeBg,
-                  borderRadius: radii.full,
-                },
-              ]}
-            >
-              <Text
-                numberOfLines={1}
-                style={[
-                  typography.labelSm,
-                  { color: colors.primaryDeep, fontWeight: '700' },
-                ]}
-              >
-                {item.serviceType || 'Consultation'}
-              </Text>
-            </View>
-          </View>
-
-          {/* Subject & Reason Box */}
-          <View
-            style={[
-              styles.detailBox,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-                marginTop: spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.detailBoxRow}>
-              <AppIcon name="heartPulse" size={18} color={colors.primary} />
-              <View style={{ flex: 1, marginLeft: spacing.sm }}>
-                <Text
-                  style={[
-                    typography.labelMd,
-                    { color: colors.navyText, fontWeight: '700' },
-                  ]}
-                >
-                  {item.subject || item.serviceType || 'Scheduled Consultation'}
-                </Text>
-                {(() => {
-                  const titleText = (item.subject || item.serviceType || 'Scheduled Consultation').trim();
-                  const detailText = (item.chiefComplaint || item.notes || '').trim();
-                  const showNotes = detailText.length > 0 && detailText.toLowerCase() !== titleText.toLowerCase();
-                  return showNotes ? (
-                    <MarkdownText
-                      size="small"
-                      compact
-                      color={colors.mutedText}
-                      style={{ marginTop: spacing.xs }}
-                    >
-                      {detailText}
-                    </MarkdownText>
-                  ) : null;
-                })()}
-              </View>
-            </View>
-          </View>
-
-          {/* Payment / Billing Status Box */}
-          <View
-            style={[
-              styles.detailBox,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-                marginTop: spacing.sm,
-              },
-            ]}
-          >
-            <View style={styles.detailBoxRow}>
-              <AppIcon name="shieldPlus" size={18} color={colors.primary} />
-              <View style={{ flex: 1, marginLeft: spacing.sm }}>
-                <View style={styles.insuranceTopRow}>
-                  <Text
-                    style={[
-                      typography.labelMd,
-                      { color: colors.navyText, fontWeight: '700' },
-                    ]}
-                  >
-                    {billingTitle}
-                  </Text>
-                  <View
-                    style={[
-                      styles.inNetworkBadge,
-                      {
-                        backgroundColor: isPaidOrWaived
-                          ? colors.emeraldSoftBg
-                          : colors.slatePillBg,
-                        borderRadius: radii.full,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        typography.labelSm,
-                        {
-                          color: isPaidOrWaived
-                            ? colors.emeraldText
-                            : colors.slatePillText,
-                          fontWeight: '700',
-                        },
-                      ]}
-                    >
-                      {billingBadgeLabel}
-                    </Text>
-                  </View>
-                </View>
-
-                <Text
-                  style={[
-                    typography.bodySm,
-                    { color: colors.mutedText, marginTop: 4 },
-                  ]}
-                >
-                  Clinic billing & payment status
-                </Text>
-              </View>
-            </View>
-          </View>
-        </View>
-
-        {/* Sealed Clinical Visit Summary (when provided by clinic) */}
-        {(item.clinicalAssessment || item.doctorPlan || item.prescriptionsSummary) ? (
-          <View
-            style={[
-              styles.consultationCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.borderSubtle,
-                borderRadius: radii.xxl,
-                padding: spacing.base,
-                marginTop: spacing.md,
-              },
-              elevation.card,
-            ]}
-          >
-            <View style={styles.consultationHeaderRow}>
-              <Text style={[typography.cardTitle, { color: colors.navyText }]}>
-                Clinical Visit Summary
-              </Text>
-              <View
-                style={[
-                  styles.categoryBadge,
-                  { backgroundColor: colors.emeraldSoftBg, borderRadius: radii.full },
-                ]}
-              >
-                <Text style={[typography.labelSm, { color: colors.emeraldText }]}>
-                  Sealed Record
-                </Text>
-              </View>
-            </View>
-            {item.clinicalAssessment ? (
-              <MarkdownText
-                size="small"
-                compact
-                color={colors.bodyText}
-                style={{ marginTop: spacing.sm }}
-              >
-                {item.clinicalAssessment}
-              </MarkdownText>
-            ) : null}
-            {item.doctorPlan ? (
-              <MarkdownText
-                size="small"
-                compact
-                color={colors.mutedText}
-                style={{ marginTop: spacing.xs }}
-              >
-                {item.doctorPlan}
-              </MarkdownText>
-            ) : null}
-            {item.prescriptionsSummary ? (
-              <Text style={[typography.bodySmMedium, { color: colors.primary, marginTop: spacing.xs }]}>
-                {item.prescriptionsSummary}
-              </Text>
-            ) : null}
-          </View>
-        ) : null}
-
-        {/* Attached Documents (when present) */}
-        {item.attachedDocuments.length > 0 ? (
-          <View
-            style={[
-              styles.consultationCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.borderSubtle,
-                borderRadius: radii.xxl,
-                padding: spacing.base,
-                marginTop: spacing.md,
-              },
-              elevation.card,
-            ]}
-          >
-            <Text style={[typography.cardTitle, { color: colors.navyText }]}>
-              Attached Documents ({item.attachedDocuments.length})
-            </Text>
-            <View style={{ marginTop: spacing.sm, gap: spacing.xs }}>
-              {item.attachedDocuments.map((doc) => (
-                <View
-                  key={doc.id}
-                  style={[
-                    styles.detailBox,
-                    {
-                      backgroundColor: colors.surfaceLow,
-                      borderRadius: radii.md,
-                      padding: spacing.sm,
-                    },
-                  ]}
-                >
-                  <Text style={[typography.labelMd, { color: colors.navyText }]}>
-                    {doc.name}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        ) : null}
-
-        {/* Pre-Visit Checklist */}
-        <View
-          style={[
-            styles.checklistCard,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.borderSubtle,
-              borderRadius: radii.xxl,
-              padding: spacing.base,
-              marginTop: spacing.md,
-            },
-            elevation.card,
-          ]}
-        >
-          <View style={styles.checklistHeaderRow}>
-            <View style={styles.checklistTitleWrap}>
-              <AppIcon name="clipboardCheck" size={18} color={colors.primary} />
-              <Text
-                style={[
-                  typography.cardTitle,
-                  { color: colors.navyText, fontWeight: '700', marginLeft: 8 },
-                ]}
-              >
-                Pre-Visit Checklist
-              </Text>
-            </View>
-            <Text style={[typography.bodySmMedium, { color: colors.mutedText }]}>
-              {checklist.length} Tasks
-            </Text>
-          </View>
-
-          <View style={[styles.checklistItems, { gap: spacing.sm, marginTop: spacing.md }]}>
-            {checklist.map((task) => (
-              <Pressable
-                key={task.id}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: task.completed }}
-                accessibilityLabel={task.title}
-                onPress={() => toggleChecklist(task.id)}
-                style={({ pressed }) => [
-                  styles.checklistItem,
-                  {
-                    backgroundColor: colors.surfaceLow,
-                    borderRadius: radii.lg,
-                    padding: spacing.md,
-                    opacity: pressed ? 0.9 : 1,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.checkboxWrap,
-                    {
-                      borderColor: task.completed ? colors.primary : colors.border,
-                      backgroundColor: task.completed ? colors.primary : colors.surface,
-                      borderRadius: radii.xs,
-                    },
-                  ]}
-                >
-                  {task.completed ? (
-                    <AppIcon name="check" size={14} color={colors.onPrimary} strokeWidth={3} />
-                  ) : null}
-                </View>
-
-                <View style={{ flex: 1, marginLeft: spacing.sm + 2 }}>
-                  <Text
-                    style={[
-                      typography.labelMd,
-                      {
-                        color: colors.navyText,
-                        fontWeight: '700',
-                        textDecorationLine: task.completed ? 'line-through' : 'none',
-                      },
-                    ]}
-                  >
-                    {task.title}
-                  </Text>
-                  <Text
-                    style={[
-                      typography.bodySm,
-                      { color: colors.mutedText, marginTop: 2, lineHeight: 18 },
-                    ]}
-                  >
-                    {task.subtitle}
-                  </Text>
-                </View>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
-        {/* Completed Visit Summary (Preserved invariant) */}
-        {item.status === 'completed' && (
-          <View style={{ marginTop: spacing.md }}>
-            <AfterVisitSummaryCard
-              consultation={{
-                id: item.id,
-                visitDate: dateLabel,
-                visitType: item.serviceType,
-                clinicName: item.clinic.name,
-                clinicId: item.clinic.id,
-                doctorName: displayProviderName,
-                doctorSpecialty: item.provider.specialty,
-                chiefComplaint: item.chiefComplaint,
-                primaryDiagnosis: item.clinicalAssessment || 'General Consultation',
-                treatmentPlan: item.doctorPlan || 'Follow healthy diet and exercise.',
-              }}
-            />
-          </View>
-        )}
-
-        {/* Bottom Actions: Reschedule & Cancel */}
-        {!isFinalStatus ? (
-          <View style={[styles.bottomActions, { marginTop: spacing.xl, gap: spacing.md }]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Reschedule Appointment"
-              onPress={handleReschedule}
-              style={({ pressed }) => [
-                styles.rescheduleBtn,
-                {
-                  backgroundColor: colors.surfaceLow,
-                  borderRadius: radii.full,
-                  borderColor: colors.border,
-                  paddingVertical: spacing.md,
-                  opacity: pressed ? 0.9 : 1,
-                },
-              ]}
-            >
-              <AppIcon name="calendar" size={16} color={colors.primary} />
-              <Text
-                style={[
-                  typography.labelBold,
-                  { color: colors.primary, marginLeft: 6 },
-                ]}
-              >
-                Reschedule Appointment
-              </Text>
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Cancel Appointment"
-              onPress={handleCancel}
-              style={({ pressed }) => [
-                styles.cancelBtn,
-                {
-                  paddingVertical: spacing.sm,
-                  opacity: pressed ? 0.8 : 1,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  typography.labelBold,
-                  { color: colors.roseAccent, textAlign: 'center' },
-                ]}
-              >
-                Cancel Appointment
-              </Text>
-            </Pressable>
-          </View>
-        ) : null}
       </Animated.ScrollView>
 
-      <HomeOfflinePillBanner isOnline={isOnline} />
+      {!isFinalStatus ? (
+        <View
+          testID="appointment-detail-sticky-footer"
+          style={[
+            styles.stickyFooterOuter,
+            {
+              backgroundColor: colors.card,
+              borderTopColor: colors.borderLight,
+              borderTopWidth: sizes.borderWidth,
+              paddingHorizontal: horizontalPadding,
+              paddingTop: spacing.md,
+              paddingBottom: spacing.md + insets.bottom,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.stickyFooterInner,
+              {
+                maxWidth: chromeMaxWidth,
+                justifyContent: isCompactFooter ? 'space-between' : 'flex-end',
+                gap: spacing.sm,
+              },
+            ]}
+          >
+            <Button
+              label={
+                isCanceling ? 'Canceling...' : isCompactFooter ? 'Cancel' : 'Cancel Appointment'
+              }
+              variant="dangerGhost"
+              size={isCompactFooter ? 'md' : 'lg'}
+              shape="pill"
+              loading={isCanceling}
+              disabled={isCanceling}
+              accessibilityLabel="Cancel Appointment"
+              onPress={handleCancel}
+            />
 
-      <TeleconsultRecordingPlayerModal
-        visible={showPlayerModal}
-        onClose={() => setShowPlayerModal(false)}
-        patientId={patientId || 'patient-me'}
-        appointmentId={item.id}
-        physicianName={displayProviderName}
-        consultationDate={dateLabel}
+            <Button
+              label={isVeryNarrow ? 'Reschedule' : 'Reschedule Appointment'}
+              variant={isConfirmedVisit && isVirtualAppointment ? 'outline' : 'primary'}
+              size={isCompactFooter ? 'md' : 'lg'}
+              shape="pill"
+              icon="calendar"
+              disabled={isCanceling}
+              accessibilityLabel="Reschedule Appointment"
+              style={isCompactFooter ? styles.flex : undefined}
+              onPress={handleReschedule}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      <ResponsiveModal
+        visible={showCalendarModal}
+        onClose={() => setShowCalendarModal(false)}
+        title="Add to Calendar"
+        subtitle="Open your calendar directly or save an event file."
+        maxWidth={440}
+        testID="appointment-detail-calendar-modal"
+      >
+        <View>
+          {[
+            {
+              key: 'google',
+              icon: 'calendar' as const,
+              title: 'Google Calendar',
+              subtitle: 'Open directly with pre-filled event details',
+              onPress: handleOpenGoogleCalendar,
+            },
+            {
+              key: 'outlook',
+              icon: 'externalLink' as const,
+              title: 'Outlook Calendar',
+              subtitle: 'Open in Outlook Web or Microsoft 365 Calendar',
+              onPress: handleOpenOutlookCalendar,
+            },
+            {
+              key: 'system',
+              icon: 'download' as const,
+              title: Platform.OS === 'web' ? 'Apple Calendar / Download .ics' : 'Apple / Device Calendar',
+              subtitle:
+                Platform.OS === 'web'
+                  ? 'Save an .ics file for Apple Calendar or desktop apps'
+                  : 'Open in device Calendar app (.ics)',
+              onPress: () => void handleSystemCalendarIcs(),
+            },
+          ].map((option, idx) => (
+            <Pressable
+              key={option.key}
+              accessibilityRole="button"
+              accessibilityLabel={option.title}
+              onPress={option.onPress}
+              style={(state: any) => [
+                styles.interactiveRow,
+                {
+                  paddingVertical: spacing.md,
+                  paddingHorizontal: spacing.sm,
+                  borderRadius: radii.lg,
+                  borderTopWidth: idx === 0 ? 0 : sizes.borderWidth,
+                  borderTopColor: colors.borderLight,
+                  backgroundColor: state.hovered ? colors.surfaceSubtle : colors.transparent,
+                  opacity: state.pressed ? 0.8 : 1,
+                },
+                Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : null,
+              ]}
+            >
+              <AppIcon name={option.icon} size={18} color="primaryText" />
+              <View style={{ flex: 1, marginLeft: spacing.md }}>
+                <ThemedText variant="smallBold">{option.title}</ThemedText>
+                <ThemedText variant="caption" color="textSecondary" style={{ marginTop: 2 }}>
+                  {option.subtitle}
+                </ThemedText>
+              </View>
+              <AppIcon name="forward" size={16} color="textMuted" />
+            </Pressable>
+          ))}
+        </View>
+      </ResponsiveModal>
+
+      <HomeOfflinePillBanner
+        isOnline={isOnline}
+        bottomOffset={!isFinalStatus ? (!isDesktop ? 88 : 84) : (!isDesktop ? 24 : 16)}
       />
     </SafeAreaView>
   );
@@ -1273,30 +1336,8 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-  stickyHeader: {
-    width: '100%',
-    position: 'relative',
-    zIndex: 10,
-  },
-  navBar: {
-    maxWidth: 720,
-    width: '100%',
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 44,
-    paddingVertical: 6,
-  },
-  backBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 0,
-  },
-  scrolledSummary: {
+  flexOne: {
     flex: 1,
-    alignItems: 'center',
-    paddingHorizontal: 8,
     minWidth: 0,
   },
   navActions: {
@@ -1304,72 +1345,48 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexShrink: 0,
   },
-  headerHairline: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: StyleSheet.hairlineWidth,
-  },
   scrollContent: {
-    maxWidth: 720,
+    position: 'relative',
+    width: '100%',
+  },
+  scrollInner: {
     width: '100%',
     alignSelf: 'center',
   },
-  statusCanvasRow: {
+  desktopGrid: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    width: '100%',
   },
-  statusDotWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+  primaryCol: {
     flex: 1,
     minWidth: 0,
-    paddingRight: 8,
   },
-  statusDot: {
-    width: 8,
-    height: 8,
+  secondaryCol: {
+    width: 360,
     flexShrink: 0,
   },
-  countdownCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  countdownLeft: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  onScheduleBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    flexShrink: 0,
-  },
-  doctorClinicCard: {
-    borderWidth: 1,
-  },
-  doctorHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  doctorAvatar: {
-    width: 56,
-    height: 56,
-  },
-  doctorAvatarFallback: {
-    width: 56,
-    height: 56,
-    alignItems: 'center',
+  iconLineWrap: {
+    height: 18,
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  statusLeftCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+  },
+  heroScheduleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  interactiveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   doctorTextColumn: {
     flex: 1,
+    minWidth: 0,
     marginLeft: 12,
   },
   ratingRow: {
@@ -1377,54 +1394,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 3,
   },
-  clinicAddressBox: {
-    width: '100%',
-  },
-  clinicAddressRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  locationBox: {
-    width: '100%',
-    borderWidth: 1,
-  },
-  locationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   doctorActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-  subActionBtn: {
+  doctorActionsStacked: {
+    flexDirection: 'column',
+  },
+  equalSlot: {
     flex: 1,
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    borderWidth: 1,
+    minWidth: 0,
   },
-  consultationCard: {
-    borderWidth: 1,
-  },
-  consultationHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  categoryBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    flexShrink: 1,
-  },
-  detailBox: {
+  fullSlot: {
     width: '100%',
-  },
-  detailBoxRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
   },
   insuranceTopRow: {
     flexDirection: 'row',
@@ -1432,56 +1414,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  inNetworkBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  checklistCard: {
-    borderWidth: 1,
-  },
-  checklistHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  checklistTitleWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  checklistItems: {
+  stickyFooterOuter: {
     width: '100%',
   },
-  checklistItem: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  checkboxWrap: {
-    width: 20,
-    height: 20,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
-  },
-  teleconsultCard: {
-    borderWidth: 1,
-  },
-  teleconsultBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bottomActions: {
+  stickyFooterInner: {
     width: '100%',
-  },
-  rescheduleBtn: {
-    minHeight: 48,
+    alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-  },
-  cancelBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

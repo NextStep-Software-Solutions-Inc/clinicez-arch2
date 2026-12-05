@@ -1,29 +1,47 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
-  Image,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
+  type PressableStateCallbackType,
+  type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useUser } from '@clerk/expo';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotificationContext } from '../../contexts/NotificationContext';
+import { useResolvedAvatarUri } from '../../hooks/useResolvedAvatarUri';
 import { usePatientId } from '../../hooks/usePatientId';
 import { useNetworkOnline } from '../../hooks/useNetworkOnline';
 import { useContentInsets } from '../../hooks/useContentInsets';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
-import { AppIcon } from '../../components/ui/Icon';
-import { SkeletonCard } from '../../components/ui/Skeleton';
-import HomeHeader, { extractInitials } from '../../components/home/HomeHeader';
+import { useAppTheme } from '../../contexts/ThemeContext';
+import {
+  AppIcon,
+  Badge,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  FilterChipBar,
+  IconButton,
+  MotionCardEnter,
+  MotionCollapsible,
+  MotionTransitionStage,
+  SearchBar,
+  SkeletonCard,
+  ThemedText,
+  type FilterChipItem,
+  type TextInput as RNTextInput,
+} from '@ui';
+import HomeHeader from '../../components/home/HomeHeader';
 import HomeOfflinePillBanner from '../../components/home/HomeOfflinePillBanner';
-import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import { SquircleThumb } from '../../components/discovery/DetailUiParts';
 import {
   formatAvailabilitySummary,
   queryDirectorySearchCatalog,
@@ -44,8 +62,17 @@ export interface DirectorySearchRouteParams {
   category?: SearchCategoryFilter;
   autoFocus?: boolean;
   openFilters?: boolean;
-  voicePrompt?: boolean;
 }
+
+type CardInteractionState = PressableStateCallbackType & {
+  hovered?: boolean;
+  focused?: boolean;
+};
+
+type VirtualizedDirectoryRow =
+  | { kind: 'doctor'; item: DirectoryDoctorDto }
+  | { kind: 'clinic'; item: DirectoryClinicDto }
+  | { kind: 'service'; item: DirectoryServiceDto };
 
 const CATEGORY_TABS: readonly { key: SearchCategoryFilter; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -54,8 +81,110 @@ const CATEGORY_TABS: readonly { key: SearchCategoryFilter; label: string }[] = [
   { key: 'services', label: 'Services' },
 ];
 
+const CATEGORY_ORDER: Record<SearchCategoryFilter, number> = {
+  all: 0,
+  doctors: 1,
+  clinics: 2,
+  services: 3,
+};
+
+const ALL_PREVIEW_TAKE = 25;
+const CATEGORY_PAGE_SIZE = 50;
+
+function mergeUniqueById<T extends { id: string }>(prev: T[], next: T[]): T[] {
+  if (next.length === 0) return prev;
+  const seen = new Set(prev.map((item) => item.id));
+  const merged = [...prev];
+  for (const item of next) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
+function formatLoadMoreLabel(loadedCount: number, totalCount: number): string {
+  const remaining = Math.max(0, totalCount - loadedCount);
+  if (remaining <= CATEGORY_PAGE_SIZE) {
+    return `Show remaining ${remaining}`;
+  }
+  return `Show ${CATEGORY_PAGE_SIZE} more (${remaining} left)`;
+}
+
+const IGNORED_SPECIALTIES = new Set([
+  'multi-specialty care',
+  'outpatient care center',
+  'general practice',
+]);
+
+const REDUNDANT_SERVICE_TAGS = new Set([
+  'booking paused',
+  'transparent pricing',
+  'network benefit',
+  'online scheduling',
+]);
+
+function formatPascalTokens(value: string | null | undefined): string {
+  if (!value) return '';
+  return value.replace(/([a-z]{2})([A-Z])/g, '$1 $2').trim();
+}
+
+function formatSectionCount(shown: number, total: number): string {
+  if (total > shown) {
+    return `Showing ${shown} of ${total}`;
+  }
+  return String(total);
+}
+
+function matchesSpecialtyFilter(
+  candidates: Array<string | null | undefined>,
+  specialty: string | null,
+): boolean {
+  if (!specialty) return true;
+  const target = specialty.trim().toLowerCase();
+  return candidates.some((c) => (c ?? '').toLowerCase().includes(target));
+}
+
+function HorizontalScrollRow({
+  children,
+  gap,
+}: {
+  children: React.ReactNode;
+  gap: number;
+}) {
+  const { spacing } = useAppTheme();
+  const ringClearance = spacing.xs + spacing.xxs;
+
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      nestedScrollEnabled={true}
+      overScrollMode="never"
+      style={[
+        styles.horizontalScroll,
+        {
+          marginHorizontal: -ringClearance,
+          marginVertical: -spacing.xs,
+        },
+      ]}
+      contentContainerStyle={[
+        styles.horizontalRow,
+        {
+          gap,
+          paddingHorizontal: ringClearance,
+          paddingVertical: ringClearance,
+        },
+      ]}
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
 export default function DirectorySearchScreen() {
-  const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
+  const { colors, radii, sizes, spacing } = useAppTheme();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const params = (route.params ?? {}) as DirectorySearchRouteParams;
@@ -70,18 +199,38 @@ export default function DirectorySearchScreen() {
   const isWebWorkstation = Platform.OS === 'web' && isWorkstation;
 
   const scrollY = useRef(new Animated.Value(0)).current;
-  const inputRef = useRef<TextInput | null>(null);
+  const mainScrollRef = useRef<any>(null);
+  const flatListRef = useRef<any>(null);
+  const isLoadingMoreRef = useRef(false);
+  const inputRef = useRef<RNTextInput | null>(null);
 
   const [query, setQuery] = useState<string>(params.initialQuery ?? '');
   const [debouncedQuery, setDebouncedQuery] = useState<string>(params.initialQuery ?? '');
   const [category, setCategory] = useState<SearchCategoryFilter>(params.category ?? 'all');
+  const prevCategoryRef = useRef<SearchCategoryFilter>(params.category ?? 'all');
   const [filtersExpanded, setFiltersExpanded] = useState<boolean>(Boolean(params.openFilters));
   const [openNowOnly, setOpenNowOnly] = useState<boolean>(false);
   const [availableTodayOnly, setAvailableTodayOnly] = useState<boolean>(false);
+  const [selectedSpecialty, setSelectedSpecialty] = useState<string | null>(null);
+  const [availableSpecialties, setAvailableSpecialties] = useState<string[]>([]);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
 
   const [results, setResults] = useState<DirectorySearchResponseDto | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
+  const [isOfflineFallback, setIsOfflineFallback] = useState<boolean>(false);
   const [selectedClinicByDoctor, setSelectedClinicByDoctor] = useState<Record<string, string>>({});
+
+  const tabDirection: -1 | 0 | 1 = useMemo(() => {
+    const diff = CATEGORY_ORDER[category] - CATEGORY_ORDER[prevCategoryRef.current];
+    if (diff > 0) return 1;
+    if (diff < 0) return -1;
+    return 0;
+  }, [category]);
+
+  useEffect(() => {
+    prevCategoryRef.current = category;
+  }, [category]);
 
   useEffect(() => {
     if (params.category) {
@@ -116,16 +265,55 @@ export default function DirectorySearchScreen() {
     let active = true;
     setIsLoading(true);
 
+    const trimmedQuery = debouncedQuery.trim();
+    const effectiveQuery = trimmedQuery || selectedSpecialty || '';
+    const hasComposed = Boolean(trimmedQuery && selectedSpecialty);
+    const requestTake = hasComposed
+      ? 200
+      : category === 'all'
+        ? ALL_PREVIEW_TAKE
+        : CATEGORY_PAGE_SIZE;
+
     queryDirectorySearchCatalog(getToken, patientId, {
-      q: debouncedQuery,
+      q: effectiveQuery,
       category,
       openNowOnly,
       availableTodayOnly,
-      take: 25,
+      take: requestTake,
+      skip: 0,
     })
-      .then(({ data }) => {
-        if (active) {
-          setResults(data);
+      .then(({ data, fromServer }) => {
+        if (!active) return;
+        setResults(data);
+        setIsOfflineFallback(!fromServer && isOnline);
+
+        if (
+          !trimmedQuery &&
+          !selectedSpecialty &&
+          !openNowOnly &&
+          !availableTodayOnly &&
+          category === 'all'
+        ) {
+          const tally = new Map<string, number>();
+          for (const doc of data.doctors) {
+            const spec = doc.specialty?.trim();
+            if (spec && !IGNORED_SPECIALTIES.has(spec.toLowerCase())) {
+              tally.set(spec, (tally.get(spec) ?? 0) + 1);
+            }
+          }
+          for (const clinic of data.clinics) {
+            const spec = clinic.primarySpecialty?.trim();
+            if (spec && !IGNORED_SPECIALTIES.has(spec.toLowerCase())) {
+              tally.set(spec, (tally.get(spec) ?? 0) + 1);
+            }
+          }
+          const ranked = Array.from(tally.entries())
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+            .slice(0, 8)
+            .map(([name]) => name);
+          if (ranked.length > 0) {
+            setAvailableSpecialties(ranked);
+          }
         }
       })
       .finally(() => {
@@ -137,7 +325,17 @@ export default function DirectorySearchScreen() {
     return () => {
       active = false;
     };
-  }, [availableTodayOnly, category, debouncedQuery, getToken, openNowOnly, patientId]);
+  }, [
+    availableTodayOnly,
+    category,
+    debouncedQuery,
+    getToken,
+    isOnline,
+    openNowOnly,
+    patientId,
+    reloadNonce,
+    selectedSpecialty,
+  ]);
 
   const fullName = useMemo(() => {
     return (
@@ -145,6 +343,8 @@ export default function DirectorySearchScreen() {
       ([user?.firstName, user?.lastName].filter(Boolean).join(' ') || 'Patient')
     );
   }, [user?.firstName, user?.fullName, user?.lastName]);
+
+  const resolvedAvatarUrl = useResolvedAvatarUri(user?.imageUrl ?? null, getToken);
 
   const navigateToMainRoute = useCallback(
     (screenName: string, screenParams?: Record<string, unknown>) => {
@@ -177,7 +377,10 @@ export default function DirectorySearchScreen() {
       const targetSupportsAppointments = affiliation
         ? affiliation.supportsAppointments
         : doctor.clinicSupportsAppointments;
-      if (!targetSupportsAppointments || !targetClinicId) {
+      const targetClinicOnline = affiliation
+        ? affiliation.isClinicOnline !== false
+        : doctor.clinicIsOnline !== false;
+      if (!targetSupportsAppointments || !targetClinicOnline || !targetClinicId) {
         return;
       }
       navigateToMainRoute('BookingDraftScreen', {
@@ -194,24 +397,9 @@ export default function DirectorySearchScreen() {
   const handleOpenDoctorProfile = useCallback(
     (doctor: DirectoryDoctorDto, affiliation?: DirectoryDoctorAffiliationDto | null) => {
       const targetId = doctor.practitionerId ?? doctor.id;
-      const affiliations = resolveDoctorAffiliations(doctor);
       navigateToMainRoute('ProviderProfileScreen', {
         id: targetId,
-        providerData: {
-          id: targetId,
-          name: doctor.name,
-          specialty: affiliation?.localSpecialty || doctor.specialty,
-          avatarUrl: doctor.avatarUrl ?? undefined,
-          rating: 5.0,
-          bio: doctor.bio ?? '',
-          credentials: doctor.professionalLicenseNo ? [doctor.professionalLicenseNo] : [],
-          affiliatedClinics: affiliations.map((aff) => ({
-            id: aff.clinicId,
-            name: aff.clinicName,
-            address: aff.clinicAddress ?? '',
-          })),
-        },
-        directoryDoctor: doctor,
+        ...(affiliation?.clinicId ? { clinicId: affiliation.clinicId } : {}),
       });
     },
     [navigateToMainRoute],
@@ -229,7 +417,13 @@ export default function DirectorySearchScreen() {
 
   const handleScheduleService = useCallback(
     (service: DirectoryServiceDto, clinicPaused: boolean) => {
-      if (clinicPaused) return;
+      if (clinicPaused) {
+        navigateToMainRoute('ClinicDetailsScreen', {
+          clinicId: service.clinicId,
+          id: service.clinicId,
+        });
+        return;
+      }
       navigateToMainRoute('BookingDraftScreen', {
         clinicId: service.clinicId,
         serviceId: service.id,
@@ -239,1262 +433,1309 @@ export default function DirectorySearchScreen() {
     [navigateToMainRoute],
   );
 
-  const counts = results?.counts ?? { all: 0, doctors: 0, clinics: 0, services: 0 };
-  const doctors = results?.doctors ?? [];
-  const clinics = results?.clinics ?? [];
-  const services = results?.services ?? [];
+  const handleSelectCategory = useCallback((nextCategory: SearchCategoryFilter) => {
+    setCategory(nextCategory);
+    scrollY.setValue(0);
+    mainScrollRef.current?.scrollTo?.({ y: 0, animated: true });
+    flatListRef.current?.scrollToOffset?.({ offset: 0, animated: true });
+  }, [scrollY]);
+
+  const handleClearTrayFilters = useCallback(() => {
+    setOpenNowOnly(false);
+    setAvailableTodayOnly(false);
+    setSelectedSpecialty(null);
+  }, []);
+
+  const handleResetAll = useCallback(() => {
+    setQuery('');
+    setCategory('all');
+    setOpenNowOnly(false);
+    setAvailableTodayOnly(false);
+    setSelectedSpecialty(null);
+  }, []);
+
+  const hasComposedSpecialty = Boolean(debouncedQuery.trim() && selectedSpecialty);
+
+  const doctors = useMemo(() => {
+    if (category !== 'all' && category !== 'doctors') return [];
+    const raw = results?.doctors ?? [];
+    if (!hasComposedSpecialty) return raw;
+    return raw.filter((doc) =>
+      matchesSpecialtyFilter(
+        [
+          doc.specialty,
+          ...(doc.affiliations?.map((a) => a.localSpecialty) ?? []),
+          ...doc.tags,
+        ],
+        selectedSpecialty,
+      ),
+    );
+  }, [category, hasComposedSpecialty, results?.doctors, selectedSpecialty]);
+
+  const clinics = useMemo(() => {
+    if (category !== 'all' && category !== 'clinics') return [];
+    const raw = results?.clinics ?? [];
+    if (!hasComposedSpecialty) return raw;
+    return raw.filter((clinic) =>
+      matchesSpecialtyFilter([clinic.primarySpecialty, ...clinic.tags], selectedSpecialty),
+    );
+  }, [category, hasComposedSpecialty, results?.clinics, selectedSpecialty]);
+
+  const services = useMemo(() => {
+    if (category !== 'all' && category !== 'services') return [];
+    const raw = results?.services ?? [];
+    if (!hasComposedSpecialty) return raw;
+    return raw.filter((svc) =>
+      matchesSpecialtyFilter(
+        [svc.name, svc.subtitle, svc.description, ...svc.tags],
+        selectedSpecialty,
+      ),
+    );
+  }, [category, hasComposedSpecialty, results?.services, selectedSpecialty]);
+
+  const handleLoadMore = useCallback(async () => {
+    if (
+      isLoadingMoreRef.current ||
+      isLoadingMore ||
+      isLoading ||
+      category === 'all' ||
+      hasComposedSpecialty ||
+      !results
+    ) {
+      return;
+    }
+
+    const skip =
+      category === 'doctors'
+        ? results.doctors.length
+        : category === 'clinics'
+          ? results.clinics.length
+          : results.services.length;
+
+    const totalForCategory = results.counts[category];
+    if (skip >= totalForCategory) {
+      return;
+    }
+
+    const trimmedQuery = debouncedQuery.trim();
+    const effectiveQuery = trimmedQuery || selectedSpecialty || '';
+
+    isLoadingMoreRef.current = true;
+    setIsLoadingMore(true);
+    try {
+      const { data, fromServer } = await queryDirectorySearchCatalog(getToken, patientId, {
+        q: effectiveQuery,
+        category,
+        openNowOnly,
+        availableTodayOnly,
+        take: CATEGORY_PAGE_SIZE,
+        skip,
+      });
+
+      setIsOfflineFallback(!fromServer && isOnline);
+      setResults((prev) => {
+        if (!prev) return data;
+        return {
+          ...prev,
+          counts: data.counts,
+          doctors:
+            category === 'doctors'
+              ? mergeUniqueById(prev.doctors, data.doctors)
+              : prev.doctors,
+          clinics:
+            category === 'clinics'
+              ? mergeUniqueById(prev.clinics, data.clinics)
+              : prev.clinics,
+          services:
+            category === 'services'
+              ? mergeUniqueById(prev.services, data.services)
+              : prev.services,
+        };
+      });
+    } finally {
+      isLoadingMoreRef.current = false;
+      setIsLoadingMore(false);
+    }
+  }, [
+    availableTodayOnly,
+    category,
+    debouncedQuery,
+    getToken,
+    hasComposedSpecialty,
+    isLoading,
+    isLoadingMore,
+    isOnline,
+    openNowOnly,
+    patientId,
+    results,
+    selectedSpecialty,
+  ]);
+
+  const rawCounts = results?.counts ?? { all: 0, doctors: 0, clinics: 0, services: 0 };
+  const counts = useMemo(() => {
+    if (!hasComposedSpecialty) return rawCounts;
+    const dCount = category === 'all' || category === 'doctors' ? doctors.length : rawCounts.doctors;
+    const cCount = category === 'all' || category === 'clinics' ? clinics.length : rawCounts.clinics;
+    const sCount = category === 'all' || category === 'services' ? services.length : rawCounts.services;
+    return {
+      all: dCount + cCount + sCount,
+      doctors: dCount,
+      clinics: cCount,
+      services: sCount,
+    };
+  }, [category, clinics.length, doctors.length, hasComposedSpecialty, rawCounts, services.length]);
+
+  const categoryItems: FilterChipItem<SearchCategoryFilter>[] = useMemo(
+    () =>
+      CATEGORY_TABS.map((tab) => ({
+        key: tab.key,
+        label: tab.label,
+        count: counts[tab.key],
+      })),
+    [counts],
+  );
+
+  const activeFilterCount =
+    (openNowOnly ? 1 : 0) + (availableTodayOnly ? 1 : 0) + (selectedSpecialty ? 1 : 0);
+
   const hasAnyResults = doctors.length > 0 || clinics.length > 0 || services.length > 0;
+  const activeCategoryLoaded =
+    category === 'doctors'
+      ? doctors.length
+      : category === 'clinics'
+        ? clinics.length
+        : category === 'services'
+          ? services.length
+          : 0;
+  const activeCategoryTotal = category === 'all' ? 0 : counts[category];
+  const virtualizedRows = useMemo<VirtualizedDirectoryRow[]>(() => {
+    if (category === 'doctors') {
+      return doctors.map((item) => ({ kind: 'doctor', item }));
+    }
+    if (category === 'clinics') {
+      return clinics.map((item) => ({ kind: 'clinic', item }));
+    }
+    if (category === 'services') {
+      return services.map((item) => ({ kind: 'service', item }));
+    }
+    return [];
+  }, [category, clinics, doctors, services]);
+
+  const activeCategoryHeading =
+    category === 'doctors'
+      ? 'Doctors & Specialists'
+      : category === 'clinics'
+        ? 'Clinics & Care Centers'
+        : 'Clinical Services';
+
+  const emptyActionLabel =
+    query.length > 0 && activeFilterCount > 0
+      ? 'Clear search & filters'
+      : query.length > 0
+        ? 'Clear search'
+        : activeFilterCount > 0
+          ? 'Clear filters'
+          : category !== 'all'
+            ? 'Show All Categories'
+            : undefined;
+  const maxWidth = isDesktop ? 1120 : 720;
+
+  const getInteractiveCardStyle = (
+    state: CardInteractionState,
+    extra: ViewStyle,
+  ): ViewStyle[] => {
+    const hovered = Boolean(state.hovered);
+    return [
+      styles.resultCard,
+      {
+        backgroundColor: colors.card,
+        borderColor: hovered ? colors.primaryBorder : colors.border,
+        borderWidth: sizes.borderWidth,
+        borderRadius: radii.xl,
+        padding: spacing.lg,
+        gap: spacing.md,
+        opacity: state.pressed ? 0.96 : 1,
+      },
+      Platform.OS === 'web'
+        ? ({
+            cursor: 'pointer',
+            transition: 'border-color 140ms ease, background-color 140ms ease',
+          } as ViewStyle)
+        : null,
+      Platform.OS === 'web' && state.focused
+        ? ({
+            outlineColor: colors.focusRing,
+            outlineWidth: 2,
+            outlineOffset: 2,
+            outlineStyle: 'solid',
+          } as ViewStyle)
+        : null,
+      extra,
+    ].filter(Boolean) as ViewStyle[];
+  };
+
+  const renderDoctorCard = (
+    doctor: DirectoryDoctorDto,
+    doctorIdx: number,
+    cellStyle: ViewStyle,
+  ) => {
+    const doctorKey = doctor.practitionerId ?? doctor.id;
+    const affiliations = resolveDoctorAffiliations(doctor);
+    const activeAffiliation = resolveDefaultAffiliation(
+      doctor,
+      selectedClinicByDoctor[doctorKey],
+    );
+    const activeClinicName = activeAffiliation?.clinicName ?? doctor.clinicName;
+    const activeClinicAddress =
+      activeAffiliation?.clinicAddress ?? doctor.clinicAddress;
+    const activeSpecialty =
+      activeAffiliation?.localSpecialty || doctor.specialty;
+    const activeSupportsAppointments = activeAffiliation
+      ? activeAffiliation.supportsAppointments
+      : doctor.clinicSupportsAppointments;
+    const activeClinicOnline = activeAffiliation
+      ? activeAffiliation.isClinicOnline !== false
+      : doctor.clinicIsOnline !== false;
+    const isDoctorBookable = Boolean(activeSupportsAppointments && activeClinicOnline);
+    const activeNextAvailableLabel =
+      activeAffiliation?.nextAvailableLabel || doctor.nextAvailableLabel;
+    const scheduleSummary = formatAvailabilitySummary(
+      activeAffiliation?.availabilities,
+    );
+    const facilitySubtitle = [activeClinicName, activeClinicAddress]
+      .filter(Boolean)
+      .join(' • ');
+
+    const cleanTags = doctor.tags
+      .filter((t) => {
+        const lower = t.toLowerCase();
+        return (
+          lower !== 'booking paused' &&
+          lower !== 'clinic offline' &&
+          lower !== 'open network' &&
+          lower !== 'next-day appt' &&
+          lower !== activeSpecialty.toLowerCase()
+        );
+      })
+      .slice(0, 2);
+
+    const cardNode = (
+      <Pressable
+        onPress={() => handleOpenDoctorProfile(doctor, activeAffiliation)}
+        accessibilityRole={Platform.OS === 'web' ? undefined : 'button'}
+        accessibilityLabel={`${doctor.name}, ${activeSpecialty}`}
+        style={(state) =>
+          getInteractiveCardStyle(state as CardInteractionState, styles.gridInnerCard)
+        }
+      >
+        <View style={[styles.cardHeaderRow, { gap: spacing.md }]}>
+          <SquircleThumb
+            name={doctor.name}
+            logoUrl={doctor.avatarUrl}
+            size={52}
+            textVariant="bodyBold"
+          />
+
+          <View style={styles.cardMainCopy}>
+            <View style={[styles.titleBadgeRow, { gap: spacing.sm }]}>
+              <ThemedText variant="bodyBold" truncate style={styles.flexTitle}>
+                {doctor.name}
+              </ThemedText>
+              <Badge
+                size="sm"
+                tone={doctor.isVerified ? 'success' : 'neutral'}
+                icon={doctor.isVerified ? 'badgeCheck' : undefined}
+                label={doctor.isVerified ? 'Verified' : 'Saved Contact'}
+              />
+            </View>
+
+            <ThemedText variant="smallBold" color="primary" truncate>
+              {activeSpecialty}
+            </ThemedText>
+
+            {facilitySubtitle ? (
+              <ThemedText variant="small" color="textSecondary" truncate>
+                {facilitySubtitle}
+              </ThemedText>
+            ) : null}
+
+            {scheduleSummary ? (
+              <ThemedText variant="caption" color="textMuted" truncate>
+                Hours: {scheduleSummary}
+              </ThemedText>
+            ) : null}
+          </View>
+        </View>
+
+        {affiliations.length > 1 ? (
+          <View style={{ gap: spacing.xs }}>
+            <ThemedText variant="caption" color="textMuted" truncate>
+              Select location ({affiliations.length})
+            </ThemedText>
+            <HorizontalScrollRow gap={spacing.xs}>
+              {affiliations.map((aff) => {
+                const isClinicSelected = activeAffiliation?.clinicId === aff.clinicId;
+                return (
+                  <Chip
+                    key={`${aff.clinicId}-${aff.providerId ?? 'primary'}`}
+                    size="xs"
+                    variant="soft"
+                    tone="primary"
+                    label={aff.clinicName}
+                    active={isClinicSelected}
+                    onPress={(e) => {
+                      e?.stopPropagation?.();
+                      setSelectedClinicByDoctor((prev) => ({
+                        ...prev,
+                        [doctorKey]: aff.clinicId,
+                      }));
+                    }}
+                  />
+                );
+              })}
+            </HorizontalScrollRow>
+          </View>
+        ) : null}
+
+        {activeSupportsAppointments && cleanTags.length > 0 ? (
+          <HorizontalScrollRow gap={spacing.xs}>
+            {cleanTags.map((tag) => (
+              <Badge key={tag} size="sm" tone="neutral" label={tag} />
+            ))}
+          </HorizontalScrollRow>
+        ) : null}
+
+        <View style={[styles.cardBottomRow, { gap: spacing.sm }]}>
+          <View style={[styles.bottomMetaLeft, { gap: spacing.xs }]}>
+            {isDoctorBookable ? (
+              <>
+                <AppIcon name="calendar" size={sizes.iconSm} color="primaryText" />
+                <ThemedText
+                  variant="small"
+                  color="textSecondary"
+                  truncate
+                  tooltip={`Available: ${activeNextAvailableLabel}`}
+                >
+                  Available:{' '}
+                  <ThemedText variant="smallBold" color="text">
+                    {activeNextAvailableLabel}
+                  </ThemedText>
+                </ThemedText>
+              </>
+            ) : !activeSupportsAppointments ? (
+              <>
+                <AppIcon name="clock" size={sizes.iconSm} color="warningText" />
+                <ThemedText variant="small" color="warningText" truncate>
+                  Appointments unavailable
+                </ThemedText>
+              </>
+            ) : null}
+          </View>
+
+          <Button
+            label={
+              !activeSupportsAppointments
+                ? 'Booking Paused'
+                : !activeClinicOnline
+                  ? 'Clinic Offline'
+                  : 'Book Visit'
+            }
+            variant="primary"
+            size="sm"
+            shape="pill"
+            disabled={!isDoctorBookable}
+            accessibilityLabel={
+              !activeSupportsAppointments
+                ? `Booking paused for ${doctor.name}`
+                : !activeClinicOnline
+                  ? `${activeClinicName} is currently offline`
+                  : `Book visit with ${doctor.name}`
+            }
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              handleBookDoctor(doctor, activeAffiliation);
+            }}
+          />
+        </View>
+      </Pressable>
+    );
+
+    if (doctorIdx < 8) {
+      return (
+        <MotionCardEnter key={doctor.id} index={doctorIdx} style={cellStyle}>
+          {cardNode}
+        </MotionCardEnter>
+      );
+    }
+
+    return (
+      <View key={doctor.id} style={cellStyle}>
+        {cardNode}
+      </View>
+    );
+  };
+
+  const renderClinicCard = (
+    clinic: DirectoryClinicDto,
+    clinicIdx: number,
+    cellStyle: ViewStyle,
+  ) => {
+    const imageUri = clinic.coverImageUrl ?? clinic.logoUrl;
+    const isClinicPaused = !clinic.supportsAppointments;
+    const isClinicOffline = clinic.isClinicOnline === false;
+    const isClinicMembersOnly = Boolean(clinic.isGated && !clinic.isUnlocked);
+    const primarySpecialtyLabel = clinic.primarySpecialty ?? 'Outpatient Clinic';
+    const visibleClinicTags = clinic.tags
+      .filter((t) => {
+        const lower = t.toLowerCase();
+        return (
+          lower !== 'booking paused' &&
+          lower !== 'clinic offline' &&
+          lower !== 'open network' &&
+          lower !== primarySpecialtyLabel.toLowerCase()
+        );
+      })
+      .slice(0, 2);
+
+    const cardNode = (
+      <Pressable
+        onPress={() => handleOpenClinic(clinic)}
+        accessibilityRole={Platform.OS === 'web' ? undefined : 'button'}
+        accessibilityLabel={`${clinic.name} clinic`}
+        style={(state) =>
+          getInteractiveCardStyle(state as CardInteractionState, styles.gridInnerCard)
+        }
+      >
+        <View style={[styles.cardHeaderRow, { gap: spacing.md }]}>
+          <SquircleThumb
+            name={clinic.name}
+            logoUrl={imageUri}
+            fallbackIcon="building"
+            size={52}
+          />
+
+          <View style={styles.cardMainCopy}>
+            <View style={[styles.titleBadgeRow, { gap: spacing.sm }]}>
+              <ThemedText variant="bodyBold" truncate style={styles.flexTitle}>
+                {clinic.name}
+              </ThemedText>
+
+              {isClinicPaused || isClinicMembersOnly || !isClinicOffline ? (
+                <Badge
+                  size="sm"
+                  icon={
+                    isClinicPaused
+                      ? 'alert'
+                      : isClinicMembersOnly
+                        ? 'lock'
+                        : undefined
+                  }
+                  tone={
+                    isClinicPaused || isClinicMembersOnly
+                      ? 'warning'
+                      : clinic.isOpenNow
+                        ? 'success'
+                        : 'neutral'
+                  }
+                  label={
+                    isClinicPaused
+                      ? 'Booking Paused'
+                      : isClinicMembersOnly
+                        ? 'Members Only'
+                        : clinic.openStatusLabel
+                  }
+                />
+              ) : null}
+            </View>
+
+            <ThemedText variant="smallBold" color="primary" truncate>
+              {primarySpecialtyLabel}
+            </ThemedText>
+
+            {clinic.address ? (
+              <ThemedText variant="small" color="textSecondary" truncate>
+                {clinic.address}
+              </ThemedText>
+            ) : null}
+
+            {clinic.operatingHours ? (
+              <ThemedText variant="caption" color="textMuted" truncate>
+                Hours: {clinic.operatingHours}
+              </ThemedText>
+            ) : null}
+          </View>
+        </View>
+
+        {visibleClinicTags.length > 0 ? (
+          <HorizontalScrollRow gap={spacing.xs}>
+            {visibleClinicTags.map((tag) => (
+              <Badge key={tag} size="sm" tone="neutral" label={tag} />
+            ))}
+          </HorizontalScrollRow>
+        ) : null}
+
+        <View style={[styles.cardBottomRow, { gap: spacing.sm }]}>
+          <View style={[styles.bottomMetaLeft, { gap: spacing.xs }]}>
+            <AppIcon
+              name={
+                isClinicPaused
+                  ? 'clock'
+                  : isClinicOffline
+                    ? 'cloudOff'
+                    : clinic.nextAvailableLabel
+                      ? 'clock'
+                      : 'badgeCheck'
+              }
+              size={sizes.iconSm}
+              color={isClinicPaused || isClinicOffline ? 'warningText' : 'primaryText'}
+            />
+            {isClinicPaused ? (
+              <ThemedText variant="small" color="warningText" truncate>
+                Online booking paused
+              </ThemedText>
+            ) : isClinicOffline ? (
+              <ThemedText variant="small" color="warningText" truncate>
+                Currently Offline
+              </ThemedText>
+            ) : clinic.nextAvailableLabel ? (
+              <ThemedText
+                variant="small"
+                color="textSecondary"
+                truncate
+                tooltip={`Available: ${clinic.nextAvailableLabel}`}
+              >
+                Available:{' '}
+                <ThemedText variant="smallBold" color="text">
+                  {clinic.nextAvailableLabel}
+                </ThemedText>
+              </ThemedText>
+            ) : clinic.activeMemberCount > 0 ? (
+              <ThemedText variant="small" color="textSecondary" truncate>
+                {clinic.activeMemberCount} Specialists
+              </ThemedText>
+            ) : (
+              <ThemedText variant="small" color="textSecondary" truncate>
+                {clinic.operatingHours ?? 'Online Booking'}
+              </ThemedText>
+            )}
+          </View>
+
+          <Button
+            label="View Clinic"
+            variant="primary"
+            size="sm"
+            shape="pill"
+            accessibilityLabel={`View ${clinic.name}`}
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              handleOpenClinic(clinic);
+            }}
+          />
+        </View>
+      </Pressable>
+    );
+
+    if (clinicIdx < 8) {
+      return (
+        <MotionCardEnter key={clinic.id} index={clinicIdx} style={cellStyle}>
+          {cardNode}
+        </MotionCardEnter>
+      );
+    }
+
+    return (
+      <View key={clinic.id} style={cellStyle}>
+        {cardNode}
+      </View>
+    );
+  };
+
+  const renderServiceCard = (
+    service: DirectoryServiceDto,
+    serviceIdx: number,
+    cellStyle: ViewStyle,
+  ) => {
+    const parentClinic = (results?.clinics ?? []).find((c) => c.id === service.clinicId);
+    const isServicePaused = Boolean(
+      service.clinicSupportsAppointments === false ||
+        (parentClinic && !parentClinic.supportsAppointments) ||
+        service.tags.some((t) => t.toLowerCase() === 'booking paused'),
+    );
+    const isServiceOffline = Boolean(
+      service.isClinicOnline === false ||
+        (parentClinic && parentClinic.isClinicOnline === false),
+    );
+    const isServiceBlocked = isServicePaused || isServiceOffline;
+    const formattedDescription = formatPascalTokens(service.description);
+    const showDescription =
+      Boolean(formattedDescription) &&
+      formattedDescription.toLowerCase() !== service.clinicName.toLowerCase();
+
+    const meaningfulTags = service.tags
+      .filter((t) => {
+        const lower = t.toLowerCase();
+        return !REDUNDANT_SERVICE_TAGS.has(lower) && !lower.includes('min session');
+      })
+      .slice(0, 2);
+
+    const cardNode = (
+      <Pressable
+        onPress={() => handleScheduleService(service, isServiceBlocked)}
+        accessibilityRole={Platform.OS === 'web' ? undefined : 'button'}
+        accessibilityLabel={`${service.name} at ${service.clinicName}`}
+        style={(state) =>
+          getInteractiveCardStyle(state as CardInteractionState, styles.gridInnerCard)
+        }
+      >
+        <View style={[styles.cardHeaderRow, { gap: spacing.md }]}>
+          <SquircleThumb
+            name={service.name}
+            fallbackIcon="heartPulse"
+            tone="solid"
+            size={52}
+          />
+
+          <View style={styles.cardMainCopy}>
+            <View style={[styles.titleBadgeRow, { gap: spacing.sm }]}>
+              <ThemedText variant="bodyBold" truncate style={styles.flexTitle}>
+                {service.name}
+              </ThemedText>
+
+              <Badge
+                size="sm"
+                tone={isServicePaused ? 'warning' : 'primary'}
+                label={isServicePaused ? 'Booking Paused' : service.priceBadgeLabel}
+              />
+            </View>
+
+            <ThemedText variant="smallBold" color="primary" truncate>
+              {service.clinicName}
+            </ThemedText>
+
+            {showDescription ? (
+              <ThemedText variant="small" color="textSecondary" truncate>
+                {formattedDescription}
+              </ThemedText>
+            ) : null}
+          </View>
+        </View>
+
+        {meaningfulTags.length > 0 ? (
+          <HorizontalScrollRow gap={spacing.xs}>
+            {meaningfulTags.map((tag) => (
+              <Badge key={tag} size="sm" tone="neutral" label={tag} />
+            ))}
+          </HorizontalScrollRow>
+        ) : null}
+
+        <View style={[styles.cardBottomRow, { gap: spacing.sm }]}>
+          <View style={[styles.bottomMetaLeft, { gap: spacing.xs }]}>
+            {service.durationMinutes != null && service.durationMinutes > 0 ? (
+              <>
+                <AppIcon name="clock" size={sizes.iconSm} color="primaryText" />
+                <ThemedText
+                  variant="small"
+                  color="textSecondary"
+                  truncate
+                  tooltip={`Duration: ${service.durationMinutes} min`}
+                >
+                  Duration:{' '}
+                  <ThemedText variant="smallBold" color="text">
+                    {service.durationMinutes} min
+                  </ThemedText>
+                </ThemedText>
+              </>
+            ) : null}
+          </View>
+
+          <Button
+            label={
+              isServicePaused
+                ? 'Booking Paused'
+                : isServiceOffline
+                  ? 'Clinic Offline'
+                  : 'Schedule'
+            }
+            variant="primary"
+            size="sm"
+            shape="pill"
+            disabled={isServiceBlocked}
+            accessibilityLabel={
+              isServicePaused
+                ? `Booking paused for ${service.name}`
+                : isServiceOffline
+                  ? `${service.clinicName} is currently offline`
+                  : `Schedule ${service.name}`
+            }
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              handleScheduleService(service, isServiceBlocked);
+            }}
+          />
+        </View>
+      </Pressable>
+    );
+
+    if (serviceIdx < 8) {
+      return (
+        <MotionCardEnter key={service.id} index={serviceIdx} style={cellStyle}>
+          {cardNode}
+        </MotionCardEnter>
+      );
+    }
+
+    return (
+      <View key={service.id} style={cellStyle}>
+        {cardNode}
+      </View>
+    );
+  };
+
+  const scrollBottomPadding = Math.max(contentInsets.bottom, 24) + (isOnline ? 28 : 76);
+  const handleScrollEvent = Animated.event(
+    [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+    { useNativeDriver: Platform.OS !== 'web' },
+  );
 
   return (
     <SafeAreaView
       edges={['top']}
-      style={[styles.safeRoot, { backgroundColor: colors.canvas }]}
+      style={[styles.safeRoot, { backgroundColor: colors.background }]}
     >
       <HomeHeader
         scrollY={scrollY}
-        title="Care Network Search"
-        subtitle={debouncedQuery ? `Results for "${debouncedQuery}"` : 'Doctors, clinics & packages'}
+        title="Find Care"
+        subtitle={
+          debouncedQuery.trim()
+            ? `Results for "${debouncedQuery.trim()}"`
+            : selectedSpecialty
+              ? `Filtered by ${selectedSpecialty}`
+              : 'Doctors, clinics & services'
+        }
         fullName={fullName}
-        avatarUrl={user?.imageUrl ?? null}
+        avatarUrl={resolvedAvatarUrl}
         unreadCount={unreadCount}
         showBackButton={true}
         showBrand={!isWebWorkstation}
-        alwaysShowTitle={isWebWorkstation}
-        maxContentWidth={isWebWorkstation ? 1120 : undefined}
-        horizontalPadding={isWebWorkstation ? (isDesktop ? spacing.xl : spacing.lg) : undefined}
+        alwaysShowTitle={true}
+        showAccountActions={!isWebWorkstation}
+        maxContentWidth={isDesktop ? 1120 : undefined}
+        horizontalPadding={isDesktop ? spacing.xl : spacing.lg}
         onBackPress={handleGoBackHome}
         onBrandPress={handleGoBackHome}
         onNotificationsPress={() => navigateToMainRoute('NotificationScreen')}
         onAvatarPress={() => navigateToMainRoute('ProfileScreen')}
       />
 
-      <Animated.ScrollView
-        style={styles.flex}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        onScroll={Animated.event(
-          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-          { useNativeDriver: Platform.OS !== 'web' },
-        )}
-        scrollEventThrottle={16}
-        contentContainerStyle={[
-          styles.scrollContent,
+      {/* Sticky Search Controls, Category Tabs & Collapsible Filter Tray */}
+      <View
+        style={[
+          styles.controlsOuter,
           {
-            paddingHorizontal: spacing.lg,
-            paddingTop: spacing.xs,
-            paddingBottom: Math.max(contentInsets.bottom, 24) + (isOnline ? 28 : 76),
-            gap: spacing.lg,
+            backgroundColor: colors.background,
+            paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+            paddingTop: spacing.sm,
+            paddingBottom: spacing.sm,
           },
         ]}
       >
-        <View style={styles.maxWidthWrap}>
-          {/* Active Search Input Pill */}
-          <View style={{ gap: spacing.md }}>
-            <View
-              style={[
-                styles.searchInputBar,
-                elevation.card,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.mintBadgeBorder,
-                  borderRadius: radii.full,
-                  paddingLeft: spacing.base,
-                  paddingRight: spacing.xs,
-                  gap: spacing.sm,
-                },
-              ]}
-            >
-              <AppIcon name="search" size={18} color={colors.primary} />
-              <TextInput
-                ref={inputRef}
-                value={query}
-                onChangeText={setQuery}
-                placeholder={
-                  params.voicePrompt
-                    ? 'Type symptoms, specialty, or doctor...'
-                    : 'Search clinics, doctors, or symptoms...'
-                }
-                placeholderTextColor={colors.mutedText}
-                returnKeyType="search"
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={[typography.labelLg, styles.searchInput, { color: colors.navyText }]}
-              />
-
-              {query.length > 0 ? (
-                <Pressable
-                  onPress={() => setQuery('')}
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear search query"
-                  hitSlop={8}
-                  style={styles.clearBtn}
-                >
-                  <AppIcon name="close" size={18} color={colors.navyText} />
-                </Pressable>
-              ) : null}
-
-              <Pressable
-                onPress={() => setFiltersExpanded((prev) => !prev)}
-                accessibilityRole="button"
+        <View style={[styles.maxWidthWrap, { maxWidth, gap: spacing.md }]}>
+          <SearchBar
+            variant="pill"
+            size="lg"
+            inputRef={inputRef}
+            value={query}
+            onChangeText={setQuery}
+            onClear={() => setQuery('')}
+            loading={isLoading && Boolean(results)}
+            placeholder="Search doctors, clinics, specialties, or services..."
+            rightSlot={
+              <IconButton
+                icon="sliders"
+                tone="tinted"
+                active={filtersExpanded || activeFilterCount > 0}
+                badgeCount={activeFilterCount}
+                hitSize={sizes.controlSm + spacing.xs}
                 accessibilityLabel="Toggle search filters"
-                style={({ pressed }) => [
-                  styles.filterCircleBtn,
-                  {
-                    backgroundColor:
-                      filtersExpanded || openNowOnly || availableTodayOnly
-                        ? colors.mintBadgeBg
-                        : colors.mintSoftBg,
-                    borderRadius: radii.full,
-                    opacity: pressed ? 0.8 : 1,
-                  },
-                ]}
-              >
-                <AppIcon name="sliders" size={17} color={colors.primary} />
-              </Pressable>
-            </View>
+                onPress={() => setFiltersExpanded((prev) => !prev)}
+              />
+            }
+          />
 
-            {/* Expandable Quick Filter Toggles */}
-            {filtersExpanded ? (
-              <View style={[styles.extraFiltersRow, { gap: spacing.sm }]}>
-                <Pressable
-                  onPress={() => setOpenNowOnly((v) => !v)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: openNowOnly }}
-                  style={[
-                    styles.toggleChip,
-                    {
-                      borderRadius: radii.full,
-                      backgroundColor: openNowOnly ? colors.mintBadgeBg : colors.surface,
-                      borderColor: openNowOnly ? colors.primary : colors.border,
-                      paddingHorizontal: spacing.md,
-                      paddingVertical: spacing.xs,
-                      gap: spacing.xs,
-                    },
-                  ]}
-                >
-                  <AppIcon
-                    name="clock"
-                    size={13}
-                    color={openNowOnly ? colors.primary : colors.mutedText}
-                  />
-                  <Text
-                    style={[
-                      typography.labelSm,
-                      { color: openNowOnly ? colors.primary : colors.bodyText },
-                    ]}
-                  >
-                    Open Now
-                  </Text>
-                </Pressable>
+          <FilterChipBar
+            showZeroCount
+            items={categoryItems}
+            selectedKey={category}
+            onSelect={handleSelectCategory}
+          />
 
-                <Pressable
-                  onPress={() => setAvailableTodayOnly((v) => !v)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: availableTodayOnly }}
-                  style={[
-                    styles.toggleChip,
-                    {
-                      borderRadius: radii.full,
-                      backgroundColor: availableTodayOnly ? colors.mintBadgeBg : colors.surface,
-                      borderColor: availableTodayOnly ? colors.primary : colors.border,
-                      paddingHorizontal: spacing.md,
-                      paddingVertical: spacing.xs,
-                      gap: spacing.xs,
-                    },
-                  ]}
-                >
-                  <AppIcon
-                    name="calendarCheck"
-                    size={13}
-                    color={availableTodayOnly ? colors.primary : colors.mutedText}
-                  />
-                  <Text
-                    style={[
-                      typography.labelSm,
-                      { color: availableTodayOnly ? colors.primary : colors.bodyText },
-                    ]}
-                  >
-                    Online Booking Available
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
+          {/* Compact active filter summary when tray is collapsed (smooth auto-height glide) */}
+          <MotionCollapsible expanded={!filtersExpanded && activeFilterCount > 0}>
+            <HorizontalScrollRow gap={spacing.xs}>
+              {openNowOnly ? (
+                <Chip
+                  size="xs"
+                  variant="soft"
+                  tone="primary"
+                  icon="clock"
+                  rightIcon="close"
+                  label="Open Now"
+                  active
+                  onPress={() => setOpenNowOnly(false)}
+                />
+              ) : null}
+              {availableTodayOnly ? (
+                <Chip
+                  size="xs"
+                  variant="soft"
+                  tone="primary"
+                  icon="calendarCheck"
+                  rightIcon="close"
+                  label="Available Today"
+                  active
+                  onPress={() => setAvailableTodayOnly(false)}
+                />
+              ) : null}
+              {selectedSpecialty ? (
+                <Chip
+                  size="xs"
+                  variant="soft"
+                  tone="primary"
+                  rightIcon="close"
+                  label={selectedSpecialty}
+                  active
+                  onPress={() => setSelectedSpecialty(null)}
+                />
+              ) : null}
+              <Button
+                variant="ghost"
+                size="xs"
+                label="Clear filters"
+                onPress={handleClearTrayFilters}
+              />
+            </HorizontalScrollRow>
+          </MotionCollapsible>
 
-            {/* Horizontal Category Count Pills */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={[styles.categoryPillsRow, { gap: spacing.sm }]}
+          {/* Strategic Collapsible Filter Tray with smooth auto-height glide */}
+          <MotionCollapsible expanded={filtersExpanded}>
+            <Card
+              padding="md"
+              elevation="none"
+              background="card"
+              borderColor="border"
+              style={{ gap: spacing.md, borderRadius: radii.lg }}
             >
-              {CATEGORY_TABS.map((tab) => {
-                const isSelected = category === tab.key;
-                const countValue = counts[tab.key];
+              <View style={styles.trayHeaderRow}>
+                <ThemedText variant="captionBold" color="textSecondary" truncate>
+                  Availability
+                </ThemedText>
+                {activeFilterCount > 0 ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    label="Clear filters"
+                    onPress={handleClearTrayFilters}
+                  />
+                ) : null}
+              </View>
 
-                return (
-                  <Pressable
-                    key={tab.key}
-                    onPress={() => setCategory(tab.key)}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: isSelected }}
-                    style={({ pressed }) => [
-                      styles.categoryPill,
-                      {
-                        borderRadius: radii.full,
-                        backgroundColor: isSelected ? colors.primary : colors.surface,
-                        borderColor: isSelected ? colors.primary : colors.border,
-                        paddingHorizontal: spacing.base,
-                        paddingVertical: spacing.sm,
-                        opacity: pressed ? 0.85 : 1,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        typography.labelMd,
-                        { color: isSelected ? colors.onPrimary : colors.navyText },
-                      ]}
-                    >
-                      {tab.label} ({countValue})
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
+              <HorizontalScrollRow gap={spacing.sm}>
+                <Chip
+                  size="sm"
+                  variant="soft"
+                  tone="primary"
+                  icon="clock"
+                  label="Open Now"
+                  active={openNowOnly}
+                  onPress={() => setOpenNowOnly((v) => !v)}
+                />
+                <Chip
+                  size="sm"
+                  variant="soft"
+                  tone="primary"
+                  icon="calendarCheck"
+                  label="Available Today"
+                  active={availableTodayOnly}
+                  onPress={() => setAvailableTodayOnly((v) => !v)}
+                />
+              </HorizontalScrollRow>
 
-          {isLoading && !results ? (
-            <View style={{ gap: spacing.md, marginTop: spacing.lg }}>
-              <SkeletonCard />
-              <SkeletonCard />
-              <SkeletonCard />
-            </View>
-          ) : !hasAnyResults ? (
+              {availableSpecialties.length > 0 ? (
+                <View style={{ gap: spacing.xs }}>
+                  <ThemedText variant="captionBold" color="textSecondary" truncate>
+                    Specialty
+                  </ThemedText>
+                  <HorizontalScrollRow gap={spacing.xs}>
+                    {availableSpecialties.map((spec) => (
+                      <Chip
+                        key={spec}
+                        size="sm"
+                        variant="soft"
+                        tone="primary"
+                        label={spec}
+                        active={selectedSpecialty === spec}
+                        onPress={() =>
+                          setSelectedSpecialty((prev) => (prev === spec ? null : spec))
+                        }
+                      />
+                    ))}
+                  </HorizontalScrollRow>
+                </View>
+              ) : null}
+            </Card>
+          </MotionCollapsible>
+
+          {isOfflineFallback ? (
+            <Card
+              padding="sm"
+              elevation="none"
+              background="warningBg"
+              borderColor="warningBorder"
+              style={styles.fallbackBanner}
+            >
+              <View style={[styles.fallbackCopyRow, { gap: spacing.sm }]}>
+                <AppIcon name="warning" size={sizes.iconSm} color="warningText" />
+                <ThemedText variant="small" color="text" style={styles.flexText}>
+                  Showing saved directory data. Refresh to load latest clinics.
+                </ThemedText>
+              </View>
+              <Button
+                variant="ghost"
+                size="xs"
+                label="Retry"
+                onPress={() => setReloadNonce((n) => n + 1)}
+              />
+            </Card>
+          ) : null}
+        </View>
+      </View>
+
+      <MotionTransitionStage
+        stageKey={category}
+        direction={tabDirection}
+        dimmed={isLoading && Boolean(results) && !isLoadingMore}
+        style={styles.stageFlex}
+      >
+        {isLoading && !results ? (
+          <View
+            style={[
+              styles.scrollContent,
+              {
+                paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+                paddingTop: spacing.sm,
+              },
+            ]}
+          >
             <View
               style={[
-                styles.emptyStateCard,
-                elevation.card,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.borderSubtle,
-                  borderRadius: radii.xl,
-                  padding: spacing.xl,
-                  marginTop: spacing.lg,
-                  gap: spacing.md,
-                },
+                styles.maxWidthWrap,
+                { maxWidth },
+                isDesktop
+                  ? [styles.cardsGridDesktop, { gap: spacing.md }]
+                  : { gap: spacing.md },
               ]}
             >
-              <View
-                style={[
-                  styles.emptyCircle,
-                  {
-                    backgroundColor: colors.mintSoftBg,
-                    borderRadius: radii.full,
-                  },
-                ]}
-              >
-                <AppIcon name="search" size={24} color={colors.primary} />
+              <View style={isDesktop ? styles.gridCardItem : undefined}>
+                <SkeletonCard />
               </View>
-              <Text style={[typography.headlineSm, styles.centerText, { color: colors.navyText }]}>
-                No Matching Care Results
-              </Text>
-              <Text style={[typography.bodySm, styles.centerText, { color: colors.bodyText }]}>
-                We couldn&apos;t find doctors, clinics, or care packages matching your current
-                search filters.
-              </Text>
-              {(query.length > 0 || category !== 'all' || openNowOnly || availableTodayOnly) ? (
-                <Pressable
-                  onPress={() => {
-                    setQuery('');
-                    setCategory('all');
-                    setOpenNowOnly(false);
-                    setAvailableTodayOnly(false);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Reset search filters"
-                  style={({ pressed }) => [
-                    styles.resetBtn,
-                    {
-                      backgroundColor: colors.primary,
-                      borderRadius: radii.full,
-                      paddingHorizontal: spacing.lg,
-                      paddingVertical: spacing.sm,
-                      opacity: pressed ? 0.88 : 1,
-                    },
-                  ]}
-                >
-                  <Text style={[typography.labelMd, { color: colors.onPrimary }]}>
-                    Reset Filters
-                  </Text>
-                </Pressable>
-              ) : null}
+              <View style={isDesktop ? styles.gridCardItem : undefined}>
+                <SkeletonCard />
+              </View>
             </View>
-          ) : (
-            <View style={{ gap: spacing.xl, marginTop: spacing.lg }}>
-              {/* Section 1: DOCTORS & SPECIALISTS */}
+          </View>
+        ) : !hasAnyResults ? (
+          <View
+            style={[
+              styles.scrollContent,
+              {
+                paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+                paddingTop: spacing.xl,
+              },
+            ]}
+          >
+            <View style={[styles.maxWidthWrap, { maxWidth }]}>
+              <EmptyState
+                centered
+                icon="search"
+                title="No matching results"
+                message="Try a different search term or clear your active filters to see more doctors, clinics, and services."
+                actionLabel={emptyActionLabel}
+                onActionPress={handleResetAll}
+              />
+            </View>
+          </View>
+        ) : category === 'all' ? (
+          <Animated.ScrollView
+            ref={mainScrollRef}
+            style={styles.flex}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            onScroll={handleScrollEvent}
+            scrollEventThrottle={16}
+            contentContainerStyle={[
+              styles.scrollContent,
+              {
+                paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+                paddingTop: spacing.sm,
+                paddingBottom: scrollBottomPadding,
+              },
+            ]}
+          >
+            <View style={[styles.maxWidthWrap, { maxWidth, gap: spacing.xl }]}>
+              {/* Section 1: Doctors & Specialists */}
               {doctors.length > 0 ? (
                 <View style={{ gap: spacing.md }}>
                   <View style={styles.groupHeaderRow}>
                     <View style={[styles.groupLeft, { gap: spacing.sm }]}>
-                      <View
-                        style={[
-                          styles.sectionDot,
-                          { borderRadius: radii.full, backgroundColor: colors.primary },
-                        ]}
+                      <ThemedText variant="h3" accessibilityRole="header">
+                        Doctors &amp; Specialists
+                      </ThemedText>
+                      <Chip
+                        size="xs"
+                        tone="neutral"
+                        variant="soft"
+                        label={formatSectionCount(doctors.length, counts.doctors)}
                       />
-                      <Text style={[typography.overline, { color: colors.navyText }]}>
-                        DOCTORS & SPECIALISTS
-                      </Text>
-                      <View
-                        style={[
-                          styles.groupCountPill,
-                          {
-                            backgroundColor: colors.slatePillBg,
-                            borderRadius: radii.full,
-                            paddingHorizontal: spacing.sm,
-                            paddingVertical: spacing.xxs,
-                          },
-                        ]}
-                      >
-                        <Text style={[typography.labelSm, { color: colors.slatePillText }]}>
-                          {doctors.length} Found
-                        </Text>
-                      </View>
                     </View>
 
-                    {category === 'all' ? (
-                      <Pressable
-                        onPress={() => setCategory('doctors')}
-                        accessibilityRole="button"
-                        hitSlop={8}
-                        style={[styles.seeAllLink, { gap: spacing.xxs }]}
-                      >
-                        <Text style={[typography.labelMd, { color: colors.primary }]}>
-                          See all
-                        </Text>
-                        <AppIcon name="forward" size={14} color={colors.primary} />
-                      </Pressable>
+                    {counts.doctors > doctors.length ? (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        label={`View all ${counts.doctors} doctors`}
+                        iconRight="forward"
+                        onPress={() => handleSelectCategory('doctors')}
+                      />
                     ) : null}
                   </View>
 
-                  <View style={{ gap: spacing.md }}>
-                    {doctors.map((doctor) => {
-                      const initials = extractInitials(doctor.name);
-                      const doctorKey = doctor.practitionerId ?? doctor.id;
-                      const affiliations = resolveDoctorAffiliations(doctor);
-                      const activeAffiliation = resolveDefaultAffiliation(
+                  <View
+                    style={
+                      isDesktop && doctors.length > 1
+                        ? [styles.cardsGridDesktop, { gap: spacing.md }]
+                        : { gap: spacing.md }
+                    }
+                  >
+                    {doctors.map((doctor, doctorIdx) =>
+                      renderDoctorCard(
                         doctor,
-                        selectedClinicByDoctor[doctorKey],
-                      );
-                      const activeClinicName = activeAffiliation?.clinicName ?? doctor.clinicName;
-                      const activeClinicAddress =
-                        activeAffiliation?.clinicAddress ?? doctor.clinicAddress;
-                      const activeSpecialty = activeAffiliation?.localSpecialty || doctor.specialty;
-                      const activeSupportsAppointments = activeAffiliation
-                        ? activeAffiliation.supportsAppointments
-                        : doctor.clinicSupportsAppointments;
-                      const activeNextAvailableLabel =
-                        activeAffiliation?.nextAvailableLabel || doctor.nextAvailableLabel;
-                      const scheduleSummary = formatAvailabilitySummary(
-                        activeAffiliation?.availabilities,
-                      );
-                      const facilitySubtitle = [activeClinicName, activeClinicAddress]
-                        .filter(Boolean)
-                        .join(' • ');
-                      const visibleTags = doctor.tags
-                        .filter((t) => t.toLowerCase() !== 'booking paused')
-                        .slice(0, 3);
-
-                      return (
-                        <Pressable
-                          key={doctor.id}
-                          onPress={() => handleOpenDoctorProfile(doctor, activeAffiliation)}
-                          accessibilityRole={Platform.OS === 'web' ? undefined : 'button'}
-                          accessibilityLabel={`${doctor.name}, ${activeSpecialty}`}
-                          style={({ pressed }) => [
-                            styles.resultCard,
-                            elevation.card,
-                            {
-                              backgroundColor: colors.surface,
-                              borderColor: colors.borderSubtle,
-                              borderRadius: radii.xl,
-                              padding: spacing.base,
-                              gap: spacing.md,
-                              opacity: pressed ? 0.94 : 1,
-                            },
-                          ]}
-                        >
-                          <View style={[styles.cardHeaderRow, { gap: spacing.md }]}>
-                            <View style={styles.avatarContainer}>
-                              <View
-                                style={[
-                                  styles.squareAvatar,
-                                  {
-                                    backgroundColor: colors.mintSoftBg,
-                                    borderRadius: radii.lg,
-                                  },
-                                ]}
-                              >
-                                {doctor.avatarUrl ? (
-                                  <Image
-                                    source={{ uri: doctor.avatarUrl }}
-                                    style={[styles.squareAvatarImg, { borderRadius: radii.lg }]}
-                                  />
-                                ) : (
-                                  <Text
-                                    style={[typography.headlineSm, { color: colors.primary }]}
-                                  >
-                                    {initials}
-                                  </Text>
-                                )}
-                              </View>
-                              {doctor.isVerified ? (
-                                <View
-                                  style={[
-                                    styles.verifiedCornerBadge,
-                                    {
-                                      backgroundColor: colors.emeraldDot,
-                                      borderColor: colors.surface,
-                                      borderRadius: radii.full,
-                                    },
-                                  ]}
-                                >
-                                  <AppIcon name="check" size={10} color={colors.onPrimary} />
-                                </View>
-                              ) : null}
-                            </View>
-
-                            <View style={styles.cardMainCopy}>
-                              <View style={[styles.titleBadgeRow, { gap: spacing.sm }]}>
-                                <Text
-                                  numberOfLines={1}
-                                  style={[
-                                    typography.cardTitle,
-                                    styles.flexTitle,
-                                    { color: colors.navyText },
-                                  ]}
-                                >
-                                  {doctor.name}
-                                </Text>
-
-                                {doctor.isVerified ? (
-                                  <View
-                                    style={[
-                                      styles.topRightPill,
-                                      {
-                                        backgroundColor: colors.mintSoftBg,
-                                        borderColor: colors.mintBadgeBorder,
-                                        borderRadius: radii.full,
-                                        paddingHorizontal: spacing.sm,
-                                        paddingVertical: spacing.xxs,
-                                        gap: spacing.xxs,
-                                      },
-                                    ]}
-                                  >
-                                    <AppIcon
-                                      name="badgeCheck"
-                                      size={12}
-                                      color={colors.emeraldText}
-                                    />
-                                    <Text
-                                      style={[typography.labelSm, { color: colors.emeraldText }]}
-                                    >
-                                      Verified
-                                    </Text>
-                                  </View>
-                                ) : (
-                                  <View
-                                    style={[
-                                      styles.topRightPill,
-                                      {
-                                        backgroundColor: colors.slatePillBg,
-                                        borderColor: colors.border,
-                                        borderRadius: radii.full,
-                                        paddingHorizontal: spacing.sm,
-                                        paddingVertical: spacing.xxs,
-                                      },
-                                    ]}
-                                  >
-                                    <Text
-                                      style={[typography.labelSm, { color: colors.slatePillText }]}
-                                    >
-                                      Saved Contact
-                                    </Text>
-                                  </View>
-                                )}
-                              </View>
-
-                              <Text
-                                numberOfLines={1}
-                                style={[typography.labelMd, { color: colors.primary }]}
-                              >
-                                {activeSpecialty}
-                              </Text>
-                              {facilitySubtitle ? (
-                                <Text
-                                  numberOfLines={1}
-                                  style={[typography.bodySm, { color: colors.bodyText }]}
-                                >
-                                  {facilitySubtitle}
-                                </Text>
-                              ) : null}
-                              {scheduleSummary ? (
-                                <Text
-                                  numberOfLines={1}
-                                  style={[typography.bodySm, { color: colors.mutedText }]}
-                                >
-                                  Hours: {scheduleSummary}
-                                </Text>
-                              ) : null}
-                            </View>
-                          </View>
-
-                          {/* Multi-clinic Affiliation Selector */}
-                          {affiliations.length > 1 ? (
-                            <View style={{ gap: spacing.xs }}>
-                              <Text style={[typography.labelSm, { color: colors.mutedText }]}>
-                                Select clinic ({affiliations.length} locations)
-                              </Text>
-                              <View style={[styles.tagsWrap, { gap: spacing.xs }]}>
-                                {affiliations.map((aff) => {
-                                  const isClinicSelected =
-                                    activeAffiliation?.clinicId === aff.clinicId;
-                                  return (
-                                    <Pressable
-                                      key={`${aff.clinicId}-${aff.providerId ?? 'primary'}`}
-                                      onPress={(e) => {
-                                        e.stopPropagation?.();
-                                        setSelectedClinicByDoctor((prev) => ({
-                                          ...prev,
-                                          [doctorKey]: aff.clinicId,
-                                        }));
-                                      }}
-                                      accessibilityRole="button"
-                                      accessibilityState={{ selected: isClinicSelected }}
-                                      style={[
-                                        styles.affiliationChip,
-                                        {
-                                          backgroundColor: isClinicSelected
-                                            ? colors.mintBadgeBg
-                                            : colors.surfaceLow,
-                                          borderColor: isClinicSelected
-                                            ? colors.primary
-                                            : colors.border,
-                                          borderRadius: radii.lg,
-                                          paddingHorizontal: spacing.sm,
-                                          paddingVertical: spacing.xs,
-                                          gap: spacing.xxs,
-                                        },
-                                      ]}
-                                    >
-                                      <Text
-                                        numberOfLines={1}
-                                        style={[
-                                          typography.labelSm,
-                                          {
-                                            color: isClinicSelected
-                                              ? colors.primary
-                                              : colors.navyText,
-                                          },
-                                        ]}
-                                      >
-                                        {aff.clinicName}
-                                      </Text>
-                                      {!aff.supportsAppointments ? (
-                                        <Text
-                                          style={[
-                                            typography.labelSm,
-                                            { color: colors.amberText },
-                                          ]}
-                                        >
-                                          • Booking Paused
-                                        </Text>
-                                      ) : null}
-                                    </Pressable>
-                                  );
-                                })}
-                              </View>
-                            </View>
-                          ) : null}
-
-                          {(!activeSupportsAppointments || visibleTags.length > 0) ? (
-                            <View style={[styles.tagsWrap, { gap: spacing.sm }]}>
-                              {!activeSupportsAppointments ? (
-                                <View
-                                  style={[
-                                    styles.tagPill,
-                                    {
-                                      backgroundColor: colors.amberSoftBg,
-                                      borderRadius: radii.full,
-                                      paddingHorizontal: spacing.md,
-                                      paddingVertical: spacing.xs,
-                                      gap: spacing.xs,
-                                    },
-                                  ]}
-                                >
-                                  <AppIcon name="alert" size={12} color={colors.amberText} />
-                                  <Text
-                                    style={[typography.labelSm, { color: colors.amberText }]}
-                                  >
-                                    Booking Paused
-                                  </Text>
-                                </View>
-                              ) : null}
-                              {visibleTags.map((tag) => (
-                                <View
-                                  key={tag}
-                                  style={[
-                                    styles.tagPill,
-                                    {
-                                      backgroundColor: colors.slatePillBg,
-                                      borderRadius: radii.full,
-                                      paddingHorizontal: spacing.md,
-                                      paddingVertical: spacing.xs,
-                                    },
-                                  ]}
-                                >
-                                  <Text
-                                    style={[typography.labelSm, { color: colors.slatePillText }]}
-                                  >
-                                    {tag}
-                                  </Text>
-                                </View>
-                              ))}
-                            </View>
-                          ) : null}
-
-                          <View style={[styles.cardBottomRow, { gap: spacing.sm }]}>
-                            <View style={[styles.bottomMetaLeft, { gap: spacing.xs }]}>
-                              <AppIcon
-                                name={activeSupportsAppointments ? 'calendar' : 'clock'}
-                                size={15}
-                                color={activeSupportsAppointments ? colors.primary : colors.amberText}
-                              />
-                              <Text
-                                numberOfLines={1}
-                                style={[
-                                  typography.bodySm,
-                                  styles.flexTitle,
-                                  { color: colors.bodyText },
-                                ]}
-                              >
-                                {activeSupportsAppointments ? (
-                                  <>
-                                    Next:{' '}
-                                    <Text style={[typography.labelMd, { color: colors.navyText }]}>
-                                      {activeNextAvailableLabel}
-                                    </Text>
-                                  </>
-                                ) : (
-                                  <Text style={[typography.labelMd, { color: colors.amberText }]}>
-                                    Booking Paused
-                                  </Text>
-                                )}
-                              </Text>
-                            </View>
-
-                            <Pressable
-                              onPress={(e) => {
-                                e.stopPropagation?.();
-                                handleBookDoctor(doctor, activeAffiliation);
-                              }}
-                              disabled={!activeSupportsAppointments}
-                              accessibilityRole="button"
-                              accessibilityState={{ disabled: !activeSupportsAppointments }}
-                              accessibilityLabel={
-                                activeSupportsAppointments
-                                  ? `Book visit with ${doctor.name}`
-                                  : `Booking paused for ${doctor.name}`
-                              }
-                              style={({ pressed }) => [
-                                styles.cardCtaBtn,
-                                {
-                                  backgroundColor: activeSupportsAppointments
-                                    ? colors.primary
-                                    : colors.slatePillBg,
-                                  borderRadius: radii.full,
-                                  paddingHorizontal: spacing.lg,
-                                  paddingVertical: spacing.sm,
-                                  opacity: !activeSupportsAppointments ? 0.7 : pressed ? 0.86 : 1,
-                                },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  typography.labelMd,
-                                  {
-                                    color: activeSupportsAppointments
-                                      ? colors.onPrimary
-                                      : colors.mutedText,
-                                  },
-                                ]}
-                              >
-                                {activeSupportsAppointments ? 'Book Visit' : 'Booking Paused'}
-                              </Text>
-                            </Pressable>
-                          </View>
-                        </Pressable>
-                      );
-                    })}
+                        doctorIdx,
+                        isDesktop && doctors.length > 1 ? styles.gridCardItem : {},
+                      ),
+                    )}
                   </View>
                 </View>
               ) : null}
 
-              {/* Section 2: CLINICS & CARE CENTERS */}
+              {/* Section 2: Clinics & Care Centers */}
               {clinics.length > 0 ? (
                 <View style={{ gap: spacing.md }}>
                   <View style={styles.groupHeaderRow}>
                     <View style={[styles.groupLeft, { gap: spacing.sm }]}>
-                      <View
-                        style={[
-                          styles.sectionDot,
-                          { borderRadius: radii.full, backgroundColor: colors.primary },
-                        ]}
+                      <ThemedText variant="h3" accessibilityRole="header">
+                        Clinics &amp; Care Centers
+                      </ThemedText>
+                      <Chip
+                        size="xs"
+                        tone="neutral"
+                        variant="soft"
+                        label={formatSectionCount(clinics.length, counts.clinics)}
                       />
-                      <Text style={[typography.overline, { color: colors.navyText }]}>
-                        CLINICS & CARE CENTERS
-                      </Text>
-                      <View
-                        style={[
-                          styles.groupCountPill,
-                          {
-                            backgroundColor: colors.slatePillBg,
-                            borderRadius: radii.full,
-                            paddingHorizontal: spacing.sm,
-                            paddingVertical: spacing.xxs,
-                          },
-                        ]}
-                      >
-                        <Text style={[typography.labelSm, { color: colors.slatePillText }]}>
-                          {clinics.length} {clinics.length === 1 ? 'Facility' : 'Facilities'}
-                        </Text>
-                      </View>
                     </View>
 
-                    {category === 'all' ? (
-                      <Pressable
-                        onPress={() => setCategory('clinics')}
-                        accessibilityRole="button"
-                        hitSlop={8}
-                        style={[styles.seeAllLink, { gap: spacing.xxs }]}
-                      >
-                        <Text style={[typography.labelMd, { color: colors.primary }]}>
-                          See all
-                        </Text>
-                        <AppIcon name="forward" size={14} color={colors.primary} />
-                      </Pressable>
+                    {counts.clinics > clinics.length ? (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        label={`View all ${counts.clinics} clinics`}
+                        iconRight="forward"
+                        onPress={() => handleSelectCategory('clinics')}
+                      />
                     ) : null}
                   </View>
 
-                  <View style={{ gap: spacing.md }}>
-                    {clinics.map((clinic) => {
-                      const imageUri = clinic.coverImageUrl ?? clinic.logoUrl;
-                      const isClinicPaused = !clinic.supportsAppointments;
-                      const visibleClinicTags = clinic.tags
-                        .filter((t) => t.toLowerCase() !== 'booking paused')
-                        .slice(0, 3);
-
-                      return (
-                        <Pressable
-                          key={clinic.id}
-                          onPress={() => handleOpenClinic(clinic)}
-                          accessibilityRole={Platform.OS === 'web' ? undefined : 'button'}
-                          accessibilityLabel={`${clinic.name} clinic`}
-                          style={({ pressed }) => [
-                            styles.resultCard,
-                            elevation.card,
-                            {
-                              backgroundColor: colors.surface,
-                              borderColor: colors.borderSubtle,
-                              borderRadius: radii.xl,
-                              padding: spacing.base,
-                              gap: spacing.md,
-                              opacity: pressed ? 0.94 : 1,
-                            },
-                          ]}
-                        >
-                          <View style={[styles.cardHeaderRow, { gap: spacing.md }]}>
-                            <View style={styles.avatarContainer}>
-                              <View
-                                style={[
-                                  styles.squareAvatar,
-                                  {
-                                    backgroundColor: colors.surfaceLow,
-                                    borderRadius: radii.lg,
-                                  },
-                                ]}
-                              >
-                                {imageUri ? (
-                                  <Image
-                                    source={{ uri: imageUri }}
-                                    style={[styles.squareAvatarImg, { borderRadius: radii.lg }]}
-                                  />
-                                ) : (
-                                  <AppIcon name="building" size={22} color={colors.mutedText} />
-                                )}
-                              </View>
-                              {clinic.isOpenNow ? (
-                                <View
-                                  style={[
-                                    styles.verifiedCornerBadge,
-                                    {
-                                      backgroundColor: colors.mintBadgeBg,
-                                      borderColor: colors.surface,
-                                      borderRadius: radii.full,
-                                    },
-                                  ]}
-                                >
-                                  <View
-                                    style={[
-                                      styles.innerStatusDot,
-                                      {
-                                        backgroundColor: colors.primary,
-                                        borderRadius: radii.full,
-                                      },
-                                    ]}
-                                  />
-                                </View>
-                              ) : null}
-                            </View>
-
-                            <View style={styles.cardMainCopy}>
-                              <View style={[styles.titleBadgeRow, { gap: spacing.sm }]}>
-                                <Text
-                                  numberOfLines={1}
-                                  style={[
-                                    typography.cardTitle,
-                                    styles.flexTitle,
-                                    { color: colors.navyText },
-                                  ]}
-                                >
-                                  {clinic.name}
-                                </Text>
-
-                                <View
-                                  style={[
-                                    styles.topRightPill,
-                                    {
-                                      backgroundColor: isClinicPaused
-                                        ? colors.amberSoftBg
-                                        : clinic.isOpenNow
-                                          ? colors.mintSoftBg
-                                          : colors.slatePillBg,
-                                      borderColor: isClinicPaused
-                                        ? colors.amberText
-                                        : clinic.isOpenNow
-                                          ? colors.mintBadgeBorder
-                                          : colors.border,
-                                      borderRadius: radii.full,
-                                      paddingHorizontal: spacing.sm,
-                                      paddingVertical: spacing.xxs,
-                                    },
-                                  ]}
-                                >
-                                  <Text
-                                    style={[
-                                      typography.labelSm,
-                                      {
-                                        color: isClinicPaused
-                                          ? colors.amberText
-                                          : clinic.isOpenNow
-                                            ? colors.emeraldText
-                                            : colors.slatePillText,
-                                      },
-                                    ]}
-                                  >
-                                    {isClinicPaused ? 'Booking Paused' : clinic.openStatusLabel}
-                                  </Text>
-                                </View>
-                              </View>
-
-                              <Text
-                                numberOfLines={1}
-                                style={[typography.labelMd, { color: colors.primary }]}
-                              >
-                                {clinic.primarySpecialty ?? 'Outpatient Care Center'}
-                              </Text>
-                              {clinic.address ? (
-                                <Text
-                                  numberOfLines={1}
-                                  style={[typography.bodySm, { color: colors.bodyText }]}
-                                >
-                                  {clinic.address}
-                                </Text>
-                              ) : null}
-                              {clinic.operatingHours ? (
-                                <Text
-                                  numberOfLines={1}
-                                  style={[typography.bodySm, { color: colors.mutedText }]}
-                                >
-                                  Hours: {clinic.operatingHours}
-                                </Text>
-                              ) : null}
-                            </View>
-                          </View>
-
-                          {(isClinicPaused || visibleClinicTags.length > 0) ? (
-                            <View style={[styles.tagsWrap, { gap: spacing.sm }]}>
-                              {isClinicPaused ? (
-                                <View
-                                  style={[
-                                    styles.tagPill,
-                                    {
-                                      backgroundColor: colors.amberSoftBg,
-                                      borderRadius: radii.full,
-                                      paddingHorizontal: spacing.md,
-                                      paddingVertical: spacing.xs,
-                                      gap: spacing.xs,
-                                    },
-                                  ]}
-                                >
-                                  <AppIcon name="alert" size={12} color={colors.amberText} />
-                                  <Text style={[typography.labelSm, { color: colors.amberText }]}>
-                                    Booking Paused
-                                  </Text>
-                                </View>
-                              ) : null}
-                              {visibleClinicTags.map((tag) => (
-                                <View
-                                  key={tag}
-                                  style={[
-                                    styles.tagPill,
-                                    {
-                                      backgroundColor: colors.slatePillBg,
-                                      borderRadius: radii.full,
-                                      paddingHorizontal: spacing.md,
-                                      paddingVertical: spacing.xs,
-                                    },
-                                  ]}
-                                >
-                                  <Text
-                                    style={[typography.labelSm, { color: colors.slatePillText }]}
-                                  >
-                                    {tag}
-                                  </Text>
-                                </View>
-                              ))}
-                            </View>
-                          ) : null}
-
-                          <View style={[styles.cardBottomRow, { gap: spacing.sm }]}>
-                            <View style={[styles.bottomMetaLeft, { gap: spacing.xs }]}>
-                              <AppIcon
-                                name={clinic.nextAvailableLabel ? 'clock' : 'badgeCheck'}
-                                size={15}
-                                color={isClinicPaused ? colors.amberText : colors.primary}
-                              />
-                              <Text
-                                numberOfLines={1}
-                                style={[
-                                  typography.bodySm,
-                                  styles.flexTitle,
-                                  { color: colors.bodyText },
-                                ]}
-                              >
-                                {isClinicPaused ? (
-                                  <Text style={[typography.labelMd, { color: colors.amberText }]}>
-                                    {clinic.operatingHours
-                                      ? `${clinic.openStatusLabel} • ${clinic.operatingHours}`
-                                      : 'Online booking paused'}
-                                  </Text>
-                                ) : clinic.nextAvailableLabel ? (
-                                  <>
-                                    Next:{' '}
-                                    <Text style={[typography.labelMd, { color: colors.navyText }]}>
-                                      {clinic.nextAvailableLabel}
-                                    </Text>
-                                  </>
-                                ) : clinic.activeMemberCount > 0 ? (
-                                  <>
-                                    Care Team:{' '}
-                                    <Text style={[typography.labelMd, { color: colors.navyText }]}>
-                                      {clinic.activeMemberCount} Specialists
-                                    </Text>
-                                  </>
-                                ) : (
-                                  <Text style={[typography.labelMd, { color: colors.navyText }]}>
-                                    {clinic.operatingHours ?? 'Verified Network Clinic'}
-                                  </Text>
-                                )}
-                              </Text>
-                            </View>
-
-                            <Pressable
-                              onPress={(e) => {
-                                e.stopPropagation?.();
-                                handleOpenClinic(clinic);
-                              }}
-                              accessibilityRole="button"
-                              accessibilityLabel={`View ${clinic.name}`}
-                              style={({ pressed }) => [
-                                styles.cardCtaBtn,
-                                {
-                                  backgroundColor: colors.primary,
-                                  borderRadius: radii.full,
-                                  paddingHorizontal: spacing.lg,
-                                  paddingVertical: spacing.sm,
-                                  opacity: pressed ? 0.86 : 1,
-                                },
-                              ]}
-                            >
-                              <Text style={[typography.labelMd, { color: colors.onPrimary }]}>
-                                View Clinic
-                              </Text>
-                            </Pressable>
-                          </View>
-                        </Pressable>
-                      );
-                    })}
+                  <View
+                    style={
+                      isDesktop && clinics.length > 1
+                        ? [styles.cardsGridDesktop, { gap: spacing.md }]
+                        : { gap: spacing.md }
+                    }
+                  >
+                    {clinics.map((clinic, clinicIdx) =>
+                      renderClinicCard(
+                        clinic,
+                        clinicIdx,
+                        isDesktop && clinics.length > 1 ? styles.gridCardItem : {},
+                      ),
+                    )}
                   </View>
                 </View>
               ) : null}
 
-              {/* Section 3: SPECIALIZED CARE PACKAGES */}
+              {/* Section 3: Clinical Services */}
               {services.length > 0 ? (
                 <View style={{ gap: spacing.md }}>
                   <View style={styles.groupHeaderRow}>
                     <View style={[styles.groupLeft, { gap: spacing.sm }]}>
-                      <View
-                        style={[
-                          styles.sectionDot,
-                          { borderRadius: radii.full, backgroundColor: colors.lavenderIcon },
-                        ]}
+                      <ThemedText variant="h3" accessibilityRole="header">
+                        Clinical Services
+                      </ThemedText>
+                      <Chip
+                        size="xs"
+                        tone="neutral"
+                        variant="soft"
+                        label={formatSectionCount(services.length, counts.services)}
                       />
-                      <Text style={[typography.overline, { color: colors.navyText }]}>
-                        SPECIALIZED CARE PACKAGES
-                      </Text>
-                      <View
-                        style={[
-                          styles.groupCountPill,
-                          {
-                            backgroundColor: colors.slatePillBg,
-                            borderRadius: radii.full,
-                            paddingHorizontal: spacing.sm,
-                            paddingVertical: spacing.xxs,
-                          },
-                        ]}
-                      >
-                        <Text style={[typography.labelSm, { color: colors.slatePillText }]}>
-                          {services.length} {services.length === 1 ? 'Package' : 'Packages'}
-                        </Text>
-                      </View>
                     </View>
 
-                    {category === 'all' ? (
-                      <Pressable
-                        onPress={() => setCategory('services')}
-                        accessibilityRole="button"
-                        hitSlop={8}
-                        style={[styles.seeAllLink, { gap: spacing.xxs }]}
-                      >
-                        <Text style={[typography.labelMd, { color: colors.primary }]}>
-                          See all
-                        </Text>
-                        <AppIcon name="forward" size={14} color={colors.primary} />
-                      </Pressable>
+                    {counts.services > services.length ? (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        label={`View all ${counts.services} services`}
+                        iconRight="forward"
+                        onPress={() => handleSelectCategory('services')}
+                      />
                     ) : null}
                   </View>
 
-                  <View style={{ gap: spacing.md }}>
-                    {services.map((service) => {
-                      const parentClinic = clinics.find((c) => c.id === service.clinicId);
-                      const isServicePaused = Boolean(parentClinic && !parentClinic.supportsAppointments);
-                      const metaSummary = [
-                        service.durationMinutes ? `${service.durationMinutes} min` : null,
-                        service.description ?? service.clinicName,
-                      ]
-                        .filter(Boolean)
-                        .join(' • ');
-
-                      return (
-                        <View
-                          key={service.id}
-                          style={[
-                            styles.resultCard,
-                            elevation.card,
-                            {
-                              backgroundColor: colors.surface,
-                              borderColor: colors.borderSubtle,
-                              borderRadius: radii.xl,
-                              padding: spacing.base,
-                              gap: spacing.md,
-                            },
-                          ]}
-                        >
-                          <View style={[styles.cardHeaderRow, { gap: spacing.md }]}>
-                            <View
-                              style={[
-                                styles.serviceIconSquare,
-                                {
-                                  backgroundColor: colors.primary,
-                                  borderRadius: radii.lg,
-                                },
-                              ]}
-                            >
-                              <AppIcon name="heartPulse" size={22} color={colors.onPrimary} />
-                            </View>
-
-                            <View style={styles.cardMainCopy}>
-                              <View style={[styles.titleBadgeRow, { gap: spacing.sm }]}>
-                                <Text
-                                  numberOfLines={1}
-                                  style={[
-                                    typography.cardTitle,
-                                    styles.flexTitle,
-                                    { color: colors.navyText },
-                                  ]}
-                                >
-                                  {service.name}
-                                </Text>
-
-                                <View
-                                  style={[
-                                    styles.topRightPill,
-                                    {
-                                      backgroundColor: isServicePaused
-                                        ? colors.amberSoftBg
-                                        : colors.mintSoftBg,
-                                      borderColor: isServicePaused
-                                        ? colors.amberText
-                                        : colors.mintBadgeBorder,
-                                      borderRadius: radii.full,
-                                      paddingHorizontal: spacing.sm,
-                                      paddingVertical: spacing.xxs,
-                                    },
-                                  ]}
-                                >
-                                  <Text
-                                    style={[
-                                      typography.labelSm,
-                                      {
-                                        color: isServicePaused
-                                          ? colors.amberText
-                                          : colors.emeraldText,
-                                      },
-                                    ]}
-                                  >
-                                    {isServicePaused ? 'Booking Paused' : service.priceBadgeLabel}
-                                  </Text>
-                                </View>
-                              </View>
-
-                              <Text
-                                numberOfLines={1}
-                                style={[typography.labelMd, { color: colors.primary }]}
-                              >
-                                {service.subtitle ?? service.clinicName}
-                              </Text>
-                              <Text
-                                numberOfLines={1}
-                                style={[typography.bodySm, { color: colors.bodyText }]}
-                              >
-                                {metaSummary}
-                              </Text>
-                            </View>
-                          </View>
-
-                          {service.tags.length > 0 ? (
-                            <View style={[styles.tagsWrap, { gap: spacing.sm }]}>
-                              {service.tags.slice(0, 3).map((tag, idx) => {
-                                const highlightMint = idx === 0;
-                                return (
-                                  <View
-                                    key={tag}
-                                    style={[
-                                      styles.tagPill,
-                                      {
-                                        backgroundColor: highlightMint
-                                          ? colors.mintSoftBg
-                                          : colors.slatePillBg,
-                                        borderRadius: radii.full,
-                                        paddingHorizontal: spacing.md,
-                                        paddingVertical: spacing.xs,
-                                        gap: spacing.xs,
-                                      },
-                                    ]}
-                                  >
-                                    {highlightMint ? (
-                                      <AppIcon
-                                        name="checkCircle"
-                                        size={12}
-                                        color={colors.primary}
-                                      />
-                                    ) : null}
-                                    <Text
-                                      style={[
-                                        typography.labelSm,
-                                        {
-                                          color: highlightMint
-                                            ? colors.primary
-                                            : colors.slatePillText,
-                                        },
-                                      ]}
-                                    >
-                                      {tag}
-                                    </Text>
-                                  </View>
-                                );
-                              })}
-                            </View>
-                          ) : null}
-
-                          <View style={[styles.cardBottomRow, { gap: spacing.sm }]}>
-                            <View style={[styles.bottomMetaLeft, { gap: spacing.xs }]}>
-                              <AppIcon name="clock" size={15} color={colors.primary} />
-                              <Text style={[typography.bodySm, { color: colors.bodyText }]}>
-                                Duration:{' '}
-                                <Text style={[typography.labelMd, { color: colors.navyText }]}>
-                                  {service.durationMinutes ?? 30} Mins
-                                </Text>
-                              </Text>
-                            </View>
-
-                            <Pressable
-                              onPress={() => handleScheduleService(service, isServicePaused)}
-                              disabled={isServicePaused}
-                              accessibilityRole="button"
-                              accessibilityState={{ disabled: isServicePaused }}
-                              accessibilityLabel={
-                                isServicePaused
-                                  ? `Booking paused for ${service.name}`
-                                  : `Schedule ${service.name}`
-                              }
-                              style={({ pressed }) => [
-                                styles.cardCtaBtn,
-                                {
-                                  backgroundColor: isServicePaused
-                                    ? colors.slatePillBg
-                                    : colors.primary,
-                                  borderRadius: radii.full,
-                                  paddingHorizontal: spacing.lg,
-                                  paddingVertical: spacing.sm,
-                                  opacity: isServicePaused ? 0.7 : pressed ? 0.86 : 1,
-                                },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  typography.labelMd,
-                                  {
-                                    color: isServicePaused ? colors.mutedText : colors.onPrimary,
-                                  },
-                                ]}
-                              >
-                                {isServicePaused ? 'Booking Paused' : 'Schedule'}
-                              </Text>
-                            </Pressable>
-                          </View>
-                        </View>
-                      );
-                    })}
+                  <View
+                    style={
+                      isDesktop && services.length > 1
+                        ? [styles.cardsGridDesktop, { gap: spacing.md }]
+                        : { gap: spacing.md }
+                    }
+                  >
+                    {services.map((service, serviceIdx) =>
+                      renderServiceCard(
+                        service,
+                        serviceIdx,
+                        isDesktop && services.length > 1 ? styles.gridCardItem : {},
+                      ),
+                    )}
                   </View>
                 </View>
               ) : null}
             </View>
-          )}
-        </View>
-      </Animated.ScrollView>
+          </Animated.ScrollView>
+        ) : (
+          <Animated.FlatList
+            ref={flatListRef}
+            key={`${category}-${isDesktop ? 2 : 1}`}
+            data={virtualizedRows}
+            numColumns={isDesktop ? 2 : 1}
+            keyExtractor={(row: VirtualizedDirectoryRow) => `${row.kind}-${row.item.id}`}
+            renderItem={({
+              item: row,
+              index,
+            }: {
+              item: VirtualizedDirectoryRow;
+              index: number;
+            }) => {
+              const isOddTrailing =
+                isDesktop &&
+                index === virtualizedRows.length - 1 &&
+                virtualizedRows.length % 2 === 1;
+              const cellStyle: ViewStyle = isOddTrailing
+                ? styles.flatListCellHalf
+                : styles.flatListCell;
 
-      <HomeOfflinePillBanner isOnline={isOnline} />
+              if (row.kind === 'doctor') {
+                return renderDoctorCard(row.item, index, cellStyle);
+              }
+              if (row.kind === 'clinic') {
+                return renderClinicCard(row.item, index, cellStyle);
+              }
+              return renderServiceCard(row.item, index, cellStyle);
+            }}
+            style={styles.flex}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            onScroll={handleScrollEvent}
+            scrollEventThrottle={16}
+            onEndReached={() => {
+              void handleLoadMore();
+            }}
+            onEndReachedThreshold={0.45}
+            initialNumToRender={10}
+            maxToRenderPerBatch={12}
+            windowSize={7}
+            updateCellsBatchingPeriod={40}
+            removeClippedSubviews={Platform.OS !== 'web'}
+            columnWrapperStyle={
+              isDesktop ? [styles.flatListColumnRow, { gap: spacing.md }] : undefined
+            }
+            contentContainerStyle={[
+              styles.flatListContent,
+              {
+                maxWidth: maxWidth + (isDesktop ? spacing.xl * 2 : spacing.lg * 2),
+                paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+                paddingTop: spacing.sm,
+                paddingBottom: scrollBottomPadding,
+                gap: spacing.md,
+              },
+            ]}
+            ListHeaderComponent={
+              <View style={styles.groupHeaderRow}>
+                <View style={[styles.groupLeft, { gap: spacing.sm }]}>
+                  <ThemedText variant="h3" accessibilityRole="header">
+                    {activeCategoryHeading}
+                  </ThemedText>
+                  <Chip
+                    size="xs"
+                    tone="neutral"
+                    variant="soft"
+                    label={formatSectionCount(activeCategoryLoaded, activeCategoryTotal)}
+                  />
+                </View>
+              </View>
+            }
+            ListFooterComponent={
+              !hasComposedSpecialty && activeCategoryTotal > activeCategoryLoaded ? (
+                <View
+                  style={[
+                    styles.paginationFooter,
+                    { gap: spacing.sm, paddingTop: spacing.sm, paddingBottom: spacing.xs },
+                  ]}
+                >
+                  {isLoadingMore ? (
+                    <View style={[styles.loadingMoreRow, { gap: spacing.sm }]}>
+                      <ActivityIndicator size="small" color={colors.primary} />
+                      <ThemedText variant="small" color="textMuted">
+                        Loading more {category}...
+                      </ThemedText>
+                    </View>
+                  ) : (
+                    <>
+                      <ThemedText variant="small" color="textMuted">
+                        Showing {activeCategoryLoaded} of {activeCategoryTotal}
+                      </ThemedText>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        shape="pill"
+                        label={formatLoadMoreLabel(activeCategoryLoaded, activeCategoryTotal)}
+                        onPress={handleLoadMore}
+                      />
+                    </>
+                  )}
+                </View>
+              ) : activeCategoryLoaded > 0 ? (
+                <View style={[styles.paginationFooter, { paddingTop: spacing.sm }]}>
+                  <ThemedText variant="caption" color="textMuted">
+                    Showing all {activeCategoryLoaded} {category}
+                  </ThemedText>
+                </View>
+              ) : null
+            }
+          />
+        )}
+      </MotionTransitionStage>
+
+      <HomeOfflinePillBanner
+        isOnline={isOnline}
+        bottomOffset={!isWebWorkstation ? Math.max(contentInsets.bottom, 12) + 8 : 16}
+      />
     </SafeAreaView>
   );
 }
@@ -1502,79 +1743,76 @@ export default function DirectorySearchScreen() {
 const styles = StyleSheet.create({
   safeRoot: {
     flex: 1,
+    minHeight: 0,
   },
   flex: {
     flex: 1,
+    minHeight: 0,
+  },
+  stageFlex: {
+    flex: 1,
+    minHeight: 0,
+    width: '100%',
+  },
+  controlsOuter: {
+    width: '100%',
+    alignItems: 'center',
+    flexShrink: 0,
   },
   scrollContent: {
     width: '100%',
     alignItems: 'center',
   },
+  flatListContent: {
+    width: '100%',
+    alignSelf: 'center',
+  },
+  flatListColumnRow: {
+    alignItems: 'stretch',
+  },
+  flatListCell: {
+    flex: 1,
+    minWidth: 0,
+  },
+  flatListCellHalf: {
+    flex: 1,
+    maxWidth: '49.2%',
+    minWidth: 0,
+  },
+  loadingMoreRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   maxWidthWrap: {
     width: '100%',
-    maxWidth: 680,
+    alignSelf: 'center',
   },
-  searchInputBar: {
-    minHeight: 50,
-    borderWidth: 1.5,
+  trayHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  searchInput: {
+  horizontalScroll: {
+    flexGrow: 0,
+  },
+  horizontalRow: {
+    flexDirection: 'row',
+    flexWrap: 'nowrap',
+    alignItems: 'center',
+  },
+  fallbackBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  fallbackCopyRow: {
     flex: 1,
-    minHeight: 44,
-    paddingVertical: 6,
-  },
-  clearBtn: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  filterCircleBtn: {
-    width: 38,
-    height: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  extraFiltersRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-  },
-  toggleChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
   },
-  categoryPillsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 2,
-  },
-  categoryPill: {
-    borderWidth: 1,
-    minHeight: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyStateCard: {
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  emptyCircle: {
-    width: 52,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  centerText: {
-    textAlign: 'center',
-  },
-  resetBtn: {
-    minHeight: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
+  flexText: {
+    flex: 1,
   },
   groupHeaderRow: {
     flexDirection: 'row',
@@ -1587,60 +1825,31 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     flex: 1,
   },
-  sectionDot: {
-    width: 8,
-    height: 8,
+  cardsGridDesktop: {
+    width: '100%',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'stretch',
   },
-  groupCountPill: {
+  gridCardItem: {
+    width: '48.8%',
+    flexGrow: 1,
+    flexBasis: '46%',
+    minWidth: 0,
+  },
+  gridInnerCard: {
+    flex: 1,
+  },
+  paginationFooter: {
     alignItems: 'center',
     justifyContent: 'center',
   },
-  seeAllLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   resultCard: {
-    borderWidth: 1,
+    justifyContent: 'space-between',
   },
   cardHeaderRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-  },
-  avatarContainer: {
-    position: 'relative',
-    width: 56,
-    height: 56,
-  },
-  squareAvatar: {
-    width: 56,
-    height: 56,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  squareAvatarImg: {
-    width: 56,
-    height: 56,
-  },
-  serviceIconSquare: {
-    width: 52,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  verifiedCornerBadge: {
-    position: 'absolute',
-    right: -3,
-    bottom: -3,
-    width: 20,
-    height: 20,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  innerStatusDot: {
-    width: 8,
-    height: 8,
   },
   cardMainCopy: {
     flex: 1,
@@ -1654,25 +1863,7 @@ const styles = StyleSheet.create({
   },
   flexTitle: {
     flex: 1,
-  },
-  topRightPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-  },
-  tagsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-  },
-  tagPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  affiliationChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
+    minWidth: 0,
   },
   cardBottomRow: {
     flexDirection: 'row',
@@ -1684,10 +1875,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     minWidth: 0,
-  },
-  cardCtaBtn: {
-    minHeight: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

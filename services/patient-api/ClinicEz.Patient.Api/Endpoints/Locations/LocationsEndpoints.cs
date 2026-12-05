@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Net.Http;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Patient.Api.Abstractions;
@@ -84,5 +87,89 @@ public sealed class LocationsEndpoints : IEndpoint
         .AllowAnonymous()
         .WithName("SearchPatientPsgcLocations")
         .WithSummary("Searches PSGC locations by name or code prefix.");
+
+        var rootGroup = app.MapGroup("/locations").WithTags("Locations");
+
+        // GET /api/v1/locations/geocode
+        rootGroup.MapGet("/geocode", async (string? q, int? limit, IHttpClientFactory httpClientFactory, HttpContext context, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = CacheControlHeaderValue;
+            var trimmed = (q ?? string.Empty).Trim();
+            if (trimmed.Length < 2)
+            {
+                return Results.Ok(ApiResponse<IReadOnlyList<GeocodeLocationDto>>.Success(Array.Empty<GeocodeLocationDto>()));
+            }
+
+            var safeLimit = Math.Clamp(limit ?? 5, 1, 10);
+            try
+            {
+                var client = httpClientFactory.CreateClient("PatientGeolocation");
+                var url = $"search?format=jsonv2&addressdetails=1&countrycodes=ph&limit={safeLimit}&q={Uri.EscapeDataString(trimmed)}";
+                using var response = await client.GetAsync(url, ct);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return Results.Ok(ApiResponse<IReadOnlyList<GeocodeLocationDto>>.Success(Array.Empty<GeocodeLocationDto>()));
+                }
+
+                var json = await response.Content.ReadAsStringAsync(ct);
+                var parsed = ParseGeocodeResults(json);
+                return Results.Ok(ApiResponse<IReadOnlyList<GeocodeLocationDto>>.Success(parsed));
+            }
+            catch
+            {
+                return Results.Ok(ApiResponse<IReadOnlyList<GeocodeLocationDto>>.Success(Array.Empty<GeocodeLocationDto>()));
+            }
+        })
+        .AllowAnonymous()
+        .WithName("GeocodePatientSearchOrigin")
+        .WithSummary("Resolves a Philippine place name into optional search origin coordinates.");
+    }
+
+    public static IReadOnlyList<GeocodeLocationDto> ParseGeocodeResults(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return Array.Empty<GeocodeLocationDto>();
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return Array.Empty<GeocodeLocationDto>();
+
+            var list = new List<GeocodeLocationDto>();
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (!item.TryGetProperty("lat", out var latEl) || !item.TryGetProperty("lon", out var lonEl))
+                    continue;
+                var latStr = latEl.ValueKind == JsonValueKind.String ? latEl.GetString() : latEl.ToString();
+                var lonStr = lonEl.ValueKind == JsonValueKind.String ? lonEl.GetString() : lonEl.ToString();
+                if (!double.TryParse(latStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var lat) ||
+                    !double.TryParse(lonStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var lng))
+                    continue;
+                if (!double.IsFinite(lat) || !double.IsFinite(lng))
+                    continue;
+
+                var displayName = item.TryGetProperty("display_name", out var dnEl) && dnEl.ValueKind == JsonValueKind.String
+                    ? dnEl.GetString() ?? string.Empty
+                    : string.Empty;
+                var name = item.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String
+                    ? nEl.GetString()
+                    : null;
+
+                list.Add(new GeocodeLocationDto(
+                    DisplayName: string.IsNullOrWhiteSpace(displayName) ? (name ?? string.Empty) : displayName,
+                    Name: name,
+                    Latitude: Math.Round(lat, 6),
+                    Longitude: Math.Round(lng, 6)));
+            }
+            return list;
+        }
+        catch
+        {
+            return Array.Empty<GeocodeLocationDto>();
+        }
     }
 }
+
+public sealed record GeocodeLocationDto(
+    string DisplayName,
+    string? Name,
+    double Latitude,
+    double Longitude);

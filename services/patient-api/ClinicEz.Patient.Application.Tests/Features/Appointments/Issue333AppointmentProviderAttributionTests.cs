@@ -456,4 +456,130 @@ public sealed class Issue333AppointmentProviderAttributionTests
         var checkIn = await service.CheckInAppointmentAsync(patientId, apptId);
         checkIn.ProviderName.Should().Be("Dr. Justine Mae Tabasan");
     }
+
+    [Fact]
+    public async Task ClinicAppointmentUpdatedInteropHandler_TracksIsTimeSlotUnassignedLifecycleAcrossPendingAndConfirmed()
+    {
+        var patientId = Guid.NewGuid();
+        var clinicId = Guid.NewGuid();
+        var doctorId = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        var appointmentId = Guid.NewGuid();
+
+        var apptRepo = Substitute.For<IAppointmentRepository>();
+        var clinicRepo = Substitute.For<IClinicRepository>();
+        var patientRepo = Substitute.For<IPatientRepository>();
+        var draftRepo = Substitute.For<IBookingDraftRepository>();
+        var uow = Substitute.For<IUnitOfWork>();
+
+        clinicRepo.GetByIdAsync(clinicId, Arg.Any<CancellationToken>())
+            .Returns(new Clinic
+            {
+                Id = clinicId,
+                TenantId = "tenant_a",
+                Name = "Multi-Doc Clinic",
+                HealthcareProviders =
+                [
+                    new ClinicHealthcareProvider
+                    {
+                        Id = doctorId,
+                        ClinicId = clinicId,
+                        Name = "Dr. Elena Mendoza",
+                        Specialty = "Family Medicine"
+                    }
+                ]
+            });
+        clinicRepo.GetByIdsAsync(Arg.Any<IEnumerable<Guid>>(), Arg.Any<CancellationToken>())
+            .Returns([new Clinic { Id = clinicId, TenantId = "tenant_a", Name = "Multi-Doc Clinic" }]);
+
+        var patient = new Domain.Entities.Patient { Id = patientId, FirstName = "Juan", LastName = "Dela Cruz" };
+        patientRepo.GetByIdAsync(patientId, Arg.Any<CancellationToken>()).Returns(patient);
+
+        Appointment? stored = null;
+        apptRepo.GetByIdAsync(appointmentId, Arg.Any<CancellationToken>()).Returns(_ => stored);
+        apptRepo.AddAsync(Arg.Do<Appointment>(a => stored = a), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+        apptRepo.GetByPatientAsync(patientId, Arg.Any<CancellationToken>())
+            .Returns(_ => stored is null ? [] : [stored]);
+
+        var interopHandler = new ClinicAppointmentUpdatedInteropHandler(
+            apptRepo, clinicRepo, patientRepo, uow, NullLogger<ClinicAppointmentUpdatedInteropHandler>.Instance, draftRepo);
+        var queryHandler = new GetAppointmentsQueryHandler(patientRepo, apptRepo, clinicRepo, draftRepo);
+
+        var pendingPayload = new ClinicAppointmentUpdatedEvent
+        {
+            ClinicId = clinicId,
+            TenantId = "tenant_a",
+            PatientId = patientId,
+            Appointments =
+            [
+                new ClinicAppointmentSnapshotDto
+                {
+                    Id = appointmentId.ToString(),
+                    ClinicId = clinicId.ToString(),
+                    ClinicName = "Multi-Doc Clinic",
+                    Provider = new ClinicAppointmentProviderDto { Id = Guid.Empty.ToString(), Name = "To be assigned" },
+                    ScheduledAt = new DateTime(2026, 12, 10, 1, 0, 0, DateTimeKind.Utc).ToString("O"),
+                    DurationMinutes = 30,
+                    Status = "Pending",
+                    DraftId = draftId,
+                    IsTimeSlotUnassigned = true
+                }
+            ]
+        };
+        var envelope1 = InteropEnvelope.Create(
+            InteropTypes.ClinicAppointmentUpdated,
+            Party.ForFacility("tenant_a", clinicId.ToString(), FacilityType.Clinic),
+            Party.ForPatient(patientId.ToString()),
+            Guid.NewGuid(),
+            pendingPayload);
+
+        await interopHandler.HandleAsync(pendingPayload, new InteropMessageContext(envelope1), CancellationToken.None);
+
+        var pendingList = await queryHandler.Handle(new GetAppointmentsQuery(patientId), CancellationToken.None);
+        pendingList.Items.Should().ContainSingle();
+        pendingList.Items[0].Status.Should().Be("Pending");
+        pendingList.Items[0].IsTimeSlotUnassigned.Should().BeTrue();
+        pendingList.Items[0].Provider.Name.Should().Be("To be assigned");
+
+        // Now clinic assigns doctor + slot and confirms
+        var confirmedPayload = pendingPayload with
+        {
+            Appointments =
+            [
+                new ClinicAppointmentSnapshotDto
+                {
+                    Id = appointmentId.ToString(),
+                    ClinicId = clinicId.ToString(),
+                    ClinicName = "Multi-Doc Clinic",
+                    Provider = new ClinicAppointmentProviderDto
+                    {
+                        Id = doctorId.ToString(),
+                        Name = "Dr. Elena Mendoza",
+                        Specialty = "Family Medicine"
+                    },
+                    ScheduledAt = new DateTime(2026, 12, 11, 6, 30, 0, DateTimeKind.Utc).ToString("O"),
+                    DurationMinutes = 30,
+                    Status = "Confirmed",
+                    DraftId = draftId,
+                    IsTimeSlotUnassigned = false
+                }
+            ]
+        };
+        var envelope2 = InteropEnvelope.Create(
+            InteropTypes.ClinicAppointmentUpdated,
+            Party.ForFacility("tenant_a", clinicId.ToString(), FacilityType.Clinic),
+            Party.ForPatient(patientId.ToString()),
+            Guid.NewGuid(),
+            confirmedPayload);
+
+        await interopHandler.HandleAsync(confirmedPayload, new InteropMessageContext(envelope2), CancellationToken.None);
+
+        var confirmedList = await queryHandler.Handle(new GetAppointmentsQuery(patientId), CancellationToken.None);
+        confirmedList.Items.Should().ContainSingle();
+        confirmedList.Items[0].Status.Should().Be("Confirmed");
+        confirmedList.Items[0].IsTimeSlotUnassigned.Should().BeFalse();
+        confirmedList.Items[0].Provider.Id.Should().Be(doctorId);
+        confirmedList.Items[0].Provider.Name.Should().Be("Dr. Elena Mendoza");
+    }
 }

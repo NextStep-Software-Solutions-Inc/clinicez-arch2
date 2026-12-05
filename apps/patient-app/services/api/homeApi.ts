@@ -43,6 +43,7 @@ export interface HomeAppointmentCardDto {
   serviceType: string | null;
   checkedInAt: string | null;
   isCheckedIn: boolean;
+  isTimeSlotUnassigned?: boolean;
 }
 
 export interface HomeAppointmentsSectionDto {
@@ -173,6 +174,8 @@ export interface DirectoryDoctorAffiliationDto {
   nextAvailableLabel: string;
   availabilities: DirectoryAvailabilityWindowDto[];
   providerId?: string;
+  supportsTeleconsult?: boolean;
+  isClinicOnline?: boolean;
 }
 
 export interface DirectoryDoctorDto {
@@ -193,6 +196,8 @@ export interface DirectoryDoctorDto {
   tags: string[];
   bio?: string | null;
   affiliations?: DirectoryDoctorAffiliationDto[] | null;
+  clinicSupportsTeleconsult?: boolean;
+  clinicIsOnline?: boolean;
 }
 
 export interface DirectoryClinicDto {
@@ -216,6 +221,13 @@ export interface DirectoryClinicDto {
   nextAvailableLabel: string | null;
   tags: string[];
   isPlatformVerified?: boolean;
+  supportsTeleconsult?: boolean;
+  isClinicOnline?: boolean;
+  deploymentMode?: string;
+  maxActiveBookingsPerPatient?: number;
+  maxAdvanceBookingDays?: number;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export interface DirectoryServiceDto {
@@ -229,6 +241,8 @@ export interface DirectoryServiceDto {
   price: number | null;
   priceBadgeLabel: string;
   tags: string[];
+  clinicSupportsAppointments?: boolean;
+  isClinicOnline?: boolean;
 }
 
 export interface DirectorySearchResponseDto {
@@ -273,7 +287,71 @@ export interface SearchDirectoryCatalogParams {
   availableTodayOnly?: boolean;
   openNowOnly?: boolean;
   take?: number;
+  skip?: number;
   forPatientId?: string | null;
+}
+
+export interface ClinicBookingCapabilitiesDto {
+  clinicId: string;
+  isClinicOnline: boolean;
+  isOnlineBookingEnabled: boolean;
+  isGated: boolean;
+  isUnlocked: boolean;
+  membershipStatus: string | null;
+  unavailableReason: string | null;
+  supportsInPerson: boolean;
+  supportsTeleconsult: boolean;
+  teleconsultDefaultFee: number | null;
+  teleconsultPaymentPolicy: string | null;
+  defaultSlotDurationMinutes: number;
+  maxActiveBookingsPerPatient: number;
+  maxAdvanceBookingDays?: number;
+  deploymentMode: string;
+  doctorFound: boolean;
+  doctorIsBookable: boolean;
+  isDoctorOnDuty: boolean;
+  nonAvailabilityReason: string | null;
+  activeGlobalBookings: number | null;
+  maxGlobalBookings: number | null;
+  activeClinicBookings: number | null;
+  canBookAtClinic: boolean;
+  limitReason: string | null;
+  activeServices: Array<{
+    id: string;
+    name: string;
+    category?: string | null;
+    standardPrice?: number | null;
+    isActive?: boolean;
+  }>;
+  slots: Array<{
+    time: string;
+    endTime: string;
+    displayTime: string;
+    period: 'morning' | 'afternoon' | 'evening';
+    available: boolean;
+    status: string;
+    durationMinutes: number;
+  }>;
+  evaluatedAtUtc: string;
+}
+
+export async function getClinicBookingCapabilities(
+  getToken: () => Promise<string | null>,
+  clinicId: string,
+  params?: {
+    providerId?: string | null;
+    date?: string | null;
+    forPatientId?: string | null;
+  },
+): Promise<ClinicBookingCapabilitiesDto> {
+  const token = await getToken().catch(() => null);
+  const sp = new URLSearchParams();
+  if (params?.providerId) sp.set('providerId', params.providerId);
+  if (params?.date) sp.set('date', params.date);
+  if (token && params?.forPatientId) sp.set('forPatientId', params.forPatientId);
+  const qs = sp.toString();
+  const path = `/clinics/${encodeURIComponent(clinicId)}/booking-capabilities${qs ? `?${qs}` : ''}`;
+  return api.get<ClinicBookingCapabilitiesDto>(() => Promise.resolve(token), path);
 }
 
 export async function getPatientHomeDashboard(
@@ -354,6 +432,9 @@ function buildDirectorySearchUrl(
   }
   if (params.take) {
     searchParams.set('take', String(params.take));
+  }
+  if (params.skip && params.skip > 0) {
+    searchParams.set('skip', String(params.skip));
   }
   if (includeForPatientId && params.forPatientId) {
     searchParams.set('forPatientId', params.forPatientId);

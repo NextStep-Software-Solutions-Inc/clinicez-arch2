@@ -26,13 +26,19 @@ const GENERIC_PROVIDER_LABELS = new Set([
   'dr. unassigned',
 ]);
 
+export function formatDoctorDisplayName(name: string | null | undefined): string {
+  const trimmed = (name ?? '').trim();
+  if (!trimmed) return 'Healthcare Provider';
+  return trimmed.replace(/^(?:m\.?d\.?|dr\.?)\s+(?=\S)/i, 'Dr. ');
+}
+
 export function resolveDisplayProviderName(
   providerName: string | null | undefined,
   status?: AppointmentStatus,
 ): string {
   const trimmed = (providerName ?? '').trim();
   if (trimmed.length > 0) {
-    return trimmed;
+    return isConcreteProviderName(trimmed) ? formatDoctorDisplayName(trimmed) : trimmed;
   }
   return status === 'pending' ? 'To be assigned' : 'Attending Physician';
 }

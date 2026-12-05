@@ -6,6 +6,14 @@ import { storage } from '../../utils/storage';
 const API_BASE = ensureApiPrefix(process.env.EXPO_PUBLIC_API_URL ?? '');
 
 const memoryCache = new Map<string, PsgcLocationDto[]>();
+const geocodeCache = new Map<string, GeocodeLocationDto[]>();
+
+export interface GeocodeLocationDto {
+  displayName: string;
+  name?: string | null;
+  latitude: number;
+  longitude: number;
+}
 
 async function getCached(key: string): Promise<PsgcLocationDto[] | null> {
   if (memoryCache.has(key)) {
@@ -136,7 +144,32 @@ export const locationService = {
     return [];
   },
 
+  async geocodePlace(query: string, limit: number = 5): Promise<GeocodeLocationDto[]> {
+    const trimmed = query.trim();
+    if (trimmed.length < 2 || !API_BASE) return [];
+    const cacheKey = `${trimmed.toLowerCase()}::${limit}`;
+    const cached = geocodeCache.get(cacheKey);
+    if (cached) return cached;
+
+    try {
+      const res = await axios.get(
+        `${API_BASE}/locations/geocode?q=${encodeURIComponent(trimmed)}&limit=${limit}`,
+        { timeout: 6_000 },
+      );
+      const envelope = res.data;
+      const data = envelope && typeof envelope === 'object' && 'data' in envelope ? envelope.data : envelope;
+      if (Array.isArray(data)) {
+        geocodeCache.set(cacheKey, data);
+        return data;
+      }
+    } catch {
+      // Fallback gracefully when geocode endpoint is unreachable
+    }
+    return [];
+  },
+
   clearMemoryCache(): void {
     memoryCache.clear();
+    geocodeCache.clear();
   },
 };
