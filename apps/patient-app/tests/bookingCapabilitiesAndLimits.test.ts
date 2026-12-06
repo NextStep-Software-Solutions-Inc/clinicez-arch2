@@ -221,7 +221,8 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     expect(footer.includes('Cancel or complete an existing')).toBe(true);
     expect(footer.includes('isClinicOffline')).toBe(true);
     expect(footer.includes('isMembershipRestricted')).toBe(true);
-    expect(footer.includes('Join Clinic')).toBe(true);
+    expect(footer.includes('Unlock Access')).toBe(true);
+    expect(footer.includes("icon: 'unlock'")).toBe(true);
     expect(footer.includes('Approval Pending')).toBe(false);
     expect(footer.includes('Enter a valid clinic join code')).toBe(true);
     expect(footer.includes('onRequestJoinClinic')).toBe(true);
@@ -394,14 +395,14 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     expect(clinicDetailsWeb.includes('label="Register"')).toBe(true);
     expect(clinicDetailsWeb.includes('Joined Clinic')).toBe(false);
     expect(clinicDetailsWeb.includes('Join Clinic')).toBe(false);
-    expect(clinicDetailsWeb.includes('Enter Join Code')).toBe(true);
+    expect(clinicDetailsWeb.includes('Register Now')).toBe(true);
 
     const clinicDetailsNative = readAppFile('navigation/screens/ClinicDetails.screen.tsx');
     expect(clinicDetailsNative.includes("'Registered Clinic'")).toBe(true);
     expect(clinicDetailsNative.includes('label="Register"')).toBe(true);
     expect(clinicDetailsNative.includes('Joined Clinic')).toBe(false);
     expect(clinicDetailsNative.includes('Join Clinic')).toBe(false);
-    expect(clinicDetailsNative.includes('Enter Join Code')).toBe(true);
+    expect(clinicDetailsNative.includes('Register Now')).toBe(true);
   });
 
   test('9. Multi-provider Any Available Provider flow gates on >1 provider, omits slots, and labels unassigned times as Time TBD', () => {
@@ -587,6 +588,9 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     expect(lockedCardSrc).not.toContain('Request Clinic Approval');
     expect(lockedCardSrc).not.toContain('onRequestJoin');
     expect(lockedCardSrc).not.toContain('Invite Required');
+    expect(lockedCardSrc).not.toContain('GATED_CATALOG_STRINGS.lockedCard.badge');
+    expect(lockedCardSrc).not.toContain('Affiliated with');
+    expect(lockedCardSrc).toContain('icon="userCheck"');
     expect(lockedCardSrc).toContain('onCancelRequest');
     expect(lockedCardSrc).toContain('isCancelling');
     expect(lockedCardSrc).toContain('Join request pending clinic verification');
@@ -595,9 +599,17 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     expect(sectionsSrc).not.toContain('Request Clinic Approval');
     expect(sectionsSrc).not.toContain('Invite Required');
     expect(sectionsSrc).not.toContain('Invite Only');
+    expect(sectionsSrc).toContain('!isLocked && isOffline');
+    expect(sectionsSrc).toContain('label="Register Now"');
+    expect(sectionsSrc).toContain('icon="userCheck"');
     expect(sectionsSrc).toContain('onEnterJoinCode');
     expect(sectionsSrc).toContain('Pending Verification');
     expect(sectionsSrc).toContain('Cancel join');
+
+    const locationStepSrc = readAppFile('components/booking/BookingLocationStep.tsx');
+    expect(locationStepSrc).toContain('testID="booking-location-filter-trigger"');
+    expect(locationStepSrc).toContain('icon="navigation"');
+    expect(locationStepSrc).not.toContain("? 'navigation'\n            : 'location'");
 
     const joinModalSrc = readAppFile('components/clinics/ClinicJoinCodeModal.tsx');
     expect(joinModalSrc).not.toContain('onRequestApproval');
@@ -647,7 +659,15 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
 
     const qrModalPolishSrc = readAppFile('components/clinics/ClinicReceptionQrModal.tsx');
     expect(qrModalPolishSrc).toContain('footerInlineRow');
-    expect(qrModalPolishSrc).toContain('Upload QR Image');
-    expect(qrModalPolishSrc).toContain('Enter Join Code Manually');
+    expect(qrModalPolishSrc).toContain('label="Upload QR"');
+    expect(qrModalPolishSrc).toContain('label="Use Join Code"');
+    expect(qrModalPolishSrc).toContain('qr-viewfinder-boundary');
+    expect(qrModalPolishSrc).toContain('CameraView');
+    expect(qrModalPolishSrc).toContain('useCameraPermissions');
+    expect(qrModalPolishSrc).toContain('onBarcodeScanned');
+
+    const patientAppConfig = readAppFile('app.config.ts');
+    expect(patientAppConfig).toContain("'expo-camera'");
+    expect(patientAppConfig).toContain('NSCameraUsageDescription');
   });
 });

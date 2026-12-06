@@ -190,6 +190,7 @@ export async function createPatient(
         sex?: string | null;
         dateOfBirth?: string | null;
         nationality?: string | null;
+        email?: string | null;
     },
 ): Promise<string> {
     return api.post<string>(getToken, '/patients', payload);

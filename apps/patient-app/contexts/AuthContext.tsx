@@ -385,6 +385,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 firstName: user?.firstName?.trim() || user?.fullName?.trim() || userEmail || 'Patient',
                 lastName: user?.lastName?.trim() || '',
                 nationality: 'Filipino',
+                email: userEmail ?? null,
               });
               if (cancelled) return;
 

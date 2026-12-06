@@ -1456,8 +1456,9 @@ export async function submitBookingDraftOnline(
     getToken: () => Promise<string | null>,
     patientId: string,
     draftId: string,
+    contactEmail?: string | null,
 ): Promise<string | null> {
-    return apiSubmitDraft(getToken, patientId, draftId);
+    return apiSubmitDraft(getToken, patientId, draftId, contactEmail);
 }
 
 export async function getClinicDetailOnline(

@@ -2,7 +2,6 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import { AppIcon } from '../ui/Icon';
-import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import { Skeleton } from '../ui/Skeleton';
 import { useAppTheme } from '../../contexts/ThemeContext';
@@ -25,7 +24,7 @@ export default function GatedServiceCatalogLockedCard({
   onScanQr,
   onCancelRequest,
   isCancelling = false,
-  onJoinOrganization,
+  onJoinOrganization: _onJoinOrganization,
   isLoading = false,
 }: GatedServiceCatalogLockedCardProps) {
   const { colors, spacing, radii, sizes, shadows } = useAppTheme();
@@ -63,9 +62,6 @@ export default function GatedServiceCatalogLockedCard({
     );
   }
 
-  const hasLinkedOrgs = Boolean(clinic.linkedOrganizations && clinic.linkedOrganizations.length > 0);
-  const primaryOrg = hasLinkedOrgs ? clinic.linkedOrganizations[0] : null;
-
   return (
     <View
       style={[
@@ -99,11 +95,6 @@ export default function GatedServiceCatalogLockedCard({
           <AppIcon name="lock" size={sizes.iconMd} color="primary" />
         </View>
         <View style={styles.headerText}>
-          <Badge
-            label={GATED_CATALOG_STRINGS.lockedCard.badge}
-            tone="warning"
-            size="sm"
-          />
           <ThemedText variant="h3">{GATED_CATALOG_STRINGS.lockedCard.title}</ThemedText>
         </View>
       </View>
@@ -119,7 +110,7 @@ export default function GatedServiceCatalogLockedCard({
           variant="primary"
           shape="pill"
           label={GATED_CATALOG_STRINGS.lockedCard.enterCodeCta}
-          icon="key"
+          icon="userCheck"
           fullWidth
           onPress={onEnterJoinCode}
         />
@@ -127,7 +118,7 @@ export default function GatedServiceCatalogLockedCard({
         {clinic.membershipStatus === 'pending' ? (
           <View
             style={[
-              styles.orgPrompt,
+              styles.pendingPrompt,
               {
                 borderColor: colors.warningBorder,
                 backgroundColor: colors.warningBg,
@@ -158,37 +149,6 @@ export default function GatedServiceCatalogLockedCard({
           </View>
         ) : null}
 
-        {primaryOrg && onJoinOrganization ? (
-          <View
-            style={[
-              styles.orgPrompt,
-              {
-                borderColor: colors.border,
-                backgroundColor: colors.surfaceSubtle,
-                borderRadius: radii.lg,
-                borderWidth: sizes.borderWidth,
-                padding: spacing.md,
-                gap: spacing.xs,
-              },
-            ]}
-          >
-            <ThemedText variant="captionBold" color="textSecondary">
-              Affiliated with {primaryOrg.name}
-            </ThemedText>
-            <ThemedText variant="caption" color="textMuted">
-              Enrolled members of {primaryOrg.name} gain automatic access to this clinic.
-            </ThemedText>
-            <Button
-              variant="secondary"
-              shape="pill"
-              label={`${GATED_CATALOG_STRINGS.lockedCard.joinOrgCtaPrefix}${primaryOrg.name}`}
-              icon="building"
-              fullWidth
-              style={{ marginTop: spacing.xs }}
-              onPress={() => onJoinOrganization(primaryOrg.id)}
-            />
-          </View>
-        ) : null}
       </View>
     </View>
   );
@@ -217,7 +177,7 @@ const styles = StyleSheet.create({
   actionsGroup: {
     marginTop: 6,
   },
-  orgPrompt: {
+  pendingPrompt: {
     marginTop: 4,
   },
 });

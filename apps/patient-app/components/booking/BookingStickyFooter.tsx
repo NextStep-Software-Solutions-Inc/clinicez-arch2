@@ -200,13 +200,13 @@ function BookingStickyFooterComponent({
 
   const joinClinicCtaProps = onRequestJoinClinic
     ? {
-        label: 'Join Clinic',
-        icon: 'key' as const,
+        label: 'Unlock Access',
+        icon: 'unlock' as const,
         iconRight: 'arrowRight' as const,
         disabled: currentStep === 4 ? isSubmitting : false,
         loading: false,
         testID: 'booking-footer-join-clinic-btn',
-        accessibilityLabel: 'Enter join code or scan reception QR to join this clinic',
+        accessibilityLabel: 'Enter join code or scan reception QR to unlock access to this clinic',
         onPress: onRequestJoinClinic,
       }
     : null;

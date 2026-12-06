@@ -23,7 +23,8 @@ public sealed record SubmitBookingDraftCommand(
     Guid PatientId,
     Guid DraftId,
     string? VerifiedEmail = null,
-    bool? TermsAccepted = null) : IRequest<string?>;
+    bool? TermsAccepted = null,
+    string? FallbackEmail = null) : IRequest<string?>;
 
 public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBookingDraftCommand, string?>
 {
@@ -264,7 +265,7 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         var sharedAttachmentCount = await ShareAttachmentsAsync(draft.Id, request.PatientId, clinicParty, attachedFiles, cancellationToken);
         await RecordGrantAsync(draft, request.PatientId, clinic.TenantId, clinicParty, shared, sections, sharedAttachmentCount, cancellationToken);
 
-        EnqueueBookingConfirmationEmail(draft, clinic, patient, resolvedProviderName, request.VerifiedEmail);
+        EnqueueBookingConfirmationEmail(draft, clinic, patient, resolvedProviderName, request.VerifiedEmail, request.FallbackEmail);
 
         var membership = await _membershipRepo.GetByPatientAndClinicAsync(request.PatientId, clinic.Id, cancellationToken);
         if (membership is null && clinic.IsPublic)
@@ -395,15 +396,24 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         Clinic clinic,
         Domain.Entities.Patient patient,
         string? resolvedProviderName,
-        string? verifiedEmail)
+        string? verifiedEmail,
+        string? fallbackEmail)
     {
-        var recipientEmail = ResolveValidEmail(patient.Email) ?? ResolveValidEmail(verifiedEmail);
+        var recipientEmail = ResolveValidEmail(patient.Email)
+            ?? ResolveValidEmail(verifiedEmail)
+            ?? ResolveValidEmail(fallbackEmail);
         if (recipientEmail is null)
         {
             _logger?.LogInformation(
                 "Skipping appointment confirmation email for booking draft {DraftId}: patient {PatientId} has no valid email address.",
                 draft.Id, patient.Id);
             return;
+        }
+
+        if (string.IsNullOrWhiteSpace(patient.Email))
+        {
+            patient.Email = recipientEmail;
+            _patientRepo.Update(patient);
         }
 
         var bookingReference = FormatBookingReference(draft.Id);
@@ -459,10 +469,7 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
             model["appointmentsUrl"] = appointmentsUrl;
         }
 
-        var isClinicAssignedPending = !draft.ProviderId.HasValue || string.IsNullOrWhiteSpace(draft.PreferredTime);
-        var emailSubject = isClinicAssignedPending
-            ? $"Appointment Request Received (#{bookingReference}) — {safeClinicSubjectName}"
-            : $"Appointment Confirmed (#{bookingReference}) — {safeClinicSubjectName}";
+        var emailSubject = $"Appointment Request Received (#{bookingReference}) — {safeClinicSubjectName}";
 
         _publisher.Enqueue(
             InteropTypes.NotificationEmailRequested,
@@ -516,7 +523,7 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         return null;
     }
 
-    private static string? ResolveValidEmail(string? value)
+    internal static string? ResolveValidEmail(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
         var trimmed = value.Trim();

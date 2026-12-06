@@ -73,7 +73,7 @@ function BookingConfirmationStepComponent({
           ]}
         >
           <AppIcon
-            name={isPendingClinicAssignment ? 'clock' : 'check'}
+            name="clock"
             size={32}
             color="primary"
             strokeWidth={2.75}
@@ -82,8 +82,8 @@ function BookingConfirmationStepComponent({
 
         <View style={{ marginTop: spacing.md }}>
           <Badge
-            label={isPendingClinicAssignment ? 'Pending Clinic Assignment' : 'Booking Confirmed'}
-            tone={isPendingClinicAssignment ? 'warning' : 'success'}
+            label={isPendingClinicAssignment ? 'Pending Clinic Assignment' : 'Pending Clinic Confirmation'}
+            tone="warning"
             size="md"
           />
         </View>
@@ -93,7 +93,7 @@ function BookingConfirmationStepComponent({
           color="text"
           style={[styles.centerText, { marginTop: spacing.md }]}
         >
-          {isPendingClinicAssignment ? 'Appointment Request Sent!' : 'Appointment Confirmed!'}
+          Appointment Request Sent!
         </ThemedText>
 
         <ThemedText
@@ -106,8 +106,8 @@ function BookingConfirmationStepComponent({
               ? `The clinic will assign an available doctor and confirm your appointment time. We've sent your request summary to ${maskedEmail}.`
               : 'The clinic will assign an available doctor and confirm your appointment time. Track updates anytime in My Appointments.'
             : maskedEmail
-              ? `Your consultation is officially scheduled. We've sent a summary to ${maskedEmail}.`
-              : 'Your consultation is officially scheduled. You can review your booking details anytime in My Appointments.'}
+              ? `Your request has been sent${facilityName ? ` to ${facilityName}` : ''} for confirmation. We've emailed a summary to ${maskedEmail} and will notify you once confirmed.`
+              : `Your request has been sent${facilityName ? ` to ${facilityName}` : ''} for confirmation. You can track updates anytime in My Appointments.`}
         </ThemedText>
 
         <Pressable

@@ -41,9 +41,12 @@ export async function submitBookingDraft(
     getToken: () => Promise<string | null>,
     patientId: string,
     draftId: string,
+    contactEmail?: string | null,
 ): Promise<string | null> {
+    const trimmedEmail = contactEmail?.trim();
     return api.post<string | null>(
         getToken,
         `/patients/${patientId}/booking-drafts/${draftId}/submit`,
+        trimmedEmail ? { contactEmail: trimmedEmail } : undefined,
     );
 }

@@ -248,6 +248,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       buildNumber: '2',
       infoPlist: {
         NSFaceIDUsageDescription: 'Clinic EZ uses Face ID to unlock your account securely.',
+        NSCameraUsageDescription: 'Clinic EZ uses your camera to scan clinic reception QR codes.',
       },
     },
     android: {
@@ -259,6 +260,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         monochromeImage: './assets/android-icon-monochrome.png',
       },
       predictiveBackGestureEnabled: false,
+      permissions: ['android.permission.CAMERA'],
       package: androidPackage,
       ...(googleServicesFile ? { googleServicesFile } : {}),
     },
@@ -273,6 +275,12 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       'expo-secure-store',
       'expo-local-authentication',
       'expo-updates',
+      [
+        'expo-camera',
+        {
+          cameraPermission: 'Clinic EZ uses your camera to scan clinic reception QR codes.',
+        },
+      ],
       [
         'expo-splash-screen',
         {

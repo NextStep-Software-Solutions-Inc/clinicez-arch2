@@ -20,7 +20,9 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
 {
     public const string StaffEventPreSlot = "pre_slot";
     public const string StaffEventOverdue = "overdue";
+    public const string StaffEventConfirmed = "confirmed";
     public const string MorningDigestSourceType = "AppointmentMorningDigest";
+    private const string AppointmentConfirmedSourceType = "AppointmentConfirmed";
 
     private readonly IRepository<Patient> _patientRepository;
     private readonly IRepository<FacilitySettings> _settingsRepository;
@@ -28,6 +30,7 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
     private readonly IInteropPublisher _publisher;
     private readonly ILogger<AppointmentNotificationDispatcher> _logger;
     private readonly IWorkspaceProfileProvider? _workspaceProfiles;
+    private readonly IRepository<StaffMember>? _staffMemberRepository;
 
     public AppointmentNotificationDispatcher(
         IRepository<Patient> patientRepository,
@@ -35,7 +38,8 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
         IRepository<StaffNotification> staffNotificationRepository,
         IInteropPublisher publisher,
         ILogger<AppointmentNotificationDispatcher> logger,
-        IWorkspaceProfileProvider? workspaceProfiles = null)
+        IWorkspaceProfileProvider? workspaceProfiles = null,
+        IRepository<StaffMember>? staffMemberRepository = null)
     {
         _patientRepository = patientRepository;
         _settingsRepository = settingsRepository;
@@ -43,6 +47,7 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
         _publisher = publisher;
         _logger = logger;
         _workspaceProfiles = workspaceProfiles;
+        _staffMemberRepository = staffMemberRepository;
     }
 
     public static string BuildMorningDigestSourceId(Guid clinicId, Guid doctorId, DateOnly localDate) =>
@@ -115,14 +120,6 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
     {
         ArgumentNullException.ThrowIfNull(appointment);
 
-        if (!appointment.DoctorId.HasValue || appointment.DoctorId.Value == Guid.Empty)
-        {
-            _logger.LogDebug(
-                "Appointment {AppointmentId} has no assigned doctor. Skipping staff notification.",
-                appointment.Id);
-            return;
-        }
-
         var settings = await _settingsRepository.Query(
                 s => s.ClinicId == appointment.ClinicId,
                 ignoreQueryFilters: true)
@@ -150,7 +147,225 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
             return;
         }
 
+        var hasAssignedDoctor = appointment.DoctorId.HasValue && appointment.DoctorId.Value != Guid.Empty;
+        var isBookedEvent = IsEventKind(eventType, "booked", AppointmentAlertKinds.Booked);
+        var isConfirmedEvent = string.Equals(eventType, StaffEventConfirmed, StringComparison.OrdinalIgnoreCase);
+        var isRescheduledEvent = IsEventKind(eventType, "rescheduled", AppointmentAlertKinds.Rescheduled);
+        var isCancelledEvent = IsEventKind(eventType, "cancelled", AppointmentAlertKinds.Cancelled);
+        var isLifecycleEvent = isBookedEvent || isRescheduledEvent || isCancelledEvent;
+
+        if (!isLifecycleEvent && !hasAssignedDoctor)
+        {
+            _logger.LogDebug(
+                "Appointment {AppointmentId} has no assigned doctor for {EventType}. Skipping staff notification.",
+                appointment.Id, eventType);
+            return;
+        }
+
         var tenantId = appointment.TenantId ?? settings?.TenantId ?? "clinic";
+        var scheduledLocal = await ResolveScheduledLocalAsync(appointment, settings, tenantId, ct);
+        var urgency = ResolveStaffNotificationUrgency(eventType);
+
+        if (isConfirmedEvent)
+        {
+            var doctorId = appointment.DoctorId!.Value;
+            var sourceId = appointment.Id.ToString();
+            var alreadyConfirmedNotified = await _staffNotificationRepository.Query(
+                    n => n.ClinicId == appointment.ClinicId &&
+                         !n.IsDeleted &&
+                         n.RecipientStaffId == doctorId &&
+                         n.SourceType == AppointmentConfirmedSourceType &&
+                         n.SourceId == sourceId,
+                    ignoreQueryFilters: true)
+                .AnyAsync(ct);
+
+            if (alreadyConfirmedNotified)
+            {
+                return;
+            }
+
+            var datePart = scheduledLocal.ToString("MMM dd, yyyy 'at' h:mm tt", CultureInfo.InvariantCulture);
+            await AddStaffNotificationAsync(
+                tenantId,
+                appointment,
+                scheduledLocal,
+                doctorId,
+                "Doctor",
+                $"Appointment Confirmed: {appointment.PatientName}",
+                $"Confirmed appointment with {appointment.PatientName} for {datePart} has been added to your schedule.",
+                NotificationUrgency.Routine,
+                AppointmentConfirmedSourceType,
+                ct);
+            return;
+        }
+
+        if (!isLifecycleEvent)
+        {
+            // pre_slot, overdue, or other doctor-specific reminders stay targeted to the assigned doctor.
+            await AddStaffNotificationAsync(
+                tenantId,
+                appointment,
+                scheduledLocal,
+                appointment.DoctorId!.Value,
+                "Doctor",
+                ResolveStaffNotificationTitle(appointment, eventType),
+                ResolveStaffNotificationBody(appointment, eventType, scheduledLocal),
+                urgency,
+                "Appointment",
+                ct);
+            return;
+        }
+
+        var activeStaff = _staffMemberRepository != null
+            ? await _staffMemberRepository.Query(
+                    s => s.ClinicId == appointment.ClinicId && !s.IsDeleted && s.IsActive,
+                    ignoreQueryFilters: true)
+                .Select(s => new { s.Id, s.Role })
+                .ToListAsync(ct)
+            : [];
+
+        var hasReceptionist = activeStaff.Any(s => s.Role == StaffRole.Receptionist);
+        var hasNurse = activeStaff.Any(s => s.Role == StaffRole.Nurse);
+        var hasAdmin = activeStaff.Any(s => s.Role == StaffRole.Admin);
+        var hasTriageStaff = hasReceptionist || hasNurse;
+        var hasDistinctAdmin = activeStaff.Any(s =>
+            s.Role == StaffRole.Admin && (!hasAssignedDoctor || s.Id != appointment.DoctorId!.Value));
+
+        if (isBookedEvent)
+        {
+            if (hasTriageStaff && appointment.Status == AppointmentStatus.Pending)
+            {
+                var (triageTitle, triageBody) = ResolvePendingTriageCopy(appointment, hasAssignedDoctor, scheduledLocal);
+                await EmitRoleBroadcastsAsync(
+                    tenantId,
+                    appointment,
+                    scheduledLocal,
+                    triageTitle,
+                    triageBody,
+                    urgency,
+                    hasReceptionist,
+                    hasNurse,
+                    hasAdmin,
+                    ct);
+                return;
+            }
+
+            if (hasAssignedDoctor)
+            {
+                var docTitle = ResolveStaffNotificationTitle(appointment, eventType);
+                var docBody = ResolveStaffNotificationBody(appointment, eventType, scheduledLocal);
+                await AddStaffNotificationAsync(
+                    tenantId,
+                    appointment,
+                    scheduledLocal,
+                    appointment.DoctorId!.Value,
+                    "Doctor",
+                    docTitle,
+                    docBody,
+                    urgency,
+                    "Appointment",
+                    ct);
+
+                if (hasDistinctAdmin)
+                {
+                    await AddStaffNotificationAsync(
+                        tenantId,
+                        appointment,
+                        scheduledLocal,
+                        null,
+                        "Admin",
+                        docTitle,
+                        docBody,
+                        urgency,
+                        "Appointment",
+                        ct);
+                }
+
+                return;
+            }
+
+            // Unassigned booking in a clinic without Receptionist/Nurse (or without staff repo injected):
+            var (unassignedTitle, unassignedBody) = ResolvePendingTriageCopy(appointment, hasAssignedDoctor: false, scheduledLocal);
+            if (hasAdmin)
+            {
+                await AddStaffNotificationAsync(
+                    tenantId, appointment, scheduledLocal, null, "Admin",
+                    unassignedTitle, unassignedBody, urgency, "Appointment", ct);
+            }
+            else if (_staffMemberRepository != null && activeStaff.Count > 0)
+            {
+                await AddStaffNotificationAsync(
+                    tenantId, appointment, scheduledLocal, null, null,
+                    unassignedTitle, unassignedBody, urgency, "Appointment", ct);
+            }
+            else if (_staffMemberRepository == null)
+            {
+                await AddStaffNotificationAsync(
+                    tenantId, appointment, scheduledLocal, null, "Receptionist",
+                    unassignedTitle, unassignedBody, urgency, "Appointment", ct);
+                await AddStaffNotificationAsync(
+                    tenantId, appointment, scheduledLocal, null, "Admin",
+                    unassignedTitle, unassignedBody, urgency, "Appointment", ct);
+            }
+
+            return;
+        }
+
+        // Rescheduled / Cancelled lifecycle events
+        var title = ResolveStaffNotificationTitle(appointment, eventType);
+        var body = ResolveStaffNotificationBody(appointment, eventType, scheduledLocal);
+
+        if (hasAssignedDoctor && (!hasTriageStaff || appointment.Status != AppointmentStatus.Pending))
+        {
+            await AddStaffNotificationAsync(
+                tenantId,
+                appointment,
+                scheduledLocal,
+                appointment.DoctorId!.Value,
+                "Doctor",
+                title,
+                body,
+                urgency,
+                "Appointment",
+                ct);
+        }
+
+        if (hasTriageStaff)
+        {
+            await EmitRoleBroadcastsAsync(
+                tenantId,
+                appointment,
+                scheduledLocal,
+                title,
+                body,
+                urgency,
+                hasReceptionist,
+                hasNurse,
+                hasAdmin,
+                ct);
+        }
+        else if (hasDistinctAdmin)
+        {
+            await AddStaffNotificationAsync(
+                tenantId,
+                appointment,
+                scheduledLocal,
+                null,
+                "Admin",
+                title,
+                body,
+                urgency,
+                "Appointment",
+                ct);
+        }
+    }
+
+    private async Task<DateTime> ResolveScheduledLocalAsync(
+        Appointment appointment,
+        FacilitySettings? settings,
+        string tenantId,
+        CancellationToken ct)
+    {
         var workspaceProfile = (_workspaceProfiles != null && !string.IsNullOrWhiteSpace(tenantId))
             ? await _workspaceProfiles.GetAsync(tenantId, ct)
             : null;
@@ -162,26 +377,66 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
             DateTimeKind.Local => appointment.ScheduledAt.ToUniversalTime(),
             _ => DateTime.SpecifyKind(appointment.ScheduledAt, DateTimeKind.Utc)
         };
-        var scheduledLocal = TimeZoneInfo.ConvertTimeFromUtc(scheduledUtc, tz);
+        return TimeZoneInfo.ConvertTimeFromUtc(scheduledUtc, tz);
+    }
 
-        var title = ResolveStaffNotificationTitle(appointment, eventType);
-        var body = ResolveStaffNotificationBody(appointment, eventType, scheduledLocal);
-        var urgency = ResolveStaffNotificationUrgency(eventType);
+    private async Task EmitRoleBroadcastsAsync(
+        string tenantId,
+        Appointment appointment,
+        DateTime scheduledLocal,
+        string title,
+        string body,
+        NotificationUrgency urgency,
+        bool includeReceptionist,
+        bool includeNurse,
+        bool includeAdmin,
+        CancellationToken ct)
+    {
+        if (includeReceptionist)
+        {
+            await AddStaffNotificationAsync(
+                tenantId, appointment, scheduledLocal, null, "Receptionist", title, body, urgency, "Appointment", ct);
+        }
 
+        if (includeNurse)
+        {
+            await AddStaffNotificationAsync(
+                tenantId, appointment, scheduledLocal, null, "Nurse", title, body, urgency, "Appointment", ct);
+        }
+
+        if (includeAdmin)
+        {
+            await AddStaffNotificationAsync(
+                tenantId, appointment, scheduledLocal, null, "Admin", title, body, urgency, "Appointment", ct);
+        }
+    }
+
+    private async Task AddStaffNotificationAsync(
+        string tenantId,
+        Appointment appointment,
+        DateTime scheduledLocal,
+        Guid? recipientStaffId,
+        string? recipientRole,
+        string title,
+        string body,
+        NotificationUrgency urgency,
+        string sourceType,
+        CancellationToken ct)
+    {
         var staffNotification = new StaffNotification
         {
             Id = Guid.NewGuid(),
             TenantId = tenantId,
             ClinicId = appointment.ClinicId,
-            RecipientStaffId = appointment.DoctorId,
-            RecipientRole = "Doctor",
+            RecipientStaffId = recipientStaffId,
+            RecipientRole = recipientRole,
             Title = title,
             Body = body,
             Category = StaffNotificationCategory.Appointment,
             Urgency = urgency,
             ActionRoute = "Appointments",
             ActionParamsJson = $"{{\"appointmentId\":\"{appointment.Id}\",\"date\":\"{scheduledLocal:yyyy-MM-dd}\"}}",
-            SourceType = "Appointment",
+            SourceType = sourceType,
             SourceId = appointment.Id.ToString(),
             IsRead = false,
             CreatedAt = DateTime.UtcNow
@@ -190,9 +445,38 @@ public sealed class AppointmentNotificationDispatcher : IAppointmentNotification
         await _staffNotificationRepository.AddAsync(staffNotification, ct);
 
         _logger.LogInformation(
-            "Created staff appointment notification {NotificationId} for doctor {DoctorId} on appointment {AppointmentId} (EventType: {EventType}).",
-            staffNotification.Id, appointment.DoctorId.Value, appointment.Id, eventType);
+            "Created staff notification {NotificationId} for appointment {AppointmentId} (Role: {Role}, StaffId: {StaffId}, SourceType: {SourceType}).",
+            staffNotification.Id, appointment.Id, recipientRole ?? "All", recipientStaffId, sourceType);
     }
+
+    private static (string Title, string Body) ResolvePendingTriageCopy(
+        Appointment appointment,
+        bool hasAssignedDoctor,
+        DateTime scheduledLocal)
+    {
+        if (!hasAssignedDoctor || appointment.IsTimeSlotUnassigned)
+        {
+            var dateOnlyPart = scheduledLocal.ToString("MMM dd, yyyy", CultureInfo.InvariantCulture);
+            return (
+                $"New Unassigned Appointment: {appointment.PatientName}",
+                $"Appointment request for {appointment.PatientName} on {dateOnlyPart} needs doctor and time slot assignment.");
+        }
+
+        var doctorPart = string.IsNullOrWhiteSpace(appointment.DoctorName)
+            ? string.Empty
+            : appointment.DoctorName.Trim().StartsWith("Dr.", StringComparison.OrdinalIgnoreCase)
+                ? $" with {appointment.DoctorName.Trim()}"
+                : $" with Dr. {appointment.DoctorName.Trim()}";
+        var datePart = scheduledLocal.ToString("MMM dd, yyyy 'at' h:mm tt", CultureInfo.InvariantCulture);
+
+        return (
+            $"New Appointment Request: {appointment.PatientName}",
+            $"Appointment request for {appointment.PatientName}{doctorPart} for {datePart} awaits clinic confirmation.");
+    }
+
+    private static bool IsEventKind(string eventType, string primary, string secondary) =>
+        string.Equals(eventType, primary, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(eventType, secondary, StringComparison.OrdinalIgnoreCase);
 
     public async Task DispatchStaffMorningDigestAsync(
         Guid clinicId,

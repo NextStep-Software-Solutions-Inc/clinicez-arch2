@@ -334,7 +334,7 @@ export default function ClinicDetailsScreenWeb() {
         summaryValue={clinic.name}
         primaryAction={
           <Button
-            label="Enter Join Code"
+            label="Register Now"
             variant="primary"
             size="md"
             shape="pill"

@@ -219,7 +219,7 @@ describe('Empirical Challenger M4.1 — Two-Tier Governance & Gated Access Stres
       expect(view.badgeText).toBe('Members Only');
       expect(view.titleText).toBe('Join to view services & book');
       expect(view.descriptionText).toContain('Enter your clinic join code');
-      expect(view.enterCodeCta).toBe('Enter Join Code');
+      expect(view.enterCodeCta).toBe('Register Now');
       expect(view.scanQrCta).toBe('Scan Reception QR');
       expect(view.partnerOrgCta).toBe('Join USTP University System');
 

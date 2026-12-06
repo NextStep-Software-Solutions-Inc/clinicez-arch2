@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Linking, Platform, StyleSheet, View } from 'react-native';
+import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { GATED_CATALOG_STRINGS } from '../../constants/gatedCatalogStrings';
@@ -62,9 +63,17 @@ export default function ClinicReceptionQrModal({
   const scanTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const unlockInFlightRef = useRef(false);
   const cameraSessionActiveRef = useRef(false);
+  const nativeScanLockedRef = useRef(false);
+  const nativeCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
 
   const stopCameraScanner = useCallback(() => {
     cameraSessionActiveRef.current = false;
+    nativeScanLockedRef.current = false;
+    if (nativeCooldownTimerRef.current) {
+      clearTimeout(nativeCooldownTimerRef.current);
+      nativeCooldownTimerRef.current = null;
+    }
     if (scanTimerRef.current) {
       clearInterval(scanTimerRef.current);
       scanTimerRef.current = null;
@@ -266,11 +275,47 @@ export default function ClinicReceptionQrModal({
     }
     if (Platform.OS === 'web' && !recognizedPlacard) {
       void handleStartCamera();
+    } else if (
+      Platform.OS !== 'web' &&
+      !recognizedPlacard &&
+      cameraPermission &&
+      !cameraPermission.granted &&
+      cameraPermission.canAskAgain
+    ) {
+      void requestCameraPermission();
     }
     return () => {
       stopCameraScanner();
     };
-  }, [handleStartCamera, recognizedPlacard, stopCameraScanner, visible]);
+  }, [
+    cameraPermission?.canAskAgain,
+    cameraPermission?.granted,
+    handleStartCamera,
+    recognizedPlacard,
+    requestCameraPermission,
+    stopCameraScanner,
+    visible,
+  ]);
+
+  const handleNativeBarcodeScanned = useCallback(
+    (result: BarcodeScanningResult) => {
+      const raw = result?.data?.trim();
+      if (!raw || nativeScanLockedRef.current || unlockInFlightRef.current || recognizedPlacard) {
+        return;
+      }
+      nativeScanLockedRef.current = true;
+      void submitScannedPayload(raw).finally(() => {
+        if (nativeCooldownTimerRef.current) {
+          clearTimeout(nativeCooldownTimerRef.current);
+        }
+        nativeCooldownTimerRef.current = setTimeout(() => {
+          nativeScanLockedRef.current = false;
+          nativeCooldownTimerRef.current = null;
+        }, 1200);
+      });
+    },
+    [recognizedPlacard, submitScannedPayload],
+  );
 
   const handleImageFileSelected = async (event: any) => {
     const file = event?.target?.files?.[0];
@@ -349,7 +394,7 @@ export default function ClinicReceptionQrModal({
           <View style={[styles.footerInlineRow, { gap: spacing.xs }]}>
             {Platform.OS === 'web' ? (
               <Button
-                label="Upload QR Image"
+                label="Upload QR"
                 variant="ghost"
                 size={isCompact ? 'xs' : 'sm'}
                 shape="pill"
@@ -360,7 +405,7 @@ export default function ClinicReceptionQrModal({
               />
             ) : null}
             <Button
-              label="Enter Join Code Manually"
+              label="Use Join Code"
               variant="ghost"
               size={isCompact ? 'xs' : 'sm'}
               shape="pill"
@@ -429,6 +474,7 @@ export default function ClinicReceptionQrModal({
                 {isScanningCamera ? (
                   <View
                     style={{
+                      position: 'relative',
                       borderRadius: radii.lg,
                       borderWidth: sizes.borderWidth,
                       borderColor: colors.primaryBorder,
@@ -448,6 +494,48 @@ export default function ClinicReceptionQrModal({
                         display: 'block',
                       },
                     })}
+                    <View pointerEvents="none" style={styles.viewfinderOverlay}>
+                      <View
+                        testID="qr-viewfinder-boundary"
+                        style={[
+                          styles.viewfinderSquare,
+                          {
+                            borderColor: colors.onPrimary,
+                            borderRadius: radii.md,
+                            borderWidth: sizes.borderWidth,
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.cornerBracket,
+                            styles.cornerTopLeft,
+                            { borderColor: colors.onPrimary, borderTopLeftRadius: radii.sm },
+                          ]}
+                        />
+                        <View
+                          style={[
+                            styles.cornerBracket,
+                            styles.cornerTopRight,
+                            { borderColor: colors.onPrimary, borderTopRightRadius: radii.sm },
+                          ]}
+                        />
+                        <View
+                          style={[
+                            styles.cornerBracket,
+                            styles.cornerBottomLeft,
+                            { borderColor: colors.onPrimary, borderBottomLeftRadius: radii.sm },
+                          ]}
+                        />
+                        <View
+                          style={[
+                            styles.cornerBracket,
+                            styles.cornerBottomRight,
+                            { borderColor: colors.onPrimary, borderBottomRightRadius: radii.sm },
+                          ]}
+                        />
+                      </View>
+                    </View>
                   </View>
                 ) : null}
 
@@ -476,7 +564,105 @@ export default function ClinicReceptionQrModal({
                   onChange: handleImageFileSelected,
                 })}
               </View>
-            ) : null}
+            ) : cameraPermission?.granted ? (
+              <View
+                style={[
+                  styles.nativeCameraContainer,
+                  {
+                    borderRadius: radii.lg,
+                    borderWidth: sizes.borderWidth,
+                    borderColor: colors.primaryBorder,
+                    backgroundColor: colors.surfaceSubtle,
+                  },
+                ]}
+              >
+                <CameraView
+                  style={StyleSheet.absoluteFill}
+                  facing="back"
+                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                  onBarcodeScanned={handleNativeBarcodeScanned}
+                />
+                <View pointerEvents="none" style={styles.viewfinderOverlay}>
+                  <View
+                    testID="qr-viewfinder-boundary"
+                    style={[
+                      styles.viewfinderSquare,
+                      {
+                        borderColor: colors.onPrimary,
+                        borderRadius: radii.md,
+                        borderWidth: sizes.borderWidth,
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.cornerBracket,
+                        styles.cornerTopLeft,
+                        { borderColor: colors.onPrimary, borderTopLeftRadius: radii.sm },
+                      ]}
+                    />
+                    <View
+                      style={[
+                        styles.cornerBracket,
+                        styles.cornerTopRight,
+                        { borderColor: colors.onPrimary, borderTopRightRadius: radii.sm },
+                      ]}
+                    />
+                    <View
+                      style={[
+                        styles.cornerBracket,
+                        styles.cornerBottomLeft,
+                        { borderColor: colors.onPrimary, borderBottomLeftRadius: radii.sm },
+                      ]}
+                    />
+                    <View
+                      style={[
+                        styles.cornerBracket,
+                        styles.cornerBottomRight,
+                        { borderColor: colors.onPrimary, borderBottomRightRadius: radii.sm },
+                      ]}
+                    />
+                  </View>
+                </View>
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.nativePermissionCard,
+                  {
+                    borderRadius: radii.lg,
+                    borderWidth: sizes.borderWidth,
+                    borderColor: colors.border,
+                    backgroundColor: colors.surfaceSubtle,
+                    padding: spacing.lg,
+                    gap: spacing.sm,
+                  },
+                ]}
+              >
+                <AppIcon name="camera" size={sizes.iconLg} color="primary" />
+                <ThemedText variant="smallBold" color="text" style={styles.permissionText}>
+                  Camera access needed
+                </ThemedText>
+                <ThemedText variant="caption" color="textSecondary" style={styles.permissionText}>
+                  Allow camera access to scan the clinic reception QR code, or use a join code below.
+                </ThemedText>
+                <Button
+                  label={cameraPermission?.canAskAgain === false ? 'Open Settings' : 'Allow Camera Access'}
+                  variant="primary"
+                  size="sm"
+                  shape="pill"
+                  icon="camera"
+                  disabled={isUnlocking}
+                  onPress={() => {
+                    if (cameraPermission?.canAskAgain === false) {
+                      void Linking.openSettings();
+                    } else {
+                      void requestCameraPermission();
+                    }
+                  }}
+                />
+              </View>
+            )}
 
             {isUnlocking ? (
               <ThemedText variant="captionMedium" color="primaryText">
@@ -561,5 +747,62 @@ const styles = StyleSheet.create({
   noticeBanner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
+  },
+  viewfinderOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nativeCameraContainer: {
+    height: 240,
+    width: '100%',
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  nativePermissionCard: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  permissionText: {
+    textAlign: 'center',
+  },
+  viewfinderSquare: {
+    width: 168,
+    height: 168,
+    position: 'relative',
+  },
+  cornerBracket: {
+    position: 'absolute',
+    width: 24,
+    height: 24,
+  },
+  cornerTopLeft: {
+    top: 0,
+    left: 0,
+    borderTopWidth: 3,
+    borderLeftWidth: 3,
+  },
+  cornerTopRight: {
+    top: 0,
+    right: 0,
+    borderTopWidth: 3,
+    borderRightWidth: 3,
+  },
+  cornerBottomLeft: {
+    bottom: 0,
+    left: 0,
+    borderBottomWidth: 3,
+    borderLeftWidth: 3,
+  },
+  cornerBottomRight: {
+    bottom: 0,
+    right: 0,
+    borderBottomWidth: 3,
+    borderRightWidth: 3,
   },
 });

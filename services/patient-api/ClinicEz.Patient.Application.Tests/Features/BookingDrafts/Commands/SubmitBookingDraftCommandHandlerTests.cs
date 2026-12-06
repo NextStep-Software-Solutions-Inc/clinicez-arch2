@@ -751,4 +751,56 @@ public sealed class SubmitBookingDraftCommandHandlerTests
         capturedEmail.Model["doctorName"].Should().Be("To be assigned");
         capturedEmail.Model["scheduledTime"].Should().Be("To be confirmed");
     }
+
+    [Fact]
+    public async Task Handle_WhenPatientProfileAndJwtEmailMissing_UsesFallbackEmailAndBackfillsProfile()
+    {
+        ArrangeDraft();
+        var patient = new Patient
+        {
+            Id = _patientId,
+            FirstName = "Maria",
+            LastName = "Clara",
+            Mobile = "+639171234567",
+            Email = null
+        };
+        _patientRepo.GetWithProfileAsync(_patientId, Arg.Any<CancellationToken>()).Returns(patient);
+
+        await CreateHandler().Handle(
+            new SubmitBookingDraftCommand(_patientId, _draftId, FallbackEmail: "  local.patient+clerk_test@example.com "),
+            CancellationToken.None);
+
+        patient.Email.Should().Be("local.patient+clerk_test@example.com");
+        _patientRepo.Received(1).Update(patient);
+        _publisher.Received(1).Enqueue(
+            InteropTypes.NotificationEmailRequested,
+            Party.PatientPlane,
+            Party.Portal,
+            _draftId,
+            Arg.Is<NotificationEmailRequestedPayload>(p =>
+                p.To == "local.patient+clerk_test@example.com" &&
+                p.TemplateKey == NotificationEmailTemplates.AppointmentBookingConfirmation),
+            Arg.Any<int>(),
+            Arg.Any<TimeSpan?>());
+    }
+
+    [Fact]
+    public async Task Handle_WhenPatientProfileEmailAlreadyExists_DoesNotOverrideWithFallbackEmail()
+    {
+        ArrangeDraft();
+
+        await CreateHandler().Handle(
+            new SubmitBookingDraftCommand(_patientId, _draftId, FallbackEmail: "other@example.com"),
+            CancellationToken.None);
+
+        _publisher.Received(1).Enqueue(
+            InteropTypes.NotificationEmailRequested,
+            Party.PatientPlane,
+            Party.Portal,
+            _draftId,
+            Arg.Is<NotificationEmailRequestedPayload>(p => p.To == "juan@example.test"),
+            Arg.Any<int>(),
+            Arg.Any<TimeSpan?>());
+        _patientRepo.DidNotReceive().Update(Arg.Any<Patient>());
+    }
 }

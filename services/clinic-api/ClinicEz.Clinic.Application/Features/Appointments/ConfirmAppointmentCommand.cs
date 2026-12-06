@@ -235,6 +235,17 @@ public sealed class ConfirmAppointmentCommandHandler : IRequestHandler<ConfirmAp
 
         if (_dispatcher != null)
         {
+            var confirmedByAssignedDoctor = _clinicContext?.StaffId is { } actorId &&
+                                            actorId != Guid.Empty &&
+                                            appointment.DoctorId == actorId;
+            if (!confirmedByAssignedDoctor)
+            {
+                await _dispatcher.DispatchStaffNotificationAsync(
+                    appointment,
+                    AppointmentNotificationDispatcher.StaffEventConfirmed,
+                    ct);
+            }
+
             await _dispatcher.DispatchAlertAsync(appointment, AppointmentAlertKinds.Booked, ct);
         }
 

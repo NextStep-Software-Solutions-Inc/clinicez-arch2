@@ -196,7 +196,7 @@ describe('Gated Service Catalog & Join Code Verification (Milestone 3)', () => {
       // 3. Verify locked card text contracts
       expect(GATED_CATALOG_STRINGS.lockedCard.title).toBe('Join to view services & book');
       expect(GATED_CATALOG_STRINGS.lockedCard.badge).toBe('Members Only');
-      expect(GATED_CATALOG_STRINGS.lockedCard.enterCodeCta).toBe('Enter Join Code');
+      expect(GATED_CATALOG_STRINGS.lockedCard.enterCodeCta).toBe('Register Now');
       expect(GATED_CATALOG_STRINGS.lockedCard.scanQrCta).toBe('Scan Reception QR');
       expect(view.partnerOrgCta).toBe('Join USTP University');
 
@@ -403,7 +403,7 @@ describe('Gated Service Catalog & Join Code Verification (Milestone 3)', () => {
       expect(typeof GATED_CATALOG_STRINGS.lockedCard.title).toBe('string');
       expect(GATED_CATALOG_STRINGS.lockedCard.title.length).toBeGreaterThan(0);
       expect(typeof GATED_CATALOG_STRINGS.lockedCard.enterCodeCta).toBe('string');
-      expect(GATED_CATALOG_STRINGS.lockedCard.enterCodeCta).toBe('Enter Join Code');
+      expect(GATED_CATALOG_STRINGS.lockedCard.enterCodeCta).toBe('Register Now');
       expect(GATED_CATALOG_STRINGS.lockedCard.scanQrCta).toBe('Scan Reception QR');
       expect(GATED_CATALOG_STRINGS.lockedCard.badge).toBe('Members Only');
 
@@ -428,7 +428,7 @@ describe('Gated Service Catalog & Join Code Verification (Milestone 3)', () => {
 
     test('exact character-for-character equality of button labels and section headers', () => {
       const expectedButtons = [
-        'Enter Join Code',
+        'Register Now',
         'Scan Reception QR',
         'Unlock Access',
         'Unlocking Access...',

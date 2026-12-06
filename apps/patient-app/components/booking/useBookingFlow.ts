@@ -983,7 +983,12 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
       }
 
       const [refResult, submitErr] = await safeAwait(
-        submitBookingDraftOnline(getTokenRef.current, patientId, serverDraftId),
+        submitBookingDraftOnline(
+          getTokenRef.current,
+          patientId,
+          serverDraftId,
+          user?.primaryEmailAddress?.emailAddress ?? null,
+        ),
       );
       if (submitErr) {
         if (submitErr instanceof ApiError && (submitErr.status === 400 || submitErr.status === 409)) {

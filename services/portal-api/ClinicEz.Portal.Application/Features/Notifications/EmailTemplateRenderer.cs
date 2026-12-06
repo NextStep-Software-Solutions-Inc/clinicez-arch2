@@ -826,7 +826,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
         var textBuilder = new StringBuilder();
         textBuilder.AppendLine($"Hello {patientName},");
         textBuilder.AppendLine();
-        textBuilder.AppendLine($"Your consultation at {clinicName} is confirmed.");
+        textBuilder.AppendLine($"Your appointment request at {clinicName} has been sent to the clinic for confirmation.");
         textBuilder.AppendLine();
         textBuilder.AppendLine($"Booking Ref: #{bookingReference}");
         textBuilder.AppendLine($"Clinic: {clinicName}");
@@ -848,7 +848,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
             textBuilder.AppendLine($"View your appointment details at: {appointmentsUrl}");
         }
         textBuilder.AppendLine();
-        textBuilder.Append("Please arrive or join 10 minutes early. If you need to reschedule or cancel, manage your booking in Clinic EZ.");
+        textBuilder.Append("We'll notify you once the clinic confirms your appointment. You can track, reschedule, or cancel your request anytime in Clinic EZ.");
 
         return new RenderedEmail(html, textBuilder.ToString());
     }
@@ -1015,10 +1015,10 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
             <tr>
               <td style="padding: 32px;">
                 <h2 style="font-size: 20px; font-weight: 700; color: #0f172a; margin: 0 0 8px 0;">
-                  Appointment Confirmed!
+                  Appointment Request Received!
                 </h2>
                 <p style="font-size: 15px; line-height: 24px; color: #334155; margin: 0 0 20px 0;">
-                  Hello {{patientName}}, your consultation at <strong>{{clinicName}}</strong> is officially scheduled.
+                  Hello {{patientName}}, we've received your appointment request for <strong>{{clinicName}}</strong> and sent it to the clinic for confirmation.
                 </p>
 
                 <!-- Booking Reference Pill -->
@@ -1047,7 +1047,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 </table>
 
                 <p style="font-size: 13px; line-height: 20px; color: #475569; margin: 0;">
-                  Please arrive or join 10 minutes before your scheduled time. You can view, reschedule, or cancel this appointment anytime in your Clinic EZ Patient Portal.
+                  We'll notify you once the clinic confirms your appointment. You can view, reschedule, or cancel this request anytime in your Clinic EZ Patient Portal.
                 </p>
 
                 {{ctaBlock}}
@@ -1058,7 +1058,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
             <tr>
               <td style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
                 <p style="font-size: 11px; color: #94a3b8; margin: 0;">
-                  This is an automated confirmation for your appointment at {{clinicName}}. If you did not make this booking, please contact the clinic directly.
+                  This is an automated booking summary for your appointment request at {{clinicName}}. If you did not make this request, please contact the clinic directly.
                 </p>
               </td>
             </tr>

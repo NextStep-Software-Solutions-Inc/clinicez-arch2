@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ClinicEz.Shared.Common;
 using MediatR;
 using ClinicEz.Patient.Api.Abstractions;
@@ -70,6 +71,8 @@ public sealed class CreateBookingDraftEndpoint : IEndpoint
     }
 }
 
+public sealed record SubmitBookingDraftRequest(string? ContactEmail = null);
+
 public sealed class SubmitBookingDraftEndpoint : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
@@ -77,8 +80,24 @@ public sealed class SubmitBookingDraftEndpoint : IEndpoint
         app.MapPost("/patients/{patientId:guid}/booking-drafts/{draftId:guid}/submit", async (
                 Guid patientId, Guid draftId, HttpContext httpContext, ISender sender, CancellationToken ct) =>
             {
+                string? contactEmail = null;
+                if (httpContext.Request.ContentLength is > 0 && httpContext.Request.HasJsonContentType())
+                {
+                    try
+                    {
+                        var body = await httpContext.Request.ReadFromJsonAsync<SubmitBookingDraftRequest>(ct);
+                        contactEmail = body?.ContactEmail;
+                    }
+                    catch (JsonException)
+                    {
+                        contactEmail = null;
+                    }
+                }
+
                 var verifiedEmail = ClaimEmailExtractor.ExtractVerifiedEmails(httpContext.User).FirstOrDefault();
-                var bookingRef = await sender.Send(new SubmitBookingDraftCommand(patientId, draftId, verifiedEmail), ct);
+                var bookingRef = await sender.Send(
+                    new SubmitBookingDraftCommand(patientId, draftId, verifiedEmail, FallbackEmail: contactEmail),
+                    ct);
                 return Results.Accepted(
                     (string?)null,
                     ApiResponse<string?>.Success(bookingRef, "Booking submitted to clinic."));

@@ -136,11 +136,7 @@ export function ClinicHeroCard({ clinic }: { clinic: ClinicDetail }) {
         ? ('success' as const)
         : ('neutral' as const);
 
-  const bookingBadgeIcon = isLocked
-    ? ('lock' as const)
-    : isOffline
-      ? ('cloudOff' as const)
-      : undefined;
+  const bookingBadgeIcon = !isLocked && isOffline ? ('cloudOff' as const) : undefined;
 
   const cleanedDescription = cleanClinicDescription(
     clinic.description,
@@ -797,11 +793,11 @@ export function ClinicAccessActionCard({
 
           {onEnterJoinCode ? (
             <Button
-              label="Enter Join Code"
+              label="Register Now"
               variant="primary"
               size="lg"
               shape="pill"
-              icon="key"
+              icon="userCheck"
               fullWidth
               onPress={onEnterJoinCode}
             />

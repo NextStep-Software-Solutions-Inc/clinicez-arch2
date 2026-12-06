@@ -8,7 +8,7 @@ export const GATED_CATALOG_STRINGS = {
     title: 'Join to view services & book',
     description: 'This is a members-only clinic. Enter your clinic join code or scan the front desk QR to submit your membership request, view services, and book appointments.',
     reassurance: '',
-    enterCodeCta: 'Enter Join Code',
+    enterCodeCta: 'Register Now',
     scanQrCta: 'Scan Reception QR',
     joinOrgCtaPrefix: 'Join ',
     partnerOrgCtaFallback: 'Join Partner Organization',

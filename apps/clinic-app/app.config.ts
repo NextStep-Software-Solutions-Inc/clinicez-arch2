@@ -202,6 +202,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       buildNumber: '2',
       infoPlist: {
         NSFaceIDUsageDescription: 'Clinic EZ uses Face ID to unlock this device when the clinic server is unreachable.',
+        NSCameraUsageDescription: 'Clinic EZ uses your camera to scan patient check-in and document QR codes.',
         ITSAppUsesNonExemptEncryption: false,
         ...(ALLOW_CLEARTEXT_LAN
           ? { NSAppTransportSecurity: { NSAllowsLocalNetworking: true } }
@@ -239,6 +240,12 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       'expo-secure-store',
       'expo-sqlite',
       'expo-updates',
+      [
+        'expo-camera',
+        {
+          cameraPermission: 'Clinic EZ uses your camera to scan patient check-in and document QR codes.',
+        },
+      ],
       [
         'expo-splash-screen',
         {

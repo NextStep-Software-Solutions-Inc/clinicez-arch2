@@ -29,7 +29,7 @@ describe('Issue #324: Booking Confirmation Email & Channel Copy Accuracy', () =>
     expect(src.includes('SMS')).toBe(false);
     expect(src.includes('your registered email')).toBe(false);
     expect(src.includes('maskPatientEmail')).toBe(true);
-    expect(src.includes('You can review your booking details anytime in My Appointments.')).toBe(
+    expect(src.includes('You can track updates anytime in My Appointments.')).toBe(
       true,
     );
   });

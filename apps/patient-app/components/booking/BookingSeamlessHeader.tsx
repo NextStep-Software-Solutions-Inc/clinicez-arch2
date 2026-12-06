@@ -53,7 +53,7 @@ function BookingSeamlessHeaderComponent({
               <ClinicEzLogo size={32} variant="inverted" showWordmark />
             ) : (
               <ThemedText variant="h3" color="text">
-                Booking Confirmed
+                Booking Submitted
               </ThemedText>
             )}
 

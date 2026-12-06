@@ -175,8 +175,11 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
 
   test('6. Step 4 (Confirmation): renders clean @ui hero, copyable reference with toast feedback, and strips hardcoded pre-visit checklist', () => {
     const confirmStepSrc = readAppFile('components/booking/BookingConfirmationStep.tsx');
-    expect(confirmStepSrc.includes('Booking Confirmed')).toBe(true);
-    expect(confirmStepSrc.includes('Appointment Confirmed!')).toBe(true);
+    const headerSrc = readAppFile('components/booking/BookingSeamlessHeader.tsx');
+    expect(headerSrc.includes('Booking Submitted')).toBe(true);
+    expect(confirmStepSrc.includes('Pending Clinic Confirmation')).toBe(true);
+    expect(confirmStepSrc.includes('Appointment Request Sent!')).toBe(true);
+    expect(confirmStepSrc.includes('Booking Confirmed')).toBe(false);
     expect(confirmStepSrc.includes('via SMS')).toBe(false);
     expect(confirmStepSrc.includes('Booking Ref')).toBe(true);
     expect(confirmStepSrc.includes('Copied')).toBe(true);

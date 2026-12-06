@@ -658,11 +658,7 @@ function BookingLocationStepComponent({
     <View style={[styles.searchRightActions, { gap: spacing.xxs }]}>
       <IconButton
         testID="booking-location-filter-trigger"
-        icon={
-          locationFilter.mode === 'gps' || locationFilter.mode === 'coords'
-            ? 'navigation'
-            : 'location'
-        }
+        icon="navigation"
         tone={locationFilter.mode !== 'all' ? 'tinted' : 'plain'}
         color={locationFilter.mode !== 'all' ? 'primaryText' : 'textSecondary'}
         size={16}

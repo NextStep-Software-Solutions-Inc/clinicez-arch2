@@ -486,7 +486,7 @@ public class ChallengerM3EmpiricalTests
     }
 
     [Fact]
-    public async Task StaffNotification_DoctorMissingOrEmptyGuid_SkipsNotificationCleanly()
+    public async Task StaffNotification_DoctorMissingOrEmptyGuid_RoutesBookedToTriageAndSkipsPreSlot()
     {
         // Arrange
         var (context, _, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
@@ -505,19 +505,25 @@ public class ChallengerM3EmpiricalTests
             PatientName = "No Doctor Appointment",
             DoctorId = Guid.Empty, // Empty guid doctor
             ScheduledAt = DateTime.UtcNow.AddDays(1),
-            Status = AppointmentStatus.Confirmed
+            Status = AppointmentStatus.Pending
         };
 
         var dispatcher = new AppointmentNotificationDispatcher(
             patientRepo, settingsRepo, staffNotificationRepo, publisher, logger);
 
-        // Act
+        // Act & Assert: pre_slot requires an assigned doctor; booked notifies triage/admin instead.
+        await dispatcher.DispatchStaffNotificationAsync(appointment, AppointmentNotificationDispatcher.StaffEventPreSlot, CancellationToken.None);
+        await context.SaveChangesAsync();
+        (await staffNotificationRepo.Query().CountAsync()).Should().Be(0);
+
         await dispatcher.DispatchStaffNotificationAsync(appointment, "booked", CancellationToken.None);
         await context.SaveChangesAsync();
 
-        // Assert
-        var count = await staffNotificationRepo.Query().CountAsync();
-        count.Should().Be(0);
+        var notifications = await staffNotificationRepo.ToListAsync(staffNotificationRepo.Query());
+        notifications.Should().HaveCount(2);
+        notifications.Should().NotContain(n => n.RecipientRole == "Doctor");
+        notifications.Should().Contain(n => n.RecipientRole == "Receptionist");
+        notifications.Should().Contain(n => n.RecipientRole == "Admin");
     }
 
     [Fact]

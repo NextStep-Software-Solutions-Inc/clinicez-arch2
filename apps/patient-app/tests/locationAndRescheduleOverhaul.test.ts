@@ -535,7 +535,7 @@ describe('Booking Location Filter, Double-Border Removal, Appointment Detail & R
 
     const qrModalSrc = readAppFile('components/clinics/ClinicReceptionQrModal.tsx');
     expect(qrModalSrc).toContain('void handleStartCamera();');
-    expect(qrModalSrc).toContain('label="Upload QR Image"');
+    expect(qrModalSrc).toContain('label="Upload QR"');
     expect(qrModalSrc).toContain('variant="ghost"');
 
     const orgSectionsSrc = readAppFile('components/organizations/OrganizationDetailSections.tsx');
