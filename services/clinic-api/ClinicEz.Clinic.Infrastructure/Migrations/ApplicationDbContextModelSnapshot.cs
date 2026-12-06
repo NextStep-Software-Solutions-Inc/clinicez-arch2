@@ -2330,6 +2330,11 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<bool>("IsKioskIntakeEnabled")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsMembersOnly")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsOnlineBookingPaused")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -2487,9 +2492,6 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
 
                     b.Property<string>("TaxIdentificationNumber")
                         .HasColumnType("text");
-
-                    b.Property<bool>("TeleconsultAutoExemptYakap")
-                        .HasColumnType("boolean");
 
                     b.Property<decimal>("TeleconsultDefaultFee")
                         .HasColumnType("numeric");

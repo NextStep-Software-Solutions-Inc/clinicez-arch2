@@ -74,12 +74,12 @@ public sealed class Appointment : ClinicScopedEntity
         string.Equals(ServiceType, "Teleconsultation", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Payment policy governing this teleconsultation: Prepaid (default), Postpaid, Exempt.
+    /// Payment policy governing this teleconsultation: Prepaid (default), Postpaid.
     /// </summary>
     public TeleconsultPaymentPolicy PaymentPolicy { get; set; } = TeleconsultPaymentPolicy.Prepaid;
 
     /// <summary>
-    /// Current payment state: Pending, Paid, Exempt, Overridden.
+    /// Current payment state: Pending, Paid, Overridden.
     /// </summary>
     public TeleconsultPaymentStatus PaymentStatus { get; set; } = TeleconsultPaymentStatus.Pending;
 

@@ -67,7 +67,7 @@ public static class TeleconsultTestHarness
             if (cmd.TeleconsultPaymentPolicy != null &&
                 !PaymentPolicies.ValidPolicies.Contains(cmd.TeleconsultPaymentPolicy))
             {
-                return (false, $"Invalid payment policy '{cmd.TeleconsultPaymentPolicy}'. Allowed: Prepaid, Postpaid, Exempt.");
+                return (false, $"Invalid payment policy '{cmd.TeleconsultPaymentPolicy}'. Allowed: Prepaid, Postpaid.");
             }
 
             if (cmd.TeleconsultDefaultFee.HasValue && cmd.TeleconsultDefaultFee.Value < 0)
@@ -125,9 +125,7 @@ public static class TeleconsultTestHarness
 
             var appointmentId = Guid.NewGuid();
             var callId = Guid.NewGuid();
-            var paymentStatus = resolvedPolicy == TeleconsultPaymentPolicy.Exempt
-                ? TeleconsultPaymentStatus.Exempt
-                : TeleconsultPaymentStatus.Pending;
+            var paymentStatus = TeleconsultPaymentStatus.Pending;
 
             Guid? invoiceId = null;
             Guid? invoiceReqId = null;
@@ -400,11 +398,7 @@ public static class TeleconsultTestHarness
             apt.PaymentPolicy = newPolicy;
             var now = DateTime.UtcNow;
 
-            if (newPolicy == TeleconsultPaymentPolicy.Exempt)
-            {
-                apt.PaymentStatus = TeleconsultPaymentStatus.Exempt;
-            }
-            else if (newPolicy == TeleconsultPaymentPolicy.Postpaid)
+            if (newPolicy == TeleconsultPaymentPolicy.Postpaid)
             {
                 if (apt.PaymentStatus != TeleconsultPaymentStatus.Paid)
                 {

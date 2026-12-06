@@ -229,22 +229,20 @@ describe('Milestone 5 Challenger Adversarial Stress Suite', () => {
       expect(policy).not.toBe('Exempt');
     });
 
-    test('2.2: TeleconsultStatusDto surfaces hasActiveYakapEnlistment independently of paymentPolicy', () => {
+    test('2.2: TeleconsultStatusDto excludes YAKAP fields and allows non-gated Prepaid admission', () => {
       const statusDto = {
         appointmentId: 'appt-001',
         patientId: 'pat-001',
         patientName: 'Juan Dela Cruz',
         paymentPolicy: 'Prepaid' as const,
         paymentStatus: 'Pending' as const,
-        canAdmit: false,
-        hasActiveYakapEnlistment: true,
-        isYakapExempt: false,
+        canAdmit: true,
       };
 
-      expect(statusDto.hasActiveYakapEnlistment).toBe(true);
       expect(statusDto.paymentPolicy).toBe('Prepaid');
-      expect(statusDto.isYakapExempt).toBe(false);
-      expect(statusDto.canAdmit).toBe(false);
+      expect((statusDto as Record<string, unknown>).hasActiveYakapEnlistment).toBeUndefined();
+      expect((statusDto as Record<string, unknown>).isYakapExempt).toBeUndefined();
+      expect(statusDto.canAdmit).toBe(true);
     });
   });
 
@@ -437,39 +435,16 @@ describe('Milestone 5 Challenger Adversarial Stress Suite', () => {
   // ===========================================================================
   // CRITICAL INTEGRATION CHECK: CallWaitingRoom Payment Gate with 'Pending' status
   // ===========================================================================
-  describe('Critical Challenge: CallWaitingRoom Gating with Statutory "Pending" Status', () => {
-    test('6.1: Demonstrates whether CallWaitingRoom blocks prepaid admission when paymentStatus is Pending', async () => {
+  describe('Critical Challenge: CallWaitingRoom Non-Gated Admission Across Payment States', () => {
+    test('6.1: Verifies CallWaitingRoom omits prepayment admission gating for Prepaid/Unpaid visits', async () => {
       const commsDir = path.resolve(rootDir, 'packages/comms-sdk');
       const webCode = await Bun.file(path.join(commsDir, 'src/web-ui/CallWaitingRoom.tsx')).text();
       const nativeCode = await Bun.file(path.join(commsDir, 'src/native-ui/CallWaitingRoom.tsx')).text();
 
-      // Check how isPrepaidBlocked is defined in comms-sdk
-      const webHasOnlyUnpaid = webCode.includes("paymentStatus === 'Unpaid'");
-      const nativeHasOnlyUnpaid = nativeCode.includes("paymentStatus === 'Unpaid'");
-
-      expect(webHasOnlyUnpaid).toBe(true);
-      expect(nativeHasOnlyUnpaid).toBe(true);
-
-      // Verify what happens if paymentStatus is 'Pending':
-      const paymentPolicy = 'Prepaid';
-      const paymentStatus = 'Pending';
-      const isYakapExempt = false;
-
-      const isPrepaidBlockedActual =
-        paymentPolicy === 'Prepaid' &&
-        paymentStatus === 'Unpaid' &&
-        !isYakapExempt;
-
-      // In current implementation: 'Pending' === 'Unpaid' is false!
-      expect(isPrepaidBlockedActual).toBe(false);
-
-      // What it SHOULD be (both 'Pending' and 'Unpaid' are unpaid):
-      const isPrepaidBlockedCorrect =
-        paymentPolicy === 'Prepaid' &&
-        (paymentStatus === 'Pending' || paymentStatus === 'Unpaid') &&
-        !isYakapExempt;
-
-      expect(isPrepaidBlockedCorrect).toBe(true);
+      expect(webCode).not.toContain('isPrepaidBlocked');
+      expect(nativeCode).not.toContain('isPrepaidBlocked');
+      expect(webCode).not.toContain('Prepayment Gate');
+      expect(nativeCode).not.toContain('Prepayment Gate');
     });
   });
 });

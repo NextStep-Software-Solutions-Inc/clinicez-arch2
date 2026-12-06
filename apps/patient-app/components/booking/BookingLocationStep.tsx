@@ -23,13 +23,12 @@ import type {
 } from '../../services/api/homeApi';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
-import Card from '../ui/Card';
 import Chip from '../ui/Chip';
 import EmptyState from '../ui/EmptyState';
 import FilterChipBar, { type FilterChipItem } from '../ui/FilterChipBar';
 import { AppIcon } from '../ui/Icon';
 import IconButton from '../ui/IconButton';
-import { MotionCardEnter, MotionCollapsible, MotionTransitionStage } from '../ui/Motion';
+import { MotionCardEnter, MotionTransitionStage } from '../ui/Motion';
 import SearchBar from '../ui/SearchBar';
 import ThemedText from '../ui/ThemedText';
 import { SquircleThumb } from '../discovery/DetailUiParts';
@@ -58,6 +57,7 @@ export interface BookingLocationStepProps {
   doctors: DirectoryDoctorDto[];
   selectedClinicId?: string;
   capabilities?: ClinicBookingCapabilitiesDto | null;
+  isLoadingCapabilities?: boolean;
   scrollY?: Animated.Value;
   listBottomPadding?: number;
   headerSlot?: React.ReactNode;
@@ -74,6 +74,7 @@ function BookingLocationStepComponent({
   doctors,
   selectedClinicId,
   capabilities,
+  isLoadingCapabilities = false,
   scrollY,
   listBottomPadding,
   headerSlot,
@@ -206,15 +207,10 @@ function BookingLocationStepComponent({
     [clinicsById, selectedClinicId],
   );
 
-  const membershipRestriction = useMemo(
-    () => resolveMembershipRestriction(selectedClinic, capabilities, selectedClinic?.id),
-    [capabilities, selectedClinic],
-  );
   const isClinicOffline =
     capabilities && selectedClinic && capabilities.clinicId === selectedClinic.id
       ? !capabilities.isClinicOnline
       : selectedClinic?.isClinicOnline === false;
-  const showMembershipNotice = Boolean(membershipRestriction.isRestricted && selectedClinic);
 
   const handleSelectSpecialty = (nextKey: string) => {
     const prevIdx = specialtyItems.findIndex((i) => i.key === selectedSpecialty);
@@ -239,8 +235,6 @@ function BookingLocationStepComponent({
   const renderClinicItem = useCallback(
     ({ item, index }: { item: DirectoryClinicDto; index: number }) => {
       const isSelected = item.id === selectedClinicId;
-      const clinicDocs = clinicDoctorsMap.get(item.id) ?? [];
-      const docCount = clinicDocs.length;
       const itemOffline =
         capabilities && capabilities.clinicId === item.id
           ? !capabilities.isClinicOnline
@@ -252,7 +246,7 @@ function BookingLocationStepComponent({
       );
       const showOpenStatusBadge = !itemOffline && item.supportsAppointments;
       const showMembersOnlyBadge = restriction.isRestricted;
-      const showPausedBadge = !item.supportsAppointments;
+      const showPausedBadge = !restriction.isRestricted && !item.supportsAppointments;
       const displayName =
         Platform.OS === 'web'
           ? formatMiddleEllipsis(item.name, width < 420 ? 28 : 42)
@@ -260,7 +254,7 @@ function BookingLocationStepComponent({
       const isShortened = displayName !== item.name;
 
       return (
-        <View style={{ marginBottom: spacing.md }}>
+        <View style={{ marginBottom: isCompact ? spacing.sm + spacing.xxs : spacing.md }}>
           <MotionCardEnter index={index}>
             <View
               style={[
@@ -270,8 +264,8 @@ function BookingLocationStepComponent({
                   backgroundColor: isSelected ? colors.primarySubtle : colors.card,
                   borderColor: isSelected ? colors.primary : colors.border,
                   borderWidth: isSelected ? 1.5 : sizes.borderWidth,
-                  borderRadius: radii.xl,
-                  padding: spacing.lg,
+                  borderRadius: isCompact ? radii.lg : radii.xl,
+                  padding: isCompact ? spacing.md : spacing.md + spacing.xxs,
                 },
               ]}
             >
@@ -296,17 +290,20 @@ function BookingLocationStepComponent({
                   ];
                 }}
               >
-                <View style={[styles.headerRow, { gap: spacing.md }]}>
+                <View style={[styles.headerRow, { gap: isCompact ? spacing.sm + spacing.xxs : spacing.md }]}>
                   <SquircleThumb
                     name={item.name}
                     logoUrl={item.logoUrl}
-                    size={48}
+                    size={isCompact ? 38 : 42}
                     fallbackIcon="building"
+                    iconStrokeWidth={1.5}
+                    textVariant="smallMedium"
                   />
 
                   <View style={styles.primaryCol}>
                     <ThemedText
-                      variant="h3"
+                      variant="bodyMedium"
+                      compact={isCompact}
                       color="text"
                       truncate
                       ellipsizeMode="middle"
@@ -317,8 +314,8 @@ function BookingLocationStepComponent({
 
                     {item.address ? (
                       <View style={[styles.metaRow, { gap: spacing.xs, marginTop: spacing.xxs }]}>
-                        <AppIcon name="building" size={13} color="textMuted" />
-                        <ThemedText variant="small" color="textSecondary" truncate style={styles.flexOne}>
+                        <AppIcon name="building" size={12} strokeWidth={1.5} color="textMuted" />
+                        <ThemedText variant="caption" compact={isCompact} color="textSecondary" truncate style={styles.flexOne}>
                           {item.address}
                         </ThemedText>
                       </View>
@@ -336,17 +333,11 @@ function BookingLocationStepComponent({
                         <Badge label="Offline" tone="warning" size="sm" />
                       ) : null}
                       {showMembersOnlyBadge ? (
-                        <Badge label="Members Only" icon="lock" tone="warning" size="sm" />
+                        <Badge label="Members Only" tone="warning" size="sm" />
                       ) : null}
                       {showPausedBadge ? (
                         <Badge label="Booking Paused" icon="alert" tone="warning" size="sm" />
                       ) : null}
-                      <Badge
-                        label={`${docCount} ${docCount === 1 ? 'Doctor' : 'Doctors'}`}
-                        icon="users"
-                        tone={docCount > 1 ? 'primary' : 'neutral'}
-                        size="sm"
-                      />
                       {(() => {
                         const distMeters = resolveClinicDistanceMeters(item, referenceCoords);
                         const distLabel = distMeters !== null ? formatDistanceLabel(distMeters) : '';
@@ -366,6 +357,8 @@ function BookingLocationStepComponent({
                     style={[
                       styles.radioCircle,
                       {
+                        width: isCompact ? 20 : 22,
+                        height: isCompact ? 20 : 22,
                         borderRadius: radii.full,
                         backgroundColor: isSelected ? colors.primary : colors.surfaceSubtle,
                         borderColor: isSelected ? colors.primary : colors.borderDark,
@@ -377,7 +370,12 @@ function BookingLocationStepComponent({
                       <View
                         style={[
                           styles.radioDot,
-                          { backgroundColor: colors.onPrimary, borderRadius: radii.full },
+                          {
+                            width: isCompact ? 8 : 10,
+                            height: isCompact ? 8 : 10,
+                            backgroundColor: colors.onPrimary,
+                            borderRadius: radii.full,
+                          },
                         ]}
                       />
                     ) : null}
@@ -391,62 +389,18 @@ function BookingLocationStepComponent({
     },
     [
       capabilities,
-      clinicDoctorsMap,
       colors,
+      isCompact,
       locationFilter,
       onSelectClinicOnly,
       radii,
+      referenceCoords,
       selectedClinicId,
       shadows.sm,
       sizes.borderWidth,
       spacing,
       width,
     ],
-  );
-
-  const prerequisiteNotice = (
-    <MotionCollapsible expanded={showMembershipNotice}>
-      {selectedClinic ? (
-        <Card
-          padding="md"
-          style={{
-            marginBottom: spacing.md,
-            backgroundColor: colors.warningBg,
-            borderColor: colors.warningBorder,
-          }}
-        >
-          <View style={[styles.sectionHeaderRow, { gap: spacing.sm, alignItems: 'flex-start' }]}>
-            <AppIcon
-              name={membershipRestriction.membershipStatus === 'Pending' ? 'clock' : 'lock'}
-              size={18}
-              color="warningText"
-            />
-            <View style={styles.primaryCol}>
-              <ThemedText variant="bodyBold" color="warningText">
-                {membershipRestriction.membershipStatus === 'Pending'
-                  ? 'Clinic Membership Pending Approval'
-                  : 'Clinic Membership Required'}
-              </ThemedText>
-              <ThemedText variant="small" color="warningText" style={{ marginTop: spacing.xxs }}>
-                {membershipRestriction.reason}
-              </ThemedText>
-              {onViewClinicInfo ? (
-                <View style={{ marginTop: spacing.sm, alignSelf: 'flex-start' }}>
-                  <Button
-                    label="View Clinic & Join"
-                    variant="secondary"
-                    size="sm"
-                    shape="pill"
-                    iconRight="arrowRight"
-                    onPress={() => onViewClinicInfo(selectedClinic.id)}
-                  />
-                </View>
-              ) : null}
-            </View>
-          </View>
-        </Card>
-      ) : null}
-    </MotionCollapsible>
   );
 
   const selectedClinicDoctors = useMemo(
@@ -483,9 +437,11 @@ function BookingLocationStepComponent({
       </View>
 
       {selectedClinic ? (
-        <>
+        <View style={{ gap: spacing.xl }}>
           <BookingFacilityCard
             clinic={selectedClinic}
+            variant="section"
+            isLoadingCapabilities={isLoadingCapabilities}
             isClinicOffline={isClinicOffline}
             showOfflineBadge={!isDesktop}
             unavailableReason={
@@ -498,96 +454,90 @@ function BookingLocationStepComponent({
             onViewClinicInfo={onViewClinicInfo}
           />
 
-          <Card padding="lg" testID="booking-facility-providers-preview">
-            <View style={{ gap: spacing.sm }}>
-              <View style={styles.sectionHeaderRow}>
-                <ThemedText variant="h3" color="text" truncate style={styles.sectionHeading}>
-                  Available Providers
-                </ThemedText>
-                <Badge
-                  label={`${selectedClinicDoctors.length} ${
-                    selectedClinicDoctors.length === 1 ? 'Doctor' : 'Doctors'
-                  }`}
-                  icon="users"
-                  tone={selectedClinicDoctors.length > 0 ? 'primary' : 'neutral'}
-                  size="sm"
-                />
-              </View>
-
-              <ThemedText variant="caption" color="textMuted">
-                Practitioners at {selectedClinic.name}. You will select your provider in Step 2.
+          <View
+            testID="booking-facility-providers-preview"
+            style={{
+              borderTopWidth: sizes.borderWidth,
+              borderTopColor: colors.borderLight,
+              paddingTop: spacing.lg,
+              gap: spacing.sm,
+            }}
+          >
+            <View style={styles.sectionHeaderRow}>
+              <ThemedText variant="h3" color="text" truncate style={styles.sectionHeading}>
+                Available Providers
               </ThemedText>
-
-              {selectedClinicDoctors.length === 0 ? (
-                <ThemedText variant="small" color="textSecondary" style={{ paddingVertical: spacing.xs }}>
-                  No active directory practitioners synced for this clinic yet.
-                </ThemedText>
-              ) : (
-                <View style={{ gap: spacing.sm, marginTop: spacing.xxs }}>
-                  {selectedClinicDoctors.slice(0, 8).map((doc) => {
-                    const aff = resolveDefaultAffiliation(doc, selectedClinic.id);
-                    const docName = formatDoctorDisplayName(doc.name);
-                    const docSpecialty = aff?.localSpecialty || doc.specialty || 'General Practice';
-                    const scheduleText = formatAvailabilitySummary(aff?.availabilities);
-
-                    return (
-                      <View
-                        key={doc.id}
-                        style={[
-                          styles.previewProviderRow,
-                          {
-                            backgroundColor: colors.surfaceSubtle,
-                            borderColor: colors.borderLight,
-                            borderWidth: sizes.borderWidth,
-                            borderRadius: radii.lg,
-                            padding: spacing.sm,
-                            gap: spacing.sm,
-                          },
-                        ]}
-                      >
-                        <SquircleThumb name={docName} logoUrl={doc.avatarUrl} size={38} />
-                        <View style={styles.primaryCol}>
-                          <View style={[styles.previewNameRow, { gap: spacing.xs }]}>
-                            <ThemedText
-                              variant="smallBold"
-                              color="text"
-                              numberOfLines={2}
-                              style={styles.sectionHeading}
-                            >
-                              {docName}
-                            </ThemedText>
-                            {doc.isVerified ? (
-                              <AppIcon name="badgeCheck" size={14} color="primary" />
-                            ) : null}
-                          </View>
-                          <ThemedText variant="caption" color="textSecondary" numberOfLines={2}>
-                            {docSpecialty}
-                            {scheduleText ? ` · ${scheduleText}` : ''}
-                          </ThemedText>
-                        </View>
-                      </View>
-                    );
-                  })}
-
-                  {selectedClinicDoctors.length > 8 ? (
-                    <ThemedText variant="captionBold" color="primaryText">
-                      +{selectedClinicDoctors.length - 8} more providers available in Step 2
-                    </ThemedText>
-                  ) : null}
-                </View>
-              )}
             </View>
-          </Card>
-        </>
+
+            <ThemedText variant="caption" color="textMuted">
+              Practitioners at {selectedClinic.name}. You will select your provider in Step 2.
+            </ThemedText>
+
+            {selectedClinicDoctors.length === 0 ? (
+              <ThemedText variant="small" color="textSecondary" style={{ paddingVertical: spacing.xs }}>
+                No active directory practitioners synced for this clinic yet.
+              </ThemedText>
+            ) : (
+              <View style={{ gap: spacing.xs, marginTop: spacing.xxs }}>
+                {selectedClinicDoctors.slice(0, 8).map((doc) => {
+                  const aff = resolveDefaultAffiliation(doc, selectedClinic.id);
+                  const docName = formatDoctorDisplayName(doc.name);
+                  const docSpecialty = aff?.localSpecialty || doc.specialty || 'General Practice';
+                  const scheduleText = formatAvailabilitySummary(aff?.availabilities);
+
+                  return (
+                    <View
+                      key={doc.id}
+                      style={[
+                        styles.previewProviderRow,
+                        {
+                          paddingVertical: spacing.xs,
+                          gap: spacing.sm,
+                        },
+                      ]}
+                    >
+                      <SquircleThumb name={docName} logoUrl={doc.avatarUrl} size={38} />
+                      <View style={styles.primaryCol}>
+                        <View style={[styles.previewNameRow, { gap: spacing.xs }]}>
+                          <ThemedText
+                            variant="smallBold"
+                            color="text"
+                            numberOfLines={2}
+                            style={styles.sectionHeading}
+                          >
+                            {docName}
+                          </ThemedText>
+                          {doc.isVerified ? (
+                            <AppIcon name="badgeCheck" size={14} color="primary" />
+                          ) : null}
+                        </View>
+                        <ThemedText variant="caption" color="textSecondary" numberOfLines={2}>
+                          {docSpecialty}
+                          {scheduleText ? ` · ${scheduleText}` : ''}
+                        </ThemedText>
+                      </View>
+                    </View>
+                  );
+                })}
+
+                {selectedClinicDoctors.length > 8 ? (
+                  <ThemedText variant="captionBold" color="primaryText">
+                    +{selectedClinicDoctors.length - 8} more providers available in Step 2
+                  </ThemedText>
+                ) : null}
+              </View>
+            )}
+          </View>
+        </View>
       ) : (
-        <Card padding="lg">
+        <View style={{ paddingTop: spacing.xs }}>
           <ThemedText variant="bodyBold" color="text">
             Choose a facility
           </ThemedText>
           <ThemedText variant="small" color="textSecondary" style={{ marginTop: spacing.xs }}>
             Pick an area or select a facility on the left to preview its hours and available doctors.
           </ThemedText>
-        </Card>
+        </View>
       )}
     </ScrollView>
   );
@@ -604,7 +554,7 @@ function BookingLocationStepComponent({
         ]}
       >
         <View style={[styles.headingCluster, { gap: spacing.xs }]}>
-          <ThemedText variant="h3" color="text" style={styles.sectionHeading}>
+          <ThemedText variant="h3" compact={isCompact} color="text" style={styles.sectionHeading}>
             Select Facility
           </ThemedText>
           {locationFilter.mode !== 'all' ? (
@@ -614,7 +564,7 @@ function BookingLocationStepComponent({
                 selected
                 variant="soft"
                 tone="primary"
-                size="sm"
+                size={isCompact ? 'compact' : 'sm'}
                 rightIcon="close"
                 label={
                   locationFilter.radiusKm !== null
@@ -632,7 +582,7 @@ function BookingLocationStepComponent({
           <Button
             label={sortBy === 'nearest' ? 'Sort: Nearest' : 'Sort: Farthest'}
             variant={sortBy === 'farthest' ? 'secondary' : 'outline'}
-            size="sm"
+            size={isCompact ? 'xs' : 'sm'}
             shape="pill"
             icon="sort"
             accessibilityLabel="Change distance sort order"
@@ -655,7 +605,7 @@ function BookingLocationStepComponent({
         <Button
           label={`Show ${nextBatchSize} more (${remainingCount} left)`}
           variant="outline"
-          size="md"
+          size="xs"
           shape="pill"
           fullWidth
           accessibilityLabel={`Show ${nextBatchSize} more results`}
@@ -794,6 +744,7 @@ function BookingLocationStepComponent({
           selectedKey={selectedSpecialty}
           onSelect={handleSelectSpecialty}
           variant="solid"
+          size={isCompact ? 'compact' : 'sm'}
           style={
             isCompact
               ? { marginTop: spacing.xs, marginHorizontal: -spacing.lg }
@@ -805,8 +756,6 @@ function BookingLocationStepComponent({
           }}
         />
       </View>
-
-      {prerequisiteNotice}
 
       {isDesktop ? (
         <View style={[styles.desktopGrid, { gap: spacing.xl }]}>

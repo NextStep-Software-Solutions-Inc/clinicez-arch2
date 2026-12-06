@@ -79,6 +79,16 @@ const Input = forwardRef<RNTextInput, InputProps>(function Input(
 
   const controlHeight =
     size === 'sm' ? sizes.controlSm : size === 'md' ? sizes.controlMd : sizes.controlLg;
+  const inputTypography =
+    size === 'sm' ? typography.small : size === 'md' ? typography.body : typography.bodyLarge;
+  const multilineMinHeight =
+    size === 'sm'
+      ? sizes.controlLg * 1.5
+      : size === 'md'
+        ? sizes.controlMd * 2
+        : sizes.controlLg * 2;
+  const verticalPadding =
+    size === 'sm' ? (multiline ? spacing.sm : spacing.xs) : size === 'md' ? spacing.sm : spacing.md;
   const fieldRadius = variant === 'pill' ? radii.full : radii.md;
   const shouldUseBottomSheet = (useBottomSheetInput ?? inBottomSheet) && Platform.OS !== 'web';
   const InputComponent: any = shouldUseBottomSheet ? BottomSheetTextInput : TextInput;
@@ -138,7 +148,7 @@ const Input = forwardRef<RNTextInput, InputProps>(function Input(
             borderRadius: fieldRadius,
             borderWidth: focused || error ? 2 : sizes.borderWidth,
             backgroundColor,
-            minHeight: multiline ? sizes.controlLg * 2 : controlHeight,
+            minHeight: multiline ? multilineMinHeight : controlHeight,
             paddingHorizontal: variant === 'pill' ? spacing.lg : spacing.md,
           },
           webFieldStyle,
@@ -171,10 +181,10 @@ const Input = forwardRef<RNTextInput, InputProps>(function Input(
           {...rest}
           style={[
             styles.input,
-            size === 'sm' ? typography.small : typography.bodyLarge,
+            inputTypography,
             {
               color: disabled ? colors.textMuted : colors.text,
-              paddingVertical: size === 'sm' ? spacing.xs : spacing.md,
+              paddingVertical: verticalPadding,
             },
             multiline && styles.multiline,
             Platform.OS === 'web'

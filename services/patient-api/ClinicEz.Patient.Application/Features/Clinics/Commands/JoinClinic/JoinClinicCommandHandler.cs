@@ -1,8 +1,11 @@
-using ClinicEz.Shared.Exceptions;
-using MediatR;
 using ClinicEz.Patient.Domain.Entities;
-using ClinicEz.Patient.Domain.Interfaces;
 using ClinicEz.Patient.Domain.Enums;
+using ClinicEz.Patient.Domain.Interfaces;
+using ClinicEz.Shared.Common;
+using ClinicEz.Shared.Exceptions;
+using ClinicEz.Shared.Interop;
+using ClinicEz.Shared.Interop.Contracts;
+using MediatR;
 
 namespace ClinicEz.Patient.Application.Features.Clinics.Commands.JoinClinic;
 
@@ -12,13 +15,16 @@ public sealed class JoinClinicCommandHandler : IRequestHandler<JoinClinicCommand
     private readonly IClinicRepository _clinicRepo;
     private readonly IClinicMembershipRepository _membershipRepo;
     private readonly IUnitOfWork _uow;
+    private readonly IInteropPublisher? _interopPublisher;
 
     public JoinClinicCommandHandler(
         IPatientRepository patientRepo, IClinicRepository clinicRepo,
-        IClinicMembershipRepository membershipRepo, IUnitOfWork uow)
+        IClinicMembershipRepository membershipRepo, IUnitOfWork uow,
+        IInteropPublisher? interopPublisher = null)
     {
         _patientRepo = patientRepo; _clinicRepo = clinicRepo;
         _membershipRepo = membershipRepo; _uow = uow;
+        _interopPublisher = interopPublisher;
     }
 
     public async Task<Guid> Handle(JoinClinicCommand request, CancellationToken cancellationToken)
@@ -32,13 +38,16 @@ public sealed class JoinClinicCommandHandler : IRequestHandler<JoinClinicCommand
         if (!request.ConsentDataSharing)
             throw new ValidationException("Consent to health data sharing with this facility is required.");
 
-        _ = await _patientRepo.GetByIdAsync(request.PatientId, cancellationToken)
+        var patient = await _patientRepo.GetByIdAsync(request.PatientId, cancellationToken)
             ?? throw new NotFoundException($"Patient '{request.PatientId}' was not found.");
 
-        _ = await _clinicRepo.GetByIdAsync(request.ClinicId, cancellationToken)
+        var clinic = await _clinicRepo.GetByIdAsync(request.ClinicId, cancellationToken)
             ?? throw new NotFoundException($"Clinic '{request.ClinicId}' was not found.");
 
+        var now = DateTime.UtcNow;
         var existing = await _membershipRepo.GetByPatientAndClinicWithDeletedAsync(request.PatientId, request.ClinicId, cancellationToken);
+        Guid membershipId;
+
         if (existing is not null)
         {
             if (!existing.IsDeleted && (existing.Status == ClinicMembershipStatus.Active || existing.Status == ClinicMembershipStatus.Pending))
@@ -57,26 +66,59 @@ public sealed class JoinClinicCommandHandler : IRequestHandler<JoinClinicCommand
             existing.ConsentPrivacyPolicy = request.ConsentPrivacyPolicy;
             existing.ConsentTermsAndConditions = request.ConsentTermsAndConditions;
             existing.ConsentDataSharing = request.ConsentDataSharing;
-            existing.ConsentedAt = DateTime.UtcNow;
+            existing.ConsentedAt = now;
 
             _membershipRepo.Update(existing);
-            await _uow.SaveChangesAsync(cancellationToken);
-            return existing.Id;
+            membershipId = existing.Id;
+        }
+        else
+        {
+            var membership = new ClinicMembership
+            {
+                Id = Guid.NewGuid(),
+                ClientId = Guid.NewGuid(),
+                PatientId = request.PatientId,
+                ClinicId = request.ClinicId,
+                Status = ClinicMembershipStatus.Pending,
+                ConsentPrivacyPolicy = request.ConsentPrivacyPolicy,
+                ConsentTermsAndConditions = request.ConsentTermsAndConditions,
+                ConsentDataSharing = request.ConsentDataSharing,
+                ConsentedAt = now,
+            };
+
+            await _membershipRepo.AddAsync(membership, cancellationToken);
+            membershipId = membership.Id;
         }
 
-        var membership = new ClinicMembership
+        if (_interopPublisher is not null && !string.IsNullOrWhiteSpace(clinic.TenantId))
         {
-            ClientId = Guid.NewGuid(),
-            PatientId = request.PatientId,
-            ClinicId = request.ClinicId,
-            ConsentPrivacyPolicy = request.ConsentPrivacyPolicy,
-            ConsentTermsAndConditions = request.ConsentTermsAndConditions,
-            ConsentDataSharing = request.ConsentDataSharing,
-            ConsentedAt = DateTime.UtcNow,
-        };
+            _interopPublisher.Enqueue(
+                InteropTypes.PatientLinkRequested,
+                Party.ForPatient(patient.Id.ToString()),
+                Party.ForFacility(clinic.TenantId, clinic.Id.ToString(), FacilityType.Clinic),
+                membershipId,
+                new PatientLinkRequestedPayload
+                {
+                    LinkRequestId = membershipId,
+                    PatientId = patient.Id,
+                    ClinicEzId = patient.ClinicEzId,
+                    TenantId = clinic.TenantId,
+                    ClinicId = clinic.Id,
+                    FirstName = patient.FirstName,
+                    MiddleName = patient.MiddleName,
+                    LastName = patient.LastName,
+                    Suffix = patient.Suffix,
+                    DateOfBirth = patient.DateOfBirth,
+                    VerifiedEmail = patient.Email,
+                    ContactNumber = patient.Mobile ?? patient.AltPhone,
+                    ConsentPrivacyPolicy = true,
+                    ConsentTermsAndConditions = true,
+                    ConsentDataSharing = true,
+                    RequestedAtUtc = now
+                });
+        }
 
-        await _membershipRepo.AddAsync(membership, cancellationToken);
         await _uow.SaveChangesAsync(cancellationToken);
-        return membership.Id;
+        return membershipId;
     }
 }

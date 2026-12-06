@@ -100,7 +100,8 @@ public sealed record UpdateClinicSettingsCommand(
     int? MaxAdvanceBookingDays = null,
     double? Latitude = null,
     double? Longitude = null,
-    bool ClearCoordinates = false) : IRequest<ClinicSettingsDto>;
+    bool ClearCoordinates = false,
+    bool? IsMembersOnly = null) : IRequest<ClinicSettingsDto>;
 
 public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateClinicSettingsCommand, ClinicSettingsDto>
 {
@@ -178,6 +179,7 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
         var prevMaxActiveBookings = settings.MaxActiveBookingsPerPatient;
         var prevMaxAdvanceBookingDays = settings.MaxAdvanceBookingDays;
         var prevIsJoinEnabled = settings.IsJoinEnabled;
+        var prevIsMembersOnly = settings.IsMembersOnly;
         var prevJoinCode = settings.JoinCode;
         var prevJoinCodeExpiresAt = settings.JoinCodeExpiresAt;
 
@@ -299,6 +301,9 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
 
         if (request.IsJoinEnabled.HasValue)
             settings.IsJoinEnabled = request.IsJoinEnabled.Value;
+
+        if (request.IsMembersOnly.HasValue)
+            settings.IsMembersOnly = request.IsMembersOnly.Value;
 
         if (request.ClearJoinCode || (request.JoinCode != null && string.IsNullOrWhiteSpace(request.JoinCode)))
         {
@@ -594,6 +599,7 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
 
         var joinGatingChanged =
             prevIsJoinEnabled != settings.IsJoinEnabled ||
+            prevIsMembersOnly != settings.IsMembersOnly ||
             !string.Equals(prevJoinCode, settings.JoinCode, StringComparison.Ordinal) ||
             prevJoinCodeExpiresAt != settings.JoinCodeExpiresAt;
 

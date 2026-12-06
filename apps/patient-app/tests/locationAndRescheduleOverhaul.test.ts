@@ -384,4 +384,201 @@ describe('Booking Location Filter, Double-Border Removal, Appointment Detail & R
       clinicDetailsNativeSrc.indexOf('getClinicDetail(patientId'),
     );
   });
+
+  test('7. Booking Draft Steps 1-4 apply selective sectional spacing while keeping choice cards bordered and rendering skeletons on slow networks', () => {
+    const flowSrc = readAppFile('components/booking/useBookingFlow.ts');
+    expect(flowSrc).toContain('isLoadingCapabilities');
+    expect(flowSrc).toContain('setIsLoadingCapabilities(true)');
+    expect(flowSrc).toContain('setIsLoadingCapabilities(false)');
+
+    const facCardSrc = readAppFile('components/booking/BookingFacilityCard.tsx');
+    expect(facCardSrc).toContain("variant = 'card'");
+    expect(facCardSrc).toContain('booking-facility-status-skeleton');
+
+    const locStepSrc = readAppFile('components/booking/BookingLocationStep.tsx');
+    expect(locStepSrc).toContain('booking-clinic-card-${item.id}');
+    expect(locStepSrc).toContain('variant="section"');
+    expect(locStepSrc).not.toContain('<Card padding="lg" testID="booking-facility-providers-preview"');
+    expect(locStepSrc).toContain('testID="booking-facility-providers-preview"');
+
+    const docStepSrc = readAppFile('components/booking/BookingDoctorStep.tsx');
+    expect(docStepSrc).toContain('testID="booking-any-provider-card"');
+    expect(docStepSrc).toContain('BookingDoctorCard');
+    expect(docStepSrc).toContain('variant="section"');
+    expect(docStepSrc).not.toContain('<Card\n      padding="md"\n      testID="booking-selected-location-banner"');
+    expect(docStepSrc).toContain('testID="booking-selected-location-banner"');
+
+    const selDocSrc = readAppFile('components/booking/BookingSelectedDoctorCard.tsx');
+    expect(selDocSrc).toContain('booking-selected-doctor-section');
+    expect(selDocSrc).not.toContain('<Card');
+
+    const slotGridSrc = readAppFile('components/booking/BookingSlotGrid.tsx');
+    expect(slotGridSrc).toContain('booking-slots-skeleton');
+    expect(slotGridSrc).not.toContain('Loading available slots...');
+
+    const slotStepSrc = readAppFile('components/booking/BookingSlotStep.tsx');
+    expect(slotStepSrc).toContain('booking-mode-toggle-skeleton');
+    expect(slotStepSrc).toContain('booking-date-strip-skeleton');
+    expect(slotStepSrc).toContain('isLoadingSlots={isLoadingSlots || isLoadingCapabilities}');
+    expect(slotStepSrc).not.toContain('booking-clinic-assigns-slot-card');
+
+    const revSumSrc = readAppFile('components/booking/BookingReviewSummaryCard.tsx');
+    expect(revSumSrc).toContain('booking-review-summary-section');
+    expect(revSumSrc).toContain('booking-review-duration-skeleton');
+    expect(revSumSrc).not.toContain('<Card');
+
+    const costSrc = readAppFile('components/booking/BookingCostBreakdownCard.tsx');
+    expect(costSrc).toContain('booking-cost-breakdown-section');
+    expect(costSrc).not.toContain('<Card');
+
+    const revStepSrc = readAppFile('components/booking/BookingReviewStep.tsx');
+    expect(revStepSrc).toContain('booking-visit-purpose-section');
+    expect(revStepSrc).toContain('booking-consent-reminders-card');
+    expect(revStepSrc).not.toContain('<Card padding="lg">');
+
+    const flowContentSrc = readAppFile('components/booking/BookingFlowContent.tsx');
+    expect(flowContentSrc).toContain('booking-flow-loading-skeleton');
+    expect(flowContentSrc).toContain('isLoadingCapabilities={flow.isLoadingCapabilities}');
+
+    const footerSrc = readAppFile('components/booking/BookingStickyFooter.tsx');
+    expect(footerSrc).toContain('booking-footer-summary-skeleton');
+    expect(footerSrc).toContain('booking-footer-clinic-assigns-note');
+    expect(footerSrc).toContain('isLoadingCapabilities');
+    expect(footerSrc).toContain('isLoadingSlots');
+  });
+
+  test('8. Shared BookingQuotaBanner enforces compact elevated layout across Steps 3-4 and ClinicDetails wires ClinicReceptionQrModal', () => {
+    const quotaSrc = readAppFile('components/booking/BookingQuotaBanner.tsx');
+    expect(quotaSrc).toContain('padding="sm"');
+    expect(quotaSrc).toContain('elevation="md"');
+    expect(quotaSrc).toContain('testID="booking-limit-banner"');
+    expect(quotaSrc).toContain('Booking Limit Reached');
+    expect(quotaSrc).toContain('Manage My Appointments');
+    expect(quotaSrc).not.toContain('Clinic Limit');
+    expect(quotaSrc).not.toContain('All Clinics');
+    expect(quotaSrc).not.toContain('borderTopWidth: sizes.borderWidth');
+    expect(quotaSrc).not.toContain('backgroundColor: colors.card');
+
+    const slotStepSrc = readAppFile('components/booking/BookingSlotStep.tsx');
+    const revStepSrc = readAppFile('components/booking/BookingReviewStep.tsx');
+    expect(slotStepSrc).not.toContain('<BookingQuotaBanner');
+    expect(revStepSrc).not.toContain('<BookingQuotaBanner');
+
+    const stickyFooterSrc = readAppFile('components/booking/BookingStickyFooter.tsx');
+    expect(stickyFooterSrc).toContain('booking-footer-quota-context');
+    expect(stickyFooterSrc).toContain('Booking Limit Reached');
+
+    const qrModalSrc = readAppFile('components/clinics/ClinicReceptionQrModal.tsx');
+    expect(qrModalSrc).toContain('parseReceptionQrPayload');
+    expect(qrModalSrc).toContain('parsePermanentClinicQrUrl');
+    expect(qrModalSrc).toContain('scannerModalTitle');
+    expect(qrModalSrc).toContain('testID="clinic-reception-qr-modal"');
+    expect(qrModalSrc).not.toContain('reception-qr-payload-input');
+    expect(qrModalSrc).not.toContain('Unlock from QR');
+    expect(qrModalSrc).toContain('submitScannedPayload(rawValue)');
+    expect(qrModalSrc).toContain('testID="reception-qr-passcode-step"');
+    expect(qrModalSrc).toContain('testID="reception-qr-passcode-input"');
+
+    for (const screenPath of [
+      'navigation/screens/ClinicDetails.screen.web.tsx',
+      'navigation/screens/ClinicDetails.screen.tsx',
+    ]) {
+      const src = readAppFile(screenPath);
+      expect(src).toContain('<ClinicReceptionQrModal');
+      expect(src).toContain('onScanQr={() => setShowQrModal(true)}');
+      expect(src).toContain('handleUnlockWithJoinCode');
+    }
+
+    const selectedDoctorSrc = readAppFile('components/booking/BookingSelectedDoctorCard.tsx');
+    expect(selectedDoctorSrc).toContain('testID="booking-any-provider-avatar"');
+    expect(selectedDoctorSrc).toContain('useBreakpoint');
+    expect(selectedDoctorSrc).not.toContain('iconRight="arrowLeftRight"');
+    expect(selectedDoctorSrc).toContain('name="users"');
+    expect(selectedDoctorSrc).not.toContain('name="stethoscope"');
+    expect(selectedDoctorSrc).toContain('variant="ghost"');
+    expect(selectedDoctorSrc).not.toContain('label="Flexible"');
+
+    const dateStripSrc = readAppFile('components/booking/BookingDateStrip.tsx');
+    const slotGridUiSrc = readAppFile('components/booking/BookingSlotGrid.tsx');
+    expect(dateStripSrc).not.toContain('variant="h3"');
+    expect(slotGridUiSrc).not.toContain('variant="h3"');
+
+    const inputSrc = readAppFile('components/ui/Input.tsx');
+    expect(inputSrc).toContain('typography.small');
+    expect(inputSrc).toContain('typography.body');
+
+    const revStepUiSrc = readAppFile('components/booking/BookingReviewStep.tsx');
+    expect(revStepUiSrc).toContain('size="sm"');
+    const reschedUiSrc = readAppFile('navigation/screens/appointments/Reschedule.screen.tsx');
+    expect(reschedUiSrc).toContain('size="sm"');
+
+    const locStepUiSrc = readAppFile('components/booking/BookingLocationStep.tsx');
+    const docStepUiSrc = readAppFile('components/booking/BookingDoctorStep.tsx');
+    expect(locStepUiSrc).toContain('size="xs"');
+    expect(docStepUiSrc).toContain('size="xs"');
+  });
+
+  test('10. Booking UI polish regressions: slot grid growth, users icon/ghost Change buttons, brief join subtitle, auto QR scanner, org section spacing, and translucent waiting room banner + back fallback', () => {
+    const revSumSrc = readAppFile('components/booking/BookingReviewSummaryCard.tsx');
+    expect(revSumSrc).toContain('testID="booking-review-any-provider-avatar"');
+    expect(revSumSrc).toContain('name="users"');
+    expect(revSumSrc).toContain('variant="ghost"');
+
+    const slotGridSrc = readAppFile('components/booking/BookingSlotGrid.tsx');
+    expect(slotGridSrc).toContain('flexGrow: 1');
+    expect(slotGridSrc).not.toContain("width: '48.2%'");
+
+    const joinModalSrc = readAppFile('components/clinics/ClinicJoinCodeModal.tsx');
+    const gatedStringsSrc = readAppFile('constants/gatedCatalogStrings.ts');
+    expect(gatedStringsSrc).toContain("subtitle: 'Enter the front desk join passcode to unlock services and booking.'");
+    expect(joinModalSrc).toContain('subtitle={GATED_CATALOG_STRINGS.modal.subtitle}');
+
+    const qrModalSrc = readAppFile('components/clinics/ClinicReceptionQrModal.tsx');
+    expect(qrModalSrc).toContain('void handleStartCamera();');
+    expect(qrModalSrc).toContain('label="Upload QR Image"');
+    expect(qrModalSrc).toContain('variant="ghost"');
+
+    const orgSectionsSrc = readAppFile('components/organizations/OrganizationDetailSections.tsx');
+    expect(orgSectionsSrc).not.toContain('label="Members Only"');
+    expect(orgSectionsSrc).toContain('Shared Profile Info');
+    expect(orgSectionsSrc).not.toContain('title="Info Shared When Joining"');
+
+    const waitingRoomSrc = readAppFile('navigation/screens/teleconsult/TeleconsultWaitingRoom.screen.tsx');
+    expect(waitingRoomSrc).toContain('ce.backdropScrim');
+    expect(waitingRoomSrc).toContain('ce.glassPillBorder');
+    expect(waitingRoomSrc).not.toContain('waiting-room-payment-gate-banner');
+    expect(waitingRoomSrc).toContain('navigation.canGoBack()');
+    expect(waitingRoomSrc).toContain("'AppointmentDetailScreen'");
+    expect(waitingRoomSrc).toContain("'AppointmentsScreen'");
+    expect(waitingRoomSrc).toContain('zIndex: 30');
+  });
+
+  test('9. parsePermanentClinicQrUrl recognizes permanent placard URLs without codes and ignores legacy code links', async () => {
+    const { parsePermanentClinicQrUrl, parseReceptionQrPayload } = await import(
+      '../utils/receptionQrParser'
+    );
+
+    const perm = parsePermanentClinicQrUrl(
+      'https://portal.clinicez.com/join/demo-health/summit-wellness'
+    );
+    expect(perm).toEqual({
+      tenantSlug: 'demo-health',
+      facilitySlug: 'summit-wellness',
+    });
+    expect(
+      parseReceptionQrPayload('https://portal.clinicez.com/join/demo-health/summit-wellness')
+    ).toBeNull();
+
+    // Legacy ?code= link is handled by parseReceptionQrPayload, not parsePermanentClinicQrUrl
+    expect(
+      parsePermanentClinicQrUrl(
+        'https://portal.clinicez.com/join/demo-health/summit-wellness?code=SUMM-2026VIP'
+      )
+    ).toBeNull();
+    expect(
+      parseReceptionQrPayload(
+        'https://portal.clinicez.com/join/demo-health/summit-wellness?code=SUMM-2026VIP'
+      )?.joinCode
+    ).toBe('SUMM-2026VIP');
+  });
 });

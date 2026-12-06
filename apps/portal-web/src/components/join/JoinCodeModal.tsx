@@ -7,6 +7,7 @@ import { publicRoutes } from "@shared/safe";
 interface JoinCodeModalProps {
   isOpen: boolean;
   onUnlock: (code: string) => void;
+  onVerifyCode?: (code: string) => Promise<{ ok: boolean; error?: string }>;
   facilityName: string;
   isJoinEnabled?: boolean;
   expiresAt?: string | null;
@@ -15,19 +16,22 @@ interface JoinCodeModalProps {
 export function JoinCodeModal({
   isOpen,
   onUnlock,
+  onVerifyCode,
   facilityName,
   isJoinEnabled = true,
   expiresAt,
 }: JoinCodeModalProps) {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
 
   if (!isOpen) return null;
 
   const isExpired = expiresAt ? new Date(expiresAt) < new Date() : false;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isVerifying) return;
     setError(null);
 
     if (!isJoinEnabled) {
@@ -49,6 +53,19 @@ export function JoinCodeModal({
     if (!publicRoutes.isValidJoinCode(cleanCode)) {
       setError("Enter a valid clinic join code (e.g. 45F9-LF9ZS5LT or CLINIC2026).");
       return;
+    }
+
+    if (onVerifyCode) {
+      setIsVerifying(true);
+      try {
+        const verification = await onVerifyCode(cleanCode);
+        if (!verification.ok) {
+          setError(verification.error || "Invalid clinic join code. Please ask clinic reception for today's code.");
+          return;
+        }
+      } finally {
+        setIsVerifying(false);
+      }
     }
 
     onUnlock(cleanCode);
@@ -102,9 +119,10 @@ export function JoinCodeModal({
           <div className="pt-2">
             <button
               type="submit"
-              className="w-full py-3 px-4 rounded-xl bg-primary hover:bg-primary/90 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
+              disabled={isVerifying}
+              className="w-full py-3 px-4 rounded-xl bg-primary hover:bg-primary/90 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
             >
-              <span>Unlock Intake Form</span>
+              <span>{isVerifying ? "Verifying Join Code..." : "Unlock Intake Form"}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

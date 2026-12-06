@@ -153,11 +153,11 @@ public class Tier3_TeleconsultCrossFeatureInteractionTests
         apt.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Prepaid);
         apt.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
 
-        // Step 4: F8 - Staff switches policy to Exempt after seeing badge
-        var switchResult = PaymentPolicySwitchEngine.SwitchPolicy(apt, "Exempt", invoices);
-        switchResult.NewPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
-        switchResult.UpdatedStatus.Should().Be(TeleconsultPaymentStatus.Exempt);
-        apt.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Exempt);
+        // Step 4: F8 - Staff switches policy to Postpaid (strictly Prepaid | Postpaid)
+        var switchResult = PaymentPolicySwitchEngine.SwitchPolicy(apt, "Postpaid", invoices);
+        switchResult.NewPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
+        switchResult.UpdatedStatus.Should().Be(TeleconsultPaymentStatus.Pending);
+        apt.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
 
         // Step 5: F9 - Join call proceeds without prepayment lock
         var joinResult = MediaSignalingEngine.JoinCall(

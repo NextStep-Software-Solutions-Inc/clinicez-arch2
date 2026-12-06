@@ -10,32 +10,43 @@ import { theme } from '../../../constants/theme';
 export interface QrPosterSpecimenCardProps {
   facilityTitle: string;
   isEnabled: boolean;
+  isMembersOnly?: boolean;
   hasPasscode: boolean;
   joinCode: string;
   destinationUrl: string;
   qrTotalSize: number;
   qrPathData: string;
   copied: boolean;
+  copiedPasscode?: boolean;
   printing: boolean;
   isDesktop: boolean;
   onCopyUrl: () => void;
+  onCopyPasscode?: () => void;
   onPrintPlacard: () => void;
 }
 
 export default function QrPosterSpecimenCard({
   facilityTitle,
   isEnabled,
+  isMembersOnly = false,
   hasPasscode,
   joinCode,
   destinationUrl,
   qrTotalSize,
   qrPathData,
   copied,
+  copiedPasscode = false,
   printing,
   isDesktop,
   onCopyUrl,
+  onCopyPasscode,
   onPrintPlacard,
 }: QrPosterSpecimenCardProps) {
+  const badgeLabel = isMembersOnly
+    ? 'Members Only'
+    : hasPasscode
+      ? 'Passcode Protected'
+      : 'Open Walk-In Link';
   return (
     <View style={[styles.specimenColumn, isDesktop && styles.specimenColumnDesktop]}>
       <View style={[styles.specimenCard, !isEnabled && styles.dimmed]}>
@@ -51,8 +62,8 @@ export default function QrPosterSpecimenCard({
             </ThemedText>
           </View>
           <Badge
-            label={hasPasscode ? 'Passcode Protected' : 'Open Walk-In Link'}
-            variant={hasPasscode ? 'primary' : 'neutral'}
+            label={badgeLabel}
+            variant={isMembersOnly || hasPasscode ? 'primary' : 'neutral'}
             size="sm"
           />
         </View>
@@ -83,24 +94,41 @@ export default function QrPosterSpecimenCard({
 
         <View style={styles.passcodeSummaryPill}>
           <Icon
-            name={hasPasscode ? 'key' : 'globe'}
+            name={hasPasscode || isMembersOnly ? 'key' : 'globe'}
             size={theme.sizes.iconSm}
-            color={hasPasscode ? theme.colors.primary : theme.colors.textMuted}
+            color={hasPasscode || isMembersOnly ? theme.colors.primary : theme.colors.textMuted}
           />
           <ThemedText variant="caption" color={theme.colors.textSecondary}>
-            {hasPasscode ? 'Passcode:' : 'Check-In:'}
+            {hasPasscode ? 'Staff Passcode:' : isMembersOnly ? 'Members-Only:' : 'Check-In:'}
           </ThemedText>
           <ThemedText
             variant="captionBold"
-            color={hasPasscode ? theme.colors.primaryDark : theme.colors.text}
+            color={hasPasscode || isMembersOnly ? theme.colors.primaryDark : theme.colors.text}
           >
-            {hasPasscode ? joinCode.trim() : 'No Passcode Needed'}
+            {hasPasscode ? joinCode.trim() : isMembersOnly ? 'Passcode Needed' : 'No Passcode Needed'}
           </ThemedText>
+          {hasPasscode && onCopyPasscode ? (
+            <Button
+              icon={copiedPasscode ? 'check' : 'copy'}
+              iconOnly
+              variant={copiedPasscode ? 'successOutline' : 'ghost'}
+              size="sm"
+              accessibilityLabel={copiedPasscode ? 'Copied passcode!' : 'Copy Passcode'}
+              tooltip={copiedPasscode ? 'Copied!' : 'Copy Passcode'}
+              onPress={onCopyPasscode}
+            />
+          ) : null}
         </View>
+
+        <ThemedText variant="caption" color={theme.colors.textMuted} style={styles.posterRotationNote}>
+          {hasPasscode || isMembersOnly
+            ? 'Permanent QR — rotating the passcode never requires reprinting your poster.'
+            : 'Permanent QR — share at reception or print for walk-in self-registration.'}
+        </ThemedText>
 
         <View style={styles.specimenUrlSection}>
           <ThemedText variant="captionBold" color={theme.colors.textSecondary}>
-            Registration Link
+            Permanent Clinic Link
           </ThemedText>
           <View style={styles.urlBox}>
             <ThemedText variant="caption" style={styles.urlText} numberOfLines={2}>
@@ -239,5 +267,8 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 160,
     gap: 2,
+  },
+  posterRotationNote: {
+    textAlign: 'center',
   },
 });

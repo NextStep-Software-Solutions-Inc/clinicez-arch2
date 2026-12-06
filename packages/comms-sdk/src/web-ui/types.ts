@@ -89,13 +89,9 @@ export interface WebCallWaitingRoomProps {
   clinicianName: string;
   clinicName?: string;
   scheduledTime: string;
-  paymentPolicy: 'Prepaid' | 'Postpaid' | 'Exempt';
-  paymentStatus: 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden';
-  hasActiveYakapEnlistment?: boolean;
-  isYakapExempt?: boolean;
-  onChangePaymentPolicy?: (policy: 'Prepaid' | 'Postpaid' | 'Exempt') => Promise<void>;
-  onStaffPaymentOverride?: (reasonNote: string) => Promise<void>;
-  onEmergencyPaymentOverride?: (reason: string) => Promise<void>;
+  paymentPolicy: 'Prepaid' | 'Postpaid';
+  paymentStatus: 'Unpaid' | 'Paid' | 'Overridden';
+  onChangePaymentPolicy?: (policy: 'Prepaid' | 'Postpaid') => Promise<void>;
   isReadyToAdmit: boolean;
   recordingConsentStatus: 'Pending' | 'Approved' | 'Rejected' | 'Disabled';
   onAdmitPatient?: () => Promise<void>;
@@ -118,7 +114,6 @@ export interface WebCallWaitingRoomProps {
   renderPatientVisitCard?: (context: {
     clinicianName: string;
     scheduledTime: string;
-    isPrepaidBlocked: boolean;
     isReadyToAdmit: boolean;
     videoServerUnavailable: boolean;
     isRetryingVideoServer: boolean;

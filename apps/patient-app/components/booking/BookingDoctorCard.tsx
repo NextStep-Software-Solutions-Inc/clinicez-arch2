@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import {
   formatAvailabilitySummary,
   resolveDefaultAffiliation,
@@ -39,6 +40,7 @@ function BookingDoctorCardComponent({
   onSelectClinic,
 }: BookingDoctorCardProps) {
   const { colors, radii, shadows, sizes, spacing } = useAppTheme();
+  const { isCompact } = useBreakpoint();
   const affiliations = resolveDoctorAffiliations(doctor);
   const activeAffiliation = isSelected
     ? resolveDefaultAffiliation(doctor, selectedClinicId)
@@ -79,8 +81,8 @@ function BookingDoctorCardComponent({
                   ? colors.borderDark
                   : colors.border,
               borderWidth: isSelected ? 1.5 : sizes.borderWidth,
-              borderRadius: radii.xl,
-              padding: spacing.lg,
+              borderRadius: isCompact ? radii.lg : radii.xl,
+              padding: isCompact ? spacing.md : spacing.md + spacing.xxs,
               opacity: s.pressed ? 0.92 : 1,
             },
             shadows.sm,
@@ -94,21 +96,34 @@ function BookingDoctorCardComponent({
           ];
         }}
       >
-        <View style={[styles.headerRow, { gap: spacing.md }]}>
-          <SquircleThumb name={displayName} logoUrl={doctor.avatarUrl} size={52} />
+        <View style={[styles.headerRow, { gap: isCompact ? spacing.sm + spacing.xxs : spacing.md }]}>
+          <SquircleThumb
+            name={displayName}
+            logoUrl={doctor.avatarUrl}
+            size={isCompact ? 40 : 44}
+            iconStrokeWidth={1.5}
+            textVariant="smallMedium"
+          />
 
           <View style={styles.infoCol}>
             <View style={[styles.nameRow, { gap: spacing.xs }]}>
-              <ThemedText variant="h3" color="text" truncate style={styles.flexShrink}>
+              <ThemedText
+                variant="bodyMedium"
+                compact={isCompact}
+                color="text"
+                truncate
+                style={styles.flexShrink}
+              >
                 {displayName}
               </ThemedText>
               {doctor.isVerified ? (
-                <AppIcon name="badgeCheck" size={sizes.iconSm} color="primary" />
+                <AppIcon name="badgeCheck" size={14} strokeWidth={1.6} color="primary" />
               ) : null}
             </View>
 
             <ThemedText
-              variant="smallBold"
+              variant="small"
+              compact={isCompact}
               color={isSelected ? 'primaryText' : 'textSecondary'}
               truncate
               style={{ marginTop: spacing.xxs }}
@@ -135,7 +150,7 @@ function BookingDoctorCardComponent({
             ]}
           >
             {isSelected ? (
-              <AppIcon name="check" size={13} color="onPrimary" strokeWidth={2.5} />
+              <AppIcon name="check" size={12} color="onPrimary" strokeWidth={2} />
             ) : null}
           </View>
         </View>
@@ -143,10 +158,11 @@ function BookingDoctorCardComponent({
         <View style={[styles.metaRow, { marginTop: spacing.sm, gap: spacing.xs }]}>
           <AppIcon
             name="building"
-            size={14}
+            size={12}
+            strokeWidth={1.5}
             color="textMuted"
           />
-          <ThemedText variant="small" color="textSecondary" truncate style={styles.flexOne}>
+          <ThemedText variant="caption" color="textSecondary" truncate style={styles.flexOne}>
             {locationLabel}
           </ThemedText>
         </View>
@@ -159,7 +175,7 @@ function BookingDoctorCardComponent({
 
         {affiliations.length > 1 ? (
           <View style={{ marginTop: spacing.sm, gap: spacing.xs }}>
-            <ThemedText variant="captionBold" color="textSecondary">
+            <ThemedText variant="captionMedium" color="textSecondary">
               Clinic locations ({affiliations.length})
             </ThemedText>
             <View style={[styles.wrapRow, { gap: spacing.xs }]}>
@@ -188,7 +204,7 @@ function BookingDoctorCardComponent({
                     ]}
                   >
                     <ThemedText
-                      variant="captionBold"
+                      variant="captionMedium"
                       color={isChecked ? 'primaryText' : 'text'}
                       truncate
                     >
@@ -196,7 +212,7 @@ function BookingDoctorCardComponent({
                     </ThemedText>
                     {!aff.supportsAppointments ? (
                       <ThemedText
-                        variant="captionBold"
+                        variant="captionMedium"
                         color="warningText"
                         style={{ marginLeft: spacing.xs }}
                       >
@@ -210,11 +226,11 @@ function BookingDoctorCardComponent({
           </View>
         ) : null}
 
-        <View style={[styles.wrapRow, { marginTop: spacing.md, gap: spacing.xs }]}>
+        <View style={[styles.wrapRow, { marginTop: spacing.sm + spacing.xxs, gap: spacing.xs }]}>
           {isMembersOnlyLocked ? (
             <Badge
               label={restriction.membershipStatus === 'Pending' ? 'Membership Pending' : 'Members Only'}
-              icon={restriction.membershipStatus === 'Pending' ? 'clock' : 'lock'}
+              icon={restriction.membershipStatus === 'Pending' ? 'clock' : undefined}
               tone="warning"
               size="sm"
             />

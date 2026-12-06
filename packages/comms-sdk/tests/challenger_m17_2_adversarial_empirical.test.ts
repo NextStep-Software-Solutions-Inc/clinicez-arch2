@@ -53,10 +53,10 @@ describe('Milestone M17 Challenger 2: Adversarial & Empirical Verification (R7.3
       );
       const content = fs.readFileSync(modalPath, 'utf-8');
 
-      // The PhilHealth Yakap badge must be strictly gated behind !isTeleconsult
+      // The PhilHealth Yakap badge must be strictly gated behind !isTeleconsult and omit YAKAP payment exemptions
       expect(content).toContain('{!isTeleconsult && isYakap ? (');
-      expect(content).toContain('isYakapExempt: false,');
-      expect(content).toContain('hasActiveYakapEnlistment: false,');
+      expect(content).not.toContain('isYakapExempt');
+      expect(content).not.toContain('hasActiveYakapEnlistment');
     });
 
     it('1.4: ScheduleVisitModal.tsx contains NO active YAKAP banner in teleconsultation modality', () => {

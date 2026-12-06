@@ -327,34 +327,44 @@ export function ConsentToggleRow({
         : {})}
       style={(s) => {
         const state = s as { pressed: boolean; hovered?: boolean; focused?: boolean };
+        const pressed = state.pressed;
+        const hovered = Boolean(state.hovered);
         return [
           styles.consentRow,
           {
             borderColor: value
               ? colors.primary
-              : state.hovered
-                ? colors.borderDark
-                : colors.border,
-            backgroundColor: value ? colors.primarySubtle : colors.surface,
+              : pressed
+                ? colors.primary
+                : hovered
+                  ? colors.borderDark
+                  : colors.border,
+            backgroundColor: value
+              ? hovered || pressed
+                ? colors.primaryLight
+                : colors.primarySubtle
+              : pressed
+                ? colors.surfaceHighlight
+                : hovered
+                  ? colors.surfaceSubtle
+                  : colors.surface,
             borderRadius: radii.md,
             borderWidth: value ? 1.5 : sizes.borderWidth,
             paddingHorizontal: spacing.md,
             paddingVertical: spacing.sm + spacing.xxs,
             gap: spacing.sm,
-            opacity: state.pressed ? 0.85 : 1,
+            transform: pressed ? [{ scale: 0.992 }] : undefined,
           },
           Platform.OS === 'web'
             ? ({
                 cursor: 'pointer',
-                transition: 'background-color 120ms ease, border-color 120ms ease',
+                outlineStyle: 'none',
+                transition: 'background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 100ms ease',
               } as unknown as ViewStyle)
             : null,
-          Platform.OS === 'web' && state.focused
+          Platform.OS === 'web' && state.focused && !pressed
             ? ({
-                outlineColor: colors.focusRing,
-                outlineWidth: 2,
-                outlineOffset: 2,
-                outlineStyle: 'solid',
+                boxShadow: `0 0 0 3px ${colors.primaryLight}`,
               } as unknown as ViewStyle)
             : null,
         ];

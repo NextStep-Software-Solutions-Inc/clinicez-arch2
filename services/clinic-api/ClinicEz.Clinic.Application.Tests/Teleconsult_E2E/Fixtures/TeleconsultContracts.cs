@@ -61,11 +61,10 @@ public static class TeleconsultContracts
     {
         public const string Prepaid = "Prepaid";
         public const string Postpaid = "Postpaid";
-        public const string Exempt = "Exempt";
 
         public static readonly HashSet<string> ValidPolicies = new(StringComparer.OrdinalIgnoreCase)
         {
-            Prepaid, Postpaid, Exempt
+            Prepaid, Postpaid
         };
     }
 

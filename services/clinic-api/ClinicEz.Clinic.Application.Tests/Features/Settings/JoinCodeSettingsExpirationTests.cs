@@ -222,6 +222,7 @@ public class JoinCodeSettingsExpirationTests
             JoinCode = "45F9-LF9ZS5LT",
             JoinCodeExpiresAt = DateTime.UtcNow.AddDays(1),
             IsJoinEnabled = true,
+            IsMembersOnly = true,
             IsWorkspaceEligible = true,
             IsDirectoryPublished = true,
             PlatformVerificationStatus = PlatformVerificationStatus.Verified,
@@ -253,5 +254,55 @@ public class JoinCodeSettingsExpirationTests
         snapshot.JoinCode.Should().Be("45F9-LF9ZS5LT");
         snapshot.JoinCodeExpiresAtUtc.Should().Be(newExpiry);
         snapshot.IsJoinGated.Should().BeTrue();
+    }
+
+    [Fact]
+    public void DirectorySnapshotBuilder_DecouplesWalkInQrFromMembersOnlyAccessPolicy()
+    {
+        // Case 1: Walk-In QR disabled + MembersOnly true -> stays gated in Patient App!
+        var membersOnlyPausedQr = new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _testTenantId,
+            ClinicId = _testClinicId,
+            ClinicName = "Summit Institutional Wellness Clinic",
+            IsJoinEnabled = false,
+            IsMembersOnly = true,
+            JoinCode = "SUMM-2026VIP",
+            IsWorkspaceEligible = true,
+            IsDirectoryPublished = true,
+            PlatformVerificationStatus = PlatformVerificationStatus.Verified,
+        };
+
+        var gatedSnapshot = ClinicDirectorySnapshotBuilder.BuildFacilityDirectoryEvent(
+            membersOnlyPausedQr,
+            Array.Empty<StaffMember>(),
+            Array.Empty<ServiceItem>(),
+            Array.Empty<DoctorScheduleTemplate>());
+        gatedSnapshot.IsJoinGated.Should().BeTrue();
+        gatedSnapshot.JoinCode.Should().Be("SUMM-2026VIP");
+
+        // Case 2: Walk-In QR enabled + JoinCode anti-spam set + MembersOnly false -> stays Open in Patient App!
+        var openClinicWithQrPasscode = new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _testTenantId,
+            ClinicId = _testClinicId,
+            ClinicName = "Open Walk-In Passcode Clinic",
+            IsJoinEnabled = true,
+            IsMembersOnly = false,
+            JoinCode = "WALK-SPAM99",
+            IsWorkspaceEligible = true,
+            IsDirectoryPublished = true,
+            PlatformVerificationStatus = PlatformVerificationStatus.Verified,
+        };
+
+        var openSnapshot = ClinicDirectorySnapshotBuilder.BuildFacilityDirectoryEvent(
+            openClinicWithQrPasscode,
+            Array.Empty<StaffMember>(),
+            Array.Empty<ServiceItem>(),
+            Array.Empty<DoctorScheduleTemplate>());
+        openSnapshot.IsJoinGated.Should().BeFalse();
+        openSnapshot.JoinCode.Should().BeNull();
     }
 }

@@ -297,7 +297,7 @@ mock.module('@clinicez/comms-sdk/react', () => ({
   useCallSession: (_callId: string, opts: any) => ({
     status: mockCallStatus,
     roomName: 'room-1',
-    paymentState: opts?.initialPaymentState ?? { policy: 'Exempt', status: 'Exempt', canAdmit: true, isYakapExempt: true },
+    paymentState: opts?.initialPaymentState ?? { policy: 'Postpaid', status: 'Unpaid', canAdmit: true },
     recordingState: {
       isRecording: false,
       consentStatus: 'none',

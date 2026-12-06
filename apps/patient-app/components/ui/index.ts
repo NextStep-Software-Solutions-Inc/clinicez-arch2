@@ -5,7 +5,7 @@ export { default as CollapsibleHeader, type CollapsibleHeaderProps } from './Col
 export { default as SearchBar, type SearchBarProps, type SearchBarVariant, type SearchBarSize } from './SearchBar';
 export { default as Input, type InputProps, type InputVariant, type InputSize } from './Input';
 export { default as Chip, type ChipProps, type ChipVariant, type ChipTone, type ChipSize } from './Chip';
-export { default as FilterChipBar, type FilterChipBarProps, type FilterChipItem } from './FilterChipBar';
+export { default as FilterChipBar, type FilterChipBarProps, type FilterChipBarSize, type FilterChipItem } from './FilterChipBar';
 export { default as Badge, useBadgeColors, type BadgeProps, type BadgeTone } from './Badge';
 export { default as Card, type CardProps } from './Card';
 export { default as EmptyState, type EmptyStateProps } from './EmptyState';

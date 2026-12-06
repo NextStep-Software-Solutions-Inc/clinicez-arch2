@@ -412,10 +412,12 @@ export default function AppointmentDetailScreen({ route }: Props) {
     .join(' • ');
 
   const isVirtualAppointment = isTelehealthAppointment(item);
-  const isYakapExempt =
-    item.teleconsultPaymentPolicy === 'Exempt' ||
-    item.teleconsultPaymentStatus === 'Exempt' ||
-    item.paymentStatus === 'waived';
+  const normalizedTeleconsultPolicy =
+    item.teleconsultPaymentPolicy === 'Postpaid' || item.teleconsultPaymentPolicy === 'Exempt'
+      ? 'Postpaid'
+      : item.teleconsultPaymentPolicy === 'Prepaid'
+        ? 'Prepaid'
+        : null;
 
   const handleShareAppointment = async () => {
     const shareMessage = [
@@ -584,13 +586,13 @@ export default function AppointmentDetailScreen({ route }: Props) {
   const hasRealBilling =
     item.invoiceAmount != null ||
     item.paymentStatus != null ||
-    (isVirtualAppointment && Boolean(item.teleconsultPaymentPolicy));
+    (isVirtualAppointment && Boolean(normalizedTeleconsultPolicy));
 
   const billingTitle =
     item.invoiceAmount != null
       ? `${item.currency ?? 'PHP'} ${item.invoiceAmount.toFixed(2)}`
-      : isVirtualAppointment && item.teleconsultPaymentPolicy
-        ? `${item.teleconsultPaymentPolicy} Teleconsultation`
+      : isVirtualAppointment && normalizedTeleconsultPolicy
+        ? `${normalizedTeleconsultPolicy} Teleconsultation`
         : 'Payment Status';
 
   const billingStatusLabel =
@@ -792,17 +794,13 @@ export default function AppointmentDetailScreen({ route }: Props) {
                 scheduledTime: isTimeSlotUnassigned
                   ? `${dateLabel} (Time TBD)`
                   : `${dateLabel} ${timeLabel}`,
-                paymentPolicy:
-                  (item.teleconsultPaymentPolicy as 'Prepaid' | 'Postpaid' | 'Exempt' | undefined) ?? 'Prepaid',
+                paymentPolicy: normalizedTeleconsultPolicy ?? 'Prepaid',
                 paymentStatus:
                   item.teleconsultPaymentStatus === 'Paid'
                     ? 'Paid'
-                    : item.teleconsultPaymentStatus === 'Exempt'
-                      ? 'Exempt'
-                      : item.teleconsultPaymentStatus === 'Overridden'
-                        ? 'Overridden'
-                        : 'Unpaid',
-                isYakapExempt,
+                    : item.teleconsultPaymentStatus === 'Overridden'
+                      ? 'Overridden'
+                      : 'Unpaid',
               },
             })
           }
@@ -941,7 +939,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
                 variant="outline"
                 size="md"
                 shape="pill"
-                icon="cornerUpRight"
+                icon="navigation"
                 fullWidth
                 accessibilityLabel="Get Directions to Clinic"
                 onPress={handleGetDirections}

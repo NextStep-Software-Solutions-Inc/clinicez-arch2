@@ -107,7 +107,8 @@ public sealed record ClinicSettingsDto(
     int MaxActiveBookingsPerPatient = 2,
     int MaxAdvanceBookingDays = 30,
     double? Latitude = null,
-    double? Longitude = null)
+    double? Longitude = null,
+    bool IsMembersOnly = false)
 {
     public static ClinicSettingsDto FromEntity(FacilitySettings settings, bool isWorkspaceTeleconsultEntitled = false) => new(
         settings.Id,
@@ -190,7 +191,9 @@ public sealed record ClinicSettingsDto(
         TeleconsultRecordingPolicy: settings.TeleconsultRecordingPolicy ?? "Disabled",
         TeleconsultRecordingRetentionDays: settings.TeleconsultRecordingRetentionDays,
         TeleconsultRecordingConsentRequired: settings.TeleconsultRecordingConsentRequired,
-        TeleconsultPaymentPolicy: Enum.TryParse<TeleconsultPaymentPolicy>(settings.TeleconsultPaymentPolicy, true, out var pol) ? pol : TeleconsultPaymentPolicy.Prepaid,
+        TeleconsultPaymentPolicy: string.Equals(settings.TeleconsultPaymentPolicy, "Exempt", StringComparison.OrdinalIgnoreCase)
+            ? TeleconsultPaymentPolicy.Postpaid
+            : (Enum.TryParse<TeleconsultPaymentPolicy>(settings.TeleconsultPaymentPolicy, true, out var pol) ? pol : TeleconsultPaymentPolicy.Prepaid),
         TeleconsultDefaultFee: settings.TeleconsultDefaultFee,
         EnableTeleconsultation: settings.EnableTeleconsultation,
         IsWorkspaceTeleconsultEntitled: isWorkspaceTeleconsultEntitled,
@@ -211,5 +214,6 @@ public sealed record ClinicSettingsDto(
         MaxActiveBookingsPerPatient: settings.MaxActiveBookingsPerPatient,
         MaxAdvanceBookingDays: settings.MaxAdvanceBookingDays,
         Latitude: settings.Latitude,
-        Longitude: settings.Longitude);
+        Longitude: settings.Longitude,
+        IsMembersOnly: settings.IsMembersOnly);
 }

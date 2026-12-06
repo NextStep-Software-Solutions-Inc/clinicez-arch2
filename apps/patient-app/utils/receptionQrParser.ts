@@ -7,6 +7,11 @@ export interface ParsedReceptionQr {
   tenantSlug?: string;
 }
 
+export interface PermanentClinicQrTarget {
+  tenantSlug: string;
+  facilitySlug: string;
+}
+
 /**
  * Parses raw barcode content from physical ClinicEZ reception placards and digital join links.
  * Drops URL path-segment scanning and 6-character restrictions.
@@ -88,6 +93,35 @@ export function parseReceptionQrPayload(rawPayload: string): ParsedReceptionQr |
   }
 
   return null;
+}
+
+/**
+ * Parses a permanent reception placard URL (`/join/{tenantSlug}/{facilitySlug}` without an embedded `?code=`)
+ * so Patient App can identify the clinic first and prompt the patient for today's rotating Join Code.
+ */
+export function parsePermanentClinicQrUrl(rawPayload: string): PermanentClinicQrTarget | null {
+  if (!rawPayload || typeof rawPayload !== 'string') return null;
+  const trimmed = rawPayload.trim();
+  if (!trimmed) return null;
+
+  try {
+    const url = new URL(trimmed);
+    const protocol = url.protocol.toLowerCase();
+    if (protocol !== 'http:' && protocol !== 'https:') return null;
+    if (url.searchParams.get('code') || url.searchParams.get('joinCode')) return null;
+
+    const segments = url.pathname.split('/').filter(Boolean);
+    const joinIndex = segments.findIndex((s) => s.toLowerCase() === 'join');
+    if (joinIndex === -1 || segments.length < joinIndex + 3) return null;
+
+    const tenantSlug = decodeURIComponent(segments[joinIndex + 1] ?? '').trim().toLowerCase();
+    const facilitySlug = decodeURIComponent(segments[joinIndex + 2] ?? '').trim().toLowerCase();
+    if (!tenantSlug || !facilitySlug) return null;
+
+    return { tenantSlug, facilitySlug };
+  } catch {
+    return null;
+  }
 }
 
 /**

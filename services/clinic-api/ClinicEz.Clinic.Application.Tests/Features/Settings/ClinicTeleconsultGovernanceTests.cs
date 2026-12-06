@@ -328,8 +328,8 @@ public class ClinicTeleconsultGovernanceTests
             ScheduledAt = DateTime.UtcNow,
             AppointmentType = AppointmentType.Teleconsult,
             CallId = Guid.NewGuid(),
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-            PaymentStatus = TeleconsultPaymentStatus.Exempt
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentStatus = TeleconsultPaymentStatus.Pending
         };
         await aptRepo.AddAsync(apt);
         await uow.SaveChangesAsync();
@@ -379,8 +379,8 @@ public class ClinicTeleconsultGovernanceTests
             AppointmentType = AppointmentType.Teleconsult,
             CallId = Guid.NewGuid(),
             AdmittedAtUtc = DateTime.UtcNow,
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-            PaymentStatus = TeleconsultPaymentStatus.Exempt
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentStatus = TeleconsultPaymentStatus.Pending
         };
         await aptRepo.AddAsync(apt);
         await uow.SaveChangesAsync();
@@ -781,8 +781,8 @@ public class ClinicTeleconsultGovernanceTests
             AppointmentType = AppointmentType.Teleconsult,
             CallId = Guid.NewGuid(),
             AdmittedAtUtc = DateTime.UtcNow,
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-            PaymentStatus = TeleconsultPaymentStatus.Exempt
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentStatus = TeleconsultPaymentStatus.Pending
         };
         await aptRepo.AddAsync(apt);
         await uow.SaveChangesAsync();

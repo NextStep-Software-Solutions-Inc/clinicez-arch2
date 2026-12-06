@@ -35,7 +35,8 @@ public sealed record ClinicOperationsSummaryDto(
     string? LetterheadContact = null,
     string? LetterheadFooter = null,
     string? LetterheadDohLto = null,
-    string? LetterheadAccentColorHex = null)
+    string? LetterheadAccentColorHex = null,
+    bool IsMembersOnly = false)
 {
     public static ClinicOperationsSummaryDto FromEntity(FacilitySettings settings) => new(
         ClinicId: settings.ClinicId,
@@ -62,7 +63,8 @@ public sealed record ClinicOperationsSummaryDto(
         LetterheadContact: settings.LetterheadContact,
         LetterheadFooter: settings.LetterheadFooter,
         LetterheadDohLto: settings.LetterheadDohLto,
-        LetterheadAccentColorHex: settings.LetterheadAccentColorHex);
+        LetterheadAccentColorHex: settings.LetterheadAccentColorHex,
+        IsMembersOnly: settings.IsMembersOnly);
 
     public static ClinicOperationsSummaryDto CreateDefault(Guid clinicId, string tenantId) => new(
         ClinicId: clinicId,

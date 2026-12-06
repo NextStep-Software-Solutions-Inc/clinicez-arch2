@@ -111,6 +111,61 @@ function parseJsonArray<T>(value: string | null | undefined, fallback: T[]): T[]
     }
 }
 
+const DEFAULT_ORGANIZATION_ROLES: OrganizationRole[] = [
+    { id: 'member', name: 'Member', description: 'General access.' },
+];
+
+/** Normalizes both object arrays and flat string arrays (`["Employee", ...]`) into OrganizationRole entries. */
+export function parseOrganizationRoles(raw: unknown): OrganizationRole[] {
+    let items: unknown[] | null = null;
+    if (Array.isArray(raw)) {
+        items = raw;
+    } else if (typeof raw === 'string' && raw.trim()) {
+        try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+                items = parsed;
+            }
+        } catch {
+            items = null;
+        }
+    }
+
+    if (!items || items.length === 0) {
+        return DEFAULT_ORGANIZATION_ROLES;
+    }
+
+    const normalized: OrganizationRole[] = [];
+    const seen = new Set<string>();
+    for (const entry of items) {
+        if (typeof entry === 'string') {
+            const label = entry.trim();
+            if (!label) continue;
+            const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'member';
+            if (seen.has(slug)) continue;
+            seen.add(slug);
+            normalized.push({ id: slug, name: label, description: '' });
+            continue;
+        }
+        if (entry && typeof entry === 'object') {
+            const obj = entry as Record<string, unknown>;
+            const rawName = typeof obj.name === 'string' ? obj.name.trim() : '';
+            const rawId =
+                (typeof obj.id === 'string' && obj.id.trim()) ||
+                (typeof obj.roleId === 'string' && obj.roleId.trim()) ||
+                (rawName ? rawName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') : '');
+            const rawDesc = typeof obj.description === 'string' ? obj.description.trim() : '';
+            const id = rawId || 'member';
+            const name = rawName || id;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            normalized.push({ id, name, description: rawDesc });
+        }
+    }
+
+    return normalized.length > 0 ? normalized : DEFAULT_ORGANIZATION_ROLES;
+}
+
 function hasAllConsent(consent: ConsentSelection): boolean {
     return consent.acceptedDataSharing && consent.acceptedPrivacyPolicy && consent.acceptedTermsAndConditions;
 }
@@ -146,7 +201,7 @@ function mapOrganizationRows(rows: Array<Record<string, any>>) {
         addressHint: row.addressHint ?? undefined,
         privacyPolicyUrl: (row.privacyPolicyUrl as string) || DEFAULT_PRIVACY_POLICY_URL,
         termsAndConditionsUrl: (row.termsAndConditionsUrl as string) || DEFAULT_TERMS_URL,
-        roles: parseJsonArray<OrganizationRole>(row.rolesJson, [{ id: 'member', name: 'Member', description: 'General access.' }]),
+        roles: parseOrganizationRoles(row.rolesJson),
         requiredShareFields: parseJsonArray<ShareableFieldKey>(row.requiredShareFieldsJson, ['fullName', 'mobile']),
         partneredClinicIds: [] as string[],
         featuredScore: Number(row.featuredScore ?? 0),
@@ -384,7 +439,7 @@ function buildOrganizationPayload(row: Record<string, any>): OrganizationEntity 
         addressHint: row.addressHint ?? undefined,
         privacyPolicyUrl: String(row.privacyPolicyUrl),
         termsAndConditionsUrl: String(row.termsAndConditionsUrl),
-        roles: parseJsonArray<OrganizationRole>(String(row.rolesJson ?? '[]'), [{ id: 'member', name: 'Member', description: 'General access.' }]),
+        roles: parseOrganizationRoles(String(row.rolesJson ?? '[]')),
         requiredShareFields: parseJsonArray<ShareableFieldKey>(String(row.requiredShareFieldsJson ?? '[]'), ['fullName', 'mobile']),
         partneredClinicIds: [],
         featuredScore: Number(row.featuredScore ?? 0),
@@ -983,7 +1038,7 @@ export async function getOrganizationDetailOnline(
         ...localOrg,
         roles:
             remoteRoles.length > 0
-                ? remoteRoles.map((r) => ({ id: r.id, name: r.name, description: r.description }))
+                ? remoteRoles.map((r) => ({ id: r.roleId || r.id, name: r.name, description: r.description }))
                 : localOrg.roles,
         linkedClinics: mergedClinics,
         partneredClinicIds: mergedClinics.map((c) => c.id),
@@ -1102,7 +1157,7 @@ export async function joinClinic(
     const clinic = snapshot.clinics.find((item) => item.id === input.clinicId);
     if (!clinic) throw new Error('Clinic not found.');
 
-    if (!clinic.isPublic) {
+    if (!clinic.isPublic && !clinic.isGated) {
         const canAccessPrivateClinic = snapshot.organizations.some((organization) => organization.partneredClinicIds.includes(clinic.id) && snapshot.organizationMembershipRows.some((membership: Record<string, any>) => String(membership.organizationId) === organization.id && membership.status === 'active'));
         if (!canAccessPrivateClinic) {
             throw new Error('This private clinic is only available to eligible organization members.');

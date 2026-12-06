@@ -377,11 +377,9 @@ mock.module('@clinicez/comms-sdk/react', () => ({
     status: mockCallStatus,
     roomName: 'room-teleconsult-1',
     paymentState: opts?.initialPaymentState ?? {
-      policy: 'Exempt',
-      status: 'Exempt',
+      policy: 'Postpaid',
+      status: 'Unpaid',
       canAdmit: true,
-      isYakapExempt: true,
-      hasActiveYakapEnlistment: false,
     },
     recordingState: {
       isRecording: false,
@@ -1013,10 +1011,8 @@ describe('Messaging Sidebar Chips, Soft Pastel Bubbles & Triage Brand Sync (#104
         patientName: 'Clemente, Mark Kenneth C.',
         clinicianName: 'Dr. Maria Santos',
         scheduledTime: '2026-11-14 at 4:00 PM',
-        paymentPolicy: 'Exempt' as const,
-        paymentStatus: 'Exempt' as const,
-        isYakapExempt: true,
-        hasActiveYakapEnlistment: false,
+        paymentPolicy: 'Postpaid' as const,
+        paymentStatus: 'Unpaid' as const,
       };
 
       const { html: waitingHtml, stylesList: waitingStyles } = renderStylesAndMarkup(
@@ -1039,7 +1035,7 @@ describe('Messaging Sidebar Chips, Soft Pastel Bubbles & Triage Brand Sync (#104
       expect(waitingHtml).toContain(`"shadowColor":"${rose.primaryShadowSm}"`);
       expect(waitingHtml).not.toContain(`"backgroundColor":"${rose.successBg}"`);
 
-      // Patient-facing CallWaitingRoom "Exempt — Admission Cleared" notice banner follows brand palette + brandSubtle shadow
+      // Patient-facing CallWaitingRoom "Postpaid — Admission Cleared" notice banner follows brand palette + brandSubtle shadow
       const { html: patientWaitingHtml, stylesList: patientWaitingStyles } = renderStylesAndMarkup(
         React.createElement(CallWaitingRoom, {
           callId: 'call-tele-1',
@@ -1050,12 +1046,11 @@ describe('Messaging Sidebar Chips, Soft Pastel Bubbles & Triage Brand Sync (#104
           patientName: sessionProps.patientName,
           clinicianName: sessionProps.clinicianName,
           scheduledTime: sessionProps.scheduledTime,
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
-          isYakapExempt: true,
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
         }),
       );
-      expect(patientWaitingHtml).toContain('Exempt — Admission Cleared');
+      expect(patientWaitingHtml).toContain('Postpaid — Admission Cleared');
       expect(
         patientWaitingStyles.some(
           (s) =>

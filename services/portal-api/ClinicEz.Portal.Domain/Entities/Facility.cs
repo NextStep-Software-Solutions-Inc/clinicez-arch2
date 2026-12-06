@@ -92,8 +92,9 @@ public class Facility : BaseEntity
     // Notification Preferences
     public string? NotificationPreferencesJson { get; set; }
 
-    // Public Join Link Settings
+    // Public Join Link & Access Policy Settings
     public bool IsJoinEnabled { get; set; } = true;
+    public bool IsMembersOnly { get; set; } = false;
     public string? JoinCode { get; set; }
     public DateTime? JoinCodeExpiresAtUtc { get; set; }
     public DateTime? JoinSettingsUpdatedAtUtc { get; set; }

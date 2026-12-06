@@ -77,6 +77,10 @@ export interface ClinicalEmpathyColors {
   emeraldDot: string;
   amberSoftBg: string;
   amberText: string;
+  amberGlassBg: string;
+  amberGlassBorder: string;
+  amberGlassIconBg: string;
+  amberGlassTitle: string;
   navyText: string;
   bodyText: string;
   mutedText: string;
@@ -131,6 +135,10 @@ export const clinicalEmpathyLightColors: ClinicalEmpathyColors = {
   emeraldDot: '#10B981',
   amberSoftBg: '#FEF3C7',
   amberText: '#D97706',
+  amberGlassBg: 'rgba(24, 16, 6, 0.58)',
+  amberGlassBorder: 'rgba(251, 191, 36, 0.52)',
+  amberGlassIconBg: 'rgba(251, 191, 36, 0.22)',
+  amberGlassTitle: '#FEF08A',
   navyText: '#0B1C30',
   bodyText: '#334155',
   mutedText: '#64748B',
@@ -185,6 +193,10 @@ export const clinicalEmpathyDarkColors: ClinicalEmpathyColors = {
   emeraldDot: '#10B981',
   amberSoftBg: 'rgba(245, 158, 11, 0.18)',
   amberText: '#FBBF24',
+  amberGlassBg: 'rgba(24, 16, 6, 0.58)',
+  amberGlassBorder: 'rgba(251, 191, 36, 0.52)',
+  amberGlassIconBg: 'rgba(251, 191, 36, 0.22)',
+  amberGlassTitle: '#FEF08A',
   navyText: '#F1F5F9',
   bodyText: '#CBD5E1',
   mutedText: '#94A3B8',

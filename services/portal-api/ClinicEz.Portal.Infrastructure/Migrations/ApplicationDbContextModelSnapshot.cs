@@ -802,6 +802,11 @@ namespace ClinicEz.Portal.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(true);
 
+                    b.Property<bool>("IsMembersOnly")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsPatientDiscoveryEligible")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")

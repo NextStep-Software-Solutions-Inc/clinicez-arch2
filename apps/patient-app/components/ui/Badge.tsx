@@ -92,9 +92,14 @@ export default function Badge({
       ]}
     >
       {icon ? (
-        <AppIcon name={icon} size={theme.sizes.iconSm - 2} color={iconColor ?? p.fg} />
+        <AppIcon
+          name={icon}
+          size={size === 'sm' ? theme.sizes.iconSm - 4 : theme.sizes.iconSm - 3}
+          strokeWidth={1.5}
+          color={iconColor ?? p.fg}
+        />
       ) : null}
-      <ThemedText variant="badge" color={p.fg} truncate tooltip={false}>
+      <ThemedText variant="caption" color={p.fg} truncate tooltip={false} style={styles.label}>
         {label}
       </ThemedText>
     </View>
@@ -112,5 +117,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     gap: 4,
     borderWidth: 1,
+  },
+  label: {
+    letterSpacing: 0.1,
   },
 });

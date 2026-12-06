@@ -229,10 +229,10 @@ public sealed class PatientsController : ControllerBase
     [HasPermission(ClinicPermissions.PatientsWrite)]
     public async Task<ActionResult<ApiResponse<PatientLinkRequestDto>>> ApproveLinkRequest(
         Guid id,
-        [FromBody] ApprovePatientLinkBody body,
+        [FromBody] ApprovePatientLinkBody? body,
         CancellationToken ct)
     {
-        var result = await _sender.Send(new ApprovePatientLinkRequestCommand(id, body.TargetPatientId), ct);
+        var result = await _sender.Send(new ApprovePatientLinkRequestCommand(id, body?.TargetPatientId), ct);
         return Ok(ApiResponse<PatientLinkRequestDto>.Success(result, "Patient cloud account linked to verified clinic chart."));
     }
 
@@ -829,7 +829,7 @@ public sealed record UpsertPhilHealthMembershipRequest(
     string? PrincipalMemberMobileNumber = null,
     string? PrincipalMemberEmail = null);
 
-public sealed record ApprovePatientLinkBody(Guid TargetPatientId);
+public sealed record ApprovePatientLinkBody(Guid? TargetPatientId = null);
 public sealed record RejectPatientLinkBody(string Reason);
 
 public sealed record UpdatePatientRequest(

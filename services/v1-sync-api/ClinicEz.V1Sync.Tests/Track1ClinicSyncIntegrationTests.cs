@@ -220,8 +220,8 @@ public sealed class Track1ClinicSyncIntegrationTests
         Assert.Equal(1L, await ScalarInt64Async(v2, """SELECT COUNT(*) FROM public."PatientPhilHealthMemberships" """));
         Assert.Equal("DoctorConsultation", await ScalarStringAsync(v2, """SELECT "Source" FROM public."ClinicDispensingLogs" LIMIT 1"""));
         Assert.Equal("Medicine", await ScalarStringAsync(v2, """SELECT "ItemCategory" FROM public."ClinicDispensingLogs" LIMIT 1"""));
-        Assert.Equal("Exempt", await ScalarStringAsync(v2, """SELECT "PaymentPolicy" FROM public."Appointments" LIMIT 1"""));
-        Assert.Equal("Exempt", await ScalarStringAsync(v2, """SELECT "PaymentStatus" FROM public."Appointments" LIMIT 1"""));
+        Assert.Equal("Postpaid", await ScalarStringAsync(v2, """SELECT "PaymentPolicy" FROM public."Appointments" LIMIT 1"""));
+        Assert.Equal("Pending", await ScalarStringAsync(v2, """SELECT "PaymentStatus" FROM public."Appointments" LIMIT 1"""));
         Assert.Equal("FacilityBased", await ScalarStringAsync(v2, """SELECT "ServiceDeliveryMethod" FROM public."Consultations" LIMIT 1"""));
         Assert.Equal("Issued", await ScalarStringAsync(v2, """SELECT "Stage" FROM public."LabOrders" LIMIT 1"""));
         Assert.Equal("ECGStrip", await ScalarStringAsync(v2, """SELECT "RecordType" FROM public."RecordAttachments" WHERE "Title" LIKE 'Electrocardiogram%' """));

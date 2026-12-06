@@ -31,6 +31,7 @@ import { ResponsiveLayout } from '@layout';
 import { theme } from '@constants/theme';
 import { motionDurations, motionEasings, webTransition } from '../../constants/motion';
 import { useBreakpoint } from '../../utils/useBreakpoint';
+import { normalizeTeleconsultPaymentPolicy } from '../../utils/teleconsultPolicy';
 import { useClinic } from '../../context/ClinicContext';
 import { useClinicComms } from '../../context/ClinicCommsContext';
 import PatientSearchResultRow, {
@@ -473,11 +474,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
     Partial<Record<'InPerson' | 'Teleconsult', { x: number; width: number }>>
   >({});
   const defaultTeleconsultPaymentPolicy: TeleconsultPaymentPolicy =
-    settings?.teleconsultPaymentPolicy === 'Postpaid' ||
-    settings?.teleconsultPaymentPolicy === 'Exempt' ||
-    settings?.teleconsultPaymentPolicy === 'Prepaid'
-      ? settings.teleconsultPaymentPolicy
-      : 'Prepaid';
+    normalizeTeleconsultPaymentPolicy(settings?.teleconsultPaymentPolicy);
 
   const [formPaymentPolicy, setFormPaymentPolicy] = useState<TeleconsultPaymentPolicy>(
     () => defaultTeleconsultPaymentPolicy
@@ -841,8 +838,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
               isTeleconsult: true,
               paymentPolicy:
                 (newApt.paymentPolicy as TeleconsultPaymentPolicy | undefined) ?? formPaymentPolicy,
-              paymentStatus:
-                newApt.paymentStatus ?? (formPaymentPolicy === 'Exempt' ? 'Exempt' : 'Pending'),
+              paymentStatus: newApt.paymentStatus ?? 'Pending',
             }
           : newApt;
 
@@ -1390,7 +1386,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
                   Payment policy
                 </ThemedText>
                 <View style={styles.chipRow} testID="book-teleconsult-policy-picker">
-                  {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((pol) => {
+                  {(['Prepaid', 'Postpaid'] as const).map((pol) => {
                     const isSelected = formPaymentPolicy === pol;
                     return (
                       <Chip

@@ -1,6 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, StyleSheet, Pressable, TextInput } from 'react-native';
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import ThemedText from '../ui/ThemedText';
 import { AppIcon } from '../ui/Icon';
 import Button from '../ui/Button';
@@ -22,6 +31,7 @@ export interface ClinicJoinCodeModalProps {
   onUnlock: (joinCode: string) => Promise<void>;
   onClose: () => void;
   onScanQr?: () => void;
+  onRequestApproval?: () => void;
   initialCode?: string;
 }
 
@@ -32,9 +42,11 @@ export default function ClinicJoinCodeModal({
   onUnlock,
   onClose,
   onScanQr,
+  onRequestApproval,
   initialCode = '',
 }: ClinicJoinCodeModalProps) {
   const { colors, radii, spacing, sizes, fontSizes, fonts } = useAppTheme();
+  const { isCompact } = useBreakpoint();
 
   const [code, setCode] = useState(() => sanitizeClinicJoinCodeInput(initialCode));
   const [isFocused, setIsFocused] = useState(false);
@@ -112,7 +124,7 @@ export default function ClinicJoinCodeModal({
       visible={visible}
       onClose={onClose}
       title={GATED_CATALOG_STRINGS.modal.title}
-      subtitle={`${GATED_CATALOG_STRINGS.modal.subtitlePrefix}${clinicName}${GATED_CATALOG_STRINGS.modal.subtitleSuffix}`}
+      subtitle={GATED_CATALOG_STRINGS.modal.subtitle}
       leading={<ClinicSquircleThumb name={clinicName} fallbackIcon="key" size={40} tone="subtle" />}
       maxWidth={480}
       disableDismiss={isUnlocking}
@@ -133,26 +145,45 @@ export default function ClinicJoinCodeModal({
             fullWidth
           />
 
-          {onScanQr ? (
+          {onRequestApproval ? (
             <Button
-              label={GATED_CATALOG_STRINGS.modal.qrButton}
+              label="Request Clinic Approval"
               variant="outline"
+              size={isCompact ? 'xs' : 'sm'}
               shape="pill"
-              icon="qrCode"
+              icon="users"
               disabled={isUnlocking}
-              onPress={onScanQr}
+              onPress={onRequestApproval}
               fullWidth
             />
           ) : null}
 
-          <Button
-            label={GATED_CATALOG_STRINGS.modal.cancelButton}
-            variant="ghost"
-            shape="pill"
-            disabled={isUnlocking}
-            onPress={onClose}
-            fullWidth
-          />
+          <View style={[styles.inlineSecondaryRow, { gap: spacing.xs }]}>
+            <Button
+              label={GATED_CATALOG_STRINGS.modal.cancelButton}
+              variant="ghost"
+              size={isCompact ? 'xs' : 'sm'}
+              shape="pill"
+              disabled={isUnlocking}
+              onPress={onClose}
+              style={onScanQr ? styles.cancelInlineBtn : styles.fullBtn}
+            />
+
+            {onScanQr ? (
+              <View style={styles.scanInlineWrap}>
+                <Button
+                  label={GATED_CATALOG_STRINGS.modal.qrButton}
+                  variant="outline"
+                  size={isCompact ? 'xs' : 'sm'}
+                  shape="pill"
+                  icon="qrCode"
+                  disabled={isUnlocking}
+                  onPress={onScanQr}
+                  fullWidth
+                />
+              </View>
+            ) : null}
+          </View>
         </View>
       }
     >
@@ -182,6 +213,9 @@ export default function ClinicJoinCodeModal({
               paddingHorizontal: spacing.md,
               gap: spacing.xs,
             },
+            Platform.OS === 'web' && isFocused && !errorMessage
+              ? ({ boxShadow: `0 0 0 3px ${colors.primaryLight}` } as unknown as ViewStyle)
+              : null,
           ]}
         >
           <TextInput
@@ -211,6 +245,9 @@ export default function ClinicJoinCodeModal({
                 fontSize: fontSizes.xl,
                 fontFamily: fonts.mono['700'],
               },
+              Platform.OS === 'web'
+                ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+                : null,
             ]}
             accessibilityLabel={GATED_CATALOG_STRINGS.modal.inputAccessibilityLabel}
           />
@@ -299,6 +336,22 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   actionRow: {
+    width: '100%',
+  },
+  inlineSecondaryRow: {
+    width: '100%',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+  },
+  cancelInlineBtn: {
+    flexShrink: 0,
+  },
+  scanInlineWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  fullBtn: {
     width: '100%',
   },
 });

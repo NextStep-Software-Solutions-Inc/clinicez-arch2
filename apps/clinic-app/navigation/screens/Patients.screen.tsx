@@ -92,6 +92,7 @@ import PatientFilterModal, {
   toServerPatientFilters,
   type PatientDirectoryFilters,
 } from '../../components/patient/PatientFilterModal';
+import PatientJoinRequestsModal from '../../components/patient/PatientJoinRequestsModal';
 import ScheduleVisitModal from '../../components/patient/ScheduleVisitModal';
 import ServiceCheckInModal, {
   isSeniorOrPwdEligible,
@@ -132,6 +133,7 @@ import {
   PatientGuardianDto,
   PatientPhilHealthCoverageDto,
   HealthScreeningDetailRecord,
+  PatientLinkRequestDto,
 } from '../../services/clinicService';
 
 import { offlineSyncService } from '../../services/offlineSyncService';
@@ -695,6 +697,11 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const [offlinePendingCount, setOfflinePendingCount] = useState(offlineSyncService.getPendingCount());
   const [offlineFailedCount, setOfflineFailedCount] = useState(offlineSyncService.getFailedCount());
   const [syncingOffline, setSyncingOffline] = useState(false);
+
+  // Patient App join / chart linkage requests
+  const [joinRequests, setJoinRequests] = useState<PatientLinkRequestDto[]>([]);
+  const [joinRequestsLoading, setJoinRequestsLoading] = useState(false);
+  const [joinRequestsModalVisible, setJoinRequestsModalVisible] = useState(false);
   const PAGE_SIZE = 50;
   const [page, setPage] = useState<number>(1);
   const [hasMore, setHasMore] = useState<boolean>(true);
@@ -890,6 +897,21 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     [hasMore, loadingMore, loading, loadMorePatients]
   );
 
+  const fetchJoinRequests = useCallback(async () => {
+    if (typeof clinicService.getPatientLinkRequests !== 'function') return;
+    setJoinRequestsLoading(true);
+    try {
+      const [data, err] = await clinicService.getPatientLinkRequests('PendingReview');
+      if (!err && Array.isArray(data)) {
+        setJoinRequests(data);
+      }
+    } catch {
+      // Ignore permission or transient background errors so directory list stays unblocked
+    } finally {
+      setJoinRequestsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     setPatientsError(null);
@@ -899,10 +921,11 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         setLoading(false);
       }
     });
+    void fetchJoinRequests();
     return () => {
       active = false;
     };
-  }, [fetchPatients]);
+  }, [fetchPatients, fetchJoinRequests]);
 
   useEffect(() => {
     clinicService.getCustomFields('ClinicPatient').then(([fields]) => {
@@ -920,6 +943,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
 
   const fetchPatientsRef = useRef(fetchPatients);
   fetchPatientsRef.current = fetchPatients;
+  const fetchJoinRequestsRef = useRef(fetchJoinRequests);
+  fetchJoinRequestsRef.current = fetchJoinRequests;
 
   useFocusEffect(
     useCallback(() => {
@@ -928,14 +953,15 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         return;
       }
       fetchPatientsRef.current();
+      void fetchJoinRequestsRef.current();
     }, [])
   );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await fetchPatients();
+    await Promise.all([fetchPatients(), fetchJoinRequests()]);
     setRefreshing(false);
-  }, [fetchPatients]);
+  }, [fetchPatients, fetchJoinRequests]);
 
   const handleRegisterPatient = async (options?: { sendToTriage?: boolean; bypassDuplicateCheck?: boolean }) => {
     if (isRegisteringRef.current || savingPatient) return;
@@ -2029,6 +2055,14 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       headerTitle="Patients"
       actions={[
         {
+          id: 'join-requests',
+          label: joinRequests.length > 0 ? `Join Requests (${joinRequests.length})` : 'Join Requests',
+          shortLabel: joinRequests.length > 0 ? `Requests (${joinRequests.length})` : 'Requests',
+          icon: 'users' as const,
+          variant: joinRequests.length > 0 ? ('secondary' as const) : ('outline' as const),
+          onPress: () => setJoinRequestsModalVisible(true),
+        },
+        {
           id: 'register',
           label: 'New Patient',
           shortLabel: 'New Patient',
@@ -2050,6 +2084,26 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         scrollEventThrottle={16}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
       >
+      {joinRequests.length > 0 && (
+        <View style={styles.joinRequestsBanner} testID="patients-join-requests-banner">
+          <Icon name="users" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
+          <View style={styles.offlineBannerText}>
+            <ThemedText variant="bodyBold" color={theme.colors.primaryDark}>
+              {joinRequests.length} pending clinic join {joinRequests.length === 1 ? 'request' : 'requests'}
+            </ThemedText>
+            <ThemedText variant="small" color={theme.colors.textSecondary}>
+              Review Patient App membership requests and approve or decline clinic access.
+            </ThemedText>
+          </View>
+          <Button
+            title="Review"
+            variant="primary"
+            size="sm"
+            onPress={() => setJoinRequestsModalVisible(true)}
+          />
+        </View>
+      )}
+
       {/* Offline outbox sync banner */}
       {offlinePendingCount > 0 && (
         <View style={styles.offlineBanner}>
@@ -3663,6 +3717,20 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
           navigation.navigate('Appointments', patientId ? { patientId } : undefined);
         }}
       />
+
+      {/* Patient App Join & Chart Linkage Requests */}
+      <PatientJoinRequestsModal
+        visible={joinRequestsModalVisible}
+        onClose={() => setJoinRequestsModalVisible(false)}
+        requests={joinRequests}
+        loading={joinRequestsLoading}
+        canManageRequests={canImportPatient}
+        onRefresh={() => void fetchJoinRequests()}
+        onResolved={() => {
+          void fetchJoinRequests();
+          void fetchPatients();
+        }}
+      />
     </ScrollView>
   </ResponsiveLayout>
 );
@@ -3774,6 +3842,17 @@ const styles = StyleSheet.create({
   },
   tableSkeletonActionsCompact: {
     width: 72,
+  },
+  joinRequestsBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.md,
+    backgroundColor: theme.colors.primarySubtle,
+    borderColor: theme.colors.primaryBorder,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.lg,
+    padding: theme.spacing.lg,
   },
   offlineBanner: {
     flexDirection: 'row',

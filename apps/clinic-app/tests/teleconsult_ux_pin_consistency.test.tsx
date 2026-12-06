@@ -292,11 +292,11 @@ describe('Teleconsultation UX Polish & 6-Digit PIN Consistency (Clinic App)', ()
   // ===========================================================================
   describe('Issue 2: Badge deduplication in AppointmentInspectionModal', () => {
     const badgeMatrix: Array<{
-      policy: 'Exempt' | 'Postpaid' | 'Prepaid';
-      paymentStatus: 'Exempt' | 'Pending' | 'Paid' | 'Overridden';
+      policy: 'Postpaid' | 'Prepaid' | 'Exempt';
+      paymentStatus: 'Pending' | 'Paid' | 'Overridden' | 'Exempt';
       expectPaymentStatusBadge: boolean;
     }> = [
-      { policy: 'Exempt', paymentStatus: 'Exempt', expectPaymentStatusBadge: false },
+      { policy: 'Exempt', paymentStatus: 'Exempt', expectPaymentStatusBadge: false }, // legacy Exempt normalizes to Postpaid + Pending
       { policy: 'Postpaid', paymentStatus: 'Pending', expectPaymentStatusBadge: false },
       { policy: 'Postpaid', paymentStatus: 'Paid', expectPaymentStatusBadge: true },
       { policy: 'Prepaid', paymentStatus: 'Pending', expectPaymentStatusBadge: true },

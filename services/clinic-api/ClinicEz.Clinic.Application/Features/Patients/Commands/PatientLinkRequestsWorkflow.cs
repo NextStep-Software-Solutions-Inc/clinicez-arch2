@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Exceptions;
 using MediatR;
@@ -109,7 +110,7 @@ public sealed class GetPatientLinkRequestsQueryHandler : IRequestHandler<GetPati
     }
 }
 
-public sealed record ApprovePatientLinkRequestCommand(Guid LinkRequestId, Guid TargetPatientId) : IRequest<PatientLinkRequestDto>;
+public sealed record ApprovePatientLinkRequestCommand(Guid LinkRequestId, Guid? TargetPatientId = null) : IRequest<PatientLinkRequestDto>;
 
 public sealed class ApprovePatientLinkRequestCommandHandler : IRequestHandler<ApprovePatientLinkRequestCommand, PatientLinkRequestDto>
 {
@@ -118,19 +119,22 @@ public sealed class ApprovePatientLinkRequestCommandHandler : IRequestHandler<Ap
     private readonly IClinicContext _clinicContext;
     private readonly IPatientLinkResolutionPublisher _publisher;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IPatientCodeGenerator? _codeGenerator;
 
     public ApprovePatientLinkRequestCommandHandler(
         IRepository<PatientLinkRequest> linkRepo,
         IRepository<Patient> patientRepo,
         IClinicContext clinicContext,
         IPatientLinkResolutionPublisher publisher,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IPatientCodeGenerator? codeGenerator = null)
     {
         _linkRepo = linkRepo;
         _patientRepo = patientRepo;
         _clinicContext = clinicContext;
         _publisher = publisher;
         _unitOfWork = unitOfWork;
+        _codeGenerator = codeGenerator;
     }
 
     public async Task<PatientLinkRequestDto> Handle(ApprovePatientLinkRequestCommand request, CancellationToken ct)
@@ -149,29 +153,66 @@ public sealed class ApprovePatientLinkRequestCommandHandler : IRequestHandler<Ap
             throw new ConflictException($"Link request is already {linkReq.Status}.");
         }
 
-        var targetChart = await _patientRepo.Query()
-            .FirstOrDefaultAsync(p => p.Id == request.TargetPatientId && p.ClinicId == linkReq.ClinicId && !p.IsDeleted, ct)
-            ?? throw new NotFoundException($"Clinic patient chart '{request.TargetPatientId}' was not found.");
-
-        if (targetChart.CloudPatientId.HasValue && targetChart.CloudPatientId.Value != linkReq.CloudPatientId)
-        {
-            throw new ConflictException("The selected clinic chart is already linked to a different ClinicEZ patient account.");
-        }
-
-        var alreadyLinkedElsewhere = await _patientRepo.Query()
-            .AnyAsync(p => !p.IsDeleted && p.ClinicId == linkReq.ClinicId &&
-                           p.Id != targetChart.Id && p.CloudPatientId == linkReq.CloudPatientId, ct);
-        if (alreadyLinkedElsewhere)
-        {
-            throw new ConflictException("This ClinicEZ patient account is already linked to another chart in this clinic.");
-        }
-
         var now = DateTime.UtcNow;
         var staffName = _clinicContext.StaffName ?? _clinicContext.StaffId?.ToString() ?? "Clinic Staff";
+        Patient targetChart;
 
-        targetChart.LinkCloudAccount(linkReq.CloudPatientId, linkReq.ClinicEzId);
-        targetChart.UpdatedAt = now;
-        targetChart.UpdatedBy = staffName;
+        if (request.TargetPatientId.HasValue && request.TargetPatientId.Value != Guid.Empty)
+        {
+            targetChart = await _patientRepo.Query()
+                .FirstOrDefaultAsync(p => p.Id == request.TargetPatientId.Value && p.ClinicId == linkReq.ClinicId && !p.IsDeleted, ct)
+                ?? throw new NotFoundException($"Clinic patient chart '{request.TargetPatientId.Value}' was not found.");
+
+            if (targetChart.CloudPatientId.HasValue && targetChart.CloudPatientId.Value != linkReq.CloudPatientId)
+            {
+                throw new ConflictException("The selected clinic chart is already linked to a different ClinicEZ patient account.");
+            }
+
+            var alreadyLinkedElsewhere = await _patientRepo.Query()
+                .AnyAsync(p => !p.IsDeleted && p.ClinicId == linkReq.ClinicId &&
+                               p.Id != targetChart.Id && p.CloudPatientId == linkReq.CloudPatientId, ct);
+            if (alreadyLinkedElsewhere)
+            {
+                throw new ConflictException("This ClinicEZ patient account is already linked to another chart in this clinic.");
+            }
+
+            targetChart.LinkCloudAccount(linkReq.CloudPatientId, linkReq.ClinicEzId);
+            targetChart.UpdatedAt = now;
+            targetChart.UpdatedBy = staffName;
+        }
+        else
+        {
+            var alreadyLinked = await _patientRepo.Query()
+                .AnyAsync(p => !p.IsDeleted && p.ClinicId == linkReq.ClinicId && p.CloudPatientId == linkReq.CloudPatientId, ct);
+            if (alreadyLinked)
+            {
+                throw new ConflictException("This ClinicEZ patient account is already linked to another chart in this clinic.");
+            }
+
+            var patientCode = _codeGenerator != null
+                ? await _codeGenerator.GenerateNextCodeAsync(linkReq.TenantId, linkReq.ClinicId, now.Year, ct)
+                : $"PAT-{now.Year}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+
+            targetChart = new Patient
+            {
+                Id = Guid.NewGuid(),
+                TenantId = linkReq.TenantId,
+                ClinicId = linkReq.ClinicId,
+                PatientCode = patientCode,
+                FirstName = string.IsNullOrWhiteSpace(linkReq.FirstName) ? "Patient" : linkReq.FirstName.Trim(),
+                MiddleName = linkReq.MiddleName,
+                LastName = string.IsNullOrWhiteSpace(linkReq.LastName) ? "Member" : linkReq.LastName.Trim(),
+                Suffix = linkReq.Suffix,
+                DateOfBirth = linkReq.DateOfBirth,
+                Email = linkReq.VerifiedEmail,
+                ContactNumber = linkReq.ContactNumber ?? string.Empty,
+                VerificationStatus = PatientVerificationStatus.Verified,
+                CreatedAt = now,
+                CreatedBy = staffName
+            };
+            targetChart.LinkCloudAccount(linkReq.CloudPatientId, linkReq.ClinicEzId);
+            await _patientRepo.AddAsync(targetChart, ct);
+        }
 
         linkReq.Status = PatientLinkRequestStatus.Approved;
         linkReq.MatchedPatientId = targetChart.Id;

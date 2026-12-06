@@ -7,6 +7,7 @@ import {
 } from '../../../../services/clinicService';
 import { useClinic } from '../../../../context/ClinicContext';
 import { notify } from '../../../../utils/feedback';
+import { normalizeTeleconsultPaymentPolicy } from '../../../../utils/teleconsultPolicy';
 import {
   validateTeleconsultFee,
   validateTeleconsultRetentionDays,
@@ -62,7 +63,7 @@ export function useTeleconsultAutoSave({
     () => settings?.teleconsultRecordingConsentRequired ?? true
   );
   const [defaultPolicy, setDefaultPolicy] = useState<TeleconsultPaymentPolicy>(
-    () => (settings?.teleconsultPaymentPolicy as TeleconsultPaymentPolicy) || 'Prepaid'
+    () => normalizeTeleconsultPaymentPolicy(settings?.teleconsultPaymentPolicy)
   );
   const [defaultFeeInput, setDefaultFeeInput] = useState<string>(() =>
     String(settings?.teleconsultDefaultFee ?? DEFAULT_CONSULT_FEE)
@@ -89,8 +90,7 @@ export function useTeleconsultAutoSave({
         'WorkspaceVaultOnly',
       retentionDays: initialRetention,
       consentRequired: settings?.teleconsultRecordingConsentRequired ?? true,
-      defaultPolicy:
-        (settings?.teleconsultPaymentPolicy as TeleconsultPaymentPolicy) || 'Prepaid',
+      defaultPolicy: normalizeTeleconsultPaymentPolicy(settings?.teleconsultPaymentPolicy),
       defaultFee: initialFee,
     })
   );
@@ -131,8 +131,7 @@ export function useTeleconsultAutoSave({
     const nextRet =
       settings.teleconsultRecordingRetentionDays ?? DEFAULT_RETENTION_DAYS;
     const nextConsent = settings.teleconsultRecordingConsentRequired ?? true;
-    const nextPol =
-      (settings.teleconsultPaymentPolicy as TeleconsultPaymentPolicy) || 'Prepaid';
+    const nextPol = normalizeTeleconsultPaymentPolicy(settings.teleconsultPaymentPolicy);
     const nextFee = settings.teleconsultDefaultFee ?? DEFAULT_CONSULT_FEE;
 
     setEnableTeleconsultation(nextEnable);

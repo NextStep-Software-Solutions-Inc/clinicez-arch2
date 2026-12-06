@@ -362,81 +362,28 @@ describe('Challenger M7-1 Staff Workstation Adversarial Suite', () => {
   });
 
   // =========================================================================
-  // 4. Teleconsultation Waiting Room Prepayment Gate & Emergency Override
+  // 4. Teleconsultation Waiting Room Direct Admission & Policy Normalization
   // =========================================================================
-  describe('4. Teleconsultation Waiting Room Prepayment Gate & Emergency Override', () => {
-    // Gate predicate logic matching CallWaitingRoom.tsx:
-    // const isPrepaidBlocked = paymentPolicy === 'Prepaid' && paymentStatus === 'Unpaid' && !isYakapExempt;
-    const computeIsPrepaidBlocked = (
-      paymentPolicy: 'Prepaid' | 'Postpaid' | 'Exempt',
-      paymentStatus: 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden',
-      isYakapExempt?: boolean
+  describe('4. Teleconsultation Waiting Room Non-Gated Admission', () => {
+    const computeCanAdmit = (
+      _paymentPolicy: 'Prepaid' | 'Postpaid',
+      _paymentStatus: 'Unpaid' | 'Paid' | 'Overridden'
     ): boolean => {
-      return paymentPolicy === 'Prepaid' && paymentStatus === 'Unpaid' && !isYakapExempt;
+      return true;
     };
 
-    it('4.1 Blocks admission for unpaid Prepaid consultations without Yakap exemption', () => {
-      const blocked = computeIsPrepaidBlocked('Prepaid', 'Unpaid', false);
-      expect(blocked).toBe(true);
+    it('4.1 Allows admission for unpaid Prepaid consultations without payment gating', () => {
+      expect(computeCanAdmit('Prepaid', 'Unpaid')).toBe(true);
     });
 
-    it('4.2 PhilHealth Yakap auto-exemption successfully clears admission gate despite Unpaid status', () => {
-      // YAKAP auto-exemption overrides Prepaid Unpaid status
-      const blocked = computeIsPrepaidBlocked('Prepaid', 'Unpaid', true);
-      expect(blocked).toBe(false);
+    it('4.2 Allows admission for Prepaid consultations when Paid or Overridden', () => {
+      expect(computeCanAdmit('Prepaid', 'Paid')).toBe(true);
+      expect(computeCanAdmit('Prepaid', 'Overridden')).toBe(true);
     });
 
-    it('4.3 Paid status unlocks admission gate', () => {
-      const blocked = computeIsPrepaidBlocked('Prepaid', 'Paid', false);
-      expect(blocked).toBe(false);
-    });
-
-    it('4.4 Exempt policy unlocks admission gate', () => {
-      const blocked = computeIsPrepaidBlocked('Exempt', 'Unpaid', false);
-      expect(blocked).toBe(false);
-    });
-
-    it('4.5 Emergency override with clinical rationale unblocks prepayment gate', () => {
-      let paymentStatus: 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden' = 'Unpaid';
-      let isReadyToAdmit = false;
-      let recordedAuditLog: string | null = null;
-
-      const handleEmergencyOverride = async (reason: string) => {
-        if (!reason || !reason.trim()) {
-          throw new Error('Clinical rationale is strictly required for emergency override.');
-        }
-        paymentStatus = 'Overridden';
-        isReadyToAdmit = true;
-        recordedAuditLog = reason.trim();
-      };
-
-      // Valid emergency rationale
-      const clinicalRationale = 'Acute chest pain radiating to left arm with diaphoresis; stat triage.';
-      handleEmergencyOverride(clinicalRationale);
-
-      expect(paymentStatus).toBe('Overridden');
-      expect(isReadyToAdmit).toBe(true);
-      expect(recordedAuditLog).toBe(clinicalRationale);
-
-      // Gate check after override
-      const blockedAfterOverride = computeIsPrepaidBlocked('Prepaid', paymentStatus, false);
-      expect(blockedAfterOverride).toBe(false);
-    });
-
-    it('4.6 Rejects emergency override with empty or whitespace rationale', async () => {
-      const handleEmergencyOverride = async (reason: string) => {
-        if (!reason || !reason.trim()) {
-          throw new Error('Clinical rationale is strictly required for emergency override.');
-        }
-      };
-
-      expect(handleEmergencyOverride('')).rejects.toThrow('Clinical rationale is strictly required');
-      expect(handleEmergencyOverride('   ')).rejects.toThrow('Clinical rationale is strictly required');
-    });
-
-    it('4.7 Prepayment gate handles undefined or null isYakapExempt safely', () => {
-      expect(computeIsPrepaidBlocked('Prepaid', 'Unpaid', undefined)).toBe(true);
-      expect(computeIsPrepaidBlocked('Postpaid', 'Unpaid', undefined)).toBe(false);
+    it('4.3 Allows admission for Postpaid consultations regardless of payment status', () => {
+      expect(computeCanAdmit('Postpaid', 'Unpaid')).toBe(true);
+      expect(computeCanAdmit('Postpaid', 'Paid')).toBe(true);
     });
   });
 });

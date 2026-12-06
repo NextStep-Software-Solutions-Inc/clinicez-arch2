@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { resolveDefaultAffiliation } from '../../services/search/directorySearchService';
 import { MotionTransitionStage } from '../ui/Motion';
-import { SkeletonCard } from '../ui/Skeleton';
+import { Skeleton } from '../ui/Skeleton';
 import BookingConfirmationStep from './BookingConfirmationStep';
 import BookingDoctorStep from './BookingDoctorStep';
 import BookingLocationStep from './BookingLocationStep';
@@ -25,7 +25,7 @@ function BookingFlowContentComponent({
   isWorkstation = false,
   bottomPadding,
 }: BookingFlowContentProps) {
-  const { spacing } = useAppTheme();
+  const { colors, radii, sizes, spacing } = useAppTheme();
   const prevStepRef = useRef<BookingFlowStep>(flow.currentStep);
   const stepDirection: -1 | 0 | 1 =
     flow.currentStep > prevStepRef.current
@@ -60,6 +60,7 @@ function BookingFlowContentComponent({
           doctors={flow.doctors}
           selectedClinicId={flow.selectedClinic?.id}
           capabilities={flow.capabilities}
+          isLoadingCapabilities={flow.isLoadingCapabilities}
           scrollY={flow.scrollY}
           listBottomPadding={bottomPadding}
           headerSlot={stepIndicatorNode}
@@ -96,6 +97,7 @@ function BookingFlowContentComponent({
           isClinicAssigned={flow.isClinicAssigned}
           clinicProviderCount={flow.clinicProviderCount}
           capabilities={flow.capabilities}
+          isLoadingCapabilities={flow.isLoadingCapabilities}
           scrollY={flow.scrollY}
           listBottomPadding={bottomPadding}
           headerSlot={stepIndicatorNode}
@@ -122,9 +124,98 @@ function BookingFlowContentComponent({
       {stepIndicatorNode}
 
       {flow.isLoading ? (
-        <View style={{ marginTop: spacing.xl, gap: spacing.md }}>
-          <SkeletonCard />
-          <SkeletonCard />
+        <View
+          testID="booking-flow-loading-skeleton"
+          style={{ marginTop: spacing.lg, gap: spacing.md }}
+        >
+          <Skeleton height={46} radius={radii.full} />
+          <View style={[styles.skeletonRow, { gap: spacing.sm }]}>
+            <Skeleton width={96} height={32} radius={radii.full} />
+            <Skeleton width={118} height={32} radius={radii.full} />
+            <Skeleton width={108} height={32} radius={radii.full} />
+            <Skeleton width={126} height={32} radius={radii.full} />
+          </View>
+          {isWorkstation ? (
+            <View style={[styles.skeletonGrid, { marginTop: spacing.sm, gap: spacing.xl }]}>
+              <View style={[styles.skeletonPrimaryCol, { gap: spacing.md }]}>
+                {Array.from({ length: 3 }, (_, idx) => (
+                  <View
+                    key={`choice-skel-${idx}`}
+                    style={[
+                      styles.skeletonChoiceCard,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.borderLight,
+                        borderWidth: sizes.borderWidth,
+                        borderRadius: radii.xl,
+                        padding: spacing.lg,
+                        gap: spacing.md,
+                      },
+                    ]}
+                  >
+                    <Skeleton width={48} height={48} radius={radii.lg} />
+                    <View style={styles.skeletonFlexCol}>
+                      <Skeleton width="62%" height={18} />
+                      <Skeleton width="84%" height={12} style={{ marginTop: spacing.xs }} />
+                    </View>
+                  </View>
+                ))}
+              </View>
+              <View style={[styles.skeletonRightRail, { gap: spacing.md }]}>
+                <View style={[styles.skeletonRow, { gap: spacing.md }]}>
+                  <Skeleton width={48} height={48} radius={radii.lg} />
+                  <View style={styles.skeletonFlexCol}>
+                    <Skeleton width="72%" height={18} />
+                    <Skeleton width={88} height={20} radius={radii.full} style={{ marginTop: spacing.xs }} />
+                  </View>
+                </View>
+                <View
+                  style={{
+                    borderTopWidth: sizes.borderWidth,
+                    borderTopColor: colors.borderLight,
+                    paddingTop: spacing.lg,
+                    gap: spacing.sm,
+                  }}
+                >
+                  <Skeleton width="55%" height={16} />
+                  {Array.from({ length: 3 }, (_, idx) => (
+                    <View key={`rail-row-skel-${idx}`} style={[styles.skeletonRow, { gap: spacing.sm }]}>
+                      <Skeleton width={38} height={38} radius={radii.md} />
+                      <View style={styles.skeletonFlexCol}>
+                        <Skeleton width="70%" height={14} />
+                        <Skeleton width="52%" height={12} style={{ marginTop: spacing.xxs }} />
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            </View>
+          ) : (
+            <View style={{ marginTop: spacing.sm, gap: spacing.md }}>
+              {Array.from({ length: 3 }, (_, idx) => (
+                <View
+                  key={`mobile-choice-skel-${idx}`}
+                  style={[
+                    styles.skeletonChoiceCard,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: colors.borderLight,
+                      borderWidth: sizes.borderWidth,
+                      borderRadius: radii.xl,
+                      padding: spacing.lg,
+                      gap: spacing.md,
+                    },
+                  ]}
+                >
+                  <Skeleton width={48} height={48} radius={radii.lg} />
+                  <View style={styles.skeletonFlexCol}>
+                    <Skeleton width="62%" height={18} />
+                    <Skeleton width="84%" height={12} style={{ marginTop: spacing.xs }} />
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
         </View>
       ) : (
         <MotionTransitionStage stageKey={`booking-step-${flow.currentStep}`} direction={stepDirection}>
@@ -134,6 +225,7 @@ function BookingFlowContentComponent({
               clinic={flow.selectedClinic}
               isClinicAssigned={flow.isClinicAssigned}
               capabilities={flow.capabilities}
+              isLoadingCapabilities={flow.isLoadingCapabilities}
               selectedClinicId={flow.selectedDoctor?.clinicId ?? flow.selectedClinic?.id}
               onSelectClinic={(clinicId) => flow.handleSelectClinic(clinicId)}
               selectedDate={flow.selectedDate}
@@ -152,12 +244,6 @@ function BookingFlowContentComponent({
               activeClinicBookings={flow.capabilities?.activeClinicBookings}
               maxClinicBookings={flow.capabilities?.maxActiveBookingsPerPatient}
               onRetryCapabilities={flow.refreshLiveState}
-              onViewClinicInfo={(clinicId) => {
-                flow.navigation.navigate('ClinicDetailsScreen', {
-                  clinicId,
-                  id: clinicId,
-                });
-              }}
               onViewAppointments={() => flow.navigateBackToTabs('AppointmentsScreen')}
               onChangeDoctor={() => flow.setCurrentStep(2)}
             />
@@ -167,6 +253,7 @@ function BookingFlowContentComponent({
               clinic={flow.selectedClinic}
               isClinicAssigned={flow.isClinicAssigned}
               capabilities={flow.capabilities}
+              isLoadingCapabilities={flow.isLoadingCapabilities}
               service={flow.selectedService}
               isBookingPaused={flow.isBookingPaused}
               quotaReason={flow.quotaLimitReason}
@@ -227,6 +314,31 @@ const styles = StyleSheet.create({
   workstationInner: {
     maxWidth: 1120,
     alignSelf: 'center',
+  },
+  skeletonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  skeletonGrid: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  skeletonPrimaryCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  skeletonRightRail: {
+    width: 360,
+    flexShrink: 0,
+  },
+  skeletonChoiceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  skeletonFlexCol: {
+    flex: 1,
+    minWidth: 0,
   },
 });
 

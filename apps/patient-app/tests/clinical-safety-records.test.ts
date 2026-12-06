@@ -90,7 +90,8 @@ describe('Part 1 Requirement R3: Clinical Safety & UI/UX Expert Compliance', () 
       expect(content.includes('EXPO_PUBLIC_DEMO_TELECONSULT')).toBe(true);
       expect(content.includes('setIsReadyToAdmit(false);')).toBe(true);
       expect(content.includes('Boolean(callData.joinToken)')).toBe(true);
-      expect(content.includes('disabled={!isReadyToAdmit || isPrepaidBlocked}')).toBe(true);
+      expect(content.includes('disabled={!isReadyToAdmit}')).toBe(true);
+      expect(content.includes('isPrepaidBlocked')).toBe(false);
       expect(content.includes('Waiting for the clinician to start...')).toBe(true);
       expect(content.includes('APT-TC-001')).toBe(false);
     });

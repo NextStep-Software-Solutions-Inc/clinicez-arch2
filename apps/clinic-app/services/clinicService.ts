@@ -27,6 +27,38 @@ function toEvidenceUploadFormData(
   return formData;
 }
 
+export interface PatientLinkCandidateDto {
+  patientId: string;
+  patientCode: string;
+  fullName: string;
+  dateOfBirth?: string | null;
+  email?: string | null;
+  contactNumber?: string | null;
+  score: number;
+  matchedSignals: string[];
+}
+
+export interface PatientLinkRequestDto {
+  id: string;
+  cloudPatientId: string;
+  clinicEzId: string;
+  firstName: string;
+  middleName?: string | null;
+  lastName: string;
+  suffix?: string | null;
+  dateOfBirth?: string | null;
+  verifiedEmail?: string | null;
+  contactNumber?: string | null;
+  identifierClaims: Record<string, string>;
+  status: string;
+  matchedPatientId?: string | null;
+  reviewedByStaffName?: string | null;
+  reviewedAtUtc?: string | null;
+  rejectionReason?: string | null;
+  requestedAtUtc: string;
+  candidates: PatientLinkCandidateDto[];
+}
+
 export type QueuePriority = 'Routine' | 'Urgent' | 'Emergency';
 export type QueueStatus =
   | 'Waiting'
@@ -865,8 +897,8 @@ export interface ConsultationRecord {
 // Teleconsultation & Virtual Care DTOs (Milestone 5)
 // ============================================================================
 
-export type TeleconsultPaymentPolicy = 'Prepaid' | 'Postpaid' | 'Exempt';
-export type TeleconsultPaymentStatus = 'Pending' | 'Paid' | 'Exempt' | 'Overridden';
+export type TeleconsultPaymentPolicy = 'Prepaid' | 'Postpaid';
+export type TeleconsultPaymentStatus = 'Pending' | 'Paid' | 'Overridden';
 export type TeleconsultRecordingPolicy = 'Disabled' | 'WorkspaceVaultOnly' | 'Both';
 export type AppointmentType = 'InPerson' | 'Teleconsult';
 
@@ -903,7 +935,6 @@ export interface TeleconsultStatusDto {
   paymentPolicy: TeleconsultPaymentPolicy | string;
   paymentStatus: TeleconsultPaymentStatus | string;
   canAdmit: boolean;
-  hasActiveYakapEnlistment: boolean;
   callId?: string | null;
   isEmergencyOverride: boolean;
   overrideReason?: string | null;
@@ -912,7 +943,6 @@ export interface TeleconsultStatusDto {
   recordingPolicy?: 'Disabled' | 'WorkspaceVaultOnly' | 'Both' | string;
   recordingConsentRequired?: boolean;
   activeRecordingSessionId?: string | null;
-  isYakapExempt?: boolean;
   admittedAtUtc?: string | null;
 }
 
@@ -1079,7 +1109,6 @@ export interface AppointmentItem {
   admittedAtUtc?: string | null;
   isEmergencyOverride?: boolean;
   emergencyOverrideReasonCode?: string | null;
-  hasActiveYakapEnlistment?: boolean;
   patientHasDateOfBirth?: boolean | null;
   isTimeSlotUnassigned?: boolean;
 }
@@ -3780,6 +3809,7 @@ export interface ClinicOperationsSummary {
   tenantSlug?: string | null;
   facilitySlug?: string | null;
   isJoinEnabled: boolean;
+  isMembersOnly?: boolean;
   joinCode?: string | null;
   joinCodeExpiresAt?: string | null;
   tvDisplayMaskPatientNames: boolean;
@@ -3834,6 +3864,7 @@ export interface ClinicSettingsRecord {
   paperSize?: 'Letter' | 'A4' | 'A5';
   preferredChartLayout?: 'modal' | 'split' | 'drawer';
   isJoinEnabled?: boolean;
+  isMembersOnly?: boolean;
   joinCode?: string | null;
   joinCodeExpiresAt?: string | null;
   clearJoinCode?: boolean;
@@ -5567,6 +5598,24 @@ export const clinicService = {
     return clinicApiClient.put<ClinicPatient>(`/patients/${id}`, payload);
   },
 
+  async getPatientLinkRequests(status: string = 'PendingReview') {
+    return clinicApiClient.get<PatientLinkRequestDto[]>('/patients/link-requests', {
+      params: status ? { status } : undefined,
+    });
+  },
+
+  async approvePatientLinkRequest(id: string, targetPatientId?: string | null) {
+    return clinicApiClient.post<PatientLinkRequestDto>(`/patients/link-requests/${id}/approve`, {
+      targetPatientId: targetPatientId ?? null,
+    });
+  },
+
+  async rejectPatientLinkRequest(id: string, reason: string) {
+    return clinicApiClient.post<PatientLinkRequestDto>(`/patients/link-requests/${id}/reject`, {
+      reason,
+    });
+  },
+
   // Appointment Scheduling & Desk Bookings
   async createAppointment(payload: {
     patientId: string;
@@ -6019,11 +6068,21 @@ export const clinicService = {
     });
   },
 
-  getReceptionPlacardPdfUrl(params?: { qrUrl?: string; joinCode?: string; expiresAt?: string }) {
+  getReceptionPlacardPdfUrl(params?: {
+    qrUrl?: string;
+    joinCode?: string;
+    expiresAt?: string;
+    isMembersOnly?: boolean;
+    requiresPasscode?: boolean;
+  }) {
     const qp = new URLSearchParams();
     if (params?.qrUrl) qp.append('qrUrl', params.qrUrl);
-    if (params?.joinCode) qp.append('joinCode', params.joinCode);
-    if (params?.expiresAt) qp.append('expiresAt', params.expiresAt);
+    if (typeof params?.isMembersOnly === 'boolean') {
+      qp.append('isMembersOnly', String(params.isMembersOnly));
+    }
+    if (typeof params?.requiresPasscode === 'boolean') {
+      qp.append('requiresPasscode', String(params.requiresPasscode));
+    }
     const qs = qp.toString();
     return clinicApiUrl(`/settings/reception-placard-pdf${qs ? `?${qs}` : ''}`);
   },
@@ -6438,14 +6497,14 @@ export const clinicService = {
   // Teleconsultation & Virtual Care API Client Methods (Milestone 5)
   // ============================================================================
 
-  /** 1. Retrieves live teleconsult admission, payment gate status, and recording status. */
+  /** 1. Retrieves live teleconsult admission and recording status. */
   async getTeleconsultStatus(appointmentId: string) {
     return clinicApiClient.get<TeleconsultStatusDto>(
       `/teleconsult/appointments/${encodeURIComponent(appointmentId)}/status`,
     );
   },
 
-  /** 2. Updates the teleconsultation payment policy (Prepaid, Postpaid, Exempt). */
+  /** 2. Updates the teleconsultation payment policy (Prepaid, Postpaid). */
   async updateTeleconsultPaymentPolicy(
     appointmentId: string,
     paymentPolicy: TeleconsultPaymentPolicy | string,

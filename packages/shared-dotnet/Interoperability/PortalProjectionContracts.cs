@@ -13,6 +13,7 @@ public sealed record FacilityJoinSettingsUpdatedPayload
     public string TenantId { get; init; } = string.Empty;
     public Guid FacilityId { get; init; }
     public bool IsJoinEnabled { get; init; } = true;
+    public bool? IsMembersOnly { get; init; }
     public string? JoinCode { get; init; }
     public DateTime? JoinCodeExpiresAtUtc { get; init; }
     public string? FacilityAddress { get; init; }

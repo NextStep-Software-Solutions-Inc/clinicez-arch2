@@ -310,23 +310,21 @@ export type CallSessionStatus =
   | 'ended'
   | 'denied';
 
-export type TeleconsultPaymentPolicy = 'Prepaid' | 'Postpaid' | 'Exempt';
-export type TeleconsultPaymentStatus = 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden';
+export type TeleconsultPaymentPolicy = 'Prepaid' | 'Postpaid';
+export type TeleconsultPaymentStatus = 'Unpaid' | 'Paid' | 'Overridden';
 
 export interface TeleconsultPaymentState {
   policy: TeleconsultPaymentPolicy;
   status: TeleconsultPaymentStatus;
   canAdmit: boolean;
-  isYakapExempt: boolean;
-  hasActiveYakapEnlistment?: boolean;
   isEmergencyOverride: boolean;
   overrideReason?: string;
 }
 
 export interface UseCallSessionCallbacks {
-  /** Called when clinic staff updates the payment policy (Prepaid, Postpaid, Exempt) */
+  /** Called when clinic staff updates the payment policy (Prepaid, Postpaid) */
   onUpdatePaymentPolicy?: (policy: TeleconsultPaymentPolicy) => Promise<void>;
-  /** Called when admitting the patient (optionally with plain-note clinical override) */
+  /** Called when admitting the patient (teleconsultations are never payment-gated) */
   onAdmitPatient?: (emergencyOverride?: EmergencyOverrideInput) => Promise<void>;
   /** Called when joining the teleconsultation media call room */
   onJoinCall?: () => Promise<{

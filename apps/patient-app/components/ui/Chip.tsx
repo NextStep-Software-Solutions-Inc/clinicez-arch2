@@ -18,7 +18,7 @@ import { buildWebTooltipProps, resolveUiTooltip } from './textUtils';
 
 export type ChipVariant = 'soft' | 'solid' | 'outline';
 export type ChipTone = 'primary' | 'neutral' | 'success' | 'warning' | 'danger' | 'info';
-export type ChipSize = 'xs' | 'sm' | 'md';
+export type ChipSize = 'compact' | 'xs' | 'sm' | 'md';
 
 export interface ChipProps {
   label: string;
@@ -185,32 +185,50 @@ export default function Chip({
   const p = resolveTonePalette(theme, tone, variant, isActive);
 
   const metrics =
-    size === 'xs'
+    size === 'compact'
       ? {
-          minHeight: theme.sizes.controlSm - theme.spacing.sm,
+          minHeight: theme.sizes.controlCompact,
           padH: theme.spacing.sm,
           padV: theme.spacing.xxs,
           iconSize: theme.sizes.iconSm - 4,
-          textVariant: 'captionBold' as const,
+          textVariant: (isActive ? 'captionMedium' : 'caption') as 'captionMedium' | 'caption',
           gap: theme.spacing.xs,
         }
-      : size === 'md'
+      : size === 'xs'
         ? {
-            minHeight: theme.sizes.controlSm + theme.spacing.xs,
-            padH: theme.spacing.md + theme.spacing.xxs,
-            padV: theme.spacing.xs,
-            iconSize: theme.sizes.iconSm - 1,
-            textVariant: 'smallBold' as const,
-            gap: theme.spacing.xs + theme.spacing.xxs,
-          }
-        : {
-            minHeight: theme.sizes.controlSm,
-            padH: theme.spacing.md,
-            padV: theme.spacing.xs,
-            iconSize: theme.sizes.iconSm - 2,
-            textVariant: 'smallBold' as const,
+            minHeight: theme.sizes.controlXs,
+            padH: theme.spacing.sm + theme.spacing.xxs,
+            padV: theme.spacing.xxs,
+            iconSize: theme.sizes.iconSm - 3,
+            textVariant: (isActive ? 'captionMedium' : 'caption') as 'captionMedium' | 'caption',
             gap: theme.spacing.xs,
-          };
+          }
+        : size === 'md'
+          ? {
+              minHeight: theme.sizes.controlSm + theme.spacing.xs,
+              padH: theme.spacing.md + theme.spacing.xxs,
+              padV: theme.spacing.xs,
+              iconSize: theme.sizes.iconSm - 1,
+              textVariant: (isActive ? 'smallMedium' : 'small') as 'smallMedium' | 'small',
+              gap: theme.spacing.xs + theme.spacing.xxs,
+            }
+          : {
+              minHeight: theme.sizes.controlSm,
+              padH: theme.spacing.md,
+              padV: theme.spacing.xs,
+              iconSize: theme.sizes.iconSm - 2,
+              textVariant: (isActive ? 'smallMedium' : 'small') as 'smallMedium' | 'small',
+              gap: theme.spacing.xs,
+            };
+
+  const verticalSlop =
+    Platform.OS !== 'web' && metrics.minHeight < theme.sizes.touchTarget
+      ? Math.ceil((theme.sizes.touchTarget - metrics.minHeight) / 2)
+      : 0;
+  const chipHitSlop =
+    verticalSlop > 0
+      ? { top: verticalSlop, bottom: verticalSlop, left: theme.spacing.xs, right: theme.spacing.xs }
+      : theme.spacing.xs;
 
   const resolvedLabel =
     accessibilityLabel ??
@@ -245,7 +263,7 @@ export default function Chip({
           ]}
         />
       ) : null}
-      {icon ? <AppIcon name={icon} size={metrics.iconSize} color={p.fg} /> : null}
+      {icon ? <AppIcon name={icon} size={metrics.iconSize} strokeWidth={1.5} color={p.fg} /> : null}
       <ThemedText
         variant={metrics.textVariant}
         color={p.fg}
@@ -268,12 +286,12 @@ export default function Chip({
             },
           ]}
         >
-          <ThemedText variant="captionBold" color={p.fg} numberOfLines={1} tooltip={false}>
+          <ThemedText variant="captionMedium" color={p.fg} numberOfLines={1} tooltip={false}>
             {count}
           </ThemedText>
         </View>
       ) : null}
-      {rightIcon ? <AppIcon name={rightIcon} size={metrics.iconSize} color={p.fg} /> : null}
+      {rightIcon ? <AppIcon name={rightIcon} size={metrics.iconSize} strokeWidth={1.5} color={p.fg} /> : null}
     </>
   );
 
@@ -317,10 +335,11 @@ export default function Chip({
       accessibilityRole === 'button'
         ? ({ 'aria-pressed': isActive } as Record<string, unknown>)
         : {})}
-      hitSlop={theme.spacing.xs}
+      hitSlop={chipHitSlop}
       {...webTooltipProps}
       style={(state: InteractionState) => {
         const hovered = Boolean(state.hovered) && !disabled;
+        const pressed = Boolean(state.pressed) && !disabled;
         return [
           styles.chip,
           {
@@ -328,17 +347,23 @@ export default function Chip({
             paddingHorizontal: metrics.padH,
             paddingVertical: metrics.padV,
             gap: metrics.gap,
-            backgroundColor: hovered ? p.hoverBg : p.bg,
-            borderColor: hovered ? p.hoverBorder : p.border,
+            backgroundColor: hovered || pressed ? p.hoverBg : p.bg,
+            borderColor: hovered || pressed ? p.hoverBorder : p.border,
             borderWidth: theme.sizes.borderWidth,
             borderRadius: theme.radii.full,
-            opacity: disabled ? 0.5 : state.pressed ? 0.85 : 1,
+            opacity: disabled ? 0.5 : 1,
+            transform: pressed ? [{ scale: 0.985 }] : undefined,
           },
           Platform.OS === 'web'
             ? ({
                 cursor: disabled ? 'not-allowed' : 'pointer',
                 outlineStyle: 'none',
-                transition: 'background-color 120ms ease, border-color 120ms ease, opacity 120ms ease',
+                transition: 'background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 100ms ease',
+              } as unknown as ViewStyle)
+            : null,
+          Platform.OS === 'web' && state.focused && !pressed && !disabled
+            ? ({
+                boxShadow: `0 0 0 3px ${theme.colors.primaryLight}`,
               } as unknown as ViewStyle)
             : null,
           style,

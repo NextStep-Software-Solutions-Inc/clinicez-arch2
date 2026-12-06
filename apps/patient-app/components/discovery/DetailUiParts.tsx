@@ -367,8 +367,9 @@ export interface ClinicSquircleThumbProps {
   logoUrl?: string | null;
   size?: number;
   fallbackIcon?: IconName;
+  iconStrokeWidth?: number;
   tone?: 'subtle' | 'solid';
-  textVariant?: 'bodyBold' | 'smallBold';
+  textVariant?: 'bodyBold' | 'smallBold' | 'bodyMedium' | 'smallMedium';
 }
 
 /**
@@ -379,6 +380,7 @@ export function ClinicSquircleThumb({
   logoUrl,
   size = 40,
   fallbackIcon,
+  iconStrokeWidth = 1.6,
   tone = 'subtle',
   textVariant,
 }: ClinicSquircleThumbProps) {
@@ -392,8 +394,9 @@ export function ClinicSquircleThumb({
   const initials = extractNameInitials(name);
   const showImage = Boolean(logoUrl && !imageError);
   const isSolid = tone === 'solid';
-  const resolvedVariant = textVariant ?? (size >= 48 ? 'bodyBold' : 'smallBold');
-  const resolvedIconSize = size >= 48 ? sizes.iconLg : sizes.iconMd;
+  const resolvedVariant = textVariant ?? (size >= 48 ? 'bodyMedium' : 'smallMedium');
+  const resolvedIconSize =
+    size >= 48 ? sizes.iconLg - 2 : size >= 40 ? sizes.iconMd - 1 : sizes.iconSm + 2;
   const paths = useMemo(
     () => buildConcentricSquirclePaths(size, sizes.borderWidth / 2),
     [size, sizes.borderWidth],
@@ -480,6 +483,7 @@ export function ClinicSquircleThumb({
               <AppIcon
                 name={fallbackIcon}
                 size={resolvedIconSize}
+                strokeWidth={iconStrokeWidth}
                 color={isSolid ? 'onPrimary' : 'primaryText'}
               />
             ) : (

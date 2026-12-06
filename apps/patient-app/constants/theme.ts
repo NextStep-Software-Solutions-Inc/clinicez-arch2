@@ -7,6 +7,7 @@ import {
   sizes,
   spaceScale,
   typography,
+  compactTypography,
   type ColorScheme,
   type ColorToken,
 } from '@clinicez/design-tokens';
@@ -45,6 +46,7 @@ function buildTheme(scheme: ColorScheme) {
     fonts: fontFamilies,
     fontSizes: fontSizeScale,
     typography,
+    compactTypography,
     spacing: spaceScale,
     radii: radiusScale,
     shadows: buildShadows(dark),

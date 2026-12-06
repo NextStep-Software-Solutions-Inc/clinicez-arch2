@@ -44,6 +44,7 @@ import {
   validatePhilHealthPinMod11,
 } from "@/lib/philhealth";
 import { JoinCodeModal } from "@/components/join/JoinCodeModal";
+import { joinService } from "@/services/join.service";
 import { OutsideDocumentDropzone } from "@/components/join/OutsideDocumentDropzone";
 import { DigitalPassCard } from "@/components/join/DigitalPassCard";
 import {
@@ -621,6 +622,10 @@ export default function JoinClient({
       {/* Join Code Prompt Modal */}
       <JoinCodeModal
         isOpen={requiresJoinCode && isJoinCodeModalOpen}
+        onVerifyCode={async (code) => {
+          const res = await joinService.verifyFacilityJoinCode(tenantSlug, facilitySlug, code);
+          return { ok: res.success, error: res.message };
+        }}
         onUnlock={(code) => {
           setJoinCode(code);
           setIsJoinCodeModalOpen(false);

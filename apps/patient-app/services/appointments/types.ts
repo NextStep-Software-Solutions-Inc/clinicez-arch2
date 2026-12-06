@@ -82,7 +82,7 @@ export interface AppointmentItem {
     appointmentType?: string | null;
     isTeleconsult?: boolean;
     callId?: string | null;
-    teleconsultPaymentPolicy?: 'Prepaid' | 'Postpaid' | 'Exempt' | string | null;
+    teleconsultPaymentPolicy?: 'Prepaid' | 'Postpaid' | string | null;
     teleconsultPaymentStatus?: string | null;
 }
 

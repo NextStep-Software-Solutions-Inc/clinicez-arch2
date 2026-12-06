@@ -15,10 +15,8 @@ import {
 } from '../../services/appointments/slotUtils';
 import type { ClinicBookingCapabilitiesDto, DirectoryClinicDto, DirectoryDoctorDto } from '../../services/api/homeApi';
 import type { AvailableSlot } from '../../services/appointments/types';
-import Button from '../ui/Button';
-import Card from '../ui/Card';
 import { AppIcon } from '../ui/Icon';
-import { MotionCollapsible } from '../ui/Motion';
+import { Skeleton } from '../ui/Skeleton';
 import ThemedText from '../ui/ThemedText';
 import BookingDateStrip from './BookingDateStrip';
 import BookingSelectedDoctorCard from './BookingSelectedDoctorCard';
@@ -38,6 +36,7 @@ export interface BookingSlotStepProps {
   clinic?: DirectoryClinicDto | null;
   isClinicAssigned?: boolean;
   capabilities?: ClinicBookingCapabilitiesDto | null;
+  isLoadingCapabilities?: boolean;
   selectedClinicId?: string;
   onSelectClinic?: (clinicId: string) => void;
   selectedDate: Date;
@@ -56,7 +55,6 @@ export interface BookingSlotStepProps {
   activeClinicBookings?: number | null;
   maxClinicBookings?: number | null;
   onRetryCapabilities?: () => void;
-  onViewClinicInfo?: (clinicId: string) => void;
   onViewAppointments?: () => void;
   onChangeDoctor: () => void;
 }
@@ -67,6 +65,7 @@ function BookingSlotStepComponent({
   clinic,
   isClinicAssigned = false,
   capabilities,
+  isLoadingCapabilities = false,
   selectedClinicId,
   onSelectClinic,
   selectedDate,
@@ -79,14 +78,13 @@ function BookingSlotStepComponent({
   consultationMode,
   onChangeConsultationMode,
   serviceDurationMinutes = 30,
-  quotaReason,
-  activeGlobalBookings,
-  maxGlobalBookings,
-  activeClinicBookings,
-  maxClinicBookings,
+  quotaReason: _quotaReason,
+  activeGlobalBookings: _activeGlobalBookings,
+  maxGlobalBookings: _maxGlobalBookings,
+  activeClinicBookings: _activeClinicBookings,
+  maxClinicBookings: _maxClinicBookings,
   onRetryCapabilities,
-  onViewClinicInfo,
-  onViewAppointments,
+  onViewAppointments: _onViewAppointments,
   onChangeDoctor,
 }: BookingSlotStepProps) {
   const { colors, radii, shadows, sizes, spacing } = useAppTheme();
@@ -233,168 +231,23 @@ function BookingSlotStepComponent({
       activeClinicId={activeClinicId}
       isBookingPaused={isBookingPaused}
       isClinicOffline={isClinicOffline}
+      showBottomDivider={!isDesktop}
+      isLoadingCapabilities={isLoadingCapabilities}
       onSelectClinic={onSelectClinic}
       onChangeDoctor={onChangeDoctor}
     />
   );
 
-  const highestPriorityNotice = membershipRestriction.isRestricted
-    ? 'membership'
-    : quotaReason
-      ? 'quota'
-      : null;
-
-  const activeClinicName =
-    activeAffiliation?.clinicName || doctor?.clinicName || clinic?.name || 'Clinic';
-  const hasClinicQuota =
-    typeof activeClinicBookings === 'number' && typeof maxClinicBookings === 'number';
-  const hasGlobalQuota =
-    typeof activeGlobalBookings === 'number' && typeof maxGlobalBookings === 'number';
-  const isClinicLimitReached =
-    hasClinicQuota && activeClinicBookings >= maxClinicBookings;
-  const compactQuotaSummary = isClinicLimitReached
-    ? `Cancel or complete an existing visit at ${activeClinicName} to book another. You can still browse slots.`
-    : 'Cancel or complete an existing appointment to book another. You can still browse slots.';
-
-  const statusBanners = (
-    <MotionCollapsible expanded={Boolean(highestPriorityNotice)}>
-      <View style={{ paddingTop: isDesktop ? 0 : spacing.md }}>
-        {highestPriorityNotice === 'membership' ? (
-          <Card
-            padding="md"
-            style={{
-              backgroundColor: colors.warningBg,
-              borderColor: colors.warningBorder,
-            }}
-          >
-            <View style={[styles.bannerRow, { gap: spacing.sm }]}>
-              <AppIcon
-                name={membershipRestriction.membershipStatus === 'Pending' ? 'clock' : 'lock'}
-                size={18}
-                color="warningText"
-              />
-              <View style={styles.flexOne}>
-                <ThemedText variant="bodyBold" color="warningText">
-                  {membershipRestriction.membershipStatus === 'Pending'
-                    ? 'Clinic Membership Pending Approval'
-                    : 'Clinic Membership Required'}
-                </ThemedText>
-                <ThemedText variant="small" color="warningText" style={{ marginTop: spacing.xxs }}>
-                  {membershipRestriction.reason}
-                </ThemedText>
-                <View style={[styles.bannerActions, { marginTop: spacing.sm, gap: spacing.xs }]}>
-                  {onViewClinicInfo ? (
-                    <Button
-                      label="View Clinic & Join"
-                      variant="secondary"
-                      size="sm"
-                      shape="pill"
-                      iconRight="arrowRight"
-                      onPress={() => onViewClinicInfo(activeClinicId)}
-                    />
-                  ) : null}
-                  <Button
-                    label="Choose Another Clinic"
-                    variant="outline"
-                    size="sm"
-                    shape="pill"
-                    onPress={onChangeDoctor}
-                  />
-                </View>
-              </View>
-            </View>
-          </Card>
-        ) : highestPriorityNotice === 'quota' ? (
-          <Card
-            padding="md"
-            style={{
-              backgroundColor: colors.warningBg,
-              borderColor: colors.warningBorder,
-              gap: spacing.sm,
-            }}
-          >
-            <View style={[styles.bannerRow, { gap: spacing.sm }]}>
-              <AppIcon name="alert" size={18} color="warningText" />
-              <View style={styles.flexOne}>
-                <ThemedText variant="bodyBold" color="warningText">
-                  Booking Limit Reached
-                </ThemedText>
-                <ThemedText variant="small" color="warningText" style={{ marginTop: spacing.xxs }}>
-                  {compactQuotaSummary}
-                </ThemedText>
-              </View>
-            </View>
-
-            {hasClinicQuota || hasGlobalQuota ? (
-              <View style={[styles.quotaSplitRow, { gap: spacing.xs }]}>
-                {hasClinicQuota ? (
-                  <View
-                    style={[
-                      styles.quotaSplitCell,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: colors.warningBorder,
-                        borderWidth: sizes.borderWidth,
-                        borderRadius: radii.md,
-                        paddingVertical: spacing.xs,
-                        paddingHorizontal: spacing.sm,
-                      },
-                    ]}
-                  >
-                    <ThemedText variant="caption" color="textMuted" numberOfLines={1}>
-                      Clinic Limit
-                    </ThemedText>
-                    <ThemedText variant="bodyBold" color="warningText" numberOfLines={1}>
-                      {`${activeClinicBookings} / ${maxClinicBookings}`}
-                    </ThemedText>
-                  </View>
-                ) : null}
-
-                {hasGlobalQuota ? (
-                  <View
-                    style={[
-                      styles.quotaSplitCell,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: colors.warningBorder,
-                        borderWidth: sizes.borderWidth,
-                        borderRadius: radii.md,
-                        paddingVertical: spacing.xs,
-                        paddingHorizontal: spacing.sm,
-                      },
-                    ]}
-                  >
-                    <ThemedText variant="caption" color="textMuted" numberOfLines={1}>
-                      All Clinics
-                    </ThemedText>
-                    <ThemedText variant="bodyBold" color="warningText" numberOfLines={1}>
-                      {`${activeGlobalBookings} / ${maxGlobalBookings}`}
-                    </ThemedText>
-                  </View>
-                ) : null}
-              </View>
-            ) : null}
-
-            {onViewAppointments ? (
-              <Button
-                label="Manage My Appointments"
-                variant="secondary"
-                size="sm"
-                shape="pill"
-                fullWidth
-                onPress={onViewAppointments}
-              />
-            ) : null}
-          </Card>
-        ) : null}
-      </View>
-    </MotionCollapsible>
-  );
-
   const scheduleControls = (
     <View>
-
-      {!isClinicBlocked ? (
+      {isLoadingCapabilities ? (
+        <Skeleton
+          testID="booking-mode-toggle-skeleton"
+          height={48}
+          radius={radii.xl}
+          style={{ marginTop: isDesktop ? 0 : spacing.sm }}
+        />
+      ) : !isClinicBlocked ? (
         <View
           onLayout={(e) => {
             const w = e.nativeEvent.layout.width;
@@ -488,7 +341,7 @@ function BookingSlotStepComponent({
                   color={isSelected ? 'primary' : isDisabled ? 'textMuted' : 'textSecondary'}
                 />
                 <ThemedText
-                  variant={isSelected ? 'smallBold' : 'small'}
+                  variant={isSelected ? 'smallMedium' : 'small'}
                   color={isSelected ? 'primaryText' : isDisabled ? 'textMuted' : 'textSecondary'}
                   style={{ marginLeft: spacing.xs }}
                   truncate
@@ -501,7 +354,22 @@ function BookingSlotStepComponent({
         </View>
       ) : null}
 
-      {!isClinicBlocked ? (
+      {isLoadingCapabilities ? (
+        <View testID="booking-date-strip-skeleton" style={{ marginTop: spacing.xl, gap: spacing.sm }}>
+          <View style={styles.dateSkeletonHeader}>
+            <Skeleton width={132} height={20} />
+            <View style={{ flexDirection: 'row', gap: spacing.xs }}>
+              <Skeleton width={32} height={32} radius={radii.full} />
+              <Skeleton width={32} height={32} radius={radii.full} />
+            </View>
+          </View>
+          <View style={[styles.dateSkeletonRow, { gap: spacing.sm }]}>
+            {Array.from({ length: 6 }, (_, idx) => (
+              <Skeleton key={`day-skel-${idx}`} width={60} height={76} radius={radii.lg} />
+            ))}
+          </View>
+        </View>
+      ) : !isClinicBlocked ? (
         <BookingDateStrip
           now={now}
           selectedDate={selectedDate}
@@ -516,41 +384,7 @@ function BookingSlotStepComponent({
         />
       ) : null}
 
-      {!isClinicBlocked && isClinicAssigned ? (
-        <Card
-          padding="lg"
-          testID="booking-clinic-assigns-slot-card"
-          style={{
-            marginTop: spacing.xl,
-            backgroundColor: colors.primarySubtle,
-            borderColor: colors.primaryBorder,
-          }}
-        >
-          <View style={[styles.bannerRow, { gap: spacing.md }]}>
-            <View
-              style={[
-                styles.assignSlotIconBox,
-                {
-                  backgroundColor: colors.card,
-                  borderRadius: radii.lg,
-                  borderColor: colors.primaryBorder,
-                  borderWidth: sizes.borderWidth,
-                },
-              ]}
-            >
-              <AppIcon name="clock" size={20} color="primary" />
-            </View>
-            <View style={styles.flexOne}>
-              <ThemedText variant="h3" color="text">
-                Clinic Assigns Doctor &amp; Time Slot
-              </ThemedText>
-              <ThemedText variant="small" color="textSecondary" style={{ marginTop: spacing.xs }}>
-                Preferred date: {format(selectedDate, 'EEEE, MMM d, yyyy')}. Because time slots belong to specific doctors, {activeClinicName} will assign an available provider and confirm your exact appointment time—or move it to the closest available date if needed.
-              </ThemedText>
-            </View>
-          </View>
-        </Card>
-      ) : (
+      {isClinicAssigned && !isClinicBlocked ? null : (
         <BookingSlotGrid
           selectedDateKey={selectedDateKey}
           selectedPeriod={selectedPeriod}
@@ -561,9 +395,9 @@ function BookingSlotStepComponent({
           recommendedSlotId={recommendedSlotId}
           consultationMode={consultationMode}
           durationMins={effectiveDurationMins}
-          isLoadingSlots={isLoadingSlots}
+          isLoadingSlots={isLoadingSlots || isLoadingCapabilities}
           isBookingPaused={isBookingPaused || isClinicOffline || membershipRestriction.isRestricted}
-          hideFilters={isClinicBlocked}
+          hideFilters={!isLoadingCapabilities && isClinicBlocked}
           unavailableIcon={
             membershipRestriction.isRestricted
               ? membershipRestriction.membershipStatus === 'Pending'
@@ -623,7 +457,6 @@ function BookingSlotStepComponent({
           ]}
         >
           {doctorCard}
-          {statusBanners}
         </View>
       </View>
     );
@@ -632,7 +465,6 @@ function BookingSlotStepComponent({
   return (
     <View style={styles.container}>
       {doctorCard}
-      {statusBanners}
       {scheduleControls}
     </View>
   );
@@ -673,34 +505,14 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 8,
   },
-  bannerRow: {
+  dateSkeletonHeader: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  quotaSplitRow: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-  },
-  quotaSplitCell: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  bannerActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  flexOne: {
-    flex: 1,
-    minWidth: 0,
-  },
-  assignSlotIconBox: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
+  dateSkeletonRow: {
+    flexDirection: 'row',
+    overflow: 'hidden',
   },
 });
 

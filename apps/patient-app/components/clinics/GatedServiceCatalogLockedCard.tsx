@@ -13,6 +13,9 @@ export interface GatedServiceCatalogLockedCardProps {
   clinic: ClinicDetail;
   onEnterJoinCode: () => void;
   onScanQr?: () => void;
+  onRequestJoin?: () => void;
+  onCancelRequest?: () => void;
+  isCancelling?: boolean;
   onJoinOrganization?: (organizationId: string) => void;
   isLoading?: boolean;
 }
@@ -21,6 +24,9 @@ export default function GatedServiceCatalogLockedCard({
   clinic,
   onEnterJoinCode,
   onScanQr,
+  onRequestJoin,
+  onCancelRequest,
+  isCancelling = false,
   onJoinOrganization,
   isLoading = false,
 }: GatedServiceCatalogLockedCardProps) {
@@ -43,7 +49,7 @@ export default function GatedServiceCatalogLockedCard({
         ]}
       >
         <View style={styles.headerRow}>
-          <Skeleton width={56} height={56} radius={radii.lg} />
+          <Skeleton width={40} height={40} radius={radii.md} />
           <View style={[styles.headerText, { gap: spacing.xs }]}>
             <Skeleton width="40%" height={20} radius={radii.full} />
             <Skeleton width="75%" height={22} radius={radii.sm} />
@@ -83,52 +89,83 @@ export default function GatedServiceCatalogLockedCard({
           style={[
             styles.lockTile,
             {
+              width: sizes.controlMd,
+              height: sizes.controlMd,
               backgroundColor: colors.primarySubtle,
               borderColor: colors.primaryBorder,
-              borderRadius: radii.lg,
+              borderRadius: radii.md,
               borderWidth: sizes.borderWidth,
             },
           ]}
         >
-          <AppIcon name="lock" size={sizes.iconXl} color="primary" />
+          <AppIcon name="lock" size={sizes.iconMd} color="primary" />
         </View>
         <View style={styles.headerText}>
           <Badge
             label={GATED_CATALOG_STRINGS.lockedCard.badge}
             tone="warning"
-            icon="lock"
             size="sm"
           />
-          <ThemedText variant="title">{GATED_CATALOG_STRINGS.lockedCard.title}</ThemedText>
+          <ThemedText variant="h3">{GATED_CATALOG_STRINGS.lockedCard.title}</ThemedText>
         </View>
       </View>
 
       {/* Explanatory Clinical Gating Copy */}
-      <ThemedText variant="body" color="textSecondary" style={styles.description}>
+      <ThemedText variant="small" color="textSecondary" style={styles.description}>
         {GATED_CATALOG_STRINGS.lockedCard.description}
-      </ThemedText>
-
-      <ThemedText variant="caption" color="textMuted">
-        {GATED_CATALOG_STRINGS.lockedCard.reassurance}
       </ThemedText>
 
       {/* Action Buttons */}
       <View style={[styles.actionsGroup, { gap: spacing.sm }]}>
         <Button
           variant="primary"
+          shape="pill"
           label={GATED_CATALOG_STRINGS.lockedCard.enterCodeCta}
           icon="key"
           fullWidth
           onPress={onEnterJoinCode}
         />
 
-        {onScanQr ? (
+        {clinic.membershipStatus === 'pending' ? (
+          <View
+            style={[
+              styles.orgPrompt,
+              {
+                borderColor: colors.warningBorder,
+                backgroundColor: colors.warningBg,
+                borderRadius: radii.lg,
+                borderWidth: sizes.borderWidth,
+                padding: spacing.md,
+                gap: spacing.xs,
+              },
+            ]}
+          >
+            <ThemedText variant="captionBold" color="warningText">
+              Join request pending clinic approval
+            </ThemedText>
+            <ThemedText variant="caption" color="textSecondary">
+              You can enter a reception join code now or wait for clinic staff to approve your request.
+            </ThemedText>
+            {onCancelRequest ? (
+              <Button
+                variant="dangerGhost"
+                size="sm"
+                shape="pill"
+                label={isCancelling ? 'Cancelling...' : 'Cancel join request'}
+                loading={isCancelling}
+                fullWidth
+                onPress={onCancelRequest}
+              />
+            ) : null}
+          </View>
+        ) : onRequestJoin ? (
           <Button
             variant="outline"
-            label={GATED_CATALOG_STRINGS.lockedCard.scanQrCta}
-            icon="qrCode"
+            shape="pill"
+            label="Request Clinic Approval"
+            icon="users"
             fullWidth
-            onPress={onScanQr}
+            onPress={onRequestJoin}
           />
         ) : null}
 
@@ -154,6 +191,7 @@ export default function GatedServiceCatalogLockedCard({
             </ThemedText>
             <Button
               variant="secondary"
+              shape="pill"
               label={`${GATED_CATALOG_STRINGS.lockedCard.joinOrgCtaPrefix}${primaryOrg.name}`}
               icon="building"
               fullWidth
@@ -174,11 +212,9 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
   },
   lockTile: {
-    width: 56,
-    height: 56,
     alignItems: 'center',
     justifyContent: 'center',
   },

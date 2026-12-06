@@ -31,11 +31,9 @@ export function useCallSession(
   const [error, setError] = useState<Error | null>(null);
 
   const [paymentState, setPaymentState] = useState<TeleconsultPaymentState>({
-    policy: options?.initialPaymentState?.policy ?? 'Exempt',
-    status: options?.initialPaymentState?.status ?? 'Exempt',
-    canAdmit: options?.initialPaymentState?.canAdmit ?? true,
-    isYakapExempt: options?.initialPaymentState?.isYakapExempt ?? false,
-    hasActiveYakapEnlistment: options?.initialPaymentState?.hasActiveYakapEnlistment ?? false,
+    policy: options?.initialPaymentState?.policy ?? 'Prepaid',
+    status: options?.initialPaymentState?.status ?? 'Unpaid',
+    canAdmit: true,
     isEmergencyOverride: options?.initialPaymentState?.isEmergencyOverride ?? false,
     overrideReason: options?.initialPaymentState?.overrideReason
   });
@@ -784,25 +782,11 @@ export function useCallSession(
       if (options?.onUpdatePaymentPolicy) {
         await options.onUpdatePaymentPolicy(policy);
       }
-      setPaymentState((prev) => {
-        const canAdmit =
-          policy === 'Exempt' ||
-          policy === 'Postpaid' ||
-          prev.status === 'Paid' ||
-          prev.status === 'Overridden';
-        const nextStatus =
-          policy === 'Exempt'
-            ? 'Exempt'
-            : prev.status === 'Exempt'
-            ? 'Unpaid'
-            : prev.status;
-        return {
-          ...prev,
-          policy,
-          status: nextStatus,
-          canAdmit
-        };
-      });
+      setPaymentState((prev) => ({
+        ...prev,
+        policy,
+        canAdmit: true
+      }));
     },
     [options?.onUpdatePaymentPolicy]
   );
@@ -857,23 +841,6 @@ export function useCallSession(
           ? emergencyOverride
           : undefined;
 
-      if (!paymentState.canAdmit && !validOverride) {
-        throw new Error('Cannot admit patient: Prepaid consultation is unpaid.');
-      }
-
-      if (validOverride) {
-        if (!validOverride.reasonNote || validOverride.reasonNote.trim().length < 5) {
-          throw new Error('Override reason note must be at least 5 characters.');
-        }
-        setPaymentState((prev) => ({
-          ...prev,
-          status: 'Overridden',
-          canAdmit: true,
-          isEmergencyOverride: true,
-          overrideReason: validOverride.reasonNote
-        }));
-      }
-
       if (options?.onAdmitPatient) {
         await options.onAdmitPatient(validOverride);
       }
@@ -885,7 +852,6 @@ export function useCallSession(
       setStatus('connected');
     },
     [
-      paymentState.canAdmit,
       options?.onAdmitPatient,
       options?.onJoinCall,
       connectMediaIfConfigured

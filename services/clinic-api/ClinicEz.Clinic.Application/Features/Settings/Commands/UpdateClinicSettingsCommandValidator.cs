@@ -33,7 +33,7 @@ public sealed class UpdateClinicSettingsCommandValidator : AbstractValidator<Upd
             RuleFor(x => x.TeleconsultPaymentPolicy!.Value)
                 .IsInEnum()
                 .OverridePropertyName(nameof(UpdateClinicSettingsCommand.TeleconsultPaymentPolicy))
-                .WithMessage("TeleconsultPaymentPolicy must be 'Prepaid', 'Postpaid', or 'Exempt'.");
+                .WithMessage("TeleconsultPaymentPolicy must be 'Prepaid' or 'Postpaid'.");
         });
 
         When(x => x.TeleconsultDefaultFee.HasValue, () =>

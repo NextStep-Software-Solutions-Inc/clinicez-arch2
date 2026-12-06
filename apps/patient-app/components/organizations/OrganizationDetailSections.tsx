@@ -230,7 +230,7 @@ export function OrganizationPartneredClinicsSection({
                 />
 
                 <View style={styles.flexCol}>
-                  <ThemedText variant="bodyBold" color="text" truncate tooltip={false}>
+                  <ThemedText variant="bodyMedium" color="text" truncate tooltip={false}>
                     {clinic.name}
                   </ThemedText>
                   {subtitleText ? (
@@ -242,8 +242,6 @@ export function OrganizationPartneredClinicsSection({
 
                 {!clinic.supportsAppointments || clinic.isOnlineBookingPaused ? (
                   <Badge label="Booking Paused" tone="warning" size="sm" />
-                ) : clinic.isGated && !clinic.isUnlocked ? (
-                  <Badge label="Members Only" icon="lock" tone="warning" size="sm" />
                 ) : null}
 
                 <AppIcon name="forward" size={sizes.iconSm} color="textMuted" />
@@ -261,17 +259,31 @@ export function OrganizationRequiredSharingSection({
 }: {
   organization: OrganizationDetail;
 }) {
-  const { spacing } = useAppTheme();
+  const { colors, sizes, spacing } = useAppTheme();
   if (!organization.requiredShareFields || organization.requiredShareFields.length === 0) {
     return null;
   }
 
   return (
-    <DetailSectionCard
-      title="Info Shared When Joining"
-      subtitle="Shared with the organization when you join"
-      headerPlacement="outside"
+    <View
+      testID="org-shared-profile-info-section"
+      style={{
+        borderTopWidth: sizes.borderWidth,
+        borderTopColor: colors.borderLight,
+        paddingTop: spacing.lg,
+        marginTop: spacing.xs,
+        gap: spacing.sm,
+      }}
     >
+      <View style={{ gap: spacing.xxs }}>
+        <ThemedText variant="h3" color="text">
+          Shared Profile Info
+        </ThemedText>
+        <ThemedText variant="caption" color="textMuted">
+          Shared with this organization when you join
+        </ThemedText>
+      </View>
+
       <View style={[styles.wrapRow, { gap: spacing.xs }]}>
         {organization.requiredShareFields.map((field) => (
           <Badge
@@ -280,11 +292,11 @@ export function OrganizationRequiredSharingSection({
             tone="neutral"
             icon="check"
             iconColor="successText"
-            size="md"
+            size="sm"
           />
         ))}
       </View>
-    </DetailSectionCard>
+    </View>
   );
 }
 
@@ -594,47 +606,56 @@ export function OrganizationJoinModal({
       }
     >
       {roles.map((role) => {
-        const isSelected = selectedRoleId === role.id;
+        const roleId = role.id || role.name;
+        const isSelected = Boolean(roleId) && selectedRoleId === roleId;
+        const hasDescription = Boolean(role.description?.trim());
         return (
           <Pressable
-            key={role.id}
-            onPress={() => onSelectRole(role.id)}
+            key={roleId}
+            onPress={() => onSelectRole(roleId)}
             accessibilityRole="radio"
             accessibilityState={{ selected: isSelected }}
             style={(s) => {
               const state = s as { pressed: boolean; hovered?: boolean; focused?: boolean };
+              const pressed = state.pressed;
+              const hovered = Boolean(state.hovered);
               return [
                 styles.roleCard,
                 {
+                  alignItems: hasDescription ? 'flex-start' : 'center',
                   borderColor: isSelected
                     ? colors.primary
-                    : state.hovered
-                      ? colors.borderDark
-                      : colors.border,
+                    : pressed
+                      ? colors.primary
+                      : hovered
+                        ? colors.borderDark
+                        : colors.border,
                   backgroundColor: isSelected
-                    ? colors.primarySubtle
-                    : state.hovered
-                      ? colors.surfaceSubtle
-                      : colors.surface,
+                    ? hovered || pressed
+                      ? colors.primaryLight
+                      : colors.primarySubtle
+                    : pressed
+                      ? colors.surfaceHighlight
+                      : hovered
+                        ? colors.surfaceSubtle
+                        : colors.surface,
                   borderRadius: radii.md,
                   borderWidth: isSelected ? 1.5 : sizes.borderWidth,
                   paddingHorizontal: spacing.md,
                   paddingVertical: spacing.sm + spacing.xxs,
                   gap: spacing.sm,
-                  opacity: state.pressed ? 0.85 : 1,
+                  transform: pressed ? [{ scale: 0.992 }] : undefined,
                 },
                 isWeb
                   ? ({
                       cursor: 'pointer',
-                      transition: 'background-color 120ms ease, border-color 120ms ease',
+                      outlineStyle: 'none',
+                      transition: 'background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 100ms ease',
                     } as unknown as ViewStyle)
                   : null,
-                isWeb && state.focused
+                isWeb && state.focused && !pressed
                   ? ({
-                      outlineColor: colors.focusRing,
-                      outlineWidth: 2,
-                      outlineOffset: 2,
-                      outlineStyle: 'solid',
+                      boxShadow: `0 0 0 3px ${colors.primaryLight}`,
                     } as unknown as ViewStyle)
                   : null,
               ];
@@ -644,6 +665,7 @@ export function OrganizationJoinModal({
               style={[
                 styles.radioOuter,
                 {
+                  marginTop: hasDescription ? 2 : 0,
                   borderColor: isSelected ? colors.primary : colors.borderDark,
                   borderRadius: radii.full,
                   borderWidth: sizes.borderWidth,
@@ -667,9 +689,11 @@ export function OrganizationJoinModal({
               <ThemedText variant="smallBold" color={isSelected ? 'primaryText' : 'text'}>
                 {role.name}
               </ThemedText>
-              <ThemedText variant="caption" color="textSecondary">
-                {role.description}
-              </ThemedText>
+              {hasDescription ? (
+                <ThemedText variant="caption" color="textSecondary">
+                  {role.description}
+                </ThemedText>
+              ) : null}
             </View>
           </Pressable>
         );

@@ -14,7 +14,6 @@ import { useAutoVideoOrientation } from '@clinicez/comms-sdk/react';
 import {
   Calendar,
   Clock,
-  Lock,
   Mic,
   MicOff,
   RotateCw,
@@ -82,13 +81,13 @@ const WebWaitingRoomPreview: React.FC<{
 
 type Props = StaticScreenProps<{
   appointmentId?: string;
+  id?: string;
   callId?: string;
   patientName?: string;
   clinicianName?: string;
   scheduledTime?: string;
-  paymentPolicy?: 'Prepaid' | 'Postpaid' | 'Exempt';
-  paymentStatus?: 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden';
-  isYakapExempt?: boolean;
+  paymentPolicy?: 'Prepaid' | 'Postpaid';
+  paymentStatus?: 'Unpaid' | 'Paid' | 'Overridden';
 }>;
 
 export default function TeleconsultWaitingRoomScreen({ route }: Props) {
@@ -99,7 +98,7 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
   const { user } = useUser();
   const { getToken } = useAuth();
 
-  const appointmentId = route.params?.appointmentId ?? '';
+  const appointmentId = route.params?.appointmentId ?? route.params?.id ?? '';
   const callId = route.params?.callId ?? `call-${appointmentId}`;
   const authenticatedUserName =
     user?.fullName?.trim() ||
@@ -112,9 +111,6 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
     'Patient';
   const clinicianName = route.params?.clinicianName ?? 'Attending Clinician';
   const scheduledTime = route.params?.scheduledTime ?? 'Today, Scheduled Session';
-  const paymentPolicy = route.params?.paymentPolicy ?? 'Exempt';
-  const paymentStatus = route.params?.paymentStatus ?? 'Paid';
-  const isYakapExempt = route.params?.isYakapExempt ?? true;
 
   const [recordingConsent, setRecordingConsent] = useState<'Pending' | 'Approved' | 'Rejected' | 'Disabled'>('Pending');
   const [isReadyToAdmit, setIsReadyToAdmit] = useState(false);
@@ -129,7 +125,6 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
     process.env.EXPO_PUBLIC_ENABLE_DEMO_TELECONSULT === 'true' ||
     process.env.EXPO_PUBLIC_DEMO_TELECONSULT === 'true';
 
-  const isPrepaidBlocked = paymentPolicy === 'Prepaid' && paymentStatus === 'Unpaid' && !isYakapExempt;
   const clinicianInitials = useMemo(() => extractInitials(clinicianName), [clinicianName]);
 
   // Acquire local browser camera/microphone self-preview on web
@@ -286,12 +281,8 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
     });
   }, [localStream]);
 
-  // Doctor admission gating and call polling
+  // Doctor admission and call polling (non-gated by payment status)
   useEffect(() => {
-    // If prepaid blocked and not yakap exempt, cannot admit
-    const isBlocked = paymentPolicy === 'Prepaid' && paymentStatus === 'Unpaid' && !isYakapExempt;
-    if (isBlocked) return;
-
     if (isDemo) {
       // Simulate doctor ready to admit after 2.5 seconds for demo/preview mode
       const timer = setTimeout(() => {
@@ -337,7 +328,7 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
         clearInterval(interval);
       };
     }
-  }, [appointmentId, callId, getToken, isDemo, isYakapExempt, paymentPolicy, paymentStatus]);
+  }, [appointmentId, callId, getToken, isDemo]);
 
   const handleSubmitConsent = useCallback(async (approved: boolean, _reason?: string) => {
     setRecordingConsent(approved ? 'Approved' : 'Rejected');
@@ -382,6 +373,40 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
     });
   }, [appointmentId, callId, clinicianName, isVideoMirrored, navigation, patientName, recordingConsent, callSessionData]);
 
+  const handleNavigateBack = useCallback(() => {
+    if (typeof navigation.canGoBack === 'function' && navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+    const routeNames: string[] = navigation.getState?.()?.routeNames ?? [];
+    if (appointmentId) {
+      if (routeNames.includes('AppointmentDetailScreen')) {
+        navigation.navigate('AppointmentDetailScreen', {
+          id: appointmentId,
+          appointmentId,
+        });
+        return;
+      }
+      if (routeNames.includes('Main')) {
+        navigation.navigate('Main', {
+          screen: 'AppointmentDetailScreen',
+          params: { id: appointmentId, appointmentId },
+        });
+        return;
+      }
+    }
+    if (routeNames.includes('BottomTabs')) {
+      navigation.navigate('BottomTabs', { screen: 'AppointmentsScreen' });
+      return;
+    }
+    if (routeNames.includes('Main')) {
+      navigation.navigate('Main', {
+        screen: 'BottomTabs',
+        params: { screen: 'AppointmentsScreen' },
+      });
+    }
+  }, [appointmentId, navigation]);
+
   const handleCancelCall = useCallback(async () => {
     const ok = await dialog.confirm({
       title: 'Leave Waiting Room',
@@ -390,40 +415,13 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
       destructive: true,
     });
     if (ok) {
-      navigation.goBack();
+      if (typeof navigation.canGoBack === 'function' && navigation.canGoBack()) {
+        navigation.goBack();
+      } else {
+        handleNavigateBack();
+      }
     }
-  }, [navigation]);
-
-  const paymentCopy = useMemo(() => {
-    if (isPrepaidBlocked) {
-      return {
-        title: 'Payment Required Before Visit',
-        subtitle: 'Please settle your prepaid teleconsultation fee so your physician can admit you into the video room.',
-      };
-    }
-    if (paymentPolicy === 'Postpaid') {
-      return {
-        title: isReadyToAdmit ? 'Ready to Join Consultation' : 'Pay After Your Visit',
-        subtitle: isReadyToAdmit
-          ? 'Your physician has opened the video room. Tap Enter Consultation Room below.'
-          : 'No payment is needed right now. Charges will be settled after your visit.',
-      };
-    }
-    if (paymentPolicy === 'Exempt') {
-      return {
-        title: isReadyToAdmit ? 'Ready to Join Consultation' : 'No Payment Needed',
-        subtitle: isReadyToAdmit
-          ? 'Your physician has opened the video room. Tap Enter Consultation Room below.'
-          : 'This visit is exempt from upfront payment and ready once your clinician joins.',
-      };
-    }
-    return {
-      title: isReadyToAdmit ? 'Ready to Join Consultation' : 'Payment Confirmed',
-      subtitle: isReadyToAdmit
-        ? 'Your physician has opened the video room. Tap Enter Consultation Room below.'
-        : 'Your prepayment is cleared. Please stay on this screen while your physician prepares the room.',
-    };
-  }, [isPrepaidBlocked, isReadyToAdmit, paymentPolicy]);
+  }, [handleNavigateBack, navigation]);
 
   const ce = empathy.colors;
   const typ = empathy.typography;
@@ -591,7 +589,7 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
             <BackButton
               variant="overlay"
               accessibilityLabel="Back to Appointment"
-              onPress={() => navigation.goBack()}
+              onPress={handleNavigateBack}
             />
 
             <View
@@ -709,7 +707,7 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
         </View>
       </SafeAreaView>
 
-      {/* Bottom Floating Overlay: Optional Payment Gate + Media Controls + Inline Actions */}
+      {/* Bottom Floating Overlay: Media Controls + Inline Actions */}
       <SafeAreaView
         edges={['bottom']}
         pointerEvents="box-none"
@@ -722,43 +720,6 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
           },
         ]}
       >
-        {isPrepaidBlocked ? (
-          <View
-            style={[
-              styles.paymentGateCard,
-              glassBackdropWebStyle,
-              {
-                backgroundColor: ce.amberSoftBg,
-                borderColor: ce.amberText,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.readinessHeaderRow}>
-              <View
-                style={[
-                  styles.readinessIconCircle,
-                  {
-                    backgroundColor: ce.surface,
-                    borderRadius: radii.full,
-                  },
-                ]}
-              >
-                <Lock size={16} color={ce.amberText} />
-              </View>
-              <View style={styles.readinessCopyCol}>
-                <Text style={[typ.labelLg, { color: ce.amberText }]}>
-                  {paymentCopy.title}
-                </Text>
-                <Text style={[typ.bodySm, { color: ce.bodyText, marginTop: 2 }]}>
-                  {paymentCopy.subtitle}
-                </Text>
-              </View>
-            </View>
-          </View>
-        ) : null}
-
         {!isDesktop ? (
           <View style={styles.mobileMediaDockCenter} pointerEvents="box-none">
             {mediaDockElement}
@@ -804,28 +765,28 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                isReadyToAdmit && !isPrepaidBlocked
+                isReadyToAdmit
                   ? 'Enter Consultation Room'
                   : 'Waiting for the clinician to start'
               }
-              disabled={!isReadyToAdmit || isPrepaidBlocked}
+              disabled={!isReadyToAdmit}
               onPress={handleEnterCall}
               style={({ pressed }) => [
                 styles.primaryActionBtn,
                 isCompactWidth && styles.actionBtnCompactPad,
-                !isReadyToAdmit || isPrepaidBlocked ? glassBackdropWebStyle : null,
+                !isReadyToAdmit ? glassBackdropWebStyle : null,
                 {
                   backgroundColor:
-                    isReadyToAdmit && !isPrepaidBlocked ? ce.primary : ce.backdropScrim,
+                    isReadyToAdmit ? ce.primary : ce.backdropScrim,
                   borderColor:
-                    isReadyToAdmit && !isPrepaidBlocked ? colors.transparent : ce.glassPillBorder,
-                  borderWidth: isReadyToAdmit && !isPrepaidBlocked ? 0 : 1,
+                    isReadyToAdmit ? colors.transparent : ce.glassPillBorder,
+                  borderWidth: isReadyToAdmit ? 0 : 1,
                   borderRadius: radii.full,
-                  opacity: !isReadyToAdmit || isPrepaidBlocked ? 0.82 : pressed ? 0.9 : 1,
+                  opacity: !isReadyToAdmit ? 0.82 : pressed ? 0.9 : 1,
                 },
               ]}
             >
-              {isReadyToAdmit && !isPrepaidBlocked ? (
+              {isReadyToAdmit ? (
                 <VideoIcon size={17} color={ce.onPrimary} />
               ) : (
                 <Clock size={17} color={ce.inverseText} />
@@ -833,11 +794,11 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
               <Text
                 style={[
                   typ.labelBold,
-                  { color: isReadyToAdmit && !isPrepaidBlocked ? ce.onPrimary : ce.inverseText },
+                  { color: isReadyToAdmit ? ce.onPrimary : ce.inverseText },
                 ]}
                 numberOfLines={1}
               >
-                {isReadyToAdmit && !isPrepaidBlocked
+                {isReadyToAdmit
                   ? isCompactWidth
                     ? 'Enter Room'
                     : 'Enter Consultation Room'
@@ -889,7 +850,7 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    zIndex: 20,
+    zIndex: 30,
   },
   topOverlayRow: {
     width: '100%',
@@ -983,27 +944,6 @@ const styles = StyleSheet.create({
     right: 0,
     zIndex: 20,
     alignItems: 'center',
-  },
-  paymentGateCard: {
-    width: '100%',
-    maxWidth: 480,
-    borderWidth: 1,
-  },
-  readinessHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-  },
-  readinessIconCircle: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  readinessCopyCol: {
-    flex: 1,
-    minWidth: 0,
   },
   mobileMediaDockCenter: {
     width: '100%',

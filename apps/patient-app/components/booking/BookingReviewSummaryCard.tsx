@@ -2,11 +2,12 @@ import React, { memo, useMemo } from 'react';
 import { Linking, Platform, StyleSheet, View } from 'react-native';
 import { format } from 'date-fns';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type { DirectoryClinicDto, DirectoryDoctorDto } from '../../services/api/homeApi';
 import type { AvailableSlot } from '../../services/appointments/types';
 import Button from '../ui/Button';
-import Card from '../ui/Card';
 import { AppIcon } from '../ui/Icon';
+import { Skeleton } from '../ui/Skeleton';
 import ThemedText from '../ui/ThemedText';
 import { SquircleThumb } from '../discovery/DetailUiParts';
 import {
@@ -19,6 +20,7 @@ export interface BookingReviewSummaryCardProps {
   doctor: DirectoryDoctorDto | null;
   clinic?: DirectoryClinicDto | null;
   isClinicAssigned?: boolean;
+  isLoadingCapabilities?: boolean;
   selectedDate: Date;
   selectedSlot: AvailableSlot | null;
   consultationMode: ConsultationMode;
@@ -26,18 +28,20 @@ export interface BookingReviewSummaryCardProps {
   onChangeTimeOrMode: () => void;
 }
 
-/** Step 3 visit schedule, provider, and clinic summary card with Directions CTA. */
+/** Step 4 visit schedule, provider, and clinic open-canvas summary section with Directions CTA. */
 function BookingReviewSummaryCardComponent({
   doctor,
   clinic,
   isClinicAssigned = false,
+  isLoadingCapabilities = false,
   selectedDate,
   selectedSlot,
   consultationMode,
   durationMinutes,
   onChangeTimeOrMode,
 }: BookingReviewSummaryCardProps) {
-  const { colors, radii, spacing } = useAppTheme();
+  const { colors, radii, sizes, spacing } = useAppTheme();
+  const { isCompact } = useBreakpoint();
   const displayDoctorName = doctor ? formatDoctorDisplayName(doctor.name) : 'Any Available Provider';
   const facilityName = clinic?.name || doctor?.clinicName || 'Selected Clinic';
   const facilityAddress = clinic?.address || doctor?.clinicAddress || '';
@@ -68,7 +72,7 @@ function BookingReviewSummaryCardComponent({
   };
 
   return (
-    <Card padding="lg">
+    <View testID="booking-review-summary-section">
       <View style={styles.headerRow}>
         <View style={styles.headerLeft}>
           <ThemedText variant="h3" color="text" truncate style={styles.flexShrink}>
@@ -78,8 +82,8 @@ function BookingReviewSummaryCardComponent({
 
         <Button
           label="Change"
-          variant="secondary"
-          size="sm"
+          variant="ghost"
+          size={isCompact ? 'xs' : 'sm'}
           shape="pill"
           accessibilityLabel="Change date or consultation mode"
           onPress={onChangeTimeOrMode}
@@ -93,28 +97,54 @@ function BookingReviewSummaryCardComponent({
             { backgroundColor: colors.surfaceSubtle, borderRadius: radii.md },
           ]}
         >
-          <AppIcon name="calendar" size={16} color="primary" />
+          <AppIcon name="calendar" size={16} strokeWidth={1.5} color="primary" />
         </View>
         <View style={styles.flexOne}>
-          <ThemedText variant="bodyBold" color="text">
+          <ThemedText variant="bodyMedium" color="text">
             {format(selectedDate, 'EEEE, MMM d, yyyy')}
           </ThemedText>
-          <ThemedText variant="small" color="textSecondary" style={{ marginTop: spacing.xxs }}>
-            {isClinicAssigned || !selectedSlot
-              ? 'Time to be assigned by clinic (closest available date if needed)'
-              : `${selectedSlot.displayTime || selectedSlot.time} – ${endTime} (${durationMinutes} min)`}
-          </ThemedText>
+          {isLoadingCapabilities && !isClinicAssigned && selectedSlot ? (
+            <Skeleton
+              testID="booking-review-duration-skeleton"
+              width={190}
+              height={14}
+              style={{ marginTop: spacing.xs }}
+            />
+          ) : (
+            <ThemedText variant="small" color="textSecondary" style={{ marginTop: spacing.xxs }}>
+              {isClinicAssigned || !selectedSlot
+                ? 'Time to be assigned by clinic (closest available date if needed)'
+                : `${selectedSlot.displayTime || selectedSlot.time} – ${endTime} (${durationMinutes} min)`}
+            </ThemedText>
+          )}
         </View>
       </View>
 
       <View style={[styles.row, { marginTop: spacing.md, gap: spacing.sm }]}>
-        <SquircleThumb
-          name={isClinicAssigned || !doctor ? facilityName : displayDoctorName}
-          logoUrl={isClinicAssigned || !doctor ? clinic?.logoUrl : doctor.avatarUrl}
-          size={36}
-        />
+        {isClinicAssigned || !doctor ? (
+          <View
+            testID="booking-review-any-provider-avatar"
+            style={[
+              styles.subIconBox,
+              {
+                backgroundColor: colors.primaryLight,
+                borderColor: colors.primaryBorder,
+                borderWidth: sizes.borderWidth,
+                borderRadius: radii.md,
+              },
+            ]}
+          >
+            <AppIcon name="users" size={16} strokeWidth={1.5} color="primary" />
+          </View>
+        ) : (
+          <SquircleThumb
+            name={displayDoctorName}
+            logoUrl={doctor.avatarUrl}
+            size={36}
+          />
+        )}
         <View style={styles.flexOne}>
-          <ThemedText variant="bodyBold" color="text" numberOfLines={2}>
+          <ThemedText variant="bodyMedium" color="text" numberOfLines={2}>
             {displayDoctorName}
           </ThemedText>
           <ThemedText variant="caption" color="textSecondary" numberOfLines={2}>
@@ -135,11 +165,12 @@ function BookingReviewSummaryCardComponent({
           <AppIcon
             name={consultationMode === 'telehealth' ? 'video' : 'building'}
             size={16}
+            strokeWidth={1.5}
             color="primary"
           />
         </View>
         <View style={styles.flexOne}>
-          <ThemedText variant="smallBold" color="text" numberOfLines={2}>
+          <ThemedText variant="smallMedium" color="text" numberOfLines={2}>
             {consultationMode === 'telehealth'
               ? 'Telehealth Video Consultation'
               : facilityAddress || facilityName}
@@ -158,13 +189,13 @@ function BookingReviewSummaryCardComponent({
             label="Directions"
             variant="ghost"
             size="xs"
-            iconRight="cornerUpRight"
+            iconRight="navigation"
             accessibilityLabel="Get directions in Google Maps"
             onPress={handleGetDirections}
           />
         ) : null}
       </View>
-    </Card>
+    </View>
   );
 }
 

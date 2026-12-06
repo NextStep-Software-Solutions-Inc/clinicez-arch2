@@ -117,7 +117,11 @@ public sealed class ClinicBookingCapabilitiesResponder :
             SupportsInPerson = true,
             SupportsTeleconsult = supportsTeleconsult,
             TeleconsultDefaultFee = supportsTeleconsult ? settings.TeleconsultDefaultFee : null,
-            TeleconsultPaymentPolicy = supportsTeleconsult ? settings.TeleconsultPaymentPolicy : null,
+            TeleconsultPaymentPolicy = supportsTeleconsult
+                ? (string.Equals(settings.TeleconsultPaymentPolicy, "Exempt", StringComparison.OrdinalIgnoreCase)
+                    ? "Postpaid"
+                    : settings.TeleconsultPaymentPolicy)
+                : null,
             DefaultSlotDurationMinutes = settings.DefaultSlotDurationMinutes > 0 ? settings.DefaultSlotDurationMinutes : 30,
             MaxActiveBookingsPerPatient = settings.MaxActiveBookingsPerPatient is >= 1 and <= 20
                 ? settings.MaxActiveBookingsPerPatient

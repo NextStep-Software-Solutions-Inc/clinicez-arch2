@@ -338,12 +338,12 @@ describe('Challenger M3: Empirical Adversarial Challenge Suite (E2E-M3 Finalizat
       onToggleScreenShare: async () => {}
     };
 
-    it('3.1: WebCallWaitingRoom renders zero PhilHealth YAKAP badges, cards, or text even when props are set', () => {
+    it('3.1: WebCallWaitingRoom renders zero PhilHealth YAKAP badges, cards, or Exempt options', () => {
       const harness = createHookHarness(() =>
         WebCallWaitingRoom({
           ...baseProps,
-          hasActiveYakapEnlistment: true,
-          isYakapExempt: true
+          paymentPolicy: 'Prepaid',
+          paymentStatus: 'Unpaid'
         })
       );
 
@@ -353,15 +353,16 @@ describe('Challenger M3: Empirical Adversarial Challenge Suite (E2E-M3 Finalizat
       expect(text).not.toContain('Active Konsulta Enlistment');
       expect(text).not.toContain('Konsulta');
       expect(text).not.toContain('YAKAP');
+      expect(text).not.toContain('Exempt');
       harness.unmount();
     });
 
-    it('3.2: NativeCallWaitingRoom renders zero PhilHealth YAKAP badges, cards, or text even when props are set', () => {
+    it('3.2: NativeCallWaitingRoom renders zero PhilHealth YAKAP badges, cards, or Exempt options', () => {
       const harness = createHookHarness(() =>
         NativeCallWaitingRoom({
           ...baseProps,
-          hasActiveYakapEnlistment: true,
-          isYakapExempt: true
+          paymentPolicy: 'Prepaid',
+          paymentStatus: 'Unpaid'
         })
       );
 
@@ -371,33 +372,32 @@ describe('Challenger M3: Empirical Adversarial Challenge Suite (E2E-M3 Finalizat
       expect(text).not.toContain('Active Konsulta Enlistment');
       expect(text).not.toContain('Konsulta');
       expect(text).not.toContain('YAKAP');
+      expect(text).not.toContain('Exempt');
       harness.unmount();
     });
 
-    it('3.3: Prepayment Gate strictly locks admission and rejects YAKAP bypass', () => {
-      // With Prepaid policy and Unpaid status, hasActiveYakapEnlistment must NOT bypass gate
+    it('3.3: Direct admission allowed for Prepaid Unpaid without payment gate lock or YAKAP', () => {
       const harness = createHookHarness(() =>
         WebCallWaitingRoom({
           ...baseProps,
           paymentPolicy: 'Prepaid',
           paymentStatus: 'Unpaid',
-          hasActiveYakapEnlistment: true,
-          isYakapExempt: false
+          onAdmitPatient: async () => {}
         })
       );
 
       const text = getTextContent(harness.result.current);
-      expect(text).toContain('Prepayment Gate: Settlement Required');
+      expect(text).not.toContain('Prepayment Gate: Settlement Required');
       expect(text).not.toContain('PHILHEALTH YAKAP');
       expect(text).not.toContain('Auto-Exempt');
 
-      // Admit button must be absent or disabled
+      // Admit button is enabled (not payment-gated)
       const admitBtn = findElement(
         harness.result.current,
-        (el: any) => el.props?.className?.includes('btn-admit-patient') || el.props?.children === 'Admit Patient to Call'
+        (el: any) => el.props?.className?.includes('btn-admit-patient') || getTextContent(el).includes('Admit Patient')
       );
       if (admitBtn) {
-        expect(admitBtn.props.disabled).toBe(true);
+        expect(admitBtn.props.disabled).toBeFalsy();
       }
       harness.unmount();
     });

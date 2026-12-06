@@ -73,12 +73,13 @@ public class SettingsControllerTests
             Arg.Any<FacilitySettings>(),
             Arg.Any<string>(),
             Arg.Any<string?>(),
-            Arg.Any<string?>())
+            Arg.Any<string?>(),
+            Arg.Any<bool?>())
             .Returns(placardBytes);
 
         var controller = new SettingsController(_sender, _pdfService, null, _sampleGenerator);
 
-        var result = await controller.DownloadReceptionPlacardPdf("https://example.com/qr", "1234", "Tomorrow", CancellationToken.None);
+        var result = await controller.DownloadReceptionPlacardPdf("https://example.com/qr", "1234", "Tomorrow", null, null, CancellationToken.None);
 
         var fileResult = result.Should().BeOfType<FileContentResult>().Subject;
         fileResult.ContentType.Should().Be("application/pdf");
@@ -88,8 +89,9 @@ public class SettingsControllerTests
         _pdfService.Received(1).GenerateReceptionPlacardPdf(
             Arg.Any<FacilitySettings>(),
             string.Empty,
-            Arg.Any<string?>(),
-            Arg.Any<string?>());
+            null,
+            null,
+            Arg.Any<bool?>());
     }
 
     [Fact]
@@ -122,7 +124,8 @@ public class SettingsControllerTests
             Arg.Any<FacilitySettings>(),
             Arg.Any<string>(),
             Arg.Any<string?>(),
-            Arg.Any<string?>())
+            Arg.Any<string?>(),
+            Arg.Any<bool?>())
             .Returns(placardBytes);
 
         var controller = new SettingsController(_sender, _pdfService, settingsRepo, _sampleGenerator, clinicContext);
@@ -131,14 +134,17 @@ public class SettingsControllerTests
             "https://phishing.example.com/fake-checkin",
             "SPOOFED",
             "Never Expires",
+            false,
+            false,
             CancellationToken.None);
 
         result.Should().BeOfType<FileContentResult>();
         _pdfService.Received(1).GenerateReceptionPlacardPdf(
             Arg.Is<FacilitySettings>(s => s.ClinicName == "Authoritative Clinic" && s.JoinCode == "AUTH2026"),
             string.Empty,
-            "AUTH2026",
-            "Dec 31, 2026 12:00 PM");
+            null,
+            null,
+            true);
     }
 
     [Fact]
@@ -167,7 +173,8 @@ public class SettingsControllerTests
             Arg.Any<FacilitySettings>(),
             Arg.Any<string>(),
             Arg.Any<string?>(),
-            Arg.Any<string?>())
+            Arg.Any<string?>(),
+            Arg.Any<bool?>())
             .Returns(placardBytes);
 
         var controller = new SettingsController(_sender, _pdfService, settingsRepo, _sampleGenerator, clinicContext);
@@ -176,14 +183,17 @@ public class SettingsControllerTests
             "https://phishing.example.com/fake-checkin",
             "DRAFT99",
             "Jan 15, 2027 5:00 PM",
+            isMembersOnly: true,
+            requiresPasscode: true,
             CancellationToken.None);
 
         result.Should().BeOfType<FileContentResult>();
         _pdfService.Received(1).GenerateReceptionPlacardPdf(
             Arg.Is<FacilitySettings>(s => s.ClinicName == "Authoritative Clinic"),
             string.Empty,
-            "DRAFT99",
-            "Jan 15, 2027 5:00 PM");
+            null,
+            null,
+            true);
     }
 
     [Fact]
@@ -191,7 +201,7 @@ public class SettingsControllerTests
     {
         var controller = new SettingsController(_sender, null, null, _sampleGenerator);
 
-        var result = await controller.DownloadReceptionPlacardPdf(null, null, null, CancellationToken.None);
+        var result = await controller.DownloadReceptionPlacardPdf(null, null, null, null, null, CancellationToken.None);
 
         var statusResult = result.Should().BeOfType<ObjectResult>().Subject;
         statusResult.StatusCode.Should().Be(503);
@@ -268,18 +278,20 @@ public class SettingsControllerTests
             Arg.Any<FacilitySettings>(),
             Arg.Any<string>(),
             Arg.Any<string?>(),
-            Arg.Any<string?>())
+            Arg.Any<string?>(),
+            Arg.Any<bool?>())
             .Returns(placardBytes);
 
         var controller = new SettingsController(_sender, _pdfService, settingsRepo, _sampleGenerator, clinicContext, workspaceProfiles);
 
-        var result = await controller.DownloadReceptionPlacardPdf(null, null, null, CancellationToken.None);
+        var result = await controller.DownloadReceptionPlacardPdf(null, null, null, null, null, CancellationToken.None);
 
         result.Should().BeOfType<FileContentResult>();
         _pdfService.Received(1).GenerateReceptionPlacardPdf(
             Arg.Is<FacilitySettings>(s => s.ClinicName == "Workspace TZ Clinic"),
             string.Empty,
-            "TZ2026",
-            "2026-12-31 13:00");
+            null,
+            null,
+            true);
     }
 }

@@ -69,9 +69,18 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
             return;
         }
 
-        // Validate join code if configured
-        if (!string.IsNullOrWhiteSpace(clinic.JoinCode))
+        // Validate join code & expiration whenever Members-Only or a join passcode is active
+        var requiresJoinCode = clinic.IsMembersOnly || !string.IsNullOrWhiteSpace(clinic.JoinCode);
+        if (requiresJoinCode)
         {
+            if (string.IsNullOrWhiteSpace(clinic.JoinCode))
+            {
+                _logger.LogWarning(
+                    "[PatientJoinRequestedHandler] Members-only clinic {ClinicId} has no JoinCode configured. Dropping message {MessageId}.",
+                    clinic.ClinicId, context.MessageId);
+                return;
+            }
+
             var normalizedProvidedCode = message.JoinCode?.Trim().ToUpperInvariant();
             var normalizedClinicCode = clinic.JoinCode.Trim().ToUpperInvariant();
             if (!string.Equals(normalizedProvidedCode, normalizedClinicCode, StringComparison.Ordinal))
@@ -81,15 +90,14 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
                     clinic.ClinicId, normalizedProvidedCode, normalizedClinicCode, context.MessageId);
                 return;
             }
-        }
 
-        // Validate join code expiration
-        if (clinic.JoinCodeExpiresAt.HasValue && clinic.JoinCodeExpiresAt.Value < DateTime.UtcNow)
-        {
-            _logger.LogWarning(
-                "[PatientJoinRequestedHandler] JoinCode for clinic {ClinicId} expired at {ExpiredAt}. Dropping message {MessageId}.",
-                clinic.ClinicId, clinic.JoinCodeExpiresAt.Value, context.MessageId);
-            return;
+            if (clinic.JoinCodeExpiresAt.HasValue && clinic.JoinCodeExpiresAt.Value < DateTime.UtcNow)
+            {
+                _logger.LogWarning(
+                    "[PatientJoinRequestedHandler] JoinCode for clinic {ClinicId} expired at {ExpiredAt}. Dropping message {MessageId}.",
+                    clinic.ClinicId, clinic.JoinCodeExpiresAt.Value, context.MessageId);
+                return;
+            }
         }
 
         // Check idempotency: check by CloudPatientId matching correlation ID or JoinRequestId

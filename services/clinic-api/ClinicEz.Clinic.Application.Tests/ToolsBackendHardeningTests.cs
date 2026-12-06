@@ -83,6 +83,7 @@ public class ToolsBackendHardeningTests
             nameof(ClinicOperationsSummaryDto.TenantSlug),
             nameof(ClinicOperationsSummaryDto.FacilitySlug),
             nameof(ClinicOperationsSummaryDto.IsJoinEnabled),
+            nameof(ClinicOperationsSummaryDto.IsMembersOnly),
             nameof(ClinicOperationsSummaryDto.JoinCode),
             nameof(ClinicOperationsSummaryDto.JoinCodeExpiresAt),
             nameof(ClinicOperationsSummaryDto.TvDisplayMaskPatientNames),

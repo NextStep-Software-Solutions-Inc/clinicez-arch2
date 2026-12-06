@@ -1,7 +1,8 @@
 import React, { forwardRef } from 'react';
-import { Text as RNText, type ColorValue, type TextProps } from 'react-native';
-import { typography, type TypographyVariant } from '@clinicez/design-tokens';
+import { Platform, Text as RNText, type ColorValue, type TextProps } from 'react-native';
+import { compactTypography, typography, type TypographyVariant } from '@clinicez/design-tokens';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type { ColorToken } from '../../constants/theme';
 import { applyFontFamily } from '../../constants/fonts';
 import {
@@ -14,6 +15,8 @@ import {
 export type ThemedTextProps = TextProps & {
   /** Typography preset (size / weight / line height). Defaults to `body`. */
   variant?: TypographyVariant;
+  /** Force compact mobile scale (`compactTypography`) or standard scale (`typography`). Defaults to compact on native compact screens. */
+  compact?: boolean;
   /** Semantic colour token (preferred) or an explicit colour value. Defaults to `text`. */
   color?: ColorToken | ColorValue;
   /**
@@ -38,6 +41,7 @@ export type ThemedTextProps = TextProps & {
 const ThemedText = forwardRef<RNText, ThemedTextProps>(function ThemedText(
   {
     variant,
+    compact,
     color,
     truncate = false,
     tooltip,
@@ -52,6 +56,8 @@ const ThemedText = forwardRef<RNText, ThemedTextProps>(function ThemedText(
   ref,
 ) {
   const theme = useAppTheme();
+  const { isCompact } = useBreakpoint();
+  const useCompactScale = compact ?? (Platform.OS !== 'web' && isCompact);
   const tokens = theme.colors as Record<string, string>;
   const resolvedColor =
     typeof color === 'string' && color in tokens ? tokens[color] : (color ?? theme.colors.text);
@@ -88,7 +94,7 @@ const ThemedText = forwardRef<RNText, ThemedTextProps>(function ThemedText(
       {...webTooltipProps}
       {...rest}
       style={applyFontFamily([
-        variant ? typography[variant] : null,
+        variant ? (useCompactScale ? compactTypography[variant] : typography[variant]) : null,
         { color: resolvedColor },
         isSingleLine ? SINGLE_LINE_TEXT_STYLE : null,
         style,

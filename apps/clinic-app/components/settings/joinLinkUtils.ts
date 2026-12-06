@@ -152,12 +152,14 @@ export function resolveEffectiveExpirationWindow(
 
 export interface JoinLinkBaselineSettings {
   isJoinEnabled?: boolean | null;
+  isMembersOnly?: boolean | null;
   joinCode?: string | null;
   joinCodeExpiresAt?: string | null;
 }
 
 export interface JoinLinkFormBaseline {
   isEnabled: boolean;
+  isMembersOnly: boolean;
   joinCode: string;
   expirationWindow: ExpirationWindow;
   customDate: Date | null;
@@ -174,6 +176,7 @@ export function deriveJoinLinkFormBaseline(
   if (!settings) {
     return {
       isEnabled: true,
+      isMembersOnly: false,
       joinCode: '',
       expirationWindow: 'never',
       customDate: null,
@@ -183,6 +186,7 @@ export function deriveJoinLinkFormBaseline(
 
   const nextCode = (settings.joinCode ?? '').trim().toUpperCase();
   const isEnabled = settings.isJoinEnabled ?? true;
+  const isMembersOnly = Boolean(settings.isMembersOnly);
 
   if (nextCode.length > 0 && settings.joinCodeExpiresAt) {
     const expDate = new Date(settings.joinCodeExpiresAt);
@@ -195,6 +199,7 @@ export function deriveJoinLinkFormBaseline(
 
     return {
       isEnabled,
+      isMembersOnly,
       joinCode: nextCode,
       expirationWindow,
       customDate: Number.isNaN(expDate.getTime()) ? null : expDate,
@@ -204,6 +209,7 @@ export function deriveJoinLinkFormBaseline(
 
   return {
     isEnabled,
+    isMembersOnly,
     joinCode: nextCode,
     expirationWindow: 'never',
     customDate: null,
@@ -217,6 +223,7 @@ export function deriveJoinLinkFormBaseline(
 export function isJoinLinkSettingsDirty(
   current: {
     isEnabled: boolean;
+    isMembersOnly?: boolean;
     joinCode: string;
     effectiveExpirationWindow: ExpirationWindow;
     customDateStr: string;
@@ -225,12 +232,14 @@ export function isJoinLinkSettingsDirty(
   nowMs: number = Date.now()
 ): boolean {
   const normalizedCode = current.joinCode.trim().toUpperCase();
+  const currentMembersOnly = Boolean(current.isMembersOnly);
   if (!settings) {
-    return current.isEnabled !== true || normalizedCode.length > 0;
+    return current.isEnabled !== true || currentMembersOnly !== false || normalizedCode.length > 0;
   }
 
   const baseline = deriveJoinLinkFormBaseline(settings, nowMs);
   if (current.isEnabled !== baseline.isEnabled) return true;
+  if (currentMembersOnly !== baseline.isMembersOnly) return true;
   if (normalizedCode !== baseline.joinCode) return true;
   if (current.effectiveExpirationWindow !== baseline.expirationWindow) return true;
   if (

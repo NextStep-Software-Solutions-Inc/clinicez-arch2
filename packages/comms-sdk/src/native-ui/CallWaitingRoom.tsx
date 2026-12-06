@@ -1,11 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View
 } from 'react-native';
@@ -60,11 +58,7 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
   scheduledTime,
   paymentPolicy,
   paymentStatus,
-  hasActiveYakapEnlistment,
-  isYakapExempt,
   onChangePaymentPolicy,
-  onStaffPaymentOverride,
-  onEmergencyPaymentOverride,
   isReadyToAdmit,
   recordingConsentStatus,
   onAdmitPatient,
@@ -79,7 +73,6 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
   micBands,
   renderPaymentPolicyControl,
   renderFooterActions,
-  renderOverrideAction,
   renderVideoPreview,
   renderIcon,
   renderMirrorIcon,
@@ -119,9 +112,6 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
 
   const [localCameraActive, setLocalCameraActive] = useState(true);
   const [localMicActive, setLocalMicActive] = useState(true);
-  const [overrideModalVisible, setOverrideModalVisible] = useState(false);
-  const [overrideReason, setOverrideReason] = useState('');
-  const [isSubmittingOverride, setIsSubmittingOverride] = useState(false);
   const [isUpdatingPolicy, setIsUpdatingPolicy] = useState(false);
   const [isAdmitting, setIsAdmitting] = useState(false);
   const [isRetryingVideoServer, setIsRetryingVideoServer] = useState(false);
@@ -224,8 +214,7 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
   const isCameraActive = isCameraEnabled ?? localCameraActive;
   const isMicActive = isMicEnabled ?? localMicActive;
 
-  const isPrepaidBlocked = paymentPolicy === 'Prepaid' && paymentStatus === 'Unpaid';
-  const isAdmitBlocked = isPrepaidBlocked || videoServerUnavailable;
+  const isAdmitBlocked = Boolean(videoServerUnavailable);
   const isRecordingEnabled = recordingConsentStatus === 'Approved';
   const recordingSubtitle =
     recordingToggleHint ??
@@ -238,36 +227,27 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
   const isDoctor = userRole === 'Clinician';
 
   const clearedBannerCopy =
-    paymentPolicy === 'Exempt'
+    paymentPolicy === 'Postpaid'
       ? {
-          title: 'Exempt — Admission Cleared',
-          subtitle: 'This consultation is exempt from payment and ready to start.',
+          title: 'Postpaid — Admission Cleared',
+          subtitle: 'Charges will be settled after the visit. Ready to start.',
         }
-      : paymentPolicy === 'Postpaid'
-        ? {
-            title: 'Postpaid — Admission Cleared',
-            subtitle: 'Charges will be settled after the visit. Ready to start.',
-          }
-        : {
-            title:
-              paymentStatus === 'Overridden'
+      : {
+          title:
+            paymentStatus === 'Paid'
+              ? 'Prepaid — Payment Cleared'
+              : paymentStatus === 'Overridden'
                 ? 'Prepaid — Override Approved'
-                : 'Prepaid — Payment Cleared',
-            subtitle:
-              paymentStatus === 'Overridden'
+                : 'Ready to Join',
+          subtitle:
+            paymentStatus === 'Paid'
+              ? 'Prepayment confirmed and ready to start.'
+              : paymentStatus === 'Overridden'
                 ? 'Staff admission override approved. Ready to start.'
-                : 'Prepayment confirmed and ready to start.',
-          };
+                : 'Everything is set. Please wait while your clinician starts the session.',
+        };
 
-  // Override note validation: reasonNote >= 5 chars
-  const trimmedReason = overrideReason.trim();
-  const isReasonValid = trimmedReason.length >= 5;
-  const canSubmitOverride =
-    isReasonValid &&
-    !isSubmittingOverride &&
-    (Boolean(onStaffPaymentOverride) || Boolean(onEmergencyPaymentOverride));
-
-  const handlePolicyChange = async (newPolicy: 'Prepaid' | 'Postpaid' | 'Exempt') => {
+  const handlePolicyChange = async (newPolicy: 'Prepaid' | 'Postpaid') => {
     if (!onChangePaymentPolicy || isUpdatingPolicy || newPolicy === paymentPolicy) return;
     setIsUpdatingPolicy(true);
     try {
@@ -316,22 +296,6 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
       }
     } finally {
       setIsRetryingVideoServer(false);
-    }
-  };
-
-  const handleOverrideSubmit = async () => {
-    if (!canSubmitOverride) return;
-    setIsSubmittingOverride(true);
-    try {
-      if (onStaffPaymentOverride) {
-        await onStaffPaymentOverride(trimmedReason);
-      } else if (onEmergencyPaymentOverride) {
-        await onEmergencyPaymentOverride(trimmedReason);
-      }
-      setOverrideModalVisible(false);
-      setOverrideReason('');
-    } finally {
-      setIsSubmittingOverride(false);
     }
   };
 
@@ -652,13 +616,13 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
                   ) : null}
                 </View>
 
-                {/* Section 2: Payment Policy & Prepayment Gate (cleared states stay quiet; only surface warning when blocked) */}
-                {(isStaffOrDoctor && onChangePaymentPolicy) || isPrepaidBlocked || !isStaffOrDoctor ? (
+                {/* Section 2: Payment Policy */}
+                {(isStaffOrDoctor && onChangePaymentPolicy) || !isStaffOrDoctor ? (
                   <>
                     <View style={styles.sectionDivider} />
                     <View style={styles.inspectorSection}>
                       {isStaffOrDoctor && onChangePaymentPolicy && (
-                        <View style={isPrepaidBlocked ? styles.policyGroupSpaced : styles.policyGroup}>
+                        <View style={styles.policyGroup}>
                           <Text style={styles.policyCardTitle}>Facility Payment Policy</Text>
                           {renderPaymentPolicyControl ? (
                             renderPaymentPolicyControl({
@@ -670,7 +634,7 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
                             })
                           ) : (
                             <View style={styles.policySelectorRow}>
-                              {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((policy) => {
+                              {(['Prepaid', 'Postpaid'] as const).map((policy) => {
                                 const isSelected = paymentPolicy === policy;
                                 return (
                                   <TouchableOpacity
@@ -692,38 +656,7 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
                         </View>
                       )}
 
-                      {isPrepaidBlocked ? (
-                        <View style={styles.blockedCard}>
-                          <View style={styles.blockedHeaderRow}>
-                            {renderIcon ? (
-                              renderIcon('lock', { size: 14, color: resolvedColors.warning })
-                            ) : (
-                              <Text style={styles.blockedIcon}>LOCK</Text>
-                            )}
-                            <Text style={styles.blockedTitle}>Payment Required Before Consultation</Text>
-                          </View>
-                          <Text style={styles.blockedSubtitle}>
-                            Prepayment Gate: Settlement Required. Admission unlocks once payment is confirmed.
-                          </Text>
-                          {isStaffOrDoctor && (onStaffPaymentOverride || onEmergencyPaymentOverride) && (
-                            renderOverrideAction ? (
-                              <View style={styles.overrideActionSlot}>
-                                {renderOverrideAction({ onPress: () => setOverrideModalVisible(true) })}
-                              </View>
-                            ) : (
-                              <TouchableOpacity
-                                style={styles.overrideButton}
-                                hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-                                onPress={() => setOverrideModalVisible(true)}
-                                accessibilityRole="button"
-                                accessibilityLabel="Staff Plain-Note Override"
-                              >
-                                <Text style={styles.overrideButtonText}>Staff Admission Override</Text>
-                              </TouchableOpacity>
-                            )
-                          )}
-                        </View>
-                      ) : !isStaffOrDoctor ? (
+                      {!isStaffOrDoctor ? (
                         <View style={styles.clearedCard}>
                           <View style={styles.bannerIconContainer}>
                             {renderIcon ? (
@@ -976,62 +909,6 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
         </View>
       )}
 
-      {/* Staff Plain-Note Override Modal (only mounted when open to avoid dormant FocusTrap interference) */}
-      {overrideModalVisible ? (
-        <Modal
-          visible={true}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setOverrideModalVisible(false)}
-        >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Staff Admission Override</Text>
-            <Text style={styles.modalDescription}>
-              Facility staff or attending clinicians may bypass the prepayment gate by submitting a plain reason note. This administrative action is permanently recorded in the facility audit log.
-            </Text>
-
-            <TextInput
-              style={styles.modalInput}
-              value={overrideReason}
-              onChangeText={setOverrideReason}
-              placeholder="Enter reason for admission override (min 5 characters)..."
-              placeholderTextColor={resolvedColors.textMuted}
-              multiline
-              numberOfLines={3}
-              accessibilityLabel="Override reason input"
-            />
-
-            <Text style={[styles.charCountText, !isReasonValid && trimmedReason.length > 0 && styles.charCountWarning]}>
-              {trimmedReason.length < 5
-                ? `Minimum 5 characters required (${trimmedReason.length}/5)`
-                : `Valid reason note (${trimmedReason.length} characters)`}
-            </Text>
-
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={styles.modalCancelButton}
-                onPress={() => setOverrideModalVisible(false)}
-                disabled={isSubmittingOverride}
-                accessibilityRole="button"
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalSubmitButton, !canSubmitOverride && styles.modalSubmitButtonDisabled]}
-                onPress={handleOverrideSubmit}
-                disabled={!canSubmitOverride}
-                accessibilityRole="button"
-              >
-                <Text style={styles.modalSubmitText}>
-                  {isSubmittingOverride ? 'Overriding...' : 'Audit & Admit Patient'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-        </Modal>
-      ) : null}
     </View>
   );
 };

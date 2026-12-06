@@ -19,19 +19,18 @@ import type {
 } from '../../services/api/homeApi';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
-import Card from '../ui/Card';
 import EmptyState from '../ui/EmptyState';
 import FilterChipBar, { type FilterChipItem } from '../ui/FilterChipBar';
 import { AppIcon } from '../ui/Icon';
-import { MotionCollapsible, MotionTransitionStage } from '../ui/Motion';
+import { MotionTransitionStage } from '../ui/Motion';
 import SearchBar from '../ui/SearchBar';
+import { Skeleton } from '../ui/Skeleton';
 import ThemedText from '../ui/ThemedText';
 import { SquircleThumb } from '../discovery/DetailUiParts';
 import BookingDoctorCard from './BookingDoctorCard';
 import BookingFacilityCard from './BookingFacilityCard';
 import {
   getClinicDoctors,
-  resolveMembershipRestriction,
   sortBookingDoctors,
   type DoctorSortMode,
 } from './bookingUtils';
@@ -45,6 +44,7 @@ export interface BookingDoctorStepProps {
   isClinicAssigned?: boolean;
   clinicProviderCount?: number;
   capabilities?: ClinicBookingCapabilitiesDto | null;
+  isLoadingCapabilities?: boolean;
   scrollY?: Animated.Value;
   listBottomPadding?: number;
   headerSlot?: React.ReactNode;
@@ -68,6 +68,7 @@ function BookingDoctorStepComponent({
   isClinicAssigned = false,
   clinicProviderCount = 0,
   capabilities,
+  isLoadingCapabilities = false,
   scrollY,
   listBottomPadding,
   headerSlot,
@@ -207,61 +208,10 @@ function BookingDoctorStepComponent({
     return clinics[0] ?? null;
   }, [clinics, selectedAffiliation, selectedDoctor]);
 
-  const membershipRestriction = useMemo(
-    () => resolveMembershipRestriction(selectedClinic, capabilities, selectedClinic?.id),
-    [capabilities, selectedClinic],
-  );
   const isClinicOffline =
     capabilities && selectedClinic && capabilities.clinicId === selectedClinic.id
       ? !capabilities.isClinicOnline
       : selectedClinic?.isClinicOnline === false;
-
-  const showMembershipNotice = Boolean(membershipRestriction.isRestricted && selectedClinic);
-
-  const prerequisiteNotice = (
-    <MotionCollapsible expanded={showMembershipNotice}>
-      {selectedClinic ? (
-        <Card
-          padding="md"
-          style={{
-            marginBottom: spacing.md,
-            backgroundColor: colors.warningBg,
-            borderColor: colors.warningBorder,
-          }}
-        >
-          <View style={[styles.sectionHeaderRow, { gap: spacing.sm, alignItems: 'flex-start' }]}>
-            <AppIcon
-              name={membershipRestriction.membershipStatus === 'Pending' ? 'clock' : 'lock'}
-              size={18}
-              color="warningText"
-            />
-            <View style={styles.primaryCol}>
-              <ThemedText variant="bodyBold" color="warningText">
-                {membershipRestriction.membershipStatus === 'Pending'
-                  ? 'Clinic Membership Pending Approval'
-                  : 'Clinic Membership Required'}
-              </ThemedText>
-              <ThemedText variant="small" color="warningText" style={{ marginTop: spacing.xxs }}>
-                {membershipRestriction.reason}
-              </ThemedText>
-              {onViewClinicInfo ? (
-                <View style={{ marginTop: spacing.sm, alignSelf: 'flex-start' }}>
-                  <Button
-                    label="View Clinic & Join"
-                    variant="secondary"
-                    size="sm"
-                    shape="pill"
-                    iconRight="arrowRight"
-                    onPress={() => onViewClinicInfo(selectedClinic.id)}
-                  />
-                </View>
-              ) : null}
-            </View>
-          </View>
-        </Card>
-      ) : null}
-    </MotionCollapsible>
-  );
 
   const handleSelectSpecialty = (nextKey: string) => {
     const prevIdx = specialtyItems.findIndex((i) => i.key === selectedSpecialty);
@@ -304,6 +254,8 @@ function BookingDoctorStepComponent({
 
       <BookingFacilityCard
         clinic={selectedClinic}
+        variant="section"
+        isLoadingCapabilities={isLoadingCapabilities}
         isClinicOffline={isClinicOffline}
         showOfflineBadge={!isDesktop}
         unavailableReason={
@@ -336,9 +288,9 @@ function BookingDoctorStepComponent({
                   : colors.border,
               borderWidth: 1.5,
               borderStyle: isClinicAssigned ? 'solid' : 'dashed',
-              borderRadius: radii.xl,
-              padding: spacing.lg,
-              marginBottom: spacing.md,
+              borderRadius: isCompact ? radii.lg : radii.xl,
+              padding: isCompact ? spacing.md : spacing.md + spacing.xxs,
+              marginBottom: isCompact ? spacing.sm + spacing.xxs : spacing.md,
               opacity: s.pressed ? 0.92 : 1,
             },
             Platform.OS === 'web'
@@ -351,12 +303,14 @@ function BookingDoctorStepComponent({
           ];
         }}
       >
-        <View style={[styles.anyProviderRow, { gap: spacing.md }]}>
+        <View style={[styles.anyProviderRow, { gap: isCompact ? spacing.sm + spacing.xxs : spacing.md }]}>
           <View
             style={[
               styles.noPrefIconBox,
               {
-                borderRadius: radii.lg,
+                width: isCompact ? 40 : 44,
+                height: isCompact ? 40 : 44,
+                borderRadius: isCompact ? radii.md : radii.lg,
                 backgroundColor: isClinicAssigned ? colors.primary : colors.card,
                 borderColor: isClinicAssigned ? colors.primary : colors.border,
                 borderWidth: sizes.borderWidth,
@@ -365,18 +319,19 @@ function BookingDoctorStepComponent({
           >
             <AppIcon
               name="users"
-              size={20}
+              size={18}
+              strokeWidth={1.5}
               color={isClinicAssigned ? 'onPrimary' : 'textSecondary'}
             />
           </View>
 
           <View style={styles.primaryCol}>
             <View style={[styles.noPrefTitleRow, { gap: spacing.xs }]}>
-              <ThemedText variant="h3" color="text" truncate style={styles.sectionHeading}>
+              <ThemedText variant="bodyMedium" compact={isCompact} color="text" truncate style={styles.sectionHeading}>
                 Any Available Provider
               </ThemedText>
             </View>
-            <ThemedText variant="small" color="textSecondary" style={{ marginTop: spacing.xxs }}>
+            <ThemedText variant="caption" color="textSecondary" style={{ marginTop: spacing.xxs }}>
               No preferred doctor — let {selectedClinic.name} ({clinicProviderCount} doctors) assign an available clinician and time slot for your preferred date.
             </ThemedText>
           </View>
@@ -416,7 +371,7 @@ function BookingDoctorStepComponent({
           },
         ]}
       >
-        <ThemedText variant="h3" color="text" style={styles.sectionHeading}>
+        <ThemedText variant="h3" compact={isCompact} color="text" style={styles.sectionHeading}>
           Recommended Providers
         </ThemedText>
 
@@ -424,7 +379,7 @@ function BookingDoctorStepComponent({
           <Button
             label={sortBy === 'availability' ? 'Sort: Availability' : 'Sort: Name'}
             variant={sortBy === 'name' ? 'secondary' : 'outline'}
-            size="sm"
+            size={isCompact ? 'xs' : 'sm'}
             shape="pill"
             icon="sort"
             accessibilityLabel="Change provider sort order"
@@ -449,7 +404,7 @@ function BookingDoctorStepComponent({
         <Button
           label={`Show ${nextBatchSize} more (${remainingCount} left)`}
           variant="outline"
-          size="md"
+          size="xs"
           shape="pill"
           fullWidth
           accessibilityLabel={`Show ${nextBatchSize} more providers`}
@@ -565,13 +520,13 @@ function BookingDoctorStepComponent({
   );
 
   const selectedLocationStrip = selectedClinic ? (
-    <Card
-      padding="md"
+    <View
       testID="booking-selected-location-banner"
       style={{
+        borderBottomWidth: sizes.borderWidth,
+        borderBottomColor: colors.borderLight,
+        paddingBottom: spacing.md,
         marginBottom: spacing.md,
-        backgroundColor: colors.card,
-        borderColor: colors.border,
       }}
     >
       <View style={[styles.sectionHeaderRow, { gap: spacing.sm }]}>
@@ -587,17 +542,13 @@ function BookingDoctorStepComponent({
               <ThemedText variant="smallBold" color="text" truncate>
                 {selectedClinic.name}
               </ThemedText>
-              {isClinicOffline ? (
+              {isLoadingCapabilities ? (
+                <Skeleton width={76} height={20} radius={radii.full} />
+              ) : isClinicOffline ? (
                 <Badge label="Clinic Offline" icon="cloudOff" tone="warning" size="sm" />
               ) : !selectedClinic.supportsAppointments ? (
                 <Badge label="Booking Paused" icon="alert" tone="warning" size="sm" />
-              ) : (
-                <Badge
-                  label={`${clinicProviderCount} ${clinicProviderCount === 1 ? 'Doctor' : 'Doctors'}`}
-                  tone="primary"
-                  size="sm"
-                />
-              )}
+              ) : null}
             </View>
             {selectedClinic.address ? (
               <ThemedText variant="caption" color="textMuted" truncate>
@@ -617,7 +568,7 @@ function BookingDoctorStepComponent({
           />
         ) : null}
       </View>
-    </Card>
+    </View>
   ) : null;
 
   return (
@@ -645,6 +596,7 @@ function BookingDoctorStepComponent({
           selectedKey={selectedSpecialty}
           onSelect={handleSelectSpecialty}
           variant="solid"
+          size={isCompact ? 'compact' : 'sm'}
           style={
             isCompact
               ? { marginTop: spacing.xs, marginHorizontal: -spacing.lg }
@@ -656,8 +608,6 @@ function BookingDoctorStepComponent({
           }}
         />
       </View>
-
-      {prerequisiteNotice}
 
       {isDesktop ? (
         <View style={[styles.desktopGrid, { gap: spacing.xl }]}>

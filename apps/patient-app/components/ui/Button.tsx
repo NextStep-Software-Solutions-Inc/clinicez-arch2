@@ -24,7 +24,7 @@ export type ButtonVariant =
   | 'danger'
   | 'dangerGhost'
   | 'success';
-export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg';
+export type ButtonSize = 'compact' | 'xs' | 'sm' | 'md' | 'lg';
 export type ButtonShape = 'rounded' | 'pill';
 
 export interface ButtonProps extends Omit<PressableProps, 'style' | 'children'> {
@@ -45,7 +45,13 @@ export interface ButtonProps extends Omit<PressableProps, 'style' | 'children'> 
 
 type Interaction = PressableStateCallbackType & { hovered?: boolean; focused?: boolean };
 
-function palette(theme: AppTheme, variant: ButtonVariant, hovered: boolean, isDisabled: boolean) {
+function palette(
+  theme: AppTheme,
+  variant: ButtonVariant,
+  hovered: boolean,
+  pressed: boolean,
+  isDisabled: boolean,
+) {
   const c = theme.colors;
   if (isDisabled) {
     switch (variant) {
@@ -55,52 +61,52 @@ function palette(theme: AppTheme, variant: ButtonVariant, hovered: boolean, isDi
       case 'dangerGhost':
         return { bg: c.transparent, fg: c.textLight, border: c.transparent };
       default:
-        return { bg: c.surfaceHighlight, fg: c.textMuted, border: c.transparent };
+        return { bg: c.surfaceSubtle, fg: c.textMuted, border: c.border };
     }
   }
 
   switch (variant) {
     case 'primary':
       return {
-        bg: hovered ? c.primaryHover : c.primary,
+        bg: pressed ? c.primaryDark : hovered ? c.primaryHover : c.primary,
         fg: c.onPrimary,
         border: c.transparent,
       };
     case 'secondary':
       return {
-        bg: hovered ? c.primaryBorder : c.primaryLight,
+        bg: pressed || hovered ? c.primaryBorder : c.primaryLight,
         fg: c.primaryText,
-        border: c.transparent,
+        border: pressed ? c.primary : c.transparent,
       };
     case 'outline':
       return {
-        bg: hovered ? c.surfaceSubtle : c.surface,
-        fg: c.text,
-        border: hovered ? c.borderDark : c.border,
+        bg: pressed ? c.surfaceHighlight : hovered ? c.surfaceSubtle : c.surface,
+        fg: pressed ? c.primaryText : c.text,
+        border: pressed ? c.primary : hovered ? c.borderDark : c.border,
       };
     case 'danger':
       return {
-        bg: hovered ? c.emergencyText : c.emergency,
+        bg: pressed || hovered ? c.emergencyText : c.emergency,
         fg: c.textInverted,
         border: c.transparent,
       };
     case 'dangerGhost':
       return {
-        bg: hovered ? c.emergencySubtle : c.transparent,
+        bg: pressed ? c.emergencyBg : hovered ? c.emergencySubtle : c.transparent,
         fg: c.emergencyText,
         border: c.transparent,
       };
     case 'success':
       return {
-        bg: hovered ? c.successText : c.success,
+        bg: pressed || hovered ? c.successText : c.success,
         fg: c.textInverted,
         border: c.transparent,
       };
     case 'ghost':
     default:
       return {
-        bg: hovered ? c.surfaceSubtle : c.transparent,
-        fg: c.primaryText,
+        bg: pressed ? c.primarySubtle : hovered ? c.surfaceSubtle : c.transparent,
+        fg: pressed ? c.primaryDark : c.primaryText,
         border: c.transparent,
       };
   }
@@ -126,34 +132,55 @@ export default function Button({
   const isDisabled = Boolean(disabled || loading);
 
   const height =
-    size === 'xs'
-      ? theme.sizes.controlSm - theme.spacing.xs
-      : size === 'sm'
-        ? theme.sizes.controlSm
-        : size === 'lg'
-          ? theme.sizes.controlLg
-          : theme.sizes.controlMd;
+    size === 'compact'
+      ? theme.sizes.controlCompact
+      : size === 'xs'
+        ? theme.sizes.controlXs
+        : size === 'sm'
+          ? theme.sizes.controlSm
+          : size === 'lg'
+            ? theme.sizes.controlLg
+            : theme.sizes.controlMd;
 
   const padH =
-    size === 'xs'
-      ? theme.spacing.sm + theme.spacing.xxs
-      : size === 'sm'
-        ? theme.spacing.md
-        : size === 'lg'
-          ? theme.spacing.xl
-          : theme.spacing.lg;
+    size === 'compact'
+      ? theme.spacing.sm
+      : size === 'xs'
+        ? theme.spacing.sm + theme.spacing.xxs
+        : size === 'sm'
+          ? theme.spacing.md
+          : size === 'lg'
+            ? theme.spacing.xl
+            : theme.spacing.lg;
 
   const iconSize =
-    size === 'xs'
-      ? theme.sizes.iconSm - 2
-      : size === 'sm'
-        ? theme.sizes.iconSm
-        : size === 'lg'
-          ? theme.sizes.iconLg - 2
-          : theme.sizes.iconMd - 2;
+    size === 'compact'
+      ? theme.sizes.iconSm - 4
+      : size === 'xs'
+        ? theme.sizes.iconSm - 2
+        : size === 'sm'
+          ? theme.sizes.iconSm
+          : size === 'lg'
+            ? theme.sizes.iconLg - 2
+            : theme.sizes.iconMd - 2;
 
-  const textVariant = size === 'xs' || size === 'sm' ? 'smallBold' : 'bodyBold';
+  const textVariant =
+    size === 'compact' || size === 'xs'
+      ? 'captionBold'
+      : size === 'sm'
+        ? 'smallBold'
+        : 'bodyBold';
   const radius = shape === 'pill' ? theme.radii.full : theme.radii.md;
+
+  const verticalSlop =
+    Platform.OS !== 'web' && height < theme.sizes.touchTarget
+      ? Math.ceil((theme.sizes.touchTarget - height) / 2)
+      : 0;
+  const resolvedHitSlop =
+    rest.hitSlop ??
+    (verticalSlop > 0
+      ? { top: verticalSlop, bottom: verticalSlop, left: theme.spacing.xs, right: theme.spacing.xs }
+      : undefined);
 
   const resolvedA11yLabel = accessibilityLabel ?? label;
   const tooltipMeta = resolveUiTooltip({
@@ -177,40 +204,52 @@ export default function Button({
       disabled={isDisabled}
       {...webTooltipProps}
       {...rest}
+      hitSlop={resolvedHitSlop}
       style={(state: Interaction) => {
-        const p = palette(theme, variant, Boolean(state.hovered) && !isDisabled, isDisabled);
+        const p = palette(
+          theme,
+          variant,
+          Boolean(state.hovered) && !isDisabled,
+          Boolean(state.pressed) && !isDisabled,
+          isDisabled,
+        );
         return [
           styles.base,
           {
-            minHeight: Platform.OS === 'web' ? height : Math.max(height, theme.sizes.touchTarget),
+            minHeight: height,
             paddingHorizontal: padH,
             borderRadius: radius,
             backgroundColor: p.bg,
             borderColor: p.border,
             borderWidth: p.border === theme.colors.transparent ? 0 : theme.sizes.borderWidth,
-            opacity: isDisabled ? 0.72 : state.pressed ? 0.86 : 1,
+            opacity: isDisabled ? 0.9 : 1,
+            transform: !isDisabled && state.pressed ? [{ scale: 0.985 }] : undefined,
           },
           fullWidth && styles.fullWidth,
           Platform.OS === 'web'
             ? ({
+                outlineStyle: 'none',
                 cursor: isDisabled ? 'not-allowed' : 'pointer',
-                transition: 'background-color 140ms ease, border-color 140ms ease, opacity 120ms ease',
-              } as ViewStyle)
+                transition: 'background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 100ms ease, opacity 120ms ease',
+              } as unknown as ViewStyle)
             : null,
-          Platform.OS === 'web' && state.focused
+          Platform.OS === 'web' && state.focused && !state.pressed && !isDisabled
             ? ({
-                outlineColor: theme.colors.focusRing,
-                outlineWidth: 2,
-                outlineOffset: 2,
-                outlineStyle: 'solid',
-              } as ViewStyle)
+                boxShadow: `0 0 0 3px ${theme.colors.primaryLight}`,
+              } as unknown as ViewStyle)
             : null,
           style,
         ];
       }}
     >
-      {({ hovered }: Interaction) => {
-        const fg = palette(theme, variant, Boolean(hovered) && !isDisabled, isDisabled).fg;
+      {({ hovered, pressed }: Interaction) => {
+        const fg = palette(
+          theme,
+          variant,
+          Boolean(hovered) && !isDisabled,
+          Boolean(pressed) && !isDisabled,
+          isDisabled,
+        ).fg;
         return (
           <View style={[styles.content, { gap: theme.spacing.xs + theme.spacing.xxs }]}>
             {loading ? (

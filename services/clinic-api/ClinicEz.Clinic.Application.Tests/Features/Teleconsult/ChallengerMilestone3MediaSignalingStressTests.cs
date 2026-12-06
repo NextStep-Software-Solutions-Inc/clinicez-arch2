@@ -424,13 +424,11 @@ public sealed class ChallengerMilestone3MediaSignalingStressTests
     // =========================================================================
 
     [Theory]
-    [InlineData(TeleconsultPaymentPolicy.Prepaid, TeleconsultPaymentStatus.Pending, typeof(TeleconsultPaymentRequiredException))]
-    [InlineData(TeleconsultPaymentPolicy.Prepaid, (TeleconsultPaymentStatus)99, typeof(TeleconsultPaymentRequiredException))]
+    [InlineData(TeleconsultPaymentPolicy.Prepaid, TeleconsultPaymentStatus.Pending, typeof(InvalidOperationException))]
+    [InlineData(TeleconsultPaymentPolicy.Prepaid, (TeleconsultPaymentStatus)99, typeof(InvalidOperationException))]
     [InlineData(TeleconsultPaymentPolicy.Prepaid, TeleconsultPaymentStatus.Paid, typeof(InvalidOperationException))]
-    [InlineData(TeleconsultPaymentPolicy.Prepaid, TeleconsultPaymentStatus.Exempt, typeof(InvalidOperationException))]
     [InlineData(TeleconsultPaymentPolicy.Prepaid, TeleconsultPaymentStatus.Overridden, typeof(InvalidOperationException))]
     [InlineData(TeleconsultPaymentPolicy.Postpaid, TeleconsultPaymentStatus.Pending, typeof(InvalidOperationException))]
-    [InlineData(TeleconsultPaymentPolicy.Exempt, TeleconsultPaymentStatus.Exempt, typeof(InvalidOperationException))]
     public async Task JoinCall_UnadmittedPatient_AdmissionGateEnforcesStrictPaymentPolicyMatrix(
         TeleconsultPaymentPolicy policy,
         TeleconsultPaymentStatus status,
@@ -483,7 +481,7 @@ public sealed class ChallengerMilestone3MediaSignalingStressTests
     }
 
     [Fact]
-    public async Task JoinCall_WhenPrepaidFeeIsNull_DefaultsFeeTo400InException()
+    public async Task JoinCall_WhenPrepaidPatientNotAdmitted_ThrowsInvalidOperationExceptionWithoutPaymentBlock()
     {
         var (db, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
         var aptRepo = TestDbHelper.CreateRepository<Appointment>(db, sieve);
@@ -498,13 +496,13 @@ public sealed class ChallengerMilestone3MediaSignalingStressTests
             TenantId = _tenantId,
             ClinicId = _clinicId,
             PatientId = Guid.NewGuid(),
-            PatientName = "Default Fee Patient",
+            PatientName = "Unadmitted Prepaid Patient",
             ScheduledAt = DateTime.UtcNow,
             AppointmentType = AppointmentType.Teleconsult,
             CallId = Guid.NewGuid(),
             PaymentPolicy = TeleconsultPaymentPolicy.Prepaid,
             PaymentStatus = TeleconsultPaymentStatus.Pending,
-            PaidAmount = null, // No fee specified
+            PaidAmount = null,
             AdmittedAtUtc = null
         };
         await aptRepo.AddAsync(apt);
@@ -516,8 +514,8 @@ public sealed class ChallengerMilestone3MediaSignalingStressTests
 
         var act = () => handler.Handle(new JoinTeleconsultCallCommand(apt.Id), CancellationToken.None);
 
-        var ex = await act.Should().ThrowAsync<TeleconsultPaymentRequiredException>();
-        ex.Which.AmountDue.Should().Be(400.00m, "Standard default teleconsult fee must be 400.00 PHP.");
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*Patient has not been admitted to the teleconsultation session yet.*");
     }
 
     // =========================================================================

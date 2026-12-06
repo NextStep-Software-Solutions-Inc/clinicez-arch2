@@ -77,6 +77,8 @@ public sealed class SettingsController : ControllerBase
         [FromQuery] string? qrUrl = null,
         [FromQuery] string? joinCode = null,
         [FromQuery] string? expiresAt = null,
+        [FromQuery] bool? isMembersOnly = null,
+        [FromQuery] bool? requiresPasscode = null,
         CancellationToken ct = default)
     {
         if (_pdfService == null)
@@ -86,6 +88,8 @@ public sealed class SettingsController : ControllerBase
 
         // Untrusted client qrUrl query parameter is intentionally ignored to prevent clinic-letterhead QR phishing.
         _ = qrUrl;
+        _ = joinCode;
+        _ = expiresAt;
 
         var loadedSettings = _settingsRepo != null
             ? await _settingsRepo.Query().AsNoTracking().FirstOrDefaultAsync(ct)
@@ -99,38 +103,20 @@ public sealed class SettingsController : ControllerBase
         };
 
         var canOverrideJoinParams = _clinicContext?.HasPermission(ClinicPermissions.SettingsManage) == true;
-        string? persistedExpiresAt = null;
-        if (loadedSettings?.JoinCodeExpiresAt is { } expiresAtUtc)
-        {
-            WorkspaceProfile? workspaceProfile = null;
-            if ((string.IsNullOrWhiteSpace(loadedSettings.TimeZoneId) || string.IsNullOrWhiteSpace(loadedSettings.DateFormat)) &&
-                _workspaceProfiles != null &&
-                !string.IsNullOrWhiteSpace(settings.TenantId))
-            {
-                workspaceProfile = await _workspaceProfiles.GetAsync(settings.TenantId, ct);
-            }
+        var persistedRequiresPasscode = loadedSettings != null
+            && (loadedSettings.IsMembersOnly || !string.IsNullOrWhiteSpace(loadedSettings.JoinCode));
 
-            var effectiveTimeZoneId = ClinicTimeZoneResolver.ResolveEffectiveTimeZoneId(loadedSettings, workspaceProfile);
-            var effectiveDateFormat = ClinicTimeZoneResolver.ResolveEffectiveDateFormat(loadedSettings, workspaceProfile);
-            var effectiveTimeFormat = ClinicTimeZoneResolver.ResolveEffectiveTimeFormat(loadedSettings);
+        bool effectiveRequiresPasscode = canOverrideJoinParams && (requiresPasscode ?? isMembersOnly).HasValue
+            ? (requiresPasscode ?? isMembersOnly)!.Value
+            : persistedRequiresPasscode;
 
-            persistedExpiresAt = ClinicTimeZoneResolver.FormatDateTime(
-                expiresAtUtc,
-                effectiveTimeZoneId,
-                effectiveDateFormat,
-                effectiveTimeFormat);
-        }
-
-        var effectiveJoinCode = loadedSettings != null
-            ? (canOverrideJoinParams && !string.IsNullOrWhiteSpace(joinCode) ? joinCode.Trim() : loadedSettings.JoinCode)
-            : (canOverrideJoinParams && !string.IsNullOrWhiteSpace(joinCode) ? joinCode.Trim() : null);
-
-        var effectiveExpiresAt = loadedSettings != null
-            ? (canOverrideJoinParams && !string.IsNullOrWhiteSpace(expiresAt) ? expiresAt.Trim() : persistedExpiresAt)
-            : (canOverrideJoinParams && !string.IsNullOrWhiteSpace(expiresAt) ? expiresAt.Trim() : null);
-
-        // Always pass string.Empty for qrUrl so ClinicDocumentPdfService computes the authoritative server URL.
-        var pdfBytes = _pdfService.GenerateReceptionPlacardPdf(settings, string.Empty, effectiveJoinCode, effectiveExpiresAt);
+        // Always pass string.Empty for qrUrl and null for joinCode so the PDF permanently routes via /join/{tenant}/{facility} without exposing rotating passcodes.
+        var pdfBytes = _pdfService.GenerateReceptionPlacardPdf(
+            settings,
+            string.Empty,
+            joinCode: null,
+            expiresAtFormatted: null,
+            requiresPasscodeOverride: effectiveRequiresPasscode);
         return File(pdfBytes, "application/pdf", "ReceptionPlacard.pdf");
     }
 

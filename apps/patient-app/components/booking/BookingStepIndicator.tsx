@@ -187,7 +187,7 @@ function BookingStepIndicatorComponent({
                     ]}
                   >
                     <ThemedText
-                      variant="captionBold"
+                      variant="captionMedium"
                       color={isCurrent ? 'onPrimary' : 'textSecondary'}
                     >
                       {s.step}
@@ -205,7 +205,7 @@ function BookingStepIndicatorComponent({
               </View>
 
               <ThemedText
-                variant={isCurrent || isDone ? 'captionBold' : 'caption'}
+                variant={isCurrent || isDone ? 'captionMedium' : 'caption'}
                 color={isCurrent || isDone ? 'primaryText' : 'textMuted'}
                 style={[
                   styles.stepLabel,

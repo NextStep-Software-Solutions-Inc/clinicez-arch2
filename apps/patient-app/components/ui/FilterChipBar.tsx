@@ -20,11 +20,15 @@ export interface FilterChipItem<T extends string = string> {
   tooltip?: string | false;
 }
 
+export type FilterChipBarSize = 'compact' | 'sm' | 'md';
+
 export interface FilterChipBarProps<T extends string = string> {
   items: ReadonlyArray<FilterChipItem<T>>;
   selectedKey: T;
   onSelect: (key: T) => void;
   variant?: 'solid' | 'soft';
+  /** Pill sizing preset. Defaults to `compact` on native mobile and `sm` on web. */
+  size?: FilterChipBarSize;
   /** Render `(0)` when `count === 0`. Defaults to false (only renders count when > 0). */
   showZeroCount?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -43,12 +47,28 @@ export function FilterChipBar<T extends string = string>({
   selectedKey,
   onSelect,
   variant = 'solid',
+  size,
   showZeroCount = false,
   style,
   contentContainerStyle,
 }: FilterChipBarProps<T>) {
   const { colors, spacing, radii, sizes } = useAppTheme();
   const ringClearance = spacing.xs + spacing.xxs;
+  const resolvedSize: FilterChipBarSize = size ?? (Platform.OS !== 'web' ? 'compact' : 'sm');
+  const padH =
+    resolvedSize === 'compact'
+      ? spacing.md
+      : spacing.md + spacing.xxs;
+  const padV =
+    resolvedSize === 'compact'
+      ? spacing.xs
+      : resolvedSize === 'md'
+        ? spacing.sm
+        : spacing.xs + spacing.xxs;
+  const nativeHitSlop =
+    Platform.OS !== 'web' && resolvedSize === 'compact'
+      ? { top: spacing.sm, bottom: spacing.sm, left: spacing.xxs, right: spacing.xxs }
+      : undefined;
 
   return (
     <ScrollView
@@ -97,6 +117,7 @@ export function FilterChipBar<T extends string = string>({
           <Pressable
             key={item.key}
             disabled={isDisabled}
+            hitSlop={nativeHitSlop}
             onPress={() => {
               if (!isDisabled) onSelect(item.key);
             }}
@@ -109,6 +130,7 @@ export function FilterChipBar<T extends string = string>({
             {...webTooltipProps}
             style={(state: InteractionState) => {
               const hovered = Boolean(state.hovered) && !isDisabled;
+              const pressed = Boolean(state.pressed) && !isDisabled;
               const activeBg = variant === 'soft' ? colors.primarySubtle : colors.primary;
               const activeBorder = variant === 'soft' ? colors.primary : colors.primary;
 
@@ -117,28 +139,35 @@ export function FilterChipBar<T extends string = string>({
                 {
                   backgroundColor: isActive
                     ? activeBg
-                    : hovered
-                      ? colors.surfaceSubtle
-                      : colors.card,
+                    : pressed
+                      ? colors.surfaceHighlight
+                      : hovered
+                        ? colors.surfaceSubtle
+                        : colors.card,
                   borderColor: isActive
                     ? activeBorder
-                    : hovered
-                      ? colors.borderDark
-                      : colors.border,
+                    : pressed
+                      ? colors.primary
+                      : hovered
+                        ? colors.borderDark
+                        : colors.border,
                   borderWidth: sizes.borderWidth,
                   borderRadius: radii.full,
-                  paddingHorizontal: spacing.md + spacing.xxs,
-                  paddingVertical: spacing.sm,
-                  opacity: isDisabled ? 0.45 : state.pressed ? 0.85 : 1,
+                  paddingHorizontal: padH,
+                  paddingVertical: padV,
+                  opacity: isDisabled ? 0.45 : 1,
+                  transform: pressed ? [{ scale: 0.985 }] : undefined,
                 },
                 Platform.OS === 'web'
                   ? ({
                       cursor: isDisabled ? 'not-allowed' : 'pointer',
                       outlineStyle: 'none',
-                      transition: 'background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease',
+                      transition: 'background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 100ms ease',
                       ...(isActive
                         ? { boxShadow: `0 1px 4px ${colors.primaryLight}` }
-                        : {}),
+                        : state.focused && !pressed && !isDisabled
+                          ? { boxShadow: `0 0 0 3px ${colors.primaryLight}` }
+                          : {}),
                     } as unknown as ViewStyle)
                   : null,
               ];
@@ -146,8 +175,10 @@ export function FilterChipBar<T extends string = string>({
           >
             <ThemedText
               variant="smallBold"
+              compact={resolvedSize === 'compact'}
               truncate
               tooltip={false}
+              style={{ fontWeight: isActive ? '500' : '400' }}
               color={
                 isActive
                   ? variant === 'soft'

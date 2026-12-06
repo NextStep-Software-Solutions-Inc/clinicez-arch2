@@ -7,7 +7,7 @@ export {
   sizes,
   fontFamilies,
 } from './scales';
-export { typography } from './typography';
+export { typography, compactTypography } from './typography';
 export type { TypographyStyle, TypographyVariant } from './typography';
 export { lightColors, darkColors, colorSchemes } from './semantic';
 export type { ColorToken, ColorScheme } from './semantic';

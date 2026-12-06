@@ -156,7 +156,6 @@ public class AdversarialTeleconsultSettingsChallengerTests
     [Theory]
     [InlineData(TeleconsultPaymentPolicy.Prepaid)]
     [InlineData(TeleconsultPaymentPolicy.Postpaid)]
-    [InlineData(TeleconsultPaymentPolicy.Exempt)]
     public void Validator_PaymentPolicy_ValidEnumValues_PassValidation(TeleconsultPaymentPolicy policy)
     {
         var command = new UpdateClinicSettingsCommand(TeleconsultPaymentPolicy: policy);
@@ -268,7 +267,7 @@ public class AdversarialTeleconsultSettingsChallengerTests
             TeleconsultRecordingPolicy: "Both",
             TeleconsultRecordingRetentionDays: 60,
             TeleconsultRecordingConsentRequired: false,
-            TeleconsultPaymentPolicy: TeleconsultPaymentPolicy.Exempt,
+            TeleconsultPaymentPolicy: TeleconsultPaymentPolicy.Postpaid,
             TeleconsultDefaultFee: 250.00m
         );
 
@@ -284,7 +283,7 @@ public class AdversarialTeleconsultSettingsChallengerTests
         lastDto!.TeleconsultRecordingPolicy.Should().Be("Both");
         lastDto.TeleconsultRecordingRetentionDays.Should().Be(60);
         lastDto.TeleconsultRecordingConsentRequired.Should().BeFalse();
-        lastDto.TeleconsultPaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
+        lastDto.TeleconsultPaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
         lastDto.TeleconsultDefaultFee.Should().Be(250.00m);
 
         var persistedCount = await context.Settings.CountAsync();
@@ -293,7 +292,7 @@ public class AdversarialTeleconsultSettingsChallengerTests
         var persisted = await context.Settings.FirstOrDefaultAsync(s => s.ClinicId == _testClinicId);
         persisted!.TeleconsultRecordingPolicy.Should().Be("Both");
         persisted.TeleconsultRecordingRetentionDays.Should().Be(60);
-        persisted.TeleconsultPaymentPolicy.Should().Be("Exempt");
+        persisted.TeleconsultPaymentPolicy.Should().Be("Postpaid");
         persisted.TeleconsultDefaultFee.Should().Be(250.00m);
     }
 
@@ -537,11 +536,11 @@ public class AdversarialTeleconsultSettingsChallengerTests
         // Act
         var result = await handler.Handle(command, CancellationToken.None);
 
-        // Assert: Teleconsult settings remained intact
+        // Assert: Teleconsult settings remained intact (legacy "Exempt" normalizes to Postpaid)
         result.TeleconsultRecordingPolicy.Should().Be("Both");
         result.TeleconsultRecordingRetentionDays.Should().Be(120);
         result.TeleconsultRecordingConsentRequired.Should().BeTrue();
-        result.TeleconsultPaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
+        result.TeleconsultPaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
         result.TeleconsultDefaultFee.Should().Be(0.00m);
     }
 

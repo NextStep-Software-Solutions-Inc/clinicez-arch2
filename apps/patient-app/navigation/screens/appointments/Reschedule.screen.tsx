@@ -856,9 +856,9 @@ export default function RescheduleScreen({ route }: Props) {
 
   const reasonSection = (
     <View style={[sectionDividerStyle, { gap: spacing.md }]}>
-      <ThemedText variant="h3" color="text">
+      <ThemedText variant="bodyMedium" color="text">
         Reason for Reschedule
-        <ThemedText variant="h3" color="emergency"> *</ThemedText>
+        <ThemedText variant="bodyMedium" color="emergency"> *</ThemedText>
       </ThemedText>
 
       <View style={[styles.chipWrap, { gap: spacing.xs }]}>
@@ -878,6 +878,7 @@ export default function RescheduleScreen({ route }: Props) {
 
       <Input
         variant="filled"
+        size="sm"
         multiline
         numberOfLines={3}
         maxLength={500}
@@ -991,7 +992,7 @@ export default function RescheduleScreen({ route }: Props) {
           ]}
         >
           <View style={isDesktop ? [styles.flexOne, { gap: spacing.xxs }] : { gap: spacing.xxs }}>
-            <ThemedText variant="captionBold" color="textSecondary" truncate>
+            <ThemedText variant="captionMedium" color="textSecondary" truncate>
               {footerSummaryText}
             </ThemedText>
             {disabledReasonHint ? (

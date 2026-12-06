@@ -669,12 +669,14 @@ export function ClinicAccessActionCard({
   onBookAppointment,
   onStartJoin,
   onCancelRequest,
+  onEnterJoinCode,
 }: {
   clinic: ClinicDetail;
   isCancelling: boolean;
   onBookAppointment: () => void;
   onStartJoin: () => void;
   onCancelRequest: () => void;
+  onEnterJoinCode?: () => void;
 }) {
   const { colors, spacing, radii } = useAppTheme();
   const { isLocked, isOffline, canBook } = resolveClinicBookingState(clinic);
@@ -758,24 +760,66 @@ export function ClinicAccessActionCard({
       ) : null}
 
       {isLocked ? (
-        <View
-          style={[
-            styles.lockedBanner,
-            {
-              backgroundColor: colors.primarySubtle,
-              borderRadius: radii.md,
-              padding: spacing.md,
-              gap: spacing.xs,
-            },
-          ]}
-        >
-          <Badge label="Invite Only" tone="warning" size="sm" />
-          <ThemedText variant="smallBold" color="primaryText">
-            Invite Code Needed
-          </ThemedText>
-          <ThemedText variant="caption" color="textSecondary">
-            Enter your clinic join code or scan the QR code to view services and book.
-          </ThemedText>
+        <View style={{ gap: spacing.sm }}>
+          <View
+            style={[
+              styles.lockedBanner,
+              {
+                backgroundColor: colors.primarySubtle,
+                borderRadius: radii.md,
+                padding: spacing.md,
+                gap: spacing.xs,
+              },
+            ]}
+          >
+            <Badge
+              label={clinic.membershipStatus === 'pending' ? 'Approval Pending' : 'Invite Only'}
+              tone="warning"
+              size="sm"
+            />
+            <ThemedText variant="smallBold" color="primaryText">
+              {clinic.membershipStatus === 'pending' ? 'Join Request Submitted' : 'Invite Code Needed'}
+            </ThemedText>
+            <ThemedText variant="caption" color="textSecondary">
+              {clinic.membershipStatus === 'pending'
+                ? 'Your join request is awaiting clinic approval. Enter a reception passcode anytime for instant access.'
+                : 'Enter your clinic join code, scan the reception QR, or request approval from this clinic.'}
+            </ThemedText>
+          </View>
+
+          {onEnterJoinCode ? (
+            <Button
+              label="Enter Join Code"
+              variant="primary"
+              size="lg"
+              shape="pill"
+              icon="key"
+              fullWidth
+              onPress={onEnterJoinCode}
+            />
+          ) : null}
+
+          {clinic.membershipStatus === 'pending' ? (
+            <Button
+              label={isCancelling ? 'Cancelling...' : 'Cancel join request'}
+              variant="dangerGhost"
+              size="md"
+              shape="pill"
+              fullWidth
+              loading={isCancelling}
+              onPress={onCancelRequest}
+            />
+          ) : (
+            <Button
+              label="Request Clinic Approval"
+              variant="outline"
+              size="md"
+              shape="pill"
+              icon="users"
+              fullWidth
+              onPress={onStartJoin}
+            />
+          )}
         </View>
       ) : (
         <View style={{ gap: spacing.sm }}>

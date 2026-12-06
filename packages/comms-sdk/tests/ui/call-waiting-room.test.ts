@@ -96,8 +96,6 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
     isReadyToAdmit: false,
     recordingConsentStatus: 'Pending' as const,
     onChangePaymentPolicy: async (_policy: any) => {},
-    onStaffPaymentOverride: async (_note: any) => {},
-    onEmergencyPaymentOverride: async (_note: any) => {},
     onAdmitPatient: async () => {},
     onEnterCall: () => {},
     onCancelCall: () => {}
@@ -107,8 +105,8 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
     ...baseNativeProps
   };
 
-  describe('Tier 1: Standard UI Elements, Policy Selector & YAKAP Badge', () => {
-    it('Native UI: renders staff payment policy selector pills (Prepaid, Postpaid, Exempt)', () => {
+  describe('Tier 1: Standard UI Elements & Policy Selector', () => {
+    it('Native UI: renders staff payment policy selector pills (Prepaid, Postpaid)', () => {
       const harness = createHookHarness(() =>
         NativeCallWaitingRoom({
           ...baseNativeProps,
@@ -120,11 +118,11 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       expect(text).toContain('Facility Payment Policy');
       expect(text).toContain('Prepaid');
       expect(text).toContain('Postpaid');
-      expect(text).toContain('Exempt');
+      expect(text).not.toContain('Exempt');
       harness.unmount();
     });
 
-    it('Web UI: renders staff payment policy selector pills (Prepaid, Postpaid, Exempt)', () => {
+    it('Web UI: renders staff payment policy selector pills (Prepaid, Postpaid)', () => {
       const harness = createHookHarness(() =>
         WebCallWaitingRoom({
           ...baseWebProps,
@@ -136,7 +134,7 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       expect(text).toContain('Facility Payment Policy');
       expect(text).toContain('Prepaid');
       expect(text).toContain('Postpaid');
-      expect(text).toContain('Exempt');
+      expect(text).not.toContain('Exempt');
       harness.unmount();
     });
 
@@ -175,183 +173,44 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
 
       const buttons = findAllElements(
         harness.result.current,
-        (el) => el.type === 'button' && getTextContent(el).includes('Exempt')
+        (el) => el.type === 'button' && getTextContent(el).includes('Postpaid')
       );
       expect(buttons.length).toBeGreaterThan(0);
 
       await buttons[0].props.onClick();
-      expect(changedPolicy).toBe('Exempt');
+      expect(changedPolicy).toBe('Postpaid');
       harness.unmount();
     });
 
-    it('Native & Web (R7.3): PhilHealth YAKAP badge is permanently absent from teleconsultation waiting room', () => {
+    it('Native & Web: PhilHealth YAKAP badge and override triggers are absent from teleconsultation waiting room', () => {
       // Native
-      const nativeHarness = createHookHarness(() =>
-        NativeCallWaitingRoom({
-          ...baseNativeProps,
-          hasActiveYakapEnlistment: true
-        })
-      );
-      const nativeText = getTextContent(nativeHarness.result.current);
-      expect(nativeText).not.toContain('PHILHEALTH YAKAP');
-      expect(nativeText).not.toContain('Active Konsulta Enlistment');
-      nativeHarness.unmount();
-
-      // Web
-      const webHarness = createHookHarness(() =>
-        WebCallWaitingRoom({
-          ...baseWebProps,
-          hasActiveYakapEnlistment: true
-        })
-      );
-      const webText = getTextContent(webHarness.result.current);
-      expect(webText).not.toContain('PHILHEALTH YAKAP');
-      expect(webText).not.toContain('Active Konsulta Enlistment');
-      webHarness.unmount();
-    });
-
-    it('Native & Web: opens plain-note override modal when override action is clicked', async () => {
       const nativeHarness = createHookHarness(() =>
         NativeCallWaitingRoom({
           ...baseNativeProps
         })
       );
-
-      const overrideButtons = findAllElements(
-        nativeHarness.result.current,
-        (el) =>
-          el.type === 'button' &&
-          (getTextContent(el).includes('Override') || getTextContent(el).includes('Plain-Note'))
-      );
-      expect(overrideButtons.length).toBeGreaterThan(0);
-
-      // Trigger modal open
-      await act(async () => {
-        await overrideButtons[0].props.onPress();
-      });
-      const textAfterOpen = getTextContent(nativeHarness.result.current);
-      expect(textAfterOpen).toContain('Staff Admission Override');
-      expect(textAfterOpen).toContain('Minimum 5 characters required');
+      const nativeText = getTextContent(nativeHarness.result.current);
+      expect(nativeText).not.toContain('PHILHEALTH YAKAP');
+      expect(nativeText).not.toContain('Active Konsulta Enlistment');
+      expect(nativeText).not.toContain('Staff Admission Override');
       nativeHarness.unmount();
+
+      // Web
+      const webHarness = createHookHarness(() =>
+        WebCallWaitingRoom({
+          ...baseWebProps
+        })
+      );
+      const webText = getTextContent(webHarness.result.current);
+      expect(webText).not.toContain('PHILHEALTH YAKAP');
+      expect(webText).not.toContain('Active Konsulta Enlistment');
+      expect(webText).not.toContain('Staff Admission Override');
+      webHarness.unmount();
     });
   });
 
-  describe('Tier 2: Boundary Conditions, Validation & Role Segregation', () => {
-    it('Native UI: validates override note minimum length (>= 5 characters)', async () => {
-      let submittedNote: string | null = null;
-      const harness = createHookHarness(() =>
-        NativeCallWaitingRoom({
-          ...baseNativeProps,
-          onStaffPaymentOverride: async (note: any) => {
-            submittedNote = note;
-          }
-        })
-      );
-
-      // Open override modal
-      const openBtn = findElement(
-        harness.result.current,
-        (el) =>
-          el.type === 'button' &&
-          (getTextContent(el).includes('Override') || getTextContent(el).includes('Plain-Note'))
-      );
-      expect(openBtn).not.toBeNull();
-      await openBtn.props.onPress();
-
-      // Find TextInput inside modal
-      const textInput = findElement(
-        harness.result.current,
-        (el) => el.type === 'input'
-      );
-      expect(textInput).not.toBeNull();
-
-      // 1. Enter < 5 chars: "Urgt"
-      await act(() => {
-        textInput.props.onChangeText('Urgt');
-      });
-
-      let submitBtn = findElement(
-        harness.result.current,
-        (el) => el.type === 'button' && getTextContent(el).includes('Audit & Admit')
-      );
-      expect(submitBtn.props.disabled).toBe(true);
-
-      // 2. Enter >= 5 chars: "Urgent emergency visit"
-      await act(() => {
-        textInput.props.onChangeText('Urgent emergency visit');
-      });
-
-      submitBtn = findElement(
-        harness.result.current,
-        (el) => el.type === 'button' && getTextContent(el).includes('Audit & Admit')
-      );
-      expect(submitBtn.props.disabled).toBe(false);
-
-      await submitBtn.props.onPress();
-      expect(submittedNote).toBe('Urgent emergency visit');
-      harness.unmount();
-    });
-
-    it('Web UI: validates override note minimum length (>= 5 characters)', async () => {
-      let submittedNote: string | null = null;
-      const harness = createHookHarness(() =>
-        WebCallWaitingRoom({
-          ...baseWebProps,
-          onStaffPaymentOverride: async (note: any) => {
-            submittedNote = note;
-          }
-        })
-      );
-
-      // Open override modal
-      const openBtn = findElement(
-        harness.result.current,
-        (el) =>
-          el.type === 'button' &&
-          (getTextContent(el).includes('Override') || getTextContent(el).includes('Plain-Note'))
-      );
-      expect(openBtn).not.toBeNull();
-      await openBtn.props.onClick();
-
-      // Find textarea inside modal
-      const textarea = findElement(
-        harness.result.current,
-        (el) => el.type === 'textarea'
-      );
-      expect(textarea).not.toBeNull();
-
-      // 1. Enter < 5 chars: "sick"
-      await act(() => {
-        textarea.props.onChange({ target: { value: 'sick' } });
-      });
-
-      let submitBtn = findElement(
-        harness.result.current,
-        (el) => el.type === 'button' && getTextContent(el).includes('Audit & Admit')
-      );
-      expect(submitBtn.props.disabled).toBe(true);
-
-      // 2. Enter >= 5 chars: "Acute trauma patient"
-      await act(() => {
-        textarea.props.onChange({ target: { value: 'Acute trauma patient' } });
-      });
-
-      submitBtn = findElement(
-        harness.result.current,
-        (el) => el.type === 'button' && getTextContent(el).includes('Audit & Admit')
-      );
-      expect(submitBtn.props.disabled).toBe(false);
-
-      // Submit form
-      const form = findElement(harness.result.current, (el) => el.type === 'form');
-      expect(form).not.toBeNull();
-      await form.props.onSubmit({ preventDefault: () => {} });
-      expect(submittedNote).toBe('Acute trauma patient');
-
-      harness.unmount();
-    });
-
-    it('Role Segregation: Patient role hides policy selector and override button', () => {
+  describe('Tier 2: Role Segregation, Non-Gated Admission & Hardware States', () => {
+    it('Role Segregation: Patient role hides policy selector', () => {
       // Native UI as Patient
       const nativeHarness = createHookHarness(() =>
         NativeCallWaitingRoom({
@@ -360,7 +219,6 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         })
       );
       const nativeText = getTextContent(nativeHarness.result.current);
-      expect(nativeText).not.toContain('Staff Plain-Note Override');
       expect(nativeText).not.toContain('Facility Payment Policy');
 
       const policyButtons = findAllElements(
@@ -378,34 +236,48 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         })
       );
       const webText = getTextContent(webHarness.result.current);
-      expect(webText).not.toContain('Staff Plain-Note Override');
       expect(webText).not.toContain('Facility Payment Policy');
       webHarness.unmount();
     });
 
-    it('Prepayment Invariant (R7.3): Prepaid+Unpaid remains strictly blocked and omits YAKAP badge', () => {
+    it('Direct Admission: Prepaid+Unpaid enables Admit CTA without prepayment gate or YAKAP badge', () => {
       const nativeHarness = createHookHarness(() =>
         NativeCallWaitingRoom({
           ...baseNativeProps,
           paymentPolicy: 'Prepaid',
-          paymentStatus: 'Unpaid',
-          hasActiveYakapEnlistment: true,
-          isYakapExempt: false
+          paymentStatus: 'Unpaid'
         })
       );
 
       const text = getTextContent(nativeHarness.result.current);
       expect(text).not.toContain('PHILHEALTH YAKAP');
-      expect(text).toContain('Prepayment Gate: Settlement Required');
+      expect(text).not.toContain('Prepayment Gate: Settlement Required');
 
-      // The admission button should be disabled
       const admitBtn = findElement(
         nativeHarness.result.current,
         (el) => el.type === 'button' && getTextContent(el).includes('Admit Patient to Call')
       );
       expect(admitBtn).not.toBeNull();
-      expect(admitBtn.props.disabled).toBe(true);
+      expect(admitBtn.props.disabled).toBe(false);
       nativeHarness.unmount();
+
+      const webHarness = createHookHarness(() =>
+        WebCallWaitingRoom({
+          ...baseWebProps,
+          paymentPolicy: 'Prepaid',
+          paymentStatus: 'Unpaid'
+        })
+      );
+      const webText = getTextContent(webHarness.result.current);
+      expect(webText).not.toContain('Prepayment Gate: Settlement Required');
+
+      const webAdmitBtn = findElement(
+        webHarness.result.current,
+        (el) => el.type === 'button' && getTextContent(el).includes('Admit Patient')
+      );
+      expect(webAdmitBtn).not.toBeNull();
+      expect(webAdmitBtn.props.disabled).toBe(false);
+      webHarness.unmount();
     });
 
     it('renders error banner when error prop is present', () => {
@@ -441,23 +313,23 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       const nativeHarness = createHookHarness(() =>
         NativeCallWaitingRoom({
           ...baseNativeProps,
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt'
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid'
         })
       );
       const webHarness = createHookHarness(() =>
         WebCallWaitingRoom({
           ...baseWebProps,
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt'
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid'
         })
       );
 
       const nativeText = getTextContent(nativeHarness.result.current);
       const webText = getTextContent(webHarness.result.current);
 
-      expect(nativeText).toContain('Exempt');
-      expect(webText).toContain('Exempt');
+      expect(nativeText).toContain('Postpaid');
+      expect(webText).toContain('Postpaid');
       expect(nativeText).toContain('Juan Dela Cruz');
       expect(webText).toContain('Juan Dela Cruz');
 
@@ -472,8 +344,8 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       const nativeHarness = createHookHarness(() =>
         NativeCallWaitingRoom({
           ...baseNativeProps,
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
           onAdmitPatient: nativeAdmit
         })
       );
@@ -491,8 +363,8 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       const webHarness = createHookHarness(() =>
         WebCallWaitingRoom({
           ...baseWebProps,
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
           onAdmitPatient: webAdmit
         })
       );
@@ -511,7 +383,7 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       webHarness.unmount();
     });
 
-    it('does not mount dormant override Modal when closed and hides consent card when Disabled', () => {
+    it('hides consent card when Disabled without mounting override modal', () => {
       const harness = createHookHarness(() =>
         NativeCallWaitingRoom({
           ...baseNativeProps,
@@ -683,9 +555,8 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         ['Prepaid', 'Paid', 'Prepaid — Payment Cleared'],
         ['Prepaid', 'Overridden', 'Prepaid — Override Approved'],
         ['Postpaid', 'Unpaid', 'Postpaid — Admission Cleared'],
-        ['Exempt', 'Exempt', 'Exempt — Admission Cleared'],
       ] as const) {
-        // Clinician native waiting room omits redundant cleared status banner (only warns when Prepaid+Unpaid blocks admission)
+        // Clinician native waiting room omits redundant status banner
         const nativeStaffHarness = createHookHarness(() =>
           NativeCallWaitingRoom({
             ...baseNativeProps,
@@ -775,8 +646,8 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         NativeCallWaitingRoom({
           ...baseNativeProps,
           userRole: 'Clinician',
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
           videoServerUnavailable: true,
           onAdmitPatient: async () => {
             nativeAdmits += 1;
@@ -817,8 +688,8 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         NativeCallWaitingRoom({
           ...baseNativeProps,
           userRole: 'Patient',
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
           isReadyToAdmit: true,
           videoServerUnavailable: true,
           onEnterCall: () => {
@@ -849,8 +720,8 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         WebCallWaitingRoom({
           ...baseWebProps,
           userRole: 'Clinician',
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
           videoServerUnavailable: true,
           onRetryVideoServer: async () => {
             webRetries += 1;
@@ -887,8 +758,8 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         WebCallWaitingRoom({
           ...baseWebProps,
           userRole: 'Patient',
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
           isReadyToAdmit: true,
           videoServerUnavailable: true,
           onEnterCall: () => {
@@ -1023,8 +894,8 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       const nativeHarness = createHookHarness(() =>
         NativeCallWaitingRoom({
           ...baseNativeProps,
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
           isReadyToAdmit: true,
           onAdmitPatient: async () => {},
           colors: roseColors,
@@ -1054,11 +925,11 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         shadowColor: 'rgba(225, 29, 72, 0.22)',
       });
 
-      const nativeExemptTab = findElement(
+      const nativePostpaidTab = findElement(
         nativeHarness.result.current,
-        (el) => el.props?.accessibilityLabel === 'Set payment policy to Exempt'
+        (el) => el.props?.accessibilityLabel === 'Set payment policy to Postpaid'
       );
-      expect(nativeExemptTab.props.style).toEqual(
+      expect(nativePostpaidTab.props.style).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             backgroundColor: '#E11D48',
@@ -1088,8 +959,8 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         NativeCallWaitingRoom({
           ...baseNativeProps,
           userRole: 'Patient',
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
           isReadyToAdmit: true,
           colors: roseColors,
           shadows: nativeShadows,
@@ -1097,7 +968,7 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       );
       const nativeClearedBannerTitle = findElement(
         nativePatientHarness.result.current,
-        (el) => el.props?.style && el.props?.children === 'Exempt — Admission Cleared'
+        (el) => el.props?.style && el.props?.children === 'Postpaid — Admission Cleared'
       );
       expect(nativeClearedBannerTitle.props.style).toMatchObject({ color: '#9F1239' });
       const nativeClearedBannerCard = findElement(
@@ -1105,7 +976,7 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         (el) =>
           el.props?.style?.backgroundColor === '#FFF1F2' &&
           el.props?.style?.borderColor === '#FECDD3' &&
-          getTextContent(el).includes('Exempt — Admission Cleared')
+          getTextContent(el).includes('Postpaid — Admission Cleared')
       );
       expect(nativeClearedBannerCard).not.toBeNull();
       expect(nativeClearedBannerCard.props.style).toMatchObject({
@@ -1115,12 +986,12 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       });
       nativePatientHarness.unmount();
 
-      // 2. Web explicit brand theme + disabled CTA drops shadow to 'none'
+      // 2. Web explicit brand theme
       const webHarness = createHookHarness(() =>
         WebCallWaitingRoom({
           ...baseWebProps,
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
           isReadyToAdmit: true,
           onAdmitPatient: async () => {},
           colors: roseColors,
@@ -1148,22 +1019,22 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       });
       expect(String(webCancel.props.style.boxShadow)).toContain('rgba(225, 29, 72, 0.22)');
 
-      const webExemptTab = findElement(
+      const webPostpaidTab = findElement(
         webHarness.result.current,
-        (el) => el.type === 'button' && getTextContent(el) === 'Exempt'
+        (el) => el.type === 'button' && getTextContent(el) === 'Postpaid'
       );
-      expect(webExemptTab.props.style).toMatchObject({
+      expect(webPostpaidTab.props.style).toMatchObject({
         backgroundColor: '#E11D48',
         borderColor: '#9F1239',
       });
-      expect(String(webExemptTab.props.style.boxShadow)).toContain('rgba(225, 29, 72, 0.34)');
+      expect(String(webPostpaidTab.props.style.boxShadow)).toContain('rgba(225, 29, 72, 0.34)');
 
       const webClearedBanner = findElement(
         webHarness.result.current,
         (el) =>
           el.type === 'div' &&
           el.props?.style?.backgroundColor === '#FFF1F2' &&
-          getTextContent(el).includes('Exempt — Admission Cleared')
+          getTextContent(el).includes('Postpaid — Admission Cleared')
       );
       expect(webClearedBanner).not.toBeNull();
       expect(webClearedBanner.props.style).toMatchObject({
@@ -1175,21 +1046,21 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       expect(String(webClearedBanner.props.className)).not.toContain('emerald-');
       webHarness.unmount();
 
-      // 3. Web CSS-var default mode (Next.js portal) & disabled CTA shadow removal
+      // 3. Web CSS-var default mode (Next.js portal) & disabled CTA shadow removal (Staff waiting for clinician)
       const webDefaultDisabledHarness = createHookHarness(() =>
         WebCallWaitingRoom({
           ...baseWebProps,
+          userRole: 'Staff',
           paymentPolicy: 'Prepaid',
           paymentStatus: 'Unpaid',
           isReadyToAdmit: false,
-          onAdmitPatient: async () => {},
         })
       );
-      const webDisabledAdmit = findElement(
+      const webDisabledEnter = findElement(
         webDefaultDisabledHarness.result.current,
-        (el) => el.type === 'button' && getTextContent(el).includes('Admit Patient')
+        (el) => el.type === 'button' && getTextContent(el).includes('Waiting for Clinician')
       );
-      expect(webDisabledAdmit.props.style.boxShadow).toBe('none');
+      expect(webDisabledEnter.props.style.boxShadow).toBe('none');
       const webPrepaidActive = findElement(
         webDefaultDisabledHarness.result.current,
         (el) => el.type === 'button' && getTextContent(el) === 'Prepaid'
@@ -1198,12 +1069,12 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
       expect(String(webPrepaidActive.props.style.boxShadow)).toContain('var(--ez-primary-shadow-sm');
       webDefaultDisabledHarness.unmount();
 
-      // 4. Web CSS-var default mode on Exempt — Admission Cleared notice banner (no static emerald)
+      // 4. Web CSS-var default mode on Postpaid — Admission Cleared notice banner (no static emerald)
       const webDefaultClearedHarness = createHookHarness(() =>
         WebCallWaitingRoom({
           ...baseWebProps,
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
           isReadyToAdmit: true,
         })
       );
@@ -1212,7 +1083,7 @@ describe('Feature F17: Realignment of CallWaitingRoom (Native & Web)', () => {
         (el) =>
           el.type === 'div' &&
           typeof el.props?.style?.backgroundColor === 'string' &&
-          getTextContent(el).includes('Exempt — Admission Cleared')
+          getTextContent(el).includes('Postpaid — Admission Cleared')
       );
       expect(String(webDefaultClearedBanner.props.style.backgroundColor)).toContain('var(--ez-primary-subtle');
       expect(String(webDefaultClearedBanner.props.style.borderColor)).toContain('var(--ez-primary-border');

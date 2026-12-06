@@ -321,13 +321,9 @@ export interface CallWaitingRoomProps {
   patientName: string;
   clinicianName: string;
   scheduledTime: string;
-  paymentPolicy: 'Prepaid' | 'Postpaid' | 'Exempt';
-  paymentStatus: 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden';
-  hasActiveYakapEnlistment?: boolean;
-  isYakapExempt?: boolean;
-  onChangePaymentPolicy?: (policy: 'Prepaid' | 'Postpaid' | 'Exempt') => Promise<void>;
-  onStaffPaymentOverride?: (reasonNote: string) => Promise<void>;
-  onEmergencyPaymentOverride?: (reason: string) => Promise<void>;
+  paymentPolicy: 'Prepaid' | 'Postpaid';
+  paymentStatus: 'Unpaid' | 'Paid' | 'Overridden';
+  onChangePaymentPolicy?: (policy: 'Prepaid' | 'Postpaid') => Promise<void>;
   isReadyToAdmit: boolean;
   recordingConsentStatus: 'Pending' | 'Approved' | 'Rejected' | 'Disabled';
   onAdmitPatient?: () => Promise<void>;
@@ -343,9 +339,9 @@ export interface CallWaitingRoomProps {
   micBands?: readonly number[];
   /** Optional host-provided canonical segmented slider for Facility Payment Policy. */
   renderPaymentPolicyControl?: (params: {
-    value: 'Prepaid' | 'Postpaid' | 'Exempt';
+    value: 'Prepaid' | 'Postpaid';
     disabled: boolean;
-    onChange: (policy: 'Prepaid' | 'Postpaid' | 'Exempt') => void;
+    onChange: (policy: 'Prepaid' | 'Postpaid') => void;
   }) => React.ReactNode;
   /** Optional host-provided canonical footer actions (Cancel / Leave + Admit / Retry). */
   renderFooterActions?: (params: {
@@ -362,8 +358,6 @@ export interface CallWaitingRoomProps {
     onEnterCall: () => void;
     onRetryVideoServer: () => void;
   }) => React.ReactNode;
-  /** Optional host-provided canonical button for Staff Admission Override. */
-  renderOverrideAction?: (params: { onPress: () => void }) => React.ReactNode;
   renderVideoPreview?: () => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
   renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;

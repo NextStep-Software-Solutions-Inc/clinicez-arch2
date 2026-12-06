@@ -79,7 +79,7 @@ function BookingDateStripComponent({
     <View style={{ marginTop: topMargin ?? spacing.xl }}>
       <View style={styles.monthHeaderRow}>
         <View style={[styles.monthTitleCluster, { gap: spacing.sm }]}>
-          <ThemedText variant="h3" color="text">
+          <ThemedText variant="bodyMedium" color="text">
             {monthTitle}
           </ThemedText>
 
@@ -211,7 +211,7 @@ function BookingDateStripComponent({
               </ThemedText>
 
               <ThemedText
-                variant="h3"
+                variant={isSelected ? 'bodyMedium' : 'body'}
                 color={isSelected ? 'onPrimary' : 'text'}
                 style={[styles.centerText, { marginTop: spacing.xxs }]}
               >

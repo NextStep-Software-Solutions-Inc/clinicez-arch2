@@ -9,6 +9,10 @@ import Chip from '../ui/Chip';
 import Button from '../ui/Button';
 import CustomModal from '../ui/Modal';
 import { notify } from '../../utils/feedback';
+import {
+  normalizeTeleconsultPaymentPolicy,
+  normalizeTeleconsultPaymentStatus,
+} from '../../utils/teleconsultPolicy';
 import { clinicService, type AppointmentStatus, type TeleconsultPaymentPolicy, type TeleconsultGuestInviteDto } from '../../services/clinicService';
 import { getCachedAppointmentInvite, setCachedAppointmentInvite } from '../teleconsult/TeleconsultWaitingRoomModal';
 import type { ExtendedAppointmentItem, ClinicalUrgency } from './types';
@@ -199,12 +203,7 @@ export function AppointmentInspectionModal({
             ? {
                 ...prev,
                 paymentPolicy: newPolicy,
-                paymentStatus:
-                  newPolicy === 'Exempt'
-                    ? 'Exempt'
-                    : prev.paymentStatus === 'Exempt'
-                      ? 'Pending'
-                      : prev.paymentStatus,
+                paymentStatus: normalizeTeleconsultPaymentStatus(prev.paymentStatus),
               }
             : prev
         );
@@ -423,10 +422,8 @@ export function AppointmentInspectionModal({
       patientName: currentAppointment.patientName || 'Patient',
       clinicianName: currentAppointment.doctorName || 'Attending Physician',
       scheduledTime: formattedScheduledAt || currentAppointment.scheduledAt,
-      paymentPolicy: currentAppointment.paymentPolicy || 'Prepaid',
-      paymentStatus: currentAppointment.paymentStatus || 'Pending',
-      isYakapExempt: false,
-      hasActiveYakapEnlistment: false,
+      paymentPolicy: normalizeTeleconsultPaymentPolicy(currentAppointment.paymentPolicy),
+      paymentStatus: normalizeTeleconsultPaymentStatus(currentAppointment.paymentStatus),
       initialInvite: activeInvite,
       patientHasDateOfBirth: currentAppointment.patientHasDateOfBirth,
     });
@@ -532,12 +529,10 @@ export function AppointmentInspectionModal({
       ? 'close'
       : 'clock';
 
-  const effectivePolicy = currentAppointment.paymentPolicy || 'Prepaid';
-  const effectivePaymentStatus = currentAppointment.paymentStatus || 'Pending';
+  const effectivePolicy = normalizeTeleconsultPaymentPolicy(currentAppointment.paymentPolicy);
+  const effectivePaymentStatus = normalizeTeleconsultPaymentStatus(currentAppointment.paymentStatus);
   const showPaymentStatusBadge =
     isTeleconsult &&
-    effectivePolicy !== 'Exempt' &&
-    effectivePaymentStatus !== 'Exempt' &&
     !(effectivePolicy === 'Postpaid' && effectivePaymentStatus === 'Pending');
   const paymentBadgeVariant: BadgeVariant =
     effectivePaymentStatus === 'Paid'
@@ -747,7 +742,7 @@ export function AppointmentInspectionModal({
               Payment Policy
             </ThemedText>
             <View style={styles.policySwitcherGroup}>
-              {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((pol) => {
+              {(['Prepaid', 'Postpaid'] as const).map((pol) => {
                 const isCurrent = effectivePolicy === pol;
                 return (
                   <Chip

@@ -24,6 +24,7 @@ import type { ClinicDetail, ConsentSelection } from '../../services/discovery/ty
 import { dialog } from '@utils/dialog';
 import GatedServiceCatalogLockedCard from '../../components/clinics/GatedServiceCatalogLockedCard';
 import ClinicJoinCodeModal from '../../components/clinics/ClinicJoinCodeModal';
+import ClinicReceptionQrModal from '../../components/clinics/ClinicReceptionQrModal';
 import {
   DETAIL_HEADER_OFFSET,
   DetailAmbientBackdrop,
@@ -59,6 +60,7 @@ export default function ClinicDetailsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [showJoinModal, setShowJoinModal] = useState(false);
   const [showJoinCodeModal, setShowJoinCodeModal] = useState(false);
+  const [showQrModal, setShowQrModal] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -284,6 +286,21 @@ export default function ClinicDetailsScreen() {
     });
   };
 
+  const handleUnlockWithJoinCode = async (joinCode: string) => {
+    if (!clinic) return;
+    const updated = await unlockClinicAccess(
+      patientId,
+      clinic.id,
+      joinCode,
+      getTokenRef.current,
+    );
+    setClinic(updated);
+    dialog.alert(
+      'Clinic Unlocked',
+      `You now have full access to ${clinic.name}'s service catalog and appointment booking.`,
+    );
+  };
+
   if (isLoading) {
     return (
       <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: colors.background }]}>
@@ -325,8 +342,19 @@ export default function ClinicDetailsScreen() {
 
   const bottomBar = isLocked ? (
     <StickyBottomActionBar
-      summaryLabel="Invite Code Needed"
+      summaryLabel={clinic.membershipStatus === 'pending' ? 'Join Request Pending' : 'Invite Code Needed'}
       summaryValue={clinic.name}
+      secondaryAction={
+        clinic.membershipStatus !== 'pending' ? (
+          <Button
+            label="Request Join"
+            variant="outline"
+            size="md"
+            shape="pill"
+            onPress={startJoin}
+          />
+        ) : undefined
+      }
       primaryAction={
         <Button
           label="Enter Join Code"
@@ -446,7 +474,10 @@ export default function ClinicDetailsScreen() {
           <GatedServiceCatalogLockedCard
             clinic={clinic}
             onEnterJoinCode={() => setShowJoinCodeModal(true)}
-            onScanQr={() => setShowJoinCodeModal(true)}
+            onScanQr={() => setShowQrModal(true)}
+            onRequestJoin={startJoin}
+            onCancelRequest={handleCancelRequest}
+            isCancelling={isCancelling}
             onJoinOrganization={(orgId) =>
               navigation.navigate('Main', {
                 screen: 'OrganizationDetailsScreen',
@@ -505,20 +536,23 @@ export default function ClinicDetailsScreen() {
         clinicId={clinic.id}
         clinicName={clinic.name}
         onClose={() => setShowJoinCodeModal(false)}
-        onScanQr={() => setShowJoinCodeModal(true)}
-        onUnlock={async (joinCode) => {
-          const updated = await unlockClinicAccess(
-            patientId,
-            clinic.id,
-            joinCode,
-            getTokenRef.current,
-          );
-          setClinic(updated);
-          dialog.alert(
-            'Clinic Unlocked',
-            `You now have full access to ${clinic.name}'s service catalog and appointment booking.`,
-          );
+        onScanQr={() => {
+          setShowJoinCodeModal(false);
+          setShowQrModal(true);
         }}
+        onUnlock={handleUnlockWithJoinCode}
+      />
+
+      <ClinicReceptionQrModal
+        visible={showQrModal}
+        clinicId={clinic.id}
+        clinicName={clinic.name}
+        onClose={() => setShowQrModal(false)}
+        onEnterManualCode={() => {
+          setShowQrModal(false);
+          setShowJoinCodeModal(true);
+        }}
+        onUnlock={handleUnlockWithJoinCode}
       />
     </SafeAreaView>
   );

@@ -127,6 +127,7 @@ public sealed class ClinicPortalStartupBackfillHostedService : BackgroundService
                         TenantId = clinic.TenantId,
                         FacilityId = clinic.ClinicId,
                         IsJoinEnabled = clinic.IsJoinEnabled,
+                        IsMembersOnly = clinic.IsMembersOnly,
                         JoinCode = clinic.JoinCode,
                         JoinCodeExpiresAtUtc = clinic.JoinCodeExpiresAt,
                         FacilityAddress = clinic.LetterheadAddress,

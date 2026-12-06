@@ -8,6 +8,7 @@ import EmptyState from '../ui/EmptyState';
 import FilterChipBar, { type FilterChipItem } from '../ui/FilterChipBar';
 import { AppIcon, type IconName } from '../ui/Icon';
 import { MotionTransitionStage } from '../ui/Motion';
+import { Skeleton } from '../ui/Skeleton';
 import ThemedText from '../ui/ThemedText';
 import type { ConsultationMode, TimeOfDayPeriod } from './bookingUtils';
 
@@ -103,6 +104,13 @@ function BookingSlotGridComponent({
   };
 
   const hasRecommended = filteredSlots.some((s) => s.id === recommendedSlotId);
+  const gridCardSizing: ViewStyle = {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: isCompact ? '44%' : '30%',
+    minWidth: 132,
+  };
+  const gridGap = isCompact ? spacing.sm : spacing.md;
 
   return (
     <View style={{ marginTop: spacing.lg }}>
@@ -114,6 +122,7 @@ function BookingSlotGridComponent({
               selectedKey={selectedPeriod}
               onSelect={handleSelectPeriod}
               variant="solid"
+              size={isCompact ? 'compact' : 'sm'}
               style={isCompact ? { marginHorizontal: -spacing.lg } : undefined}
               contentContainerStyle={{
                 gap: spacing.sm,
@@ -128,7 +137,7 @@ function BookingSlotGridComponent({
               { marginTop: showPeriodTabs ? spacing.lg : 0, marginBottom: spacing.md },
             ]}
           >
-            <ThemedText variant="h3" color="text">
+            <ThemedText variant="bodyMedium" color="text">
               Available Slots
             </ThemedText>
 
@@ -142,13 +151,33 @@ function BookingSlotGridComponent({
       <MotionTransitionStage
         stageKey={`slots-${selectedDateKey}-${selectedPeriod}-${hideFilters ? 'blocked' : 'open'}`}
         direction={periodDirection}
-        dimmed={isLoadingSlots}
+        dimmed={false}
       >
         {isLoadingSlots ? (
-          <View style={[styles.loadingWrap, { paddingVertical: spacing['2xl'] }]}>
-            <ThemedText variant="body" color="textMuted">
-              Loading available slots...
-            </ThemedText>
+          <View testID="booking-slots-skeleton" style={[styles.grid, { gap: gridGap }]}>
+            {Array.from({ length: 6 }, (_, idx) => (
+              <View
+                key={`slot-skel-${idx}`}
+                style={[
+                  styles.slotCard,
+                  gridCardSizing,
+                  {
+                    borderRadius: radii.lg,
+                    backgroundColor: colors.card,
+                    borderColor: colors.borderLight,
+                    borderWidth: sizes.borderWidth,
+                    padding: spacing.md,
+                    gap: spacing.sm,
+                  },
+                ]}
+              >
+                <View style={styles.slotTopRow}>
+                  <Skeleton width="56%" height={18} />
+                  <Skeleton width={20} height={20} radius={radii.full} />
+                </View>
+                <Skeleton width="76%" height={12} />
+              </View>
+            ))}
           </View>
         ) : filteredSlots.length === 0 || hideFilters ? (
           <EmptyState
@@ -160,7 +189,7 @@ function BookingSlotGridComponent({
             onActionPress={onUnavailableActionPress}
           />
         ) : (
-          <View style={[styles.grid, { gap: spacing.md }]}>
+          <View style={[styles.grid, { gap: gridGap }]}>
             {filteredSlots.map((slot) => {
               const isSelected = selectedSlot?.id === slot.id;
               const isRecommended = slot.id === recommendedSlotId;
@@ -187,6 +216,7 @@ function BookingSlotGridComponent({
                     const s = state as { pressed: boolean; hovered?: boolean; focused?: boolean };
                     return [
                       styles.slotCard,
+                      gridCardSizing,
                       {
                         borderRadius: radii.lg,
                         backgroundColor: isSelected ? colors.primary : colors.card,
@@ -212,7 +242,7 @@ function BookingSlotGridComponent({
                 >
                   <View style={styles.slotTopRow}>
                     <ThemedText
-                      variant="h3"
+                      variant={isSelected ? 'bodyMedium' : 'body'}
                       color={isSelected ? 'onPrimary' : 'text'}
                       truncate
                     >
@@ -263,16 +293,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  loadingWrap: {
-    alignItems: 'center',
-  },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
+    width: '100%',
   },
   slotCard: {
-    width: '48.2%',
+    maxWidth: '100%',
   },
   slotTopRow: {
     flexDirection: 'row',

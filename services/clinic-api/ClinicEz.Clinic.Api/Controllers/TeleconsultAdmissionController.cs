@@ -31,7 +31,6 @@ public sealed class TeleconsultAdmissionController : ControllerBase
 
     /// <summary>
     /// Admits a patient from the virtual waiting room into the teleconsultation session.
-    /// Strictly guarded by the teleconsult prepayment gate and PhilHealth Konsulta YAKAP exemption engine.
     /// </summary>
     [HttpPost("admit")]
     [HasPermission(ClinicPermissions.ConsultationsWrite)]
@@ -44,7 +43,7 @@ public sealed class TeleconsultAdmissionController : ControllerBase
     }
 
     /// <summary>
-    /// Retrieves live teleconsultation admission status, payment gate state, and YAKAP eligibility.
+    /// Retrieves live teleconsultation admission and payment metadata status.
     /// </summary>
     [HttpGet("appointments/{appointmentId:guid}/status")]
     [HasPermission(ClinicPermissions.AppointmentsRead)]
@@ -57,7 +56,7 @@ public sealed class TeleconsultAdmissionController : ControllerBase
     }
 
     /// <summary>
-    /// Updates the teleconsultation payment policy (Prepaid, Postpaid, Exempt) for an appointment.
+    /// Updates the teleconsultation payment policy (Prepaid or Postpaid) for an appointment.
     /// Accessible by receptionists/scheduling staff and attending clinicians.
     /// </summary>
     [HttpPut("appointments/{appointmentId:guid}/payment-policy")]

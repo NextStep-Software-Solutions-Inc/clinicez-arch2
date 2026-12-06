@@ -60,7 +60,8 @@ public interface IClinicDocumentPdfService
         FacilitySettings settings,
         string qrUrl,
         string? joinCode = null,
-        string? expiresAtFormatted = null);
+        string? expiresAtFormatted = null,
+        bool? requiresPasscodeOverride = null);
 
     // Statutory & Operational Reports
     byte[] GenerateDailyEodReportPdf(DailyEodReportDto report, FacilitySettings settings, string? preparedByName = null);

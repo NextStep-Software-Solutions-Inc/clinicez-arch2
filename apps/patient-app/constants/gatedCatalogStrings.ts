@@ -4,18 +4,19 @@
  */
 export const GATED_CATALOG_STRINGS = {
   lockedCard: {
-    badge: 'Institutional Access',
-    title: 'Services & Booking Restricted',
-    description: 'This facility is a private or affiliated institutional clinic (e.g. campus student health center, corporate wellness center, or network partner). Direct booking and clinical procedures are reserved for verified institutional members.',
-    reassurance: 'The public facility profile, location, operating hours, and PhilHealth YAKAP accreditation are publicly viewable above.',
+    badge: 'Members Only',
+    title: 'Join to view services & book',
+    description: 'This is a members-only clinic. Enter your clinic join code or scan the front desk QR to view services and book appointments.',
+    reassurance: '',
     enterCodeCta: 'Enter Join Code',
     scanQrCta: 'Scan Reception QR',
     joinOrgCtaPrefix: 'Join ',
     partnerOrgCtaFallback: 'Join Partner Organization',
-    emptyGuidance: 'This institutional facility requires in-person enrollment at the intake desk.',
+    emptyGuidance: 'Ask the clinic front desk for a join code or QR placard to unlock access.',
   },
   modal: {
     title: 'Unlock Clinic Access',
+    subtitle: 'Enter the front desk join passcode to unlock services and booking.',
     subtitlePrefix: 'Enter the join passcode from the front desk placard at ',
     subtitleSuffix: ' to unlock clinical services and doctor bookings.',
     inputAccessibilityLabel: 'Clinic join code input',

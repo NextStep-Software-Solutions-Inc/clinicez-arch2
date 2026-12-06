@@ -566,13 +566,13 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
         }
 
         var defaultPolicyStr = facilitySettings?.TeleconsultPaymentPolicy ?? "Prepaid";
-        var paymentPolicy = Enum.TryParse<TeleconsultPaymentPolicy>(defaultPolicyStr, true, out var pol)
-            ? pol
-            : TeleconsultPaymentPolicy.Prepaid;
+        var paymentPolicy = string.Equals(defaultPolicyStr, "Exempt", StringComparison.OrdinalIgnoreCase)
+            ? TeleconsultPaymentPolicy.Postpaid
+            : (Enum.TryParse<TeleconsultPaymentPolicy>(defaultPolicyStr, true, out var pol)
+                ? pol
+                : TeleconsultPaymentPolicy.Prepaid);
 
-        var paymentStatus = isTeleconsultModality
-            ? (paymentPolicy == TeleconsultPaymentPolicy.Exempt ? TeleconsultPaymentStatus.Exempt : TeleconsultPaymentStatus.Pending)
-            : TeleconsultPaymentStatus.Pending;
+        var paymentStatus = TeleconsultPaymentStatus.Pending;
 
         Guid? invoiceId = null;
         Guid? invoiceRequestId = null;

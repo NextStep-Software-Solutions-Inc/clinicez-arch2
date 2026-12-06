@@ -623,7 +623,7 @@ describe('Challenger 2 Empirical Adversarial Stress Test Suite', () => {
       expect(markup).not.toContain('data-testid="btn-drawer-teleconsult"');
     });
 
-    test('3.6: Launching waiting room passes accurate DTO parameters including CallId and PaymentStatus', () => {
+    test('3.6: Launching waiting room passes accurate DTO parameters without YAKAP exemption fields', () => {
       let launchedParams: any = null;
       const teleconsultAppt = {
         ...baseAppointment,
@@ -632,10 +632,8 @@ describe('Challenger 2 Empirical Adversarial Stress Test Suite', () => {
         callId: 'call-custom-uuid-1234',
         paymentPolicy: 'Prepaid',
         paymentStatus: 'Paid',
-        hasActiveYakapEnlistment: true,
       };
 
-      // Simulates the onPress logic from AppointmentInspectionModal.tsx lines 663-674
       const handleEnterWaitingRoom = (currentAppointment: any) => {
         launchedParams = {
           callId: currentAppointment.callId || currentAppointment.id,
@@ -646,8 +644,6 @@ describe('Challenger 2 Empirical Adversarial Stress Test Suite', () => {
           scheduledTime: currentAppointment.scheduledAt,
           paymentPolicy: currentAppointment.paymentPolicy || 'Prepaid',
           paymentStatus: currentAppointment.paymentStatus || 'Pending',
-          isYakapExempt: currentAppointment.paymentPolicy === 'Exempt',
-          hasActiveYakapEnlistment: currentAppointment.hasActiveYakapEnlistment ?? false,
         };
       };
 
@@ -661,8 +657,8 @@ describe('Challenger 2 Empirical Adversarial Stress Test Suite', () => {
       expect(launchedParams.clinicianName).toBe('Dr. Maria Clara');
       expect(launchedParams.paymentPolicy).toBe('Prepaid');
       expect(launchedParams.paymentStatus).toBe('Paid');
-      expect(launchedParams.hasActiveYakapEnlistment).toBe(true);
-      expect(launchedParams.isYakapExempt).toBe(false); // Prepaid is not exempt even if YAKAP enlisted
+      expect(launchedParams.hasActiveYakapEnlistment).toBeUndefined();
+      expect(launchedParams.isYakapExempt).toBeUndefined();
     });
   });
 

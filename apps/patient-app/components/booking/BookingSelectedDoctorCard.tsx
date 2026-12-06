@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type {
   DirectoryClinicDto,
   DirectoryDoctorAffiliationDto,
@@ -8,8 +9,8 @@ import type {
 } from '../../services/api/homeApi';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
-import Card from '../ui/Card';
 import { AppIcon } from '../ui/Icon';
+import { Skeleton } from '../ui/Skeleton';
 import ThemedText from '../ui/ThemedText';
 import { SquircleThumb } from '../discovery/DetailUiParts';
 import { formatDoctorDisplayName } from './bookingUtils';
@@ -22,11 +23,13 @@ export interface BookingSelectedDoctorCardProps {
   activeClinicId: string;
   isBookingPaused: boolean;
   isClinicOffline?: boolean;
+  showBottomDivider?: boolean;
+  isLoadingCapabilities?: boolean;
   onSelectClinic?: (clinicId: string) => void;
   onChangeDoctor: () => void;
 }
 
-/** Step 2 selected doctor header card with clinic switcher and status pills. */
+/** Step 3 selected doctor header section with clinic switcher and status pills. */
 function BookingSelectedDoctorCardComponent({
   doctor,
   clinic,
@@ -35,30 +38,66 @@ function BookingSelectedDoctorCardComponent({
   activeClinicId,
   isBookingPaused,
   isClinicOffline = false,
+  showBottomDivider = false,
+  isLoadingCapabilities = false,
   onSelectClinic,
   onChangeDoctor,
 }: BookingSelectedDoctorCardProps) {
   const { colors, radii, sizes, spacing } = useAppTheme();
+  const { isCompact } = useBreakpoint();
+  const avatarSize = isCompact ? 40 : 44;
   const displayName = doctor ? formatDoctorDisplayName(doctor.name) : 'Any Available Provider';
   const clinicTitle = doctor?.clinicName || clinic?.name || 'Selected Clinic';
   const clinicAddress = doctor?.clinicAddress ?? clinic?.address;
   const locationLabel = clinicAddress ? `${clinicTitle} · ${clinicAddress}` : clinicTitle;
 
   return (
-    <Card padding="lg">
-      <View style={[styles.headerRow, { gap: spacing.md }]}>
-        <SquircleThumb
-          name={isClinicAssigned ? clinicTitle : displayName}
-          logoUrl={isClinicAssigned ? clinic?.logoUrl : doctor?.avatarUrl}
-          size={48}
-        />
+    <View
+      testID="booking-selected-doctor-section"
+      style={
+        showBottomDivider
+          ? {
+              borderBottomWidth: sizes.borderWidth,
+              borderBottomColor: colors.borderLight,
+              paddingBottom: spacing.lg,
+              marginBottom: spacing.md,
+            }
+          : undefined
+      }
+    >
+      <View style={[styles.headerRow, { gap: isCompact ? spacing.sm + spacing.xxs : spacing.md }]}>
+        {isClinicAssigned && !clinic?.logoUrl ? (
+          <View
+            testID="booking-any-provider-avatar"
+            style={[
+              styles.anyProviderAvatar,
+              {
+                width: avatarSize,
+                height: avatarSize,
+                borderRadius: isCompact ? radii.md : radii.lg,
+                backgroundColor: colors.primaryLight,
+                borderColor: colors.primaryBorder,
+                borderWidth: sizes.borderWidth,
+              },
+            ]}
+          >
+            <AppIcon name="users" size={18} strokeWidth={1.5} color="primary" />
+          </View>
+        ) : (
+          <SquircleThumb
+            name={isClinicAssigned ? clinicTitle : displayName}
+            logoUrl={isClinicAssigned ? clinic?.logoUrl : doctor?.avatarUrl}
+            size={avatarSize}
+          />
+        )}
 
         <View style={styles.infoCol}>
-          <ThemedText variant="h3" color="text" numberOfLines={2}>
+          <ThemedText variant="bodyMedium" compact={isCompact} color="text" numberOfLines={2}>
             {displayName}
           </ThemedText>
           <ThemedText
-            variant="smallBold"
+            variant="small"
+            compact={isCompact}
             color="primaryText"
             numberOfLines={2}
             style={{ marginTop: spacing.xxs }}
@@ -69,10 +108,9 @@ function BookingSelectedDoctorCardComponent({
 
         <Button
           label="Change"
-          variant="secondary"
-          size="sm"
+          variant="ghost"
+          size={isCompact ? 'xs' : 'sm'}
           shape="pill"
-          iconRight="arrowLeftRight"
           accessibilityLabel="Change provider selection"
           onPress={onChangeDoctor}
         />
@@ -94,15 +132,15 @@ function BookingSelectedDoctorCardComponent({
           <View style={{ marginTop: 2 }}>
             <AppIcon name="building" size={14} color="textMuted" />
           </View>
-          <ThemedText variant="small" color="textSecondary" numberOfLines={2} style={styles.flexOne}>
+          <ThemedText variant="small" compact={isCompact} color="textSecondary" numberOfLines={2} style={styles.flexOne}>
             {locationLabel}
           </ThemedText>
         </View>
-        {isClinicOffline ? (
+        {isLoadingCapabilities ? (
+          <Skeleton width={76} height={22} radius={radii.full} />
+        ) : isClinicOffline ? (
           <Badge label="Clinic Offline" icon="cloudOff" tone="warning" size="sm" />
-        ) : isClinicAssigned ? (
-          <Badge label="Flexible" icon="users" tone="primary" size="sm" />
-        ) : doctor?.isVerified ? (
+        ) : !isClinicAssigned && doctor?.isVerified ? (
           <Badge label="Verified" icon="badgeCheck" tone="primary" size="sm" />
         ) : null}
       </View>
@@ -171,7 +209,7 @@ function BookingSelectedDoctorCardComponent({
         </View>
       ) : null}
 
-      {isBookingPaused ? (
+      {!isLoadingCapabilities && isBookingPaused ? (
         <View
           style={[
             styles.pausedBanner,
@@ -192,7 +230,7 @@ function BookingSelectedDoctorCardComponent({
           </ThemedText>
         </View>
       ) : null}
-    </Card>
+    </View>
   );
 }
 
@@ -200,6 +238,11 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  anyProviderAvatar: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   infoCol: {
     flex: 1,

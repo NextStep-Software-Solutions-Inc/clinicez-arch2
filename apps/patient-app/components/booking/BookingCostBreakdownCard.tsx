@@ -3,7 +3,6 @@ import { StyleSheet, View } from 'react-native';
 import { format } from 'date-fns';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import type { DirectoryDoctorDto, DirectoryServiceDto } from '../../services/api/homeApi';
-import Card from '../ui/Card';
 import { AppIcon } from '../ui/Icon';
 import ThemedText from '../ui/ThemedText';
 import {
@@ -41,7 +40,7 @@ function BookingCostBreakdownCardComponent({
         : 'Payable at clinic reception');
 
   return (
-    <Card padding="lg">
+    <View testID="booking-cost-breakdown-section">
       <View style={[styles.headerLeft, { gap: spacing.sm }]}>
         <View
           style={[
@@ -108,7 +107,7 @@ function BookingCostBreakdownCardComponent({
           </ThemedText>
         </View>
       </View>
-    </Card>
+    </View>
   );
 }
 

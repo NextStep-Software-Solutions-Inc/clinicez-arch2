@@ -1996,4 +1996,33 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
     expect(screenSrc).toContain('<PatientDirectoryTableHeader compactActions={compactTableActions} />');
     expect(screenSrc).toContain('compactActions={compactTableActions}');
   });
+
+  test('50. PatientJoinRequestsModal and Patients.screen.tsx wire clinic join request review, approval, and decline flows', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+
+    const serviceSrc = fs.readFileSync(path.resolve(__dirname, '../services/clinicService.ts'), 'utf8');
+    expect(serviceSrc).toContain("'/patients/link-requests'");
+    expect(serviceSrc).toContain('approvePatientLinkRequest');
+    expect(serviceSrc).toContain('rejectPatientLinkRequest');
+
+    const modalSrc = fs.readFileSync(
+      path.resolve(__dirname, '../components/patient/PatientJoinRequestsModal.tsx'),
+      'utf8'
+    );
+    expect(modalSrc).toContain('Approve Request');
+    expect(modalSrc).toContain('Approve & Link Chart');
+    expect(modalSrc).toContain('Confirm Decline');
+    expect(modalSrc).toContain('approvePatientLinkRequest');
+    expect(modalSrc).toContain('rejectPatientLinkRequest');
+
+    const screenSrc = fs.readFileSync(
+      path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'),
+      'utf8'
+    );
+    expect(screenSrc).toContain('<PatientJoinRequestsModal');
+    expect(screenSrc).toContain("id: 'join-requests'");
+    expect(screenSrc).toContain('patients-join-requests-banner');
+    expect(screenSrc).toContain("getPatientLinkRequests('PendingReview')");
+  });
 });

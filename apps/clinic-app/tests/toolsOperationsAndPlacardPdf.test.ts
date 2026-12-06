@@ -785,6 +785,9 @@ describe('3. OperationsUtilitiesSection Runtime Behavior', () => {
     expect(container.textContent).toContain('CDO Wellness Clinic');
     expect(container.textContent).toContain('CARE2026');
     expect(container.querySelector('[data-testid="placard-join-url-text"]')?.textContent).toContain(
+      '/join/cdo-wellness/downtown'
+    );
+    expect(container.querySelector('[data-testid="placard-join-url-text"]')?.textContent).not.toContain(
       'code=CARE2026'
     );
 

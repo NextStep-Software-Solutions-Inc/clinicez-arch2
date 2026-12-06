@@ -195,7 +195,7 @@ export default function DirectorySearchScreen() {
   const { unreadCount } = useNotificationContext();
   const { isOnline } = useNetworkOnline();
   const contentInsets = useContentInsets();
-  const { isDesktop, isWorkstation } = useBreakpoint();
+  const { isCompact, isDesktop, isWorkstation } = useBreakpoint();
   const isWebWorkstation = Platform.OS === 'web' && isWorkstation;
 
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -1326,7 +1326,7 @@ export default function DirectorySearchScreen() {
               style={{ gap: spacing.md, borderRadius: radii.lg }}
             >
               <View style={styles.trayHeaderRow}>
-                <ThemedText variant="captionBold" color="textSecondary" truncate>
+                <ThemedText variant="captionMedium" color="textSecondary" truncate>
                   Availability
                 </ThemedText>
                 {activeFilterCount > 0 ? (
@@ -1341,7 +1341,7 @@ export default function DirectorySearchScreen() {
 
               <HorizontalScrollRow gap={spacing.sm}>
                 <Chip
-                  size="sm"
+                  size={isCompact ? 'xs' : 'sm'}
                   variant="soft"
                   tone="primary"
                   icon="clock"
@@ -1350,7 +1350,7 @@ export default function DirectorySearchScreen() {
                   onPress={() => setOpenNowOnly((v) => !v)}
                 />
                 <Chip
-                  size="sm"
+                  size={isCompact ? 'xs' : 'sm'}
                   variant="soft"
                   tone="primary"
                   icon="calendarCheck"
@@ -1362,14 +1362,14 @@ export default function DirectorySearchScreen() {
 
               {availableSpecialties.length > 0 ? (
                 <View style={{ gap: spacing.xs }}>
-                  <ThemedText variant="captionBold" color="textSecondary" truncate>
+                  <ThemedText variant="captionMedium" color="textSecondary" truncate>
                     Specialty
                   </ThemedText>
                   <HorizontalScrollRow gap={spacing.xs}>
                     {availableSpecialties.map((spec) => (
                       <Chip
                         key={spec}
-                        size="sm"
+                        size={isCompact ? 'xs' : 'sm'}
                         variant="soft"
                         tone="primary"
                         label={spec}

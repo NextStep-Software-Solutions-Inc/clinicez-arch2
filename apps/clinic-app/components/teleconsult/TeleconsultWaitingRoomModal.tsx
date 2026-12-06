@@ -47,6 +47,7 @@ import {
 import { useClinicComms, type TeleconsultSessionParams } from '../../context/ClinicCommsContext';
 import { useAuth } from '../../context/AuthContext';
 import { clinicService, type TeleconsultStatusDto, type TeleconsultGuestInviteDto } from '../../services/clinicService';
+import { normalizeTeleconsultPaymentPolicy } from '../../utils/teleconsultPolicy';
 import { notify } from '../../utils/feedback';
 import { createShadows, darkColors } from '@clinicez/design-tokens';
 import { getActiveThemeSnapshot, getActiveThemeState, subscribeActiveTheme, theme } from '../../constants/theme';
@@ -325,20 +326,16 @@ export function resetInMemoryAppointmentInviteCacheForTests(): void {
 }
 
 /**
- * Maps statutory backend/DTO payment status ('Pending', 'Paid', 'Exempt', 'Overridden')
- * to @clinicez/comms-sdk TeleconsultPaymentStatus ('Unpaid', 'Paid', 'Exempt', 'Overridden').
- *
- * In the clinic API backend, unpaid appointments are represented by statutory status 'Pending'.
- * In comms-sdk CallWaitingRoom, prepayment admission gating explicitly checks paymentStatus === 'Unpaid'.
+ * Maps statutory backend/DTO payment status ('Pending', 'Paid', 'Overridden')
+ * to @clinicez/comms-sdk TeleconsultPaymentStatus ('Unpaid', 'Paid', 'Overridden').
  */
 export function mapToCommsPaymentStatus(
   status?: string | null,
-  policy?: string | null,
-): 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden' {
+  _policy?: string | null,
+): 'Unpaid' | 'Paid' | 'Overridden' {
   if (status === 'Paid') return 'Paid';
   if (status === 'Overridden') return 'Overridden';
-  if (status === 'Exempt' || policy === 'Exempt') return 'Exempt';
-  return status === 'Pending' ? 'Unpaid' : 'Unpaid';
+  return 'Unpaid';
 }
 
 const COMMS_ICON_MAP: Record<CommsCallIconName, IconName> = {
@@ -1337,18 +1334,9 @@ export function ActiveTeleconsultModal({
     isDoctor,
     mediaAdapter,
     initialPaymentState: {
-      policy: (teleconsultSession.paymentPolicy as any) || 'Prepaid',
-      status: mapToCommsPaymentStatus(
-        teleconsultSession.paymentStatus,
-        teleconsultSession.paymentPolicy,
-      ),
-      canAdmit:
-        teleconsultSession.paymentStatus === 'Paid' ||
-        teleconsultSession.paymentPolicy === 'Postpaid' ||
-        teleconsultSession.paymentPolicy === 'Exempt' ||
-        teleconsultSession.paymentStatus === 'Overridden',
-      isYakapExempt: false,
-      hasActiveYakapEnlistment: false,
+      policy: normalizeTeleconsultPaymentPolicy(teleconsultSession.paymentPolicy),
+      status: mapToCommsPaymentStatus(teleconsultSession.paymentStatus),
+      canAdmit: true,
     },
     onUpdatePaymentPolicy: async (policy) => {
       if (appointmentId) {
@@ -3344,7 +3332,7 @@ export function ActiveTeleconsultModal({
               micLevel={micLevel}
               micBands={micBands}
               renderPaymentPolicyControl={({ value, disabled, onChange }) => (
-                <SegmentedControl<'Prepaid' | 'Postpaid' | 'Exempt'>
+                <SegmentedControl<'Prepaid' | 'Postpaid'>
                   fullWidth
                   size="sm"
                   disabled={disabled}
@@ -3354,17 +3342,7 @@ export function ActiveTeleconsultModal({
                   options={[
                     { value: 'Prepaid', label: 'Prepaid' },
                     { value: 'Postpaid', label: 'Postpaid' },
-                    { value: 'Exempt', label: 'Exempt' },
                   ]}
-                />
-              )}
-              renderOverrideAction={({ onPress }) => (
-                <Button
-                  title="Staff Admission Override"
-                  variant="outline"
-                  size="xs"
-                  accessibilityLabel="Staff Plain-Note Override"
-                  onPress={onPress}
                 />
               )}
               renderFooterActions={({
@@ -3465,10 +3443,10 @@ export function ActiveTeleconsultModal({
                   </View>
                 );
               }}
-              paymentPolicy={(session.paymentState.policy as any) || (teleconsultSession.paymentPolicy as any) || 'Prepaid'}
+              paymentPolicy={normalizeTeleconsultPaymentPolicy(
+                session.paymentState.policy || teleconsultSession.paymentPolicy,
+              )}
               paymentStatus={mappedPaymentStatus}
-              hasActiveYakapEnlistment={false}
-              isYakapExempt={false}
               isReadyToAdmit={session.paymentState.canAdmit}
               recordingConsentStatus={recordingConsentStatus}
               recordingToggleHint={
@@ -3482,12 +3460,6 @@ export function ActiveTeleconsultModal({
               videoServerBannerMessage={videoServerError || undefined}
               onRetryVideoServer={handleRetryVideoServer}
               onChangePaymentPolicy={session.updatePaymentPolicy}
-              onStaffPaymentOverride={async (reasonNote) => {
-                await handleAdmitFromWaitingRoom({ reasonCode: 'STAFF_OVERRIDE', reasonNote });
-              }}
-              onEmergencyPaymentOverride={async (reason) => {
-                await handleAdmitFromWaitingRoom({ reasonCode: 'CLINICAL_EMERGENCY', reasonNote: reason });
-              }}
               onAdmitPatient={() => handleAdmitFromWaitingRoom()}
               onSubmitConsent={async (approved, reason) => {
                 if (isDoctor) {

@@ -15,7 +15,6 @@ import {
   generateRandomJoinCode,
   computeJoinCodeExpiration,
   isJoinCodeActive,
-  formatReceptionCodeUrl,
   formatReceptionQrUrl,
   formatJoinCodeExpiration,
   resolvePublicJoinSlugs,
@@ -58,6 +57,7 @@ export default function JoinLinkSettingsCard({
 
   const [baselineSettings, setBaselineSettings] = useState<ClinicSettingsRecord | null>(settings);
   const [isEnabled, setIsEnabled] = useState<boolean>(initialBaseline.isEnabled);
+  const [isMembersOnly, setIsMembersOnly] = useState<boolean>(initialBaseline.isMembersOnly);
   const [joinCode, setJoinCode] = useState<string>(initialBaseline.joinCode);
   const [expirationWindow, setExpirationWindow] = useState<ExpirationWindow>(
     initialBaseline.expirationWindow
@@ -66,10 +66,13 @@ export default function JoinLinkSettingsCard({
   const [customDateStr, setCustomDateStr] = useState<string>(initialBaseline.customDateStr);
 
   const [copied, setCopied] = useState<boolean>(false);
+  const [copiedPasscode, setCopiedPasscode] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [printing, setPrinting] = useState<boolean>(false);
 
   const hasPasscode = joinCode.trim().length > 0;
+  const requiresPasscode = isMembersOnly || hasPasscode;
+  const passcodeControlsEnabled = isEnabled || isMembersOnly;
   const effectiveExpirationWindow = resolveEffectiveExpirationWindow(joinCode, expirationWindow);
 
   useEffect(() => {
@@ -77,6 +80,7 @@ export default function JoinLinkSettingsCard({
     if (settings) {
       const nextBaseline = deriveJoinLinkFormBaseline(settings);
       setIsEnabled(nextBaseline.isEnabled);
+      setIsMembersOnly(nextBaseline.isMembersOnly);
       setJoinCode(nextBaseline.joinCode);
       setExpirationWindow(nextBaseline.expirationWindow);
       setCustomDate(nextBaseline.customDate);
@@ -88,27 +92,28 @@ export default function JoinLinkSettingsCard({
     return isJoinLinkSettingsDirty(
       {
         isEnabled,
+        isMembersOnly,
         joinCode,
         effectiveExpirationWindow,
         customDateStr,
       },
       baselineSettings
     );
-  }, [isEnabled, joinCode, effectiveExpirationWindow, customDateStr, baselineSettings]);
+  }, [isEnabled, isMembersOnly, joinCode, effectiveExpirationWindow, customDateStr, baselineSettings]);
 
   const joinCodeError = useMemo<string | undefined>(() => {
-    if (!isEnabled || !hasPasscode) return undefined;
+    if (!passcodeControlsEnabled || !hasPasscode) return undefined;
     return validateClinicSettingsJoinCode(joinCode) ?? undefined;
-  }, [isEnabled, hasPasscode, joinCode]);
+  }, [passcodeControlsEnabled, hasPasscode, joinCode]);
 
   const customDateError = useMemo<string | undefined>(() => {
-    if (!isEnabled || !hasPasscode || effectiveExpirationWindow !== 'custom') return undefined;
+    if (!passcodeControlsEnabled || !hasPasscode || effectiveExpirationWindow !== 'custom') return undefined;
     if (!customDateStr.trim()) {
       return 'Enter a valid custom expiration date (YYYY-MM-DD).';
     }
     const result = validateDateString(customDateStr, { boundaryMode: 'futureOrToday' });
     return result.isValid ? undefined : result.errorMessage || 'Enter a valid future date (YYYY-MM-DD).';
-  }, [isEnabled, hasPasscode, effectiveExpirationWindow, customDateStr]);
+  }, [passcodeControlsEnabled, hasPasscode, effectiveExpirationWindow, customDateStr]);
 
   const hasValidationErrors = Boolean(joinCodeError || customDateError);
 
@@ -118,21 +123,19 @@ export default function JoinLinkSettingsCard({
   }, [hasPasscode, effectiveExpirationWindow, customDate]);
 
   const isActive = useMemo<boolean>(() => {
-    return isJoinCodeActive(isEnabled, computedExpiresAt);
-  }, [isEnabled, computedExpiresAt]);
+    if (!isEnabled) return false;
+    return requiresPasscode ? isJoinCodeActive(isEnabled, computedExpiresAt) : true;
+  }, [isEnabled, requiresPasscode, computedExpiresAt]);
 
   const destinationUrl = useMemo<string>(() => {
     const portalBase = getPortalBaseUrl();
-    if (joinCode && joinCode.trim()) {
-      return formatReceptionCodeUrl(portalBase, joinCode.trim());
-    }
     const ctx = resolveTenantContext();
     const { tenantSlug, facilitySlug } = resolvePublicJoinSlugs(ctx, settings, {
       tenantSlug: workspaceProfile?.tenantSlug || license?.tenantSlug,
       facilitySlug: license?.facilitySlug,
     });
     return formatReceptionQrUrl(portalBase, tenantSlug, facilitySlug);
-  }, [settings, joinCode, workspaceProfile?.tenantSlug, license?.tenantSlug, license?.facilitySlug]);
+  }, [settings, workspaceProfile?.tenantSlug, license?.tenantSlug, license?.facilitySlug]);
 
   const qrSpecimen = useMemo(() => {
     const matrix = generateQrMatrix(destinationUrl);
@@ -165,9 +168,20 @@ export default function JoinLinkSettingsCard({
     notify.info(`Generated new Join Passcode: ${newCode}`);
   }, []);
 
+  const handleToggleMembersOnly = useCallback(
+    (next: boolean) => {
+      setIsMembersOnly(next);
+      if (next && !joinCode.trim()) {
+        const newCode = generateRandomJoinCode(8);
+        setJoinCode(newCode);
+      }
+    },
+    [joinCode]
+  );
+
   const handleExpirationChange = useCallback(
     (val: string) => {
-      if (!isEnabled || !joinCode.trim()) {
+      if (!passcodeControlsEnabled || !joinCode.trim()) {
         setExpirationWindow('never');
         return;
       }
@@ -179,7 +193,7 @@ export default function JoinLinkSettingsCard({
         setCustomDateStr(tomorrow.toISOString().split('T')[0]);
       }
     },
-    [isEnabled, joinCode, customDate]
+    [passcodeControlsEnabled, joinCode, customDate]
   );
 
   const handleCustomDateStrChange = useCallback((val: string) => {
@@ -207,15 +221,30 @@ export default function JoinLinkSettingsCard({
     }
   }, [destinationUrl]);
 
+  const handleCopyPasscode = useCallback(async () => {
+    const clean = joinCode.trim().toUpperCase();
+    if (!clean) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(clean);
+        setCopiedPasscode(true);
+        notify.success('Join Passcode copied to clipboard!');
+        setTimeout(() => setCopiedPasscode(false), 2500);
+      } else {
+        notify.info('Clipboard access unavailable. Please copy the passcode manually.');
+      }
+    } catch {
+      notify.error('Could not copy passcode to clipboard.');
+    }
+  }, [joinCode]);
+
   const handlePrintPlacard = useCallback(async () => {
     setPrinting(true);
     try {
-      const expiresAtFormatted = formatJoinCodeExpiration(computedExpiresAt);
       const placardData = {
         facilityName: resolvedFacilityName,
         qrUrl: destinationUrl,
-        joinCode: joinCode.trim() || undefined,
-        expiresAtFormatted,
+        requiresPasscode,
         letterhead,
       };
 
@@ -223,8 +252,8 @@ export default function JoinLinkSettingsCard({
       try {
         pdfUrl = clinicService.getReceptionPlacardPdfUrl({
           qrUrl: destinationUrl,
-          joinCode: joinCode.trim() || undefined,
-          expiresAt: expiresAtFormatted,
+          isMembersOnly,
+          requiresPasscode,
         });
       } catch {
         pdfUrl = undefined;
@@ -242,7 +271,7 @@ export default function JoinLinkSettingsCard({
     } finally {
       setPrinting(false);
     }
-  }, [resolvedFacilityName, destinationUrl, joinCode, computedExpiresAt, letterhead]);
+  }, [resolvedFacilityName, destinationUrl, isMembersOnly, requiresPasscode, letterhead]);
 
   const handleSaveSettings = useCallback(async () => {
     if (joinCodeError) {
@@ -258,6 +287,7 @@ export default function JoinLinkSettingsCard({
     setSaving(true);
     const [updated, err] = await clinicService.updateSettings({
       isJoinEnabled: isEnabled,
+      isMembersOnly,
       joinCode: trimmedCode ? trimmedCode : null,
       joinCodeExpiresAt:
         trimmedCode && computedExpiresAt ? computedExpiresAt.toISOString() : null,
@@ -275,6 +305,7 @@ export default function JoinLinkSettingsCard({
       setBaselineSettings(updated);
       const savedBaseline = deriveJoinLinkFormBaseline(updated);
       setIsEnabled(savedBaseline.isEnabled);
+      setIsMembersOnly(savedBaseline.isMembersOnly);
       setJoinCode(savedBaseline.joinCode);
       setExpirationWindow(savedBaseline.expirationWindow);
       setCustomDate(savedBaseline.customDate);
@@ -287,6 +318,7 @@ export default function JoinLinkSettingsCard({
     joinCodeError,
     customDateError,
     isEnabled,
+    isMembersOnly,
     joinCode,
     computedExpiresAt,
     onSettingsUpdated,
@@ -321,15 +353,18 @@ export default function JoinLinkSettingsCard({
             <QrPosterSpecimenCard
               facilityTitle={displayFacilityTitle}
               isEnabled={isEnabled}
+              isMembersOnly={isMembersOnly}
               hasPasscode={hasPasscode}
               joinCode={joinCode}
               destinationUrl={destinationUrl}
               qrTotalSize={qrSpecimen.totalSize}
               qrPathData={qrSpecimen.pathData}
               copied={copied}
+              copiedPasscode={copiedPasscode}
               printing={printing}
               isDesktop={isDesktop}
               onCopyUrl={handleCopyUrl}
+              onCopyPasscode={handleCopyPasscode}
               onPrintPlacard={handlePrintPlacard}
             />
 
@@ -337,6 +372,9 @@ export default function JoinLinkSettingsCard({
               isDesktop={isDesktop}
               isEnabled={isEnabled}
               onToggleEnabled={setIsEnabled}
+              isMembersOnly={isMembersOnly}
+              onToggleMembersOnly={handleToggleMembersOnly}
+              passcodeControlsEnabled={passcodeControlsEnabled}
               joinCode={joinCode}
               joinCodeError={joinCodeError}
               onChangeJoinCode={handleJoinCodeChange}

@@ -99,8 +99,8 @@ namespace ClinicEz.Interop.E2E;
 /// 12. HEIC/WebP to JPEG Conversion
 /// 13. EXIF Privacy Stripping & Security Scan
 /// 14. Chart Attachment Filing
-/// 15. Teleconsult Payment Gate
-/// 16. YAKAP Auto-Exempt Teleconsults
+/// 15. Teleconsult Direct Admission (Unpaid Prepaid Admits Without Payment Gate)
+/// 16. YAKAP Decoupling on Teleconsults (Active Enlistment Does Not Auto-Exempt)
 /// 17. Call Minute Metering Pool
 /// 18. E2EE & Unencrypted Fallback Guard
 /// 19. Guest Teleconsult Portal Join
@@ -1002,14 +1002,37 @@ public class CommsFullWorkspaceE2ETests
         result.Status.Should().Be(SendResult.Accepted);
     }
 
+    private static async Task EnableTeleconsultLicenseAsync(TestCell cell, Fac clinic)
+    {
+        var token = new FacilityLicenseSigner().SignLicense(new FacilityLicensePayload
+        {
+            FacilityId = clinic.Id,
+            TenantId = clinic.Tenant,
+            FacilityName = clinic.Name,
+            FacilityType = nameof(FacilityType.Clinic),
+            PlanTier = "Pro",
+            EnabledFeatures = [FacilityFeatureKeys.Teleconsultation],
+            ExpiresAtUtc = DateTime.UtcNow.AddYears(1)
+        });
+        await cell.Clinic.DbAsync(async db =>
+        {
+            var settings = await db.Settings.IgnoreQueryFilters().FirstAsync(s => s.ClinicId == clinic.Id);
+            settings.LicenseToken = token;
+            settings.EnableTeleconsultation = true;
+            await db.SaveChangesAsync();
+            return 0;
+        });
+    }
+
     // =========================================================================
-    // Feature 15: Teleconsult Payment Gate
+    // Feature 15: Teleconsult Direct Admission (No Payment Gate)
     // =========================================================================
     [Fact]
-    public async Task Feature15_TeleconsultPaymentGate_PrepaidBlocksAdmissionUnlessPaidOrOverridden()
+    public async Task Feature15_TeleconsultAdmission_PrepaidPendingAdmitsDirectlyWithoutPaymentGate()
     {
         await using var cell = new TestCell();
         var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-prime", "Prime Clinic"));
+        await EnableTeleconsultLicenseAsync(cell, clinic);
         var doctorId = Guid.NewGuid();
         var patientId = Guid.NewGuid();
         var appointmentId = Guid.NewGuid();
@@ -1037,52 +1060,38 @@ public class CommsFullWorkspaceE2ETests
             return true;
         });
 
-        // 1. Unpaid prepaid teleconsult blocks admission with HTTP 409 payment_required
-        var act = () => cell.Clinic.SendAsync(
+        // 1. Unpaid prepaid teleconsult admits directly without payment-gate blocking or emergency override
+        var result = await cell.Clinic.SendAsync(
             clinic.Tenant,
             clinic.Id,
             new AdmitTeleconsultPatientCommand(appointmentId),
             staffId: doctorId);
 
-        var ex = await act.Should().ThrowAsync<TeleconsultPaymentRequiredException>();
-        TeleconsultPaymentRequiredException.ErrorCode.Should().Be("payment_required");
-        ex.Which.AppointmentId.Should().Be(appointmentId);
-
-        // 2. Emergency clinical override unblocks admission
-        var overrideDto = new EmergencyOverrideDto(
-            ReasonCode: EmergencyOverrideReasonCodes.AcuteChestPain,
-            ReasonNote: "Patient reports acute chest pain with dyspnea. Immediate tele-triage admission mandatory.");
-
-        var result = await cell.Clinic.SendAsync(
-            clinic.Tenant,
-            clinic.Id,
-            new AdmitTeleconsultPatientCommand(appointmentId, overrideDto),
-            staffId: doctorId);
-
         result.Should().NotBeNull();
-        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Overridden);
-        result.IsEmergencyOverride.Should().BeTrue();
+        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
+        result.IsEmergencyOverride.Should().BeFalse();
         result.RoomName.Should().StartWith("call-");
 
-        // 3. Verify immutable WORM audit log in database
-        var auditEntry = await cell.Clinic.DbAsync(async db =>
-            await db.AuditEntries
-                .IgnoreQueryFilters()
-                .FirstOrDefaultAsync(a => a.TargetEntityId == appointmentId.ToString() && a.Action == "teleconsult.admission.emergency_override"));
+        // 2. Verify DB state preserves billing status independently in standard billing
+        var dbAppt = await cell.Clinic.DbAsync(async db =>
+            await db.Appointments.IgnoreQueryFilters().FirstOrDefaultAsync(a => a.Id == appointmentId));
 
-        auditEntry.Should().NotBeNull();
-        auditEntry!.Severity.Should().Be(ClinicAuditSeverities.Emergency);
-        auditEntry.Description.Should().Contain(EmergencyOverrideReasonCodes.AcuteChestPain);
+        dbAppt.Should().NotBeNull();
+        dbAppt!.Status.Should().Be(AppointmentStatus.InConsultation);
+        dbAppt.AdmittedAtUtc.Should().NotBeNull();
+        dbAppt.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Prepaid);
+        dbAppt.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
     }
 
     // =========================================================================
-    // Feature 16: YAKAP Auto-Exempt Teleconsults
+    // Feature 16: YAKAP Decoupled from Teleconsult Payment Policy & Admission
     // =========================================================================
     [Fact]
-    public async Task Feature16_YakapAutoExemptTeleconsults_PhilHealthKonsultaEncounterBypassesPaymentGate()
+    public async Task Feature16_TeleconsultAdmission_YakapEnlistmentDoesNotAutoExemptOrMutatePaymentPolicy()
     {
         await using var cell = new TestCell();
         var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-prime", "Prime Clinic"));
+        await EnableTeleconsultLicenseAsync(cell, clinic);
         var doctorId = Guid.NewGuid();
         var patientId = Guid.NewGuid();
         var appointmentId = Guid.NewGuid();
@@ -1143,20 +1152,21 @@ public class CommsFullWorkspaceE2ETests
             new AdmitTeleconsultPatientCommand(appointmentId),
             staffId: doctorId);
 
-        // Assert: Auto-exempted under PhilHealth Konsulta benefit without payment or override
+        // Assert: Admitted directly without mutating payment policy/status to Exempt
         result.Should().NotBeNull();
-        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Exempt);
+        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
         result.IsEmergencyOverride.Should().BeFalse();
         result.RoomName.Should().StartWith("call-");
 
-        // Verify database persistence reflects automatic exemption
+        // Verify database persistence keeps billing status decoupled from YAKAP
         var dbAppt = await cell.Clinic.DbAsync(async db =>
             await db.Appointments.IgnoreQueryFilters().FirstOrDefaultAsync(a => a.Id == appointmentId));
 
         dbAppt.Should().NotBeNull();
-        dbAppt!.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Exempt);
-        dbAppt.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
-        dbAppt.PaymentMethod.Should().Be("PhilHealthKonsulta");
+        dbAppt!.Status.Should().Be(AppointmentStatus.InConsultation);
+        dbAppt.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
+        dbAppt.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Prepaid);
+        dbAppt.PaymentMethod.Should().BeNull();
     }
 
     // =========================================================================

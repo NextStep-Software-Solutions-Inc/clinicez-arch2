@@ -83,9 +83,8 @@ export interface TeleconsultGuestFlowProps {
   initialStage?: "verify" | "waiting_room" | "in_call" | "ended";
   initialActiveSession?: GuestVerificationResult;
   initialPreflight?: PreflightInviteResult;
-  isYakapExempt?: boolean;
-  paymentPolicy?: "Prepaid" | "Postpaid" | "Exempt";
-  paymentStatus?: "Unpaid" | "Paid" | "Exempt" | "Overridden";
+  paymentPolicy?: "Prepaid" | "Postpaid";
+  paymentStatus?: "Unpaid" | "Paid" | "Overridden";
   userRole?: "Clinician" | "Patient" | "Staff";
   authenticatedUserName?: string;
   className?: string;
@@ -244,13 +243,21 @@ export function TeleconsultGuestFlow({
   initialStage = "verify",
   initialActiveSession,
   initialPreflight,
-  isYakapExempt = false,
-  paymentPolicy = "Exempt",
+  paymentPolicy = "Postpaid",
   paymentStatus = "Paid",
   userRole = "Patient",
   authenticatedUserName,
   className = "",
 }: TeleconsultGuestFlowProps) {
+  const rawPaymentPolicy = paymentPolicy as string | undefined;
+  const resolvedPaymentPolicy: "Prepaid" | "Postpaid" =
+    rawPaymentPolicy === "Prepaid" ? "Prepaid" : "Postpaid";
+  const resolvedPaymentStatus: "Unpaid" | "Paid" | "Overridden" =
+    paymentStatus === "Paid"
+      ? "Paid"
+      : paymentStatus === "Overridden"
+        ? "Overridden"
+        : "Unpaid";
   const missingInviteOnInit =
     initialStage === "verify" &&
     !mockVerificationHandler &&
@@ -711,9 +718,8 @@ export function TeleconsultGuestFlow({
     initialMicEnabled: isMicEnabled,
     initialCameraEnabled: isCameraEnabled,
     initialPaymentState: {
-      policy: paymentPolicy,
-      status: paymentStatus,
-      isYakapExempt: false,
+      policy: resolvedPaymentPolicy,
+      status: resolvedPaymentStatus,
       canAdmit: true,
     },
     onJoinCall: async () => {
@@ -1322,15 +1328,12 @@ export function TeleconsultGuestFlow({
           clinicianName={effectiveClinicianName}
           clinicName={effectiveClinicName}
           scheduledTime={effectiveScheduledTime}
-          paymentPolicy={paymentPolicy}
-          paymentStatus={paymentStatus}
+          paymentPolicy={resolvedPaymentPolicy}
+          paymentStatus={resolvedPaymentStatus}
           isReadyToAdmit={isReadyToAdmit}
           recordingConsentStatus={recordingConsent}
           onSubmitConsent={async (approved: boolean) => {
             setRecordingConsent(approved ? "Approved" : "Rejected");
-          }}
-          onEmergencyPaymentOverride={async () => {
-            // Clinician emergency override
           }}
           onEnterCall={handleEnterCall}
           onCancelCall={handleCancelCall}
@@ -1378,7 +1381,6 @@ export function TeleconsultGuestFlow({
           renderPatientVisitCard={({
             clinicianName: doctorName,
             scheduledTime: visitTime,
-            isPrepaidBlocked: paymentBlocked,
             isReadyToAdmit: readyToJoin,
             videoServerUnavailable: serverDown,
             isRetryingVideoServer: retrying,
@@ -1462,18 +1464,7 @@ export function TeleconsultGuestFlow({
                   </p>
                 </div>
 
-                {paymentBlocked ? (
-                  <Alert className="border-border border-l-2 border-l-warning bg-muted/40">
-                    <Lock className="text-warning" />
-                    <AlertTitle className="text-xs font-semibold text-foreground">
-                      Payment Needed Before Joining
-                      <span className="sr-only"> (Prepayment Gate: Settlement Required)</span>
-                    </AlertTitle>
-                    <AlertDescription className="text-xs">
-                      Please complete payment with the clinic so your visit can begin.
-                    </AlertDescription>
-                  </Alert>
-                ) : readyToJoin ? (
+                {readyToJoin ? (
                   <Alert className="border-border bg-muted/40">
                     <ShieldCheck className="text-primary" />
                     <AlertTitle className="text-xs font-semibold text-foreground">
@@ -1524,7 +1515,7 @@ export function TeleconsultGuestFlow({
                     type="button"
                     variant="default"
                     onClick={joinCall}
-                    disabled={!readyToJoin || paymentBlocked}
+                    disabled={!readyToJoin}
                     className="w-full sm:flex-[2] cursor-pointer"
                   >
                     {readyToJoin ? "Join Video Call" : "Waiting for Your Doctor..."}

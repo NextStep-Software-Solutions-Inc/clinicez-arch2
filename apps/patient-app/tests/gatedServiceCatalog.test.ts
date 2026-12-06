@@ -194,8 +194,8 @@ describe('Gated Service Catalog & Join Code Verification (Milestone 3)', () => {
       expect(mockLockedClinic.isPhilHealthAccredited).toBe(true);
 
       // 3. Verify locked card text contracts
-      expect(GATED_CATALOG_STRINGS.lockedCard.title).toBe('Services & Booking Restricted');
-      expect(GATED_CATALOG_STRINGS.lockedCard.badge).toBe('Institutional Access');
+      expect(GATED_CATALOG_STRINGS.lockedCard.title).toBe('Join to view services & book');
+      expect(GATED_CATALOG_STRINGS.lockedCard.badge).toBe('Members Only');
       expect(GATED_CATALOG_STRINGS.lockedCard.enterCodeCta).toBe('Enter Join Code');
       expect(GATED_CATALOG_STRINGS.lockedCard.scanQrCta).toBe('Scan Reception QR');
       expect(view.partnerOrgCta).toBe('Join USTP University');
@@ -405,7 +405,7 @@ describe('Gated Service Catalog & Join Code Verification (Milestone 3)', () => {
       expect(typeof GATED_CATALOG_STRINGS.lockedCard.enterCodeCta).toBe('string');
       expect(GATED_CATALOG_STRINGS.lockedCard.enterCodeCta).toBe('Enter Join Code');
       expect(GATED_CATALOG_STRINGS.lockedCard.scanQrCta).toBe('Scan Reception QR');
-      expect(GATED_CATALOG_STRINGS.lockedCard.badge).toBe('Institutional Access');
+      expect(GATED_CATALOG_STRINGS.lockedCard.badge).toBe('Members Only');
 
       // Modal Keys
       expect(GATED_CATALOG_STRINGS.modal.title).toBe('Unlock Clinic Access');

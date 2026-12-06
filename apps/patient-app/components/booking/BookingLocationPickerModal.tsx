@@ -330,11 +330,11 @@ function BookingLocationPickerModalComponent({
             <View style={styles.sectionHeaderRow}>
               <View style={[styles.inlineRow, { gap: spacing.xs }]}>
                 <AppIcon name="sliders" size={sizes.iconSm - 2} color={colors.textSecondary} />
-                <ThemedText variant="captionBold" color={colors.textSecondary}>
+                <ThemedText variant="captionMedium" color={colors.textSecondary}>
                   SEARCH RADIUS
                 </ThemedText>
               </View>
-              <ThemedText variant="captionBold" color={colors.primaryText}>
+              <ThemedText variant="captionMedium" color={colors.primaryText}>
                 {selectedRadiusKm === null ? 'Any distance' : `Within ${selectedRadiusKm} km`}
               </ThemedText>
             </View>
@@ -488,7 +488,7 @@ function BookingLocationPickerModalComponent({
         >
           <View style={[styles.gpsTopRow, { gap: spacing.sm }]}>
             <View style={styles.flexOne}>
-              <ThemedText variant="bodyBold" color={colors.text}>
+              <ThemedText variant="bodyMedium" color={colors.text}>
                 Use Current Coordinates (GPS)
               </ThemedText>
               <ThemedText variant="caption" color={colors.textSecondary}>
@@ -570,7 +570,7 @@ function BookingLocationPickerModalComponent({
               <AppIcon name="location" size={sizes.iconSm} color={colors.onPrimary} />
             </View>
             <View style={styles.flexOne}>
-              <ThemedText variant="bodyBold" color={colors.primaryText}>
+              <ThemedText variant="bodyMedium" color={colors.primaryText}>
                 Set Origin
               </ThemedText>
               <ThemedText variant="caption" color={colors.textSecondary}>
@@ -589,7 +589,7 @@ function BookingLocationPickerModalComponent({
         {trimmedQuery.length >= 2 && !parsedCoords ? (
           <View style={{ gap: spacing.xs }}>
             <View style={styles.sectionHeaderRow}>
-              <ThemedText variant="captionBold" color={colors.textSecondary}>
+              <ThemedText variant="captionMedium" color={colors.textSecondary}>
                 PLACES ({geocodeResults.length})
               </ThemedText>
               {isSearchingPlaces ? (
@@ -655,7 +655,7 @@ function BookingLocationPickerModalComponent({
                   </View>
 
                   <View style={styles.flexOne}>
-                    <ThemedText variant="bodyBold" color={colors.text} numberOfLines={1}>
+                    <ThemedText variant="bodyMedium" color={colors.text} numberOfLines={1}>
                       {title}
                     </ThemedText>
                     <ThemedText variant="caption" color={colors.textSecondary} numberOfLines={2}>

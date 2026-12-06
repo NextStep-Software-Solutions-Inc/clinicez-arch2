@@ -161,7 +161,7 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
 
     expect(summaryCardSrc.includes('Schedule &amp; Mode')).toBe(true);
     expect(summaryCardSrc.includes('calendarCheck')).toBe(false);
-    expect(summaryCardSrc.includes('cornerUpRight')).toBe(true);
+    expect(summaryCardSrc.includes('navigation')).toBe(true);
     expect(summaryCardSrc.includes("'building'")).toBe(true);
     expect(summaryCardSrc.includes("'location'")).toBe(false);
     expect(summaryCardSrc.includes('formatDoctorDisplayName(')).toBe(true);
@@ -281,6 +281,7 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
       'components/booking/BookingSlotStep.tsx',
       'components/booking/BookingReviewSummaryCard.tsx',
       'components/booking/BookingCostBreakdownCard.tsx',
+      'components/booking/BookingQuotaBanner.tsx',
       'components/booking/BookingReviewStep.tsx',
       'components/booking/BookingConfirmationStep.tsx',
     ];

@@ -114,8 +114,7 @@ public enum CallKind
 public enum TeleconsultPaymentPolicy
 {
     Prepaid,
-    Postpaid,
-    Exempt
+    Postpaid
 }
 
 /// <summary>Storage and vault destination policy for teleconsult recordings.</summary>

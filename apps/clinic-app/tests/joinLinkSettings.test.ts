@@ -240,6 +240,61 @@ describe('Feature 10: Printable Reception QR Placard', () => {
     expect(formatReceptionCodeUrl('https://dev.clinicez.net/', 'E2FW28KT')).toBe('https://dev.clinicez.net/join?code=E2FW28KT');
     expect(pdfText.endsWith('%%EOF\n')).toBe(true);
   });
+
+  test('T2.3: Permanent passcode-protected placard omits secret passcode and uses permanent facility route', async () => {
+    const { buildReceptionPlacardPdfBytes } = await import('../components/settings/receptionPlacardPdf');
+    const { buildReceptionPlacardHtml } = await import('../components/settings/receptionPlacardHtml');
+    const { deriveJoinLinkFormBaseline, isJoinLinkSettingsDirty } = await import(
+      '../components/settings/joinLinkUtils'
+    );
+
+    const permanentUrl = formatReceptionQrUrl('https://portal.clinicez.com', 'demo-health', 'summit-wellness');
+    expect(permanentUrl).toBe('https://portal.clinicez.com/join/demo-health/summit-wellness');
+
+    const pdfBytes = buildReceptionPlacardPdfBytes({
+      facilityName: 'Summit Institutional Wellness Clinic',
+      qrUrl: permanentUrl,
+      requiresPasscode: true,
+    });
+    const pdfText = new TextDecoder().decode(pdfBytes);
+    expect(pdfText).toContain('PASSCODE REQUIRED');
+    expect(pdfText).toContain('https://portal.clinicez.com/join/demo-health/summit-wellness');
+    expect(pdfText).not.toContain('SUMM-2026VIP');
+
+    const html = buildReceptionPlacardHtml({
+      facilityName: 'Summit Institutional Wellness Clinic',
+      qrUrl: permanentUrl,
+      requiresPasscode: true,
+    });
+    expect(html).toContain('Passcode Required');
+    expect(html).toContain("Ask clinic reception for today&#39;s Join Code".replace('&#39;', "'"));
+
+    const baseline = deriveJoinLinkFormBaseline({
+      isJoinEnabled: true,
+      isMembersOnly: true,
+      joinCode: 'SUMM-2026VIP',
+      joinCodeExpiresAt: null,
+    });
+    expect(baseline.isEnabled).toBe(true);
+    expect(baseline.isMembersOnly).toBe(true);
+    expect(
+      isJoinLinkSettingsDirty(
+        {
+          isEnabled: true,
+          isMembersOnly: false,
+          joinCode: 'SUMM-2026VIP',
+          effectiveExpirationWindow: 'never',
+          customDateStr: '',
+        },
+        {
+          isJoinEnabled: true,
+          isMembersOnly: true,
+          joinCode: 'SUMM-2026VIP',
+          joinCodeExpiresAt: null,
+        }
+      )
+    ).toBe(true);
+  });
 });
 
 describe('Feature 12: External Document Vault Quarantine Review Workflow', () => {

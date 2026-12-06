@@ -91,8 +91,9 @@ public sealed class FacilitySettings : ClinicScopedEntity
     public string PaperSize { get; set; } = "Letter";
     public string PreferredChartLayout { get; set; } = "modal";
 
-    // Secured Clinic Join Link Settings
+    // Secured Clinic Join Link & Access Policy Settings
     public bool IsJoinEnabled { get; set; } = true;
+    public bool IsMembersOnly { get; set; } = false;
     public string? JoinCode { get; set; }
     public DateTime? JoinCodeExpiresAt { get; set; }
 
@@ -259,7 +260,6 @@ public sealed class FacilitySettings : ClinicScopedEntity
     public bool TeleconsultRecordingConsentRequired { get; set; } = true;
     public string TeleconsultPaymentPolicy { get; set; } = "Prepaid";
     public decimal TeleconsultDefaultFee { get; set; } = 400.00m;
-    public bool TeleconsultAutoExemptYakap { get; set; } = true;
 
     // ── Kiosk Intake Policies (M1/M3) ───────────────────────
     public bool IsKioskIntakeEnabled { get; set; } = false;

@@ -36,7 +36,6 @@ public class TeleconsultSettingsTests
         settings.TeleconsultRecordingConsentRequired.Should().BeTrue();
         settings.TeleconsultPaymentPolicy.Should().Be("Prepaid");
         settings.TeleconsultDefaultFee.Should().Be(400.00m);
-        settings.TeleconsultAutoExemptYakap.Should().BeTrue();
     }
 
     [Fact]
@@ -145,7 +144,7 @@ public class TeleconsultSettingsTests
             TeleconsultRecordingPolicy: "Both",
             TeleconsultRecordingRetentionDays: 60,
             TeleconsultRecordingConsentRequired: false,
-            TeleconsultPaymentPolicy: TeleconsultPaymentPolicy.Exempt,
+            TeleconsultPaymentPolicy: TeleconsultPaymentPolicy.Postpaid,
             TeleconsultDefaultFee: 500.00m
         );
 
@@ -156,7 +155,7 @@ public class TeleconsultSettingsTests
         result.TeleconsultRecordingPolicy.Should().Be("Both");
         result.TeleconsultRecordingRetentionDays.Should().Be(60);
         result.TeleconsultRecordingConsentRequired.Should().BeFalse();
-        result.TeleconsultPaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
+        result.TeleconsultPaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
         result.TeleconsultDefaultFee.Should().Be(500.00m);
 
         // Assert DB
@@ -165,7 +164,7 @@ public class TeleconsultSettingsTests
         persisted!.TeleconsultRecordingPolicy.Should().Be("Both");
         persisted.TeleconsultRecordingRetentionDays.Should().Be(60);
         persisted.TeleconsultRecordingConsentRequired.Should().BeFalse();
-        persisted.TeleconsultPaymentPolicy.Should().Be("Exempt");
+        persisted.TeleconsultPaymentPolicy.Should().Be("Postpaid");
         persisted.TeleconsultDefaultFee.Should().Be(500.00m);
     }
 
@@ -243,7 +242,7 @@ public class TeleconsultSettingsTests
         await updateHandler.Handle(new UpdateClinicSettingsCommand(
             TeleconsultRecordingPolicy: "Both",
             TeleconsultRecordingRetentionDays: 120,
-            TeleconsultPaymentPolicy: TeleconsultPaymentPolicy.Exempt,
+            TeleconsultPaymentPolicy: TeleconsultPaymentPolicy.Postpaid,
             TeleconsultDefaultFee: 650m), CancellationToken.None);
 
         // Act - Update only clinic name and operating hours
@@ -255,7 +254,7 @@ public class TeleconsultSettingsTests
         result.ClinicName.Should().Be("Renamed Facility");
         result.TeleconsultRecordingPolicy.Should().Be("Both");
         result.TeleconsultRecordingRetentionDays.Should().Be(120);
-        result.TeleconsultPaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
+        result.TeleconsultPaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
         result.TeleconsultDefaultFee.Should().Be(650m);
     }
 }

@@ -17,10 +17,8 @@ export interface TeleconsultSessionParams {
   patientName: string;
   clinicianName: string;
   scheduledTime: string;
-  paymentPolicy?: 'Prepaid' | 'Postpaid' | 'Exempt' | string;
-  paymentStatus?: 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden' | 'Pending' | string;
-  isYakapExempt?: boolean;
-  hasActiveYakapEnlistment?: boolean;
+  paymentPolicy?: 'Prepaid' | 'Postpaid' | string;
+  paymentStatus?: 'Unpaid' | 'Paid' | 'Overridden' | 'Pending' | string;
   recordingPolicy?: 'Disabled' | 'WorkspaceVaultOnly' | 'Both' | string;
   recordingConsentRequired?: boolean;
   activeRecordingSessionId?: string | null;

@@ -10,6 +10,9 @@ import type {
   BookingStep,
 } from '../../components/booking/bookingUtils';
 import { useBookingFlow } from '../../components/booking/useBookingFlow';
+import ClinicJoinCodeModal from '../../components/clinics/ClinicJoinCodeModal';
+import ClinicReceptionQrModal from '../../components/clinics/ClinicReceptionQrModal';
+import { ClinicJoinConsentModal } from '../../components/clinics/ClinicDetailSections';
 import HomeOfflinePillBanner from '../../components/home/HomeOfflinePillBanner';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
@@ -30,6 +33,8 @@ export default function BookingDraftScreenWeb(props: Props) {
   const chromeMaxWidth = isWorkstation ? 1120 : undefined;
   const showFooter = flow.currentStep < 5 && !flow.isLoading;
   const useVirtualizedList = !flow.isLoading && (flow.currentStep === 1 || flow.currentStep === 2);
+  const modalClinicId = flow.selectedClinic?.id ?? flow.selectedDoctor?.clinicId;
+  const modalClinicName = flow.selectedClinic?.name ?? flow.selectedDoctor?.clinicName ?? 'Clinic';
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
@@ -96,7 +101,13 @@ export default function BookingDraftScreenWeb(props: Props) {
           isBookingPaused={flow.isBookingPaused}
           isClinicOffline={flow.isClinicOffline}
           isMembershipRestricted={flow.isMembershipRestricted}
+          membershipStatus={flow.membershipRestriction.membershipStatus}
           isQuotaBlocked={flow.isQuotaBlocked}
+          activeClinicBookings={flow.capabilities?.activeClinicBookings}
+          maxClinicBookings={flow.capabilities?.maxActiveBookingsPerPatient}
+          quotaReason={flow.quotaLimitReason}
+          isLoadingCapabilities={flow.isLoadingCapabilities}
+          isLoadingSlots={flow.isLoadingSlots}
           termsAccepted={flow.termsAccepted}
           selectedSlotSummary={flow.selectedSlotSummary}
           formattedCopay={flow.formattedCopay}
@@ -108,6 +119,7 @@ export default function BookingDraftScreenWeb(props: Props) {
           onProceedStep2={flow.handleProceedStep2}
           onProceedStep3={flow.handleProceedStep3}
           onConfirmAndBook={flow.handleConfirmAndBook}
+          onRequestJoinClinic={flow.handleOpenJoinClinicModal}
         />
       ) : null}
 
@@ -115,6 +127,44 @@ export default function BookingDraftScreenWeb(props: Props) {
         isOnline={flow.isOnline}
         bottomOffset={showFooter ? 124 : spacing.lg}
       />
+
+      {modalClinicId ? (
+        <>
+          <ClinicJoinCodeModal
+            visible={flow.showJoinCodeModal}
+            clinicId={modalClinicId}
+            clinicName={modalClinicName}
+            onClose={flow.handleCloseJoinCodeModal}
+            onScanQr={flow.handleOpenQrModalFromJoin}
+            onRequestApproval={flow.isMembershipPending ? undefined : flow.handleOpenJoinRequestFromModal}
+            onUnlock={flow.handleUnlockSelectedClinic}
+          />
+          <ClinicReceptionQrModal
+            visible={flow.showQrModal}
+            clinicId={modalClinicId}
+            clinicName={modalClinicName}
+            onClose={flow.handleCloseQrModal}
+            onEnterManualCode={flow.handleSwitchQrToManualCode}
+            onUnlock={flow.handleUnlockSelectedClinic}
+          />
+          <ClinicJoinConsentModal
+            visible={flow.showJoinConsentModal}
+            clinicName={modalClinicName}
+            privacyPolicyUrl={flow.clinicPrivacyUrl}
+            termsAndConditionsUrl={flow.clinicTermsUrl}
+            consent={flow.joinConsent}
+            canJoin={
+              flow.joinConsent.acceptedPrivacyPolicy &&
+              flow.joinConsent.acceptedTermsAndConditions &&
+              flow.joinConsent.acceptedDataSharing
+            }
+            isJoining={flow.isRequestingJoin}
+            onToggle={flow.handleToggleJoinConsent}
+            onClose={flow.handleCloseJoinConsentModal}
+            onConfirmJoin={() => void flow.handleSubmitJoinRequest()}
+          />
+        </>
+      ) : null}
     </View>
   );
 }

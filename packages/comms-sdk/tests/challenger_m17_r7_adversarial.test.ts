@@ -151,7 +151,6 @@ describe('Milestone M17 Challenger: Empirical Verification of R7.1 & R7.2', () =
       expect(content).toContain('<span className="sr-only">{isMicActive ? \'MIC\' : \'MUTE\'}</span>');
       expect(content).toContain('<span className="sr-only">{isCameraActive ? \'CAM\' : \'OFF\'}</span>');
       expect(content).toContain('<span className="sr-only">SHARE</span>');
-      expect(content).toContain('<span className="sr-only">LOCK</span>');
       expect(content).toContain('<span className="sr-only">OK</span>');
     });
   });

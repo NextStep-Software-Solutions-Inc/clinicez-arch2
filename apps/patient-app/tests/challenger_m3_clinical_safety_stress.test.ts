@@ -221,14 +221,11 @@ describe('Milestone 3 Adversarial Challenge: Clinical Safety & Teleconsultation 
 
     test('TeleconsultWaitingRoom renders honest session-readiness copy when isDemo is false', () => {
       expect(waitingRoomContent.includes('Boolean(callData.joinToken)')).toBe(true);
-      expect(waitingRoomContent.includes('disabled={!isReadyToAdmit || isPrepaidBlocked}')).toBe(true);
+      expect(waitingRoomContent.includes('disabled={!isReadyToAdmit}')).toBe(true);
+      expect(waitingRoomContent.includes('isPrepaidBlocked')).toBe(false);
       expect(waitingRoomContent.includes("'Waiting for the clinician to start'")).toBe(true);
       expect(waitingRoomContent.includes("'Waiting for the clinician to start...'")).toBe(true);
-      expect(
-        waitingRoomContent.includes(
-          'Your physician has opened the video room. Tap Enter Consultation Room below.'
-        )
-      ).toBe(true);
+      expect(waitingRoomContent.includes("'Enter Consultation Room'")).toBe(true);
     });
 
     test('TeleconsultCall screen gates live room credentials and displays honest connection status when isDemo is false', () => {

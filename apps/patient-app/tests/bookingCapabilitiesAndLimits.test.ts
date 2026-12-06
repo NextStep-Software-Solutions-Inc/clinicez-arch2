@@ -142,9 +142,14 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
   });
 
   test('4. Step 1, Step 2, Step 3, Footer, and Hook wire membership prompt, teleconsult hiding, limits, complaint, and terms consent', () => {
+    const locationStep = readAppFile('components/booking/BookingLocationStep.tsx');
+    expect(locationStep.includes('Clinic Membership Required')).toBe(false);
+    expect(locationStep.includes('View Clinic & Join')).toBe(false);
+    expect(locationStep.includes('!restriction.isRestricted && !item.supportsAppointments')).toBe(true);
+
     const doctorStep = readAppFile('components/booking/BookingDoctorStep.tsx');
-    expect(doctorStep.includes('Clinic Membership Required')).toBe(true);
-    expect(doctorStep.includes('View Clinic & Join')).toBe(true);
+    expect(doctorStep.includes('Clinic Membership Required')).toBe(false);
+    expect(doctorStep.includes('View Clinic & Join')).toBe(false);
     expect(doctorStep.includes('Clinic Currently Offline')).toBe(false);
     expect(doctorStep.includes('showOfflinePill={true}')).toBe(true);
     expect(doctorStep.includes('showOfflineBadge={!isDesktop}')).toBe(true);
@@ -156,17 +161,26 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     const facilityCard = readAppFile('components/booking/BookingFacilityCard.tsx');
     expect(facilityCard.includes('const showOpenStatusBadge = !effectiveOffline && clinic.supportsAppointments;')).toBe(true);
     expect(facilityCard.includes('effectiveOffline && showOfflineBadge')).toBe(true);
+    expect(facilityCard.includes('!showMembersOnlyBadge && !clinic.supportsAppointments')).toBe(true);
     expect(facilityCard.includes('Clinic Offline')).toBe(true);
 
     const slotStep = readAppFile('components/booking/BookingSlotStep.tsx');
+    expect(slotStep.includes('Clinic Membership Required')).toBe(false);
+    expect(slotStep.includes('View Clinic & Join')).toBe(false);
     expect(slotStep.includes('disabled: !supportsTeleconsult')).toBe(true);
     expect(slotStep.includes('accessibilityState={{ selected: isSelected, disabled: isDisabled }}')).toBe(true);
-    expect(slotStep.includes('Booking Limit Reached')).toBe(true);
-    expect(slotStep.includes('You can still browse slots.')).toBe(true);
-    expect(slotStep.includes('Clinic Limit')).toBe(true);
-    expect(slotStep.includes('All Clinics')).toBe(true);
+    expect(slotStep.includes('<BookingQuotaBanner')).toBe(false);
     expect(slotStep.includes('Retry Connection')).toBe(true);
     expect(slotStep.includes("'hospital'")).toBe(true);
+
+    const quotaBanner = readAppFile('components/booking/BookingQuotaBanner.tsx');
+    expect(quotaBanner.includes('padding="sm"')).toBe(true);
+    expect(quotaBanner.includes('elevation="md"')).toBe(true);
+    expect(quotaBanner.includes('Booking Limit Reached')).toBe(true);
+    expect(quotaBanner.includes('You can still browse slots.')).toBe(true);
+    expect(quotaBanner.includes('Clinic Limit')).toBe(false);
+    expect(quotaBanner.includes('All Clinics')).toBe(false);
+    expect(quotaBanner.includes('Manage My Appointments')).toBe(true);
 
     const dateStrip = readAppFile('components/booking/BookingDateStrip.tsx');
     expect(dateStrip.includes('maxAdvanceBookingDays?: number')).toBe(true);
@@ -176,11 +190,12 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     expect(slotStep.includes('maxAdvanceBookingDays={maxAdvanceBookingDays}')).toBe(true);
 
     const reviewStep = readAppFile('components/booking/BookingReviewStep.tsx');
+    expect(reviewStep.includes('Membership Required')).toBe(false);
+    expect(reviewStep.includes('<BookingQuotaBanner')).toBe(false);
     expect(reviewStep.includes('BOOKING_VISIT_REASON_OPTIONS')).toBe(true);
     expect(reviewStep.includes('Chief Complaint / Symptoms (Optional)')).toBe(true);
     expect(reviewStep.includes('Accept Clinic Booking Terms &amp; Conditions *')).toBe(true);
     expect(reviewStep.includes('these appointment details are accurate')).toBe(true);
-    expect(reviewStep.includes('Manage My Appointments')).toBe(true);
     expect(reviewStep.includes('Privacy Policy')).toBe(true);
 
     const costCard = readAppFile('components/booking/BookingCostBreakdownCard.tsx');
@@ -189,14 +204,29 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     const footer = readAppFile('components/booking/BookingStickyFooter.tsx');
     expect(footer.includes('!termsAccepted')).toBe(true);
     expect(footer.includes('isQuotaBlocked')).toBe(true);
+    expect(footer.includes('booking-footer-quota-context')).toBe(true);
+    expect(footer.includes('Cancel or complete an existing')).toBe(true);
     expect(footer.includes('isClinicOffline')).toBe(true);
     expect(footer.includes('isMembershipRestricted')).toBe(true);
+    expect(footer.includes('Join Clinic')).toBe(true);
+    expect(footer.includes('Approval Pending')).toBe(true);
+    expect(footer.includes('onRequestJoinClinic')).toBe(true);
+    expect(footer.includes('booking-footer-join-clinic-btn')).toBe(true);
 
     const hook = readAppFile('components/booking/useBookingFlow.ts');
     expect(hook.includes('getClinicBookingCapabilities')).toBe(true);
+    expect(hook.includes('unlockClinicAccess')).toBe(true);
+    expect(hook.includes('handleOpenJoinClinicModal')).toBe(true);
     expect(hook.includes('maxAdvanceBookingDays')).toBe(true);
     expect(hook.includes('chiefComplaint: chiefComplaint.trim() || null')).toBe(true);
     expect(hook.includes('termsAccepted: true')).toBe(true);
+
+    const draftNative = readAppFile('navigation/screens/BookingDraft.screen.tsx');
+    const draftWeb = readAppFile('navigation/screens/BookingDraft.screen.web.tsx');
+    for (const screenSrc of [draftNative, draftWeb]) {
+      expect(screenSrc.includes('<ClinicJoinCodeModal')).toBe(true);
+      expect(screenSrc.includes('<ClinicReceptionQrModal')).toBe(true);
+    }
   });
 
   test('5. sortBookingDoctors distinguishes Availability timestamp order vs normalized Name order', () => {
@@ -373,8 +403,11 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     expect(doctorStepSrc.includes('Any Available Provider')).toBe(true);
 
     const slotStepSrc = readAppFile('components/booking/BookingSlotStep.tsx');
-    expect(slotStepSrc.includes('testID="booking-clinic-assigns-slot-card"')).toBe(true);
-    expect(slotStepSrc.includes('Clinic Assigns Doctor &amp; Time Slot')).toBe(true);
+    expect(slotStepSrc.includes('testID="booking-clinic-assigns-slot-card"')).toBe(false);
+
+    const footerClinicNoteSrc = readAppFile('components/booking/BookingStickyFooter.tsx');
+    expect(footerClinicNoteSrc.includes('booking-footer-clinic-assigns-note')).toBe(true);
+    expect(footerClinicNoteSrc.includes('assigns an available doctor and confirms your time.')).toBe(true);
 
     const confirmStepSrc = readAppFile('components/booking/BookingConfirmationStep.tsx');
     expect(confirmStepSrc.includes('Pending Clinic Assignment')).toBe(true);
@@ -461,5 +494,137 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     expect(flowSrc.includes('providerEntryMode')).toBe(false);
     expect(flowSrc.includes('browseMode')).toBe(false);
     expect(flowSrc.includes('setCurrentStep(5)')).toBe(true);
+  });
+
+  test('11. UI Review Polish: compact primitives, mobile typography, clean card badges, right-aligned CTA, and safe role parsing', async () => {
+    const buttonSrc = readAppFile('components/ui/Button.tsx');
+    expect(buttonSrc).toContain("'compact'");
+    expect(buttonSrc).toContain('theme.sizes.controlCompact');
+    expect(buttonSrc).toContain('hitSlop={resolvedHitSlop}');
+    expect(buttonSrc).not.toContain('Math.max(height, theme.sizes.touchTarget)');
+
+    const chipSrc = readAppFile('components/ui/Chip.tsx');
+    expect(chipSrc).toContain("'compact'");
+    expect(chipSrc).toContain('theme.sizes.controlCompact');
+
+    const filterBarSrc = readAppFile('components/ui/FilterChipBar.tsx');
+    expect(filterBarSrc).toContain('FilterChipBarSize');
+    expect(filterBarSrc).toContain("compact={resolvedSize === 'compact'}");
+
+    const themedTextSrc = readAppFile('components/ui/ThemedText.tsx');
+    expect(themedTextSrc).toContain('compactTypography');
+
+    const locStepSrc = readAppFile('components/booking/BookingLocationStep.tsx');
+    expect(locStepSrc).not.toContain("label=\"Members Only\" icon=\"lock\"");
+    expect(locStepSrc).not.toContain('`${docCount}');
+    expect(locStepSrc).toContain('variant="bodyMedium"');
+    expect(locStepSrc).toContain('compact={isCompact}');
+    expect(locStepSrc).toContain('strokeWidth={1.5}');
+    expect(locStepSrc).toContain('iconStrokeWidth={1.5}');
+
+    const docStepSrc = readAppFile('components/booking/BookingDoctorStep.tsx');
+    expect(docStepSrc).not.toContain('`${clinicProviderCount}');
+
+    const docCardSrc = readAppFile('components/booking/BookingDoctorCard.tsx');
+    expect(docCardSrc).toContain('variant="bodyMedium"');
+    expect(docCardSrc).toContain('compact={isCompact}');
+    expect(docCardSrc).toContain('strokeWidth={1.5}');
+    expect(docCardSrc).toContain('iconStrokeWidth={1.5}');
+
+    const badgeSrc = readAppFile('components/ui/Badge.tsx');
+    expect(badgeSrc).toContain('variant="caption"');
+    expect(badgeSrc).toContain('strokeWidth={1.5}');
+
+    const filterChipBarSrc = readAppFile('components/ui/FilterChipBar.tsx');
+    expect(filterChipBarSrc).toContain("fontWeight: isActive ? '500' : '400'");
+
+    const facCardSrc = readAppFile('components/booking/BookingFacilityCard.tsx');
+    expect(facCardSrc).not.toContain('label="Members Only" icon="lock"');
+
+    const footerSrc = readAppFile('components/booking/BookingStickyFooter.tsx');
+    expect(footerSrc).toContain("alignItems: 'flex-end'");
+
+    const joinModalSrc = readAppFile('components/clinics/ClinicJoinCodeModal.tsx');
+    expect(joinModalSrc).toContain("outlineStyle: 'none'");
+
+    const lockedCardSrc = readAppFile('components/clinics/GatedServiceCatalogLockedCard.tsx');
+    expect(lockedCardSrc).not.toContain('GATED_CATALOG_STRINGS.lockedCard.scanQrCta');
+    expect(lockedCardSrc).not.toContain('GATED_CATALOG_STRINGS.lockedCard.reassurance');
+
+    const { parseOrganizationRoles } = await import('../services/discovery/discoveryService');
+    expect(parseOrganizationRoles('["Employee","Dependent","Institutional Member"]')).toEqual([
+      { id: 'employee', name: 'Employee', description: '' },
+      { id: 'dependent', name: 'Dependent', description: '' },
+      { id: 'institutional_member', name: 'Institutional Member', description: '' },
+    ]);
+    expect(parseOrganizationRoles('[]')).toEqual([
+      { id: 'member', name: 'Member', description: 'General access.' },
+    ]);
+  });
+
+  test('15. Member-only clinic join request flow is wired across discovery, ClinicDetails, BookingDraft, and Reschedule uses medium typography', () => {
+    const discoverySrc = readAppFile('services/discovery/discoveryService.ts');
+    expect(discoverySrc).toContain('if (!clinic.isPublic && !clinic.isGated)');
+
+    const lockedCardSrc = readAppFile('components/clinics/GatedServiceCatalogLockedCard.tsx');
+    expect(lockedCardSrc).toContain('onRequestJoin');
+    expect(lockedCardSrc).toContain('onCancelRequest');
+    expect(lockedCardSrc).toContain('isCancelling');
+    expect(lockedCardSrc).toContain('Request Clinic Approval');
+    expect(lockedCardSrc).toContain('Join request pending clinic approval');
+
+    const sectionsSrc = readAppFile('components/clinics/ClinicDetailSections.tsx');
+    expect(sectionsSrc).toContain('onEnterJoinCode');
+    expect(sectionsSrc).toContain('Request Clinic Approval');
+    expect(sectionsSrc).toContain('Join Request Submitted');
+    expect(sectionsSrc).toContain('Cancel join request');
+
+    const joinModalSrc = readAppFile('components/clinics/ClinicJoinCodeModal.tsx');
+    expect(joinModalSrc).toContain('onRequestApproval');
+    expect(joinModalSrc).toContain('Request Clinic Approval');
+
+    const bookingFlowSrc = readAppFile('components/booking/useBookingFlow.ts');
+    expect(bookingFlowSrc).toContain('showJoinConsentModal');
+    expect(bookingFlowSrc).toContain('isMembershipPending');
+    expect(bookingFlowSrc).toContain('handleOpenJoinRequestFromModal');
+    expect(bookingFlowSrc).toContain('handleSubmitJoinRequest');
+
+    for (const draftPath of [
+      'navigation/screens/BookingDraft.screen.tsx',
+      'navigation/screens/BookingDraft.screen.web.tsx',
+    ]) {
+      const draftSrc = readAppFile(draftPath);
+      expect(draftSrc).toContain('<ClinicJoinConsentModal');
+      expect(draftSrc).toContain('flow.showJoinConsentModal');
+      expect(draftSrc).toContain('flow.clinicPrivacyUrl');
+      expect(draftSrc).toContain('flow.clinicTermsUrl');
+    }
+
+    for (const detailsPath of [
+      'navigation/screens/ClinicDetails.screen.tsx',
+      'navigation/screens/ClinicDetails.screen.web.tsx',
+    ]) {
+      const detailsSrc = readAppFile(detailsPath);
+      expect(detailsSrc).toContain('onRequestJoin');
+      expect(detailsSrc).toContain('onCancelRequest');
+      expect(detailsSrc).toContain('isCancelling');
+      expect(detailsSrc).toContain('onEnterJoinCode');
+    }
+
+    const rescheduleSrc = readAppFile('navigation/screens/appointments/Reschedule.screen.tsx');
+    expect(rescheduleSrc).toContain('bodyMedium');
+    expect(rescheduleSrc).toContain('captionMedium');
+
+    const summarySrc = readAppFile('components/booking/BookingReviewSummaryCard.tsx');
+    expect(summarySrc).toContain('useBreakpoint');
+    expect(summarySrc).toContain("size={isCompact ? 'xs' : 'sm'}");
+    expect(summarySrc).toContain('iconRight="navigation"');
+
+    const qrModalPolishSrc = readAppFile('components/clinics/ClinicReceptionQrModal.tsx');
+    expect(qrModalPolishSrc).toContain('footerInlineRow');
+    expect(qrModalPolishSrc).toContain('Upload QR Image');
+    expect(qrModalPolishSrc).toContain('Enter Join Code Manually');
+
+    expect(joinModalSrc).toContain('inlineSecondaryRow');
   });
 });

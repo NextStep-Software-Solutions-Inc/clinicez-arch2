@@ -10,10 +10,12 @@ import { dialog } from '../../utils/dialog';
 import {
   createBookingDraftOnline,
   getClinicDetail,
+  joinClinic,
   saveBookingDraft,
   submitBookingDraftOnline,
+  unlockClinicAccess,
 } from '../../services/discovery/discoveryService';
-import type { ShareableFieldKey } from '../../services/discovery/types';
+import type { ConsentSelection, ShareableFieldKey } from '../../services/discovery/types';
 import { fetchAvailableSlots } from '../../services/appointments/appointmentsService';
 import {
   filterOpenFutureSlots,
@@ -27,6 +29,7 @@ import { ApiError } from '../../services/api/apiClient';
 import {
   applyDoctorAffiliation,
   isDirectoryBookingPaused,
+  queryDirectorySearchCatalog,
   resolveDefaultAffiliation,
 } from '../../services/search/directorySearchService';
 import {
@@ -44,6 +47,8 @@ import {
   formatPesoAmount,
   getClinicDoctors,
   resolveMembershipRestriction,
+  sortBookingClinics,
+  sortBookingDoctors,
   type BookingFlowStep,
   type BookingRouteParams,
   type BookingStep,
@@ -99,9 +104,21 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
   const [sendReminders, setSendReminders] = useState(true);
   const [bookingReference, setBookingReference] = useState('');
   const [capabilities, setCapabilities] = useState<ClinicBookingCapabilitiesDto | null>(null);
+  const [isLoadingCapabilities, setIsLoadingCapabilities] = useState(false);
+  const capabilitiesClinicIdRef = useRef<string | null>(null);
+  capabilitiesClinicIdRef.current = capabilities?.clinicId ?? null;
   const [capabilitiesRefreshTick, setCapabilitiesRefreshTick] = useState(0);
   const [clinicPrivacyUrl, setClinicPrivacyUrl] = useState<string | null>(null);
   const [clinicTermsUrl, setClinicTermsUrl] = useState<string | null>(null);
+  const [showJoinCodeModal, setShowJoinCodeModal] = useState(false);
+  const [showQrModal, setShowQrModal] = useState(false);
+  const [showJoinConsentModal, setShowJoinConsentModal] = useState(false);
+  const [isRequestingJoin, setIsRequestingJoin] = useState(false);
+  const [joinConsent, setJoinConsent] = useState<ConsentSelection>({
+    acceptedPrivacyPolicy: false,
+    acceptedTermsAndConditions: false,
+    acceptedDataSharing: false,
+  });
 
   useEffect(() => {
     let active = true;
@@ -132,6 +149,9 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
             setClinicAssignsProvider(false);
             setSelectedDoctorId(clinicDocs[0].id);
           }
+        }
+        if (loaded.initialClinicId || loaded.initialDoctorId) {
+          setIsLoadingCapabilities(true);
         }
       } catch {
         // Rendered cleanly via empty catalog state
@@ -186,6 +206,11 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
     }
   }, [canChooseAnyProvider, clinicAssignsProvider]);
 
+  useEffect(() => {
+    setShowJoinCodeModal(false);
+    setShowQrModal(false);
+  }, [selectedClinic?.id]);
+
   const isBookingPaused = useMemo(
     () =>
       (selectedDoctor
@@ -199,6 +224,7 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
           selectedClinic &&
           capabilities.clinicId === selectedClinic.id &&
           capabilities.isClinicOnline &&
+          !(capabilities.isGated && !capabilities.isUnlocked) &&
           !capabilities.isOnlineBookingEnabled,
       ),
     [capabilities, selectedClinic, selectedDoctor],
@@ -304,84 +330,96 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
   }, [slotClinicId, slotDoctorId]);
 
   useEffect(() => {
-    if (!slotClinicId || isLoading) return;
+    if (!slotClinicId || isLoading) {
+      if (!isLoading) setIsLoadingCapabilities(false);
+      return;
+    }
     let active = true;
+    setIsLoadingCapabilities(true);
     (async () => {
       try {
-        const caps = await getClinicBookingCapabilities(
-          () => getTokenRef.current(),
-          slotClinicId,
-          {
-            providerId: slotDoctorId || undefined,
-            forPatientId: patientId,
-          },
-        );
-        if (!active) return;
-        setCapabilities(caps);
-        setClinics((prev) =>
-          prev.map((c) =>
-            c.id === caps.clinicId
-              ? {
-                  ...c,
-                  isClinicOnline: caps.isClinicOnline,
-                  supportsAppointments: caps.isClinicOnline
-                    ? caps.isOnlineBookingEnabled
-                    : c.supportsAppointments,
-                  supportsTeleconsult: caps.supportsTeleconsult,
-                  maxAdvanceBookingDays: caps.maxAdvanceBookingDays ?? c.maxAdvanceBookingDays,
-                }
-              : c,
-          ),
-        );
-        setDoctors((prev) =>
-          prev.map((doc) => {
-            const nextAffiliations = doc.affiliations?.map((aff) =>
-              aff.clinicId === caps.clinicId
+        try {
+          const caps = await getClinicBookingCapabilities(
+            () => getTokenRef.current(),
+            slotClinicId,
+            {
+              providerId: slotDoctorId || undefined,
+              forPatientId: patientId,
+            },
+          );
+          if (!active) return;
+          setCapabilities(caps);
+          const canUpdateBookingEnabled =
+            caps.isClinicOnline && !(caps.isGated && !caps.isUnlocked);
+          setClinics((prev) =>
+            prev.map((c) =>
+              c.id === caps.clinicId
                 ? {
-                    ...aff,
+                    ...c,
+                    isGated: caps.isGated,
+                    isUnlocked: caps.isUnlocked,
                     isClinicOnline: caps.isClinicOnline,
-                    supportsAppointments: caps.isClinicOnline
+                    supportsAppointments: canUpdateBookingEnabled
                       ? caps.isOnlineBookingEnabled
-                      : aff.supportsAppointments,
+                      : c.supportsAppointments,
                     supportsTeleconsult: caps.supportsTeleconsult,
+                    maxAdvanceBookingDays: caps.maxAdvanceBookingDays ?? c.maxAdvanceBookingDays,
                   }
-                : aff,
-            );
-            const matchesPrimary = doc.clinicId === caps.clinicId;
-            if (!matchesPrimary && !nextAffiliations?.some((a) => a.clinicId === caps.clinicId)) {
-              return doc;
-            }
-            return {
-              ...doc,
-              ...(matchesPrimary
-                ? {
-                    clinicIsOnline: caps.isClinicOnline,
-                    clinicSupportsAppointments: caps.isClinicOnline
-                      ? caps.isOnlineBookingEnabled
-                      : doc.clinicSupportsAppointments,
-                    clinicSupportsTeleconsult: caps.supportsTeleconsult,
-                  }
-                : {}),
-              ...(nextAffiliations ? { affiliations: nextAffiliations } : {}),
-            };
-          }),
-        );
-        if (!caps.supportsTeleconsult) {
-          setConsultationMode('in_person');
+                : c,
+            ),
+          );
+          setDoctors((prev) =>
+            prev.map((doc) => {
+              const nextAffiliations = doc.affiliations?.map((aff) =>
+                aff.clinicId === caps.clinicId
+                  ? {
+                      ...aff,
+                      isClinicOnline: caps.isClinicOnline,
+                      supportsAppointments: canUpdateBookingEnabled
+                        ? caps.isOnlineBookingEnabled
+                        : aff.supportsAppointments,
+                      supportsTeleconsult: caps.supportsTeleconsult,
+                    }
+                  : aff,
+              );
+              const matchesPrimary = doc.clinicId === caps.clinicId;
+              if (!matchesPrimary && !nextAffiliations?.some((a) => a.clinicId === caps.clinicId)) {
+                return doc;
+              }
+              return {
+                ...doc,
+                ...(matchesPrimary
+                  ? {
+                      clinicIsOnline: caps.isClinicOnline,
+                      clinicSupportsAppointments: canUpdateBookingEnabled
+                        ? caps.isOnlineBookingEnabled
+                        : doc.clinicSupportsAppointments,
+                      clinicSupportsTeleconsult: caps.supportsTeleconsult,
+                    }
+                  : {}),
+                ...(nextAffiliations ? { affiliations: nextAffiliations } : {}),
+              };
+            }),
+          );
+          if (!caps.supportsTeleconsult) {
+            setConsultationMode('in_person');
+          }
+        } catch {
+          // Non-fatal: slot query still performs live check and surfaces status
         }
-      } catch {
-        // Non-fatal: slot query still performs live check and surfaces status
-      }
-      try {
-        const detail = await getClinicDetail(patientId, slotClinicId);
-        if (!active) return;
-        setClinicPrivacyUrl(detail?.privacyPolicyUrl ?? null);
-        setClinicTermsUrl(detail?.termsAndConditionsUrl ?? null);
-      } catch {
-        if (active) {
-          setClinicPrivacyUrl(null);
-          setClinicTermsUrl(null);
+        try {
+          const detail = await getClinicDetail(patientId, slotClinicId);
+          if (!active) return;
+          setClinicPrivacyUrl(detail?.privacyPolicyUrl ?? null);
+          setClinicTermsUrl(detail?.termsAndConditionsUrl ?? null);
+        } catch {
+          if (active) {
+            setClinicPrivacyUrl(null);
+            setClinicTermsUrl(null);
+          }
         }
+      } finally {
+        if (active) setIsLoadingCapabilities(false);
       }
     })();
     return () => {
@@ -525,7 +563,166 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
     [currentStep],
   );
 
+  const handleOpenJoinClinicModal = useCallback(() => {
+    const targetClinicId = selectedClinic?.id ?? selectedDoctor?.clinicId;
+    if (!targetClinicId) return;
+    setShowQrModal(false);
+    setShowJoinCodeModal(true);
+  }, [selectedClinic?.id, selectedDoctor?.clinicId]);
+
+  const handleCloseJoinCodeModal = useCallback(() => {
+    setShowJoinCodeModal(false);
+  }, []);
+
+  const handleOpenQrModalFromJoin = useCallback(() => {
+    setShowJoinCodeModal(false);
+    setShowQrModal(true);
+  }, []);
+
+  const handleCloseQrModal = useCallback(() => {
+    setShowQrModal(false);
+  }, []);
+
+  const handleSwitchQrToManualCode = useCallback(() => {
+    setShowQrModal(false);
+    setShowJoinCodeModal(true);
+  }, []);
+
+  const handleOpenJoinRequestFromModal = useCallback(() => {
+    setShowJoinCodeModal(false);
+    setShowQrModal(false);
+    setJoinConsent({
+      acceptedPrivacyPolicy: false,
+      acceptedTermsAndConditions: false,
+      acceptedDataSharing: false,
+    });
+    setShowJoinConsentModal(true);
+  }, []);
+
+  const handleCloseJoinConsentModal = useCallback(() => {
+    if (!isRequestingJoin) setShowJoinConsentModal(false);
+  }, [isRequestingJoin]);
+
+  const handleToggleJoinConsent = useCallback((field: keyof ConsentSelection) => {
+    setJoinConsent((prev) => ({ ...prev, [field]: !prev[field] }));
+  }, []);
+
+  const handleSubmitJoinRequest = useCallback(async () => {
+    const targetClinicId = selectedClinic?.id ?? selectedDoctor?.clinicId;
+    if (!targetClinicId || isRequestingJoin) return;
+    setIsRequestingJoin(true);
+    const [, err] = await safeAwait(
+      joinClinic(patientId, { clinicId: targetClinicId, consent: joinConsent }, () => getTokenRef.current()),
+    );
+    setIsRequestingJoin(false);
+    if (err) {
+      dialog.alert(
+        'Join Request Failed',
+        err.message === 'OFFLINE_ERROR'
+          ? 'Please connect to the internet to submit a clinic join request.'
+          : err.message || 'Unable to submit join request right now.',
+      );
+      return;
+    }
+
+    setCapabilities((prev) =>
+      prev && prev.clinicId === targetClinicId
+        ? {
+            ...prev,
+            isUnlocked: false,
+            membershipStatus: 'Pending',
+          }
+        : prev,
+    );
+    setShowJoinConsentModal(false);
+    setCapabilitiesRefreshTick((prev) => prev + 1);
+    dialog.alert(
+      'Request Submitted',
+      `Your membership request for ${selectedClinic?.name || 'this clinic'} has been sent for staff approval.`,
+    );
+  }, [isRequestingJoin, joinConsent, patientId, selectedClinic?.id, selectedClinic?.name, selectedDoctor?.clinicId]);
+
+  const handleUnlockSelectedClinic = useCallback(
+    async (joinCode: string) => {
+      const targetClinicId = selectedClinic?.id ?? selectedDoctor?.clinicId;
+      if (!targetClinicId) return;
+
+      const unlocked = await unlockClinicAccess(
+        patientId,
+        targetClinicId,
+        joinCode,
+        () => getTokenRef.current(),
+      );
+
+      setClinics((prev) =>
+        prev.map((c) =>
+          c.id === targetClinicId
+            ? {
+                ...c,
+                isUnlocked: true,
+                isClinicOnline: unlocked.isClinicOnline ?? c.isClinicOnline,
+                supportsAppointments: unlocked.supportsAppointments ?? c.supportsAppointments,
+                supportsTeleconsult: unlocked.supportsTeleconsult ?? c.supportsTeleconsult,
+              }
+            : c,
+        ),
+      );
+      setCapabilities((prev) =>
+        prev && prev.clinicId === targetClinicId
+          ? {
+              ...prev,
+              isUnlocked: true,
+              membershipStatus: 'Active',
+              isOnlineBookingEnabled: unlocked.supportsAppointments ?? true,
+            }
+          : prev,
+      );
+
+      const [freshCatalog] = await safeAwait(
+        queryDirectorySearchCatalog(() => getTokenRef.current(), patientId, {
+          q: '',
+          category: 'all',
+          take: 200,
+        }),
+      );
+      if (freshCatalog?.data) {
+        const clinicsMap = new Map(freshCatalog.data.clinics.map((c) => [c.id, c]));
+        const doctorCountByClinic = new Map<string, number>();
+        for (const c of freshCatalog.data.clinics) {
+          doctorCountByClinic.set(c.id, getClinicDoctors(c.id, freshCatalog.data.doctors).length);
+        }
+        setClinics(
+          sortBookingClinics(
+            freshCatalog.data.clinics.map((c) =>
+              c.id === targetClinicId
+                ? {
+                    ...c,
+                    isUnlocked: true,
+                    isClinicOnline: unlocked.isClinicOnline ?? c.isClinicOnline,
+                    supportsAppointments: unlocked.supportsAppointments ?? c.supportsAppointments,
+                    supportsTeleconsult: unlocked.supportsTeleconsult ?? c.supportsTeleconsult,
+                  }
+                : c,
+            ),
+            'availability',
+            doctorCountByClinic,
+          ),
+        );
+        setDoctors(sortBookingDoctors(freshCatalog.data.doctors, 'availability', clinicsMap));
+        setServices(freshCatalog.data.services);
+      }
+
+      setCapabilitiesRefreshTick((prev) => prev + 1);
+      setSlotRefreshTick((prev) => prev + 1);
+    },
+    [patientId, selectedClinic?.id, selectedDoctor?.clinicId],
+  );
+
   const handleSelectLocationClinic = useCallback((clinic: DirectoryClinicDto) => {
+    if (capabilitiesClinicIdRef.current !== clinic.id) {
+      setCapabilities(null);
+      setIsLoadingCapabilities(true);
+    }
     setSelectedClinicId(clinic.id);
     setClinicAssignsProvider(false);
     setSelectedDoctorId(undefined);
@@ -544,7 +741,12 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
           ? selectedClinicId
           : undefined;
       const defAff = resolveDefaultAffiliation(doc, keepClinicId);
-      setSelectedClinicId(keepClinicId ?? defAff?.clinicId ?? doc.clinicId);
+      const targetClinicId = keepClinicId ?? defAff?.clinicId ?? doc.clinicId;
+      if (targetClinicId && capabilitiesClinicIdRef.current !== targetClinicId) {
+        setCapabilities(null);
+        setIsLoadingCapabilities(true);
+      }
+      setSelectedClinicId(targetClinicId);
     },
     [selectedClinicId],
   );
@@ -553,6 +755,10 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
     (clinicId?: string) => {
       const targetClinicId = clinicId ?? selectedClinic?.id ?? selectedClinicId;
       if (!targetClinicId) return;
+      if (capabilitiesClinicIdRef.current !== targetClinicId) {
+        setCapabilities(null);
+        setIsLoadingCapabilities(true);
+      }
       setSelectedClinicId(targetClinicId);
       setClinicAssignsProvider(true);
       setSelectedSlot(null);
@@ -565,6 +771,10 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
     if (doc) {
       setClinicAssignsProvider(false);
       setSelectedDoctorId(doc.id);
+    }
+    if (capabilitiesClinicIdRef.current !== clinicId) {
+      setCapabilities(null);
+      setIsLoadingCapabilities(true);
     }
     setSelectedClinicId(clinicId);
   }, []);
@@ -937,11 +1147,13 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
     isClinicAssigned,
     selectedService,
     capabilities,
+    isLoadingCapabilities,
     clinicPrivacyUrl,
     clinicTermsUrl,
     isBookingPaused,
     isClinicOffline,
     isMembershipRestricted: membershipRestriction.isRestricted,
+    isMembershipPending: membershipRestriction.membershipStatus === 'Pending',
     membershipRestriction,
     supportsTeleconsult,
     isQuotaBlocked,
@@ -975,6 +1187,21 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
     bookingReference,
     selectedSlotSummary,
     formattedCopay,
+    showJoinCodeModal,
+    showQrModal,
+    showJoinConsentModal,
+    isRequestingJoin,
+    joinConsent,
+    handleOpenJoinClinicModal,
+    handleCloseJoinCodeModal,
+    handleOpenQrModalFromJoin,
+    handleCloseQrModal,
+    handleSwitchQrToManualCode,
+    handleOpenJoinRequestFromModal,
+    handleCloseJoinConsentModal,
+    handleToggleJoinConsent,
+    handleSubmitJoinRequest,
+    handleUnlockSelectedClinic,
     handleBack,
     handleSelectLocationClinic,
     handleSelectDoctor,

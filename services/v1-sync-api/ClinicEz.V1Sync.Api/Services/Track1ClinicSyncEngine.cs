@@ -4476,13 +4476,13 @@ public sealed class Track1ClinicSyncEngine
                                     @id,@pid,@pname,@did,@dname,@sched,@dur,@endUtc,
                                     @status,'Regular',@svc,@reason,@notes,
                                     '[]','[]','None','[]',
-                                    false,false,@atype,'Exempt','Exempt',
+                                    false,false,@atype,'Postpaid','Pending',
                                     false,@cat,@actor,@uat,@actor,false,@tid,@cid
                                 ) ON CONFLICT ("Id") DO UPDATE SET
                                     "DoctorId"=EXCLUDED."DoctorId","DoctorName"=EXCLUDED."DoctorName",
                                     "ScheduledAt"=EXCLUDED."ScheduledAt","Status"=EXCLUDED."Status",
                                     "ServiceType"=EXCLUDED."ServiceType","AppointmentType"=EXCLUDED."AppointmentType",
-                                    "PaymentPolicy"='Exempt',"PaymentStatus"='Exempt',
+                                    "PaymentPolicy"='Postpaid',"PaymentStatus"='Pending',
                                     "Reason"=EXCLUDED."Reason","Notes"=EXCLUDED."Notes","UpdatedAt"=now(),"UpdatedBy"=@actor
                                 """);
                             aCmd.Parameters.AddWithValue("id", targetId);
