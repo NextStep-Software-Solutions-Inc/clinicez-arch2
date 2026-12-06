@@ -30,7 +30,7 @@ on:
 
 env:
   EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-  EAS_PROJECT_ID: ${{ secrets.EAS_PROJECT_ID_CLINIC_APP }}
+  EAS_PROJECT_ID: ${{ secrets.EAS_PROJECT_ID_CLINIC_APP || '031bb39b-fac2-413c-8e6b-a777f9acabdf' }}
 
 jobs:
   eas-build:

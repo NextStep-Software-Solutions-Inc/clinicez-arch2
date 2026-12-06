@@ -12,7 +12,7 @@ import * as crypto from 'node:crypto';
  * 2. Production: strictly scoped to release tags (clinic-app-v*) or explicit APP_VARIANT=production.
  * Dev client is strictly manual via workflow_dispatch (APP_VARIANT=development).
  */
-const EAS_PROJECT_ID = process.env.EAS_PROJECT_ID ?? '031bb39b-fac2-413c-8e6b-a777f9acabdf';
+const EAS_PROJECT_ID = process.env.EAS_PROJECT_ID?.trim() || '031bb39b-fac2-413c-8e6b-a777f9acabdf';
 const BASE_ID = 'com.nextstepsoftware.clinicez.clinic';
 const ALLOW_CLEARTEXT_LAN = (process.env.ALLOW_CLEARTEXT_LAN ?? 'true') !== 'false';
 
