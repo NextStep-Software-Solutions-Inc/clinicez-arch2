@@ -602,6 +602,11 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     const joinModalSrc = readAppFile('components/clinics/ClinicJoinCodeModal.tsx');
     expect(joinModalSrc).not.toContain('onRequestApproval');
     expect(joinModalSrc).not.toContain('Request Clinic Approval');
+    expect(joinModalSrc).not.toContain('GATED_CATALOG_STRINGS.modal.cancelButton');
+    expect(joinModalSrc).toContain('codeInputRow');
+    expect(joinModalSrc).toContain('<IconButton');
+    expect(joinModalSrc).toContain('tone="plain"');
+    expect(joinModalSrc).toContain('join-code-scan-qr-btn');
 
     const bookingFlowSrc = readAppFile('components/booking/useBookingFlow.ts');
     expect(bookingFlowSrc).not.toContain('showJoinConsentModal');
@@ -644,7 +649,5 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     expect(qrModalPolishSrc).toContain('footerInlineRow');
     expect(qrModalPolishSrc).toContain('Upload QR Image');
     expect(qrModalPolishSrc).toContain('Enter Join Code Manually');
-
-    expect(joinModalSrc).toContain('inlineSecondaryRow');
   });
 });
