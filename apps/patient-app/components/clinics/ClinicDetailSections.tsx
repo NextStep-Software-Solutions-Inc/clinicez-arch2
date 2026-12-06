@@ -50,7 +50,7 @@ export function resolveClinicBookingState(clinic: ClinicDetail) {
     !isLocked && !isOffline && clinic.supportsAppointments && !clinic.isOnlineBookingPaused,
   );
   const bookingStatusShort = isLocked
-    ? 'Invite Code'
+    ? 'Members Only'
     : isOffline
       ? 'Clinic Offline'
       : canBook
@@ -102,7 +102,7 @@ export function ClinicHeroCard({ clinic }: { clinic: ClinicDetail }) {
   const coverBadgeLabel = clinic.isJoined
     ? 'Registered'
     : clinic.membershipStatus === 'pending'
-      ? 'Pending'
+      ? 'Pending Verification'
       : clinic.membershipStatus === 'rejected'
         ? 'Declined'
         : clinic.isPublic
@@ -120,7 +120,7 @@ export function ClinicHeroCard({ clinic }: { clinic: ClinicDetail }) {
           : ('neutral' as const);
 
   const bookingBadgeLabel = isLocked
-    ? 'Invite Required'
+    ? 'Members Only'
     : isOffline
       ? 'Currently Offline'
       : canBook
@@ -692,12 +692,14 @@ export function ClinicAccessActionCard({
   const statusLabel = clinic.isJoined
     ? 'Registered'
     : clinic.membershipStatus === 'pending'
-      ? 'Pending Approval'
+      ? 'Pending Verification'
       : clinic.membershipStatus === 'rejected'
         ? 'Declined'
-        : clinic.isPublic
-          ? 'Open Clinic'
-          : 'Private';
+        : clinic.isGated
+          ? 'Members Only'
+          : clinic.isPublic
+            ? 'Open Clinic'
+            : 'Private';
 
   const hasAddress = Boolean(clinic.address?.trim());
   const hasHours = Boolean(clinic.operatingHours?.trim());
@@ -717,12 +719,18 @@ export function ClinicAccessActionCard({
         {clinic.isJoined
           ? 'You are registered at this clinic.'
           : clinic.membershipStatus === 'pending'
-            ? 'Your registration request is awaiting clinic approval.'
+            ? clinic.isGated
+              ? 'Your join request was sent for clinic verification. You can request an appointment while staff verify your membership.'
+              : 'Your registration request is awaiting clinic verification.'
             : clinic.membershipStatus === 'rejected'
-              ? 'Your previous registration request was declined. You can register again.'
-              : clinic.isPublic
-                ? 'Book a visit directly or register at this clinic for faster check-ins.'
-                : 'Join a partner organization to book at this clinic.'}
+              ? clinic.isGated
+                ? 'Your previous join request was declined. Enter a valid join code or contact the clinic.'
+                : 'Your previous registration request was declined. You can register again.'
+              : clinic.isGated
+                ? 'Enter the clinic join code or scan the reception QR to send your membership request and book.'
+                : clinic.isPublic
+                  ? 'Book a visit directly or register at this clinic for faster check-ins.'
+                  : 'Join a partner organization to book at this clinic.'}
       </ThemedText>
 
       {hasAddress || hasHours ? (
@@ -773,17 +781,17 @@ export function ClinicAccessActionCard({
             ]}
           >
             <Badge
-              label={clinic.membershipStatus === 'pending' ? 'Approval Pending' : 'Invite Only'}
-              tone="warning"
+              label={clinic.membershipStatus === 'rejected' ? 'Declined' : 'Members Only'}
+              tone={clinic.membershipStatus === 'rejected' ? 'danger' : 'warning'}
               size="sm"
             />
             <ThemedText variant="smallBold" color="primaryText">
-              {clinic.membershipStatus === 'pending' ? 'Join Request Submitted' : 'Invite Code Needed'}
+              {clinic.membershipStatus === 'rejected' ? 'Membership Declined' : 'Members-Only Clinic'}
             </ThemedText>
             <ThemedText variant="caption" color="textSecondary">
-              {clinic.membershipStatus === 'pending'
-                ? 'Your join request is awaiting clinic approval. Enter a reception passcode anytime for instant access.'
-                : 'Enter your clinic join code, scan the reception QR, or request approval from this clinic.'}
+              {clinic.membershipStatus === 'rejected'
+                ? 'Your previous join request was declined. Enter a valid join code or scan the reception QR to submit a new request.'
+                : 'Enter your clinic join code or scan the reception QR to submit a membership request and book.'}
             </ThemedText>
           </View>
 
@@ -798,31 +806,28 @@ export function ClinicAccessActionCard({
               onPress={onEnterJoinCode}
             />
           ) : null}
-
-          {clinic.membershipStatus === 'pending' ? (
-            <Button
-              label={isCancelling ? 'Cancelling...' : 'Cancel join request'}
-              variant="dangerGhost"
-              size="md"
-              shape="pill"
-              fullWidth
-              loading={isCancelling}
-              onPress={onCancelRequest}
-            />
-          ) : (
-            <Button
-              label="Request Clinic Approval"
-              variant="outline"
-              size="md"
-              shape="pill"
-              icon="users"
-              fullWidth
-              onPress={onStartJoin}
-            />
-          )}
         </View>
       ) : (
         <View style={{ gap: spacing.sm }}>
+          {clinic.isGated && clinic.membershipStatus === 'pending' ? (
+            <View
+              style={[
+                styles.lockedBanner,
+                {
+                  backgroundColor: colors.warningBg,
+                  borderRadius: radii.md,
+                  padding: spacing.md,
+                  gap: spacing.xs,
+                },
+              ]}
+            >
+              <Badge label="Pending Verification" tone="warning" size="sm" />
+              <ThemedText variant="caption" color="textSecondary">
+                Your join request was sent for staff verification. You can request an appointment while they review your membership.
+              </ThemedText>
+            </View>
+          ) : null}
+
           {canBook ? (
             <Button
               label="Book Appointment"
@@ -852,7 +857,7 @@ export function ClinicAccessActionCard({
             />
           ) : null}
 
-          {!clinic.isJoined && clinic.membershipStatus !== 'pending' ? (
+          {!clinic.isGated && !clinic.isJoined && clinic.membershipStatus !== 'pending' ? (
             <Button
               label="Register"
               variant="outline"
@@ -863,7 +868,7 @@ export function ClinicAccessActionCard({
             />
           ) : clinic.membershipStatus === 'pending' ? (
             <Button
-              label={isCancelling ? 'Cancelling...' : 'Cancel registration'}
+              label={isCancelling ? 'Cancelling...' : clinic.isGated ? 'Cancel join request' : 'Cancel registration'}
               variant="dangerGhost"
               size="md"
               shape="pill"

@@ -200,6 +200,11 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
         if (!string.IsNullOrWhiteSpace(request.EmergencyContactRelationship) && !customFields.ContainsKey("emergency_contact_relationship"))
             customFields["emergency_contact_relationship"] = request.EmergencyContactRelationship.Trim();
 
+        var parsedVerification = Enum.TryParse<PatientVerificationStatus>(request.VerificationStatus, true, out var vs) ? vs : PatientVerificationStatus.Verified;
+        var createdNow = DateTime.UtcNow;
+        var staffDisplayActor = !string.IsNullOrWhiteSpace(_clinicContext.StaffName)
+            ? _clinicContext.StaffName!.Trim()
+            : _clinicContext.StaffId?.ToString() ?? "ClinicStaff";
         var patient = new Patient
         {
             Id = Guid.NewGuid(),
@@ -229,8 +234,11 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
             EmergencyContactNumber = NullIfWhiteSpace(request.EmergencyContactPhone),
             EmergencyContactRelationship = NullIfWhiteSpace(request.EmergencyContactRelationship),
             CustomFields = customFields,
-            VerificationStatus = Enum.TryParse<PatientVerificationStatus>(request.VerificationStatus, true, out var vs) ? vs : PatientVerificationStatus.Verified,
-            CreatedAt = DateTime.UtcNow,
+            VerificationStatus = parsedVerification,
+            VerifiedAt = parsedVerification == PatientVerificationStatus.Verified ? createdNow : null,
+            VerifiedByStaffId = parsedVerification == PatientVerificationStatus.Verified ? _clinicContext.StaffId : null,
+            VerifiedByStaffName = parsedVerification == PatientVerificationStatus.Verified ? staffDisplayActor : null,
+            CreatedAt = createdNow,
             CreatedBy = _clinicContext.StaffId?.ToString() ?? "ClinicStaff"
         };
         var effectiveCloudPatientId = request.CloudPatientId ?? request.SyncPatientId;
@@ -774,7 +782,10 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
             Guardians: guardiansDto,
             StructuredAllergies: structuredAllergiesDto,
             UpdatedAt: p.UpdatedAt ?? p.CreatedAt,
-            AvatarUrl: Queries.PatientAvatarUrlResolver.Resolve(p));
+            AvatarUrl: Queries.PatientAvatarUrlResolver.Resolve(p),
+            VerifiedAt: p.VerifiedAt,
+            VerifiedByStaffId: p.VerifiedByStaffId,
+            VerifiedByStaffName: p.VerifiedByStaffName);
     }
 
     public static List<PatientAddressDto>? MapAddresses(IEnumerable<PatientAddress>? addresses)

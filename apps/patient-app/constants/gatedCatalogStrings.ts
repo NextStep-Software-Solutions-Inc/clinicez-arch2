@@ -6,17 +6,17 @@ export const GATED_CATALOG_STRINGS = {
   lockedCard: {
     badge: 'Members Only',
     title: 'Join to view services & book',
-    description: 'This is a members-only clinic. Enter your clinic join code or scan the front desk QR to view services and book appointments.',
+    description: 'This is a members-only clinic. Enter your clinic join code or scan the front desk QR to submit your membership request, view services, and book appointments.',
     reassurance: '',
     enterCodeCta: 'Enter Join Code',
     scanQrCta: 'Scan Reception QR',
     joinOrgCtaPrefix: 'Join ',
     partnerOrgCtaFallback: 'Join Partner Organization',
-    emptyGuidance: 'Ask the clinic front desk for a join code or QR placard to unlock access.',
+    emptyGuidance: 'Ask the clinic front desk for a join code or QR placard to request membership and access.',
   },
   modal: {
     title: 'Unlock Clinic Access',
-    subtitle: 'Enter the front desk join passcode to unlock services and booking.',
+    subtitle: 'Enter the front desk join passcode to send a membership verification request and access services and booking.',
     subtitlePrefix: 'Enter the join passcode from the front desk placard at ',
     subtitleSuffix: ' to unlock clinical services and doctor bookings.',
     inputAccessibilityLabel: 'Clinic join code input',
@@ -50,6 +50,6 @@ export const GATED_CATALOG_STRINGS = {
     publicBadge: 'Public',
     privateBadge: 'Private',
     joinedBadge: 'Joined',
-    pendingBadge: 'Pending Approval',
+    pendingBadge: 'Pending Verification',
   },
 } as const;

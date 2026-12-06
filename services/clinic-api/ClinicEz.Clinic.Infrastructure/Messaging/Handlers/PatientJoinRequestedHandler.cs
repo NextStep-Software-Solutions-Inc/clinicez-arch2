@@ -308,6 +308,38 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
 
         await _dbContext.Patients.AddAsync(clinicPatient, ct);
 
+        var joinSourceId = clinicPatient.Id.ToString();
+        var joinNotifExists = await _dbContext.StaffNotifications
+            .IgnoreQueryFilters()
+            .AnyAsync(n =>
+                n.ClinicId == clinic.ClinicId &&
+                n.SourceType == "PatientJoin" &&
+                n.SourceId == joinSourceId,
+                ct);
+
+        if (!joinNotifExists)
+        {
+            await _dbContext.StaffNotifications.AddAsync(new StaffNotification
+            {
+                Id = Guid.NewGuid(),
+                TenantId = clinic.TenantId,
+                ClinicId = clinic.ClinicId,
+                RecipientStaffId = null,
+                RecipientRole = null,
+                Title = $"Verification Required: {fullPatientName}",
+                Body = $"{fullPatientName} self-registered via reception link/QR ({queueNumber}) and requires staff verification.",
+                Category = StaffNotificationCategory.Queue,
+                Urgency = NotificationUrgency.Urgent,
+                ActionRoute = "Patients",
+                ActionParamsJson = $"{{\"patientId\":\"{clinicPatient.Id}\",\"verificationFilter\":\"PendingVerification\"}}",
+                SourceType = "PatientJoin",
+                SourceId = joinSourceId,
+                IsRead = false,
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = "System:PatientJoin"
+            }, ct);
+        }
+
         const int maxAttempts = 3;
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {

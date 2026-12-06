@@ -10,12 +10,11 @@ import { dialog } from '../../utils/dialog';
 import {
   createBookingDraftOnline,
   getClinicDetail,
-  joinClinic,
   saveBookingDraft,
   submitBookingDraftOnline,
   unlockClinicAccess,
 } from '../../services/discovery/discoveryService';
-import type { ConsentSelection, ShareableFieldKey } from '../../services/discovery/types';
+import type { ShareableFieldKey } from '../../services/discovery/types';
 import { fetchAvailableSlots } from '../../services/appointments/appointmentsService';
 import {
   filterOpenFutureSlots,
@@ -112,13 +111,6 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
   const [clinicTermsUrl, setClinicTermsUrl] = useState<string | null>(null);
   const [showJoinCodeModal, setShowJoinCodeModal] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
-  const [showJoinConsentModal, setShowJoinConsentModal] = useState(false);
-  const [isRequestingJoin, setIsRequestingJoin] = useState(false);
-  const [joinConsent, setJoinConsent] = useState<ConsentSelection>({
-    acceptedPrivacyPolicy: false,
-    acceptedTermsAndConditions: false,
-    acceptedDataSharing: false,
-  });
 
   useEffect(() => {
     let active = true;
@@ -588,60 +580,6 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
     setShowJoinCodeModal(true);
   }, []);
 
-  const handleOpenJoinRequestFromModal = useCallback(() => {
-    setShowJoinCodeModal(false);
-    setShowQrModal(false);
-    setJoinConsent({
-      acceptedPrivacyPolicy: false,
-      acceptedTermsAndConditions: false,
-      acceptedDataSharing: false,
-    });
-    setShowJoinConsentModal(true);
-  }, []);
-
-  const handleCloseJoinConsentModal = useCallback(() => {
-    if (!isRequestingJoin) setShowJoinConsentModal(false);
-  }, [isRequestingJoin]);
-
-  const handleToggleJoinConsent = useCallback((field: keyof ConsentSelection) => {
-    setJoinConsent((prev) => ({ ...prev, [field]: !prev[field] }));
-  }, []);
-
-  const handleSubmitJoinRequest = useCallback(async () => {
-    const targetClinicId = selectedClinic?.id ?? selectedDoctor?.clinicId;
-    if (!targetClinicId || isRequestingJoin) return;
-    setIsRequestingJoin(true);
-    const [, err] = await safeAwait(
-      joinClinic(patientId, { clinicId: targetClinicId, consent: joinConsent }, () => getTokenRef.current()),
-    );
-    setIsRequestingJoin(false);
-    if (err) {
-      dialog.alert(
-        'Join Request Failed',
-        err.message === 'OFFLINE_ERROR'
-          ? 'Please connect to the internet to submit a clinic join request.'
-          : err.message || 'Unable to submit join request right now.',
-      );
-      return;
-    }
-
-    setCapabilities((prev) =>
-      prev && prev.clinicId === targetClinicId
-        ? {
-            ...prev,
-            isUnlocked: false,
-            membershipStatus: 'Pending',
-          }
-        : prev,
-    );
-    setShowJoinConsentModal(false);
-    setCapabilitiesRefreshTick((prev) => prev + 1);
-    dialog.alert(
-      'Request Submitted',
-      `Your membership request for ${selectedClinic?.name || 'this clinic'} has been sent for staff approval.`,
-    );
-  }, [isRequestingJoin, joinConsent, patientId, selectedClinic?.id, selectedClinic?.name, selectedDoctor?.clinicId]);
-
   const handleUnlockSelectedClinic = useCallback(
     async (joinCode: string) => {
       const targetClinicId = selectedClinic?.id ?? selectedDoctor?.clinicId;
@@ -653,6 +591,8 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
         joinCode,
         () => getTokenRef.current(),
       );
+      const nextMembershipStatus =
+        unlocked.membershipStatus === 'active' ? 'Active' : 'Pending';
 
       setClinics((prev) =>
         prev.map((c) =>
@@ -660,6 +600,7 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
             ? {
                 ...c,
                 isUnlocked: true,
+                membershipStatus: unlocked.membershipStatus,
                 isClinicOnline: unlocked.isClinicOnline ?? c.isClinicOnline,
                 supportsAppointments: unlocked.supportsAppointments ?? c.supportsAppointments,
                 supportsTeleconsult: unlocked.supportsTeleconsult ?? c.supportsTeleconsult,
@@ -672,7 +613,7 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
           ? {
               ...prev,
               isUnlocked: true,
-              membershipStatus: 'Active',
+              membershipStatus: nextMembershipStatus,
               isOnlineBookingEnabled: unlocked.supportsAppointments ?? true,
             }
           : prev,
@@ -1189,18 +1130,11 @@ export function useBookingFlow(routeParams: BookingRouteParams) {
     formattedCopay,
     showJoinCodeModal,
     showQrModal,
-    showJoinConsentModal,
-    isRequestingJoin,
-    joinConsent,
     handleOpenJoinClinicModal,
     handleCloseJoinCodeModal,
     handleOpenQrModalFromJoin,
     handleCloseQrModal,
     handleSwitchQrToManualCode,
-    handleOpenJoinRequestFromModal,
-    handleCloseJoinConsentModal,
-    handleToggleJoinConsent,
-    handleSubmitJoinRequest,
     handleUnlockSelectedClinic,
     handleBack,
     handleSelectLocationClinic,

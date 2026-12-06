@@ -187,7 +187,7 @@ public sealed class GetClinicDetailQueryHandlerTests
                 Id = Guid.NewGuid(),
                 PatientId = patientId,
                 ClinicId = clinicId,
-                Status = ClinicMembershipStatus.Pending // Pending is not Active
+                Status = ClinicMembershipStatus.Rejected
             });
 
         var result = await CreateHandler().Handle(new GetClinicDetailQuery(clinicId, ForPatientId: patientId), CancellationToken.None);
@@ -196,6 +196,32 @@ public sealed class GetClinicDetailQueryHandlerTests
         result!.IsGated.Should().BeTrue();
         result.IsUnlocked.Should().BeFalse();
         result.Services.Should().BeEmpty();
+        result.MembershipStatus.Should().Be("Rejected");
+    }
+
+    [Fact]
+    public async Task Handle_WhenClinicGatedAndPendingMembership_UnlocksServicesForImmediateBooking()
+    {
+        var clinicId = Guid.NewGuid();
+        var patientId = Guid.NewGuid();
+        var clinic = CreateSampleClinic(clinicId, isGated: true);
+
+        _clinicRepo.GetByIdAsync(clinicId, Arg.Any<CancellationToken>()).Returns(clinic);
+        _membershipRepo.GetByPatientAndClinicAsync(patientId, clinicId, Arg.Any<CancellationToken>())
+            .Returns(new ClinicMembership
+            {
+                Id = Guid.NewGuid(),
+                PatientId = patientId,
+                ClinicId = clinicId,
+                Status = ClinicMembershipStatus.Pending
+            });
+
+        var result = await CreateHandler().Handle(new GetClinicDetailQuery(clinicId, ForPatientId: patientId), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.IsGated.Should().BeTrue();
+        result.IsUnlocked.Should().BeTrue();
+        result.Services.Should().HaveCount(2);
         result.MembershipStatus.Should().Be("Pending");
     }
 }

@@ -39,7 +39,8 @@ public sealed class DirectoryCatalogSearchService(
 
             joinedClinicIds = (await db.ClinicMemberships
                 .AsNoTracking()
-                .Where(m => m.PatientId == patientId.Value && m.Status == ClinicMembershipStatus.Active)
+                .Where(m => m.PatientId == patientId.Value &&
+                            (m.Status == ClinicMembershipStatus.Active || m.Status == ClinicMembershipStatus.Pending))
                 .Select(m => m.ClinicId)
                 .ToListAsync(ct)).ToHashSet();
 
@@ -339,7 +340,8 @@ public sealed class DirectoryCatalogSearchService(
 
             joinedClinicIds = (await db.ClinicMemberships
                 .AsNoTracking()
-                .Where(m => m.PatientId == patientId.Value && m.Status == ClinicMembershipStatus.Active)
+                .Where(m => m.PatientId == patientId.Value &&
+                            (m.Status == ClinicMembershipStatus.Active || m.Status == ClinicMembershipStatus.Pending))
                 .Select(m => m.ClinicId)
                 .ToListAsync(ct)).ToHashSet();
 

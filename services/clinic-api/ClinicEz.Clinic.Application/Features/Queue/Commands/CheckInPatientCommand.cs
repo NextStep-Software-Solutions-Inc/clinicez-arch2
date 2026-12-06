@@ -11,6 +11,7 @@ using ClinicEz.Clinic.Application.Features.Queue.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
+using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Workspace;
 using FluentValidation;
@@ -149,6 +150,26 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
             }
         }
 
+        Patient? patient = null;
+        if (_patientRepository != null)
+        {
+            patient = await _patientRepository.Query(p =>
+                    p.Id == request.PatientId &&
+                    p.ClinicId == _clinicContext.ClinicId &&
+                    !p.IsDeleted,
+                    ignoreQueryFilters: true)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (patient != null &&
+                (patient.VerificationStatus == PatientVerificationStatus.PendingVerification ||
+                 patient.VerificationStatus == PatientVerificationStatus.Rejected))
+            {
+                throw new ConflictException(
+                    $"Patient '{request.PatientName}' has verification status '{patient.VerificationStatus}'. Verify the patient's identity before checking them in.");
+            }
+        }
+
         // Sequence number generation for today in this clinic matching SeriesPrefix
         string seriesPrefix;
         if (!string.IsNullOrWhiteSpace(request.SeriesPrefix))
@@ -158,20 +179,7 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
         }
         else
         {
-            var isSeniorOrPwd = false;
-            if (_patientRepository != null)
-            {
-                var patient = await _patientRepository.Query(p =>
-                    p.Id == request.PatientId &&
-                    p.ClinicId == _clinicContext.ClinicId)
-                    .FirstOrDefaultAsync(cancellationToken);
-
-                if (patient != null)
-                {
-                    isSeniorOrPwd = PatientPriorityHelper.IsSeniorOrPwd(patient, today);
-                }
-            }
-
+            var isSeniorOrPwd = patient != null && PatientPriorityHelper.IsSeniorOrPwd(patient, today);
             seriesPrefix = isSeniorOrPwd ? "SQ" : "Q";
         }
 

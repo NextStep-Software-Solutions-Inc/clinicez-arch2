@@ -119,15 +119,28 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     expect(locked.isRestricted).toBe(true);
     expect(locked.reason).toContain('not a member yet');
 
-    const pending = resolveMembershipRestriction(gatedClinic, {
+    const rejected = resolveMembershipRestriction(gatedClinic, {
       ...baseCapabilities,
       isGated: true,
       isUnlocked: false,
-      membershipStatus: 'Pending',
+      membershipStatus: 'Rejected',
     });
-    expect(pending.isRestricted).toBe(true);
+    expect(rejected.isRestricted).toBe(true);
+    expect(rejected.membershipStatus).toBe('Rejected');
+    expect(rejected.reason).toContain('declined');
+
+    const pending = resolveMembershipRestriction(
+      { ...gatedClinic, isUnlocked: true },
+      {
+        ...baseCapabilities,
+        isGated: true,
+        isUnlocked: true,
+        membershipStatus: 'Pending',
+      },
+    );
+    expect(pending.isRestricted).toBe(false);
     expect(pending.membershipStatus).toBe('Pending');
-    expect(pending.reason).toContain('pending approval');
+    expect(pending.reason).toBeNull();
   });
 
   test('3. Hardcoded Step 3 Reason for Visit options exclude Urgent Care Visit', () => {
@@ -209,7 +222,8 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     expect(footer.includes('isClinicOffline')).toBe(true);
     expect(footer.includes('isMembershipRestricted')).toBe(true);
     expect(footer.includes('Join Clinic')).toBe(true);
-    expect(footer.includes('Approval Pending')).toBe(true);
+    expect(footer.includes('Approval Pending')).toBe(false);
+    expect(footer.includes('Enter a valid clinic join code')).toBe(true);
     expect(footer.includes('onRequestJoinClinic')).toBe(true);
     expect(footer.includes('booking-footer-join-clinic-btn')).toBe(true);
 
@@ -226,6 +240,8 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     for (const screenSrc of [draftNative, draftWeb]) {
       expect(screenSrc.includes('<ClinicJoinCodeModal')).toBe(true);
       expect(screenSrc.includes('<ClinicReceptionQrModal')).toBe(true);
+      expect(screenSrc.includes('<ClinicJoinConsentModal')).toBe(false);
+      expect(screenSrc.includes('onRequestApproval')).toBe(false);
     }
   });
 
@@ -562,42 +578,44 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     ]);
   });
 
-  test('15. Member-only clinic join request flow is wired across discovery, ClinicDetails, BookingDraft, and Reschedule uses medium typography', () => {
+  test('15. Member-only clinic join code & QR workflow replaces Request Clinic Approval and supports immediate booking while Pending Verification', () => {
     const discoverySrc = readAppFile('services/discovery/discoveryService.ts');
-    expect(discoverySrc).toContain('if (!clinic.isPublic && !clinic.isGated)');
+    expect(discoverySrc).toContain('refreshed.membershipStatus = resolvedStatus');
+    expect(discoverySrc).toContain("refreshed.isJoined = resolvedStatus === 'active'");
 
     const lockedCardSrc = readAppFile('components/clinics/GatedServiceCatalogLockedCard.tsx');
-    expect(lockedCardSrc).toContain('onRequestJoin');
+    expect(lockedCardSrc).not.toContain('Request Clinic Approval');
+    expect(lockedCardSrc).not.toContain('onRequestJoin');
+    expect(lockedCardSrc).not.toContain('Invite Required');
     expect(lockedCardSrc).toContain('onCancelRequest');
     expect(lockedCardSrc).toContain('isCancelling');
-    expect(lockedCardSrc).toContain('Request Clinic Approval');
-    expect(lockedCardSrc).toContain('Join request pending clinic approval');
+    expect(lockedCardSrc).toContain('Join request pending clinic verification');
 
     const sectionsSrc = readAppFile('components/clinics/ClinicDetailSections.tsx');
+    expect(sectionsSrc).not.toContain('Request Clinic Approval');
+    expect(sectionsSrc).not.toContain('Invite Required');
+    expect(sectionsSrc).not.toContain('Invite Only');
     expect(sectionsSrc).toContain('onEnterJoinCode');
-    expect(sectionsSrc).toContain('Request Clinic Approval');
-    expect(sectionsSrc).toContain('Join Request Submitted');
-    expect(sectionsSrc).toContain('Cancel join request');
+    expect(sectionsSrc).toContain('Pending Verification');
+    expect(sectionsSrc).toContain('Cancel join');
 
     const joinModalSrc = readAppFile('components/clinics/ClinicJoinCodeModal.tsx');
-    expect(joinModalSrc).toContain('onRequestApproval');
-    expect(joinModalSrc).toContain('Request Clinic Approval');
+    expect(joinModalSrc).not.toContain('onRequestApproval');
+    expect(joinModalSrc).not.toContain('Request Clinic Approval');
 
     const bookingFlowSrc = readAppFile('components/booking/useBookingFlow.ts');
-    expect(bookingFlowSrc).toContain('showJoinConsentModal');
-    expect(bookingFlowSrc).toContain('isMembershipPending');
-    expect(bookingFlowSrc).toContain('handleOpenJoinRequestFromModal');
-    expect(bookingFlowSrc).toContain('handleSubmitJoinRequest');
+    expect(bookingFlowSrc).not.toContain('showJoinConsentModal');
+    expect(bookingFlowSrc).not.toContain('handleOpenJoinRequestFromModal');
+    expect(bookingFlowSrc).not.toContain('handleSubmitJoinRequest');
 
     for (const draftPath of [
       'navigation/screens/BookingDraft.screen.tsx',
       'navigation/screens/BookingDraft.screen.web.tsx',
     ]) {
       const draftSrc = readAppFile(draftPath);
-      expect(draftSrc).toContain('<ClinicJoinConsentModal');
-      expect(draftSrc).toContain('flow.showJoinConsentModal');
-      expect(draftSrc).toContain('flow.clinicPrivacyUrl');
-      expect(draftSrc).toContain('flow.clinicTermsUrl');
+      expect(draftSrc).not.toContain('<ClinicJoinConsentModal');
+      expect(draftSrc).not.toContain('showJoinConsentModal');
+      expect(draftSrc).not.toContain('onRequestApproval');
     }
 
     for (const detailsPath of [
@@ -605,9 +623,11 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
       'navigation/screens/ClinicDetails.screen.web.tsx',
     ]) {
       const detailsSrc = readAppFile(detailsPath);
-      expect(detailsSrc).toContain('onRequestJoin');
-      expect(detailsSrc).toContain('onCancelRequest');
-      expect(detailsSrc).toContain('isCancelling');
+      expect(detailsSrc).not.toContain('Request Clinic Approval');
+      expect(detailsSrc).not.toContain('Invite Required');
+      expect(detailsSrc).not.toContain('Pending Approval');
+      expect(detailsSrc).toContain('Pending Verification');
+      expect(detailsSrc).toContain('Cancel join');
       expect(detailsSrc).toContain('onEnterJoinCode');
     }
 

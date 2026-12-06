@@ -79,6 +79,9 @@ public class Patient : ClinicScopedEntity
     /// Verification status: Verified, PendingVerification, Rejected, None
     /// </summary>
     public PatientVerificationStatus VerificationStatus { get; set; } = PatientVerificationStatus.Verified;
+    public DateTime? VerifiedAt { get; set; }
+    public Guid? VerifiedByStaffId { get; set; }
+    public string? VerifiedByStaffName { get; set; }
 
     public void LinkCloudAccount(Guid cloudPatientId, string? clinicEzId = null)
     {

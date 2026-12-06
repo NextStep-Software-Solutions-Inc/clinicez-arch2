@@ -545,6 +545,9 @@ public sealed class GetClinicPatientsQueryHandler : IRequestHandler<GetClinicPat
                 p.UpdatedAt,
                 p.CustomFields,
                 p.VerificationStatus,
+                p.VerifiedAt,
+                p.VerifiedByStaffId,
+                p.VerifiedByStaffName,
                 p.ClinicEzId,
                 p.LandlineNumber,
                 p.MaidenLastName,
@@ -763,7 +766,10 @@ public sealed class GetClinicPatientsQueryHandler : IRequestHandler<GetClinicPat
                 Guardians: p.Guardians.Count > 0 ? p.Guardians : null,
                 ActiveQueueTickets: activeTicketsList,
                 UpdatedAt: p.UpdatedAt ?? p.CreatedAt,
-                AvatarUrl: PatientAvatarUrlResolver.Resolve(p.Id, p.AvatarUrl, p.AvatarEncryptionAlgorithm, p.AvatarEncryptedHash));
+                AvatarUrl: PatientAvatarUrlResolver.Resolve(p.Id, p.AvatarUrl, p.AvatarEncryptionAlgorithm, p.AvatarEncryptedHash),
+                VerifiedAt: p.VerifiedAt,
+                VerifiedByStaffId: p.VerifiedByStaffId,
+                VerifiedByStaffName: p.VerifiedByStaffName);
         }).ToList().AsReadOnly();
     }
 }

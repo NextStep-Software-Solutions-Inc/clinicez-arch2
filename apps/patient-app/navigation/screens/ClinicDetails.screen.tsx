@@ -295,10 +295,17 @@ export default function ClinicDetailsScreen() {
       getTokenRef.current,
     );
     setClinic(updated);
-    dialog.alert(
-      'Clinic Unlocked',
-      `You now have full access to ${clinic.name}'s service catalog and appointment booking.`,
-    );
+    if (updated.membershipStatus === 'pending') {
+      dialog.alert(
+        'Join Request Submitted',
+        `Your join request has been sent to ${clinic.name} for staff verification. You can now view services and request an appointment while staff verify your membership.`,
+      );
+    } else {
+      dialog.alert(
+        'Clinic Unlocked',
+        `You now have full access to ${clinic.name}'s service catalog and appointment booking.`,
+      );
+    }
   };
 
   if (isLoading) {
@@ -342,19 +349,8 @@ export default function ClinicDetailsScreen() {
 
   const bottomBar = isLocked ? (
     <StickyBottomActionBar
-      summaryLabel={clinic.membershipStatus === 'pending' ? 'Join Request Pending' : 'Invite Code Needed'}
+      summaryLabel={clinic.membershipStatus === 'rejected' ? 'Membership Declined' : 'Members Only'}
       summaryValue={clinic.name}
-      secondaryAction={
-        clinic.membershipStatus !== 'pending' ? (
-          <Button
-            label="Request Join"
-            variant="outline"
-            size="md"
-            shape="pill"
-            onPress={startJoin}
-          />
-        ) : undefined
-      }
       primaryAction={
         <Button
           label="Enter Join Code"
@@ -367,16 +363,29 @@ export default function ClinicDetailsScreen() {
     />
   ) : canBook ? (
     <StickyBottomActionBar
-      summaryLabel={clinic.operatingHours || 'Online Booking Available'}
+      summaryLabel={
+        clinic.isGated && clinic.membershipStatus === 'pending'
+          ? 'Pending Verification'
+          : clinic.operatingHours || 'Online Booking Available'
+      }
       summaryValue={clinic.name}
       secondaryAction={
-        !clinic.isJoined && clinic.membershipStatus !== 'pending' ? (
+        !clinic.isGated && !clinic.isJoined && clinic.membershipStatus !== 'pending' ? (
           <Button
             label="Register"
             variant="outline"
             size="md"
             shape="pill"
             onPress={startJoin}
+          />
+        ) : clinic.isGated && clinic.membershipStatus === 'pending' ? (
+          <Button
+            label={isCancelling ? 'Cancelling...' : 'Cancel join'}
+            variant="dangerGhost"
+            size="md"
+            shape="pill"
+            loading={isCancelling}
+            onPress={handleCancelRequest}
           />
         ) : undefined
       }
@@ -413,7 +422,7 @@ export default function ClinicDetailsScreen() {
   ) : clinic.membershipStatus === 'pending' ? (
     <StickyBottomActionBar
       summaryLabel="Registration Request"
-      summaryValue="Pending Approval"
+      summaryValue="Pending Verification"
       primaryAction={
         <Button
           label={isCancelling ? 'Cancelling...' : 'Cancel request'}
@@ -475,7 +484,6 @@ export default function ClinicDetailsScreen() {
             clinic={clinic}
             onEnterJoinCode={() => setShowJoinCodeModal(true)}
             onScanQr={() => setShowQrModal(true)}
-            onRequestJoin={startJoin}
             onCancelRequest={handleCancelRequest}
             isCancelling={isCancelling}
             onJoinOrganization={(orgId) =>

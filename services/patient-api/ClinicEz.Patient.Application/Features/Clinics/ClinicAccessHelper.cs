@@ -53,7 +53,7 @@ public static class ClinicAccessHelper
             {
                 var membership = await membershipRepository.GetByPatientAndClinicAsync(patientId.Value, clinic.Id, ct);
                 membershipStatus = membership?.Status.ToString();
-                if (membership is { Status: ClinicMembershipStatus.Active })
+                if (membership is { Status: ClinicMembershipStatus.Active or ClinicMembershipStatus.Pending })
                 {
                     isUnlocked = true;
                 }
@@ -93,9 +93,9 @@ public static class ClinicAccessHelper
             nameof(ClinicMembershipStatus.Pending) =>
                 $"Your membership request at {clinic.Name} is still pending approval. You cannot view schedules or book appointments until an administrator approves your membership.",
             nameof(ClinicMembershipStatus.Rejected) =>
-                $"Your membership request at {clinic.Name} was declined. Please contact the clinic or enter a valid invite code to unlock scheduling.",
+                $"Your membership request at {clinic.Name} was declined. Please contact the clinic or enter a valid join code to unlock scheduling.",
             _ =>
-                $"{clinic.Name} is a members-only clinic. Please join this clinic (with a clinic invite code or through a linked organization) before viewing schedules or booking an appointment."
+                $"{clinic.Name} is a members-only clinic. Please join this clinic (with a clinic join code or through a linked organization) before viewing schedules or booking an appointment."
         };
 
         return new ClinicAccessEvaluation(

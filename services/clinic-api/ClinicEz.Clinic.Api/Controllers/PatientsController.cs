@@ -248,6 +248,19 @@ public sealed class PatientsController : ControllerBase
         return Ok(ApiResponse<PatientLinkRequestDto>.Success(result, "Patient link request rejected."));
     }
 
+    /// <summary>Staff explicitly verifies or declines a pending patient chart with dedicated audit metadata and member sync.</summary>
+    [HttpPost("{id:guid}/verify")]
+    [HasPermission(ClinicPermissions.PatientsWrite)]
+    public async Task<ActionResult<ApiResponse<ClinicPatientDto>>> VerifyPatient(
+        Guid id,
+        [FromBody] VerifyClinicPatientBody? body,
+        CancellationToken ct)
+    {
+        var approve = body?.Approve ?? true;
+        var result = await _sender.Send(new VerifyClinicPatientCommand(id, approve, body?.RejectionReason), ct);
+        return Ok(ApiResponse<ClinicPatientDto>.Success(result, approve ? "Patient record verified." : "Patient verification declined."));
+    }
+
     [HttpPut("{id:guid}")]
     [HasPermission(ClinicPermissions.PatientsWrite)]
     public async Task<ActionResult<ApiResponse<ClinicPatientDto>>> UpdatePatient(
@@ -831,6 +844,7 @@ public sealed record UpsertPhilHealthMembershipRequest(
 
 public sealed record ApprovePatientLinkBody(Guid? TargetPatientId = null);
 public sealed record RejectPatientLinkBody(string Reason);
+public sealed record VerifyClinicPatientBody(bool Approve = true, string? RejectionReason = null);
 
 public sealed record UpdatePatientRequest(
     string FirstName,

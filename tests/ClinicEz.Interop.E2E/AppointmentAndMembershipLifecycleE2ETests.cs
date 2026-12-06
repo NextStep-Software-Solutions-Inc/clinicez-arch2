@@ -72,8 +72,8 @@ namespace ClinicEz.Interop.E2E;
 /// 2. Multi-provider "Any Available Provider" unassigned draft -> clinic confirms with doctor & time assignment.
 /// 3. Per-clinic booking quota enforcement -> blocks when limit reached -> reopens after cancellation.
 /// 4. Teleconsultation direct admission under Prepaid policy without payment gating & PhilHealth YAKAP decoupling.
-/// 5. Members-only clinic permanent placard & join-code verification + UnlockClinicAccess booking enablement.
-/// 6. Members-only patient join request (JoinClinicCommand -> PatientLinkRequested) -> clinic approve (new chart) & decline -> Patient membership state.
+/// 5. Members-only clinic placard & join-code unlock -> Pending verification + immediate booking -> staff verification & Confirm guard -> audit trail preservation.
+/// 6. Members-only join code -> pending booking chart reuse on Clinic Approve & Decline -> Patient membership & booking lockout state.
 /// </summary>
 public sealed class AppointmentAndMembershipLifecycleE2ETests
 {
@@ -864,21 +864,36 @@ public sealed class AppointmentAndMembershipLifecycleE2ETests
             TermsAccepted: true)));
         await lockedBook.Should().ThrowAsync<ConflictException>();
 
+        // Codeless JoinClinicCommand on members-only clinic is rejected (must use join code or reception QR)
+        Func<Task> codelessJoin = () => world.Patient.SendAsync(
+            new JoinClinicCommand(patientId, facility.Id, true, true, true));
+        await codelessJoin.Should().ThrowAsync<ClinicEz.Shared.Exceptions.ValidationException>();
+
         // Wrong join code throws ValidationException
         Func<Task> wrongUnlock = () => world.Patient.SendAsync(
             new UnlockClinicAccessCommand(facility.Id, patientId, JoinCode: "WRONG-000"));
         await wrongUnlock.Should().ThrowAsync<ClinicEz.Shared.Exceptions.ValidationException>();
 
-        // 3. Valid join code (case-insensitive) unlocks -> Active membership -> booking succeeds
+        // 3. Valid join code (case-insensitive) unlocks service discovery & immediate booking while marking membership Pending
         var unlockResult = await world.Patient.SendAsync(
             new UnlockClinicAccessCommand(facility.Id, patientId, JoinCode: "summ-2026vip"));
         unlockResult.Success.Should().BeTrue();
         unlockResult.IsUnlocked.Should().BeTrue();
+        unlockResult.MembershipStatus.Should().Be("Pending");
+        await world.PumpAsync();
+
+        // PatientLinkRequested arrived at clinic with an urgent broadcast StaffNotification
+        var linkNotifications = await world.Clinic.DbAsync(db => db.StaffNotifications.IgnoreQueryFilters()
+            .Where(n => n.ClinicId == facility.Id && n.SourceType == "PatientLinkRequest")
+            .ToListAsync());
+        linkNotifications.Should().ContainSingle();
+        linkNotifications[0].Urgency.Should().Be(NotificationUrgency.Urgent);
+        linkNotifications[0].ActionRoute.Should().Be("Patients");
 
         var unlockedCaps = await world.PumpUntilAsync(
             world.Patient.SendAsync(new GetClinicBookingCapabilitiesQuery(facility.Id, doctorId, targetDate, patientId)));
         unlockedCaps.IsUnlocked.Should().BeTrue();
-        unlockedCaps.MembershipStatus.Should().Be("Active");
+        unlockedCaps.MembershipStatus.Should().Be("Pending");
         unlockedCaps.DoctorIsBookable.Should().BeTrue();
         unlockedCaps.CanBookAtClinic.Should().BeTrue();
 
@@ -899,6 +914,60 @@ public sealed class AppointmentAndMembershipLifecycleE2ETests
         var bookingRef = await world.PumpUntilAsync(
             world.Patient.SendAsync(new SubmitBookingDraftCommand(patientId, draftId, TermsAccepted: true)));
         bookingRef.Should().Be($"PENDING-{draftId:N}");
+        await world.PumpAsync();
+
+        // 3b. Clinic-side booking is held Pending until staff verify the PendingVerification patient
+        var pendingChart = await world.Clinic.DbAsync(db => db.Patients.IgnoreQueryFilters()
+            .SingleAsync(p => p.ClinicId == facility.Id && p.CloudPatientId == patientId));
+        pendingChart.VerificationStatus.Should().Be(PatientVerificationStatus.PendingVerification);
+        pendingChart.CreatedBy.Should().Be("System:PatientBookingEvent");
+
+        var pendingAppts = await world.Clinic.SendAsync(
+            facility.Tenant, facility.Id, new GetAppointmentsQuery(Status: ClinicEz.Clinic.Domain.Enums.AppointmentStatus.Pending));
+        var bookedAppt = pendingAppts.Should().ContainSingle(a => a.DraftId == draftId).Subject;
+        bookedAppt.PatientVerificationStatus.Should().Be("PendingVerification");
+
+        var apptVerifyNotifs = await world.Clinic.DbAsync(db => db.StaffNotifications.IgnoreQueryFilters()
+            .Where(n => n.ClinicId == facility.Id && n.SourceType == "AppointmentVerification")
+            .ToListAsync());
+        apptVerifyNotifs.Should().ContainSingle();
+        apptVerifyNotifs[0].Urgency.Should().Be(NotificationUrgency.Urgent);
+
+        Func<Task> confirmBeforeVerify = () => world.Clinic.SendAsync(
+            facility.Tenant, facility.Id, new ConfirmAppointmentCommand(bookedAppt.Id, doctorId));
+        await confirmBeforeVerify.Should().ThrowAsync<ConflictException>();
+
+        // Staff verifies the patient -> audit fields & CreatedBy preserved -> Confirm succeeds -> membership becomes Active
+        var verifierStaffId = Guid.NewGuid();
+        var editorStaffId = Guid.NewGuid();
+        var verifiedDto = await world.Clinic.SendAsync(
+            facility.Tenant, facility.Id, new VerifyClinicPatientCommand(pendingChart.Id, Approve: true), verifierStaffId);
+        verifiedDto.VerificationStatus.Should().Be("Verified");
+        verifiedDto.VerifiedAt.Should().NotBeNull();
+        verifiedDto.VerifiedByStaffId.Should().Be(verifierStaffId);
+        verifiedDto.VerifiedByStaffName.Should().NotBeNullOrWhiteSpace();
+        var verifierNameSnapshot = verifiedDto.VerifiedByStaffName;
+        var verifiedAtSnapshot = verifiedDto.VerifiedAt;
+
+        var confirmed = await world.Clinic.SendAsync(
+            facility.Tenant, facility.Id, new ConfirmAppointmentCommand(bookedAppt.Id, doctorId), verifierStaffId);
+        confirmed.Status.Should().Be(ClinicEz.Clinic.Domain.Enums.AppointmentStatus.Confirmed);
+
+        // Subsequent demographic edit by another staff member updates UpdatedBy without clobbering CreatedBy or Verified*
+        await world.Clinic.SendAsync(facility.Tenant, facility.Id, new UpdateClinicPatientCommand(
+            pendingChart.Id, pendingChart.FirstName, pendingChart.LastName, null, null,
+            pendingChart.DateOfBirth ?? new DateOnly(1990, 5, 14), "Female", "Single", "09178887766", pendingChart.Email), editorStaffId);
+        var afterEdit = await world.Clinic.DbAsync(db => db.Patients.IgnoreQueryFilters()
+            .SingleAsync(p => p.Id == pendingChart.Id));
+        afterEdit.CreatedBy.Should().Be("System:PatientBookingEvent");
+        afterEdit.VerifiedByStaffId.Should().Be(verifierStaffId);
+        afterEdit.VerifiedByStaffName.Should().Be(verifierNameSnapshot);
+        afterEdit.VerifiedAt.Should().Be(verifiedAtSnapshot);
+
+        await world.PumpAsync();
+        var activeMembership = await world.Patient.DbAsync(db => db.ClinicMemberships
+            .SingleAsync(m => m.ClinicId == facility.Id && m.PatientId == patientId));
+        activeMembership.Status.Should().Be(ClinicMembershipStatus.Active);
 
         // 4. Permanent placard self-intake envelope (Portal -> Hub -> Clinic) ingests walk-in intake via valid passcode
         var joinPayload = new PatientJoinRequestedPayload
@@ -925,9 +994,11 @@ public sealed class AppointmentAndMembershipLifecycleE2ETests
             .Should().ContainSingle().Which.Status.Should().Be(SendResult.Accepted);
         await world.PumpAsync();
 
-        (await world.Clinic.DbAsync(db => db.Patients.IgnoreQueryFilters()
-            .AnyAsync(p => p.ClinicId == facility.Id && p.FirstName == "Mateo" && p.LastName == "Villareal")))
-            .Should().BeTrue();
+        var placardPatient = await world.Clinic.DbAsync(db => db.Patients.IgnoreQueryFilters()
+            .SingleOrDefaultAsync(p => p.ClinicId == facility.Id && p.FirstName == "Mateo" && p.LastName == "Villareal"));
+        placardPatient.Should().NotBeNull();
+        placardPatient!.VerificationStatus.Should().Be(PatientVerificationStatus.PendingVerification);
+        placardPatient.CreatedBy.Should().Be("System:PatientJoin");
     }
 
     [Fact]
@@ -947,21 +1018,22 @@ public sealed class AppointmentAndMembershipLifecycleE2ETests
         var rejectedPatientId = await world.Patient.SeedPatientAsync("Dante", "Ocampo", "0917-333-4444");
         var targetDate = FutureClinicDate(2);
 
-        // 1. Both patients request to join members-only clinic without a join code
-        var membershipAId = await world.Patient.SendAsync(
-            new JoinClinicCommand(approvedPatientId, facility.Id, true, true, true));
-        var membershipBId = await world.Patient.SendAsync(
-            new JoinClinicCommand(rejectedPatientId, facility.Id, true, true, true));
+        // 1. Both patients unlock with the members-only join code -> Pending membership + PatientLinkRequested
+        var unlockA = await world.Patient.SendAsync(
+            new UnlockClinicAccessCommand(facility.Id, approvedPatientId, JoinCode: "EXEC-7777"));
+        var unlockB = await world.Patient.SendAsync(
+            new UnlockClinicAccessCommand(facility.Id, rejectedPatientId, JoinCode: "EXEC-7777"));
+        var membershipAId = unlockA.MembershipId!.Value;
+        var membershipBId = unlockB.MembershipId!.Value;
         await world.PumpAsync();
 
-        // Patient A is Pending and cannot book yet
+        // Patient A is Pending and can already view capabilities/services for immediate booking
         var pendingCaps = await world.PumpUntilAsync(
             world.Patient.SendAsync(new GetClinicBookingCapabilitiesQuery(facility.Id, doctorId, targetDate, approvedPatientId)));
         pendingCaps.IsGated.Should().BeTrue();
-        pendingCaps.IsUnlocked.Should().BeFalse();
+        pendingCaps.IsUnlocked.Should().BeTrue();
         pendingCaps.MembershipStatus.Should().Be("Pending");
-        pendingCaps.DoctorIsBookable.Should().BeFalse();
-        pendingCaps.Slots.Should().BeEmpty();
+        pendingCaps.DoctorIsBookable.Should().BeTrue();
 
         // 2. Clinic lists both pending join requests
         var pendingRequests = await world.Clinic.SendAsync(
@@ -987,6 +1059,8 @@ public sealed class AppointmentAndMembershipLifecycleE2ETests
             db.Patients.IgnoreQueryFilters().SingleAsync(p => p.Id == approveResult.MatchedPatientId!.Value));
         verifiedChartA.VerificationStatus.Should().Be(PatientVerificationStatus.Verified);
         verifiedChartA.CloudPatientId.Should().Be(approvedPatientId);
+        verifiedChartA.VerifiedByStaffName.Should().NotBeNullOrWhiteSpace();
+        verifiedChartA.VerifiedAt.Should().NotBeNull();
 
         var membershipA = await world.Patient.DbAsync(db => db.ClinicMemberships.SingleAsync(m => m.Id == membershipAId));
         membershipA.Status.Should().Be(ClinicMembershipStatus.Active);
@@ -1016,7 +1090,7 @@ public sealed class AppointmentAndMembershipLifecycleE2ETests
         (await world.PumpUntilAsync(world.Patient.SendAsync(new SubmitBookingDraftCommand(approvedPatientId, draftId, TermsAccepted: true))))
             .Should().Be($"PENDING-{draftId:N}");
 
-        // 5. Verify Patient B membership is Rejected and remains locked out
+        // 5. Verify Patient B membership is Rejected and locked out from booking
         var membershipB = await world.Patient.DbAsync(db => db.ClinicMemberships.SingleAsync(m => m.Id == membershipBId));
         membershipB.Status.Should().Be(ClinicMembershipStatus.Rejected);
 

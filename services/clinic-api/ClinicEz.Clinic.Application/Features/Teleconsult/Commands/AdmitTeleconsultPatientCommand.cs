@@ -35,6 +35,7 @@ public sealed record TeleconsultAdmissionResultDto(
 public sealed class AdmitTeleconsultPatientCommandHandler : IRequestHandler<AdmitTeleconsultPatientCommand, TeleconsultAdmissionResultDto>
 {
     private readonly IRepository<Appointment> _appointmentRepo;
+    private readonly IRepository<Patient>? _patientRepo;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IClinicContext _clinicContext;
     private readonly IInteropPublisher _publisher;
@@ -53,7 +54,7 @@ public sealed class AdmitTeleconsultPatientCommandHandler : IRequestHandler<Admi
         IFacilityLicenseValidator? licenseValidator = null)
     {
         _appointmentRepo = appointmentRepo;
-        _ = patientRepo;
+        _patientRepo = patientRepo;
         _ = auditRepo;
         _unitOfWork = unitOfWork;
         _clinicContext = clinicContext;
@@ -72,6 +73,23 @@ public sealed class AdmitTeleconsultPatientCommandHandler : IRequestHandler<Admi
         if (!appointment.IsTeleconsult)
         {
             throw new BadRequestException("Appointment is not a teleconsultation; teleconsult admission gate does not apply.");
+        }
+
+        if (_patientRepo != null)
+        {
+            var patient = await _patientRepo.Query(
+                    p => p.Id == appointment.PatientId && p.ClinicId == appointment.ClinicId && !p.IsDeleted,
+                    ignoreQueryFilters: true)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(ct);
+
+            if (patient != null &&
+                (patient.VerificationStatus == PatientVerificationStatus.PendingVerification ||
+                 patient.VerificationStatus == PatientVerificationStatus.Rejected))
+            {
+                throw new ConflictException(
+                    $"Patient verification status is '{patient.VerificationStatus}'. Verify the patient's identity before admitting to teleconsultation.");
+            }
         }
 
         if (_settingsRepo != null)

@@ -1111,6 +1111,7 @@ export interface AppointmentItem {
   emergencyOverrideReasonCode?: string | null;
   patientHasDateOfBirth?: boolean | null;
   isTimeSlotUnassigned?: boolean;
+  patientVerificationStatus?: 'Verified' | 'PendingVerification' | 'Rejected' | 'None' | string | null;
 }
 
 export interface ConfirmAppointmentRequest {
@@ -3091,6 +3092,9 @@ export interface PatientDemographics {
   patientCode?: string | null;
   clinicEzId?: string | null;
   verificationStatus?: string;
+  verifiedAt?: string | null;
+  verifiedByStaffId?: string | null;
+  verifiedByStaffName?: string | null;
   isSenior?: boolean;
   isPwd?: boolean;
   hasActiveCaseNo?: boolean;
@@ -3425,6 +3429,9 @@ export interface ClinicPatient {
   syncPatientId?: string;
   customFields?: Record<string, any>;
   verificationStatus?: string;
+  verifiedAt?: string | null;
+  verifiedByStaffId?: string | null;
+  verifiedByStaffName?: string | null;
   createdAt: string;
   updatedAt?: string | null;
   activeQueueTicket?: string | null;
@@ -5613,6 +5620,13 @@ export const clinicService = {
   async rejectPatientLinkRequest(id: string, reason: string) {
     return clinicApiClient.post<PatientLinkRequestDto>(`/patients/link-requests/${id}/reject`, {
       reason,
+    });
+  },
+
+  async verifyPatient(id: string, approve: boolean = true, rejectionReason?: string) {
+    return clinicApiClient.post<ClinicPatient>(`/patients/${id}/verify`, {
+      approve,
+      rejectionReason: rejectionReason ?? null,
     });
   },
 

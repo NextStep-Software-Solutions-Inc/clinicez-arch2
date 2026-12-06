@@ -176,9 +176,7 @@ function BookingStickyFooterComponent({
   const summaryValue =
     currentStep === 1
       ? isMembershipRestricted && hasStep1Selection
-        ? isMembershipPending
-          ? 'Membership pending clinic approval'
-          : 'Join this clinic first to unlock booking'
+        ? 'Enter a valid clinic join code to unlock booking'
         : isClinicOffline && hasStep1Selection
           ? 'Clinic currently offline'
           : bookingPaused && hasStep1Selection
@@ -186,17 +184,13 @@ function BookingStickyFooterComponent({
             : step1LocationLabel
       : currentStep === 2
         ? isMembershipRestricted
-          ? isMembershipPending
-            ? 'Membership pending clinic approval'
-            : 'Join this clinic first to unlock booking'
+          ? 'Enter a valid clinic join code to unlock booking'
           : isClinicOffline
             ? 'Clinic currently offline'
             : step2ProviderLabel
         : currentStep === 3
           ? isMembershipRestricted
-            ? isMembershipPending
-              ? 'Membership pending clinic approval'
-              : 'Join this clinic first to view schedules'
+            ? 'Enter a valid clinic join code to view schedules'
             : isClinicOffline
               ? 'Clinic currently offline'
               : bookingPaused
@@ -223,26 +217,20 @@ function BookingStickyFooterComponent({
       : currentStep === 1
         ? {
             label: isMembershipRestricted && hasStep1Selection
-              ? isMembershipPending
-                ? 'Approval Pending'
-                : 'Membership Required'
+              ? 'Membership Required'
               : isClinicOffline && hasStep1Selection
                 ? 'Clinic Offline'
                 : bookingPaused && hasStep1Selection
                   ? 'Booking Paused'
                   : 'Proceed to Provider',
             icon: undefined,
-            iconRight: (isMembershipRestricted && isMembershipPending && hasStep1Selection
-              ? 'clock'
-              : (bookingPaused || isMembershipRestricted || isClinicOffline) && hasStep1Selection
-                ? 'alert'
-                : 'arrowRight') as 'alert' | 'arrowRight' | 'clock',
+            iconRight: ((bookingPaused || isMembershipRestricted || isClinicOffline) && hasStep1Selection
+              ? 'alert'
+              : 'arrowRight') as 'alert' | 'arrowRight',
             disabled: step1Blocked,
             loading: false,
             accessibilityLabel: isMembershipRestricted && hasStep1Selection
-              ? isMembershipPending
-                ? 'Membership approval pending'
-                : 'Membership required before scheduling'
+              ? 'Membership required before scheduling'
               : isClinicOffline && hasStep1Selection
                 ? 'Selected clinic is currently offline'
                 : bookingPaused && hasStep1Selection
@@ -253,9 +241,7 @@ function BookingStickyFooterComponent({
         : currentStep === 2
           ? {
               label: isMembershipRestricted
-                ? isMembershipPending
-                  ? 'Approval Pending'
-                  : 'Membership Required'
+                ? 'Membership Required'
                 : isClinicOffline
                   ? 'Clinic Offline'
                   : bookingPaused && hasStep2Selection
@@ -264,17 +250,13 @@ function BookingStickyFooterComponent({
                       ? 'Proceed to Choose Date'
                       : 'Proceed to Choose Slot',
               icon: undefined,
-              iconRight: (isMembershipRestricted && isMembershipPending
-                ? 'clock'
-                : (bookingPaused || isMembershipRestricted || isClinicOffline) && hasStep2Selection
-                  ? 'alert'
-                  : 'arrowRight') as 'alert' | 'arrowRight' | 'clock',
+              iconRight: ((bookingPaused || isMembershipRestricted || isClinicOffline) && hasStep2Selection
+                ? 'alert'
+                : 'arrowRight') as 'alert' | 'arrowRight',
               disabled: step2Blocked,
               loading: false,
               accessibilityLabel: isMembershipRestricted
-                ? isMembershipPending
-                  ? 'Membership approval pending'
-                  : 'Membership required before scheduling'
+                ? 'Membership required before scheduling'
                 : isClinicOffline
                   ? 'Selected clinic is currently offline'
                   : bookingPaused && hasStep2Selection
@@ -287,26 +269,20 @@ function BookingStickyFooterComponent({
           : currentStep === 3
             ? {
                 label: isMembershipRestricted
-                  ? isMembershipPending
-                    ? 'Approval Pending'
-                    : 'Membership Required'
+                  ? 'Membership Required'
                   : isClinicOffline
                     ? 'Clinic Offline'
                     : bookingPaused
                       ? 'Booking Paused'
                       : 'Continue to Review & Confirm',
                 icon: undefined,
-                iconRight: (isMembershipRestricted && isMembershipPending
-                  ? 'clock'
-                  : bookingPaused || isMembershipRestricted || isClinicOffline
-                    ? 'alert'
-                    : 'arrowRight') as 'alert' | 'arrowRight' | 'clock',
+                iconRight: (bookingPaused || isMembershipRestricted || isClinicOffline
+                  ? 'alert'
+                  : 'arrowRight') as 'alert' | 'arrowRight',
                 disabled: step3Blocked,
                 loading: false,
                 accessibilityLabel: isMembershipRestricted
-                  ? isMembershipPending
-                    ? 'Membership approval pending'
-                    : 'Membership required before continuing'
+                  ? 'Membership required before continuing'
                   : isClinicOffline
                     ? 'Selected clinic is currently offline'
                     : bookingPaused
@@ -316,9 +292,7 @@ function BookingStickyFooterComponent({
               }
             : {
                 label: isMembershipRestricted
-                  ? isMembershipPending
-                    ? 'Approval Pending'
-                    : 'Membership Required'
+                  ? 'Membership Required'
                   : isClinicOffline
                     ? 'Clinic Offline'
                     : isQuotaBlocked
@@ -330,11 +304,9 @@ function BookingStickyFooterComponent({
                           : isClinicAssigned
                             ? 'Submit Request'
                             : 'Confirm & Book',
-                icon: (isMembershipRestricted && isMembershipPending
-                  ? 'clock'
-                  : bookingPaused || isMembershipRestricted || isClinicOffline || isQuotaBlocked
-                    ? 'alert'
-                    : 'lock') as 'alert' | 'clock' | 'lock',
+                icon: (bookingPaused || isMembershipRestricted || isClinicOffline || isQuotaBlocked
+                  ? 'alert'
+                  : 'lock') as 'alert' | 'lock',
                 iconRight: (!isSubmitting && !bookingPaused && !isMembershipRestricted && !isClinicOffline && !isQuotaBlocked && termsAccepted
                   ? 'arrowRight'
                   : undefined) as 'arrowRight' | undefined,

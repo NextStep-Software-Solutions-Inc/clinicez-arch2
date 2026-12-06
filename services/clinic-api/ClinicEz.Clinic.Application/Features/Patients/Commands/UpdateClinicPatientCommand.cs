@@ -59,6 +59,8 @@ public sealed class UpdateClinicPatientCommandHandler : IRequestHandler<UpdateCl
     private readonly IClinicContext? _clinicContext;
     private readonly IRepository<CustomFieldDefinition>? _customFieldRepo;
     private readonly IRepository<PatientAllergy>? _allergyRepo;
+    private readonly IRepository<PatientLinkRequest>? _linkRequestRepo;
+    private readonly IPatientLinkResolutionPublisher? _linkResolutionPublisher;
 
     public UpdateClinicPatientCommandHandler(
         IRepository<Patient> patientRepo,
@@ -66,7 +68,9 @@ public sealed class UpdateClinicPatientCommandHandler : IRequestHandler<UpdateCl
         IRepository<PatientMedicalHistory>? medicalRepo = null,
         IClinicContext? clinicContext = null,
         IRepository<CustomFieldDefinition>? customFieldRepo = null,
-        IRepository<PatientAllergy>? allergyRepo = null)
+        IRepository<PatientAllergy>? allergyRepo = null,
+        IRepository<PatientLinkRequest>? linkRequestRepo = null,
+        IPatientLinkResolutionPublisher? linkResolutionPublisher = null)
     {
         _patientRepo = patientRepo;
         _unitOfWork = unitOfWork;
@@ -74,6 +78,8 @@ public sealed class UpdateClinicPatientCommandHandler : IRequestHandler<UpdateCl
         _clinicContext = clinicContext;
         _customFieldRepo = customFieldRepo;
         _allergyRepo = allergyRepo;
+        _linkRequestRepo = linkRequestRepo;
+        _linkResolutionPublisher = linkResolutionPublisher;
     }
 
     public async Task<ClinicPatientDto> Handle(UpdateClinicPatientCommand request, CancellationToken ct)
@@ -195,7 +201,9 @@ public sealed class UpdateClinicPatientCommandHandler : IRequestHandler<UpdateCl
 
         var resolvedTenantId = patient.TenantId ?? _clinicContext?.TenantId ?? "default";
         var resolvedClinicId = patient.ClinicId != Guid.Empty ? patient.ClinicId : (_clinicContext?.ClinicId ?? Guid.Empty);
-        var resolvedActor = _clinicContext?.StaffId?.ToString() ?? "ClinicStaff";
+        var resolvedActor = !string.IsNullOrWhiteSpace(_clinicContext?.StaffName)
+            ? _clinicContext.StaffName!.Trim()
+            : _clinicContext?.StaffId?.ToString() ?? "ClinicStaff";
 
         patient.PhilHealthNumber = request.PhilHealthNumber?.Trim();
         if (patient.PhilHealthMembership != null)
@@ -233,9 +241,55 @@ public sealed class UpdateClinicPatientCommandHandler : IRequestHandler<UpdateCl
         }
         patient.CustomFields = nextCustomFields;
 
+        var previousVerificationStatus = patient.VerificationStatus;
         if (!string.IsNullOrWhiteSpace(request.VerificationStatus) && Enum.TryParse<PatientVerificationStatus>(request.VerificationStatus, true, out var vs))
         {
             patient.VerificationStatus = vs;
+            if (vs != previousVerificationStatus && (vs == PatientVerificationStatus.Verified || vs == PatientVerificationStatus.Rejected))
+            {
+                var verifiedNow = DateTime.UtcNow;
+                patient.VerifiedAt = verifiedNow;
+                patient.VerifiedByStaffId = _clinicContext?.StaffId;
+                patient.VerifiedByStaffName = resolvedActor;
+
+                var isApproved = vs == PatientVerificationStatus.Verified;
+                PatientLinkRequest? linkReq = null;
+                if (_linkRequestRepo != null && patient.CloudPatientId.HasValue && patient.CloudPatientId.Value != Guid.Empty)
+                {
+                    linkReq = await _linkRequestRepo.Query()
+                        .Where(r => !r.IsDeleted &&
+                                    r.ClinicId == patient.ClinicId &&
+                                    r.CloudPatientId == patient.CloudPatientId.Value &&
+                                    r.Status == PatientLinkRequestStatus.PendingReview)
+                        .OrderByDescending(r => r.RequestedAtUtc)
+                        .FirstOrDefaultAsync(ct);
+
+                    if (linkReq != null)
+                    {
+                        linkReq.Status = isApproved ? PatientLinkRequestStatus.Approved : PatientLinkRequestStatus.Rejected;
+                        linkReq.MatchedPatientId = isApproved ? patient.Id : null;
+                        linkReq.RejectionReason = isApproved ? null : "Declined during clinic patient verification.";
+                        linkReq.ReviewedByStaffId = _clinicContext?.StaffId;
+                        linkReq.ReviewedByStaffName = resolvedActor;
+                        linkReq.ReviewedAtUtc = verifiedNow;
+                        linkReq.UpdatedAt = verifiedNow;
+                        linkReq.UpdatedBy = resolvedActor;
+                    }
+                }
+
+                if (_linkResolutionPublisher != null && patient.CloudPatientId.HasValue && patient.CloudPatientId.Value != Guid.Empty)
+                {
+                    await _linkResolutionPublisher.PublishResolvedAsync(
+                        linkReq?.Id ?? patient.Id,
+                        patient.CloudPatientId.Value,
+                        linkReq?.ClinicEzId ?? patient.ClinicEzId ?? string.Empty,
+                        isApproved ? patient.Id : null,
+                        isApproved ? "Approved" : "Rejected",
+                        isApproved ? null : "Declined during clinic patient verification.",
+                        resolvedActor,
+                        ct);
+                }
+            }
         }
 
         if (request.StructuredAllergies != null)

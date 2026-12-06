@@ -134,6 +134,59 @@ public sealed class PatientLinkRequestedHandler : IInteropHandler<PatientLinkReq
         }
 
         await _dbContext.SaveChangesAsync(ct);
+
+        var linkSourceId = message.LinkRequestId.ToString();
+        var displayName = string.Join(" ", new[] { message.FirstName?.Trim(), message.LastName?.Trim() }
+            .Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (string.IsNullOrWhiteSpace(displayName))
+        {
+            displayName = !string.IsNullOrWhiteSpace(message.ClinicEzId) ? message.ClinicEzId.Trim() : "Patient";
+        }
+
+        var existingNotif = await _dbContext.StaffNotifications
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(n =>
+                n.ClinicId == clinic.ClinicId &&
+                n.SourceType == "PatientLinkRequest" &&
+                n.SourceId == linkSourceId,
+                ct);
+
+        if (existingNotif is not null)
+        {
+            existingNotif.IsDeleted = false;
+            existingNotif.DeletedAt = null;
+            existingNotif.DeletedBy = null;
+            existingNotif.Title = $"Verification Required: {displayName}";
+            existingNotif.Body = $"{displayName} entered your clinic join code and awaits staff verification.";
+            existingNotif.Urgency = NotificationUrgency.Urgent;
+            existingNotif.IsRead = false;
+            existingNotif.ReadAt = null;
+            existingNotif.CreatedAt = DateTime.UtcNow;
+        }
+        else
+        {
+            await _dbContext.StaffNotifications.AddAsync(new StaffNotification
+            {
+                Id = Guid.NewGuid(),
+                TenantId = clinic.TenantId,
+                ClinicId = clinic.ClinicId,
+                RecipientStaffId = null,
+                RecipientRole = null,
+                Title = $"Verification Required: {displayName}",
+                Body = $"{displayName} entered your clinic join code and awaits staff verification.",
+                Category = StaffNotificationCategory.System,
+                Urgency = NotificationUrgency.Urgent,
+                ActionRoute = "Patients",
+                ActionParamsJson = $"{{\"openJoinRequests\":true,\"linkRequestId\":\"{message.LinkRequestId}\"}}",
+                SourceType = "PatientLinkRequest",
+                SourceId = linkSourceId,
+                IsRead = false,
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = "System:PatientLinkRequested"
+            }, ct);
+        }
+
+        await _dbContext.SaveChangesAsync(ct);
         _logger.LogInformation(
             "[ClinicEz.Clinic] Persisted PatientLinkRequest {LinkRequestId} for clinic {ClinicId} with {Count} scored candidates.",
             message.LinkRequestId, clinic.ClinicId, candidates.Count);

@@ -13,7 +13,6 @@ export interface GatedServiceCatalogLockedCardProps {
   clinic: ClinicDetail;
   onEnterJoinCode: () => void;
   onScanQr?: () => void;
-  onRequestJoin?: () => void;
   onCancelRequest?: () => void;
   isCancelling?: boolean;
   onJoinOrganization?: (organizationId: string) => void;
@@ -24,7 +23,6 @@ export default function GatedServiceCatalogLockedCard({
   clinic,
   onEnterJoinCode,
   onScanQr,
-  onRequestJoin,
   onCancelRequest,
   isCancelling = false,
   onJoinOrganization,
@@ -141,10 +139,10 @@ export default function GatedServiceCatalogLockedCard({
             ]}
           >
             <ThemedText variant="captionBold" color="warningText">
-              Join request pending clinic approval
+              Join request pending clinic verification
             </ThemedText>
             <ThemedText variant="caption" color="textSecondary">
-              You can enter a reception join code now or wait for clinic staff to approve your request.
+              You can request appointments while clinic staff verify your membership.
             </ThemedText>
             {onCancelRequest ? (
               <Button
@@ -158,15 +156,6 @@ export default function GatedServiceCatalogLockedCard({
               />
             ) : null}
           </View>
-        ) : onRequestJoin ? (
-          <Button
-            variant="outline"
-            shape="pill"
-            label="Request Clinic Approval"
-            icon="users"
-            fullWidth
-            onPress={onRequestJoin}
-          />
         ) : null}
 
         {primaryOrg && onJoinOrganization ? (

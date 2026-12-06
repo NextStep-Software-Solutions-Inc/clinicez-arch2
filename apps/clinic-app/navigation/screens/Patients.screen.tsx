@@ -255,6 +255,9 @@ export type PatientsScreenProps = StaticScreenProps<
       openPatientId?: string;
       patientId?: string;
       openRegister?: boolean;
+      openJoinRequests?: boolean;
+      linkRequestId?: string;
+      verificationFilter?: string;
       tab?: ChartTab | string;
       openChartTab?: ChartTab | string;
       vitalsSection?: VitalsHistorySection | string;
@@ -286,6 +289,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const canImportPatient = usePermission(PERMISSIONS.patientsWrite);
   const routeParams = route?.params;
   const openRegister = parseBooleanRouteParam(routeParams?.openRegister);
+  const openJoinRequests = parseBooleanRouteParam(routeParams?.openJoinRequests);
   const rawOpenPatientId = routeParams?.openPatientId || routeParams?.patientId;
   const openPatientId =
     openRegister || rawOpenPatientId === 'quick-action-register'
@@ -701,7 +705,13 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   // Patient App join / chart linkage requests
   const [joinRequests, setJoinRequests] = useState<PatientLinkRequestDto[]>([]);
   const [joinRequestsLoading, setJoinRequestsLoading] = useState(false);
-  const [joinRequestsModalVisible, setJoinRequestsModalVisible] = useState(false);
+  const [joinRequestsModalVisible, setJoinRequestsModalVisible] = useState(openJoinRequests);
+
+  useEffect(() => {
+    if (openJoinRequests) {
+      setJoinRequestsModalVisible(true);
+    }
+  }, [openJoinRequests]);
   const PAGE_SIZE = 50;
   const [page, setPage] = useState<number>(1);
   const [hasMore, setHasMore] = useState<boolean>(true);

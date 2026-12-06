@@ -47,6 +47,7 @@ public sealed class PatientConfiguration : IEntityTypeConfiguration<Patient>
             entity.Property(e => e.Occupation).HasMaxLength(100);
             entity.Property(e => e.CivilStatus).HasMaxLength(50);
             entity.Property(e => e.VerificationStatus).HasMaxLength(50);
+            entity.Property(e => e.VerifiedByStaffName).HasMaxLength(150);
             entity.Property(e => e.BloodType).HasMaxLength(50);
             entity.Property(e => e.MaidenLastName).HasMaxLength(100);
             entity.Property(e => e.PreferredName).HasMaxLength(100);

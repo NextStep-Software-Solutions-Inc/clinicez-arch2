@@ -111,6 +111,24 @@ public sealed class ConfirmAppointmentCommandHandler : IRequestHandler<ConfirmAp
             throw new ConflictException($"Only pending appointments can be confirmed (current status: '{appointment.Status}').");
         }
 
+        Patient? patient = null;
+        if (_patientRepo != null)
+        {
+            patient = await _patientRepo.Query(
+                    p => p.Id == appointment.PatientId && p.ClinicId == appointment.ClinicId && !p.IsDeleted,
+                    ignoreQueryFilters: true)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(ct);
+
+            if (patient != null &&
+                (patient.VerificationStatus == PatientVerificationStatus.PendingVerification ||
+                 patient.VerificationStatus == PatientVerificationStatus.Rejected))
+            {
+                throw new ConflictException(
+                    $"Patient '{appointment.PatientName}' has verification status '{patient.VerificationStatus}'. Verify the patient's identity before confirming this appointment.");
+            }
+        }
+
         if (request.DoctorId is { } reqDoctorId && reqDoctorId != Guid.Empty)
         {
             if (_staffRepo != null)
@@ -270,6 +288,9 @@ public sealed class ConfirmAppointmentCommandHandler : IRequestHandler<ConfirmAp
             throw new ConflictException("The selected doctor already has another appointment during this time window.", ex);
         }
 
-        return AppointmentDto.From(appointment);
+        return AppointmentDto.From(
+            appointment,
+            patient?.DateOfBirth.HasValue,
+            patient?.VerificationStatus.ToString());
     }
 }

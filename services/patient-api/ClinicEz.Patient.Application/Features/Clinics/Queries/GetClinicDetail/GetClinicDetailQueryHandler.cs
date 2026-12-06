@@ -45,8 +45,8 @@ public sealed class GetClinicDetailQueryHandler
 
             if (isGated)
             {
-                // Check direct active membership
-                if (membership != null && membership.Status == ClinicMembershipStatus.Active)
+                // Check direct active or pending join-code membership (pending allows browsing/requesting while awaiting staff verification)
+                if (membership != null && (membership.Status == ClinicMembershipStatus.Active || membership.Status == ClinicMembershipStatus.Pending))
                 {
                     isUnlocked = true;
                 }

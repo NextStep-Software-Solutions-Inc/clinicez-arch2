@@ -31,7 +31,6 @@ export interface ClinicJoinCodeModalProps {
   onUnlock: (joinCode: string) => Promise<void>;
   onClose: () => void;
   onScanQr?: () => void;
-  onRequestApproval?: () => void;
   initialCode?: string;
 }
 
@@ -42,7 +41,6 @@ export default function ClinicJoinCodeModal({
   onUnlock,
   onClose,
   onScanQr,
-  onRequestApproval,
   initialCode = '',
 }: ClinicJoinCodeModalProps) {
   const { colors, radii, spacing, sizes, fontSizes, fonts } = useAppTheme();
@@ -144,19 +142,6 @@ export default function ClinicJoinCodeModal({
             onPress={() => handleUnlock()}
             fullWidth
           />
-
-          {onRequestApproval ? (
-            <Button
-              label="Request Clinic Approval"
-              variant="outline"
-              size={isCompact ? 'xs' : 'sm'}
-              shape="pill"
-              icon="users"
-              disabled={isUnlocking}
-              onPress={onRequestApproval}
-              fullWidth
-            />
-          ) : null}
 
           <View style={[styles.inlineSecondaryRow, { gap: spacing.xs }]}>
             <Button

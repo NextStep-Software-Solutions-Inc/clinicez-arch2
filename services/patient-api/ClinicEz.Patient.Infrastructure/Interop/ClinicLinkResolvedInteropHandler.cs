@@ -50,14 +50,18 @@ public sealed class ClinicLinkResolvedInteropHandler : IInteropHandler<ClinicLin
         var membership = await _dbContext.ClinicMemberships
             .FirstOrDefaultAsync(m => !m.IsDeleted && m.PatientId == message.PatientId && m.ClinicId == message.ClinicId, ct);
 
+        var transitionedToActive = false;
+
         if (membership is not null)
         {
+            transitionedToActive = isApproved && membership.Status != ClinicMembershipStatus.Active;
             membership.Status = isApproved ? ClinicMembershipStatus.Active : ClinicMembershipStatus.Rejected;
             membership.UpdatedAt = now;
             membership.UpdatedBy = "System:ClinicLinkResolved";
         }
         else if (isApproved)
         {
+            transitionedToActive = true;
             await _dbContext.ClinicMemberships.AddAsync(new ClinicMembership
             {
                 Id = message.LinkRequestId,
@@ -71,6 +75,15 @@ public sealed class ClinicLinkResolvedInteropHandler : IInteropHandler<ClinicLin
                 ConsentedAt = now,
                 CreatedBy = "System:ClinicLinkResolved"
             }, ct);
+        }
+
+        if (transitionedToActive)
+        {
+            var clinic = await _dbContext.Clinics.FirstOrDefaultAsync(c => c.Id == message.ClinicId, ct);
+            if (clinic is not null)
+            {
+                clinic.ActiveMemberCount++;
+            }
         }
 
         var sourceId = message.LinkRequestId.ToString();

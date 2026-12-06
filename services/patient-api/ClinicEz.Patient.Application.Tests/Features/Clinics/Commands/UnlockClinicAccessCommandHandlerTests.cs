@@ -1,8 +1,12 @@
+using ClinicEz.Patient.Application.Features.Clinics.Commands.JoinClinic;
 using ClinicEz.Patient.Application.Features.Clinics.Commands.UnlockClinicAccess;
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.Patient.Domain.Interfaces;
 using ClinicEz.Shared.Exceptions;
+using ClinicEz.Shared.Interop;
+using ClinicEz.Shared.Interop.Contracts;
+using ClinicEz.Shared.Interoperability;
 using FluentAssertions;
 using FluentValidation;
 using ValidationException = ClinicEz.Shared.Exceptions.ValidationException;
@@ -19,9 +23,10 @@ public sealed class UnlockClinicAccessCommandHandlerTests
     private readonly IClinicMembershipRepository _membershipRepo = Substitute.For<IClinicMembershipRepository>();
     private readonly IOrganizationMembershipRepository _orgMembershipRepo = Substitute.For<IOrganizationMembershipRepository>();
     private readonly IUnitOfWork _uow = Substitute.For<IUnitOfWork>();
+    private readonly IInteropPublisher _interopPublisher = Substitute.For<IInteropPublisher>();
 
     private UnlockClinicAccessCommandHandler CreateHandler() =>
-        new(_patientRepo, _clinicRepo, _membershipRepo, _orgMembershipRepo, _uow);
+        new(_patientRepo, _clinicRepo, _membershipRepo, _orgMembershipRepo, _uow, _interopPublisher);
 
     [Fact]
     public async Task Handle_WhenPatientNotFound_ThrowsNotFoundException()
@@ -73,15 +78,22 @@ public sealed class UnlockClinicAccessCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WhenJoinCodeMatches_CreatesActiveMembershipAndSaves()
+    public async Task Handle_WhenJoinCodeMatches_CreatesPendingMembershipPublishesLinkRequestAndDoesNotIncrementActiveCount()
     {
         var patientId = Guid.NewGuid();
         var clinicId = Guid.NewGuid();
 
-        var clinic = new Clinic { Id = clinicId, IsGated = true, JoinCode = "VIP888", ActiveMemberCount = 5 };
+        var clinic = new Clinic
+        {
+            Id = clinicId,
+            TenantId = "tenant_vip",
+            IsGated = true,
+            JoinCode = "VIP888",
+            ActiveMemberCount = 5
+        };
 
         _patientRepo.GetByIdAsync(patientId, Arg.Any<CancellationToken>())
-            .Returns(new Patient { Id = patientId });
+            .Returns(new Patient { Id = patientId, FirstName = "Juan", LastName = "Dela Cruz", ClinicEzId = "CZ-1001" });
         _clinicRepo.GetByIdAsync(clinicId, Arg.Any<CancellationToken>()).Returns(clinic);
         _membershipRepo.GetByPatientAndClinicWithDeletedAsync(patientId, clinicId, Arg.Any<CancellationToken>())
             .Returns((ClinicMembership?)null);
@@ -92,15 +104,26 @@ public sealed class UnlockClinicAccessCommandHandlerTests
 
         result.Success.Should().BeTrue();
         result.IsUnlocked.Should().BeTrue();
+        result.MembershipStatus.Should().Be(nameof(ClinicMembershipStatus.Pending));
         result.MembershipId.Should().NotBeNull();
-        clinic.ActiveMemberCount.Should().Be(6);
+        clinic.ActiveMemberCount.Should().Be(5);
 
         await _membershipRepo.Received(1).AddAsync(
             Arg.Is<ClinicMembership>(m =>
                 m.PatientId == patientId &&
                 m.ClinicId == clinicId &&
-                m.Status == ClinicMembershipStatus.Active),
+                m.Status == ClinicMembershipStatus.Pending),
             Arg.Any<CancellationToken>());
+
+        _interopPublisher.Received(1).Enqueue(
+            InteropTypes.PatientLinkRequested,
+            Arg.Any<Party>(),
+            Arg.Any<Party>(),
+            Arg.Any<Guid>(),
+            Arg.Is<PatientLinkRequestedPayload>(p =>
+                p.PatientId == patientId &&
+                p.ClinicId == clinicId &&
+                p.TenantId == "tenant_vip"));
 
         await _uow.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
@@ -219,19 +242,26 @@ public sealed class UnlockClinicAccessCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WhenExistingMembershipIsReactivated_UpdatesStatusToActive()
+    public async Task Handle_WhenExistingMembershipIsReactivated_UpdatesStatusToPendingAndPublishesLinkRequest()
     {
         var patientId = Guid.NewGuid();
         var clinicId = Guid.NewGuid();
         var existingMembershipId = Guid.NewGuid();
 
-        var clinic = new Clinic { Id = clinicId, IsGated = true, JoinCode = "VIP888", ActiveMemberCount = 3 };
+        var clinic = new Clinic
+        {
+            Id = clinicId,
+            TenantId = "tenant_vip",
+            IsGated = true,
+            JoinCode = "VIP888",
+            ActiveMemberCount = 3
+        };
         var existing = new ClinicMembership
         {
             Id = existingMembershipId,
             PatientId = patientId,
             ClinicId = clinicId,
-            Status = ClinicMembershipStatus.Pending,
+            Status = ClinicMembershipStatus.Rejected,
             IsDeleted = true
         };
 
@@ -246,11 +276,20 @@ public sealed class UnlockClinicAccessCommandHandlerTests
         var result = await CreateHandler().Handle(command, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        result.IsUnlocked.Should().BeTrue();
+        result.MembershipStatus.Should().Be(nameof(ClinicMembershipStatus.Pending));
         result.MembershipId.Should().Be(existingMembershipId);
-        existing.Status.Should().Be(ClinicMembershipStatus.Active);
+        existing.Status.Should().Be(ClinicMembershipStatus.Pending);
         existing.IsDeleted.Should().BeFalse();
+        clinic.ActiveMemberCount.Should().Be(3);
 
         _membershipRepo.Received(1).Update(existing);
+        _interopPublisher.Received(1).Enqueue(
+            InteropTypes.PatientLinkRequested,
+            Arg.Any<Party>(),
+            Arg.Any<Party>(),
+            existingMembershipId,
+            Arg.Any<PatientLinkRequestedPayload>());
         await _uow.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
@@ -297,5 +336,29 @@ public sealed class UnlockClinicAccessCommandHandlerTests
 
         await act.Should().ThrowAsync<ValidationException>()
             .WithMessage("*Invalid clinic join code*");
+    }
+
+    [Fact]
+    public async Task JoinClinicHandler_WhenClinicIsGated_RejectsCodelessJoinRequest()
+    {
+        var patientId = Guid.NewGuid();
+        var clinicId = Guid.NewGuid();
+
+        _patientRepo.GetByIdAsync(patientId, Arg.Any<CancellationToken>())
+            .Returns(new Patient { Id = patientId });
+        _clinicRepo.GetByIdAsync(clinicId, Arg.Any<CancellationToken>())
+            .Returns(new Clinic { Id = clinicId, IsGated = true, JoinCode = "VIP888" });
+
+        var joinHandler = new JoinClinicCommandHandler(
+            _patientRepo, _clinicRepo, _membershipRepo, _uow, _interopPublisher);
+
+        var act = () => joinHandler.Handle(
+            new JoinClinicCommand(patientId, clinicId, true, true, true),
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<ValidationException>()
+            .WithMessage("*members-only clinic*join code*");
+
+        await _membershipRepo.DidNotReceive().AddAsync(Arg.Any<ClinicMembership>(), Arg.Any<CancellationToken>());
     }
 }

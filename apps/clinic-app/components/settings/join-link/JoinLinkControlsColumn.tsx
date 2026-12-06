@@ -88,7 +88,7 @@ export default function JoinLinkControlsColumn({
         <View style={styles.toggleTextCol}>
           <ThemedText variant="bodyBold">Members-Only Access</ThemedText>
           <ThemedText variant="caption" color={theme.colors.textSecondary}>
-            Require a Join Passcode (or partner organization) in the Patient App before viewing services or booking. Independent of Walk-In QR Check-In.
+            Require a Join Passcode (or partner organization) in the Patient App before requesting membership and viewing services. Independent of Walk-In QR Check-In.
           </ThemedText>
         </View>
         <Switch

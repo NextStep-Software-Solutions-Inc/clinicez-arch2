@@ -292,14 +292,20 @@ export function resolveMembershipRestriction(
       ? capabilities
       : null;
 
+  const membershipStatus = matchingCapabilities?.membershipStatus ?? null;
+  const isUnlockedByPendingJoin = membershipStatus === 'Pending';
+
   const isLockedByCapabilities = Boolean(
-    matchingCapabilities?.isGated && !matchingCapabilities.isUnlocked,
+    matchingCapabilities?.isGated && !matchingCapabilities.isUnlocked && !isUnlockedByPendingJoin,
   );
   const isLockedByClinic = Boolean(
-    clinic && (!effectiveClinicId || clinic.id === effectiveClinicId) && clinic.isGated && !clinic.isUnlocked,
+    clinic &&
+      (!effectiveClinicId || clinic.id === effectiveClinicId) &&
+      clinic.isGated &&
+      !clinic.isUnlocked &&
+      !isUnlockedByPendingJoin,
   );
   const isRestricted = isLockedByCapabilities || isLockedByClinic;
-  const membershipStatus = matchingCapabilities?.membershipStatus ?? null;
 
   if (!isRestricted) {
     return { isRestricted: false, membershipStatus, reason: null };
@@ -307,11 +313,9 @@ export function resolveMembershipRestriction(
 
   const clinicName = clinic?.name || 'this clinic';
   const defaultReason =
-    membershipStatus === 'Pending'
-      ? `Your membership request at ${clinicName} is still pending approval. You cannot view schedules or book appointments until approved.`
-      : membershipStatus === 'Rejected'
-        ? `Your membership request at ${clinicName} was declined. Please contact the clinic or use a valid invite code first.`
-        : `You cannot book an appointment at ${clinicName} because you are not a member yet. Please join this clinic first to unlock doctor schedules.`;
+    membershipStatus === 'Rejected'
+      ? `Your membership request at ${clinicName} was declined. Please contact the clinic or enter a valid join code.`
+      : `You cannot book an appointment at ${clinicName} because you are not a member yet. Enter the clinic join code or scan its reception QR first.`;
 
   return {
     isRestricted: true,

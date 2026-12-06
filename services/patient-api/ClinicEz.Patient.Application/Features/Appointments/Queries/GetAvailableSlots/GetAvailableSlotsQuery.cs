@@ -166,6 +166,7 @@ internal static class SlotQueryExecutor
         CancellationToken cancellationToken)
     {
         Clinic? clinic = null;
+        ClinicAccessEvaluation? access = null;
         if (clinicRepository != null)
         {
             clinic = await clinicRepository.GetByIdAsync(clinicId, cancellationToken);
@@ -173,7 +174,7 @@ internal static class SlotQueryExecutor
 
         if (clinic != null)
         {
-            var access = await ClinicAccessHelper.EvaluateAccessAsync(
+            access = await ClinicAccessHelper.EvaluateAccessAsync(
                 clinic,
                 forPatientId,
                 membershipRepository,
@@ -254,7 +255,7 @@ internal static class SlotQueryExecutor
                 IsOnlineBookingEnabled: live.IsOnline && live.IsOnlineBookingEnabled,
                 IsGated: clinic.IsGated,
                 IsUnlocked: true,
-                MembershipStatus: null,
+                MembershipStatus: access?.MembershipStatus,
                 UnavailableReason: live.UnavailableReason,
                 SupportsTeleconsult: live.SupportsTeleconsult,
                 DefaultSlotDurationMinutes: live.DefaultSlotDurationMinutes,
@@ -334,7 +335,7 @@ internal static class SlotQueryExecutor
             IsOnlineBookingEnabled: clinic?.SupportsAppointments ?? true,
             IsGated: clinic?.IsGated ?? false,
             IsUnlocked: true,
-            MembershipStatus: null,
+            MembershipStatus: access?.MembershipStatus,
             UnavailableReason: null,
             SupportsTeleconsult: clinic?.SupportsTeleconsult ?? false,
             DefaultSlotDurationMinutes: intervalMinutes,

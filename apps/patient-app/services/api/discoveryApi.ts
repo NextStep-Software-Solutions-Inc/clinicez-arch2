@@ -294,6 +294,7 @@ export const unlockClinicResultSchema = z.object({
     isUnlocked: z.boolean(),
     membershipId: z.string().nullish(),
     message: z.string().nullish(),
+    membershipStatus: z.string().nullish(),
 });
 export type UnlockClinicResult = z.infer<typeof unlockClinicResultSchema>;
 

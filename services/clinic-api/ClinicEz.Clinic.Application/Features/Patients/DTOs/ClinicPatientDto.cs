@@ -62,7 +62,10 @@ public sealed record ClinicPatientDto(
     List<PatientActiveQueueTicketDto>? ActiveQueueTickets = null,
     List<PatientAllergyDto>? StructuredAllergies = null,
     DateTime? UpdatedAt = null,
-    string? AvatarUrl = null
+    string? AvatarUrl = null,
+    DateTime? VerifiedAt = null,
+    Guid? VerifiedByStaffId = null,
+    string? VerifiedByStaffName = null
 );
 
 public sealed record PatientActiveQueueTicketDto(

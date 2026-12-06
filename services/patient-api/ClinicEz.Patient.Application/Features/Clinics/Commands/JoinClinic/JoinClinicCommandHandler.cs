@@ -44,6 +44,12 @@ public sealed class JoinClinicCommandHandler : IRequestHandler<JoinClinicCommand
         var clinic = await _clinicRepo.GetByIdAsync(request.ClinicId, cancellationToken)
             ?? throw new NotFoundException($"Clinic '{request.ClinicId}' was not found.");
 
+        if (clinic.IsGated)
+        {
+            throw new ValidationException(
+                "This is a members-only clinic. Please enter a valid clinic join code or scan the reception QR code to request membership.");
+        }
+
         var now = DateTime.UtcNow;
         var existing = await _membershipRepo.GetByPatientAndClinicWithDeletedAsync(request.PatientId, request.ClinicId, cancellationToken);
         Guid membershipId;

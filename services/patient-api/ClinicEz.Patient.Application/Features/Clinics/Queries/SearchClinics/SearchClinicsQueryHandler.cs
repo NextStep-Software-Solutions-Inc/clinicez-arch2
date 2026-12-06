@@ -45,7 +45,9 @@ public sealed class SearchClinicsQueryHandler
             {
                 var membership = userMemberships.FirstOrDefault(m => m.ClinicId == c.Id);
                 var isGated = c.IsGated;
-                var isUnlocked = !isGated || (membership != null && membership.Status == ClinicEz.Patient.Domain.Enums.ClinicMembershipStatus.Active);
+                var isUnlocked = !isGated || (membership != null &&
+                    (membership.Status == ClinicEz.Patient.Domain.Enums.ClinicMembershipStatus.Active ||
+                     membership.Status == ClinicEz.Patient.Domain.Enums.ClinicMembershipStatus.Pending));
                 var isClinicOnline = ClinicAccessHelper.IsClinicEffectivelyOnline(c, utcNow);
                 return new ClinicSummaryDto(
                     c.Id, c.Name, c.Description, c.Address, c.IsPublic, c.SupportsAppointments,

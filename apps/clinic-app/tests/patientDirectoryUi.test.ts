@@ -2025,4 +2025,45 @@ describe('PatientDirectoryCard & Directory UI Improvements', () => {
     expect(screenSrc).toContain('patients-join-requests-banner');
     expect(screenSrc).toContain("getPatientLinkRequests('PendingReview')");
   });
+
+  test('51. AppointmentInspectionModal, EditPatientModal, Patients.screen, and clinicService enforce PatientVerificationStatus guards and dedicated verifier audit display', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+
+    const serviceSrc = fs.readFileSync(path.resolve(__dirname, '../services/clinicService.ts'), 'utf8');
+    expect(serviceSrc).toContain('patientVerificationStatus?:');
+    expect(serviceSrc).toContain('verifiedAt?:');
+    expect(serviceSrc).toContain('verifiedByStaffId?:');
+    expect(serviceSrc).toContain('verifiedByStaffName?:');
+    expect(serviceSrc).toContain('async verifyPatient(');
+    expect(serviceSrc).toContain('/patients/${id}/verify');
+
+    const drawerSrc = fs.readFileSync(
+      path.resolve(__dirname, '../components/calendar/AppointmentInspectionModal.tsx'),
+      'utf8'
+    );
+    expect(drawerSrc).toContain('patient-verification-required-banner');
+    expect(drawerSrc).toContain('btn-drawer-verify-patient');
+    expect(drawerSrc).toContain("currentAppointment.patientVerificationStatus === 'PendingVerification'");
+    expect(drawerSrc).toContain("currentAppointment.patientVerificationStatus === 'Rejected'");
+    expect(drawerSrc).toContain('disabled={isPatientUnverified}');
+    expect(drawerSrc).toContain('disabled={confirmingAppointment || isPatientUnverified}');
+    expect(drawerSrc).toContain('clinicService.verifyPatient(currentAppointment.patientId, true)');
+
+    const editSrc = fs.readFileSync(
+      path.resolve(__dirname, '../components/patient/EditPatientModal.tsx'),
+      'utf8'
+    );
+    expect(editSrc).toContain('verifiedByStaffName');
+    expect(editSrc).toContain('verifiedAt');
+    expect(editSrc).toContain('Last verified');
+    expect(editSrc).not.toContain('by ${patient.updatedBy}');
+
+    const patientsSrc = fs.readFileSync(
+      path.resolve(__dirname, '../navigation/screens/Patients.screen.tsx'),
+      'utf8'
+    );
+    expect(patientsSrc).toContain('openJoinRequests');
+    expect(patientsSrc).toContain('parseBooleanRouteParam(routeParams?.openJoinRequests)');
+  });
 });

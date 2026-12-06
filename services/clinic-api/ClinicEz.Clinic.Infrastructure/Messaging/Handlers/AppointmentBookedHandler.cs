@@ -304,6 +304,15 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
         if (clinicPatient == null)
         {
             isNewPatient = true;
+            var hasPendingJoinRequest = await _dbContext.PatientLinkRequests
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .AnyAsync(r =>
+                    !r.IsDeleted &&
+                    r.ClinicId == clinic.ClinicId &&
+                    r.CloudPatientId == message.PatientId &&
+                    r.Status == PatientLinkRequestStatus.PendingReview,
+                    ct);
             var idTaken = await _dbContext.Patients
                 .IgnoreQueryFilters()
                 .AnyAsync(p => p.Id == message.PatientId, ct);
@@ -323,7 +332,12 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                 ContactNumber = !string.IsNullOrWhiteSpace(message.ContactNumber) ? message.ContactNumber : "N/A",
                 Email = message.Email,
                 PhilHealthNumber = PhilHealthPinNormalizer.Normalize(message.PhilHealthNumber),
-                CustomFields = new Dictionary<string, object?>()
+                VerificationStatus = (clinic.IsMembersOnly || hasPendingJoinRequest)
+                    ? PatientVerificationStatus.PendingVerification
+                    : PatientVerificationStatus.Verified,
+                CustomFields = new Dictionary<string, object?>(),
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = "System:PatientBookingEvent"
             };
 
             // Booking Duplicate Safety Net: detect probable unlinked historical charts (never auto-merge blindly)
@@ -690,6 +704,10 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
             return;
         }
 
+        var requiresPatientVerification =
+            clinicPatient.VerificationStatus == PatientVerificationStatus.PendingVerification ||
+            clinicPatient.VerificationStatus == PatientVerificationStatus.Rejected;
+
         var appointment = new Appointment
         {
             Id = appointmentId,
@@ -704,7 +722,9 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
             DurationMinutes = durationMinutes,
             IsTimeSlotUnassigned = isTimeSlotUnassigned,
             EndTimeUtc = bookingEndUtc,
-            Status = isClinicAssignedRequest ? AppointmentStatus.Pending : AppointmentStatus.Confirmed,
+            Status = (isClinicAssignedRequest || requiresPatientVerification)
+                ? AppointmentStatus.Pending
+                : AppointmentStatus.Confirmed,
             AppointmentType = appointmentType,
             ServiceType = isTeleconsultModality ? "Teleconsult" : null,
             PaymentPolicy = paymentPolicy,
@@ -838,6 +858,46 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                 isTeleconsultModality);
             await _dbContext.SaveChangesAsync(ct);
             return;
+        }
+
+        if (requiresPatientVerification)
+        {
+            var verifySourceId = appointment.Id.ToString();
+            var verifyNotifExists = await _dbContext.StaffNotifications
+                .IgnoreQueryFilters()
+                .AnyAsync(n =>
+                    n.ClinicId == clinic.ClinicId &&
+                    n.SourceType == "AppointmentVerification" &&
+                    n.SourceId == verifySourceId,
+                    ct);
+
+            if (!verifyNotifExists)
+            {
+                var tzId = await ResolveClinicTimeZoneIdAsync(clinic, ct);
+                var tz = ClinicTimeZoneResolver.ResolveTimeZone(tzId);
+                var scheduledLocalDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(appointment.ScheduledAt, tz));
+
+                await _dbContext.StaffNotifications.AddAsync(new StaffNotification
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = tenantId,
+                    ClinicId = clinic.ClinicId,
+                    RecipientStaffId = null,
+                    RecipientRole = null,
+                    Title = $"Verification Required — New Appointment: {patientDisplayName}",
+                    Body = $"{patientDisplayName} submitted a booking while membership verification is pending. Verify the patient before confirming or checking in.",
+                    Category = StaffNotificationCategory.Appointment,
+                    Urgency = NotificationUrgency.Urgent,
+                    ActionRoute = "Appointments",
+                    ActionParamsJson = $"{{\"appointmentId\":\"{appointment.Id}\",\"date\":\"{scheduledLocalDate:yyyy-MM-dd}\"}}",
+                    SourceType = "AppointmentVerification",
+                    SourceId = verifySourceId,
+                    IsRead = false,
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = "System:AppointmentBookedHandler"
+                }, ct);
+                await _dbContext.SaveChangesAsync(ct);
+            }
         }
 
         if (_dispatcher != null)

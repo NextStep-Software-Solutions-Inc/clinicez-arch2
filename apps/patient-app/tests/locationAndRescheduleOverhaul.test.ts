@@ -530,7 +530,7 @@ describe('Booking Location Filter, Double-Border Removal, Appointment Detail & R
 
     const joinModalSrc = readAppFile('components/clinics/ClinicJoinCodeModal.tsx');
     const gatedStringsSrc = readAppFile('constants/gatedCatalogStrings.ts');
-    expect(gatedStringsSrc).toContain("subtitle: 'Enter the front desk join passcode to unlock services and booking.'");
+    expect(gatedStringsSrc).toContain("subtitle: 'Enter the front desk join passcode to send a membership verification request and access services and booking.'");
     expect(joinModalSrc).toContain('subtitle={GATED_CATALOG_STRINGS.modal.subtitle}');
 
     const qrModalSrc = readAppFile('components/clinics/ClinicReceptionQrModal.tsx');

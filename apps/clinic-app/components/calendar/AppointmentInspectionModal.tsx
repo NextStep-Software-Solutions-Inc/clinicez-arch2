@@ -165,6 +165,7 @@ export function AppointmentInspectionModal({
   const [showNoShowConfirm, setShowNoShowConfirm] = useState<boolean>(false);
   const [markingNoShow, setMarkingNoShow] = useState<boolean>(false);
   const [confirmingAppointment, setConfirmingAppointment] = useState<boolean>(false);
+  const [verifyingPatient, setVerifyingPatient] = useState<boolean>(false);
   const [lateVisitAction, setLateVisitAction] = useState<'checkin' | 'teleconsult' | null>(null);
   const [activeInvite, setActiveInvite] = useState<TeleconsultGuestInviteDto | null>(null);
   const [missingPatientDob, setMissingPatientDob] = useState<boolean>(false);
@@ -399,6 +400,10 @@ export function AppointmentInspectionModal({
       ? `${scheduledLocalDateStr} at ${formattedTime}`
       : currentAppointment.scheduledAt;
 
+  const isPatientPendingVerification =
+    currentAppointment.patientVerificationStatus === 'PendingVerification';
+  const isPatientRejected = currentAppointment.patientVerificationStatus === 'Rejected';
+  const isPatientUnverified = isPatientPendingVerification || isPatientRejected;
   const canCheckIn =
     (currentAppointment.status === 'Confirmed' || currentAppointment.status === 'Pending') &&
     !!onCheckIn;
@@ -413,7 +418,34 @@ export function AppointmentInspectionModal({
     isOverdue &&
     (typeof onMarkNoShow === 'function' || typeof clinicService?.markAppointmentNoShow === 'function');
 
+  const handleVerifyPatient = async () => {
+    if (verifyingPatient) return;
+    setVerifyingPatient(true);
+    try {
+      const [verified, err] = await clinicService.verifyPatient(currentAppointment.patientId, true);
+      if (err || !verified) {
+        notify.error(err?.message || 'Unable to verify patient record.');
+        return;
+      }
+      const synced: ExtendedAppointmentItem = {
+        ...currentAppointment,
+        patientVerificationStatus: verified.verificationStatus || 'Verified',
+      };
+      setCurrentAppointment(synced);
+      onAppointmentSynced?.(synced);
+      notify.success(`${currentAppointment.patientName} verified.`);
+    } catch {
+      notify.error('Unable to verify patient record.');
+    } finally {
+      setVerifyingPatient(false);
+    }
+  };
+
   const launchTeleconsultWaitingRoom = () => {
+    if (isPatientUnverified) {
+      notify.error('Verify this patient record before admitting to teleconsultation.');
+      return;
+    }
     onClose();
     openTeleconsultWaitingRoom({
       callId: currentAppointment.callId || currentAppointment.id,
@@ -430,7 +462,7 @@ export function AppointmentInspectionModal({
   };
 
   const handleConfirmPendingAppointment = async () => {
-    if (!canConfirm || confirmingAppointment) return;
+    if (!canConfirm || confirmingAppointment || isPatientUnverified) return;
     setConfirmingAppointment(true);
     try {
       if (onConfirm) {
@@ -653,9 +685,70 @@ export function AppointmentInspectionModal({
               {!isTeleconsult && isYakap ? (
                 <Badge variant="success" size="xs" icon="yakap" label="PhilHealth Yakap" />
               ) : null}
+              {isPatientUnverified ? (
+                <View data-testid="badge-patient-verification" testID="badge-patient-verification">
+                  <Badge
+                    variant={isPatientRejected ? 'emergency' : 'warning'}
+                    size="xs"
+                    icon="shieldAlert"
+                    label={isPatientRejected ? 'Verification Declined' : 'Pending Verification'}
+                  />
+                </View>
+              ) : null}
             </View>
 
             <ScrollView style={styles.scrollBody} contentContainerStyle={styles.modalBody} showsVerticalScrollIndicator={false}>
+        {/* Patient Verification Gate Banner (Self-Registered / Join Code Members) */}
+        {isPatientUnverified && !isTerminalStatus ? (
+          <View
+            data-testid="patient-verification-required-banner"
+            testID="patient-verification-required-banner"
+            role="status"
+            style={[
+              styles.overdueBanner,
+              isPatientRejected ? styles.overdueBannerPastDate : styles.overdueBannerSameDay,
+            ]}
+          >
+            <Icon
+              name="shieldAlert"
+              size={theme.sizes.iconMd}
+              color={isPatientRejected ? theme.colors.emergencyText : theme.colors.warningText}
+            />
+            <View style={styles.overdueBannerTextWrap}>
+              <ThemedText
+                variant="smallBold"
+                color={isPatientRejected ? theme.colors.emergencyText : theme.colors.warningText}
+              >
+                {isPatientRejected
+                  ? 'Patient Verification Declined'
+                  : 'Patient Verification Required Before Action'}
+              </ThemedText>
+              <ThemedText
+                variant="caption"
+                color={isPatientRejected ? theme.colors.emergencyText : theme.colors.warningText}
+              >
+                {isPatientRejected
+                  ? 'This patient record was previously declined. Verify their identity before confirming or checking in.'
+                  : 'This patient submitted a join code / self-registration request and has not been verified by clinic staff yet. Verify their identity before confirming, checking in, or admitting.'}
+              </ThemedText>
+              {typeof clinicService?.verifyPatient === 'function' ? (
+                <View style={{ marginTop: theme.spacing.xs, alignSelf: 'flex-start' }}>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    icon="shieldCheck"
+                    title={verifyingPatient ? 'Verifying...' : 'Verify Patient'}
+                    testID="btn-drawer-verify-patient"
+                    {...({ 'data-testid': 'btn-drawer-verify-patient' } as Record<string, unknown>)}
+                    loading={verifyingPatient}
+                    disabled={verifyingPatient}
+                    onPress={handleVerifyPatient}
+                  />
+                </View>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
         {/* Unassigned Clinic-Assignment Guidance Banner */}
         {needsScheduleAssignment ? (
           <View
@@ -1121,6 +1214,7 @@ export function AppointmentInspectionModal({
                         testID="btn-drawer-teleconsult"
                         {...({ 'data-testid': 'btn-drawer-teleconsult' } as Record<string, unknown>)}
                         accessibilityLabel="Enter teleconsultation waiting room"
+                        disabled={isPatientUnverified}
                         style={isCompact ? styles.touchTargetControl : undefined}
                         onPress={() => {
                           if (isPastDateOverdue) {
@@ -1141,6 +1235,7 @@ export function AppointmentInspectionModal({
                       title="Reschedule"
                       testID="btn-drawer-reschedule"
                       {...({ 'data-testid': 'btn-drawer-reschedule' } as Record<string, unknown>)}
+                      disabled={isPatientUnverified}
                       style={isCompact ? styles.touchTargetControl : undefined}
                       onPress={() => onReschedule(currentAppointment)}
                     />
@@ -1188,6 +1283,7 @@ export function AppointmentInspectionModal({
                       {...({ 'data-testid': 'btn-drawer-confirm' } as Record<string, unknown>)}
                       accessibilityLabel="Confirm pending appointment"
                       loading={confirmingAppointment}
+                      disabled={confirmingAppointment || isPatientUnverified}
                       style={isCompact ? styles.touchTargetControl : undefined}
                       onPress={handleConfirmPendingAppointment}
                     />
@@ -1201,6 +1297,7 @@ export function AppointmentInspectionModal({
                       title="Check In"
                       testID="btn-drawer-checkin"
                       {...({ 'data-testid': 'btn-drawer-checkin' } as Record<string, unknown>)}
+                      disabled={isPatientUnverified}
                       onPress={() => {
                         if (isPastDateOverdue) {
                           setLateVisitAction('checkin');

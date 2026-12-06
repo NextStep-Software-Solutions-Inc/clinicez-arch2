@@ -506,7 +506,10 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
                 Nationality: patient.Nationality,
                 Religion: patient.Religion,
                 Occupation: patient.Occupation,
-                AlternateContactNumber: patient.AlternateContactNumber
+                AlternateContactNumber: patient.AlternateContactNumber,
+                VerifiedAt: patient.VerifiedAt,
+                VerifiedByStaffId: patient.VerifiedByStaffId,
+                VerifiedByStaffName: patient.VerifiedByStaffName
             );
         }
         else

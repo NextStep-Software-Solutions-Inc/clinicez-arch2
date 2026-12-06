@@ -35,7 +35,10 @@ public sealed record PatientDemographicsDto(
     string? Nationality = null,
     string? Religion = null,
     string? Occupation = null,
-    string? AlternateContactNumber = null
+    string? AlternateContactNumber = null,
+    DateTime? VerifiedAt = null,
+    Guid? VerifiedByStaffId = null,
+    string? VerifiedByStaffName = null
 )
 {
     /// <summary>Parity alias for full date of birth property naming.</summary>

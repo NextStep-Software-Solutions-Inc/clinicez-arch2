@@ -12,7 +12,6 @@ import type {
 import { useBookingFlow } from '../../components/booking/useBookingFlow';
 import ClinicJoinCodeModal from '../../components/clinics/ClinicJoinCodeModal';
 import ClinicReceptionQrModal from '../../components/clinics/ClinicReceptionQrModal';
-import { ClinicJoinConsentModal } from '../../components/clinics/ClinicDetailSections';
 import HomeOfflinePillBanner from '../../components/home/HomeOfflinePillBanner';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
@@ -136,7 +135,6 @@ export default function BookingDraftScreenWeb(props: Props) {
             clinicName={modalClinicName}
             onClose={flow.handleCloseJoinCodeModal}
             onScanQr={flow.handleOpenQrModalFromJoin}
-            onRequestApproval={flow.isMembershipPending ? undefined : flow.handleOpenJoinRequestFromModal}
             onUnlock={flow.handleUnlockSelectedClinic}
           />
           <ClinicReceptionQrModal
@@ -146,22 +144,6 @@ export default function BookingDraftScreenWeb(props: Props) {
             onClose={flow.handleCloseQrModal}
             onEnterManualCode={flow.handleSwitchQrToManualCode}
             onUnlock={flow.handleUnlockSelectedClinic}
-          />
-          <ClinicJoinConsentModal
-            visible={flow.showJoinConsentModal}
-            clinicName={modalClinicName}
-            privacyPolicyUrl={flow.clinicPrivacyUrl}
-            termsAndConditionsUrl={flow.clinicTermsUrl}
-            consent={flow.joinConsent}
-            canJoin={
-              flow.joinConsent.acceptedPrivacyPolicy &&
-              flow.joinConsent.acceptedTermsAndConditions &&
-              flow.joinConsent.acceptedDataSharing
-            }
-            isJoining={flow.isRequestingJoin}
-            onToggle={flow.handleToggleJoinConsent}
-            onClose={flow.handleCloseJoinConsentModal}
-            onConfirmJoin={() => void flow.handleSubmitJoinRequest()}
           />
         </>
       ) : null}

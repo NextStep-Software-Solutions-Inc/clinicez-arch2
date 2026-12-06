@@ -1586,13 +1586,17 @@ export async function unlockClinicAccess(
         throw new Error(unlockResult.message || 'Failed to unlock clinic.');
     }
 
+    const resolvedStatus =
+        unlockResult.membershipStatus?.toLowerCase() === 'active'
+            ? ('active' as const)
+            : ('pending' as const);
     const timestamp = now();
     const membershipId = unlockResult.membershipId || getMembershipId('clinic-membership', patientId, clinicId);
     const row = {
         id: membershipId,
         patientId,
         clinicId,
-        status: 'active' as const,
+        status: resolvedStatus,
         consentPrivacyPolicy: true,
         consentTermsAndConditions: true,
         consentDataSharing: true,
@@ -1614,8 +1618,8 @@ export async function unlockClinicAccess(
     }
 
     refreshed.isUnlocked = true;
-    refreshed.isJoined = true;
-    refreshed.membershipStatus = 'active';
+    refreshed.isJoined = resolvedStatus === 'active';
+    refreshed.membershipStatus = resolvedStatus;
 
     return refreshed;
 }

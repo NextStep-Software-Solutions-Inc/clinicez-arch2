@@ -135,19 +135,41 @@ public sealed class BookingCapabilitiesLimitsAndConsentTests
 
         _clinicRepo.GetByIdAsync(clinicId, Arg.Any<CancellationToken>()).Returns(clinic);
         _membershipRepo.GetByPatientAndClinicAsync(patientId, clinicId, Arg.Any<CancellationToken>())
-            .Returns(new ClinicMembership { ClinicId = clinicId, PatientId = patientId, Status = ClinicMembershipStatus.Pending });
+            .Returns(new ClinicMembership { ClinicId = clinicId, PatientId = patientId, Status = ClinicMembershipStatus.Rejected });
 
         var clock = new FixedTimeProvider(_fixedNow);
         var quotaSvc = new PatientBookingQuotaService(_appointmentRepo, _draftRepo, Options.Create(new BookingLimitOptions()), clock);
         var handler = new GetAvailableSlotsWithCapabilitiesQueryHandler(
             _availabilityRepo, _appointmentRepo, _clinicRepo, _membershipRepo, _orgMembershipRepo, _liveGateway, quotaSvc, clock);
 
-        // 1. Pending membership at gated clinic blocks slot listing with explicit reason
+        // 1a. Rejected / missing membership at gated clinic blocks slot listing with explicit join-code reason
         var gatedLocked = await handler.Handle(new GetAvailableSlotsWithCapabilitiesQuery(clinicId, practitionerId, date, patientId), CancellationToken.None);
         gatedLocked.IsUnlocked.Should().BeFalse();
-        gatedLocked.MembershipStatus.Should().Be("Pending");
+        gatedLocked.MembershipStatus.Should().Be("Rejected");
         gatedLocked.Slots.Should().BeEmpty();
-        gatedLocked.UnavailableReason.Should().Contain("pending approval");
+        gatedLocked.UnavailableReason.Should().Contain("join code");
+
+        // 1b. Pending membership (valid join code entered) unlocks slot browsing while awaiting staff verification
+        _membershipRepo.GetByPatientAndClinicAsync(patientId, clinicId, Arg.Any<CancellationToken>())
+            .Returns(new ClinicMembership { ClinicId = clinicId, PatientId = patientId, Status = ClinicMembershipStatus.Pending });
+        _liveGateway.GetCapabilitiesAndSlotsAsync(clinic, clinicProviderId, date, patientId, Arg.Any<CancellationToken>())
+            .Returns(new LiveClinicCapabilitiesResult(
+                IsOnline: true, ClinicFound: true, IsOnlineBookingEnabled: true, UnavailableReason: null,
+                SupportsInPerson: true, SupportsTeleconsult: false, TeleconsultDefaultFee: null, TeleconsultPaymentPolicy: null,
+                DefaultSlotDurationMinutes: 30, MaxActiveBookingsPerPatient: 2, TimeZoneId: "Asia/Manila",
+                DoctorFound: true, DoctorIsBookable: true, IsDoctorOnDuty: true, NonAvailabilityReason: null,
+                ActiveServices: [],
+                Slots: [new LiveClinicSlotDto("09:00", "09:30", "9:00 AM", "morning", true, "Available", 30)],
+                EvaluatedAtUtc: _fixedNow.UtcDateTime,
+                MaxAdvanceBookingDays: 21));
+        _appointmentRepo.GetByPatientAsync(patientId, Arg.Any<CancellationToken>()).Returns(new List<Appointment>());
+        _draftRepo.GetByPatientAsync(patientId, BookingDraftStatus.Ready, Arg.Any<CancellationToken>()).Returns(new List<BookingDraft>());
+
+        var gatedPending = await handler.Handle(new GetAvailableSlotsWithCapabilitiesQuery(clinicId, practitionerId, date, patientId), CancellationToken.None);
+        gatedPending.IsUnlocked.Should().BeTrue();
+        gatedPending.MembershipStatus.Should().Be("Pending");
+        gatedPending.Slots.Should().HaveCount(1);
+        gatedPending.CanBookAtClinic.Should().BeTrue();
 
         // 2. Approved active member sees slots EVEN WHEN per-clinic booking quota is reached
         _membershipRepo.GetByPatientAndClinicAsync(patientId, clinicId, Arg.Any<CancellationToken>())
