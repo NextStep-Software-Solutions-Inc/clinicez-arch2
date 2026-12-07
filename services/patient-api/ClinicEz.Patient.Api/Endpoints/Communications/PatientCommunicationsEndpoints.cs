@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Patient.Api.Abstractions;
 using ClinicEz.Patient.Application.Common.Interfaces;
+using ClinicEz.Patient.Application.Features.Communications;
 using ClinicEz.Patient.Application.Features.Communications.Commands;
 using ClinicEz.Patient.Application.Features.Communications.DTOs;
 using ClinicEz.Patient.Application.Features.Communications.Queries;
@@ -279,7 +280,7 @@ public sealed class PatientCommunicationsEndpoints : IEndpoint
                 }
 
                 var attachmentId = Guid.NewGuid();
-                var storageKey = $"comms/attachments/{patient.Id}/{attachmentId:N}/{scanResult.FileName}";
+                var storageKey = CommsAttachmentHelpers.ComputeStagedStorageKey(patient.Id, attachmentId);
                 var encrypted = await encryptionService.EncryptAsync(scanResult.Data, patient.Id, ct);
                 await storageService.SaveEncryptedAsync(storageKey, encrypted.Ciphertext, ct);
 
@@ -412,6 +413,28 @@ public sealed class PatientCommunicationsEndpoints : IEndpoint
             .Produces<ApiResponse<object>>(StatusCodes.Status401Unauthorized)
             .Produces<ApiResponse<object>>(StatusCodes.Status403Forbidden)
             .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound);
+
+        // 8c. DELETE /api/v1/patient/communications/attachments/{attachmentId:guid}
+        group.MapDelete("/communications/attachments/{attachmentId:guid}", async (
+                Guid attachmentId,
+                ICurrentUserService currentUser,
+                ISender sender,
+                CancellationToken ct) =>
+            {
+                var userId = currentUser.UserId;
+                if (string.IsNullOrWhiteSpace(userId))
+                    throw new UnauthorizedException("Authenticated Clerk user identity is required.");
+
+                var deleted = await sender.Send(new DeleteStagedPatientAttachmentCommand(attachmentId, userId), ct);
+                return Results.Ok(ApiResponse<bool>.Success(deleted, "Staged attachment removed."));
+            })
+            .WithName("DeleteStagedCommunicationAttachment")
+            .WithSummary("Delete an unsent staged communication attachment from storage and database")
+            .Produces<ApiResponse<bool>>(StatusCodes.Status200OK)
+            .Produces<ApiResponse<object>>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiResponse<object>>(StatusCodes.Status403Forbidden)
+            .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
+            .Produces<ApiResponse<object>>(StatusCodes.Status409Conflict);
 
         // 9. GET /api/v1/patient/eligibility-grants
         group.MapGet("/eligibility-grants", async (

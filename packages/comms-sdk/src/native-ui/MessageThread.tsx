@@ -423,6 +423,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   loadAttachmentPreview,
   loadAttachmentThumbnail,
   onPickAttachment,
+  onRemovePendingAttachment,
   isRecordingVoice = false,
   isUploadingVoice = false,
   recordingDurationSec = 0,
@@ -505,6 +506,21 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     }
   }, [inputText]);
   const [pendingAttachments, setPendingAttachments] = useState<ThreadAttachment[]>([]);
+  const pendingAttachmentsRef = useRef<ThreadAttachment[]>([]);
+  pendingAttachmentsRef.current = pendingAttachments;
+  const onRemovePendingAttachmentRef = useRef(onRemovePendingAttachment);
+  onRemovePendingAttachmentRef.current = onRemovePendingAttachment;
+
+  useEffect(() => {
+    return () => {
+      const abandoned = pendingAttachmentsRef.current;
+      const removeCallback = onRemovePendingAttachmentRef.current;
+      if (!removeCallback || abandoned.length === 0) return;
+      for (const att of abandoned) {
+        void Promise.resolve(removeCallback(att)).catch(() => {});
+      }
+    };
+  }, []);
   const [editingAttachmentKey, setEditingAttachmentKey] = useState<string | null>(null);
   const [editingAttachmentDraft, setEditingAttachmentDraft] = useState('');
   const [isPickingAttachment, setIsPickingAttachment] = useState(false);
@@ -1531,10 +1547,16 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   };
 
   const handleRemovePendingAttachment = (fileKey: string) => {
-    setPendingAttachments((prev) => prev.filter((a) => a.fileKey !== fileKey));
+    const removed = pendingAttachments.find((a) => a.fileKey === fileKey);
+    const remaining = pendingAttachments.filter((a) => a.fileKey !== fileKey);
+    pendingAttachmentsRef.current = remaining;
+    setPendingAttachments(remaining);
     if (editingAttachmentKey === fileKey) {
       setEditingAttachmentKey(null);
       setEditingAttachmentDraft('');
+    }
+    if (removed && onRemovePendingAttachment) {
+      void Promise.resolve(onRemovePendingAttachment(removed)).catch(() => {});
     }
   };
 
@@ -1595,6 +1617,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
           : 'Sent attachment';
       scrollOwnSendPendingRef.current = true;
       await onSendMessage(trimmed || fallbackText, isInternal, attachmentsToSend);
+      pendingAttachmentsRef.current = [];
       setInputText('');
       setIsInternal(false);
       setPendingAttachments([]);

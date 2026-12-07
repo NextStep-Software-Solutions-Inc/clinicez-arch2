@@ -93,7 +93,7 @@ public class ClinicDirectoryVerificationTests
             CancellationToken.None);
 
         result.ObjectKey.Should().StartWith($"tenants/{TenantId}/clinics/{_clinicId:D}/verification/lto/");
-        result.ObjectKey.Should().EndWith(".pdf");
+        result.ObjectKey.Should().EndWith(".cez");
 
         var savedSettings = await context.Settings.IgnoreQueryFilters().SingleAsync(s => s.ClinicId == _clinicId);
         savedSettings.LtoEvidenceObjectKey.Should().Be(result.ObjectKey);

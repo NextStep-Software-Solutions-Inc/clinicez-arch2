@@ -277,26 +277,21 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
         }
 
         var key = $"patients/{report.PatientId}/lab-results/{report.ReportId}.cez";
-        if (_encryptionService != null)
+        if (_encryptionService is null)
         {
-            var encrypted = await _encryptionService.EncryptAsync(bytes, report.PatientId, ct);
-            report.FileStorageKey = await _storage.SaveEncryptedAsync(key, encrypted.Ciphertext, ct);
-            report.FileName = "report.pdf";
-            report.FileContentType = "application/pdf";
-            report.EncryptionAlgorithm = encrypted.EncryptionAlgorithm;
-            report.EncryptionIvBase64 = encrypted.IvBase64;
-            report.EncryptionTagBase64 = encrypted.TagBase64;
-            report.WrappedKeyJson = encrypted.WrappedKeyJson;
-            report.EncryptedHash = encrypted.EncryptedHash;
-            report.EncryptedSizeBytes = encrypted.EncryptedSizeBytes;
+            throw new InvalidOperationException("Patient encryption service is required to store encrypted .cez documents.");
         }
-        else
-        {
-            await using var stream = new MemoryStream(bytes);
-            report.FileStorageKey = await _storage.UploadAsync(stream, key, "application/pdf", ct);
-            report.FileName = "report.pdf";
-            report.FileContentType = "application/pdf";
-        }
+
+        var encrypted = await _encryptionService.EncryptAsync(bytes, report.PatientId, ct);
+        report.FileStorageKey = await _storage.SaveEncryptedAsync(key, encrypted.Ciphertext, ct);
+        report.FileName = "report.pdf";
+        report.FileContentType = "application/pdf";
+        report.EncryptionAlgorithm = encrypted.EncryptionAlgorithm;
+        report.EncryptionIvBase64 = encrypted.IvBase64;
+        report.EncryptionTagBase64 = encrypted.TagBase64;
+        report.WrappedKeyJson = encrypted.WrappedKeyJson;
+        report.EncryptedHash = encrypted.EncryptedHash;
+        report.EncryptedSizeBytes = encrypted.EncryptedSizeBytes;
     }
 
     private async Task<bool> ApplyCertificateAsync(PatientDocumentIssuedPayload payload, CancellationToken ct)

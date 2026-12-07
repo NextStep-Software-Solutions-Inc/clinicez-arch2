@@ -173,8 +173,9 @@ public static class DependencyInjection
         services.AddScoped<ISyncPayloadProcessor, SyncPayloadProcessor>();
         services.AddScoped<ISyncPayloadJob, SyncPayloadJobProcessor>();
 
-        // ── Delivery Retention Sweeper ─────────────────────────────────────────
-        services.AddHostedService<ClinicEz.Patient.Infrastructure.BackgroundServices.DeliveryRetentionSweeper>();
+        // ── Recurring Communications Sweepers (Hangfire) ──────────────────────
+        services.AddScoped<ClinicEz.Patient.Infrastructure.BackgroundServices.DeliveryRetentionSweeper>();
+        services.AddScoped<ClinicEz.Patient.Infrastructure.BackgroundServices.StagedAttachmentCleanupSweeper>();
 
         // ── Clerk JWT Bearer Authentication ───────────────────────────────────
         services.AddClerkAuthentication(configuration);
@@ -191,6 +192,46 @@ public static class DependencyInjection
                 DbSeeder.Seed(dbContext);
             }
         }
+
+        return services;
+    }
+
+    public const string DeliveryRetentionJobId = "patient-comms-delivery-retention-sweep";
+    public const string StagedAttachmentCleanupJobId = "patient-comms-staged-attachment-cleanup";
+
+    /// <summary>
+    /// Registers Hangfire recurring cron jobs for patient communications sweepers.
+    /// Leverages Hangfire distributed locks, PostgreSQL persistence, and exponential automatic retry.
+    /// </summary>
+    public static IServiceProvider RegisterPatientRecurringJobs(
+        this IServiceProvider services,
+        IConfiguration configuration)
+    {
+        var recurringJobs = services.GetRequiredService<IRecurringJobManager>();
+
+        var configuredDeliveryCron = configuration["Communications:DeliveryRetentionCron"];
+        var deliveryCron = string.IsNullOrWhiteSpace(configuredDeliveryCron)
+            ? Cron.Minutely()
+            : configuredDeliveryCron.Trim();
+
+        var configuredAttachmentCron = configuration["Communications:StagedAttachmentCleanupCron"];
+        var attachmentCleanupCron = string.IsNullOrWhiteSpace(configuredAttachmentCron)
+            ? Cron.Hourly()
+            : configuredAttachmentCron.Trim();
+
+        var utcOptions = new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc };
+
+        recurringJobs.AddOrUpdate<ClinicEz.Patient.Infrastructure.BackgroundServices.DeliveryRetentionSweeper>(
+            DeliveryRetentionJobId,
+            job => job.RunAsync(CancellationToken.None),
+            deliveryCron,
+            utcOptions);
+
+        recurringJobs.AddOrUpdate<ClinicEz.Patient.Infrastructure.BackgroundServices.StagedAttachmentCleanupSweeper>(
+            StagedAttachmentCleanupJobId,
+            job => job.RunAsync(CancellationToken.None),
+            attachmentCleanupCron,
+            utcOptions);
 
         return services;
     }

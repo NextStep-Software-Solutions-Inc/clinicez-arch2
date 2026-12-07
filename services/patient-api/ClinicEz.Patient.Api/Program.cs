@@ -69,6 +69,11 @@ app.UseHangfireDashboard("/hangfire", new DashboardOptions
     IsReadOnlyFunc = _ => !app.Environment.IsDevelopment(),
 });
 
+if (!app.Environment.IsEnvironment("Testing"))
+{
+    app.Services.RegisterPatientRecurringJobs(app.Configuration);
+}
+
 // Auto-maps all IEndpoint implementations under /api/v1
 app.MapApiEndpoints();
 

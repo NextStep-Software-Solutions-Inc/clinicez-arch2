@@ -7,22 +7,21 @@ using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Interfaces;
 using ClinicEz.Patient.Infrastructure.Persistence;
 using ClinicEz.Shared.Interop.Contracts;
+using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace ClinicEz.Patient.Infrastructure.BackgroundServices;
 
 /// <summary>
-/// Periodically sweeps unconfirmed messages where DeliveryState is Waiting and RetentionDeadlineUtc has passed.
+/// Hangfire recurring job that sweeps unconfirmed messages where DeliveryState is Waiting and RetentionDeadlineUtc has passed.
 /// Transitions state to NotReceived, alerts connected clients, and dispatches a Zero-PHI delivery notice push notification.
 /// </summary>
-public sealed class DeliveryRetentionSweeper : BackgroundService
+public sealed class DeliveryRetentionSweeper
 {
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<DeliveryRetentionSweeper> _logger;
-    private readonly TimeSpan _sweepInterval;
 
     public DeliveryRetentionSweeper(
         IServiceProvider serviceProvider,
@@ -30,33 +29,12 @@ public sealed class DeliveryRetentionSweeper : BackgroundService
     {
         _serviceProvider = serviceProvider;
         _logger = logger;
-        _sweepInterval = TimeSpan.FromSeconds(30);
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        _logger.LogInformation("DeliveryRetentionSweeper background service started.");
-
-        using var timer = new PeriodicTimer(_sweepInterval);
-
-        while (!stoppingToken.IsCancellationRequested && await timer.WaitForNextTickAsync(stoppingToken))
-        {
-            try
-            {
-                await SweepExpiredMessagesAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error occurred during delivery retention sweep.");
-            }
-        }
-
-        _logger.LogInformation("DeliveryRetentionSweeper background service stopped.");
-    }
+    [JobDisplayName("Sweep Expired Unconfirmed Messages")]
+    [AutomaticRetry(Attempts = 3, DelaysInSeconds = [30, 120, 300])]
+    [DisableConcurrentExecution(timeoutInSeconds: 60)]
+    public Task RunAsync(CancellationToken ct = default) => SweepExpiredMessagesAsync(ct);
 
     public async Task SweepExpiredMessagesAsync(CancellationToken ct = default)
     {

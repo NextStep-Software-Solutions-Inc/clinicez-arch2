@@ -72,7 +72,7 @@ public sealed class UploadLtoProofCommandHandler : IRequestHandler<UploadLtoProo
 
     public async Task<EvidenceProofUploadResultDto> Handle(UploadLtoProofCommand request, CancellationToken ct)
     {
-        var ext = VerificationEvidenceHelper.ValidateAndResolveExtension(
+        _ = VerificationEvidenceHelper.ValidateAndResolveExtension(
             request.FileName,
             request.ContentType,
             request.FileBytes?.LongLength ?? request.FileSizeBytes);
@@ -88,7 +88,7 @@ public sealed class UploadLtoProofCommandHandler : IRequestHandler<UploadLtoProo
             throw new NotFoundException("Clinic settings must be initialized before uploading LTO evidence.");
         }
 
-        var rawKey = $"tenants/{settings.TenantId}/clinics/{settings.ClinicId:D}/verification/lto/{Guid.NewGuid():N}{ext}";
+        var rawKey = $"tenants/{settings.TenantId}/clinics/{settings.ClinicId:D}/verification/lto/{Guid.NewGuid():N}.cez";
         var storedKey = await VerificationEvidenceHelper.StoreEncryptedEvidenceAsync(
             _storageService,
             _encryptionService,

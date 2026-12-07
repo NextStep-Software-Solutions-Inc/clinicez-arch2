@@ -209,6 +209,11 @@ public sealed class PatientCommunicationsRepository : BaseRepository<PatientConv
         await Context.PatientMessageAttachments.AddAsync(attachment, ct);
     }
 
+    public void RemoveAttachment(PatientMessageAttachment attachment)
+    {
+        Context.PatientMessageAttachments.Remove(attachment);
+    }
+
     public async Task<PatientMessageAttachment?> GetAttachmentByIdAsync(Guid attachmentId, CancellationToken ct = default)
     {
         return await Context.PatientMessageAttachments

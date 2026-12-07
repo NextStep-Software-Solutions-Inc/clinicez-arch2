@@ -43,6 +43,8 @@ public interface IPatientCommunicationsRepository
 
     Task AddAttachmentAsync(PatientMessageAttachment attachment, CancellationToken ct = default);
 
+    void RemoveAttachment(PatientMessageAttachment attachment);
+
     Task<PatientMessageAttachment?> GetAttachmentByIdAsync(Guid attachmentId, CancellationToken ct = default);
 
     Task<IReadOnlyList<PatientMessageAttachment>> GetAttachmentsByStorageKeysAsync(

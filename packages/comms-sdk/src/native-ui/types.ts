@@ -170,6 +170,7 @@ export interface MessageThreadProps {
   loadAttachmentPreview?: (attachment: ThreadAttachment) => Promise<AttachmentPreviewData>;
   loadAttachmentThumbnail?: (attachment: ThreadAttachment) => Promise<AttachmentPreviewData>;
   onPickAttachment?: () => Promise<ThreadAttachment | ThreadAttachment[] | null>;
+  onRemovePendingAttachment?: (attachment: ThreadAttachment) => Promise<void> | void;
   isRecordingVoice?: boolean;
   isUploadingVoice?: boolean;
   recordingDurationSec?: number;

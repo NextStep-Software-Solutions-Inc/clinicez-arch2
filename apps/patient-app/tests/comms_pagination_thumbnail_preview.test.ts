@@ -281,5 +281,26 @@ describe('Patient Comms Pagination, Low-Res Thumbnails & Native Blob Viewing Fix
     expect(capturedPreviewModalProps).not.toBeNull();
     expect(typeof capturedPreviewModalProps.loadPreview).toBe('function');
     expect(typeof capturedPreviewModalProps.renderNativeImage).toBe('function');
+    expect(typeof capturedMessageThreadProps.onRemovePendingAttachment).toBe('function');
+  });
+
+  it('communicationsService.deleteStagedAttachment calls DELETE /patient/communications/attachments/{attachmentId}', async () => {
+    const deleteCalls: string[] = [];
+    const origDelete = api.delete;
+    (api as any).delete = async (_getToken: any, path: string) => {
+      deleteCalls.push(path);
+      return true;
+    };
+
+    try {
+      const result = await communicationsService.deleteStagedAttachment(
+        async () => 'tok',
+        'att-staged-42',
+      );
+      expect(result).toBe(true);
+      expect(deleteCalls).toEqual(['/patient/communications/attachments/att-staged-42']);
+    } finally {
+      (api as any).delete = origDelete;
+    }
   });
 });

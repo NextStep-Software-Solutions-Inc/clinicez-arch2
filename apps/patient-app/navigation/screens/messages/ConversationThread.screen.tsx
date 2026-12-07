@@ -330,6 +330,16 @@ export default function ConversationThreadScreen({ route }: Props) {
     }
   }, [getToken]);
 
+  const handleRemovePendingAttachment = useCallback(
+    (att: ThreadAttachment) => {
+      if (!att.attachmentId) return;
+      void Promise.resolve(
+        communicationsService.deleteStagedAttachment?.(getToken, att.attachmentId),
+      ).catch(() => {});
+    },
+    [getToken],
+  );
+
   const handleOpenAttachment = useCallback((att: ThreadAttachment) => {
     if (!att.attachmentId) {
       dialog.alert('Attachment Pending', 'This attachment is still syncing. Please try again shortly.');
@@ -863,6 +873,7 @@ export default function ConversationThreadScreen({ route }: Props) {
           onResendMessage={handleResendMessage}
           onAcknowledgeMessage={handleAcknowledge}
           onPickAttachment={isClosed ? undefined : handlePickAttachment}
+          onRemovePendingAttachment={handleRemovePendingAttachment}
           onOpenAttachment={handleOpenAttachment}
           loadAttachmentPreview={handleLoadAttachmentPreview}
           loadAttachmentThumbnail={handleLoadAttachmentThumbnail}

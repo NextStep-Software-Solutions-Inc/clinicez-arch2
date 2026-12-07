@@ -26,6 +26,7 @@ public static class FacilityDirectoryValidationHelper
 {
     private static readonly HashSet<string> AllowedEvidenceExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
+        ".cez",
         ".pdf",
         ".jpg",
         ".jpeg",

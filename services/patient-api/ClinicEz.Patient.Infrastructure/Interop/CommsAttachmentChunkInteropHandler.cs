@@ -11,6 +11,7 @@ using ClinicEz.Patient.Infrastructure.Persistence;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Contracts;
 using ClinicEz.Shared.Interop.Handling;
+using ClinicEz.Shared.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -78,7 +79,16 @@ public sealed class CommsAttachmentChunkInteropHandler : IInteropHandler<CommsAt
         else
         {
             var currentChunkKey = CommsAttachmentHelpers.ComputeChunkStorageKey(targetPatientId, message.AttachmentKey, message.ChunkIndex);
-            await _storageService.SaveEncryptedAsync(currentChunkKey, chunkBytes, ct);
+            var innerPayload = SealedChunkEnvelope.BuildInnerPayload(message.AttachmentKey, message.ChunkIndex, chunkBytes);
+            var encryptedChunk = await _encryptionService.EncryptAsync(innerPayload, targetPatientId, ct);
+            var sealedChunkBytes = SealedChunkEnvelope.Pack(
+                encryptedChunk.EncryptionAlgorithm,
+                keyId: "pmk-v1",
+                encryptedChunk.IvBase64,
+                encryptedChunk.TagBase64,
+                encryptedChunk.WrappedKeyJson,
+                encryptedChunk.Ciphertext);
+            await _storageService.SaveEncryptedAsync(currentChunkKey, sealedChunkBytes, ct);
 
             for (var i = 0; i < message.TotalChunks; i++)
             {
@@ -93,9 +103,43 @@ public sealed class CommsAttachmentChunkInteropHandler : IInteropHandler<CommsAt
             using var ms = new MemoryStream();
             for (var i = 0; i < message.TotalChunks; i++)
             {
-                var part = i == message.ChunkIndex
-                    ? chunkBytes
-                    : await _storageService.DownloadAsync(chunkKeysToDelete[i], ct);
+                byte[] part;
+                if (i == message.ChunkIndex)
+                {
+                    part = chunkBytes;
+                }
+                else
+                {
+                    var sealedBytes = await _storageService.DownloadAsync(chunkKeysToDelete[i], ct);
+                    if (!SealedChunkEnvelope.TryUnseal(sealedBytes, out var parts))
+                    {
+                        _logger.LogWarning("Invalid sealed chunk envelope for {Key} chunk {Index}.", message.AttachmentKey, i);
+                        return;
+                    }
+
+                    byte[] decryptedInner;
+                    try
+                    {
+                        decryptedInner = await _encryptionService.DecryptAsync(
+                            targetPatientId,
+                            parts.Ciphertext,
+                            parts.IvBase64,
+                            parts.TagBase64,
+                            parts.WrappedKeyJson,
+                            ct);
+                    }
+                    catch (CryptographicException ex)
+                    {
+                        _logger.LogWarning(ex, "Failed to decrypt staged chunk {Index} for {Key}.", i, message.AttachmentKey);
+                        return;
+                    }
+
+                    if (!SealedChunkEnvelope.TryExtractInnerPayload(decryptedInner, message.AttachmentKey, i, out part))
+                    {
+                        _logger.LogWarning("Sealed chunk inner identity mismatch at index {Index} for {Key}.", i, message.AttachmentKey);
+                        return;
+                    }
+                }
                 await ms.WriteAsync(part, ct);
             }
             assembledBytes = ms.ToArray();
@@ -111,7 +155,7 @@ public sealed class CommsAttachmentChunkInteropHandler : IInteropHandler<CommsAt
         }
 
         var safeFileName = CommsAttachmentHelpers.SanitizeFileName(message.FileName);
-        var r2Key = CommsAttachmentHelpers.ComputeInboundStorageKey(targetPatientId, message.AttachmentKey, safeFileName);
+        var r2Key = CommsAttachmentHelpers.ComputeInboundStorageKey(targetPatientId, message.AttachmentKey);
         var encrypted = await _encryptionService.EncryptAsync(assembledBytes, targetPatientId, ct);
         await _storageService.SaveEncryptedAsync(r2Key, encrypted.Ciphertext, ct);
 

@@ -76,7 +76,7 @@ public sealed class UploadMyStaffAvatarCommandHandler : IRequestHandler<UploadMy
         }
 
         var version = Guid.NewGuid().ToString("N")[..12];
-        var rawKey = $"tenants/{staff.TenantId}/clinics/{staff.ClinicId:D}/staff-avatars/{staff.Id:D}/{version}{validated.Extension}";
+        var rawKey = $"tenants/{staff.TenantId}/clinics/{staff.ClinicId:D}/staff-avatars/{staff.Id:D}/{version}.cez";
 
         var storedKey = await VerificationEvidenceHelper.StoreEncryptedEvidenceAsync(
             _storageService,

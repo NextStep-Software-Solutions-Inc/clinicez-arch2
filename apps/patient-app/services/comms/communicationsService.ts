@@ -573,4 +573,17 @@ export const communicationsService = {
     const fileUri = await this.writeAttachmentBlobToCache(typedBlob, fileName);
     await this.shareAttachmentFile(fileUri, mimeType, fileName);
   },
+
+  /**
+   * Delete an unsent staged attachment (MessageId == null) from storage and database.
+   */
+  async deleteStagedAttachment(
+    getToken: () => Promise<string | null>,
+    attachmentId: string,
+  ): Promise<boolean> {
+    return api.delete<boolean>(
+      getToken,
+      `/patient/communications/attachments/${encodeURIComponent(attachmentId)}`,
+    );
+  },
 };

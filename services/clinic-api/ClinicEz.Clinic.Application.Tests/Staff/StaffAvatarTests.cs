@@ -242,7 +242,8 @@ public sealed class StaffAvatarTests
         var objectKey = StaffAvatarUrlResolver.ExtractStorageKey(persisted.AvatarUrl);
         objectKey.Should().NotBeNull();
         objectKey!.Should().StartWith($"tenants/{staff.TenantId}/clinics/{staff.ClinicId:D}/staff-avatars/{staff.Id:D}/");
-        objectKey.Should().EndWith(expectedExtension);
+        objectKey.Should().EndWith(".cez");
+        objectKey.Should().NotContain(expectedExtension);
 
         storage.Files.Should().ContainKey(objectKey);
         storage.Files.Should().ContainKey(objectKey + VerificationEvidenceHelper.SidecarSuffix);

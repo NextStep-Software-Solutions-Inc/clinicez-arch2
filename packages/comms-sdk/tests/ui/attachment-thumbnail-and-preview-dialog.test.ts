@@ -274,4 +274,72 @@ describe('Image Thumbnails (Low-Res In-Thread, High-Res On-Open) & Responsive Vi
 
     harness.unmount();
   });
+
+  it('MessageThread invokes onRemovePendingAttachment when a pending attachment is removed', async () => {
+    if (
+      runIsolatedSubprocessIfPolluted(
+        'MessageThread invokes onRemovePendingAttachment when a pending attachment is removed',
+      )
+    ) {
+      return;
+    }
+
+    mockedPlatformOs = 'android';
+    mockedDimensions = { width: 390, height: 844 };
+
+    const stagedAttachment: ThreadAttachment = {
+      attachmentId: 'att-staged-99',
+      fileKey: 'comms/attachments/pat-1/att-staged-99/photo.jpg',
+      fileName: 'photo.jpg',
+      contentType: 'image/jpeg',
+      sizeBytes: 4096,
+      isClean: true,
+    };
+    const removedCallbacks: ThreadAttachment[] = [];
+
+    const harness = createHookHarness(() =>
+      MessageThread({
+        conversationId: 'conv-staged-1',
+        conversationTitle: 'Nextstep OPD',
+        conversationScope: 'Clinic',
+        messages: [],
+        currentUserId: 'pat-1',
+        viewerType: 'Patient',
+        onSendMessage: async () => {},
+        onPickAttachment: async () => stagedAttachment,
+        onRemovePendingAttachment: async (att) => {
+          removedCallbacks.push(att);
+        },
+        privacyBlurEnabled: false,
+        onTogglePrivacyBlur: () => {},
+        colors: lightColors,
+      }),
+    );
+
+    const attachBtn = findElement(
+      harness.result.current,
+      (el) => el.props?.accessibilityLabel === 'Attach file',
+    );
+    expect(attachBtn).not.toBeNull();
+    await attachBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 15));
+
+    const removeBtn = findElement(
+      harness.result.current,
+      (el) => el.props?.accessibilityLabel === `Remove attachment ${stagedAttachment.fileName}`,
+    );
+    expect(removeBtn).not.toBeNull();
+    removeBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(removedCallbacks).toEqual([stagedAttachment]);
+
+    // Pick again and unmount without sending -> should clean up abandoned attachment
+    await attachBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 15));
+    harness.unmount();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(removedCallbacks).toEqual([stagedAttachment, stagedAttachment]);
+  });
 });

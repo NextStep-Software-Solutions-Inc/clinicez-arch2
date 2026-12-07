@@ -79,12 +79,26 @@ export default function NewMessageInquiryScreen() {
   const [grantsError, setGrantsError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
+  const attachmentsRef = useRef<CommsAttachmentReference[]>([]);
+  attachmentsRef.current = attachments;
+  const submittedRef = useRef(false);
+  const getTokenRef = useRef(getToken);
+  getTokenRef.current = getToken;
   const { width, isCompact, isDesktop } = useBreakpoint();
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (!submittedRef.current && attachmentsRef.current.length > 0) {
+        for (const att of attachmentsRef.current) {
+          if (att.attachmentId) {
+            void Promise.resolve(
+              communicationsService.deleteStagedAttachment?.(getTokenRef.current, att.attachmentId),
+            ).catch(() => {});
+          }
+        }
+      }
     };
   }, []);
 
@@ -210,10 +224,18 @@ export default function NewMessageInquiryScreen() {
   };
 
   const handleRemoveAttachment = (fileKey: string) => {
-    setAttachments((prev) => prev.filter((a) => a.fileKey !== fileKey));
+    const removed = attachments.find((a) => a.fileKey === fileKey);
+    const remaining = attachments.filter((a) => a.fileKey !== fileKey);
+    attachmentsRef.current = remaining;
+    setAttachments(remaining);
     if (editingAttachmentKey === fileKey) {
       setEditingAttachmentKey(null);
       setEditingAttachmentDraft('');
+    }
+    if (removed?.attachmentId) {
+      void Promise.resolve(
+        communicationsService.deleteStagedAttachment?.(getToken, removed.attachmentId),
+      ).catch(() => {});
     }
   };
 
@@ -336,6 +358,9 @@ export default function NewMessageInquiryScreen() {
         );
         return;
       }
+
+      submittedRef.current = true;
+      attachmentsRef.current = [];
 
       if (response.conversationId) {
         navigation.replace('Main', {
