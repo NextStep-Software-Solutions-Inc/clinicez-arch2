@@ -3,7 +3,7 @@ import { isLiquidGlassSupported } from '@callstack/liquid-glass';
 import { radiusScale } from '@clinicez/design-tokens';
 
 import MainBottomTabs from './MainBottomTabs';
-import { unifiedNativeStackHeaderOptions } from './headerOptions';
+import { NativeHeaderSettingsButton, unifiedNativeStackHeaderOptions } from './headerOptions';
 
 import SettingsScreen from '../screens/settings/Settings.screen';
 import SecuritySettingsScreen from '../screens/settings/SecuritySettings.screen';
@@ -227,7 +227,11 @@ const MainStack = createNativeStackNavigator({
     // ── Profile Part A ────────────────────────────────────────────────────────
     ProfileScreen: createNativeStackScreen({
       screen: ProfileScreen,
-      options: { title: 'My Profile', headerLargeTitleEnabled: true },
+      options: {
+        title: 'My Profile',
+        headerLargeTitleEnabled: true,
+        headerRight: () => <NativeHeaderSettingsButton />,
+      },
     }),
     DirectorySearchScreen: createNativeStackScreen({
       screen: DirectorySearchScreen,

@@ -62,6 +62,7 @@ function WebAppFrameInner({ state, navigation, descriptors, children }: WebAppFr
 
   const headerInfo = resolveWebHeaderState(state, descriptors);
   const focusedScreenName = resolveFocusedScreenName(state);
+  const isProfileHeader = focusedScreenName === 'ProfileScreen';
   const isFullscreenRoute = Boolean(focusedScreenName && FULLSCREEN_SCREENS.has(focusedScreenName));
   const headerOverride = useWebHeaderOverride(!headerInfo.isRootTab ? focusedScreenName : undefined);
   const showBackHeader = !headerInfo.isRootTab && !(focusedScreenName && SELF_HEADER_PUSHED_SCREENS.has(focusedScreenName));
@@ -105,6 +106,10 @@ function WebAppFrameInner({ state, navigation, descriptors, children }: WebAppFr
           categoryLabel={headerOverride?.categoryLabel}
           onShare={headerOverride?.onShare}
           onBack={onBack}
+          showAccountActions={isProfileHeader}
+          onOpenSettings={
+            isProfileHeader ? () => navigation.navigate('SettingsScreen') : undefined
+          }
         />
       ) : showCompactTabHeader ? (
         <WebPageHeader

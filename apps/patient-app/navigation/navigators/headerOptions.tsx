@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationOptions } from '@react-navigation/native-stack';
 import BackButton from '../../components/ui/BackButton';
+import IconButton from '../../components/ui/IconButton';
 import { useAppTheme } from '../../contexts/ThemeContext';
 
 function NativeHeaderBackButton({ canGoBack }: { canGoBack?: boolean }) {
@@ -28,6 +29,28 @@ function NativeHeaderBackButton({ canGoBack }: { canGoBack?: boolean }) {
             ? { marginLeft: spacing.md, marginRight: spacing.sm }
             : undefined
       }
+    />
+  );
+}
+
+/**
+ * Circular outline Settings gear header button for My Profile native stack header.
+ */
+export function NativeHeaderSettingsButton() {
+  const navigation = useNavigation<any>();
+  const { spacing, sizes } = useAppTheme();
+
+  return (
+    <IconButton
+      icon="settings"
+      tone="outline"
+      color="text"
+      size={sizes.iconMd}
+      hitSize={sizes.controlSm + spacing.xs}
+      accessibilityLabel="Settings"
+      tooltipPlacement="bottom"
+      onPress={() => navigation.navigate('Main', { screen: 'SettingsScreen' })}
+      style={Platform.OS === 'android' ? { marginLeft: spacing.sm } : undefined}
     />
   );
 }

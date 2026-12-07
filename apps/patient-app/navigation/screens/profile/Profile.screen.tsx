@@ -486,6 +486,18 @@ export default function ProfileScreen() {
           onPress={() => navigation.navigate('Main', { screen: 'NcdQuestionnaireScreen' })}
         />
       </SettingsSection>
+
+      {/* App & Account */}
+      <SettingsSection title="App & Account">
+        <SettingsRow
+          title="Settings"
+          subtitle="Security, privacy, notifications, appearance & sign out"
+          icon={{ android: 'settings', ios: 'gear' }}
+          iconColor={colors.primary}
+          right={{ type: 'chevron' }}
+          onPress={() => navigation.navigate('Main', { screen: 'SettingsScreen' })}
+        />
+      </SettingsSection>
       </View>
     </ScrollView>
   );
