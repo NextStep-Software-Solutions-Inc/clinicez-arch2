@@ -51,7 +51,10 @@ public sealed class RegisterDeviceSessionCommandHandler
 
         session.DeviceLabel = request.DeviceLabel;
         session.ClerkSessionId = request.ClerkSessionId;
-        session.PushToken = request.PushToken;
+        if (!string.IsNullOrWhiteSpace(request.PushToken))
+        {
+            session.PushToken = request.PushToken.Trim();
+        }
         session.LastActiveAt = now;
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);

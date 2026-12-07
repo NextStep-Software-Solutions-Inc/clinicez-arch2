@@ -113,6 +113,12 @@ public static class DependencyInjection
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
         services.AddScoped<IBackgroundJobEnqueuer, HangfireJobEnqueuer>();
+        services.AddHttpClient("ExpoPush", client =>
+        {
+            client.BaseAddress = new Uri("https://exp.host/");
+            client.Timeout = TimeSpan.FromSeconds(10);
+            client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        });
         services.AddSingleton<IPushNotificationService, FirebasePushNotificationService>();
         services.AddClaimTokenService();
         services.AddPersistentDataProtection<ApplicationDbContext>(configuration, env, "ClinicEz.Patient");

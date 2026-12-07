@@ -7,8 +7,11 @@ import * as Sharing from 'expo-sharing';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
 import { AppIcon } from '@ui/Icon';
-import Screen from '../../../components/layout/Screen';
+import DetailScreenScaffold from '../../../components/layout/DetailScreenScaffold';
+import { DetailHeroTitle } from '../../../components/discovery/DetailUiParts';
+import { editorialType } from '../../../constants/editorialTypography';
 import { usePatientId } from 'hooks/usePatientId';
+import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { cleanupPreviewCache, getFileById, preparePreviewFile } from '../../../services/files';
 import type { FilesScreenProps } from './navigationTypes';
 import { dialog } from '@utils/dialog';
@@ -16,6 +19,7 @@ import { useAppTheme } from '../../../contexts/ThemeContext';
 
 export default function ExternalOpenConsentScreen({ route }: FilesScreenProps<'ExternalOpenConsentScreen'>) {
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const { isCompact } = useBreakpoint();
   const navigation = useNavigation('ExternalOpenConsentScreen');
   const patientId = usePatientId();
   const { getToken } = useClerkAuth();
@@ -58,7 +62,7 @@ export default function ExternalOpenConsentScreen({ route }: FilesScreenProps<'E
         }
         const preview = await preparePreviewFile(patientId, fileId, getToken);
         await runWithAutoLockPaused(() =>
-          Sharing.shareAsync(preview.uri, { mimeType: preview.mimeType, dialogTitle: preview.name })
+          Sharing.shareAsync(preview.uri, { mimeType: preview.mimeType, dialogTitle: preview.name }),
         );
         navigation.goBack();
       }
@@ -70,17 +74,52 @@ export default function ExternalOpenConsentScreen({ route }: FilesScreenProps<'E
   };
 
   const isWeb = Platform.OS === 'web';
+  const heading = isWeb ? 'Download file?' : 'Open with another app?';
+
+  const footerNode = (
+    <View style={[styles.footerRow, { gap: spacing.sm }]}>
+      <Button
+        label="Cancel"
+        variant="outline"
+        shape="pill"
+        onPress={() => navigation.goBack()}
+        style={isCompact ? styles.flex : styles.footerSecondaryBtn}
+      />
+      <Button
+        label={isWeb ? 'Download' : 'Choose app'}
+        variant="primary"
+        shape="pill"
+        loading={isOpening}
+        onPress={handleAction}
+        style={isCompact ? styles.flex : styles.footerPrimaryBtn}
+      />
+    </View>
+  );
 
   return (
-    <Screen width="form" scroll={false}>
-      <View style={[styles.content, { gap: spacing.lg, padding: spacing.xl }]}>
+    <DetailScreenScaffold
+      headerTitle={heading}
+      alwaysShowHeaderTitle
+      showOfflineBanner={false}
+      maxWidth={560}
+      footer={footerNode}
+    >
+      <View
+        style={[
+          styles.contentWrap,
+          {
+            gap: spacing.xl,
+            paddingTop: spacing.xl,
+          },
+        ]}
+      >
         <View
           style={[
             styles.iconWrap,
             {
               width: sizes.avatarLg,
               height: sizes.avatarLg,
-              borderRadius: radii.xl,
+              borderRadius: radii.full,
               backgroundColor: colors.warningBg,
             },
           ]}
@@ -88,12 +127,10 @@ export default function ExternalOpenConsentScreen({ route }: FilesScreenProps<'E
           <AppIcon name={isWeb ? 'download' : 'share'} size={sizes.iconXl} color="warningText" />
         </View>
 
-        <ThemedText variant="h2" style={styles.textCenter}>
-          {isWeb ? 'Download file?' : 'Open with another app?'}
-        </ThemedText>
+        <DetailHeroTitle style={[styles.textCenter, editorialType.hero]}>{heading}</DetailHeroTitle>
 
-        <ThemedText variant="body" color="textSecondary" style={styles.textCenter}>
-          <ThemedText variant="bodyBold" color="text">
+        <ThemedText variant="body" color="textSecondary" style={[styles.textCenter, editorialType.body]}>
+          <ThemedText variant="bodyMedium" color="text">
             {fileName}
           </ThemedText>{' '}
           {isWeb
@@ -103,49 +140,30 @@ export default function ExternalOpenConsentScreen({ route }: FilesScreenProps<'E
 
         <View
           style={[
-            styles.noteCard,
+            styles.noteBanner,
             {
               backgroundColor: colors.warningBg,
-              borderColor: colors.warningBorder,
-              borderWidth: sizes.borderWidth,
-              borderRadius: radii.md,
+              borderRadius: radii.lg,
               padding: spacing.md,
               gap: spacing.sm,
             },
           ]}
         >
           <AppIcon name="warning" size={sizes.iconSm} color="warningText" />
-          <ThemedText variant="small" color="warningText" style={styles.noteText}>
+          <ThemedText variant="small" color="warningText" style={[styles.noteText, editorialType.subtitle]}>
             Shared files may be stored outside Clinic EZ. Share only with trusted apps.
           </ThemedText>
         </View>
-
-        <View style={[styles.buttonGroup, { gap: spacing.md, marginTop: spacing.md }]}>
-          <Button
-            label={isWeb ? 'Download' : 'Choose app'}
-            variant="primary"
-            fullWidth
-            loading={isOpening}
-            onPress={handleAction}
-            icon={isWeb ? 'download' : 'share'}
-          />
-          <Button
-            label="Cancel"
-            variant="outline"
-            fullWidth
-            onPress={() => navigation.goBack()}
-          />
-        </View>
       </View>
-    </Screen>
+    </DetailScreenScaffold>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
-    flex: 1,
+  flex: { flex: 1, minWidth: 0 },
+  contentWrap: {
     alignItems: 'center',
-    justifyContent: 'center',
+    width: '100%',
   },
   iconWrap: {
     alignItems: 'center',
@@ -154,7 +172,7 @@ const styles = StyleSheet.create({
   textCenter: {
     textAlign: 'center',
   },
-  noteCard: {
+  noteBanner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     width: '100%',
@@ -162,7 +180,15 @@ const styles = StyleSheet.create({
   noteText: {
     flex: 1,
   },
-  buttonGroup: {
+  footerRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
     width: '100%',
+  },
+  footerPrimaryBtn: {
+    minWidth: 160,
+  },
+  footerSecondaryBtn: {
+    minWidth: 120,
   },
 });

@@ -20,6 +20,7 @@ import m0016 from './0016_add_psgc_address_columns.sql';
 import m0017 from './0017_sync_queue_error_message.sql';
 import m0018 from './0018_home_dashboard_telemetry.sql';
 import m0019 from './0019_booking_draft_provider.sql';
+import m0020 from './0020_inbox_lab_results_cache.sql';
 
   export default {
     journal,
@@ -42,6 +43,7 @@ m0015,
 m0016,
 m0017,
 m0018,
-m0019
+m0019,
+m0020
     }
   }

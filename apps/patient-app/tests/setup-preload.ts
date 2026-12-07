@@ -44,6 +44,19 @@ mock.module('react-native', () => ({
     addEventListener: () => ({ remove: () => {} }),
   },
   useWindowDimensions: () => ({ width: 1280, height: 800, scale: 1, fontScale: 1 }),
+  useColorScheme: () => 'light',
+  Animated: {
+    Value: class {
+      constructor(public _v = 0) {}
+      setValue(v: number) { this._v = v; }
+      stopAnimation() {}
+      interpolate() { return this._v; }
+    },
+    View: 'Animated.View',
+    loop: () => ({ start: () => {}, stop: () => {} }),
+    sequence: () => ({ start: () => {}, stop: () => {} }),
+    timing: () => ({ start: () => {}, stop: () => {} }),
+  },
   View: 'View',
   Text: 'Text',
   TouchableOpacity: 'TouchableOpacity',
@@ -78,6 +91,12 @@ mock.module('expo-constants', () => ({
 
 mock.module('drizzle-orm/expo-sqlite', () => ({
   drizzle: () => ({}),
+}));
+
+mock.module('react-native-safe-area-context', () => ({
+  SafeAreaProvider: 'SafeAreaProvider',
+  SafeAreaView: 'SafeAreaView',
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
 mock.module('@react-native-community/netinfo', () => ({

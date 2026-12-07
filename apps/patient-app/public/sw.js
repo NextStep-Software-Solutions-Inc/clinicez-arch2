@@ -128,3 +128,59 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
+// ─── Web Push & Notification Click Handling (Zero-PHI) ─────────────────────────
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = {
+      title: 'Clinic EZ',
+      body: event.data ? event.data.text() : 'You have a new health update in Clinic EZ.',
+    };
+  }
+
+  const title = payload.title || 'Clinic EZ';
+  const body = payload.body || 'You have a new update in Clinic EZ.';
+  const data = {
+    ...(payload.data || {}),
+    action: payload.action || (payload.data && payload.data.action) || '',
+    url: payload.url || (payload.data && payload.data.url) || '/notifications',
+  };
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/favicon.ico',
+      badge: '/favicon.ico',
+      tag: payload.tag || 'clinicez-alert',
+      data,
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const notifData = (event.notification && event.notification.data) || {};
+  const targetUrl = notifData.url || '/notifications';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.focus();
+          client.postMessage({
+            type: 'CLINICEZ_NOTIFICATION_CLICK',
+            data: notifData,
+          });
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
+});

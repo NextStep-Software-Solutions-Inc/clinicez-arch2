@@ -8,7 +8,10 @@ import {
 } from '../services/files/filesService';
 
 export function useFilesBrowser(patientId: string, folderId: string | null = null, query: string = '') {
-  const { getToken } = useClerkAuth();
+  const { getToken: clerkGetToken } = useClerkAuth();
+  const getTokenRef = useRef(clerkGetToken);
+  getTokenRef.current = clerkGetToken;
+  const getToken = useCallback(() => getTokenRef.current(), []);
   const hasSyncedRef = useRef(false);
   const isRefreshingRef = useRef(false);
 

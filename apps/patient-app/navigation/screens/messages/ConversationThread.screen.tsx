@@ -19,17 +19,20 @@ import {
 } from '@clinicez/comms-sdk/core';
 import Screen from '../../../components/layout/Screen';
 import Badge from '../../../components/ui/Badge';
-import { AppIcon } from '../../../components/ui/Icon';
+import { AppIcon, type IconName } from '../../../components/ui/Icon';
 import BackButton from '../../../components/ui/BackButton';
+import EmptyState from '../../../components/ui/EmptyState';
 import IconButton from '../../../components/ui/IconButton';
 import ThemedText from '../../../components/ui/ThemedText';
 import {
   renderNativePdfPreview,
   supportsNativeInlinePdf,
 } from '../../../components/files/NativePdfPreview';
+import { editorialType } from '../../../constants/editorialTypography';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { usePrivacy } from '../../../contexts/PrivacyContext';
+import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import {
   communicationsService,
   type PatientConversationDetailDto,
@@ -68,7 +71,7 @@ type Props = StaticScreenProps<{
 }>;
 
 export default function ConversationThreadScreen({ route }: Props) {
-  const { colors, spacing, sizes } = useAppTheme();
+  const { colors, spacing, sizes, radii } = useAppTheme();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const { getToken, internalPatientId, userId } = useAuth();
@@ -78,13 +81,18 @@ export default function ConversationThreadScreen({ route }: Props) {
     hideConversation,
   } = usePrivacy();
 
-  const { conversationId, title: initialTitle, scope: initialScope } = route.params;
+  const {
+    conversationId = '',
+    title: initialTitle,
+    scope: initialScope,
+  } = route?.params ?? ({} as any);
 
   const [conversation, setConversation] = useState<PatientConversationDetailDto | null>(null);
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<ThreadAttachment | null>(null);
+  const { isWorkstation, isDesktop } = useBreakpoint();
   const mountedRef = useRef(true);
   const pendingPayloadsRef = useRef<Map<string, PendingOptimisticPayload>>(new Map());
 
@@ -113,6 +121,11 @@ export default function ConversationThreadScreen({ route }: Props) {
   }, [messages]);
 
   const loadThread = useCallback(async () => {
+    if (!conversationId) {
+      setError(null);
+      setIsLoading(false);
+      return;
+    }
     try {
       const detail = await communicationsService.getConversationDetail(getToken, conversationId);
       if (!mountedRef.current) return;
@@ -528,11 +541,77 @@ export default function ConversationThreadScreen({ route }: Props) {
     if (typeof navigation.canGoBack === 'function' && navigation.canGoBack()) {
       navigation.goBack();
     } else if (typeof navigation.navigate === 'function') {
-      navigation.navigate('BottomTabs', { screen: 'MessagesInboxScreen' });
+      navigation.navigate('BottomTabs', { screen: 'MessagesScreen' });
     } else {
       navigation.goBack();
     }
   }, [navigation]);
+
+  const isWeb = Platform.OS === 'web';
+  const facilityBg =
+    scope === 'Pharmacy'
+      ? colors.purpleBg
+      : scope === 'Laboratory'
+        ? colors.infoBg
+        : colors.primaryLight;
+  const facilityFg =
+    scope === 'Pharmacy' ? 'purpleText' : scope === 'Laboratory' ? 'infoText' : 'primaryText';
+  const facilityInitialsText = (() => {
+    const words = title
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (words.length === 0) return 'CE';
+    if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+    return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  })();
+
+  if (!conversationId) {
+    return (
+      <Screen width="full" contentContainerStyle={styles.screenContainer}>
+        <View
+          style={[
+            styles.headerBar,
+            {
+              minHeight: sizes.headerHeight,
+              backgroundColor: colors.background,
+              borderBottomColor: colors.borderLight,
+              paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+              paddingTop: Math.max(insets.top, spacing.sm),
+              paddingBottom: spacing.sm,
+            },
+          ]}
+        >
+          <View style={styles.headerInner}>
+            <BackButton accessibilityLabel="Back to Inbox" onPress={handleGoBack} />
+            <ThemedText variant="bodyMedium" numberOfLines={1} style={[styles.headerTitleText, editorialType.rowTitle]}>
+              Conversation
+            </ThemedText>
+          </View>
+        </View>
+
+        <View
+          style={{
+            flex: 1,
+            width: '100%',
+            maxWidth: 640,
+            alignSelf: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: spacing.lg,
+          }}
+        >
+          <EmptyState
+            centered
+            icon="chat"
+            title="Conversation not found"
+            message="Select an existing conversation from your inbox or start a new message inquiry."
+            actionLabel="Back to Messages"
+            onActionPress={handleGoBack}
+          />
+        </View>
+      </Screen>
+    );
+  }
 
   return (
     <Screen width="full" contentContainerStyle={styles.screenContainer}>
@@ -544,62 +623,88 @@ export default function ConversationThreadScreen({ route }: Props) {
             minHeight: sizes.headerHeight,
             backgroundColor: colors.background,
             borderBottomColor: colors.borderLight,
-            paddingHorizontal: spacing.lg,
+            paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
             paddingTop: Math.max(insets.top, spacing.sm),
             paddingBottom: spacing.sm,
           },
         ]}
       >
-        <BackButton
-          accessibilityLabel="Back to Inbox"
-          onPress={handleGoBack}
-        />
+        <View style={styles.headerInner}>
+          <BackButton
+            accessibilityLabel="Back to Inbox"
+            onPress={handleGoBack}
+          />
 
-        <View style={[styles.headerInfo, { marginHorizontal: spacing.md }]}>
-          <View style={styles.headerTitleRow}>
-            <ThemedText variant="bodyBold" numberOfLines={1} style={styles.headerTitleText}>
-              {title}
+          <View
+            style={[
+              styles.headerTile,
+              {
+                backgroundColor: facilityBg,
+                borderRadius: radii.full,
+              },
+            ]}
+          >
+            <ThemedText variant="captionMedium" color={facilityFg}>
+              {facilityInitialsText}
             </ThemedText>
-            {showScopeBadge ? (
-              <Badge label={scope} tone="neutral" size="sm" />
-            ) : null}
-            {isClosed && conversation?.status ? (
-              <Badge
-                label={formatRequestStatus(conversation.status)}
-                tone={getPatientStatusBadgeTone(conversation.status)}
-                size="sm"
-              />
-            ) : null}
           </View>
-          <ThemedText variant="caption" color="textMuted" numberOfLines={1}>
-            {headerSubtitle}
-          </ThemedText>
-        </View>
 
-        <View style={[styles.headerActions, { gap: spacing.sm }]}>
-          <IconButton
-            icon={privacyBlurEnabled ? 'eyeOff' : 'eye'}
-            accessibilityLabel={
-              privacyBlurEnabled ? 'Disable Privacy Blur' : 'Enable Privacy Blur'
-            }
-            tone={privacyBlurEnabled ? 'tinted' : 'outline'}
-            tooltipPlacement="bottom"
-            onPress={togglePrivacyBlur}
-          />
+          <View style={styles.headerInfo}>
+            <View style={styles.headerTitleRow}>
+              <ThemedText variant="bodyMedium" numberOfLines={1} style={[styles.headerTitleText, editorialType.rowTitle]}>
+                {title}
+              </ThemedText>
+              {showScopeBadge ? (
+                <Badge label={scope} tone="neutral" size="sm" />
+              ) : null}
+              {isClosed && conversation?.status ? (
+                <Badge
+                  label={formatRequestStatus(conversation.status)}
+                  tone={getPatientStatusBadgeTone(conversation.status)}
+                  size="sm"
+                />
+              ) : null}
+            </View>
+            <ThemedText variant="caption" color="textMuted" numberOfLines={1}>
+              {headerSubtitle}
+            </ThemedText>
+          </View>
 
-          <IconButton
-            icon="trash"
-            accessibilityLabel="Hide My Copy"
-            tone="outline"
-            tooltipPlacement="bottom"
-            onPress={handleHideCopy}
-          />
+          <View style={[styles.headerActions, { gap: spacing.xs }]}>
+            <IconButton
+              icon={privacyBlurEnabled ? 'eyeOff' : 'eye'}
+              accessibilityLabel={
+                privacyBlurEnabled ? 'Disable Privacy Blur' : 'Enable Privacy Blur'
+              }
+              tone={privacyBlurEnabled ? 'tinted' : 'outline'}
+              tooltipPlacement="bottom"
+              onPress={togglePrivacyBlur}
+            />
+
+            <IconButton
+              icon="trash"
+              accessibilityLabel="Hide My Copy"
+              tone="outline"
+              tooltipPlacement="bottom"
+              onPress={handleHideCopy}
+            />
+          </View>
         </View>
       </View>
 
-      {/* Embedded SDK MessageThread component */}
-      <View style={styles.threadWrapper}>
-        <MessageThread
+      {/* Embedded SDK MessageThread component (open-canvas centered column) */}
+      <View
+        style={[
+          styles.threadWrapper,
+          isWeb && isWorkstation
+            ? {
+                paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+              }
+            : null,
+        ]}
+      >
+        <View style={styles.threadCardFrame}>
+          <MessageThread
           conversationId={conversationId}
           conversationTitle={title}
           conversationScope={scope}
@@ -635,7 +740,7 @@ export default function ConversationThreadScreen({ route }: Props) {
                   color={isDeclined ? colors.emergencyText : colors.textMuted}
                 />
                 <ThemedText
-                  variant="captionBold"
+                  variant="captionMedium"
                   color={isDeclined ? colors.emergencyText : colors.textMuted}
                   style={styles.readOnlyBannerText}
                 >
@@ -655,6 +760,7 @@ export default function ConversationThreadScreen({ route }: Props) {
           colors={colors}
           style={styles.threadContent}
         />
+        </View>
       </View>
 
       {previewAttachment ? (
@@ -682,9 +788,22 @@ const styles = StyleSheet.create({
     padding: 0,
   },
   headerBar: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  headerInner: {
+    width: '100%',
+    maxWidth: 960,
+    alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  headerTile: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   headerInfo: {
     flex: 1,
@@ -693,6 +812,7 @@ const styles = StyleSheet.create({
   headerTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 6,
   },
   headerTitleText: {
@@ -701,9 +821,17 @@ const styles = StyleSheet.create({
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 0,
   },
   threadWrapper: {
     flex: 1,
+    width: '100%',
+  },
+  threadCardFrame: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 960,
+    alignSelf: 'center',
   },
   threadContent: {
     flex: 1,

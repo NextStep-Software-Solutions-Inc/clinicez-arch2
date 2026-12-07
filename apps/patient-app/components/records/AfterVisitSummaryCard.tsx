@@ -1,12 +1,12 @@
 import React from 'react';
 import { StyleSheet, View, Pressable } from 'react-native';
 import { format, parseISO } from 'date-fns';
-import Card from '../ui/Card';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import ThemedText from '../ui/ThemedText';
 import MarkdownText from '../ui/MarkdownText';
-import { AppIcon, type IconName } from '../ui/Icon';
+import { AppIcon } from '../ui/Icon';
+import { editorialType } from '../../constants/editorialTypography';
 import { useAppTheme } from '../../contexts/ThemeContext';
 
 export interface LinkedVisitDocument {
@@ -84,58 +84,30 @@ export default function AfterVisitSummaryCard({
       vitals.weightKg != null ||
       vitals.bmi != null);
 
-  const getDocIcon = (type: LinkedVisitDocument['type']): IconName => {
-    switch (type) {
-      case 'prescription':
-        return 'pill';
-      case 'lab_request':
-      case 'lab_result':
-        return 'lab';
-      case 'certificate':
-        return 'document';
-      default:
-        return 'document';
-    }
-  };
-
   return (
-    <Card
-      padding="lg"
+    <View
       style={[
-        styles.card,
+        styles.surfaceWrap,
         {
-          borderColor: isPinned ? colors.primaryBorder : colors.border,
-          backgroundColor: colors.surface,
-          gap: spacing.md,
+          backgroundColor: colors.surfaceSubtle,
+          borderRadius: radii.xl,
+          padding: spacing.lg,
+          gap: spacing.lg,
         },
       ]}
     >
       {/* Header with Title and Pinned Care Badge */}
       <View style={styles.headerRow}>
-        <View style={styles.titleGroup}>
-          <View
-            style={[
-              styles.iconBox,
-              {
-                backgroundColor: colors.primaryLight,
-                borderRadius: radii.md,
-                padding: spacing.xs,
-              },
-            ]}
-          >
-            <AppIcon name="stethoscope" size={20} color="primary" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <View style={styles.rowAlign}>
-              <ThemedText variant="bodyBold" style={{ color: colors.text }}>
-                After-Visit Summary
-              </ThemedText>
-              {isPinned && <Badge label="Recent Visit" tone="routine" size="sm" />}
-            </View>
-            <ThemedText variant="caption" color="textSecondary">
-              {formattedDate} • {consultation.clinicName || 'Clinic'}
+        <View style={{ flex: 1, gap: spacing.xxs }}>
+          <View style={styles.rowAlign}>
+            <ThemedText variant="bodyMedium" style={[editorialType.sectionTitle, { color: colors.text }]}>
+              After-Visit Summary
             </ThemedText>
+            {isPinned && <Badge label="Recent Visit" tone="routine" size="sm" />}
           </View>
+          <ThemedText variant="caption" color="textSecondary">
+            {formattedDate} • {consultation.clinicName || 'Clinic'}
+          </ThemedText>
         </View>
       </View>
 
@@ -145,7 +117,7 @@ export default function AfterVisitSummaryCard({
           <ThemedText variant="small" color="textSecondary">
             Doctor:
           </ThemedText>
-          <ThemedText variant="smallBold" style={{ color: colors.text }}>
+          <ThemedText variant="smallMedium" style={{ color: colors.text }}>
             {consultation.doctorName}
             {consultation.doctorSpecialty ? ` (${consultation.doctorSpecialty})` : ''}
           </ThemedText>
@@ -154,14 +126,14 @@ export default function AfterVisitSummaryCard({
 
       {/* Primary & Secondary Diagnoses */}
       <View style={{ gap: spacing.xs }}>
-        <ThemedText variant="captionBold" color="textMuted">
+        <ThemedText variant="captionMedium" color="textMuted" style={editorialType.eyebrow}>
           CLINICAL DIAGNOSIS
         </ThemedText>
         <MarkdownText size="body" compact color="text" textStyle={styles.diagnosisText}>
           {consultation.primaryDiagnosis || 'Consultation review'}
         </MarkdownText>
         {consultation.icd10Code ? (
-          <ThemedText variant="captionBold" color="textMuted">
+          <ThemedText variant="captionMedium" color="textMuted">
             ICD-10: {consultation.icd10Code}
           </ThemedText>
         ) : null}
@@ -172,25 +144,18 @@ export default function AfterVisitSummaryCard({
         ) : null}
       </View>
 
-      {/* Discharge / Home Care Instructions */}
+      {/* Discharge / Home Care Instructions (borderless tonal block) */}
       <View
-        style={[
-          styles.instructionsBox,
-          {
-            backgroundColor: colors.primaryLight,
-            borderColor: colors.primaryBorder,
-            borderRadius: radii.md,
-            padding: spacing.md,
-            gap: spacing.xs,
-          },
-        ]}
+        style={{
+          backgroundColor: colors.primaryLight,
+          borderRadius: radii.lg,
+          padding: spacing.md,
+          gap: spacing.xs,
+        }}
       >
-        <View style={styles.rowAlign}>
-          <AppIcon name="heart" size={16} color="primary" />
-          <ThemedText variant="smallBold" color="primary">
-            Home Care &amp; Discharge Instructions
-          </ThemedText>
-        </View>
+        <ThemedText variant="smallMedium" color="primaryText">
+          Home Care &amp; Discharge Instructions
+        </ThemedText>
         <MarkdownText size="small" compact color="text">
           {instructions}
         </MarkdownText>
@@ -199,7 +164,7 @@ export default function AfterVisitSummaryCard({
       {/* Treatment Plan if available */}
       {consultation.treatmentPlan ? (
         <View style={{ gap: spacing.xs }}>
-          <ThemedText variant="captionBold" color="textMuted">
+          <ThemedText variant="captionMedium" color="textMuted" style={editorialType.eyebrow}>
             TREATMENT PLAN
           </ThemedText>
           <MarkdownText size="small" compact color="text">
@@ -211,7 +176,7 @@ export default function AfterVisitSummaryCard({
       {/* Vital Signs Grid */}
       {hasVitals && (
         <View style={{ gap: spacing.xs }}>
-          <ThemedText variant="captionBold" color="textMuted">
+          <ThemedText variant="captionMedium" color="textMuted" style={editorialType.eyebrow}>
             RECORDED VITALS
           </ThemedText>
           <View style={[styles.vitalsRow, { gap: spacing.sm }]}>
@@ -220,8 +185,7 @@ export default function AfterVisitSummaryCard({
                 style={[
                   styles.vitalPill,
                   {
-                    backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.borderLight,
+                    backgroundColor: colors.card,
                     borderRadius: radii.sm,
                     paddingHorizontal: spacing.sm,
                     paddingVertical: spacing.xs,
@@ -231,7 +195,7 @@ export default function AfterVisitSummaryCard({
                 <ThemedText variant="caption" color="textSecondary">
                   BP:
                 </ThemedText>
-                <ThemedText variant="captionBold" style={{ color: colors.text }}>
+                <ThemedText variant="captionMedium" style={{ color: colors.text }}>
                   {vitals.bpSystolic}/{vitals.bpDiastolic} mmHg
                 </ThemedText>
               </View>
@@ -241,8 +205,7 @@ export default function AfterVisitSummaryCard({
                 style={[
                   styles.vitalPill,
                   {
-                    backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.borderLight,
+                    backgroundColor: colors.card,
                     borderRadius: radii.sm,
                     paddingHorizontal: spacing.sm,
                     paddingVertical: spacing.xs,
@@ -252,7 +215,7 @@ export default function AfterVisitSummaryCard({
                 <ThemedText variant="caption" color="textSecondary">
                   HR:
                 </ThemedText>
-                <ThemedText variant="captionBold" style={{ color: colors.text }}>
+                <ThemedText variant="captionMedium" style={{ color: colors.text }}>
                   {vitals.heartRateBpm} bpm
                 </ThemedText>
               </View>
@@ -262,8 +225,7 @@ export default function AfterVisitSummaryCard({
                 style={[
                   styles.vitalPill,
                   {
-                    backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.borderLight,
+                    backgroundColor: colors.card,
                     borderRadius: radii.sm,
                     paddingHorizontal: spacing.sm,
                     paddingVertical: spacing.xs,
@@ -273,7 +235,7 @@ export default function AfterVisitSummaryCard({
                 <ThemedText variant="caption" color="textSecondary">
                   Temp:
                 </ThemedText>
-                <ThemedText variant="captionBold" style={{ color: colors.text }}>
+                <ThemedText variant="captionMedium" style={{ color: colors.text }}>
                   {vitals.temperatureCelsius}°C
                 </ThemedText>
               </View>
@@ -283,8 +245,7 @@ export default function AfterVisitSummaryCard({
                 style={[
                   styles.vitalPill,
                   {
-                    backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.borderLight,
+                    backgroundColor: colors.card,
                     borderRadius: radii.sm,
                     paddingHorizontal: spacing.sm,
                     paddingVertical: spacing.xs,
@@ -294,7 +255,7 @@ export default function AfterVisitSummaryCard({
                 <ThemedText variant="caption" color="textSecondary">
                   BMI:
                 </ThemedText>
-                <ThemedText variant="captionBold" style={{ color: colors.text }}>
+                <ThemedText variant="captionMedium" style={{ color: colors.text }}>
                   {vitals.bmi}
                 </ThemedText>
               </View>
@@ -306,7 +267,7 @@ export default function AfterVisitSummaryCard({
       {/* Linked Visit Documents */}
       {linkedDocuments.length > 0 && (
         <View style={{ gap: spacing.xs }}>
-          <ThemedText variant="captionBold" color="textMuted">
+          <ThemedText variant="captionMedium" color="textMuted" style={editorialType.eyebrow}>
             LINKED VISIT DOCUMENTS
           </ThemedText>
           <View style={{ gap: spacing.xs }}>
@@ -318,8 +279,7 @@ export default function AfterVisitSummaryCard({
                 style={({ pressed }) => [
                   styles.docItem,
                   {
-                    backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.borderLight,
+                    backgroundColor: colors.card,
                     borderRadius: radii.md,
                     paddingHorizontal: spacing.md,
                     paddingVertical: spacing.sm,
@@ -327,9 +287,8 @@ export default function AfterVisitSummaryCard({
                   },
                 ]}
               >
-                <AppIcon name={getDocIcon(doc.type)} size={16} color="primary" />
                 <View style={{ flex: 1 }}>
-                  <ThemedText variant="smallBold" style={{ color: colors.text }}>
+                  <ThemedText variant="smallMedium" style={{ color: colors.text }}>
                     {doc.title}
                   </ThemedText>
                   {doc.subtitle ? (
@@ -338,7 +297,7 @@ export default function AfterVisitSummaryCard({
                     </ThemedText>
                   ) : null}
                 </View>
-                {doc.onPress && <AppIcon name="chevronRight" size={16} color="textSecondary" />}
+                {doc.onPress && <AppIcon name="forward" size={16} color="textSecondary" />}
               </Pressable>
             ))}
           </View>
@@ -351,8 +310,8 @@ export default function AfterVisitSummaryCard({
           <Button
             label="Book Follow-up"
             variant="primary"
-            icon="calendar"
             size="md"
+            shape="pill"
             onPress={onBookFollowUp}
             style={styles.ctaButton}
           />
@@ -361,36 +320,25 @@ export default function AfterVisitSummaryCard({
           <Button
             label="Message Clinic"
             variant="outline"
-            icon="chat"
             size="md"
+            shape="pill"
             onPress={onMessageClinic}
             style={styles.ctaButton}
           />
         )}
       </View>
-    </Card>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderWidth: 1,
+  surfaceWrap: {
     width: '100%',
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-  },
-  titleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  iconBox: {
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   rowAlign: {
     flexDirection: 'row',
@@ -403,10 +351,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   diagnosisText: {
-    fontWeight: '600',
-  },
-  instructionsBox: {
-    borderWidth: 1,
+    fontWeight: '500',
   },
   vitalsRow: {
     flexDirection: 'row',
@@ -416,21 +361,21 @@ const styles = StyleSheet.create({
   vitalPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
     gap: 4,
   },
   docItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    borderWidth: StyleSheet.hairlineWidth,
   },
   ctaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
   },
   ctaButton: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 132,
     minHeight: 44,
   },
 });

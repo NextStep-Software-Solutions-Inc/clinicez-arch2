@@ -4,6 +4,7 @@ import {
   Platform,
   Pressable,
   StyleSheet,
+  TextInput,
   View,
   type NativeSyntheticEvent,
   type PressableStateCallbackType,
@@ -14,8 +15,9 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
+import { typography as tokenTypography } from '@clinicez/design-tokens';
+import { applyFontFamily } from '../../constants/fontFamily';
 import { useAppTheme } from '../../contexts/ThemeContext';
-import { TextInput, type TextInput as RNTextInput } from './Text';
 import { AppIcon } from './Icon';
 
 export type SearchBarVariant = 'pill' | 'outline' | 'filled';
@@ -34,7 +36,7 @@ export interface SearchBarProps
   rightSlot?: React.ReactNode;
   containerStyle?: StyleProp<ViewStyle>;
   inputStyle?: StyleProp<TextStyle>;
-  inputRef?: React.Ref<RNTextInput>;
+  inputRef?: React.Ref<TextInput>;
   inputTestID?: string;
   clearButtonTestID?: string;
   clearAccessibilityLabel?: string;
@@ -72,6 +74,7 @@ export default function SearchBar({
   ...rest
 }: SearchBarProps) {
   const { colors, radii, sizes, spacing, typography } = useAppTheme();
+  const resolvedTypography = typography ?? tokenTypography;
   const [isFocused, setIsFocused] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
 
@@ -79,7 +82,11 @@ export default function SearchBar({
     size === 'sm' ? sizes.controlSm : size === 'lg' ? sizes.controlLg : sizes.controlMd;
   const iconSize = size === 'sm' ? sizes.iconSm - 2 : size === 'lg' ? sizes.iconMd - 2 : sizes.iconSm;
   const textTypography =
-    size === 'sm' ? typography.small : size === 'lg' ? typography.bodyLarge : typography.body;
+    size === 'sm'
+      ? resolvedTypography.small
+      : size === 'lg'
+        ? resolvedTypography.bodyLarge
+        : resolvedTypography.body;
   const borderRadius = variant === 'pill' ? radii.full : radii.md;
 
   const hasValue = value.length > 0;
@@ -161,7 +168,7 @@ export default function SearchBar({
         numberOfLines={1}
         returnKeyType="search"
         accessibilityLabel={accessibilityLabel ?? placeholder}
-        style={[
+        style={applyFontFamily([
           styles.input,
           textTypography,
           {
@@ -175,7 +182,7 @@ export default function SearchBar({
               } as unknown as TextStyle)
             : null,
           inputStyle,
-        ]}
+        ])}
         onFocus={(e) => {
           setIsFocused(true);
           onFocus?.(e);

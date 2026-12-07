@@ -468,6 +468,13 @@ export interface CallStageProps {
   recordButtonTooltip?: string;
   /** When true, groups secondary layout/video controls (Orientation, Mirror, PiP, Dock, Switch Camera) inside the More menu on all screen sizes to keep the main toolbar uncluttered. */
   groupSecondaryControls?: boolean;
+  /** Optional safe-area insets (e.g. from useSafeAreaInsets) to keep overlays and controls clear of native system bars. */
+  safeAreaInsets?: {
+    top?: number;
+    bottom?: number;
+    left?: number;
+    right?: number;
+  };
   colors?: CommsThemeColors;
   shadows?: CommsThemeShadows;
 }

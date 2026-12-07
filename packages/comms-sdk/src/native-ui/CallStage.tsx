@@ -103,9 +103,14 @@ export const CallStage: React.FC<CallStageProps> = ({
   isRecordDisabled = false,
   recordButtonTooltip,
   groupSecondaryControls = false,
+  safeAreaInsets,
   colors: colorsProp,
   shadows: shadowsProp
 }) => {
+  const safeTop = Math.max(0, safeAreaInsets?.top ?? 0);
+  const safeBottom = Math.max(0, safeAreaInsets?.bottom ?? 0);
+  const safeLeft = Math.max(0, safeAreaInsets?.left ?? 0);
+  const safeRight = Math.max(0, safeAreaInsets?.right ?? 0);
   const resolvedColors = useMemo(
     () => ({ ...lightColors, ...(colorsProp ?? {}) }),
     [colorsProp]
@@ -183,7 +188,7 @@ export const CallStage: React.FC<CallStageProps> = ({
 
   const clampPipPosition = useCallback((rawLeft: number, rawTop: number): { left: number; top: number } => {
     const edgeMargin = 12;
-    const bottomSafeInset = 84;
+    const bottomSafeInset = 84 + safeBottom;
 
     if (isLiveWebDom) {
       const stageEl = resolveDomElement(stageSurfaceRef.current);
@@ -192,9 +197,9 @@ export const CallStage: React.FC<CallStageProps> = ({
         const stageRect = stageEl.getBoundingClientRect();
         const pipRect = pipEl.getBoundingClientRect();
         if (stageRect.width > 0 && stageRect.height > 0 && pipRect.width > 0 && pipRect.height > 0) {
-          const minLeft = edgeMargin;
-          const maxLeft = Math.max(minLeft, stageRect.width - pipRect.width - edgeMargin);
-          const minTop = edgeMargin;
+          const minLeft = edgeMargin + safeLeft;
+          const maxLeft = Math.max(minLeft, stageRect.width - pipRect.width - edgeMargin - safeRight);
+          const minTop = edgeMargin + safeTop;
           const maxTop = Math.max(
             minTop,
             stageRect.height -
@@ -216,9 +221,9 @@ export const CallStage: React.FC<CallStageProps> = ({
     if (stage.width <= 0 || stage.height <= 0 || pip.width <= 0 || pip.height <= 0) {
       return { left: Math.round(rawLeft), top: Math.round(rawTop) };
     }
-    const minLeft = edgeMargin;
-    const maxLeft = Math.max(minLeft, stage.width - pip.width - edgeMargin);
-    const minTop = edgeMargin;
+    const minLeft = edgeMargin + safeLeft;
+    const maxLeft = Math.max(minLeft, stage.width - pip.width - edgeMargin - safeRight);
+    const minTop = edgeMargin + safeTop;
     const maxTop = Math.max(
       minTop,
       stage.height -
@@ -229,7 +234,7 @@ export const CallStage: React.FC<CallStageProps> = ({
       left: Math.round(Math.min(maxLeft, Math.max(minLeft, rawLeft))),
       top: Math.round(Math.min(maxTop, Math.max(minTop, rawTop)))
     };
-  }, []);
+  }, [safeTop, safeBottom, safeLeft, safeRight]);
 
   const reclampPipPosition = useCallback(() => {
     const cur = pipPositionRef.current;
@@ -834,6 +839,10 @@ export const CallStage: React.FC<CallStageProps> = ({
     networkQuality === 'poor' ||
     networkQuality === 'reconnecting';
 
+  const isCompactDrawerOpen =
+    isCompactStage &&
+    ((isChatOpen && Boolean(renderChatDrawer)) || (isParticipantsOpen && !isChatOpen));
+
   return (
     <View
       style={[styles.container, style]}
@@ -895,11 +904,18 @@ export const CallStage: React.FC<CallStageProps> = ({
           }}
         >
           {/* Live Call Duration Timer Pill (top-left) */}
-          {showCallDuration && (
+          {showCallDuration && !isCompactDrawerOpen && (
             <View
               testID="call-duration-timer"
               accessibilityLabel={`Call duration ${formatDuration(effectiveCallDurationSeconds)}`}
-              style={styles.callDurationPill}
+              style={
+                safeTop > 0 || safeLeft > 0
+                  ? [
+                      styles.callDurationPill,
+                      { top: spaceScale.md + safeTop, left: spaceScale.md + safeLeft }
+                    ]
+                  : styles.callDurationPill
+              }
               pointerEvents="none"
             >
               <View
@@ -940,7 +956,11 @@ export const CallStage: React.FC<CallStageProps> = ({
                 <View
                   testID="remote-placeholder-nameplate"
                   pointerEvents="none"
-                  style={styles.remotePlaceholderNameplate}
+                  style={
+                    safeBottom > 0
+                      ? [styles.remotePlaceholderNameplate, { bottom: 96 + safeBottom }]
+                      : styles.remotePlaceholderNameplate
+                  }
                 >
                   <Text style={styles.remotePlaceholderNameText} numberOfLines={1}>
                     {participantName}
@@ -953,7 +973,14 @@ export const CallStage: React.FC<CallStageProps> = ({
           {/* Solo Participant Safeguard Warning — centered dark-glass toast above media toolbar */}
           {showSoloWarning && (
             <View
-              style={styles.soloWarningWrapper}
+              style={
+                safeBottom > 0
+                  ? [
+                      styles.soloWarningWrapper,
+                      { bottom: sizes.touchTarget + spaceScale.lg + spaceScale.lg + safeBottom }
+                    ]
+                  : styles.soloWarningWrapper
+              }
               pointerEvents="box-none"
             >
               <View
@@ -1014,7 +1041,14 @@ export const CallStage: React.FC<CallStageProps> = ({
 
           {/* Screen Sharing Banner */}
           {isScreenSharing && (
-            <View testID="banner-screen-sharing" style={styles.screenSharingBanner}>
+            <View
+              testID="banner-screen-sharing"
+              style={
+                safeTop > 0
+                  ? [styles.screenSharingBanner, { top: spaceScale.md + safeTop }]
+                  : styles.screenSharingBanner
+              }
+            >
               <Text style={styles.screenSharingBannerText}>You are sharing your screen</Text>
               {onToggleScreenShare && (
                 <TouchableOpacity
@@ -1069,6 +1103,12 @@ export const CallStage: React.FC<CallStageProps> = ({
                     ? styles.pipCanvasLandscapeCompact
                     : styles.pipCanvasPortraitCompact),
                 !pipPosition && isScreenSharing ? styles.pipCanvasShareOffset : null,
+                !pipPosition && (safeTop > 0 || safeRight > 0)
+                  ? {
+                      top: (isScreenSharing ? 56 : spaceScale.md) + safeTop,
+                      right: spaceScale.md + safeRight
+                    }
+                  : null,
                 isLocalSpeaking ? styles.pipCanvasSpeaking : null,
                 isDraggingPip ? styles.pipCanvasDragging : null,
                 pipPosition
@@ -1112,7 +1152,15 @@ export const CallStage: React.FC<CallStageProps> = ({
           )}
 
           {/* Bottom Floating Media Controls Toolbar (dedicated bottom band below framed video tiles) */}
-          <View ref={moreMenuWrapperRef} style={styles.mediaToolbarWrapper} pointerEvents="box-none">
+          <View
+            ref={moreMenuWrapperRef}
+            style={
+              safeBottom > 0
+                ? [styles.mediaToolbarWrapper, { bottom: spaceScale.lg + safeBottom }]
+                : styles.mediaToolbarWrapper
+            }
+            pointerEvents="box-none"
+          >
             {isMoreOpen && hasMoreOptions && (
               <View testID="popover-more-controls" style={styles.moreControlsPopover}>
                 {isCompactStage && canToggleScreenShare && !isScreenSharing && (
@@ -1661,13 +1709,20 @@ export const CallStage: React.FC<CallStageProps> = ({
           </View>
 
           {/* Overlaid Recording / Consent / Network Quality Alerts (zero frame shifting) */}
-          {hasStageTopAlerts && (
+          {hasStageTopAlerts && !isCompactDrawerOpen && (
             <View
               testID="call-stage-alerts-overlay"
               pointerEvents="box-none"
               style={[
                 styles.stageAlertsOverlay,
-                isCompactStage && styles.stageAlertsOverlayCompact
+                isCompactStage && styles.stageAlertsOverlayCompact,
+                (safeTop > 0 || safeLeft > 0 || safeRight > 0)
+                  ? {
+                      top: (isCompactStage ? 52 : spaceScale.md) + safeTop,
+                      left: spaceScale.md + safeLeft,
+                      right: spaceScale.md + safeRight
+                    }
+                  : null
               ]}
             >
               {isRecording && (
@@ -2781,6 +2836,7 @@ function createStyles(
     width: '100%',
     borderLeftWidth: 0,
     zIndex: 40,
+    elevation: 40,
     ...(isLiveWebDom
       ? {
           paddingBottom: 'env(safe-area-inset-bottom)' as any

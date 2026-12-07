@@ -6,7 +6,6 @@ import RecordsScreen from '../screens/records/Records.screen';
 import FilesUploadScreen from '../screens/files/FilesUpload.screen';
 import FileViewerScreen from '../screens/files/FileViewer.screen';
 import ExternalOpenConsentScreen from '../screens/files/ExternalOpenConsent.screen';
-import BottomTabsHeaderRight from '../../components/BottomTabsHeaderRight';
 
 const FilesStack = createNativeStackNavigator({
   screenOptions: {
@@ -20,13 +19,16 @@ const FilesStack = createNativeStackNavigator({
       screen: RecordsScreen,
       options: {
         title: 'Records',
-        headerLargeTitleEnabled: true,
-        headerRight: () => <BottomTabsHeaderRight />,
+        headerShown: false,
       },
     }),
     FilesUploadScreen: createNativeStackScreen({
       screen: FilesUploadScreen,
-      options: { title: 'Add Health Record', presentation: 'modal' },
+      options: {
+        title: 'Add Health Record',
+        presentation: 'modal',
+        headerShown: false,
+      },
     }),
     FileViewerScreen: createNativeStackScreen({
       screen: FileViewerScreen,
@@ -34,7 +36,11 @@ const FilesStack = createNativeStackNavigator({
     }),
     ExternalOpenConsentScreen: createNativeStackScreen({
       screen: ExternalOpenConsentScreen,
-      options: { title: 'Open in Another App', presentation: 'modal' },
+      options: {
+        title: 'Open in Another App',
+        presentation: 'modal',
+        headerShown: false,
+      },
     }),
   },
 });

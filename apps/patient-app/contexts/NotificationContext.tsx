@@ -7,20 +7,33 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { AppState, DeviceEventEmitter } from 'react-native';
 import * as ExpoNotifications from 'expo-notifications';
 import { useAuth } from 'contexts/AuthContext';
 import {
-  registerForPushNotifications,
+  getNotificationPermissionStatus,
   getUnreadCount,
+  markAsReadWithSync,
   NOTIFICATIONS_CHANGED_EVENT,
+  registerForPushNotifications,
   saveNotification,
+  syncNotificationsFromBackend,
   type NotificationPayload,
 } from 'services/notifications/notificationService';
-import { navigationRef } from 'navigation/Navigation';
+import {
+  isNotificationEnabled,
+  syncPreferencesFromBackend,
+} from 'services/notifications/notificationPreferencesService';
+import {
+  IN_APP_BANNER_EVENT,
+  navigateFromNotificationData,
+  NEW_REMOTE_NOTIFICATIONS_EVENT,
+  type InAppBannerPayload,
+} from 'services/notifications/notificationRouting';
+import type InAppNotificationBannerType from 'components/notifications/InAppNotificationBanner';
 import { mutate } from 'swr';
 import { registerDeviceSessionOnBackend } from 'services/api/sessionsApi';
 import { getDeviceLabel, getOrCreateDeviceId } from 'services/devices/deviceIdentity';
-import { DeviceEventEmitter } from 'react-native';
 import { DOCUMENTS_SYNCED_EVENT } from 'services/sync/documentsSyncService';
 
 export interface NotificationContextValue {
@@ -38,21 +51,15 @@ const NotificationContext = createContext<NotificationContextValue | null>(null)
 export function useNotificationContext(): NotificationContextValue {
   const ctx = useContext(NotificationContext);
   if (!ctx) {
-    // Return a safe fallback so the app doesn't crash if a consumer
-    // is rendered before the provider is mounted (common during
-    // navigation/header rendering). Consumers should handle
-    // disabled behavior when using these defaults.
     console.warn('useNotificationContext used outside NotificationProvider — returning safe defaults');
-    const fallback: NotificationContextValue = {
+    return {
       unreadCount: 0,
       permissionStatus: 'undetermined',
       pushToken: null,
-      refreshNotifications: () => { },
+      refreshNotifications: () => {},
       requestPermissions: async () => false,
     };
-    return fallback;
   }
-
   return ctx;
 }
 
@@ -61,7 +68,13 @@ interface NotificationProviderProps {
 }
 
 export function NotificationProvider({ children }: NotificationProviderProps) {
-  const { internalPatientId: patientId, clerkSessionId, getToken } = useAuth();
+  const {
+    internalPatientId: patientId,
+    clerkSessionId,
+    isClerkLoaded,
+    isClerkSignedIn,
+    getToken,
+  } = useAuth();
   const getTokenRef = useRef(getToken);
   getTokenRef.current = getToken;
 
@@ -70,33 +83,63 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
   const [permissionStatus, setPermissionStatus] = useState<
     ExpoNotifications.PermissionStatus | 'undetermined'
   >('undetermined');
+  const [activeBanner, setActiveBanner] = useState<InAppBannerPayload | null>(null);
   const listenerCleanupRef = useRef<(() => void) | null>(null);
+  const handledColdResponseRef = useRef<string | null>(null);
+  const hasInitialSyncRef = useRef(false);
+  const seenRemoteIdsRef = useRef<Set<string>>(new Set());
 
-  const refresh = useCallback(async () => {
+  const hasActiveSession = Boolean(
+    patientId && clerkSessionId && isClerkLoaded && isClerkSignedIn,
+  );
+
+  const syncAndCount = useCallback(async () => {
     if (!patientId) {
       setUnreadCount(0);
       return;
     }
+
+    if (hasActiveSession) {
+      try {
+        await Promise.allSettled([
+          syncNotificationsFromBackend(getTokenRef.current, patientId),
+          syncPreferencesFromBackend(getTokenRef.current, patientId),
+        ]);
+      } catch {
+        // Offline-tolerant
+      }
+      hasInitialSyncRef.current = true;
+    }
+
     try {
       const count = await getUnreadCount(patientId);
       setUnreadCount(count);
-    } catch (_) { }
-  }, [patientId]);
-
-  const registerSession = useCallback(async (token: string | undefined) => {
-    if (!patientId || !clerkSessionId) return;
-    try {
-      const deviceId = await getOrCreateDeviceId();
-      await registerDeviceSessionOnBackend(getTokenRef.current, patientId, {
-        deviceId,
-        deviceLabel: getDeviceLabel(),
-        clerkSessionId,
-        pushToken: token,
-      });
-    } catch (err) {
-      console.warn('Failed to register device session', err);
+    } catch {
+      // ignore
     }
-  }, [patientId, clerkSessionId]);
+  }, [hasActiveSession, patientId]);
+
+  const refresh = useCallback(() => {
+    void syncAndCount();
+  }, [syncAndCount]);
+
+  const registerSession = useCallback(
+    async (token: string | undefined) => {
+      if (!patientId || !clerkSessionId) return;
+      try {
+        const deviceId = await getOrCreateDeviceId();
+        await registerDeviceSessionOnBackend(getTokenRef.current, patientId, {
+          deviceId,
+          deviceLabel: getDeviceLabel(),
+          clerkSessionId,
+          pushToken: token,
+        });
+      } catch (err) {
+        console.warn('Failed to register device session', err);
+      }
+    },
+    [patientId, clerkSessionId],
+  );
 
   const requestPermissions = useCallback(async (): Promise<boolean> => {
     if (!patientId) return false;
@@ -110,9 +153,12 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
   }, [patientId, registerSession]);
 
   useEffect(() => {
-    // Check current permission status without prompting; the device session is registered
-    // whether or not push is granted, so the device always shows up in "My devices".
-    ExpoNotifications.getPermissionsAsync().then(async ({ status }) => {
+    hasInitialSyncRef.current = false;
+    seenRemoteIdsRef.current.clear();
+
+    // Check permission status without prompting unnecessarily; registers device session
+    // and captures push token when already granted.
+    getNotificationPermissionStatus().then(async (status) => {
       setPermissionStatus(status);
       if (!patientId) return;
       let token: string | undefined;
@@ -128,116 +174,163 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
   }, [patientId, registerSession]);
 
   useEffect(() => {
-    // Initial unread count (or zero when not signed in)
-    refresh();
+    void syncAndCount();
 
-    // Setup foreground listener: persist notification + refresh count
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void syncAndCount();
+      }
+    });
+
+    // Handle cold-start notification tap when app was terminated
+    if (typeof ExpoNotifications.getLastNotificationResponseAsync === 'function') {
+      ExpoNotifications.getLastNotificationResponseAsync()
+        .then((response) => {
+          if (!response) return;
+          const reqId = response.notification.request.identifier;
+          if (handledColdResponseRef.current === reqId) return;
+          handledColdResponseRef.current = reqId;
+          const data = (response.notification.request.content.data ?? {}) as Record<string, unknown>;
+          setTimeout(() => {
+            navigateFromNotificationData(data);
+          }, 150);
+        })
+        .catch(() => {});
+    }
+
+    // Foreground push listener: revalidate SWR caches, persist locally, and display in-app toast
     const receivedSub = ExpoNotifications.addNotificationReceivedListener(async (notification) => {
       const raw = notification.request.content;
-      
-      // Instantly trigger revalidation for all active SWR hooks.
-      // This handles silent data refreshes and keeps the UI up to date for visible notifications.
       mutate(() => true, undefined, { revalidate: true });
 
-      // If this is a silent push (no title, no body), we don't persist it in the inbox
       if (!raw.title && !raw.body) {
         return;
       }
 
+      const category = ((raw.data?.category as any) ?? 'system') as NotificationPayload['category'];
+      const type = ((raw.data?.type as any) ?? 'system') as NotificationPayload['type'];
       const payload: NotificationPayload = {
-        type: (raw.data?.type as any) ?? 'system',
-        category: (raw.data?.category as any) ?? 'system',
+        type,
+        category,
         title: raw.title ?? 'Notification',
         body: raw.body ?? '',
         data: raw.data as Record<string, unknown>,
         sourceId: raw.data?.sourceId as string | undefined,
       };
 
-      // Only persist notifications when there's an authenticated user
+      let savedId: string | undefined;
       if (patientId) {
         try {
-          await saveNotification(patientId, payload);
-        } catch (_) { }
+          const saved = await saveNotification(patientId, payload);
+          savedId = saved?.id;
+        } catch {
+          // ignore
+        }
+      }
+
+      let showBanner = true;
+      if (patientId) {
+        try {
+          showBanner = await isNotificationEnabled(patientId, category, 'inApp');
+        } catch {
+          showBanner = true;
+        }
+      }
+      if (showBanner) {
+        setActiveBanner({
+          id: savedId,
+          title: payload.title,
+          body: payload.body,
+          category,
+          type,
+          sourceId: payload.sourceId ?? null,
+          data: payload.data ?? null,
+        });
       }
 
       refresh();
     });
 
     const responseSub = ExpoNotifications.addNotificationResponseReceivedListener((response) => {
-      const data = (response.notification.request.content.data ?? {}) as Record<string, any>;
-      if (!navigationRef.isReady()) return;
-
-      const route = String(data.route ?? '');
-      const sourceId = String(data.sourceId ?? data.id ?? '');
-
-      if (route === 'SettingsScreen') {
-        navigationRef.navigate('Main', { screen: 'SettingsScreen' });
-      } else if (route === 'AppointmentDetailScreen' || (data.appointmentId && !route)) {
-        const appointmentId = String(data.appointmentId ?? sourceId);
-        if (appointmentId) {
-          navigationRef.navigate('Main', {
-            screen: 'AppointmentDetailScreen',
-            params: { appointmentId, id: appointmentId } as any,
-          });
-        }
-      } else if (route === 'PrescriptionDetailScreen' || data.category === 'prescription') {
-        const id = String(data.prescriptionId ?? sourceId);
-        if (id) {
-          navigationRef.navigate('Main', { screen: 'PrescriptionDetailScreen', params: { id } });
-        }
-      } else if (route === 'LabResultDetailScreen' || data.category === 'lab_result') {
-        const id = String(data.labResultId ?? sourceId);
-        if (id) {
-          navigationRef.navigate('Main', { screen: 'LabResultDetailScreen', params: { id } });
-        }
-      } else if (route === 'LabRequestDetailScreen' || data.category === 'lab_request') {
-        const id = String(data.labRequestId ?? sourceId);
-        if (id) {
-          navigationRef.navigate('Main', { screen: 'LabRequestDetailScreen', params: { id } });
-        }
-      } else if (route === 'MedicalCertificateDetailScreen' || data.category === 'certificate') {
-        const id = String(data.certificateId ?? sourceId);
-        if (id) {
-          navigationRef.navigate('Main', { screen: 'MedicalCertificateDetailScreen', params: { id } });
-        }
-      } else if (route === 'ConversationThreadScreen' || data.conversationId) {
-        const conversationId = String(data.conversationId ?? sourceId);
-        if (conversationId) {
-          navigationRef.navigate('Main', {
-            screen: 'ConversationThreadScreen',
-            params: { conversationId } as any,
-          });
-        }
-      } else if (sourceId) {
-        navigationRef.navigate('Main', {
-          screen: 'NotificationDetailScreen',
-          params: { id: sourceId } as any,
-        });
-      } else {
-        navigationRef.navigate('Main', { screen: 'NotificationScreen' });
-      }
+      const data = (response.notification.request.content.data ?? {}) as Record<string, unknown>;
+      navigateFromNotificationData(data);
     });
 
-    // Notifications that arrive with synced documents are stored by the sync layer: refresh the badge.
     const documentsSub = DeviceEventEmitter.addListener(DOCUMENTS_SYNCED_EVENT, () => {
       refresh();
     });
     const notificationsSub = DeviceEventEmitter.addListener(NOTIFICATIONS_CHANGED_EVENT, () => {
-      refresh();
+      if (patientId) {
+        getUnreadCount(patientId)
+          .then((count) => setUnreadCount(count))
+          .catch(() => {});
+      }
     });
+    const manualBannerSub = DeviceEventEmitter.addListener(
+      IN_APP_BANNER_EVENT,
+      (banner: InAppBannerPayload) => {
+        if (banner?.title) {
+          setActiveBanner(banner);
+        }
+      },
+    );
+    const remoteNewSub = DeviceEventEmitter.addListener(
+      NEW_REMOTE_NOTIFICATIONS_EVENT,
+      async (items: InAppBannerPayload[]) => {
+        if (!hasInitialSyncRef.current || !Array.isArray(items) || items.length === 0) return;
+        const fresh = items.filter((item) => !item.id || !seenRemoteIdsRef.current.has(item.id));
+        if (fresh.length === 0) return;
+        for (const item of fresh) {
+          if (item.id) seenRemoteIdsRef.current.add(item.id);
+        }
+        const first = fresh[0];
+        let showInApp = true;
+        if (patientId && first.category) {
+          try {
+            showInApp = await isNotificationEnabled(patientId, first.category, 'inApp');
+          } catch {
+            showInApp = true;
+          }
+        }
+        if (showInApp) {
+          setActiveBanner(first);
+        }
+      },
+    );
 
     listenerCleanupRef.current = () => {
+      appStateSub.remove();
       receivedSub.remove();
       responseSub.remove();
       documentsSub.remove();
       notificationsSub.remove();
+      manualBannerSub.remove();
+      remoteNewSub.remove();
     };
 
     return () => {
       listenerCleanupRef.current?.();
       listenerCleanupRef.current = null;
     };
-  }, [patientId, refresh]);
+  }, [patientId, refresh, syncAndCount]);
+
+  const handleBannerPress = useCallback(
+    (banner: InAppBannerPayload) => {
+      setActiveBanner(null);
+      if (banner.id && patientId) {
+        void markAsReadWithSync(getTokenRef.current, patientId, banner.id).then(() => {
+          refresh();
+        });
+      }
+      navigateFromNotificationData(banner.data, {
+        id: banner.id,
+        type: banner.type,
+        category: banner.category,
+        sourceId: banner.sourceId,
+      });
+    },
+    [patientId, refresh],
+  );
 
   return (
     <NotificationContext.Provider
@@ -250,6 +343,21 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
       }}
     >
       {children}
+      {activeBanner
+        ? (() => {
+            // Lazy-require avoids loading react-native-svg in minimal unit test mocks when no banner is active.
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const InAppNotificationBanner = require('components/notifications/InAppNotificationBanner')
+              .default as typeof InAppNotificationBannerType;
+            return (
+              <InAppNotificationBanner
+                banner={activeBanner}
+                onPress={handleBannerPress}
+                onDismiss={() => setActiveBanner(null)}
+              />
+            );
+          })()
+        : null}
     </NotificationContext.Provider>
   );
 }

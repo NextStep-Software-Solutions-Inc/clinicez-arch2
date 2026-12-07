@@ -211,9 +211,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const autoLockPauseDepthRef = useRef(0);
 
   const getTokenRef = useRef(getToken);
-  useEffect(() => {
-    getTokenRef.current = getToken;
-  }, [getToken]);
+  getTokenRef.current = getToken;
+  // Stabilize identity so effects relying on context `getToken` never loop on Clerk hook re-renders.
+  const stableGetToken = useCallback(() => getTokenRef.current(), []);
 
   const retryVerification = useCallback(() => {
     setVerificationError(null);
@@ -729,7 +729,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         isInitialized,
         internalPatientId,
         clerkSessionId: sessionId ?? null,
-        getToken,
+        getToken: stableGetToken,
         logout,
         lock,
         unlock,

@@ -1,0 +1,39 @@
+import type React from 'react';
+
+export interface NativeTeleconsultPermissionResult {
+  camera: boolean;
+  microphone: boolean;
+  canAskAgain: boolean;
+}
+
+export interface NativeVideoTrackViewProps {
+  track: unknown;
+  mirror?: boolean;
+  objectFit?: 'cover' | 'contain';
+  zOrder?: number;
+}
+
+export interface NativeWaitingRoomCameraViewProps {
+  facing?: 'front' | 'back';
+  mirror?: boolean;
+}
+
+export function registerNativeWebRtcGlobals(): boolean {
+  return false;
+}
+
+export async function requestNativeTeleconsultPermissions(): Promise<NativeTeleconsultPermissionResult> {
+  return { camera: true, microphone: true, canAskAgain: true };
+}
+
+export async function startNativeAudioSession(): Promise<void> {
+  // No-op on web/test runtime
+}
+
+export async function stopNativeAudioSession(): Promise<void> {
+  // No-op on web/test runtime
+}
+
+export const NativeVideoTrackView: React.FC<NativeVideoTrackViewProps> = () => null;
+
+export const NativeWaitingRoomCameraView: React.FC<NativeWaitingRoomCameraViewProps> = () => null;

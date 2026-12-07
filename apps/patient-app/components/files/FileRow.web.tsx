@@ -52,6 +52,7 @@ export function Icon({
 
 export function FileRow({
   item,
+  showDivider = false,
   onPress,
   onDelete,
   onShare,
@@ -60,6 +61,7 @@ export function FileRow({
   onErrorPress,
 }: {
   item: BrowserItem;
+  showDivider?: boolean;
   onPress: () => void;
   onMove?: () => void;
   onDelete: () => void;
@@ -68,7 +70,7 @@ export function FileRow({
   onRename?: () => void;
   onErrorPress?: () => void;
 }) {
-  const { colors, spacing, radii, sizes, shadows } = useAppTheme();
+  const { colors, spacing, radii, sizes } = useAppTheme();
   const [isHovered, setIsHovered] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
 
@@ -107,9 +109,10 @@ export function FileRow({
   return (
     <WebSwipeableRow
       rowId={item.id}
+      borderRadius={0}
       actionWidth={actionWidth}
       renderRightActions={(close) => (
-        <View style={[styles.swipeWrap, { borderRadius: radii.lg }]}>
+        <View style={styles.swipeWrap}>
           {hasExportAction ? (
             <Pressable
               onPress={(e) => {
@@ -126,7 +129,7 @@ export function FileRow({
                 color="infoText"
                 size={sizes.iconMd}
               />
-              <ThemedText variant="captionBold" color="infoText">
+              <ThemedText variant="captionMedium" color="infoText">
                 {preferShareLabel ? 'Share' : 'Download'}
               </ThemedText>
             </Pressable>
@@ -143,7 +146,7 @@ export function FileRow({
               style={[styles.swipeBtn, { backgroundColor: colors.surfaceSubtle, width: sizes.avatarLg }]}
             >
               <AppIcon name="edit" color="textSecondary" size={sizes.iconMd} />
-              <ThemedText variant="captionBold" color="textSecondary">
+              <ThemedText variant="captionMedium" color="textSecondary">
                 Rename
               </ThemedText>
             </Pressable>
@@ -159,7 +162,7 @@ export function FileRow({
             style={[styles.swipeBtn, { backgroundColor: colors.emergencyBg, width: sizes.avatarLg }]}
           >
             <AppIcon name="trash" color="emergencyText" size={sizes.iconMd} />
-            <ThemedText variant="captionBold" color="emergencyText">
+            <ThemedText variant="captionMedium" color="emergencyText">
               Delete
             </ThemedText>
           </Pressable>
@@ -183,24 +186,23 @@ export function FileRow({
           style={({ pressed }) => [
             styles.row,
             {
-              backgroundColor: isHovered ? colors.surfaceHighlight : colors.card,
-              padding: spacing.md,
-              borderRadius: radii.lg,
+              backgroundColor: isHovered ? colors.surfaceSubtle : colors.background,
+              paddingVertical: spacing.md + spacing.xxs,
+              paddingHorizontal: spacing.xs,
               gap: spacing.md,
-              borderColor: isHovered ? colors.primaryBorder : colors.border,
-              borderWidth: sizes.borderWidth,
-              opacity: pressed ? 0.92 : 1,
+              borderBottomWidth: showDivider ? StyleSheet.hairlineWidth : 0,
+              borderBottomColor: colors.borderLight,
+              opacity: pressed ? 0.88 : 1,
             },
-            shadows.sm,
           ]}
         >
           <View
             style={[
               styles.rowIcon,
               {
-                width: sizes.controlLg,
-                height: sizes.controlLg,
-                borderRadius: radii.md,
+                width: 40,
+                height: 40,
+                borderRadius: radii.full,
                 backgroundColor: colors[
                   meta.colorToken === 'info' ? 'infoBg' :
                     meta.colorToken === 'success' ? 'successBg' :
@@ -211,13 +213,13 @@ export function FileRow({
               },
             ]}
           >
-            <AppIcon name={meta.icon} color={meta.colorToken} size={sizes.iconLg} />
+            <AppIcon name={meta.icon} color={meta.colorToken} size={sizes.iconMd} />
           </View>
 
           <View style={styles.rowBody}>
             {/* Filename.ext + Urgent/STAT clinical indicator */}
             <View style={[styles.titleRow, { gap: spacing.xs, marginBottom: spacing.xxs }]}>
-              <ThemedText variant="bodyBold" numberOfLines={1} style={styles.titleText}>
+              <ThemedText variant="bodyMedium" numberOfLines={1} style={styles.titleText}>
                 {displayFileName}
               </ThemedText>
               <ClinicalUrgencyBadge

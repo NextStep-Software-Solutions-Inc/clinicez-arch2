@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -13,17 +15,20 @@ import type { CallStageParticipant, ThreadMessage } from '@clinicez/comms-sdk/na
 import {
   Check,
   CheckCheck,
+  Eye,
+  EyeOff,
   Lock,
   Mic,
   MicOff,
   MonitorUp,
+  Send,
+  ShieldCheck,
   Video as VideoIcon,
   VideoOff,
+  X,
 } from 'lucide-react-native';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import ThemedText from '../../../components/ui/ThemedText';
-import Button from '../../../components/ui/Button';
-import IconButton from '../../../components/ui/IconButton';
 import Badge from '../../../components/ui/Badge';
 
 function extractInitials(name?: string | null): string {
@@ -45,6 +50,60 @@ function formatMessageTime(iso?: string): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+interface DrawerHeaderActionButtonProps {
+  testID: string;
+  accessibilityLabel: string;
+  active?: boolean;
+  onPress: () => void;
+  children: React.ReactNode;
+}
+
+const DrawerHeaderActionButton: React.FC<DrawerHeaderActionButtonProps> = ({
+  testID,
+  accessibilityLabel,
+  active = false,
+  onPress,
+  children,
+}) => {
+  const { colors, radii } = useAppTheme();
+  const buttonSize = Platform.OS === 'web' ? 36 : 40;
+
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ selected: active }}
+      hitSlop={Platform.OS === 'web' ? 0 : 6}
+      onPress={onPress}
+      style={(state: { pressed: boolean; hovered?: boolean }) => [
+        styles.headerActionBtn,
+        {
+          width: buttonSize,
+          height: buttonSize,
+          borderRadius: radii.full,
+          borderColor: active ? colors.primaryBorder : colors.border,
+          backgroundColor: active
+            ? colors.primarySubtle
+            : state.hovered || state.pressed
+              ? colors.surfaceHighlight
+              : colors.surfaceSubtle,
+          opacity: state.pressed ? 0.84 : 1,
+        },
+        Platform.OS === 'web'
+          ? ({
+              cursor: 'pointer',
+              outlineStyle: 'none',
+              transition: 'background-color 140ms ease, border-color 140ms ease',
+            } as any)
+          : null,
+      ]}
+    >
+      {children}
+    </Pressable>
+  );
+};
+
 export interface PatientInCallChatDrawerProps {
   clinicianName: string;
   messages: ThreadMessage[];
@@ -53,6 +112,8 @@ export interface PatientInCallChatDrawerProps {
   onTogglePrivacyBlur: () => void;
   onSendMessage: (text: string) => Promise<void>;
   onClose: () => void;
+  topInset?: number;
+  bottomInset?: number;
 }
 
 export const PatientInCallChatDrawer: React.FC<PatientInCallChatDrawerProps> = ({
@@ -63,8 +124,10 @@ export const PatientInCallChatDrawer: React.FC<PatientInCallChatDrawerProps> = (
   onTogglePrivacyBlur,
   onSendMessage,
   onClose,
+  topInset = 0,
+  bottomInset = 0,
 }) => {
-  const { colors, spacing, radii, fontSizes } = useAppTheme();
+  const { colors, spacing, radii, fontSizes, shadows } = useAppTheme();
   const [inputText, setInputText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [peekingMessageId, setPeekingMessageId] = useState<string | null>(null);
@@ -101,15 +164,25 @@ export const PatientInCallChatDrawer: React.FC<PatientInCallChatDrawerProps> = (
     [handleSend],
   );
 
+  const canSend = Boolean(inputText.trim()) && !isSubmitting;
+  const safeTop = Math.max(0, topInset);
+  const safeBottom = Math.max(0, bottomInset);
+
   return (
-    <View style={[styles.root, { backgroundColor: colors.surface }]}>
+    <KeyboardAvoidingView
+      behavior={
+        Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined
+      }
+      style={[styles.root, { backgroundColor: colors.surface }]}
+    >
       {/* Header */}
       <View
         style={[
           styles.header,
           {
+            paddingTop: safeTop + spacing.md,
+            paddingBottom: spacing.sm + spacing.xs,
             paddingHorizontal: spacing.md,
-            paddingVertical: spacing.sm,
             borderBottomColor: colors.border,
             backgroundColor: colors.surface,
           },
@@ -128,30 +201,60 @@ export const PatientInCallChatDrawer: React.FC<PatientInCallChatDrawerProps> = (
         </View>
 
         <View style={[styles.headerActions, { gap: spacing.xs }]}>
-          <IconButton
+          <DrawerHeaderActionButton
             testID="btn-toggle-privacy-blur"
-            icon={privacyBlurEnabled ? 'eyeOff' : 'eye'}
-            color={privacyBlurEnabled ? 'primary' : 'textSecondary'}
-            tone={privacyBlurEnabled ? 'filled' : 'plain'}
-            size={18}
             accessibilityLabel={privacyBlurEnabled ? 'Disable privacy blur' : 'Enable privacy blur'}
+            active={privacyBlurEnabled}
             onPress={onTogglePrivacyBlur}
-          />
-          <IconButton
+          >
+            {privacyBlurEnabled ? (
+              <EyeOff size={17} color={colors.primaryText} />
+            ) : (
+              <Eye size={17} color={colors.textSecondary} />
+            )}
+          </DrawerHeaderActionButton>
+          <DrawerHeaderActionButton
             testID="btn-close-chat-drawer"
-            icon="close"
-            color="textSecondary"
-            tone="plain"
-            size={18}
             accessibilityLabel="Close messages"
             onPress={onClose}
-          />
+          >
+            <X size={17} color={colors.textSecondary} />
+          </DrawerHeaderActionButton>
         </View>
       </View>
 
+      {privacyBlurEnabled && messages.length > 0 ? (
+        <View
+          style={[
+            styles.privacyHintBar,
+            {
+              paddingHorizontal: spacing.md,
+              paddingVertical: spacing.xs,
+              backgroundColor: colors.primarySubtle,
+              borderBottomColor: colors.primaryBorder,
+              gap: spacing.xs,
+            },
+          ]}
+        >
+          <EyeOff size={13} color={colors.primaryText} />
+          <ThemedText variant="caption" color={colors.primaryText}>
+            Privacy blur active — press and hold a message to reveal
+          </ThemedText>
+        </View>
+      ) : null}
+
       {/* Messages */}
       {messages.length === 0 ? (
-        <View style={[styles.emptyState, { padding: spacing.xl, gap: spacing.sm, backgroundColor: colors.background }]}>
+        <View
+          style={[
+            styles.emptyState,
+            {
+              padding: spacing.xl,
+              gap: spacing.sm,
+              backgroundColor: colors.background,
+            },
+          ]}
+        >
           <View
             style={[
               styles.emptyCircle,
@@ -162,18 +265,42 @@ export const PatientInCallChatDrawer: React.FC<PatientInCallChatDrawerProps> = (
               },
             ]}
           >
-            <Lock size={18} color={colors.primary} />
+            <Lock size={22} color={colors.primary} />
           </View>
-          <ThemedText variant="smallBold">Private In-Call Chat</ThemedText>
-          <ThemedText variant="caption" color={colors.textMuted} style={styles.centeredText}>
+          <ThemedText variant="bodyBold">Private In-Call Chat</ThemedText>
+          <ThemedText variant="small" color={colors.textMuted} style={styles.centeredText}>
             Send notes or questions directly to {clinicianName} during your consultation.
           </ThemedText>
+          <View
+            style={[
+              styles.emptySecurityPill,
+              {
+                paddingHorizontal: spacing.sm + spacing.xs,
+                paddingVertical: spacing.xs,
+                borderRadius: radii.full,
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                gap: spacing.xs,
+                marginTop: spacing.xs,
+              },
+            ]}
+          >
+            <ShieldCheck size={13} color={colors.primary} />
+            <ThemedText variant="caption" color={colors.textSecondary}>
+              Encrypted during this visit
+            </ThemedText>
+          </View>
         </View>
       ) : (
         <ScrollView
           ref={scrollRef}
           style={[styles.scrollFlex, { backgroundColor: colors.background }]}
-          contentContainerStyle={{ padding: spacing.md, gap: spacing.md }}
+          contentContainerStyle={{
+            paddingHorizontal: spacing.md,
+            paddingTop: spacing.md,
+            paddingBottom: spacing.lg,
+            gap: spacing.md,
+          }}
           showsVerticalScrollIndicator={false}
         >
           {messages.map((msg) => {
@@ -216,15 +343,16 @@ export const PatientInCallChatDrawer: React.FC<PatientInCallChatDrawerProps> = (
                   <View
                     style={[
                       styles.bubble,
+                      shadows.sm,
                       {
                         paddingHorizontal: spacing.md,
-                        paddingVertical: spacing.sm,
-                        borderRadius: radii.lg,
+                        paddingVertical: spacing.sm + 2,
+                        borderRadius: radii.xl,
                         backgroundColor: isMe ? colors.primary : colors.surface,
                         borderColor: isMe ? colors.transparent : colors.border,
                         borderWidth: isMe ? 0 : 1,
-                        borderBottomRightRadius: isMe ? radii.xs : radii.lg,
-                        borderBottomLeftRadius: isMe ? radii.lg : radii.xs,
+                        borderBottomRightRadius: isMe ? radii.xs : radii.xl,
+                        borderBottomLeftRadius: isMe ? radii.xl : radii.xs,
                       },
                     ]}
                   >
@@ -266,49 +394,84 @@ export const PatientInCallChatDrawer: React.FC<PatientInCallChatDrawerProps> = (
       {/* Composer */}
       <View
         style={[
-          styles.composer,
+          styles.composerHost,
           {
-            padding: spacing.md,
-            gap: spacing.sm,
+            paddingTop: spacing.sm + 2,
+            paddingHorizontal: spacing.md,
+            paddingBottom: Math.max(safeBottom, spacing.md),
             borderTopColor: colors.border,
             backgroundColor: colors.surface,
           },
         ]}
       >
-        <TextInput
-          value={inputText}
-          onChangeText={setInputText}
-          placeholder="Type a message..."
-          placeholderTextColor={colors.textMuted}
-          multiline
-          onKeyPress={handleKeyPress}
-          onSubmitEditing={() => void handleSend()}
-          blurOnSubmit={false}
-          accessibilityLabel="Message input field"
+        <View
           style={[
-            styles.input,
+            styles.composerPill,
             {
-              paddingHorizontal: spacing.md,
-              paddingVertical: spacing.sm,
-              borderRadius: radii.md,
+              gap: spacing.xs,
+              paddingLeft: spacing.md,
+              paddingRight: spacing.xs,
+              paddingVertical: spacing.xs,
+              borderRadius: radii.xl,
               borderColor: colors.border,
               backgroundColor: colors.surfaceSubtle,
-              color: colors.text,
-              fontSize: fontSizes.sm,
             },
-            Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null,
           ]}
-        />
-        <Button
-          label="Send"
-          variant="primary"
-          size="sm"
-          disabled={!inputText.trim() || isSubmitting}
-          loading={isSubmitting}
-          onPress={() => void handleSend()}
-        />
+        >
+          <TextInput
+            value={inputText}
+            onChangeText={setInputText}
+            placeholder="Type a message..."
+            placeholderTextColor={colors.textMuted}
+            multiline
+            onKeyPress={handleKeyPress}
+            onSubmitEditing={() => void handleSend()}
+            blurOnSubmit={false}
+            accessibilityLabel="Message input field"
+            style={[
+              styles.input,
+              {
+                paddingVertical: spacing.xs,
+                color: colors.text,
+                fontSize: fontSizes.sm,
+              },
+              Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null,
+            ]}
+          />
+          <Pressable
+            testID="btn-send-chat-message"
+            accessibilityRole="button"
+            accessibilityLabel="Send message"
+            disabled={!canSend}
+            onPress={() => void handleSend()}
+            style={({ pressed }) => [
+              styles.sendCircleBtn,
+              {
+                borderRadius: radii.full,
+                backgroundColor: canSend ? colors.primary : colors.surfaceMuted,
+                opacity: pressed && canSend ? 0.85 : 1,
+              },
+              Platform.OS === 'web'
+                ? ({
+                    cursor: canSend ? 'pointer' : 'not-allowed',
+                    outlineStyle: 'none',
+                    transition: 'background-color 140ms ease',
+                  } as any)
+                : null,
+            ]}
+          >
+            {isSubmitting ? (
+              <ActivityIndicator size="small" color={colors.onPrimary} />
+            ) : (
+              <Send
+                size={16}
+                color={canSend ? colors.onPrimary : colors.textMuted}
+              />
+            )}
+          </Pressable>
+        </View>
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 };
 
@@ -316,7 +479,7 @@ const AnimatedSidebarMic: React.FC<{ active: boolean; speaking?: boolean }> = ({
   active,
   speaking = false,
 }) => {
-  const { colors, radii } = useAppTheme();
+  const { colors } = useAppTheme();
   const pulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -361,7 +524,7 @@ const AnimatedSidebarMic: React.FC<{ active: boolean; speaking?: boolean }> = ({
       accessibilityLabel={!active ? 'Microphone muted' : speaking ? 'Speaking' : 'Microphone active'}
     >
       {!active ? (
-        <MicOff size={16} color={colors.textMuted} />
+        <MicOff size={15} color={colors.textMuted} />
       ) : speaking ? (
         <Animated.View
           style={{
@@ -369,7 +532,7 @@ const AnimatedSidebarMic: React.FC<{ active: boolean; speaking?: boolean }> = ({
             transform: [{ scale: iconScale }],
           }}
         >
-          <Svg width={16} height={16} viewBox="0 0 24 24">
+          <Svg width={15} height={15} viewBox="0 0 24 24">
             <Rect
               x="9"
               y="2"
@@ -399,8 +562,34 @@ const AnimatedSidebarMic: React.FC<{ active: boolean; speaking?: boolean }> = ({
           </Svg>
         </Animated.View>
       ) : (
-        <Mic size={16} color={colors.primary} />
+        <Mic size={15} color={colors.primary} />
       )}
+    </View>
+  );
+};
+
+interface ParticipantStatusIconChipProps {
+  active: boolean;
+  children: React.ReactNode;
+}
+
+const ParticipantStatusIconChip: React.FC<ParticipantStatusIconChipProps> = ({
+  active,
+  children,
+}) => {
+  const { colors, radii } = useAppTheme();
+  return (
+    <View
+      style={[
+        styles.statusIconChip,
+        {
+          borderRadius: radii.full,
+          backgroundColor: active ? colors.primarySubtle : colors.surfaceSubtle,
+          borderColor: active ? colors.primaryBorder : colors.border,
+        },
+      ]}
+    >
+      {children}
     </View>
   );
 };
@@ -415,6 +604,8 @@ export interface PatientParticipantsSidebarProps {
   isScreenSharing: boolean;
   isLocalSpeaking?: boolean;
   onClose: () => void;
+  topInset?: number;
+  bottomInset?: number;
 }
 
 export const PatientParticipantsSidebar: React.FC<PatientParticipantsSidebarProps> = ({
@@ -427,8 +618,12 @@ export const PatientParticipantsSidebar: React.FC<PatientParticipantsSidebarProp
   isScreenSharing,
   isLocalSpeaking = false,
   onClose,
+  topInset = 0,
+  bottomInset = 0,
 }) => {
-  const { colors, spacing, radii } = useAppTheme();
+  const { colors, spacing, radii, shadows } = useAppTheme();
+  const safeTop = Math.max(0, topInset);
+  const safeBottom = Math.max(0, bottomInset);
 
   const deduplicatedRemotes = useMemo(() => {
     const seen = new Set<string>();
@@ -456,8 +651,9 @@ export const PatientParticipantsSidebar: React.FC<PatientParticipantsSidebarProp
         style={[
           styles.header,
           {
+            paddingTop: safeTop + spacing.md,
+            paddingBottom: spacing.sm + spacing.xs,
             paddingHorizontal: spacing.md,
-            paddingVertical: spacing.sm,
             borderBottomColor: colors.border,
             backgroundColor: colors.surface,
           },
@@ -467,36 +663,45 @@ export const PatientParticipantsSidebar: React.FC<PatientParticipantsSidebarProp
           <ThemedText variant="bodyBold">Participants</ThemedText>
           <Badge label={String(totalCount)} tone="primary" size="sm" />
         </View>
-        <IconButton
+        <DrawerHeaderActionButton
           testID="btn-close-participants"
-          icon="close"
-          color="textSecondary"
-          tone="plain"
-          size={18}
           accessibilityLabel="Close participants roster"
           onPress={onClose}
-        />
+        >
+          <X size={17} color={colors.textSecondary} />
+        </DrawerHeaderActionButton>
       </View>
 
       <ScrollView
         style={[styles.scrollFlex, { backgroundColor: colors.background }]}
-        contentContainerStyle={{ padding: spacing.md, gap: spacing.sm }}
+        contentContainerStyle={{
+          paddingHorizontal: spacing.md,
+          paddingTop: spacing.md,
+          paddingBottom: safeBottom + spacing.lg,
+          gap: spacing.sm + 2,
+        }}
         showsVerticalScrollIndicator={false}
       >
-        <ThemedText variant="captionBold" color={colors.textMuted}>
-          IN ROOM
-        </ThemedText>
+        <View style={styles.sectionHeaderRow}>
+          <ThemedText variant="captionBold" color={colors.textMuted}>
+            IN ROOM
+          </ThemedText>
+          <ThemedText variant="caption" color={colors.textMuted}>
+            {totalCount} {totalCount === 1 ? 'person' : 'people'}
+          </ThemedText>
+        </View>
 
         {/* Self */}
         <View
           style={[
             styles.participantCard,
+            shadows.sm,
             {
-              padding: spacing.sm,
+              paddingHorizontal: spacing.md,
+              paddingVertical: spacing.sm + spacing.xs,
               gap: spacing.md,
-              borderRadius: radii.md,
-              borderColor: colors.border,
-              borderWidth: 1,
+              borderRadius: radii.lg,
+              borderColor: isLocalSpeaking ? colors.primaryBorder : colors.border,
               backgroundColor: colors.surface,
             },
           ]}
@@ -523,14 +728,22 @@ export const PatientParticipantsSidebar: React.FC<PatientParticipantsSidebarProp
               {localRole ? <Badge label={localRole} tone="neutral" size="sm" /> : null}
             </View>
           </View>
-          <View style={[styles.statusIcons, { gap: spacing.sm }]}>
-            <AnimatedSidebarMic active={isMicEnabled} speaking={isLocalSpeaking} />
-            {isCameraEnabled ? (
-              <VideoIcon size={16} color={colors.primary} />
-            ) : (
-              <VideoOff size={16} color={colors.textMuted} />
-            )}
-            {isScreenSharing ? <MonitorUp size={16} color={colors.primary} /> : null}
+          <View style={[styles.statusIcons, { gap: spacing.xs }]}>
+            <ParticipantStatusIconChip active={isMicEnabled}>
+              <AnimatedSidebarMic active={isMicEnabled} speaking={isLocalSpeaking} />
+            </ParticipantStatusIconChip>
+            <ParticipantStatusIconChip active={isCameraEnabled}>
+              {isCameraEnabled ? (
+                <VideoIcon size={15} color={colors.primary} />
+              ) : (
+                <VideoOff size={15} color={colors.textMuted} />
+              )}
+            </ParticipantStatusIconChip>
+            {isScreenSharing ? (
+              <ParticipantStatusIconChip active={true}>
+                <MonitorUp size={15} color={colors.primary} />
+              </ParticipantStatusIconChip>
+            ) : null}
           </View>
         </View>
 
@@ -544,17 +757,19 @@ export const PatientParticipantsSidebar: React.FC<PatientParticipantsSidebarProp
             const camActive = Boolean(
               p.isCameraActive ?? (p as { isCameraEnabled?: boolean }).isCameraEnabled,
             );
+            const isSpeaking = Boolean(p.isSpeaking);
             return (
               <View
                 key={p.identity}
                 style={[
                   styles.participantCard,
+                  shadows.sm,
                   {
-                    padding: spacing.sm,
+                    paddingHorizontal: spacing.md,
+                    paddingVertical: spacing.sm + spacing.xs,
                     gap: spacing.md,
-                    borderRadius: radii.md,
-                    borderColor: colors.border,
-                    borderWidth: 1,
+                    borderRadius: radii.lg,
+                    borderColor: isSpeaking ? colors.primaryBorder : colors.border,
                     backgroundColor: colors.surface,
                   },
                 ]}
@@ -587,14 +802,22 @@ export const PatientParticipantsSidebar: React.FC<PatientParticipantsSidebarProp
                     {p.role ? <Badge label={p.role} tone="neutral" size="sm" /> : null}
                   </View>
                 </View>
-                <View style={[styles.statusIcons, { gap: spacing.sm }]}>
-                  <AnimatedSidebarMic active={micActive} speaking={Boolean(p.isSpeaking)} />
-                  {camActive ? (
-                    <VideoIcon size={16} color={colors.primary} />
-                  ) : (
-                    <VideoOff size={16} color={colors.textMuted} />
-                  )}
-                  {p.isScreenSharing ? <MonitorUp size={16} color={colors.primary} /> : null}
+                <View style={[styles.statusIcons, { gap: spacing.xs }]}>
+                  <ParticipantStatusIconChip active={micActive}>
+                    <AnimatedSidebarMic active={micActive} speaking={isSpeaking} />
+                  </ParticipantStatusIconChip>
+                  <ParticipantStatusIconChip active={camActive}>
+                    {camActive ? (
+                      <VideoIcon size={15} color={colors.primary} />
+                    ) : (
+                      <VideoOff size={15} color={colors.textMuted} />
+                    )}
+                  </ParticipantStatusIconChip>
+                  {p.isScreenSharing ? (
+                    <ParticipantStatusIconChip active={true}>
+                      <MonitorUp size={15} color={colors.primary} />
+                    </ParticipantStatusIconChip>
+                  ) : null}
                 </View>
               </View>
             );
@@ -603,10 +826,12 @@ export const PatientParticipantsSidebar: React.FC<PatientParticipantsSidebarProp
           <View
             style={[
               styles.participantCard,
+              shadows.sm,
               {
-                padding: spacing.sm,
+                paddingHorizontal: spacing.md,
+                paddingVertical: spacing.sm + spacing.xs,
                 gap: spacing.md,
-                borderRadius: radii.md,
+                borderRadius: radii.lg,
                 borderColor: colors.border,
                 backgroundColor: colors.surface,
               },
@@ -637,17 +862,21 @@ export const PatientParticipantsSidebar: React.FC<PatientParticipantsSidebarProp
                 size="sm"
               />
             </View>
-            <View style={[styles.statusIcons, { gap: spacing.sm }]}>
-              {hasRemoteParticipant ? (
-                <Mic size={16} color={colors.primary} />
-              ) : (
-                <MicOff size={16} color={colors.textMuted} />
-              )}
-              {hasRemoteParticipant ? (
-                <VideoIcon size={16} color={colors.primary} />
-              ) : (
-                <VideoOff size={16} color={colors.textMuted} />
-              )}
+            <View style={[styles.statusIcons, { gap: spacing.xs }]}>
+              <ParticipantStatusIconChip active={hasRemoteParticipant}>
+                {hasRemoteParticipant ? (
+                  <Mic size={15} color={colors.primary} />
+                ) : (
+                  <MicOff size={15} color={colors.textMuted} />
+                )}
+              </ParticipantStatusIconChip>
+              <ParticipantStatusIconChip active={hasRemoteParticipant}>
+                {hasRemoteParticipant ? (
+                  <VideoIcon size={15} color={colors.primary} />
+                ) : (
+                  <VideoOff size={15} color={colors.textMuted} />
+                )}
+              </ParticipantStatusIconChip>
             </View>
           </View>
         )}
@@ -680,23 +909,43 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexShrink: 0,
   },
+  headerActionBtn: {
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  privacyHintBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+  },
   emptyState: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   emptyCircle: {
-    width: 44,
-    height: 44,
+    width: 56,
+    height: 56,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  emptySecurityPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
   },
   centeredText: {
     textAlign: 'center',
   },
   scrollFlex: {
     flex: 1,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   bubbleRow: {
     flexDirection: 'row',
@@ -709,16 +958,16 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-start',
   },
   avatarSm: {
-    width: 28,
-    height: 28,
+    width: 30,
+    height: 30,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
   avatarMd: {
-    width: 34,
-    height: 34,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -743,16 +992,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 3,
   },
-  composer: {
+  composerHost: {
+    borderTopWidth: 1,
+  },
+  composerPill: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    borderTopWidth: 1,
+    borderWidth: 1,
   },
   input: {
     flex: 1,
-    minHeight: 38,
+    minHeight: 34,
     maxHeight: 96,
-    borderWidth: 1,
+  },
+  sendCircleBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   participantCard: {
     flexDirection: 'row',
@@ -774,9 +1032,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexShrink: 0,
   },
+  statusIconChip: {
+    width: 30,
+    height: 30,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   micIndicatorSlot: {
-    width: 24,
-    height: 24,
+    width: 20,
+    height: 20,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',

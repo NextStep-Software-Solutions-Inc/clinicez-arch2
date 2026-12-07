@@ -9,6 +9,10 @@ export interface WebSwipeableRowProps {
   rowId: string;
   actionWidth: number;
   renderRightActions: (close: () => void) => React.ReactNode;
+  leftActionWidth?: number;
+  renderLeftActions?: (close: () => void) => React.ReactNode;
+  enabled?: boolean;
+  borderRadius?: number;
   children: (interaction: {
     isOpen: boolean;
     close: () => void;
@@ -17,18 +21,24 @@ export interface WebSwipeableRowProps {
 }
 
 /**
- * Touch + pointer swipe-to-reveal container for web record lists.
+ * Touch + pointer swipe-to-reveal container for web lists.
  * - Uses `touchAction: 'pan-y'` so native vertical browser scrolling never stalls on mobile web.
- * - Supports both finger swipe (mobile/tablet web) and mouse drag (desktop web).
+ * - Supports optional bidirectional swipe (`leftActionWidth` + `renderLeftActions`, and `actionWidth` + `renderRightActions`).
+ * - Can be disabled (`enabled={false}`) on non-mobile viewports.
  * - Automatically closes any previously opened row when another row is swiped open.
  */
 export function WebSwipeableRow({
   rowId,
   actionWidth,
   renderRightActions,
+  leftActionWidth = 0,
+  renderLeftActions,
+  enabled = true,
+  borderRadius,
   children,
 }: WebSwipeableRowProps) {
   const { radii } = useAppTheme();
+  const resolvedRadius = borderRadius ?? radii.lg;
   const [translateX, setTranslateX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -56,15 +66,20 @@ export function WebSwipeableRow({
 
   const snapTo = useCallback(
     (nextOffset: number) => {
-      const clamped = nextOffset < 0 ? -actionWidth : 0;
+      let clamped = 0;
+      if (nextOffset < 0 && actionWidth > 0) {
+        clamped = -actionWidth;
+      } else if (nextOffset > 0 && leftActionWidth > 0) {
+        clamped = leftActionWidth;
+      }
       offsetRef.current = clamped;
       setTranslateX(clamped);
       setIsDragging(false);
-      if (clamped < 0) {
+      if (clamped !== 0) {
         DeviceEventEmitter.emit(SWIPE_ROW_OPEN_EVENT, { rowId });
       }
     },
-    [actionWidth, rowId]
+    [actionWidth, leftActionWidth, rowId]
   );
 
   const close = useCallback(() => {
@@ -74,16 +89,22 @@ export function WebSwipeableRow({
   }, []);
 
   useEffect(() => {
+    if (!enabled) {
+      if (offsetRef.current !== 0) {
+        close();
+      }
+      return;
+    }
     const sub = DeviceEventEmitter.addListener(SWIPE_ROW_OPEN_EVENT, (payload?: { rowId?: string }) => {
       if (payload?.rowId && payload.rowId !== rowId && offsetRef.current !== 0) {
         close();
       }
     });
     return () => sub.remove();
-  }, [close, rowId]);
+  }, [close, enabled, rowId]);
 
   useEffect(() => {
-    if (translateX === 0 || typeof window === 'undefined') return;
+    if (!enabled || translateX === 0 || typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         close();
@@ -91,15 +112,28 @@ export function WebSwipeableRow({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [close, translateX]);
+  }, [close, enabled, translateX]);
 
   const consumeDragGuard = useCallback(() => {
+    if (!enabled) return false;
     if (Date.now() < suppressClickUntilRef.current) {
       suppressClickUntilRef.current = 0;
       return true;
     }
     return false;
-  }, []);
+  }, [enabled]);
+
+  if (!enabled) {
+    return (
+      <>
+        {children({
+          isOpen: false,
+          close: () => {},
+          consumeDragGuard: () => false,
+        })}
+      </>
+    );
+  }
 
   const handlePointerDown = (e: any) => {
     // Only primary mouse button or touch/pen
@@ -156,11 +190,13 @@ export function WebSwipeableRow({
     g.lastTime = nowMs;
 
     const rawNext = g.baseOffset + dx;
-    // Clamp right overshoot to 0; allow subtle elastic pull past -actionWidth
-    let next = Math.min(0, rawNext);
-    if (next < -actionWidth) {
+    let next = rawNext;
+    if (next > leftActionWidth) {
+      const extra = next - leftActionWidth;
+      next = leftActionWidth > 0 ? leftActionWidth + extra * 0.2 : 0;
+    } else if (next < -actionWidth) {
       const extra = -actionWidth - next;
-      next = -actionWidth - extra * 0.2;
+      next = actionWidth > 0 ? -actionWidth - extra * 0.2 : 0;
     }
 
     offsetRef.current = next;
@@ -186,31 +222,62 @@ export function WebSwipeableRow({
     suppressClickUntilRef.current = Date.now() + 260;
 
     const current = offsetRef.current;
-    const shouldOpen =
-      g.velocityX < -0.35 ||
-      (g.velocityX <= 0.25 && Math.abs(current) >= actionWidth * 0.3);
+    if (current < 0 && actionWidth > 0) {
+      const shouldOpenRight =
+        g.velocityX < -0.35 ||
+        (g.velocityX <= 0.25 && Math.abs(current) >= actionWidth * 0.3);
+      snapTo(shouldOpenRight ? -actionWidth : 0);
+      return;
+    }
 
-    snapTo(shouldOpen ? -actionWidth : 0);
+    if (current > 0 && leftActionWidth > 0) {
+      const shouldOpenLeft =
+        g.velocityX > 0.35 ||
+        (g.velocityX >= -0.25 && current >= leftActionWidth * 0.3);
+      snapTo(shouldOpenLeft ? leftActionWidth : 0);
+      return;
+    }
+
+    snapTo(0);
   };
 
-  const isOpen = translateX < -2;
+  const isOpen = Math.abs(translateX) > 2;
 
   return (
-    <View style={[styles.container, { borderRadius: radii.lg }]}>
+    <View style={[styles.container, { borderRadius: resolvedRadius }]}>
+      {/* Background revealed left actions */}
+      {renderLeftActions && leftActionWidth > 0 ? (
+        <View
+          style={[
+            styles.leftActionsTray,
+            {
+              width: leftActionWidth,
+              borderRadius: resolvedRadius,
+              opacity: translateX > 0 ? 1 : 0,
+            },
+          ]}
+          pointerEvents={translateX > 2 ? 'auto' : 'none'}
+        >
+          {renderLeftActions(close)}
+        </View>
+      ) : null}
+
       {/* Background revealed right actions */}
-      <View
-        style={[
-          styles.actionsTray,
-          {
-            width: actionWidth,
-            borderRadius: radii.lg,
-            opacity: translateX < 0 ? 1 : 0,
-          },
-        ]}
-        pointerEvents={isOpen ? 'auto' : 'none'}
-      >
-        {renderRightActions(close)}
-      </View>
+      {actionWidth > 0 ? (
+        <View
+          style={[
+            styles.actionsTray,
+            {
+              width: actionWidth,
+              borderRadius: resolvedRadius,
+              opacity: translateX < 0 ? 1 : 0,
+            },
+          ]}
+          pointerEvents={translateX < -2 ? 'auto' : 'none'}
+        >
+          {renderRightActions(close)}
+        </View>
+      ) : null}
 
       {/* Foreground draggable surface */}
       <View
@@ -245,6 +312,15 @@ export default WebSwipeableRow;
 const styles = StyleSheet.create({
   container: {
     position: 'relative',
+    overflow: 'hidden',
+  },
+  leftActionsTray: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    alignItems: 'stretch',
     overflow: 'hidden',
   },
   actionsTray: {

@@ -14,7 +14,7 @@ interface PickedFileRowProps {
 }
 
 export default function PickedFileRow({ picked, onRemove, disabled }: PickedFileRowProps) {
-  const { colors, spacing, radii, sizes } = useAppTheme();
+  const { colors, spacing, radii } = useAppTheme();
 
   return (
     <View
@@ -22,17 +22,15 @@ export default function PickedFileRow({ picked, onRemove, disabled }: PickedFile
         styles.row,
         {
           gap: spacing.sm,
-          padding: spacing.sm,
-          borderRadius: radii.md,
-          borderWidth: sizes.borderWidth,
-          borderColor: colors.border,
+          padding: spacing.md,
+          borderRadius: radii.lg,
           backgroundColor: colors.surfaceSubtle,
         },
       ]}
     >
       <AppIcon name={picked.file.mimeType === 'application/pdf' ? 'pdf' : 'image'} size={24} color="primaryText" />
       <View style={styles.flex}>
-        <ThemedText variant="bodyBold" numberOfLines={1}>
+        <ThemedText variant="bodyMedium" numberOfLines={1}>
           {picked.file.name}
         </ThemedText>
         {picked.size !== null ? (

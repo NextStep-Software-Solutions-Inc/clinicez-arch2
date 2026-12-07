@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Linking,
   Platform,
   Pressable,
   StyleSheet,
@@ -33,6 +34,10 @@ import { useUser } from '@clerk/expo';
 import { dialog } from '../../../utils/dialog';
 import { teleconsultApi, type PatientTeleconsultCallDto } from '../../../services/api';
 import { extractInitials } from '../../../services/home/homeDashboardService';
+import {
+  NativeWaitingRoomCameraView,
+  requestNativeTeleconsultPermissions,
+} from '../../../utils/teleconsult/nativeLiveKit';
 
 const WebWaitingRoomPreview: React.FC<{
   stream: MediaStream | null;
@@ -121,16 +126,37 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
   const [micLevel, setMicLevel] = useState<number>(0);
   const [micBands, setMicBands] = useState<readonly number[]>([0, 0, 0, 0]);
   const [hardwareNote, setHardwareNote] = useState<string>('Checking camera & mic...');
+  const [hasNativeCameraPermission, setHasNativeCameraPermission] = useState<boolean>(false);
+  const [hasNativeMicPermission, setHasNativeMicPermission] = useState<boolean>(false);
+  const [nativePermissionBlocked, setNativePermissionBlocked] = useState<boolean>(false);
+  const [isLeavingToCall, setIsLeavingToCall] = useState<boolean>(false);
   const isDemo =
     process.env.EXPO_PUBLIC_ENABLE_DEMO_TELECONSULT === 'true' ||
     process.env.EXPO_PUBLIC_DEMO_TELECONSULT === 'true';
 
   const clinicianInitials = useMemo(() => extractInitials(clinicianName), [clinicianName]);
 
-  // Acquire local browser camera/microphone self-preview on web
+  const requestWaitingRoomNativePermissions = useCallback(async () => {
+    if (Platform.OS === 'web') return;
+    const perms = await requestNativeTeleconsultPermissions();
+    setHasNativeCameraPermission(perms.camera);
+    setHasNativeMicPermission(perms.microphone);
+    setNativePermissionBlocked(!perms.canAskAgain && (!perms.camera || !perms.microphone));
+    if (perms.camera && perms.microphone) {
+      setHardwareNote('Camera & Mic Ready');
+    } else if (perms.camera) {
+      setHardwareNote('Camera Ready — Microphone permission needed');
+    } else if (perms.microphone) {
+      setHardwareNote('Mic Ready — Camera permission needed');
+    } else {
+      setHardwareNote('Camera & Mic permission required');
+    }
+  }, []);
+
+  // Acquire local browser camera/microphone self-preview on web, or request native permissions
   useEffect(() => {
     if (Platform.OS !== 'web') {
-      setHardwareNote('Camera Preview Ready');
+      void requestWaitingRoomNativePermissions();
       return;
     }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -357,6 +383,7 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
   }, []);
 
   const handleEnterCall = useCallback(() => {
+    setIsLeavingToCall(true);
     navigation.replace('Main', {
       screen: 'TeleconsultCallScreen',
       params: {
@@ -542,6 +569,8 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
             mirror={isVideoMirrored}
             onIntrinsicDimensions={reportVideoDimensions}
           />
+        ) : Platform.OS !== 'web' && isCameraEnabled && hasNativeCameraPermission && !isLeavingToCall ? (
+          <NativeWaitingRoomCameraView facing="front" mirror={isVideoMirrored} />
         ) : (
           <View style={styles.previewPlaceholder}>
             <View
@@ -568,6 +597,38 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
                 ? 'Your camera and audio stay private until you enter the consultation room.'
                 : 'Tap the camera button below to turn your video back on.'}
             </Text>
+            {Platform.OS !== 'web' &&
+            isCameraEnabled &&
+            (!hasNativeCameraPermission || !hasNativeMicPermission) ? (
+              <Pressable
+                testID="btn-waiting-room-request-permissions"
+                accessibilityRole="button"
+                accessibilityLabel={
+                  nativePermissionBlocked ? 'Open device settings' : 'Enable camera and microphone'
+                }
+                onPress={() => {
+                  if (nativePermissionBlocked) {
+                    void Linking.openSettings();
+                  } else {
+                    void requestWaitingRoomNativePermissions();
+                  }
+                }}
+                style={({ pressed }) => [
+                  styles.glassPill,
+                  {
+                    backgroundColor: ce.primary,
+                    borderColor: ce.glassPillBorder,
+                    borderRadius: radii.full,
+                    opacity: pressed ? 0.85 : 1,
+                    marginTop: spacing.xs,
+                  },
+                ]}
+              >
+                <Text style={[typ.labelBold, { color: ce.onPrimary }]}>
+                  {nativePermissionBlocked ? 'Open Settings' : 'Enable Camera & Mic'}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         )}
       </View>

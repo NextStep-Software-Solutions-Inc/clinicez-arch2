@@ -8,8 +8,30 @@ import { notifications } from '@db/schema/notifications';
 import { and, desc, eq, isNull, ne } from 'drizzle-orm';
 import type { NotificationCategory, NotificationType } from '@db/schema/notifications';
 
+import {
+  emitInAppNotificationBanner,
+  NEW_REMOTE_NOTIFICATIONS_EVENT,
+} from './notificationRouting';
+
 const PUSH_TOKEN_KEY = 'push_token';
+const FALLBACK_EAS_PROJECT_ID = 'b73e0d31-2001-40df-b1a1-0482faebb5b1';
 export const NOTIFICATIONS_CHANGED_EVENT = 'notifications-changed';
+
+if (Platform.OS !== 'web' && typeof ExpoNotifications?.setNotificationHandler === 'function') {
+  try {
+    ExpoNotifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: true,
+      }),
+    });
+  } catch {
+    // Ignored in non-native test runtimes
+  }
+}
 
 const pendingNotificationSyncs = new Set<Promise<unknown>>();
 
@@ -32,19 +54,155 @@ function emitNotificationsChanged(): void {
 
 // ─── Push Permission & Token ─────────────────────────────────────────────────
 
-export async function registerForPushNotifications(patientId: string): Promise<{
+function mapWebNotificationPermission(
+  raw: string | undefined,
+): ExpoNotifications.PermissionStatus {
+  if (raw === 'granted') return ExpoNotifications.PermissionStatus.GRANTED;
+  if (raw === 'denied') return ExpoNotifications.PermissionStatus.DENIED;
+  return ExpoNotifications.PermissionStatus.UNDETERMINED;
+}
+
+function resolveEasProjectId(): string {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Constants = require('expo-constants')?.default ?? require('expo-constants');
+    const configured =
+      Constants?.expoConfig?.extra?.eas?.projectId ?? Constants?.easConfig?.projectId;
+    if (typeof configured === 'string' && configured.trim().length > 0) {
+      return configured.trim();
+    }
+  } catch {
+    // Fallback below
+  }
+  return process.env.EXPO_PUBLIC_EAS_PROJECT_ID?.trim() || FALLBACK_EAS_PROJECT_ID;
+}
+
+export async function ensureAndroidNotificationChannels(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  if (typeof ExpoNotifications?.setNotificationChannelAsync !== 'function') return;
+
+  const highImportance = ExpoNotifications.AndroidImportance?.HIGH ?? 4;
+  const maxImportance = ExpoNotifications.AndroidImportance?.MAX ?? 5;
+  const defaultImportance = ExpoNotifications.AndroidImportance?.DEFAULT ?? 3;
+
+  await ExpoNotifications.setNotificationChannelAsync('default', {
+    name: 'General Alerts',
+    importance: maxImportance,
+    vibrationPattern: [0, 250, 250, 250],
+    lightColor: '#0D6963',
+  });
+  await ExpoNotifications.setNotificationChannelAsync('appointments', {
+    name: 'Appointments & Check-Ins',
+    importance: highImportance,
+    vibrationPattern: [0, 250, 250, 250],
+    lightColor: '#3B82F6',
+  });
+  await ExpoNotifications.setNotificationChannelAsync('reminders', {
+    name: 'Reminders & Medications',
+    importance: highImportance,
+    vibrationPattern: [0, 250, 250, 250],
+    lightColor: '#F59E0B',
+  });
+  await ExpoNotifications.setNotificationChannelAsync('messages', {
+    name: 'Care Team Messages',
+    importance: highImportance,
+    vibrationPattern: [0, 250, 250, 250],
+    lightColor: '#8B5CF6',
+  });
+  await ExpoNotifications.setNotificationChannelAsync('clinic', {
+    name: 'Clinic & Document Updates',
+    importance: defaultImportance,
+    lightColor: '#10B981',
+  });
+}
+
+export async function getNotificationPermissionStatus(): Promise<ExpoNotifications.PermissionStatus> {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return mapWebNotificationPermission(window.Notification.permission);
+    }
+    return ExpoNotifications.PermissionStatus.UNDETERMINED;
+  }
+  try {
+    const { status } = await ExpoNotifications.getPermissionsAsync();
+    return status;
+  } catch {
+    return ExpoNotifications.PermissionStatus.UNDETERMINED;
+  }
+}
+
+export async function showWebBrowserNotification(
+  title: string,
+  body: string,
+  data: Record<string, unknown> = {},
+): Promise<boolean> {
+  if (Platform.OS !== 'web' || typeof window === 'undefined' || !('Notification' in window)) {
+    return false;
+  }
+  if (window.Notification.permission !== 'granted') {
+    return false;
+  }
+
+  try {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready.catch(() => null);
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          body,
+          icon: '/favicon.ico',
+          badge: '/favicon.ico',
+          tag: typeof data.id === 'string' ? `clinicez-${data.id}` : 'clinicez-alert',
+          data,
+        });
+        return true;
+      }
+    }
+  } catch {
+    // Fall back to Notification constructor below
+  }
+
+  try {
+    new window.Notification(title, { body });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function registerForPushNotifications(_patientId: string): Promise<{
   token: string | null;
   status: ExpoNotifications.PermissionStatus;
 }> {
   if (Platform.OS === 'web') {
-    return { token: null, status: ExpoNotifications.PermissionStatus.UNDETERMINED };
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      return { token: null, status: ExpoNotifications.PermissionStatus.UNDETERMINED };
+    }
+    try {
+      const current = window.Notification.permission;
+      if (current === 'granted' || current === 'denied') {
+        return { token: null, status: mapWebNotificationPermission(current) };
+      }
+      const next = await window.Notification.requestPermission();
+      return { token: null, status: mapWebNotificationPermission(next) };
+    } catch {
+      return { token: null, status: ExpoNotifications.PermissionStatus.UNDETERMINED };
+    }
   }
+
+  // Android 13+ requires at least one notification channel before requesting runtime POST_NOTIFICATIONS permission.
+  await ensureAndroidNotificationChannels().catch(() => {});
 
   const { status: existingStatus } = await ExpoNotifications.getPermissionsAsync();
   let finalStatus = existingStatus;
 
   if (existingStatus !== 'granted') {
-    const { status } = await ExpoNotifications.requestPermissionsAsync();
+    const { status } = await ExpoNotifications.requestPermissionsAsync({
+      ios: {
+        allowAlert: true,
+        allowBadge: true,
+        allowSound: true,
+      },
+    });
     finalStatus = status;
   }
 
@@ -52,35 +210,17 @@ export async function registerForPushNotifications(patientId: string): Promise<{
     return { token: null, status: finalStatus };
   }
 
-  // Expo push tokens only work in native builds (not Expo Go).
+  // Expo push tokens work in EAS / standalone builds with an explicit projectId.
   let token: string | null = null;
   try {
-    const tokenData = await ExpoNotifications.getExpoPushTokenAsync();
+    const projectId = resolveEasProjectId();
+    const tokenData = await ExpoNotifications.getExpoPushTokenAsync(
+      projectId ? { projectId } : undefined,
+    );
     token = tokenData.data;
     await storage.setItemAsync(PUSH_TOKEN_KEY, token);
-  } catch (_) {
-    // Silently fail in Expo Go or simulator builds
-  }
-
-  if (Platform.OS === 'android') {
-    await ExpoNotifications.setNotificationChannelAsync('default', {
-      name: 'Default',
-      importance: ExpoNotifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: '#3B82F6',
-    });
-    await ExpoNotifications.setNotificationChannelAsync('appointments', {
-      name: 'Appointments',
-      importance: ExpoNotifications.AndroidImportance.HIGH,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: '#3B82F6',
-    });
-    await ExpoNotifications.setNotificationChannelAsync('reminders', {
-      name: 'Reminders',
-      importance: ExpoNotifications.AndroidImportance.HIGH,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: '#F59E0B',
-    });
+  } catch {
+    token = await storage.getItemAsync(PUSH_TOKEN_KEY).catch(() => null);
   }
 
   return { token, status: finalStatus };
@@ -240,7 +380,11 @@ import {
   markAllNotificationsReadOnBackend,
   type SyncNotificationDto,
 } from '../api/notificationsApi';
-import { localNotificationCategory, localNotificationType } from './wireMapping';
+import {
+    inferNotificationCategoryFromType,
+    localNotificationCategory,
+    localNotificationType,
+} from './wireMapping';
 
 /**
  * Upserts backend notifications into the local SQLite table. Rows the user deleted
@@ -250,14 +394,40 @@ export async function upsertRemoteNotifications(
   patientId: string,
   items: readonly SyncNotificationDto[],
 ): Promise<void> {
+  let existingIds = new Set<string>();
+  try {
+    const existingRows = await db
+      .select({ id: notifications.id })
+      .from(notifications)
+      .where(eq(notifications.patientId, patientId));
+    existingIds = new Set(existingRows.map((r) => r.id));
+  } catch {
+    existingIds = new Set<string>();
+  }
+
+  const newlyArrivedUnread: Array<{
+    id: string;
+    title: string;
+    body: string;
+    category: NotificationCategory;
+    type: NotificationType;
+    sourceId: string | null;
+    data: Record<string, unknown> | null;
+  }> = [];
+
   for (const n of items) {
+    const mappedType = localNotificationType(n.type);
+    const mappedCategory = n.category
+      ? localNotificationCategory(n.category)
+      : inferNotificationCategoryFromType(mappedType);
+
     await db
       .insert(notifications)
       .values({
         id: n.id,
         patientId,
-        type: localNotificationType(n.type),
-        category: n.category ? localNotificationCategory(n.category) : 'system',
+        type: mappedType,
+        category: mappedCategory,
         title: n.title,
         body: n.body,
         data: n.payload ?? null,
@@ -271,12 +441,38 @@ export async function upsertRemoteNotifications(
       .onConflictDoUpdate({
         target: notifications.id,
         set: {
+          type: mappedType,
+          category: mappedCategory,
           isRead: n.isRead,
           readAt: n.readAt ? new Date(n.readAt) : null,
           title: n.title,
           body: n.body,
         },
       });
+
+    if (!existingIds.has(n.id) && !n.isRead) {
+      let parsedData: Record<string, unknown> | null = null;
+      if (n.payload) {
+        try {
+          parsedData = JSON.parse(n.payload) as Record<string, unknown>;
+        } catch {
+          parsedData = null;
+        }
+      }
+      newlyArrivedUnread.push({
+        id: n.id,
+        title: n.title,
+        body: n.body,
+        category: mappedCategory,
+        type: mappedType,
+        sourceId: n.sourceId ?? null,
+        data: parsedData,
+      });
+    }
+  }
+
+  if (newlyArrivedUnread.length > 0 && typeof DeviceEventEmitter?.emit === 'function') {
+    DeviceEventEmitter.emit(NEW_REMOTE_NOTIFICATIONS_EVENT, newlyArrivedUnread);
   }
 }
 
@@ -596,15 +792,19 @@ export async function scheduleLocalNotification(
   trigger: ExpoNotifications.NotificationTriggerInput = { type: ExpoNotifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1 },
 ): Promise<string> {
   if (Platform.OS === 'web') {
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      try {
-        new Notification(title, { body });
-      } catch {
-        // Ignored in browsers without Notification support
-      }
-    }
+    emitInAppNotificationBanner({
+      title,
+      body,
+      category: (data.category as NotificationCategory) ?? 'reminders',
+      type: (data.type as NotificationType) ?? 'system',
+      sourceId: typeof data.sourceId === 'string' ? data.sourceId : null,
+      data,
+    });
+    await showWebBrowserNotification(title, body, data);
     return `web-notification-${Date.now()}`;
   }
+
+  await ensureAndroidNotificationChannels().catch(() => {});
 
   return ExpoNotifications.scheduleNotificationAsync({
     content: {

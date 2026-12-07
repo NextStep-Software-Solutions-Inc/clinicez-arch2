@@ -673,7 +673,9 @@ export const CallStage: React.FC<WebCallStageProps> = ({
             <div
               data-testid="call-duration-timer"
               aria-label={`Call duration ${formatDuration(effectiveCallDurationSeconds)}`}
-              className="pointer-events-none absolute top-3 left-3 sm:top-4 sm:left-4 mt-[env(safe-area-inset-top)] z-25 inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-900/85 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-slate-100 tabular-nums"
+              className={`pointer-events-none absolute top-3 left-3 sm:top-4 sm:left-4 mt-[env(safe-area-inset-top)] z-25 ${
+              isChatOpen || isParticipantsOpen ? 'hidden sm:inline-flex' : 'inline-flex'
+            } items-center gap-2 rounded-full border border-slate-700/80 bg-slate-900/85 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-slate-100 tabular-nums`}
               style={{ boxShadow: webShadows.sm }}
             >
               <span
@@ -1555,7 +1557,7 @@ export const CallStage: React.FC<WebCallStageProps> = ({
         {/* In-Call Chat Drawer (Rendered conditionally) */}
         {isChatOpen && renderChatDrawer && (
           <aside
-            className="fixed inset-0 z-40 sm:static sm:z-auto w-full sm:w-80 lg:w-96 sm:border-l border-slate-800 bg-slate-900 flex flex-col h-full shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0"
+            className="fixed inset-0 z-50 sm:static sm:z-auto w-full sm:w-80 lg:w-96 sm:border-l border-slate-800 bg-slate-900 flex flex-col h-full shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0"
             style={{ boxShadow: webShadows.lg }}
           >
             {renderChatDrawer()}
@@ -1568,8 +1570,8 @@ export const CallStage: React.FC<WebCallStageProps> = ({
             data-testid="panel-participants-roster"
             className={
               renderParticipantsDrawer
-                ? 'fixed inset-0 z-40 sm:static sm:z-auto w-full sm:w-80 lg:w-96 sm:border-l border-border bg-card text-card-foreground flex flex-col h-full pb-[env(safe-area-inset-bottom)] sm:pb-0'
-                : 'fixed inset-0 z-40 sm:static sm:z-auto w-full sm:w-80 lg:w-96 sm:border-l border-slate-800 bg-slate-900 flex flex-col h-full shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0'
+                ? 'fixed inset-0 z-50 sm:static sm:z-auto w-full sm:w-80 lg:w-96 sm:border-l border-border bg-card text-card-foreground flex flex-col h-full pb-[env(safe-area-inset-bottom)] sm:pb-0'
+                : 'fixed inset-0 z-50 sm:static sm:z-auto w-full sm:w-80 lg:w-96 sm:border-l border-slate-800 bg-slate-900 flex flex-col h-full shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0'
             }
             style={renderParticipantsDrawer ? undefined : { boxShadow: webShadows.lg }}
           >

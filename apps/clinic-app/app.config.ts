@@ -203,6 +203,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       infoPlist: {
         NSFaceIDUsageDescription: 'Clinic EZ uses Face ID to unlock this device when the clinic server is unreachable.',
         NSCameraUsageDescription: 'Clinic EZ uses your camera to scan patient check-in and document QR codes.',
+        NSMicrophoneUsageDescription: 'Clinic EZ uses your microphone during video teleconsultations with patients.',
         ITSAppUsesNonExemptEncryption: false,
         ...(ALLOW_CLEARTEXT_LAN
           ? { NSAppTransportSecurity: { NSAllowsLocalNetworking: true } }
@@ -222,6 +223,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         'android.permission.INTERNET',
         'android.permission.ACCESS_NETWORK_STATE',
         'android.permission.CAMERA',
+        'android.permission.RECORD_AUDIO',
+        'android.permission.MODIFY_AUDIO_SETTINGS',
         'android.permission.USE_BIOMETRIC',
         'android.permission.USE_FINGERPRINT',
         'android.permission.VIBRATE',
@@ -244,6 +247,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         'expo-camera',
         {
           cameraPermission: 'Clinic EZ uses your camera to scan patient check-in and document QR codes.',
+          microphonePermission: 'Clinic EZ uses your microphone during video teleconsultations with patients.',
+          recordAudioAndroid: true,
         },
       ],
       [

@@ -5,30 +5,40 @@ import { Skeleton } from '../ui/Skeleton';
 
 export interface RecordSkeletonListProps {
   count?: number;
+  padded?: boolean;
 }
 
-export const RecordSkeletonList: React.FC<RecordSkeletonListProps> = ({ count = 4 }) => {
-  const { colors, spacing, radii, sizes } = useAppTheme();
+export const RecordSkeletonList: React.FC<RecordSkeletonListProps> = ({
+  count = 4,
+  padded = false,
+}) => {
+  const { colors, spacing, radii } = useAppTheme();
 
   return (
-    <View style={[styles.container, { padding: spacing.lg, gap: spacing.md }]}>
+    <View
+      style={[
+        styles.container,
+        {
+          padding: padded ? spacing.lg : 0,
+        },
+      ]}
+    >
       {Array.from({ length: count }).map((_, idx) => (
         <View
           key={idx}
           style={[
-            styles.card,
+            styles.row,
             {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-              borderWidth: sizes.borderWidth,
-              borderRadius: radii.lg,
-              padding: spacing.md,
+              paddingVertical: spacing.md,
+              paddingHorizontal: spacing.xs,
               gap: spacing.sm,
+              borderBottomWidth: idx < count - 1 ? StyleSheet.hairlineWidth : 0,
+              borderBottomColor: colors.borderLight,
             },
           ]}
         >
           <View style={[styles.topRow, { gap: spacing.md }]}>
-            <Skeleton width={sizes.controlLg} height={sizes.controlLg} radius={radii.md} />
+            <Skeleton width={40} height={40} radius={radii.full} />
             <View style={[styles.details, { gap: spacing.xs }]}>
               <View style={[styles.badgeRow, { gap: spacing.xs }]}>
                 <Skeleton width="55%" height={16} radius={radii.sm} />
@@ -49,7 +59,7 @@ const styles = StyleSheet.create({
   container: {
     width: '100%',
   },
-  card: {
+  row: {
     width: '100%',
   },
   topRow: {

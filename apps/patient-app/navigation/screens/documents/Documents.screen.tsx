@@ -1,20 +1,22 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { desc, eq } from 'drizzle-orm';
 import { format } from 'date-fns';
 import ThemedText from '@ui/ThemedText';
-import Card from '@ui/Card';
 import Badge from '@ui/Badge';
 import EmptyState from '@ui/EmptyState';
-import { Skeleton } from '@ui/Skeleton';
 import { AppIcon } from '@ui/Icon';
+import { MotionCardEnter } from '@ui/Motion';
+import { SkeletonCard } from '@ui/Skeleton';
+import DetailScreenScaffold from 'components/layout/DetailScreenScaffold';
+import { DetailHeroTitle } from 'components/discovery/DetailUiParts';
 import { db } from '@db/index';
 import { inboxLabRequests, type InboxLabRequest } from '@db/schema/inboxLabRequests';
 import { inboxLabResults, type InboxLabResult } from '@db/schema/inboxLabResults';
 import { inboxMedicalCertificates, type InboxMedicalCertificate } from '@db/schema/inboxMedicalCertificates';
 import { inboxPrescriptions, type InboxPrescription } from '@db/schema/inboxPrescriptions';
-import Screen from 'components/layout/Screen';
+import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { usePatientId } from 'hooks/usePatientId';
 import { useDocumentsPull, useLocalQuery } from 'hooks/useDocuments';
@@ -122,48 +124,85 @@ interface DocumentRowProps {
   subtitle: string;
   caption: string;
   chips: Chip[];
+  showDivider?: boolean;
   onPress: () => void;
 }
 
-function DocumentRow({ icon, title, subtitle, caption, chips, onPress }: DocumentRowProps) {
-  const { colors, spacing, radii } = useAppTheme();
+function DocumentRow({
+  title,
+  subtitle,
+  caption,
+  chips,
+  showDivider = false,
+  onPress,
+}: Omit<DocumentRowProps, 'icon'>) {
+  const { colors, spacing, radii, sizes } = useAppTheme();
 
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}>
-      <Card padding="sm" style={{ gap: spacing.sm }}>
-        <View style={[styles.rowTop, { gap: spacing.sm }]}>
-          <View
-            style={[styles.iconBox, { backgroundColor: colors.primaryLight, borderRadius: radii.md }]}
-          >
-            <AppIcon name={icon} size={20} color="primaryText" />
-          </View>
-          <View style={styles.flex}>
-            <ThemedText variant="bodyBold" numberOfLines={2}>
-              {title}
-            </ThemedText>
-            <ThemedText variant="small" color="textMuted" numberOfLines={1}>
-              {subtitle}
-            </ThemedText>
-          </View>
-          <AppIcon name="forward" size={18} color="textMuted" />
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      onPress={onPress}
+      style={(state) => {
+        const s = state as { pressed: boolean; hovered?: boolean; focused?: boolean };
+        return [
+          styles.docRow,
+          {
+            backgroundColor: s.hovered ? colors.surfaceSubtle : colors.transparent,
+            borderRadius: s.hovered ? radii.md : 0,
+            paddingVertical: spacing.md + spacing.xxs,
+            paddingHorizontal: spacing.xs,
+            gap: spacing.xs,
+            borderBottomWidth: showDivider ? StyleSheet.hairlineWidth : 0,
+            borderBottomColor: colors.borderLight,
+            opacity: s.pressed ? 0.78 : 1,
+          },
+          Platform.OS === 'web'
+            ? ({
+                cursor: 'pointer',
+                transition: 'background-color 140ms ease',
+              } as unknown as ViewStyle)
+            : null,
+          Platform.OS === 'web' && s.focused
+            ? ({
+                outlineColor: colors.focusRing,
+                outlineWidth: 2,
+                outlineOffset: 2,
+                outlineStyle: 'solid',
+              } as unknown as ViewStyle)
+            : null,
+        ];
+      }}
+    >
+      <View style={[styles.rowTop, { gap: spacing.md }]}>
+        <View style={styles.flex}>
+          <ThemedText variant="bodyMedium" numberOfLines={2} style={editorialType.rowTitle}>
+            {title}
+          </ThemedText>
+          <ThemedText variant="small" color="textSecondary" numberOfLines={1} style={editorialType.subtitle}>
+            {subtitle}
+          </ThemedText>
         </View>
-        <View style={[styles.chips, { gap: spacing.xs }]}>
-          {chips.map((chip) => (
-            <Badge key={chip.label} label={chip.label} tone={chip.tone} icon={chip.icon} size="sm" />
-          ))}
-        </View>
-        <ThemedText variant="caption" color="textMuted">
-          {caption}
-        </ThemedText>
-      </Card>
+        {chips.length > 0 ? (
+          <View style={[styles.chips, { gap: spacing.xs }]}>
+            {chips.map((chip) => (
+              <Badge key={chip.label} label={chip.label} tone={chip.tone} size="sm" />
+            ))}
+          </View>
+        ) : null}
+        <AppIcon name="forward" size={sizes.iconSm} color="textMuted" />
+      </View>
+      <ThemedText variant="caption" color="textMuted">
+        {caption}
+      </ThemedText>
     </Pressable>
   );
 }
 
 export default function DocumentsScreen() {
   const patientId = usePatientId();
-  const navigation = useNavigation();
-  const { colors, spacing, radii } = useAppTheme();
+  const navigation = useNavigation<any>();
+  const { colors, spacing, radii, sizes } = useAppTheme();
   const { data: inbox, loaded } = useInbox(patientId);
   const { refreshing, refresh } = useDocumentsPull();
   const [tab, setTab] = useState<DocumentTab>('labRequests');
@@ -182,73 +221,85 @@ export default function DocumentsScreen() {
   const rows = (() => {
     switch (tab) {
       case 'labRequests':
-        return inbox.labRequests.map((request) => (
-          <DocumentRow
-            key={request.id}
-            icon="lab"
-            title={request.title}
-            subtitle={summarise(
-              parseLabRequestItems(request.itemsJson).map((item) => item.name),
-              'No tests listed',
-            )}
-            caption={`${request.orderingFacilityName ?? 'Unknown facility'} · ${format(request.issuedAt, DATE_FORMAT)}`}
-            chips={[labStageChip(request.stage)]}
-            onPress={() => open('LabRequestDetailScreen', request.id)}
-          />
+        return inbox.labRequests.map((request, index) => (
+          <MotionCardEnter key={request.id} index={index}>
+            <DocumentRow
+              title={request.title}
+              subtitle={summarise(
+                parseLabRequestItems(request.itemsJson).map((item) => item.name),
+                'No tests listed',
+              )}
+              caption={`${request.orderingFacilityName ?? 'Unknown facility'} · ${format(request.issuedAt, DATE_FORMAT)}`}
+              chips={[labStageChip(request.stage)]}
+              showDivider={index < inbox.labRequests.length - 1}
+              onPress={() => open('LabRequestDetailScreen', request.id)}
+            />
+          </MotionCardEnter>
         ));
       case 'prescriptions':
-        return inbox.prescriptions.map((prescription) => (
-          <DocumentRow
-            key={prescription.id}
-            icon="pill"
-            title={`Prescription ${prescription.prescriptionNumber}`}
-            subtitle={summarise(
-              parsePrescriptionItems(prescription.itemsJson).map((item) => item.genericName),
-              'No medicines listed',
-            )}
-            caption={`${prescription.prescriberName} · ${format(prescription.issuedAt, DATE_FORMAT)}`}
-            chips={[prescriptionStageChip(prescription.stage)]}
-            onPress={() => open('PrescriptionDetailScreen', prescription.id)}
-          />
+        return inbox.prescriptions.map((prescription, index) => (
+          <MotionCardEnter key={prescription.id} index={index}>
+            <DocumentRow
+              title={`Prescription ${prescription.prescriptionNumber}`}
+              subtitle={summarise(
+                parsePrescriptionItems(prescription.itemsJson).map((item) => item.genericName),
+                'No medicines listed',
+              )}
+              caption={`${prescription.prescriberName} · ${format(prescription.issuedAt, DATE_FORMAT)}`}
+              chips={[prescriptionStageChip(prescription.stage)]}
+              showDivider={index < inbox.prescriptions.length - 1}
+              onPress={() => open('PrescriptionDetailScreen', prescription.id)}
+            />
+          </MotionCardEnter>
         ));
       case 'results':
-        return inbox.results.map((result) => (
-          <DocumentRow
-            key={result.id}
-            icon="clipboard"
-            title={result.title}
-            subtitle={result.laboratoryName}
-            caption={format(result.resultedAt, DATE_FORMAT)}
-            chips={[provenanceBadge(result.source), verificationBadge(result.verification, result.remarks)]}
-            onPress={() => open('LabResultDetailScreen', result.id)}
-          />
+        return inbox.results.map((result, index) => (
+          <MotionCardEnter key={result.id} index={index}>
+            <DocumentRow
+              title={result.title}
+              subtitle={result.laboratoryName}
+              caption={format(result.resultedAt, DATE_FORMAT)}
+              chips={[provenanceBadge(result.source), verificationBadge(result.verification, result.remarks)]}
+              showDivider={index < inbox.results.length - 1}
+              onPress={() => open('LabResultDetailScreen', result.id)}
+            />
+          </MotionCardEnter>
         ));
       case 'certificates':
-        return inbox.certificates.map((certificate) => (
-          <DocumentRow
-            key={certificate.id}
-            icon="document"
-            title={certificate.purpose}
-            subtitle={`Certificate ${certificate.certificateNumber}`}
-            caption={`${certificate.doctorName} · ${format(certificate.issuedAt, DATE_FORMAT)}`}
-            chips={
-              certificate.restDays
-                ? [{ label: `${certificate.restDays} rest ${certificate.restDays === 1 ? 'day' : 'days'}`, tone: 'info' }]
-                : []
-            }
-            onPress={() => open('MedicalCertificateDetailScreen', certificate.id)}
-          />
+        return inbox.certificates.map((certificate, index) => (
+          <MotionCardEnter key={certificate.id} index={index}>
+            <DocumentRow
+              title={certificate.purpose}
+              subtitle={`Certificate ${certificate.certificateNumber}`}
+              caption={`${certificate.doctorName} · ${format(certificate.issuedAt, DATE_FORMAT)}`}
+              chips={
+                certificate.restDays
+                  ? [{ label: `${certificate.restDays} rest ${certificate.restDays === 1 ? 'day' : 'days'}`, tone: 'info' }]
+                  : []
+              }
+              showDivider={index < inbox.certificates.length - 1}
+              onPress={() => open('MedicalCertificateDetailScreen', certificate.id)}
+            />
+          </MotionCardEnter>
         ));
     }
   })();
 
   return (
-    <Screen
-      width="form"
-      onRefresh={() => void refresh()}
+    <DetailScreenScaffold
+      headerTitle="Clinical Documents"
+      headerSubtitle="Prescriptions, lab orders & certificates"
+      maxWidth={1024}
       refreshing={refreshing}
-      contentContainerStyle={{ gap: spacing.md }}
+      onRefresh={() => void refresh()}
     >
+      <View style={{ gap: spacing.xs, marginTop: spacing.xs }}>
+        <DetailHeroTitle style={editorialType.hero}>Clinical Documents</DetailHeroTitle>
+        <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+          Official orders, results, prescriptions &amp; certificates from your clinics
+        </ThemedText>
+      </View>
+
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -264,18 +315,24 @@ export default function DocumentsScreen() {
               accessibilityRole="tab"
               accessibilityState={{ selected }}
               onPress={() => setTab(item.key)}
-              style={[
-                styles.tab,
-                {
-                  borderRadius: radii.full,
-                  paddingVertical: spacing.sm,
-                  paddingHorizontal: spacing.md,
-                  backgroundColor: selected ? colors.primary : colors.surfaceSubtle,
-                },
-              ]}
+              style={(state) => {
+                const s = state as { hovered?: boolean };
+                return [
+                  styles.tab,
+                  {
+                    borderRadius: radii.full,
+                    paddingVertical: spacing.xs + spacing.xxs,
+                    paddingHorizontal: spacing.md + spacing.xxs,
+                    borderWidth: sizes.borderWidth,
+                    borderColor: selected ? colors.primary : s.hovered ? colors.borderDark : colors.border,
+                    backgroundColor: selected ? colors.primary : s.hovered ? colors.surfaceSubtle : colors.card,
+                  },
+                  Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : null,
+                ];
+              }}
             >
               <ThemedText
-                variant="smallBold"
+                variant="smallMedium"
                 numberOfLines={1}
                 style={{ color: selected ? colors.onPrimary : colors.textSecondary }}
               >
@@ -287,22 +344,37 @@ export default function DocumentsScreen() {
       </ScrollView>
 
       {!loaded ? (
-        <Skeleton height={120} />
+        <View style={{ gap: spacing.md }}>
+          <SkeletonCard />
+          <SkeletonCard />
+        </View>
       ) : counts[tab] === 0 ? (
-        <EmptyState title={activeTab.emptyTitle} message={activeTab.emptyMessage} />
+        <EmptyState
+          centered
+          icon={activeTab.icon}
+          title={activeTab.emptyTitle}
+          message={activeTab.emptyMessage}
+        />
       ) : (
-        rows
+        <View>{rows}</View>
       )}
-    </Screen>
+    </DetailScreenScaffold>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
+  flex: { flex: 1, minWidth: 0 },
+  docRow: { width: '100%' },
+  docIconCircle: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
   tabsScroll: { flexGrow: 0 },
   tabs: { flexDirection: 'row', alignItems: 'center' },
   tab: { alignItems: 'center', flexShrink: 0 },
   rowTop: { flexDirection: 'row', alignItems: 'center' },
-  iconBox: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   chips: { flexDirection: 'row', flexWrap: 'wrap' },
 });

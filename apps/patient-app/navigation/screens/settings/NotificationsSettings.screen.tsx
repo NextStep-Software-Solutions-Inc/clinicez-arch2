@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, View, Pressable } from 'react-native';
+import { Linking, ScrollView, StyleSheet, View } from 'react-native';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
+import Button from '@ui/Button';
 import ThemedText from '@ui/ThemedText';
+import { editorialType } from '../../../constants/editorialTypography';
 import { useNotificationContext } from '../../../contexts/NotificationContext';
 import { usePatientId } from '../../../hooks/usePatientId';
 import {
   NOTIFICATION_CATEGORIES,
   getPreferences,
-  setPreference,
+  setPreferenceWithSync,
+  syncPreferencesFromBackend,
   type NotificationPreference,
 } from '../../../services/notifications/notificationPreferencesService';
 import {
@@ -22,35 +25,68 @@ import { dialog } from '@utils/dialog';
 
 // ─── Permission Banner ─────────────────────────────────────────────────────────
 
-function PermissionWarningBanner({ onPress }: { onPress: () => void }) {
+function PermissionStatusCard({
+  status,
+  onEnablePress,
+  onOpenSettings,
+}: {
+  status: 'granted' | 'denied' | 'undetermined';
+  onEnablePress: () => void;
+  onOpenSettings: () => void;
+}) {
   const { colors, spacing, radii } = useAppTheme();
-  return (
-    <View
-      style={[
-        styles.permissionWarning,
-        {
-          backgroundColor: colors.emergencyBg,
-          borderColor: colors.emergencyBorder,
-          borderRadius: radii.lg,
+
+  if (status === 'granted') {
+    return (
+      <View
+        style={{
+          backgroundColor: colors.successBg,
+          borderRadius: radii.xl,
           padding: spacing.lg,
-          marginBottom: spacing.lg,
-        },
-      ]}
-    >
-      <View style={{ flex: 1, gap: spacing.xs }}>
-        <ThemedText variant="bodyBold" color="emergencyText">
-          Notifications Disabled
+          marginBottom: spacing['2xl'],
+          gap: spacing.xxs,
+        }}
+      >
+        <ThemedText variant="bodyMedium" color="successText" style={editorialType.rowTitle}>
+          Push Notifications Active
         </ThemedText>
-        <ThemedText variant="small" color="textSecondary">
-          Push notifications are turned off for this app. Tap below to enable them
-          in system settings.
+        <ThemedText variant="small" color="successText" style={editorialType.subtitle}>
+          This device is registered to receive real-time care team, lab, and appointment alerts.
         </ThemedText>
       </View>
-      <Pressable onPress={onPress} style={{ marginTop: spacing.sm }}>
-        <ThemedText variant="smallBold" color="emergency">
-          Open Settings →
+    );
+  }
+
+  const isDenied = status === 'denied';
+  return (
+    <View
+      style={{
+        backgroundColor: isDenied ? colors.emergencyBg : colors.primaryLight,
+        borderRadius: radii.xl,
+        padding: spacing.lg,
+        marginBottom: spacing['2xl'],
+        gap: spacing.md,
+      }}
+    >
+      <View style={{ gap: spacing.xxs }}>
+        <ThemedText variant="bodyMedium" color={isDenied ? 'emergencyText' : 'primaryText'} style={editorialType.rowTitle}>
+          {isDenied ? 'Push Notifications Disabled' : 'Enable Push Notifications'}
         </ThemedText>
-      </Pressable>
+        <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+          {isDenied
+            ? 'OS notification permission is currently turned off. Open system settings to re-enable alerts.'
+            : 'Allow notifications for upcoming appointment reminders, lab updates, and care messages.'}
+        </ThemedText>
+      </View>
+      <View style={{ alignSelf: 'flex-start' }}>
+        <Button
+          label={isDenied ? 'Open System Settings' : 'Enable Notifications'}
+          variant={isDenied ? 'danger' : 'primary'}
+          size="sm"
+          shape="pill"
+          onPress={isDenied ? onOpenSettings : onEnablePress}
+        />
+      </View>
     </View>
   );
 }
@@ -68,43 +104,45 @@ export default function NotificationsSettingsScreen() {
   const [isLoading, setIsLoading] = useState(true);
 
   const loadPrefs = useCallback(async () => {
-    setIsLoading(true);
     try {
-      const rows = await getPreferences(patientId);
-      setPrefs(rows);
+      const localRows = await getPreferences(patientId);
+      setPrefs(localRows);
     } finally {
       setIsLoading(false);
     }
-  }, [patientId]);
+    try {
+      await syncPreferencesFromBackend(getToken, patientId);
+      const syncedRows = await getPreferences(patientId);
+      setPrefs(syncedRows);
+    } catch {
+      // Offline-tolerant; local SQLite prefs remain active
+    }
+  }, [getToken, patientId]);
 
   useEffect(() => {
-    loadPrefs();
+    void loadPrefs();
   }, [loadPrefs]);
 
   const handlePushToggle = async (category: NotificationCategory, value: boolean) => {
     const current = prefs.find((p) => p.category === category);
     const inApp = current?.inAppEnabled ?? true;
-    await setPreference(patientId, category, value, inApp);
     setPrefs((prev) =>
       prev.map((p) => (p.category === category ? { ...p, pushEnabled: value } : p)),
     );
+    await setPreferenceWithSync(getToken, patientId, category, value, inApp);
   };
 
   const handleInAppToggle = async (category: NotificationCategory, value: boolean) => {
     const current = prefs.find((p) => p.category === category);
     const push = current?.pushEnabled ?? true;
-    await setPreference(patientId, category, push, value);
     setPrefs((prev) =>
       prev.map((p) => (p.category === category ? { ...p, inAppEnabled: value } : p)),
     );
+    await setPreferenceWithSync(getToken, patientId, category, push, value);
   };
 
   const handleOpenSystemSettings = async () => {
-    if (permissionStatus === 'undetermined') {
-      await requestPermissions();
-    } else {
-      await Linking.openSettings();
-    }
+    await Linking.openSettings();
   };
 
   const handleClearAll = () => {
@@ -126,9 +164,12 @@ export default function NotificationsSettingsScreen() {
   };
 
   const handleSendTestNotification = async () => {
+    if (permissionStatus === 'undetermined') {
+      await requestPermissions();
+    }
     await scheduleLocalNotification(
       'Test Notification',
-      'This is a test notification from Clinic EZ.',
+      'Push and in-app notifications are working on this device.',
       { type: 'system', category: 'system' },
     );
   };
@@ -146,38 +187,42 @@ export default function NotificationsSettingsScreen() {
     );
   };
 
+  const normalizedStatus =
+    permissionStatus === 'granted'
+      ? 'granted'
+      : permissionStatus === 'denied'
+        ? 'denied'
+        : 'undetermined';
+
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={[styles.container, { padding: spacing.lg }]}
     >
-      {/* Permission warning — only shown when denied */}
-      {permissionStatus === 'denied' && (
-        <PermissionWarningBanner onPress={handleOpenSystemSettings} />
-      )}
+      <PermissionStatusCard
+        status={normalizedStatus}
+        onEnablePress={() => void requestPermissions()}
+        onOpenSettings={() => void handleOpenSystemSettings()}
+      />
 
       {/* Push Notifications */}
       <SettingsSection
         title="Push Notifications"
-        footer={
-          'Push notification delivery requires a native build. ' +
-          'Expo Go does not support push tokens.'
-        }
+        footer="Delivered to this device even when Clinic EZ is in the background."
+        bodyStyle={{ backgroundColor: colors.transparent, borderColor: colors.transparent }}
       >
         {NOTIFICATION_CATEGORIES.map((cat) => {
           const pref = getPref(cat.id);
-          const disabled = permissionStatus === 'denied';
+          const disabled = normalizedStatus === 'denied';
           return (
             <SettingsRow
               key={cat.id}
               title={cat.label}
               subtitle={cat.description}
-              icon={{ android: cat.iconAndroid, ios: cat.iconIos }}
-              iconColor={colors.primary}
               right={{
                 type: 'switch',
                 value: pref.pushEnabled && !disabled,
-                onValueChange: (v) => handlePushToggle(cat.id, v),
+                onValueChange: (v) => void handlePushToggle(cat.id, v),
                 disabled: isLoading || disabled,
               }}
               disabled={isLoading || disabled}
@@ -189,7 +234,8 @@ export default function NotificationsSettingsScreen() {
       {/* In-App Notifications */}
       <SettingsSection
         title="In-App Notifications"
-        footer="Control which notifications appear in your notification feed inside the app."
+        footer="Control live toast banners and alerts shown inside your notification inbox."
+        bodyStyle={{ backgroundColor: colors.transparent, borderColor: colors.transparent }}
       >
         {NOTIFICATION_CATEGORIES.map((cat) => {
           const pref = getPref(cat.id);
@@ -198,12 +244,10 @@ export default function NotificationsSettingsScreen() {
               key={cat.id}
               title={cat.label}
               subtitle={cat.description}
-              icon={{ android: cat.iconAndroid, ios: cat.iconIos }}
-              iconColor={colors.primary}
               right={{
                 type: 'switch',
                 value: pref.inAppEnabled,
-                onValueChange: (v) => handleInAppToggle(cat.id, v),
+                onValueChange: (v) => void handleInAppToggle(cat.id, v),
                 disabled: isLoading,
               }}
               disabled={isLoading}
@@ -213,38 +257,33 @@ export default function NotificationsSettingsScreen() {
       </SettingsSection>
 
       {/* Advanced */}
-      <SettingsSection title="Advanced">
+      <SettingsSection
+        title="Feed & Diagnostics"
+        bodyStyle={{ backgroundColor: colors.transparent, borderColor: colors.transparent }}
+      >
+        <SettingsRow
+          title="Send Test Notification"
+          subtitle="Verify local notification delivery and live in-app banner"
+          right={{ type: 'none' }}
+          onPress={() => void handleSendTestNotification()}
+        />
         <SettingsRow
           title="Clear All Notifications"
           subtitle="Remove all notifications from your feed"
-          icon={{ android: 'delete_sweep', ios: 'trash.fill' }}
-          iconColor={colors.emergency}
           right={{ type: 'none' }}
           onPress={handleClearAll}
           destructive
         />
         {__DEV__ && (
-          <>
-            <SettingsRow
-              title="Send Test Notification"
-              subtitle="Schedules a local notification immediately"
-              icon={{ android: 'science', ios: 'flask.fill' }}
-              iconColor={colors.purple}
-              right={{ type: 'none' }}
-              onPress={handleSendTestNotification}
-            />
-            <SettingsRow
-              title="Seed Mock Notifications"
-              subtitle="Inserts 13 realistic mock notifications across all categories"
-              icon={{ android: 'dataset', ios: 'tray.full.fill' }}
-              iconColor={colors.info}
-              right={{ type: 'none' }}
-              onPress={async () => {
-                await seedMockNotifications(patientId);
-                refreshNotifications();
-              }}
-            />
-          </>
+          <SettingsRow
+            title="Seed Mock Notifications"
+            subtitle="Inserts 13 realistic mock notifications across all categories"
+            right={{ type: 'none' }}
+            onPress={async () => {
+              await seedMockNotifications(patientId);
+              refreshNotifications();
+            }}
+          />
         )}
       </SettingsSection>
     </ScrollView>
@@ -253,7 +292,4 @@ export default function NotificationsSettingsScreen() {
 
 const styles = StyleSheet.create({
   container: {},
-  permissionWarning: {
-    borderWidth: 1,
-  },
 });

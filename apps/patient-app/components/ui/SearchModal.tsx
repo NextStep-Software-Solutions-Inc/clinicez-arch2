@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import * as RN from 'react-native';
 import {
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -12,6 +12,9 @@ import { useAppTheme } from '../../contexts/ThemeContext';
 import ThemedText from './ThemedText';
 import Button from './Button';
 import { AppIcon } from './Icon';
+
+const KeyboardAvoidingView = (RN as unknown as { KeyboardAvoidingView?: typeof RN.KeyboardAvoidingView })
+  .KeyboardAvoidingView;
 
 export interface SearchModalProps {
   visible: boolean;
@@ -100,6 +103,8 @@ export function SearchModal({
 
   const hasExistingOrDraft = value.trim().length > 0 || draft.trim().length > 0;
 
+  const KeyboardWrap: any = KeyboardAvoidingView ?? View;
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View ref={overlayRef} style={[styles.overlay, { backgroundColor: colors.overlay }]}>
@@ -108,7 +113,7 @@ export function SearchModal({
           accessibilityLabel="Dismiss search dialog"
           onPress={onClose}
         />
-        <KeyboardAvoidingView
+        <KeyboardWrap
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.keyboardAvoid}
           pointerEvents="box-none"
@@ -226,7 +231,7 @@ export function SearchModal({
               />
             </View>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardWrap>
       </View>
     </Modal>
   );

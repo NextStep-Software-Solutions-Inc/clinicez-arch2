@@ -248,7 +248,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       buildNumber: '2',
       infoPlist: {
         NSFaceIDUsageDescription: 'Clinic EZ uses Face ID to unlock your account securely.',
-        NSCameraUsageDescription: 'Clinic EZ uses your camera to scan clinic reception QR codes.',
+        NSCameraUsageDescription: 'Clinic EZ uses your camera for video teleconsultations and scanning clinic reception QR codes.',
+        NSMicrophoneUsageDescription: 'Clinic EZ uses your microphone during video teleconsultations with your clinician.',
       },
     },
     android: {
@@ -260,7 +261,12 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         monochromeImage: './assets/android-icon-monochrome.png',
       },
       predictiveBackGestureEnabled: false,
-      permissions: ['android.permission.CAMERA'],
+      permissions: [
+        'android.permission.POST_NOTIFICATIONS',
+        'android.permission.CAMERA',
+        'android.permission.RECORD_AUDIO',
+        'android.permission.MODIFY_AUDIO_SETTINGS',
+      ],
       package: androidPackage,
       ...(googleServicesFile ? { googleServicesFile } : {}),
     },
@@ -278,9 +284,20 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       [
         'expo-camera',
         {
-          cameraPermission: 'Clinic EZ uses your camera to scan clinic reception QR codes.',
+          cameraPermission: 'Clinic EZ uses your camera for video teleconsultations and scanning clinic reception QR codes.',
+          microphonePermission: 'Clinic EZ uses your microphone during video teleconsultations with your clinician.',
+          recordAudioAndroid: true,
         },
       ],
+      [
+        '@livekit/react-native-expo-plugin',
+        {
+          android: {
+            audioType: 'communication',
+          },
+        },
+      ],
+      '@config-plugins/react-native-webrtc',
       [
         'expo-splash-screen',
         {

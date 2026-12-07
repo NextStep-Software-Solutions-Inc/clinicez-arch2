@@ -1,6 +1,9 @@
 import { registerRootComponent } from 'expo';
+import { registerNativeWebRtcGlobals } from './utils/teleconsult/nativeLiveKit';
 
 import App from './App';
+
+registerNativeWebRtcGlobals();
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);
 // It also ensures that whether you load the app in Expo Go or in a native build,

@@ -70,7 +70,7 @@ function CollapsibleHeaderComponent({
     () =>
       scrollY.interpolate({
         inputRange: [Math.max(0, startOffset - 40), startOffset + 12],
-        outputRange: [0, 1],
+        outputRange: [0, Platform.OS === 'web' ? 0.92 : 0.96],
         extrapolate: 'clamp',
       }),
     [scrollY, startOffset],

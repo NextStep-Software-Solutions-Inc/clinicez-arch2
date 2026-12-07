@@ -3,17 +3,22 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
+import Button from '@ui/Button';
 import ThemedText from '@ui/ThemedText';
+import { editorialType } from '../../../constants/editorialTypography';
+import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { useNotificationContext } from '../../../contexts/NotificationContext';
 import { usePatientId } from '../../../hooks/usePatientId';
 import {
   NOTIFICATION_CATEGORIES,
   getPreferences,
-  setPreference,
+  setPreferenceWithSync,
+  syncPreferencesFromBackend,
   type NotificationPreference,
 } from '../../../services/notifications/notificationPreferencesService';
 import {
   clearAllNotificationsWithSync,
+  scheduleLocalNotification,
   seedMockNotifications,
 } from '../../../services/notifications/notificationService';
 import type { NotificationCategory } from '@db/schema/notifications';
@@ -21,34 +26,55 @@ import { dialog } from '@utils/dialog';
 
 export default function NotificationsSettingsScreenWeb() {
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const { isDesktop } = useBreakpoint();
   const patientId = usePatientId();
   const { getToken } = useAuth();
-  const { refreshNotifications } = useNotificationContext();
+  const { permissionStatus, requestPermissions, refreshNotifications } = useNotificationContext();
 
   const [prefs, setPrefs] = useState<NotificationPreference[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const browserSupported =
+    typeof window !== 'undefined' && typeof (window as any).Notification !== 'undefined';
 
   const loadPrefs = useCallback(async () => {
-    setIsLoading(true);
     try {
-      const rows = await getPreferences(patientId);
-      setPrefs(rows);
+      const localRows = await getPreferences(patientId);
+      setPrefs(localRows);
     } finally {
       setIsLoading(false);
     }
-  }, [patientId]);
+    try {
+      await syncPreferencesFromBackend(getToken, patientId);
+      const syncedRows = await getPreferences(patientId);
+      setPrefs(syncedRows);
+    } catch {
+      // Offline-tolerant; local SQLite prefs remain active
+    }
+  }, [getToken, patientId]);
 
   useEffect(() => {
-    loadPrefs();
+    void loadPrefs();
   }, [loadPrefs]);
 
   const handleInAppToggle = async (category: NotificationCategory, value: boolean) => {
     const current = prefs.find((p) => p.category === category);
-    const push = current?.pushEnabled ?? false;
-    await setPreference(patientId, category, push, value);
+    const push = current?.pushEnabled ?? true;
     setPrefs((prev) =>
       prev.map((p) => (p.category === category ? { ...p, inAppEnabled: value } : p)),
     );
+    await setPreferenceWithSync(getToken, patientId, category, push, value);
+  };
+
+  const handlePushToggle = async (category: NotificationCategory, value: boolean) => {
+    if (value && permissionStatus === 'undetermined') {
+      await requestPermissions();
+    }
+    const current = prefs.find((p) => p.category === category);
+    const inApp = current?.inAppEnabled ?? true;
+    setPrefs((prev) =>
+      prev.map((p) => (p.category === category ? { ...p, pushEnabled: value } : p)),
+    );
+    await setPreferenceWithSync(getToken, patientId, category, value, inApp);
   };
 
   const handleClearAll = () => {
@@ -69,18 +95,84 @@ export default function NotificationsSettingsScreenWeb() {
     );
   };
 
+  const handleSendTestAlert = async () => {
+    if (browserSupported && permissionStatus === 'undetermined') {
+      await requestPermissions();
+    }
+    await scheduleLocalNotification(
+      'Test Notification',
+      'Live in-app banners and browser notifications are active in Clinic EZ.',
+      { type: 'system', category: 'system' },
+    );
+  };
+
   const getPref = (category: NotificationCategory): NotificationPreference => {
     return (
       prefs.find((p) => p.category === category) ?? {
         id: '',
         patientId,
         category,
-        pushEnabled: false,
+        pushEnabled: true,
         inAppEnabled: true,
         updatedAt: new Date(),
       }
     );
   };
+
+  const isDenied = permissionStatus === 'denied';
+  const isGranted = permissionStatus === 'granted';
+
+  const pushSection = (
+    <SettingsSection
+      title="Browser & Push Alerts"
+      footer="Controls desktop/mobile push delivery synced across your signed-in devices."
+      bodyStyle={{ backgroundColor: colors.transparent, borderColor: colors.transparent }}
+    >
+      {NOTIFICATION_CATEGORIES.map((cat) => {
+        const pref = getPref(cat.id);
+        return (
+          <SettingsRow
+            key={cat.id}
+            title={cat.label}
+            subtitle={cat.description}
+            right={{
+              type: 'switch',
+              value: pref.pushEnabled && !isDenied,
+              onValueChange: (v) => void handlePushToggle(cat.id, v),
+              disabled: isLoading || isDenied,
+            }}
+            disabled={isLoading || isDenied}
+          />
+        );
+      })}
+    </SettingsSection>
+  );
+
+  const inAppSection = (
+    <SettingsSection
+      title="In-App Toast & Feed Categories"
+      footer="Customize which types of health updates and floating toast alerts appear in your feed."
+      bodyStyle={{ backgroundColor: colors.transparent, borderColor: colors.transparent }}
+    >
+      {NOTIFICATION_CATEGORIES.map((cat) => {
+        const pref = getPref(cat.id);
+        return (
+          <SettingsRow
+            key={cat.id}
+            title={cat.label}
+            subtitle={cat.description}
+            right={{
+              type: 'switch',
+              value: pref.inAppEnabled,
+              onValueChange: (v) => void handleInAppToggle(cat.id, v),
+              disabled: isLoading,
+            }}
+            disabled={isLoading}
+          />
+        );
+      })}
+    </SettingsSection>
+  );
 
   return (
     <ScrollView
@@ -88,68 +180,84 @@ export default function NotificationsSettingsScreenWeb() {
         styles.container,
         {
           padding: spacing.xl,
-          maxWidth: sizes.formMaxWidth,
+          maxWidth: isDesktop ? 1040 : sizes.formMaxWidth,
           alignSelf: 'center',
           width: '100%',
         },
       ]}
       showsVerticalScrollIndicator={false}
     >
-      {/* Web Notification Banner */}
+      {/* Browser & In-App Notification Status Strip (borderless tonal wash) */}
       <View
-        style={[
-          styles.infoBanner,
-          {
-            backgroundColor: colors.primaryLight,
-            borderColor: colors.primaryBorder,
-            borderRadius: radii.md,
-            padding: spacing.lg,
-            marginBottom: spacing.xl,
-          },
-        ]}
+        style={{
+          backgroundColor: isDenied
+            ? colors.warningBg
+            : isGranted
+              ? colors.successBg
+              : colors.primaryLight,
+          borderRadius: radii.xl,
+          padding: spacing.lg,
+          marginBottom: spacing['2xl'],
+          gap: spacing.md,
+        }}
       >
-        <ThemedText variant="bodyBold" color="primaryText">
-          In-App Notifications Active
+        <ThemedText
+          variant="bodyMedium"
+          color={isDenied ? 'warningText' : isGranted ? 'successText' : 'primaryText'}
+          style={editorialType.rowTitle}
+        >
+          {isDenied
+            ? 'Browser Notifications Blocked'
+            : isGranted
+              ? 'In-App & Browser Notifications Active'
+              : 'Enable Browser Notifications'}
         </ThemedText>
-        <ThemedText variant="small" color="textSecondary" style={{ marginTop: spacing.xs, lineHeight: 20 }}>
-          Notifications appear in your in-app feed and activity center. Browser push notifications
-          are managed separately by your browser settings.
+        <ThemedText variant="small" color="textSecondary" style={[editorialType.subtitle, { lineHeight: 20 }]}>
+          {isDenied
+            ? 'Live in-app banners remain active while Clinic EZ is open. To restore desktop or mobile browser alerts, allow notifications in your browser site settings.'
+            : isGranted
+              ? 'You will receive real-time floating alerts in Clinic EZ as well as browser notifications for important updates.'
+              : 'Live in-app alerts are active. Allow browser notifications to get timely reminders even in another tab.'}
         </ThemedText>
+        {browserSupported && permissionStatus === 'undetermined' ? (
+          <View style={{ alignSelf: 'flex-start' }}>
+            <Button
+              label="Allow Browser Alerts"
+              variant="primary"
+              size="sm"
+              shape="pill"
+              onPress={() => void requestPermissions()}
+            />
+          </View>
+        ) : null}
       </View>
 
-      {/* In-App Notifications Categories */}
-      <SettingsSection
-        title="Notification Categories"
-        footer="Customize which types of health updates and alerts appear in your feed."
-      >
-        {NOTIFICATION_CATEGORIES.map((cat) => {
-          const pref = getPref(cat.id);
-          return (
-            <SettingsRow
-              key={cat.id}
-              title={cat.label}
-              subtitle={cat.description}
-              icon={{ android: cat.iconAndroid, ios: cat.iconIos }}
-              iconColor={colors.primary}
-              right={{
-                type: 'switch',
-                value: pref.inAppEnabled,
-                onValueChange: (v) => handleInAppToggle(cat.id, v),
-                disabled: isLoading,
-              }}
-              disabled={isLoading}
-            />
-          );
-        })}
-      </SettingsSection>
+      {isDesktop ? (
+        <View style={[styles.desktopColumns, { gap: spacing['2xl'] }]}>
+          <View style={styles.desktopCol}>{pushSection}</View>
+          <View style={styles.desktopCol}>{inAppSection}</View>
+        </View>
+      ) : (
+        <>
+          {pushSection}
+          {inAppSection}
+        </>
+      )}
 
-      {/* Advanced */}
-      <SettingsSection title="Feed Management">
+      {/* Feed & Diagnostics */}
+      <SettingsSection
+        title="Feed Management"
+        bodyStyle={{ backgroundColor: colors.transparent, borderColor: colors.transparent }}
+      >
+        <SettingsRow
+          title="Send Test Notification"
+          subtitle="Preview the live floating toast and test browser notification delivery"
+          right={{ type: 'none' }}
+          onPress={() => void handleSendTestAlert()}
+        />
         <SettingsRow
           title="Clear All Notifications"
           subtitle="Remove all notifications from your in-app feed"
-          icon={{ android: 'delete_sweep', ios: 'trash.fill' }}
-          iconColor={colors.emergency}
           right={{ type: 'none' }}
           onPress={handleClearAll}
           destructive
@@ -158,8 +266,6 @@ export default function NotificationsSettingsScreenWeb() {
           <SettingsRow
             title="Seed Mock Notifications"
             subtitle="Inserts 13 realistic mock notifications across all categories"
-            icon={{ android: 'dataset', ios: 'tray.full.fill' }}
-            iconColor={colors.info}
             right={{ type: 'none' }}
             onPress={async () => {
               await seedMockNotifications(patientId);
@@ -174,7 +280,13 @@ export default function NotificationsSettingsScreenWeb() {
 
 const styles = StyleSheet.create({
   container: {},
-  infoBanner: {
-    borderWidth: 1,
+  desktopColumns: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    width: '100%',
+  },
+  desktopCol: {
+    flex: 1,
+    minWidth: 0,
   },
 });

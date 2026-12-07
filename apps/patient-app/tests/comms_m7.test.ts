@@ -542,18 +542,19 @@ describe('Milestone M7: Patient Comms & Teleconsultation', () => {
       );
       const content = fs.readFileSync(inboxPath, 'utf8');
 
-      // Native navigation header with eye privacy toggle and bottom tab inset to prevent clipping
-      expect(content).toContain('navigation.setOptions');
-      expect(content).toContain('headerRight');
-      expect(content).toContain('BottomTabsHeaderRight');
+      // Clinical Empathy collapsible header, privacy toggle, and bottom-tab safe insets without blocking FAB
+      expect(content).toContain('TabHomeHeader');
+      expect(content).toContain('Privacy Blur');
       expect(content).toContain('useContentInsets');
-      expect(content).toContain('bottomInset={tabBarBottom}');
+      expect(content).toContain('tabBarBottom');
+      expect(content).toContain('LiveHomeOfflinePillBanner');
 
-      // Floating Action Button (FAB)
-      expect(content).toContain('styles.fab');
-      expect(content).toContain('New Inquiry');
+      // Primary New Message pill CTA in hero row (replaces overlapping FAB)
+      expect(content).toContain('New Message');
+      expect(content).toContain('shape="pill"');
 
-      // Filter chips uniform with other screens (FilterChipBar with facility filter)
+      // SearchBar & Filter chip bar uniform with other hub screens
+      expect(content).toContain('<SearchBar');
       expect(content).toContain('FilterChipBar');
       expect(content).toContain('All Facilities');
     });

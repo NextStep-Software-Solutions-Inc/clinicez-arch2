@@ -215,6 +215,10 @@ function ensureRequiredColumns(rawDb: Database): boolean {
       { name: 'provider_id', type: 'text' },
       { name: 'provider_name', type: 'text' },
     ],
+    inbox_lab_results: [
+      { name: 'local_path', type: 'text' },
+      { name: 'is_cached', type: 'integer', defaultValue: '0' },
+    ],
   };
 
   for (const [table, cols] of Object.entries(tableColumns)) {

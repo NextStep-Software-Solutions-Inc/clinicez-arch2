@@ -31,6 +31,18 @@ const SELF_HEADER_PUSHED_SCREENS = new Set([
   'BookingDraftScreen',
   'ConversationThreadScreen',
   'TeleconsultWaitingRoomScreen',
+  'MessagesInboxScreen',
+  'NewMessageInquiryScreen',
+  'NotificationScreen',
+  'NotificationDetailScreen',
+  'DocumentsScreen',
+  'PrescriptionDetailScreen',
+  'LabRequestDetailScreen',
+  'LabResultDetailScreen',
+  'MedicalCertificateDetailScreen',
+  'UploadLabResultScreen',
+  'ExternalDispenseScreen',
+  'ExternalOpenConsentScreen',
 ]);
 
 const FULLSCREEN_SCREENS = new Set([
@@ -52,7 +64,11 @@ function WebAppFrameInner({ state, navigation, descriptors, children }: WebAppFr
     headerInfo.isRootTab &&
     isCompact &&
     headerInfo.tabKey !== 'HomeScreen' &&
-    headerInfo.tabKey !== 'AppointmentsScreen';
+    headerInfo.tabKey !== 'AppointmentsScreen' &&
+    headerInfo.tabKey !== 'RecordsScreen' &&
+    headerInfo.tabKey !== 'FilesScreen' &&
+    headerInfo.tabKey !== 'MessagesScreen' &&
+    headerInfo.tabKey !== 'MessagesInboxScreen';
   const activeSearch = useHeaderSearchEntry(headerInfo.isRootTab ? headerInfo.tabKey : undefined);
 
   if (isFullscreenRoute) {

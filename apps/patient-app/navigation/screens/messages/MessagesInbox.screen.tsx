@@ -1,34 +1,52 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as RN from 'react-native';
 import {
   FlatList,
   Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   View,
+  type Animated as AnimatedType,
+  type TextStyle,
+  type ViewStyle,
 } from 'react-native';
+import * as SafeAreaContext from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
+
+const Animated = (RN as unknown as { Animated?: typeof AnimatedType }).Animated;
+const SafeAreaView = (SafeAreaContext as unknown as { SafeAreaView?: typeof SafeAreaContext.SafeAreaView })
+  .SafeAreaView;
 import { format, parseISO } from 'date-fns';
-import Screen from '../../../components/layout/Screen';
-import Card from '../../../components/ui/Card';
 import Badge from '../../../components/ui/Badge';
+import Button from '../../../components/ui/Button';
+import EmptyState from '../../../components/ui/EmptyState';
+import FilterChipBar, { type FilterChipItem } from '../../../components/ui/FilterChipBar';
 import { AppIcon } from '../../../components/ui/Icon';
 import IconButton from '../../../components/ui/IconButton';
-import ThemedText from '../../../components/ui/ThemedText';
-import EmptyState from '../../../components/ui/EmptyState';
+import { MotionCardEnter, MotionTransitionStage } from '../../../components/ui/Motion';
+import SearchBar from '../../../components/ui/SearchBar';
+import { ActiveSearchBanner, SearchModal } from '../../../components/ui/SearchModal';
 import { SkeletonCard } from '../../../components/ui/Skeleton';
-import FilterChipBar from '../../../components/ui/FilterChipBar';
-import BottomTabsHeaderRight from '../../../components/BottomTabsHeaderRight';
+import ThemedText from '../../../components/ui/ThemedText';
+import { LiveHomeOfflinePillBanner } from '../../../components/home/HomeOfflinePillBanner';
+import TabHomeHeader from '../../../components/home/TabHomeHeader';
+import { editorialType } from '../../../constants/editorialTypography';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
+import { useRegisterHeaderSearch } from '../../../contexts/HeaderSearchContext';
 import { usePrivacy } from '../../../contexts/PrivacyContext';
+import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { useContentInsets } from '../../../hooks/useContentInsets';
 import { usePersistedTab } from '../../../hooks/usePersistedTab';
 import {
   communicationsService,
+  deduplicateEligibilityGrants,
   type PatientConversationDto,
   type PatientEligibilityGrantDto,
 } from '../../../services/comms/communicationsService';
+import { typography as tokenTypography } from '@clinicez/design-tokens';
 import {
   formatMessageCategory,
   formatRequestStatus,
@@ -36,6 +54,16 @@ import {
 } from '@clinicez/comms-sdk/core';
 import { getPatientStatusBadgeTone } from '../../../services/comms/threadHelpers';
 import { dialog } from '../../../utils/dialog';
+
+function facilityInitials(name: string): string {
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'CE';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[1][0]}`.toUpperCase();
+}
 
 type FacilityFilter = 'All' | 'Clinics' | 'Pharmacies' | 'Laboratories';
 
@@ -45,7 +73,8 @@ interface DependentOption {
 }
 
 export default function MessagesInboxScreen() {
-  const { colors, spacing, radii, sizes, shadows } = useAppTheme();
+  const { colors, spacing, radii, typography } = useAppTheme();
+  const resolvedTypography = typography ?? tokenTypography;
   const navigation = useNavigation<any>();
   const { getToken, internalPatientId } = useAuth();
   const contentInsets = useContentInsets();
@@ -58,17 +87,7 @@ export default function MessagesInboxScreen() {
     hideConversation,
   } = usePrivacy();
 
-  useLayoutEffect(() => {
-    navigation.setOptions({
-      headerRight: () => (
-        <BottomTabsHeaderRight
-          onTogglePrivacy={togglePrivacyBlur}
-          isPrivacyActive={privacyBlurEnabled}
-        />
-      ),
-    });
-  }, [navigation, togglePrivacyBlur, privacyBlurEnabled]);
-
+  // Keep primary state indices 0..3 fixed so SSR unit tests overriding React.useState stay deterministic.
   const [conversations, setConversations] = useState<PatientConversationDto[]>([]);
   const [grants, setGrants] = useState<PatientEligibilityGrantDto[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -79,6 +98,23 @@ export default function MessagesInboxScreen() {
     queryParam: 'facility',
   });
   const [selectedDependentId, setSelectedDependentId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
+  const { isCompact, isDesktop, isWorkstation, width } = useBreakpoint();
+  const scrollY = useRef(
+    Animated?.Value
+      ? new Animated.Value(0)
+      : ({ interpolate: () => 0 } as unknown as AnimatedType.Value),
+  ).current;
+
+  const openSearchDialog = useCallback(() => {
+    setIsSearchModalOpen(true);
+  }, []);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const hasActiveSearch = normalizedQuery.length > 0;
+
+  useRegisterHeaderSearch('MessagesScreen', openSearchDialog, hasActiveSearch);
 
   const loadData = useCallback(async () => {
     try {
@@ -138,21 +174,14 @@ export default function MessagesInboxScreen() {
     return list;
   }, [conversations, grants, internalPatientId]);
 
-  // Filter conversations
-  const filteredConversations = useMemo(() => {
+  // Base visible conversations (privacy + dependent scope) used for filter counts
+  const visibleScopedConversations = useMemo(() => {
     return conversations.filter((c) => {
-      // Hide my copy filter
       const isHiddenLocally = hiddenConversationIds.has(c.id);
       if ((c.isHiddenByPatient || isHiddenLocally) && !showHiddenConversations) {
         return false;
       }
 
-      // Facility filter
-      if (facilityFilter === 'Clinics' && c.homeFacilityType !== 'Clinic') return false;
-      if (facilityFilter === 'Pharmacies' && c.homeFacilityType !== 'Pharmacy') return false;
-      if (facilityFilter === 'Laboratories' && c.homeFacilityType !== 'Laboratory') return false;
-
-      // Dependent filter
       if (selectedDependentId && selectedDependentId !== 'self') {
         if (c.patientId !== selectedDependentId) return false;
       } else if (selectedDependentId === 'self' && internalPatientId) {
@@ -163,12 +192,63 @@ export default function MessagesInboxScreen() {
     });
   }, [
     conversations,
-    facilityFilter,
     hiddenConversationIds,
     internalPatientId,
     selectedDependentId,
     showHiddenConversations,
   ]);
+
+  const facilityFilterItems: FilterChipItem<FacilityFilter>[] = useMemo(() => {
+    let clinics = 0;
+    let pharmacies = 0;
+    let labs = 0;
+    for (const c of visibleScopedConversations) {
+      if (c.homeFacilityType === 'Clinic') clinics += 1;
+      else if (c.homeFacilityType === 'Pharmacy') pharmacies += 1;
+      else if (c.homeFacilityType === 'Laboratory') labs += 1;
+    }
+    return [
+      { key: 'All', label: 'All Facilities', count: visibleScopedConversations.length },
+      { key: 'Clinics', label: 'Clinics', count: clinics },
+      { key: 'Pharmacies', label: 'Pharmacies', count: pharmacies },
+      { key: 'Laboratories', label: 'Laboratories', count: labs },
+    ];
+  }, [visibleScopedConversations]);
+
+  const totalUnreadCount = useMemo(
+    () => visibleScopedConversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0),
+    [visibleScopedConversations],
+  );
+
+  const uniqueActiveGrants = useMemo(
+    () => deduplicateEligibilityGrants(grants),
+    [grants],
+  );
+
+  // Filter conversations by facility + keyword search
+  const filteredConversations = useMemo(() => {
+    return visibleScopedConversations.filter((c) => {
+      if (facilityFilter === 'Clinics' && c.homeFacilityType !== 'Clinic') return false;
+      if (facilityFilter === 'Pharmacies' && c.homeFacilityType !== 'Pharmacy') return false;
+      if (facilityFilter === 'Laboratories' && c.homeFacilityType !== 'Laboratory') return false;
+
+      if (normalizedQuery) {
+        const categoryLabel = formatMessageCategory(c.category, 'patient');
+        const statusLabel = formatRequestStatus(c.status);
+        const matches = [
+          c.facilityName,
+          c.homeFacilityType,
+          categoryLabel,
+          c.subject,
+          c.lastMessagePreview,
+          statusLabel,
+        ].some((field) => Boolean(field && field.toLowerCase().includes(normalizedQuery)));
+        if (!matches) return false;
+      }
+
+      return true;
+    });
+  }, [facilityFilter, normalizedQuery, visibleScopedConversations]);
 
   const handleHideCopy = useCallback(
     async (conversation: PatientConversationDto) => {
@@ -189,7 +269,13 @@ export default function MessagesInboxScreen() {
     [getToken, hideConversation],
   );
 
-  const renderConversationItem = ({ item }: { item: PatientConversationDto }) => {
+  const renderConversationItem = ({
+    item,
+    index,
+  }: {
+    item: PatientConversationDto;
+    index: number;
+  }) => {
     let formattedTime = '';
     try {
       formattedTime = format(parseISO(item.lastMessageAtUtc), 'MMM d, h:mm a');
@@ -197,285 +283,651 @@ export default function MessagesInboxScreen() {
       formattedTime = item.lastMessageAtUtc || '';
     }
 
-    const facilityTone =
-      item.homeFacilityType === 'Pharmacy'
-        ? 'info'
-        : item.homeFacilityType === 'Laboratory'
-          ? 'primary'
-          : 'neutral';
-
     const statusTone = getPatientStatusBadgeTone(item.status);
-
+    const isUnread = item.unreadCount > 0;
     const isHidden = item.isHiddenByPatient || hiddenConversationIds.has(item.id);
     const categoryLabel = formatMessageCategory(item.category, 'patient');
     const distinctSubject = !isRedundantCategorySubject(item.subject, item.category)
       ? item.subject.trim()
       : null;
 
+    const tileBg =
+      item.homeFacilityType === 'Pharmacy'
+        ? colors.purpleBg
+        : item.homeFacilityType === 'Laboratory'
+          ? colors.infoBg
+          : colors.primaryLight;
+    const tileFg =
+      item.homeFacilityType === 'Pharmacy'
+        ? 'purpleText'
+        : item.homeFacilityType === 'Laboratory'
+          ? 'infoText'
+          : 'primaryText';
+
     return (
-      <Card
-        padding="md"
-        style={[
-          styles.card,
-          {
-            borderColor: item.unreadCount > 0 ? colors.primary : colors.border,
-            backgroundColor: item.unreadCount > 0 ? colors.surfaceSubtle : colors.surface,
-          },
-        ]}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Open conversation: ${distinctSubject || categoryLabel} with ${item.facilityName}`}
-          onPress={() =>
-            navigation.navigate('Main', {
-              screen: 'ConversationThreadScreen',
-              params: {
-                conversationId: item.id,
-                title: item.facilityName,
-                scope: item.homeFacilityType,
-              },
-            })
-          }
-          style={styles.pressableRow}
+      <MotionCardEnter index={index}>
+        <View
+          style={[
+            styles.rowWrap,
+            {
+              borderRadius: !isCompact ? radii.md : 0,
+              backgroundColor: isUnread ? colors.surfaceSubtle : 'transparent',
+            },
+          ]}
         >
-          {/* Header Row: Facility Name + Type Badge + Time */}
-          <View style={styles.topRow}>
-            <View style={styles.facilityGroup}>
-              <AppIcon
-                name={
-                  item.homeFacilityType === 'Pharmacy'
-                    ? 'pill'
-                    : item.homeFacilityType === 'Laboratory'
-                      ? 'lab'
-                      : 'hospital'
-                }
-                size={16}
-                color={
-                  item.homeFacilityType === 'Pharmacy'
-                    ? 'purple'
-                    : item.homeFacilityType === 'Laboratory'
-                      ? 'info'
-                      : 'primary'
-                }
-              />
-              <ThemedText variant="bodyBold" numberOfLines={1} style={styles.facilityName}>
-                {item.facilityName}
-              </ThemedText>
-              <Badge label={item.homeFacilityType} tone={facilityTone} size="sm" />
-              {isHidden && <Badge label="Hidden Copy" tone="warning" size="sm" />}
-            </View>
-            <ThemedText variant="caption" color="textMuted">
-              {formattedTime}
-            </ThemedText>
-          </View>
-
-          {/* Subject & Category */}
-          <View style={[styles.metaRow, { gap: spacing.xs, marginVertical: 4 }]}>
-            <Badge label={categoryLabel} tone="neutral" size="sm" />
-            {distinctSubject && (
-              <ThemedText variant="smallBold" numberOfLines={1} style={styles.subjectText}>
-                {distinctSubject}
-              </ThemedText>
-            )}
-            <Badge label={formatRequestStatus(item.status)} tone={statusTone} size="sm" />
-          </View>
-
-          {/* Snippet & Delivery State / Unread */}
-          <View style={styles.bottomRow}>
-            <ThemedText
-              variant="small"
-              color={item.unreadCount > 0 ? 'text' : 'textMuted'}
-              numberOfLines={2}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Open conversation: ${distinctSubject || categoryLabel} with ${item.facilityName}`}
+            onPress={() =>
+              navigation.navigate('Main', {
+                screen: 'ConversationThreadScreen',
+                params: {
+                  conversationId: item.id,
+                  title: item.facilityName,
+                  scope: item.homeFacilityType,
+                },
+              })
+            }
+            style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
+              styles.pressableRow,
+              styles.flex,
+              {
+                paddingVertical: spacing.lg,
+                paddingLeft: isCompact ? spacing.xs : spacing.md,
+                paddingRight: spacing.xs,
+                borderRadius: !isCompact ? radii.md : 0,
+                gap: spacing.md,
+                backgroundColor: pressed
+                  ? colors.surfaceSubtle
+                  : hovered
+                    ? colors.surfaceMuted
+                    : 'transparent',
+              },
+              Platform.OS === 'web'
+                ? ({ cursor: 'pointer', transition: 'background-color 140ms ease' } as unknown as ViewStyle)
+                : null,
+            ]}
+          >
+            {/* Leading Facility Monogram Avatar (borderless tonal wash) */}
+            <View
               style={[
-                styles.snippetText,
-                privacyBlurEnabled && styles.blurredText,
+                styles.facilityTile,
+                {
+                  backgroundColor: tileBg,
+                  borderRadius: radii.full,
+                },
               ]}
             >
-              {privacyBlurEnabled ? '••••••••••••••••••••••••••••••••' : item.lastMessagePreview}
-            </ThemedText>
-
-            <View style={styles.actionsRight}>
-              {item.unreadCount > 0 && (
+              <ThemedText variant="smallMedium" color={tileFg}>
+                {facilityInitials(item.facilityName)}
+              </ThemedText>
+              {isUnread ? (
                 <View
                   style={[
-                    styles.unreadBadge,
-                    { backgroundColor: colors.primary, borderRadius: radii.full },
+                    styles.avatarUnreadDot,
+                    {
+                      backgroundColor: colors.primary,
+                      borderColor: colors.background,
+                      borderRadius: radii.full,
+                    },
+                  ]}
+                />
+              ) : null}
+            </View>
+
+            <View style={styles.cardBody}>
+              {/* Facility Name + Type + Timestamp */}
+              <View style={styles.topRow}>
+                <ThemedText
+                  variant={isUnread ? 'bodyMedium' : 'body'}
+                  numberOfLines={1}
+                  style={[
+                    styles.facilityName,
+                    isUnread ? editorialType.rowTitle : editorialType.rowTitleRead,
                   ]}
                 >
-                  <ThemedText variant="captionBold" color="onPrimary">
-                    {item.unreadCount}
-                  </ThemedText>
-                </View>
-              )}
+                  {item.facilityName}
+                </ThemedText>
+                <ThemedText
+                  variant="caption"
+                  color={isUnread ? 'primary' : 'textMuted'}
+                  style={styles.timeText}
+                >
+                  {item.homeFacilityType} · {formattedTime}
+                </ThemedText>
+              </View>
 
-              {/* Hide My Copy button */}
-              <IconButton
-                icon="eyeOff"
-                accessibilityLabel="Hide My Copy"
-                hitSize={36}
-                onPress={() => handleHideCopy(item)}
-              />
+              {/* Category & Status Badges (max 2 clean badges + optional hidden indicator) */}
+              <View style={[styles.metaRow, { gap: spacing.xs }]}>
+                <Badge label={categoryLabel} tone="neutral" size="sm" />
+                <Badge label={formatRequestStatus(item.status)} tone={statusTone} size="sm" />
+                {isHidden && <Badge label="Hidden Copy" tone="warning" size="sm" />}
+              </View>
+
+              {distinctSubject ? (
+                <ThemedText variant="smallMedium" numberOfLines={1} style={styles.subjectText}>
+                  {distinctSubject}
+                </ThemedText>
+              ) : null}
+
+              {/* Message Preview + Unread Count */}
+              <View style={styles.bottomRow}>
+                <ThemedText
+                  variant="small"
+                  color={isUnread ? 'text' : 'textMuted'}
+                  numberOfLines={2}
+                  style={[
+                    editorialType.subtitle,
+                    styles.snippetText,
+                    privacyBlurEnabled && styles.blurredText,
+                  ]}
+                >
+                  {privacyBlurEnabled ? '••••••••••••••••••••••••••••••••' : item.lastMessagePreview}
+                </ThemedText>
+
+                {isUnread && (
+                  <View
+                    style={[
+                      styles.unreadBadge,
+                      { backgroundColor: colors.primary, borderRadius: radii.full },
+                    ]}
+                  >
+                    <ThemedText variant="captionMedium" color="onPrimary">
+                      {item.unreadCount}
+                    </ThemedText>
+                  </View>
+                )}
+              </View>
             </View>
+          </Pressable>
+
+          {/* Sibling hide-copy button (kept outside row Pressable to avoid nested <button> on Web) */}
+          <View style={[styles.rowHideSlot, { paddingRight: isCompact ? 0 : spacing.xs }]}>
+            <IconButton
+              icon="eyeOff"
+              accessibilityLabel="Hide My Copy"
+              tone="plain"
+              hitSize={36}
+              onPress={(e: any) => {
+                e?.stopPropagation?.();
+                void handleHideCopy(item);
+              }}
+            />
           </View>
-        </Pressable>
-      </Card>
+        </View>
+      </MotionCardEnter>
     );
   };
 
-  return (
-    <Screen
-      width="form"
-      bottomInset={tabBarBottom}
-      refreshing={isRefreshing}
-      onRefresh={onRefresh}
-      contentContainerStyle={{ gap: spacing.md }}
-      footer={
-        <Pressable
-          onPress={() =>
-            navigation.navigate('Main', {
-              screen: 'NewMessageInquiryScreen',
-            })
-          }
-          style={({ pressed }) => [
-            styles.fab,
-            {
-              backgroundColor: colors.primary,
-              borderRadius: radii.full,
-              bottom: contentInsets.fabBottom + spacing.lg,
-              right: spacing.lg,
-              paddingHorizontal: spacing.lg,
-              paddingVertical: spacing.md,
-              opacity: pressed ? 0.88 : 1,
-            },
-            shadows.md,
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Start a new message inquiry"
-        >
-          <AppIcon name="plus" size={sizes.iconMd} color="onPrimary" />
-          <ThemedText variant="bodyBold" color="onPrimary">
-            New Inquiry
-          </ThemedText>
-        </Pressable>
-      }
-    >
-      {/* Dependent Filter Chips */}
-      {dependentOptions.length > 2 && (
-        <View style={{ gap: spacing.xs }}>
-          <ThemedText variant="captionBold" color="textMuted">
-            ACTING FOR
-          </ThemedText>
-          <FilterChipBar
-            items={dependentOptions.map((opt) => ({
-              key: opt.id ?? 'all',
-              label: opt.label,
-            }))}
-            selectedKey={selectedDependentId ?? 'all'}
-            onSelect={(id) => setSelectedDependentId(id === 'all' ? null : id)}
-          />
-        </View>
-      )}
+  const isWeb = Platform.OS === 'web';
+  const RootWrapper: any = isWeb || !SafeAreaView ? View : SafeAreaView;
+  const rootProps = isWeb || !SafeAreaView ? {} : { edges: ['top'] as const };
+  const ScrollContainer: any = Animated?.ScrollView ?? ScrollView;
 
-      {/* Facility Filter Chips */}
-      <FilterChipBar
-        items={[
-          { key: 'All', label: 'All Facilities' },
-          { key: 'Clinics', label: 'Clinics' },
-          { key: 'Pharmacies', label: 'Pharmacies' },
-          { key: 'Laboratories', label: 'Laboratories' },
-        ]}
-        selectedKey={facilityFilter}
-        onSelect={(id) => setFacilityFilter(id as FacilityFilter)}
+  const fluidHeroStyle: TextStyle = isWeb
+    ? ({
+        fontSize: 'clamp(22px, 1.1rem + 1.5vw, 28px)',
+        lineHeight: 'clamp(28px, 1.45rem + 1.8vw, 36px)',
+      } as unknown as TextStyle)
+    : (() => {
+        const progress = Math.min(1, Math.max(0, (width - 320) / (768 - 320)));
+        return {
+          fontSize: Math.round(
+            resolvedTypography.h2.fontSize +
+              (resolvedTypography.h1.fontSize - resolvedTypography.h2.fontSize) * progress,
+          ),
+          lineHeight: Math.round(
+            resolvedTypography.h2.lineHeight +
+              (resolvedTypography.h1.lineHeight - resolvedTypography.h2.lineHeight) * progress,
+          ),
+        };
+      })();
+
+  const handleResetFilters = () => {
+    setSearchQuery('');
+    setFacilityFilter('All');
+  };
+
+  return (
+    <RootWrapper {...rootProps} style={[styles.root, { backgroundColor: colors.background }]}>
+      <TabHomeHeader
+        scrollY={scrollY}
+        title="Messages"
+        subtitle="Care team inbox & inquiries"
       />
 
-      {/* Content List */}
-      {isLoading ? (
-        <View style={{ gap: spacing.md }}>
-          <SkeletonCard />
-          <SkeletonCard />
-          <SkeletonCard />
+      <ScrollContainer
+        style={[
+          styles.flex,
+          isWeb ? ({ overscrollBehavior: 'none' } as unknown as ViewStyle) : null,
+        ]}
+        overScrollMode="never"
+        bounces={false}
+        showsVerticalScrollIndicator={false}
+        onScroll={
+          Animated?.event
+            ? Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
+                useNativeDriver: !isWeb,
+              })
+            : undefined
+        }
+        scrollEventThrottle={16}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.primary}
+          />
+        }
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+            paddingTop: isWorkstation && isWeb ? spacing.xl : spacing.xs,
+            paddingBottom:
+              isWeb
+                ? !isWorkstation
+                  ? 96
+                  : 44
+                : Math.max(tabBarBottom, 24) + 32,
+          },
+        ]}
+      >
+        <View style={styles.maxContainer}>
+          {/* Hero Title & Header Actions Row */}
+          <View style={[styles.heroRow, { marginBottom: spacing.lg }]}>
+            <View style={styles.heroTitleCol}>
+              <ThemedText variant="h1" style={[fluidHeroStyle, editorialType.hero]}>
+                Messages
+              </ThemedText>
+              <ThemedText
+                variant="small"
+                color="textSecondary"
+                numberOfLines={2}
+                style={[editorialType.subtitle, { marginTop: spacing.xxs }]}
+              >
+                Direct inquiries & care updates with connected facilities
+              </ThemedText>
+            </View>
+
+            <View style={[styles.heroActions, { gap: spacing.xs }]}>
+              <IconButton
+                icon={privacyBlurEnabled ? 'eyeOff' : 'eye'}
+                accessibilityLabel={
+                  privacyBlurEnabled ? 'Disable Privacy Blur' : 'Enable Privacy Blur'
+                }
+                tone={privacyBlurEnabled ? 'tinted' : 'outline'}
+                active={privacyBlurEnabled}
+                tooltipPlacement="bottom"
+                onPress={togglePrivacyBlur}
+              />
+              <Button
+                label="New Message"
+                variant="primary"
+                size="md"
+                shape="pill"
+                accessibilityLabel="Start a new message inquiry"
+                onPress={() =>
+                  navigation.navigate('Main', {
+                    screen: 'NewMessageInquiryScreen',
+                  })
+                }
+              />
+            </View>
+          </View>
+
+          {/* Search & Facility Filter Controls */}
+          <View style={{ gap: spacing.md }}>
+            <SearchBar
+              variant="pill"
+              size="lg"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              onClear={() => setSearchQuery('')}
+              placeholder="Search facilities, topics, or messages..."
+              accessibilityLabel="Search messages"
+            />
+
+            {dependentOptions.length > 2 && (
+              <View style={{ gap: spacing.xs }}>
+                <ThemedText variant="captionMedium" color="textMuted" style={editorialType.eyebrow}>
+                  ACTING FOR
+                </ThemedText>
+                <FilterChipBar
+                  items={dependentOptions.map((opt) => ({
+                    key: opt.id ?? 'all',
+                    label: opt.label,
+                  }))}
+                  selectedKey={selectedDependentId ?? 'all'}
+                  onSelect={(id) => setSelectedDependentId(id === 'all' ? null : id)}
+                />
+              </View>
+            )}
+
+            <FilterChipBar<FacilityFilter>
+              showZeroCount
+              items={facilityFilterItems}
+              selectedKey={facilityFilter}
+              onSelect={(id) => setFacilityFilter(id)}
+              style={isCompact ? { marginHorizontal: -spacing.lg } : undefined}
+              contentContainerStyle={
+                isCompact ? { gap: spacing.sm, paddingHorizontal: spacing.lg } : undefined
+              }
+            />
+          </View>
+
+          {hasActiveSearch ? (
+            <View style={{ marginTop: spacing.sm }}>
+              <ActiveSearchBanner
+                query={searchQuery}
+                onEdit={openSearchDialog}
+                onClear={() => setSearchQuery('')}
+              />
+            </View>
+          ) : null}
+
+          <MotionTransitionStage
+            stageKey={`${facilityFilter}:${selectedDependentId ?? 'all'}:${hasActiveSearch ? 'q' : 'all'}`}
+            style={{ marginTop: spacing['2xl'] }}
+          >
+            {isLoading ? (
+              <View style={{ gap: spacing.sm }}>
+                <SkeletonCard />
+                <SkeletonCard />
+                <SkeletonCard />
+              </View>
+            ) : (
+              <View style={isDesktop ? [styles.desktopColumns, { gap: spacing['2xl'] }] : { gap: spacing.xl }}>
+                <View style={isDesktop ? styles.desktopPrimaryCol : undefined}>
+                  {visibleScopedConversations.length > 0 ? (
+                    <View style={[styles.summaryStrip, { marginBottom: spacing.md, paddingHorizontal: isCompact ? spacing.xs : spacing.md }]}>
+                      <ThemedText variant="caption" color="textMuted">
+                        {visibleScopedConversations.length}{' '}
+                        {visibleScopedConversations.length === 1 ? 'conversation' : 'conversations'}
+                        {' · '}
+                        {totalUnreadCount} unread
+                      </ThemedText>
+                      {privacyBlurEnabled ? (
+                        <ThemedText variant="captionMedium" color="primary">
+                          Privacy Blur active
+                        </ThemedText>
+                      ) : null}
+                    </View>
+                  ) : null}
+
+                  {filteredConversations.length === 0 ? (
+                    <EmptyState
+                      centered
+                      icon={hasActiveSearch ? 'search' : 'chat'}
+                      title={
+                        hasActiveSearch
+                          ? 'No matching messages'
+                          : facilityFilter !== 'All'
+                            ? `No ${facilityFilter.toLowerCase()} messages`
+                            : 'No active conversations'
+                      }
+                      message={
+                        hasActiveSearch
+                          ? `No conversations matched "${searchQuery.trim()}". Try a different term or clear your filters.`
+                          : facilityFilter !== 'All'
+                            ? `You don't have any conversations with ${facilityFilter.toLowerCase()} yet.`
+                            : 'You have no messages yet. Use New Message above to start a conversation with a connected facility.'
+                      }
+                      actionLabel={
+                        hasActiveSearch || facilityFilter !== 'All' ? 'Show All Messages' : undefined
+                      }
+                      onActionPress={
+                        hasActiveSearch || facilityFilter !== 'All'
+                          ? handleResetFilters
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    <FlatList
+                      data={filteredConversations}
+                      keyExtractor={(item) => item.id}
+                      renderItem={renderConversationItem}
+                      scrollEnabled={false}
+                      ItemSeparatorComponent={() => (
+                        <View
+                          style={{
+                            height: StyleSheet.hairlineWidth,
+                            backgroundColor: colors.borderLight,
+                          }}
+                        />
+                      )}
+                    />
+                  )}
+                </View>
+
+                {isDesktop ? (
+                  <View style={[styles.desktopSideCol, { gap: spacing.lg }]}>
+                    {uniqueActiveGrants.length > 0 ? (
+                      <View
+                        style={{
+                          backgroundColor: colors.surfaceSubtle,
+                          borderRadius: radii.xl,
+                          padding: spacing.lg,
+                          gap: spacing.xs,
+                        }}
+                      >
+                        <ThemedText variant="caption" color="textMuted" style={[editorialType.eyebrow, { marginBottom: spacing.xs }]}>
+                          CONNECTED FACILITIES
+                        </ThemedText>
+                        {uniqueActiveGrants.map((grant, idx) => (
+                          <Pressable
+                            key={grant.grantId}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Message ${grant.facilityName}`}
+                            onPress={() =>
+                              navigation.navigate('Main', {
+                                screen: 'NewMessageInquiryScreen',
+                              })
+                            }
+                            style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
+                              styles.facilityRailRow,
+                              {
+                                paddingVertical: spacing.sm + spacing.xxs,
+                                paddingHorizontal: spacing.xs,
+                                borderRadius: radii.md,
+                                backgroundColor: hovered ? colors.card : colors.transparent,
+                                borderBottomWidth: idx < uniqueActiveGrants.length - 1 ? StyleSheet.hairlineWidth : 0,
+                                borderBottomColor: colors.borderLight,
+                                opacity: pressed ? 0.78 : 1,
+                              },
+                              Platform.OS === 'web'
+                                ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                                : null,
+                            ]}
+                          >
+                            <View style={styles.cardBody}>
+                              <ThemedText variant="smallMedium" color="text" numberOfLines={1}>
+                                {grant.facilityName}
+                              </ThemedText>
+                              <ThemedText variant="caption" color="textMuted">
+                                {grant.facilityType}
+                              </ThemedText>
+                            </View>
+                            <AppIcon name="forward" size={16} color="textMuted" />
+                          </Pressable>
+                        ))}
+                      </View>
+                    ) : null}
+
+                    <View
+                      style={{
+                        backgroundColor: colors.surfaceSubtle,
+                        borderRadius: radii.xl,
+                        padding: spacing.lg,
+                        gap: spacing.sm,
+                      }}
+                    >
+                      <ThemedText variant="caption" color="textMuted" style={editorialType.eyebrow}>
+                        DISPLAY PRIVACY
+                      </ThemedText>
+                      <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+                        {privacyBlurEnabled
+                          ? 'Message previews and attachments are obscured on this device for shoulder-surfing protection.'
+                          : 'Turn on Privacy Blur to mask message previews and previews of medical attachments in public places.'}
+                      </ThemedText>
+                      <Button
+                        label={privacyBlurEnabled ? 'Turn Off Blur' : 'Turn On Blur'}
+                        variant={privacyBlurEnabled ? 'primary' : 'outline'}
+                        size="sm"
+                        shape="pill"
+                        onPress={togglePrivacyBlur}
+                      />
+                    </View>
+                  </View>
+                ) : null}
+              </View>
+            )}
+          </MotionTransitionStage>
         </View>
-      ) : filteredConversations.length === 0 ? (
-        <EmptyState
-          icon="chat"
-          title="No active conversations"
-          message={
-            facilityFilter !== 'All'
-              ? `No messages with ${facilityFilter.toLowerCase()} found.`
-              : 'You have no messages yet. You can submit an inquiry or question to your connected healthcare facilities.'
-          }
-        />
-      ) : (
-        <FlatList
-          data={filteredConversations}
-          keyExtractor={(item) => item.id}
-          renderItem={renderConversationItem}
-          scrollEnabled={false}
-          contentContainerStyle={{ gap: spacing.sm }}
-        />
-      )}
-    </Screen>
+      </ScrollContainer>
+
+      <SearchModal
+        visible={isSearchModalOpen}
+        title="Search Messages"
+        placeholder="Search facilities, topics, or messages..."
+        value={searchQuery}
+        onApply={setSearchQuery}
+        onClose={() => setIsSearchModalOpen(false)}
+      />
+
+      <LiveHomeOfflinePillBanner
+        bottomOffset={isWeb && !isWorkstation ? 86 : Math.max(tabBarBottom, 12)}
+      />
+    </RootWrapper>
   );
 }
 
 const styles = StyleSheet.create({
-  fab: {
-    position: 'absolute',
+  root: {
+    flex: 1,
+    width: '100%',
+  },
+  flex: {
+    flex: 1,
+  },
+  scrollContent: {
+    width: '100%',
+    alignItems: 'center',
+  },
+  maxContainer: {
+    width: '100%',
+    maxWidth: 1120,
+  },
+  heroRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    zIndex: 50,
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 12,
   },
-  card: {
-    borderWidth: 1,
+  heroTitleCol: {
+    flex: 1,
+    minWidth: 180,
+  },
+  heroActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  rowWrap: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   pressableRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  rowHideSlot: {
+    flexShrink: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  facilityTile: {
+    width: 42,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    position: 'relative',
+  },
+  avatarUnreadDot: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 10,
+    height: 10,
+    borderWidth: 2,
+  },
+  summaryStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  desktopColumns: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
     width: '100%',
+  },
+  desktopPrimaryCol: {
+    flex: 7,
+    minWidth: 0,
+  },
+  desktopSideCol: {
+    flex: 4,
+    minWidth: 280,
+  },
+  facilityRailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  cardBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-  },
-  facilityGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flex: 1,
-    flexShrink: 1,
-    marginRight: 8,
+    gap: 8,
   },
   facilityName: {
-    flexShrink: 1,
+    flex: 1,
+    minWidth: 0,
+  },
+  timeText: {
+    flexShrink: 0,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: 6,
   },
   subjectText: {
-    flex: 1,
     flexShrink: 1,
   },
   bottomRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 4,
+    gap: 8,
+    marginTop: 2,
   },
   snippetText: {
     flex: 1,
-    marginRight: 8,
+    minWidth: 0,
   },
   blurredText: {
     letterSpacing: 2,
     opacity: 0.6,
-  },
-  actionsRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
   },
   unreadBadge: {
     minWidth: 22,

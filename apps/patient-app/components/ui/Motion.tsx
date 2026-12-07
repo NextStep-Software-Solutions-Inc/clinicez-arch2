@@ -1,10 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import * as RN from 'react-native';
 import {
-  Animated,
-  LayoutAnimation,
   Platform,
-  UIManager,
   View,
+  type Animated as AnimatedType,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -13,6 +12,11 @@ import {
   motionEasings,
   prefersReducedMotion,
 } from '../../constants/motion';
+
+const Animated = (RN as unknown as { Animated?: typeof AnimatedType }).Animated;
+const LayoutAnimation = (RN as unknown as { LayoutAnimation?: typeof RN.LayoutAnimation })
+  .LayoutAnimation;
+const UIManager = (RN as unknown as { UIManager?: typeof RN.UIManager }).UIManager;
 
 const MOTION_STYLE_ID = 'clinicez-patient-ui-motion-v1';
 
@@ -161,7 +165,12 @@ export function MotionCollapsible({
 }: MotionCollapsibleProps) {
   const [shouldRender, setShouldRender] = useState(expanded);
   const [visualExpanded, setVisualExpanded] = useState(expanded);
-  const nativeOpacity = useRef(new Animated.Value(expanded ? 1 : 0)).current;
+  const SafeAnimatedValue = Animated?.Value;
+  const nativeOpacity = useRef(
+    SafeAnimatedValue
+      ? new SafeAnimatedValue(expanded ? 1 : 0)
+      : ({ setValue: () => {}, interpolate: () => 1 } as unknown as AnimatedType.Value),
+  ).current;
   const firstRenderRef = useRef(true);
 
   useEffect(() => {
@@ -180,7 +189,7 @@ export function MotionCollapsible({
 
     const reduced = prefersReducedMotion();
 
-    if (Platform.OS === 'web') {
+    if (Platform.OS === 'web' || !Animated?.View) {
       if (reduced) {
         setShouldRender(expanded);
         setVisualExpanded(expanded);
@@ -222,7 +231,7 @@ export function MotionCollapsible({
     if (expanded) {
       setShouldRender(true);
       setVisualExpanded(true);
-      if (!reduced && typeof Animated.timing === 'function') {
+      if (!reduced && Animated && typeof Animated.timing === 'function') {
         nativeOpacity.setValue(0);
         Animated.timing(nativeOpacity, {
           toValue: 1,
@@ -244,7 +253,7 @@ export function MotionCollapsible({
     return null;
   }
 
-  if (Platform.OS === 'web') {
+  if (Platform.OS === 'web' || !Animated?.View) {
     const outerDataProps = {
       dataSet: {
         uiCollapsible: 'true',
@@ -311,8 +320,17 @@ export function MotionTransitionStage({
   const [frozenChildren, setFrozenChildren] = useState<React.ReactNode | null>(null);
   const [phase, setPhase] = useState<StagePhase>('idle');
 
-  const nativeOpacity = useRef(new Animated.Value(1)).current;
-  const nativeShiftX = useRef(new Animated.Value(0)).current;
+  const SafeAnimatedValue = Animated?.Value;
+  const nativeOpacity = useRef(
+    SafeAnimatedValue
+      ? new SafeAnimatedValue(1)
+      : ({ setValue: () => {}, interpolate: () => 1 } as unknown as AnimatedType.Value),
+  ).current;
+  const nativeShiftX = useRef(
+    SafeAnimatedValue
+      ? new SafeAnimatedValue(0)
+      : ({ setValue: () => {}, interpolate: () => 0 } as unknown as AnimatedType.Value),
+  ).current;
 
   useEffect(() => {
     ensureUiMotionStyles();
@@ -340,7 +358,7 @@ export function MotionTransitionStage({
     // Keep previous tab's rendered tree visible during the brief exit glide.
     setFrozenChildren(stableChildrenRef.current);
 
-    if (Platform.OS === 'web') {
+    if (Platform.OS === 'web' || !Animated?.View) {
       setPhase(exitPhase);
       let raf1 = 0;
       let raf2 = 0;
@@ -419,7 +437,7 @@ export function MotionTransitionStage({
         ? stableChildrenRef.current
         : children;
 
-  if (Platform.OS === 'web') {
+  if (Platform.OS === 'web' || !Animated?.View) {
     const webProps = {
       dataSet: {
         uiStage: 'true',
@@ -430,6 +448,14 @@ export function MotionTransitionStage({
 
     return (
       <View testID={testID} style={style} {...webProps}>
+        {activeContent}
+      </View>
+    );
+  }
+
+  if (!Animated?.View) {
+    return (
+      <View testID={testID} style={style}>
         {activeContent}
       </View>
     );
@@ -470,13 +496,22 @@ export function MotionCardEnter({
   children,
   style,
 }: MotionCardEnterProps) {
-  const opacity = useRef(new Animated.Value(Platform.OS === 'web' ? 1 : 0)).current;
-  const translateY = useRef(new Animated.Value(Platform.OS === 'web' ? 0 : 6)).current;
+  const SafeAnimatedValue = Animated?.Value;
+  const opacity = useRef(
+    SafeAnimatedValue
+      ? new SafeAnimatedValue(Platform.OS === 'web' ? 1 : 0)
+      : ({ setValue: () => {}, interpolate: () => 1 } as unknown as AnimatedType.Value),
+  ).current;
+  const translateY = useRef(
+    SafeAnimatedValue
+      ? new SafeAnimatedValue(Platform.OS === 'web' ? 0 : 6)
+      : ({ setValue: () => {}, interpolate: () => 0 } as unknown as AnimatedType.Value),
+  ).current;
   const cappedDelayMs = Math.min(Math.max(index, 0), 8) * 18;
 
   useEffect(() => {
     ensureUiMotionStyles();
-    if (Platform.OS === 'web' || prefersReducedMotion()) return;
+    if (Platform.OS === 'web' || prefersReducedMotion() || !Animated) return;
     if (typeof Animated.parallel !== 'function' || typeof Animated.timing !== 'function') {
       opacity.setValue(1);
       translateY.setValue(0);
@@ -499,7 +534,7 @@ export function MotionCardEnter({
     ]).start();
   }, [cappedDelayMs, opacity, translateY]);
 
-  if (Platform.OS === 'web') {
+  if (Platform.OS === 'web' || !Animated?.View) {
     const webProps = {
       dataSet: { uiCardEnter: 'true' },
     } as Record<string, unknown>;

@@ -69,6 +69,26 @@ const APPOINTMENT_ROUTES = new Set([
   'TeleconsultCallScreen',
 ]);
 
+const RECORDS_ROUTES = new Set([
+  'RecordsScreen',
+  'FilesScreen',
+  'FilesBrowserScreen',
+  'FilesUploadScreen',
+  'FileViewerScreen',
+  'ExternalOpenConsentScreen',
+  'DocumentsScreen',
+  'LabRequestDetailScreen',
+  'UploadLabResultScreen',
+  'PrescriptionDetailScreen',
+  'ExternalDispenseScreen',
+  'LabResultDetailScreen',
+  'MedicalCertificateDetailScreen',
+  'ShareRecordsScreen',
+  'ShareCodeScreen',
+  'AccessGrantsScreen',
+  'AccessLogScreen',
+]);
+
 const PROFILE_ROUTES = new Set([
   'ProfileScreen',
   'PersonalDemographicsScreen', 'GovernmentIdsScreen', 'ContactInfoScreen', 'AddressesScreen',
@@ -203,6 +223,7 @@ export function resolveActiveSection(state: NavigationState<ParamListBase>): Web
     return 'MessagesInboxScreen';
   }
   if (APPOINTMENT_ROUTES.has(route.name)) return 'AppointmentsScreen';
+  if (RECORDS_ROUTES.has(route.name)) return 'RecordsScreen';
   if (PROFILE_ROUTES.has(route.name)) return 'ProfileScreen';
   return 'HomeScreen';
 }

@@ -13,6 +13,7 @@ export interface EmptyStateProps {
   actionLabel?: string;
   onActionPress?: () => void;
   centered?: boolean;
+  surface?: 'plain' | 'card';
 }
 
 export default function EmptyState({
@@ -22,19 +23,28 @@ export default function EmptyState({
   actionLabel,
   onActionPress,
   centered = false,
+  surface = 'plain',
 }: EmptyStateProps) {
   const { colors, radii, spacing, sizes } = useAppTheme();
+  const isCardSurface = surface === 'card';
 
   return (
     <ThemedView
       style={[
-        styles.card,
+        isCardSurface && styles.card,
         centered && styles.cardCentered,
         {
-          backgroundColor: colors.surface,
-          borderColor: colors.border,
-          borderRadius: centered ? radii.xl : radii.lg,
-          padding: centered ? spacing.xl : spacing.lg,
+          backgroundColor: isCardSurface ? colors.surface : colors.transparent,
+          borderColor: isCardSurface ? colors.border : colors.transparent,
+          borderRadius: isCardSurface ? (centered ? radii.xl : radii.lg) : 0,
+          paddingVertical: isCardSurface
+            ? centered
+              ? spacing.xl
+              : spacing.lg
+            : centered
+              ? spacing['3xl']
+              : spacing.xl,
+          paddingHorizontal: spacing.lg,
           gap: spacing.sm,
         },
       ]}
@@ -46,7 +56,7 @@ export default function EmptyState({
             {
               width: centered ? sizes.avatarMd + spacing.sm : sizes.controlMd,
               height: centered ? sizes.avatarMd + spacing.sm : sizes.controlMd,
-              borderRadius: centered ? radii.full : radii.md,
+              borderRadius: radii.full,
               backgroundColor: colors.primaryLight,
               marginBottom: spacing.xs,
             },

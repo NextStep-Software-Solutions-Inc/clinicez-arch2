@@ -1,20 +1,23 @@
-import { Linking, View } from 'react-native';
+import { useState } from 'react';
+import { Linking, StyleSheet, View } from 'react-native';
 import type { StaticScreenProps } from '@react-navigation/native';
 import { eq } from 'drizzle-orm';
 import { format } from 'date-fns';
 import * as Clipboard from 'expo-clipboard';
 import ThemedText from '@ui/ThemedText';
-import Card from '@ui/Card';
 import Badge from '@ui/Badge';
 import Button from '@ui/Button';
 import EmptyState from '@ui/EmptyState';
-import { Skeleton } from '@ui/Skeleton';
+import { MotionCardEnter } from '@ui/Motion';
+import { SkeletonCard } from '@ui/Skeleton';
+import { editorialType } from 'constants/editorialTypography';
+import { useBreakpoint } from 'hooks/useBreakpoint';
+import DetailScreenScaffold from 'components/layout/DetailScreenScaffold';
+import { DetailHeroTitle } from 'components/discovery/DetailUiParts';
 import { db } from '@db/index';
 import { inboxMedicalCertificates, type InboxMedicalCertificate } from '@db/schema/inboxMedicalCertificates';
-import Screen from 'components/layout/Screen';
 import QrCodeView from 'components/sharing/QrCodeView';
 import ProfileReadOnlyField from 'components/profile/ProfileReadOnlyField';
-import ProfileSectionHeader from 'components/profile/ProfileSectionHeader';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { usePatientId } from 'hooks/usePatientId';
 import { useDocumentsPull, useLocalQuery } from 'hooks/useDocuments';
@@ -33,8 +36,10 @@ function validity(from: Date | null, to: Date | null): string | null {
 export default function MedicalCertificateDetailScreen({ route }: Props) {
   const { id } = route.params;
   const patientId = usePatientId();
-  const { spacing } = useAppTheme();
+  const { colors, spacing, radii } = useAppTheme();
+  const { isCompact, isDesktop } = useBreakpoint();
   const { refreshing, refresh } = useDocumentsPull();
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const { data: certificate, loaded } = useLocalQuery<InboxMedicalCertificate | null>(
     async () => {
@@ -51,80 +56,153 @@ export default function MedicalCertificateDetailScreen({ route }: Props) {
 
   if (!loaded) {
     return (
-      <Screen width="form">
-        <Skeleton height={200} />
-      </Screen>
+      <DetailScreenScaffold headerTitle="Medical Certificate" alwaysShowHeaderTitle maxWidth={isDesktop ? 1040 : 760}>
+        <SkeletonCard />
+        <SkeletonCard />
+      </DetailScreenScaffold>
     );
   }
 
   if (!certificate) {
     return (
-      <Screen width="form">
-        <EmptyState title="Certificate not found" message="It may have been removed. Pull down on the inbox to refresh." />
-      </Screen>
+      <DetailScreenScaffold headerTitle="Medical Certificate" alwaysShowHeaderTitle maxWidth={isDesktop ? 1040 : 760}>
+        <EmptyState
+          centered
+          icon="document"
+          title="Certificate not found"
+          message="It may have been removed. Pull down on your inbox or records to refresh."
+        />
+      </DetailScreenScaffold>
     );
   }
 
   const { verificationUrl } = certificate;
 
+  const handleCopyLink = async () => {
+    if (!verificationUrl) return;
+    await Clipboard.setStringAsync(verificationUrl);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2000);
+  };
+
+  const footerNode = verificationUrl ? (
+    <View style={[styles.footerActions, { gap: spacing.sm }]}>
+      <Button
+        label={copiedLink ? 'Copied' : 'Copy link'}
+        variant="outline"
+        shape="pill"
+        onPress={() => void handleCopyLink()}
+        style={!isCompact ? styles.footerSecondaryBtn : styles.flex}
+      />
+      <Button
+        label="Open verification"
+        variant="primary"
+        shape="pill"
+        onPress={() => void Linking.openURL(verificationUrl)}
+        style={!isCompact ? styles.footerPrimaryBtn : styles.flex}
+      />
+    </View>
+  ) : undefined;
+
+  const detailsSection = (
+    <MotionCardEnter index={0}>
+      <View
+        style={{
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: colors.borderLight,
+          paddingTop: spacing.xl,
+          gap: spacing.md,
+        }}
+      >
+        <ThemedText variant="h3" style={editorialType.sectionTitle}>Details</ThemedText>
+        <View style={{ gap: spacing.xs }}>
+          <ProfileReadOnlyField label="Issued by" value={certificate.issuerName} />
+          <ProfileReadOnlyField label="Doctor" value={certificate.doctorName} />
+          <ProfileReadOnlyField label="Doctor PRC licence" value={certificate.doctorPrcLicense} />
+          <ProfileReadOnlyField label="Valid" value={validity(certificate.validFrom, certificate.validTo)} />
+          <ProfileReadOnlyField label="Diagnosis" value={certificate.diagnosis} markdown />
+          <ProfileReadOnlyField label="Remarks" value={certificate.remarks} markdown />
+        </View>
+      </View>
+    </MotionCardEnter>
+  );
+
+  const verificationSection = verificationUrl ? (
+    <MotionCardEnter index={1}>
+      <View
+        style={{
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: colors.borderLight,
+          paddingTop: spacing.xl,
+          gap: spacing.md,
+        }}
+      >
+        <View style={{ gap: spacing.xxs }}>
+          <ThemedText variant="h3" style={editorialType.sectionTitle}>Verification</ThemedText>
+          <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+            Employers and schools can scan this code or open the verification link to confirm it is genuine.
+          </ThemedText>
+        </View>
+        <View
+          style={{
+            alignItems: 'center',
+            backgroundColor: colors.card,
+            borderRadius: radii.xl,
+            padding: spacing.lg,
+          }}
+        >
+          <QrCodeView value={verificationUrl} accessibilityLabel="Certificate verification QR code" />
+        </View>
+      </View>
+    </MotionCardEnter>
+  ) : null;
+
   return (
-    <Screen
-      width="form"
-      onRefresh={() => void refresh()}
+    <DetailScreenScaffold
+      headerTitle={certificate.purpose}
+      headerSubtitle={`Certificate ${certificate.certificateNumber}`}
+      maxWidth={isDesktop ? 1040 : 760}
+      footer={footerNode}
       refreshing={refreshing}
-      contentContainerStyle={{ gap: spacing.md }}
+      onRefresh={() => void refresh()}
     >
-      <Card style={{ gap: spacing.sm }}>
-        <ThemedText variant="h2">{certificate.purpose}</ThemedText>
-        <ThemedText variant="small" color="textMuted">
-          {`Certificate ${certificate.certificateNumber} · Issued ${format(certificate.issuedAt, DATE_FORMAT)}`}
-        </ThemedText>
+      <View style={{ gap: spacing.xs, marginTop: spacing.xs }}>
         {certificate.restDays ? (
           <View style={{ flexDirection: 'row' }}>
             <Badge
               label={`${certificate.restDays} rest ${certificate.restDays === 1 ? 'day' : 'days'}`}
               tone="info"
-              icon="calendar"
+              size="sm"
             />
           </View>
         ) : null}
-      </Card>
+        <DetailHeroTitle style={editorialType.hero}>{certificate.purpose}</DetailHeroTitle>
+        <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+          {`Certificate ${certificate.certificateNumber} · Issued ${format(certificate.issuedAt, DATE_FORMAT)}`}
+        </ThemedText>
+      </View>
 
-      <Card>
-        <ProfileSectionHeader title="Details" />
-        <ProfileReadOnlyField label="Issued by" value={certificate.issuerName} />
-        <ProfileReadOnlyField label="Doctor" value={certificate.doctorName} />
-        <ProfileReadOnlyField label="Doctor PRC licence" value={certificate.doctorPrcLicense} />
-        <ProfileReadOnlyField label="Valid" value={validity(certificate.validFrom, certificate.validTo)} />
-        <ProfileReadOnlyField label="Diagnosis" value={certificate.diagnosis} markdown />
-        <ProfileReadOnlyField label="Remarks" value={certificate.remarks} markdown />
-      </Card>
-
-      {verificationUrl ? (
-        <Card style={{ gap: spacing.sm }}>
-          <ProfileSectionHeader
-            title="Verification"
-            description="Employers and schools can scan this code or open the link to confirm the certificate is genuine."
-          />
-          <QrCodeView value={verificationUrl} accessibilityLabel="Certificate verification QR code" />
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-            <Button
-              label="Open"
-              icon="externalLink"
-              variant="outline"
-              size="sm"
-              onPress={() => void Linking.openURL(verificationUrl)}
-            />
-            <Button
-              label="Copy link"
-              icon="copy"
-              variant="ghost"
-              size="sm"
-              onPress={() => void Clipboard.setStringAsync(verificationUrl)}
-            />
-          </View>
-        </Card>
-      ) : null}
-    </Screen>
+      {isDesktop && verificationSection ? (
+        <View style={[styles.desktopColumns, { gap: spacing['2xl'] }]}>
+          <View style={styles.desktopPrimaryCol}>{detailsSection}</View>
+          <View style={styles.desktopSideCol}>{verificationSection}</View>
+        </View>
+      ) : (
+        <View style={{ gap: spacing['2xl'] }}>
+          {detailsSection}
+          {verificationSection}
+        </View>
+      )}
+    </DetailScreenScaffold>
   );
 }
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, minWidth: 0 },
+  desktopColumns: { flexDirection: 'row', alignItems: 'flex-start', width: '100%' },
+  desktopPrimaryCol: { flex: 7, minWidth: 0 },
+  desktopSideCol: { flex: 5, minWidth: 280 },
+  footerActions: { flexDirection: 'row', justifyContent: 'flex-end', width: '100%' },
+  footerPrimaryBtn: { minWidth: 180 },
+  footerSecondaryBtn: { minWidth: 140 },
+});

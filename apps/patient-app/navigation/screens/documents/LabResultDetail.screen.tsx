@@ -5,16 +5,18 @@ import { format } from 'date-fns';
 import { Image } from 'expo-image';
 import ThemedText from '@ui/ThemedText';
 import MarkdownText from '@ui/MarkdownText';
-import Card from '@ui/Card';
 import Badge from '@ui/Badge';
 import Button from '@ui/Button';
 import EmptyState from '@ui/EmptyState';
-import { Skeleton } from '@ui/Skeleton';
+import { MotionCardEnter } from '@ui/Motion';
+import { SkeletonCard } from '@ui/Skeleton';
+import { editorialType } from 'constants/editorialTypography';
+import { useBreakpoint } from 'hooks/useBreakpoint';
+import DetailScreenScaffold from 'components/layout/DetailScreenScaffold';
+import { DetailHeroTitle } from 'components/discovery/DetailUiParts';
 import { db } from '@db/index';
 import { inboxLabResults, type InboxLabResult } from '@db/schema/inboxLabResults';
-import Screen from 'components/layout/Screen';
 import ProfileReadOnlyField from 'components/profile/ProfileReadOnlyField';
-import ProfileSectionHeader from 'components/profile/ProfileSectionHeader';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { usePatientId } from 'hooks/usePatientId';
 import { useDocumentsPull, useLocalQuery } from 'hooks/useDocuments';
@@ -46,6 +48,7 @@ export default function LabResultDetailScreen({ route }: Props) {
   const { id } = route.params;
   const patientId = usePatientId();
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const { isCompact, isDesktop } = useBreakpoint();
   const { refreshing, refresh } = useDocumentsPull();
 
   const { data: result, loaded } = useLocalQuery<InboxLabResult | null>(
@@ -59,17 +62,23 @@ export default function LabResultDetailScreen({ route }: Props) {
 
   if (!loaded) {
     return (
-      <Screen width="form">
-        <Skeleton height={200} />
-      </Screen>
+      <DetailScreenScaffold headerTitle="Lab Result" alwaysShowHeaderTitle maxWidth={isDesktop ? 1040 : 760}>
+        <SkeletonCard />
+        <SkeletonCard />
+      </DetailScreenScaffold>
     );
   }
 
   if (!result) {
     return (
-      <Screen width="form">
-        <EmptyState title="Result not found" message="It may have been removed. Pull down on the inbox to refresh." />
-      </Screen>
+      <DetailScreenScaffold headerTitle="Lab Result" alwaysShowHeaderTitle maxWidth={isDesktop ? 1040 : 760}>
+        <EmptyState
+          centered
+          icon="lab"
+          title="Result not found"
+          message="It may have been removed. Pull down on your inbox or records to refresh."
+        />
+      </DetailScreenScaffold>
     );
   }
 
@@ -79,23 +88,151 @@ export default function LabResultDetailScreen({ route }: Props) {
   const { fileUrl } = result;
   const fileKind = fileUrl ? fileKindFromUrl(fileUrl) : 'other';
 
-  return (
-    <Screen
-      width="form"
-      onRefresh={() => void refresh()}
-      refreshing={refreshing}
-      contentContainerStyle={{ gap: spacing.md }}
-    >
-      <Card style={{ gap: spacing.sm }}>
-        <ThemedText variant="h2">{result.title}</ThemedText>
-        <ThemedText variant="small" color="textMuted">
-          {result.laboratoryName} · {format(result.resultedAt, DATE_FORMAT)}
-        </ThemedText>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
-          <Badge label={provenance.label} tone={provenance.tone} icon={provenance.icon} />
-          <Badge label={verification.label} tone={verification.tone} icon={verification.icon} />
-          {result.isCritical ? <Badge label="Critical" tone="danger" icon="alert" /> : null}
+  const footerNode = fileUrl ? (
+    <View style={styles.footerActions}>
+      <Button
+        label={fileKind === 'pdf' ? 'Open PDF' : 'Open file'}
+        variant="primary"
+        shape="pill"
+        fullWidth={isCompact}
+        onPress={() => void Linking.openURL(fileUrl)}
+        style={!isCompact ? styles.footerPrimaryBtn : undefined}
+      />
+    </View>
+  ) : undefined;
+
+  const impressionSection = result.impression ? (
+    <MotionCardEnter index={0}>
+      <View
+        style={{
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: colors.borderLight,
+          paddingTop: spacing.xl,
+          gap: spacing.md,
+        }}
+      >
+        <ThemedText variant="h3" style={editorialType.sectionTitle}>Clinical Impression</ThemedText>
+        <ProfileReadOnlyField label="Impression" value={result.impression} markdown />
+      </View>
+    </MotionCardEnter>
+  ) : null;
+
+  const observationsSection =
+    groups.length > 0 ? (
+      <MotionCardEnter index={1}>
+        <View
+          style={{
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: colors.borderLight,
+            paddingTop: spacing.xl,
+            gap: spacing.lg,
+          }}
+        >
+          <ThemedText variant="h3" style={editorialType.sectionTitle}>Results</ThemedText>
+          <View style={{ gap: spacing.xl }}>
+            {groups.map((group) => (
+              <View key={group.panel}>
+                <ThemedText variant="smallMedium" color="textSecondary" style={{ marginBottom: spacing.xs }}>
+                  {group.panel}
+                </ThemedText>
+                <View style={[styles.tableRow, { paddingBottom: spacing.xs, gap: spacing.sm }]}>
+                  <ThemedText variant="captionMedium" color="textMuted" style={[editorialType.eyebrow, styles.nameCol]}>
+                    Test
+                  </ThemedText>
+                  <ThemedText variant="captionMedium" color="textMuted" style={[editorialType.eyebrow, styles.valueCol]}>
+                    Value
+                  </ThemedText>
+                  <ThemedText variant="captionMedium" color="textMuted" style={[editorialType.eyebrow, styles.rangeCol]}>
+                    Reference
+                  </ThemedText>
+                </View>
+                {group.rows.map((row, index) => {
+                  const abnormal = isAbnormalFlag(row.flag);
+                  return (
+                    <View
+                      key={`${row.name}-${index}`}
+                      style={[
+                        styles.tableRow,
+                        {
+                          paddingVertical: spacing.sm,
+                          gap: spacing.sm,
+                          borderTopWidth: sizes.borderWidth,
+                          borderTopColor: colors.borderLight,
+                        },
+                      ]}
+                    >
+                      <ThemedText variant="body" style={styles.nameCol}>
+                        {row.name}
+                      </ThemedText>
+                      <ThemedText
+                        variant={abnormal ? 'bodyMedium' : 'body'}
+                        color={abnormal ? 'emergency' : 'text'}
+                        style={styles.valueCol}
+                      >
+                        {`${row.value} ${row.unit}`.trim()}
+                        {abnormal ? ` (${row.flag})` : ''}
+                      </ThemedText>
+                      <ThemedText variant="small" color="textMuted" style={styles.rangeCol}>
+                        {row.referenceRange || '—'}
+                      </ThemedText>
+                    </View>
+                  );
+                })}
+              </View>
+            ))}
+          </View>
         </View>
+      </MotionCardEnter>
+    ) : null;
+
+  const attachedPreviewSection =
+    fileUrl && fileKind === 'image' ? (
+      <MotionCardEnter index={2}>
+        <View
+          style={{
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: colors.borderLight,
+            paddingTop: spacing.xl,
+            gap: spacing.md,
+          }}
+        >
+          <ThemedText variant="h3" style={editorialType.sectionTitle}>Attached file</ThemedText>
+          <Image
+            source={{ uri: fileUrl }}
+            contentFit="contain"
+            accessibilityLabel={`${result.title} attachment`}
+            style={{
+              width: '100%',
+              aspectRatio: IMAGE_ASPECT_RATIO,
+              borderRadius: radii.lg,
+              backgroundColor: colors.surfaceSubtle,
+            }}
+          />
+        </View>
+      </MotionCardEnter>
+    ) : null;
+
+  const hasRightCol = Boolean(impressionSection || attachedPreviewSection);
+
+  return (
+    <DetailScreenScaffold
+      headerTitle={result.title}
+      headerSubtitle={result.laboratoryName}
+      maxWidth={isDesktop ? 1040 : 760}
+      footer={footerNode}
+      refreshing={refreshing}
+      onRefresh={() => void refresh()}
+    >
+      <View style={{ gap: spacing.xs, marginTop: spacing.xs }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+          <Badge label={provenance.label} tone={provenance.tone} size="sm" />
+          <Badge label={verification.label} tone={verification.tone} size="sm" />
+          {result.isCritical ? <Badge label="Critical" tone="danger" icon="alert" size="sm" /> : null}
+        </View>
+        <DetailHeroTitle style={editorialType.hero}>{result.title}</DetailHeroTitle>
+        <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+          {`${result.laboratoryName} · ${format(result.resultedAt, DATE_FORMAT)}`}
+        </ThemedText>
         {verification.detail ? (
           <MarkdownText size="small" compact color="textSecondary">
             {verification.detail}
@@ -106,93 +243,37 @@ export default function LabResultDetailScreen({ route }: Props) {
             {`Reviewed by ${result.reviewedByName}${result.reviewedAt ? ` · ${format(result.reviewedAt, DATE_FORMAT)}` : ''}`}
           </ThemedText>
         ) : null}
-      </Card>
+      </View>
 
-      {result.impression ? (
-        <Card>
-          <ProfileReadOnlyField label="Impression" value={result.impression} markdown />
-        </Card>
-      ) : null}
-
-      {groups.length > 0 ? (
-        <Card style={{ gap: spacing.md }}>
-          <ProfileSectionHeader title="Results" />
-          {groups.map((group) => (
-            <View key={group.panel}>
-              <ThemedText variant="smallBold" color="textSecondary" style={{ marginBottom: spacing.xs }}>
-                {group.panel}
-              </ThemedText>
-              <View style={[styles.tableRow, { paddingBottom: spacing.xs }]}>
-                <ThemedText variant="captionBold" color="textMuted" style={styles.nameCol}>Test</ThemedText>
-                <ThemedText variant="captionBold" color="textMuted" style={styles.valueCol}>Value</ThemedText>
-                <ThemedText variant="captionBold" color="textMuted" style={styles.rangeCol}>Reference</ThemedText>
-              </View>
-              {group.rows.map((row, index) => {
-                const abnormal = isAbnormalFlag(row.flag);
-                return (
-                  <View
-                    key={`${row.name}-${index}`}
-                    style={[
-                      styles.tableRow,
-                      {
-                        paddingVertical: spacing.sm,
-                        borderTopWidth: sizes.borderWidth,
-                        borderTopColor: colors.border,
-                      },
-                    ]}
-                  >
-                    <ThemedText variant="body" style={styles.nameCol}>{row.name}</ThemedText>
-                    <ThemedText
-                      variant={abnormal ? 'bodyBold' : 'body'}
-                      color={abnormal ? 'emergency' : 'text'}
-                      style={styles.valueCol}
-                    >
-                      {`${row.value} ${row.unit}`.trim()}
-                      {abnormal ? ` (${row.flag})` : ''}
-                    </ThemedText>
-                    <ThemedText variant="small" color="textMuted" style={styles.rangeCol}>
-                      {row.referenceRange || '—'}
-                    </ThemedText>
-                  </View>
-                );
-              })}
-            </View>
-          ))}
-        </Card>
-      ) : null}
-
-      {fileUrl ? (
-        <Card style={{ gap: spacing.sm }}>
-          <ProfileSectionHeader title="Attached file" />
-          {fileKind === 'image' ? (
-            <Image
-              source={{ uri: fileUrl }}
-              contentFit="contain"
-              accessibilityLabel={`${result.title} attachment`}
-              style={{
-                width: '100%',
-                aspectRatio: IMAGE_ASPECT_RATIO,
-                borderRadius: radii.md,
-                backgroundColor: colors.surfaceSubtle,
-              }}
-            />
-          ) : null}
-          <Button
-            label={fileKind === 'pdf' ? 'Open PDF' : 'Open file'}
-            icon={fileKind === 'pdf' ? 'pdf' : 'externalLink'}
-            variant="outline"
-            fullWidth
-            onPress={() => void Linking.openURL(fileUrl)}
-          />
-        </Card>
-      ) : null}
-    </Screen>
+      {isDesktop && observationsSection && hasRightCol ? (
+        <View style={[styles.desktopColumns, { gap: spacing['2xl'] }]}>
+          <View style={[styles.desktopPrimaryCol, { gap: spacing['2xl'] }]}>
+            {observationsSection}
+          </View>
+          <View style={[styles.desktopSideCol, { gap: spacing['2xl'] }]}>
+            {impressionSection}
+            {attachedPreviewSection}
+          </View>
+        </View>
+      ) : (
+        <View style={{ gap: spacing['2xl'] }}>
+          {impressionSection}
+          {observationsSection}
+          {attachedPreviewSection}
+        </View>
+      )}
+    </DetailScreenScaffold>
   );
 }
 
 const styles = StyleSheet.create({
-  tableRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  nameCol: { flex: 3 },
-  valueCol: { flex: 2 },
-  rangeCol: { flex: 2 },
+  tableRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  nameCol: { flex: 3, minWidth: 0 },
+  valueCol: { flex: 2, minWidth: 0 },
+  rangeCol: { flex: 2, minWidth: 0 },
+  desktopColumns: { flexDirection: 'row', alignItems: 'flex-start', width: '100%' },
+  desktopPrimaryCol: { flex: 7, minWidth: 0 },
+  desktopSideCol: { flex: 5, minWidth: 280 },
+  footerActions: { flexDirection: 'row', justifyContent: 'flex-end', width: '100%' },
+  footerPrimaryBtn: { minWidth: 180 },
 });
