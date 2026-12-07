@@ -16,10 +16,11 @@
 
 import axios, { type AxiosError, type AxiosRequestConfig } from 'axios';
 import { ensureApiPrefix } from '@shared/safe';
+import { getApiBaseUrl } from '../config/appConfig';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-const BASE_URL = ensureApiPrefix(process.env.EXPO_PUBLIC_API_URL ?? '');
+const BASE_URL = ensureApiPrefix(getApiBaseUrl());
 const API_PREFIX = '/api/v1';
 const UPLOAD_TIMEOUT_MS = 120_000;
 

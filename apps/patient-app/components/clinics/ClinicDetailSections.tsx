@@ -33,6 +33,15 @@ import {
   formatPhpPrice,
 } from '../discovery/DetailUiParts';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import {
+  buildMailtoUrl,
+  buildMapsDirectionsUrl,
+  buildTelUrl,
+} from '@shared/safe';
+import {
+  getDefaultPrivacyPolicyUrl,
+  getDefaultTermsUrl,
+} from '../../services/config/appConfig';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { getShareFieldLabel } from '../../services/discovery/discoveryService';
 import type {
@@ -212,9 +221,8 @@ export function ClinicLocationHoursCard({ clinic }: { clinic: ClinicDetail }) {
 
   const handleOpenDirections = () => {
     if (!hasAddress) return;
-    void Linking.openURL(
-      `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clinic.address)}`,
-    );
+    const url = buildMapsDirectionsUrl({ query: clinic.address, platform: Platform.OS });
+    if (url) void Linking.openURL(url);
   };
 
   return (
@@ -276,7 +284,10 @@ export function ClinicLocationHoursCard({ clinic }: { clinic: ClinicDetail }) {
                 shape="pill"
                 icon="phone"
                 tooltip={`Call ${clinic.contactNumber}`}
-                onPress={() => void Linking.openURL(`tel:${clinic.contactNumber}`)}
+                onPress={() => {
+                  const url = buildTelUrl(clinic.contactNumber!);
+                  if (url) void Linking.openURL(url);
+                }}
               />
             ) : null}
             {clinic.contactEmail ? (
@@ -287,7 +298,10 @@ export function ClinicLocationHoursCard({ clinic }: { clinic: ClinicDetail }) {
                 shape="pill"
                 icon="mail"
                 tooltip={`Email ${clinic.contactEmail}`}
-                onPress={() => void Linking.openURL(`mailto:${clinic.contactEmail}`)}
+                onPress={() => {
+                  const url = buildMailtoUrl(clinic.contactEmail!);
+                  if (url) void Linking.openURL(url);
+                }}
               />
             ) : null}
           </View>
@@ -589,9 +603,12 @@ export function ClinicPoliciesSection({ clinic }: { clinic: ClinicDetail }) {
 
   if (!hasPrivacy && !hasTerms) return null;
 
+  const defaultPrivacy = getDefaultPrivacyPolicyUrl();
+  const defaultTerms = getDefaultTermsUrl();
   const isDefaultPolicy =
-    (!hasPrivacy || clinic.privacyPolicyUrl.includes('portal.clinicez.com/privacy')) &&
-    (!hasTerms || clinic.termsAndConditionsUrl.includes('portal.clinicez.com/terms'));
+    Boolean(defaultPrivacy || defaultTerms) &&
+    (!hasPrivacy || clinic.privacyPolicyUrl === defaultPrivacy) &&
+    (!hasTerms || clinic.termsAndConditionsUrl === defaultTerms);
 
   const buildLinkStyle = (s: { pressed: boolean; focused?: boolean }) => [
     { opacity: s.pressed ? 0.72 : 1 },

@@ -31,6 +31,7 @@ import {
 import { createBookingDraft as apiCreateDraft, submitBookingDraft as apiSubmitDraft } from '../api/bookingApi';
 import { ApiError } from '../api/apiClient';
 import { localMembershipStatus } from './membershipStatus';
+import { getDefaultPrivacyPolicyUrl, getDefaultTermsUrl } from '../config/appConfig';
 import { GATED_CATALOG_STRINGS } from '../../constants/gatedCatalogStrings';
 import { validateClinicJoinCode } from '../../utils/joinCode';
 import {
@@ -84,9 +85,6 @@ const shareFieldLabels: Record<string, string> = {
 };
 
 
-
-const DEFAULT_PRIVACY_POLICY_URL = 'https://portal.clinicez.com/privacy';
-const DEFAULT_TERMS_URL = 'https://portal.clinicez.com/terms';
 
 const cachedClinicProviders = new Map<string, ClinicProvider[]>();
 const cachedClinicServices = new Map<string, NonNullable<ClinicDetail['services']>>();
@@ -199,8 +197,8 @@ function mapOrganizationRows(rows: Array<Record<string, any>>) {
         coverImageUrl: row.coverImageUrl ?? undefined,
         inviteCode: row.inviteCode ?? undefined,
         addressHint: row.addressHint ?? undefined,
-        privacyPolicyUrl: (row.privacyPolicyUrl as string) || DEFAULT_PRIVACY_POLICY_URL,
-        termsAndConditionsUrl: (row.termsAndConditionsUrl as string) || DEFAULT_TERMS_URL,
+        privacyPolicyUrl: (row.privacyPolicyUrl as string) || getDefaultPrivacyPolicyUrl(),
+        termsAndConditionsUrl: (row.termsAndConditionsUrl as string) || getDefaultTermsUrl(),
         roles: parseOrganizationRoles(row.rolesJson),
         requiredShareFields: parseJsonArray<ShareableFieldKey>(row.requiredShareFieldsJson, ['fullName', 'mobile']),
         partneredClinicIds: [] as string[],
@@ -219,8 +217,8 @@ function mapClinicRows(rows: Array<Record<string, any>>) {
         supportsAppointments: Boolean(row.supportsAppointments ?? true),
         organizationIds: [] as string[],
         requiredShareFields: parseJsonArray<ShareableFieldKey>(row.requiredShareFieldsJson, ['fullName', 'mobile']),
-        privacyPolicyUrl: row.privacyPolicyUrl ?? DEFAULT_PRIVACY_POLICY_URL,
-        termsAndConditionsUrl: row.termsAndConditionsUrl ?? DEFAULT_TERMS_URL,
+        privacyPolicyUrl: row.privacyPolicyUrl ?? getDefaultPrivacyPolicyUrl(),
+        termsAndConditionsUrl: row.termsAndConditionsUrl ?? getDefaultTermsUrl(),
         logoUrl: row.logoUrl ?? undefined,
         coverImageUrl: row.coverImageUrl ?? undefined,
         specialties: parseJsonArray<string>(row.specialtiesJson, []),
@@ -457,8 +455,8 @@ function buildClinicPayload(row: Record<string, any>): ClinicEntity {
         supportsAppointments: Boolean(row.supportsAppointments ?? true),
         organizationIds: [],
         requiredShareFields: parseJsonArray<ShareableFieldKey>(String(row.requiredShareFieldsJson ?? '[]'), ['fullName', 'mobile']),
-        privacyPolicyUrl: String(row.privacyPolicyUrl ?? DEFAULT_PRIVACY_POLICY_URL),
-        termsAndConditionsUrl: String(row.termsAndConditionsUrl ?? DEFAULT_TERMS_URL),
+        privacyPolicyUrl: String(row.privacyPolicyUrl ?? getDefaultPrivacyPolicyUrl()),
+        termsAndConditionsUrl: String(row.termsAndConditionsUrl ?? getDefaultTermsUrl()),
         logoUrl: row.logoUrl ?? undefined,
         coverImageUrl: row.coverImageUrl ?? undefined,
         specialties: parseJsonArray<string>(String(row.specialtiesJson ?? '[]'), []),
@@ -540,8 +538,8 @@ async function updateOrganizationCache(patientId: string, remoteOrgs: RemoteOrgS
             logoUrl: org.logoUrl ?? null,
             coverImageUrl: org.coverImageUrl ?? null,
             addressHint: org.addressHint ?? null,
-            privacyPolicyUrl: DEFAULT_PRIVACY_POLICY_URL,
-            termsAndConditionsUrl: DEFAULT_TERMS_URL,
+            privacyPolicyUrl: getDefaultPrivacyPolicyUrl(),
+            termsAndConditionsUrl: getDefaultTermsUrl(),
             rolesJson: org.rolesJson,
             requiredShareFieldsJson: org.requiredShareFieldsJson,
             featuredScore: org.featuredScore,
@@ -662,8 +660,8 @@ async function updateClinicCache(patientId: string, remoteClinics: RemoteClinicS
             coverImageUrl: clinic.coverImageUrl ?? null,
             isPublic: clinic.isPublic,
             supportsAppointments: clinic.supportsAppointments,
-            privacyPolicyUrl: DEFAULT_PRIVACY_POLICY_URL,
-            termsAndConditionsUrl: DEFAULT_TERMS_URL,
+            privacyPolicyUrl: getDefaultPrivacyPolicyUrl(),
+            termsAndConditionsUrl: getDefaultTermsUrl(),
             specialtiesJson: clinic.specialtiesJson,
             requiredShareFieldsJson: clinic.requiredShareFieldsJson,
             activeMemberCount: clinic.activeMemberCount,
@@ -1015,8 +1013,8 @@ export async function getOrganizationDetailOnline(
             contactEmail: clinic.contactEmail ?? undefined,
             organizationIds: [organizationId],
             requiredShareFields: parseJsonArray<ShareableFieldKey>(clinic.requiredShareFieldsJson, ['fullName', 'mobile']),
-            privacyPolicyUrl: DEFAULT_PRIVACY_POLICY_URL,
-            termsAndConditionsUrl: DEFAULT_TERMS_URL,
+            privacyPolicyUrl: getDefaultPrivacyPolicyUrl(),
+            termsAndConditionsUrl: getDefaultTermsUrl(),
             logoUrl: clinic.logoUrl ?? undefined,
             coverImageUrl: clinic.coverImageUrl ?? undefined,
             specialties: parseJsonArray<string>(clinic.specialtiesJson, []),
@@ -1515,8 +1513,8 @@ export async function getClinicDetailOnline(
         contactEmail: remote.contactEmail ?? undefined,
         organizationIds: (remote.linkedOrganizations ?? []).map((o) => o.id),
         requiredShareFields: parseJsonArray<ShareableFieldKey>(remote.requiredShareFieldsJson, ['fullName', 'mobile']),
-        privacyPolicyUrl: remote.privacyPolicyUrl ?? DEFAULT_PRIVACY_POLICY_URL,
-        termsAndConditionsUrl: remote.termsAndConditionsUrl ?? DEFAULT_TERMS_URL,
+        privacyPolicyUrl: remote.privacyPolicyUrl ?? getDefaultPrivacyPolicyUrl(),
+        termsAndConditionsUrl: remote.termsAndConditionsUrl ?? getDefaultTermsUrl(),
         logoUrl: remote.logoUrl ?? undefined,
         coverImageUrl: remote.coverImageUrl ?? undefined,
         specialties: parseJsonArray<string>(remote.specialtiesJson, []),
@@ -1542,8 +1540,8 @@ export async function getClinicDetailOnline(
             requiredShareFields: parseJsonArray<ShareableFieldKey>(org.requiredShareFieldsJson, ['fullName', 'mobile']),
             roles: parseJsonArray(org.rolesJson, []),
             partneredClinicIds: [],
-            privacyPolicyUrl: DEFAULT_PRIVACY_POLICY_URL,
-            termsAndConditionsUrl: DEFAULT_TERMS_URL,
+            privacyPolicyUrl: getDefaultPrivacyPolicyUrl(),
+            termsAndConditionsUrl: getDefaultTermsUrl(),
         })),
         healthcareProviders: mappedProviders,
         services: mappedServices,

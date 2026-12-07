@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ensureApiPrefix, joinApiUrl, resolveAgainstOrigin, stripApiPrefix } from '@shared/safe';
 import { clinicApiClient } from '../services/apiClient';
 import { getApiBaseUrl } from '../services/runtimeConfig';
 
@@ -45,13 +46,12 @@ function notifyCacheListeners(): void {
 
 function isProtectedClinicAvatarUrl(rawUrl: string): boolean {
   if (rawUrl.startsWith('/')) return true;
-  const base = (getApiBaseUrl() ?? '').trim().replace(/\/+$/, '');
+  const base = getApiBaseUrl();
   if (!base) return false;
-  const baseWithoutApiPrefix = base.endsWith('/api/v1')
-    ? base.slice(0, -'/api/v1'.length)
-    : base;
+  const baseOrigin = stripApiPrefix(base);
+  const apiBase = ensureApiPrefix(base);
   return (
-    (rawUrl.startsWith(`${base}/`) || rawUrl.startsWith(`${baseWithoutApiPrefix}/api/v1/`)) &&
+    (rawUrl.startsWith(`${baseOrigin}/`) || rawUrl.startsWith(`${apiBase}/`)) &&
     /\/(?:staff|patients)\/[^/]+\/avatar(?:\?|$|#)/i.test(rawUrl)
   );
 }
@@ -59,12 +59,12 @@ function isProtectedClinicAvatarUrl(rawUrl: string): boolean {
 function resolveClinicAvatarEndpointUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  const base = (getApiBaseUrl() ?? '').replace(/\/+$/, '');
+  const base = getApiBaseUrl();
   if (!base) return trimmed;
-  if (base.endsWith('/api/v1') && trimmed.startsWith('/api/v1/')) {
-    return `${base}${trimmed.slice('/api/v1'.length)}`;
+  if (trimmed.startsWith('/api/v1/')) {
+    return joinApiUrl(base, trimmed);
   }
-  return `${base}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
+  return resolveAgainstOrigin(trimmed, base);
 }
 
 function readBlobAsDataUrl(blob: Blob): Promise<string | null> {

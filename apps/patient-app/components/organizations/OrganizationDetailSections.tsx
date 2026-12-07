@@ -28,6 +28,10 @@ import {
   DetailSectionCard,
 } from '../discovery/DetailUiParts';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import {
+  getDefaultPrivacyPolicyUrl,
+  getDefaultTermsUrl,
+} from '../../services/config/appConfig';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { getShareFieldLabel } from '../../services/discovery/discoveryService';
 import type {
@@ -313,9 +317,12 @@ export function OrganizationPoliciesSection({
 
   if (!hasPrivacy && !hasTerms) return null;
 
+  const defaultPrivacy = getDefaultPrivacyPolicyUrl();
+  const defaultTerms = getDefaultTermsUrl();
   const isDefaultPolicy =
-    (!hasPrivacy || privacyUrl.includes('portal.clinicez.com/privacy')) &&
-    (!hasTerms || termsUrl.includes('portal.clinicez.com/terms'));
+    Boolean(defaultPrivacy || defaultTerms) &&
+    (!hasPrivacy || privacyUrl === defaultPrivacy) &&
+    (!hasTerms || termsUrl === defaultTerms);
 
   const buildLinkStyle = (s: { pressed: boolean; focused?: boolean }) => [
     { opacity: s.pressed ? 0.72 : 1 },

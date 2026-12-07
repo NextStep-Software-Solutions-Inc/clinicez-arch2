@@ -1,5 +1,6 @@
 import React, { memo, useMemo } from 'react';
 import { Linking, Platform, StyleSheet, View } from 'react-native';
+import { buildMapsDirectionsUrl } from '@shared/safe';
 import { format } from 'date-fns';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
@@ -54,19 +55,11 @@ function BookingReviewSummaryCardComponent({
 
   const handleGetDirections = () => {
     if (!hasMapTarget) return;
-    const hasCoords =
-      typeof clinic?.latitude === 'number' &&
-      Number.isFinite(clinic.latitude) &&
-      typeof clinic?.longitude === 'number' &&
-      Number.isFinite(clinic.longitude);
-    const queryTarget = hasCoords
-      ? `${clinic.latitude},${clinic.longitude}`
-      : [facilityName, facilityAddress].filter(Boolean).join(', ');
-    const encoded = encodeURIComponent(queryTarget);
-    const url = Platform.select({
-      ios: `http://maps.apple.com/?q=${encoded}`,
-      android: `geo:0,0?q=${encoded}`,
-      default: `https://www.google.com/maps/search/?api=1&query=${encoded}`,
+    const url = buildMapsDirectionsUrl({
+      query: [facilityName, facilityAddress].filter(Boolean).join(', '),
+      lat: clinic?.latitude,
+      lng: clinic?.longitude,
+      platform: Platform.OS,
     });
     if (url) void Linking.openURL(url).catch(() => {});
   };

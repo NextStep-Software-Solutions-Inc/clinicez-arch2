@@ -22,6 +22,7 @@ import EmptyState from '@ui/EmptyState';
 import { RecordSkeletonList } from 'components/records/RecordSkeletonList';
 import QrCodeView from 'components/sharing/QrCodeView';
 import { publicRoutes } from '@shared/safe';
+import { getPortalBaseUrl } from 'services/config/appConfig';
 import { useEhrOptions } from 'hooks/useEhrOptions';
 
 interface ExternalReceiptData {
@@ -159,7 +160,7 @@ export default function PrescriptionsScreen() {
   };
 
   const copyVerificationLink = async (token: string) => {
-    const portalUrl = (process.env.EXPO_PUBLIC_PORTAL_URL ?? '').replace(/\/+$/, '');
+    const portalUrl = getPortalBaseUrl();
     if (!portalUrl) {
       dialog.alert('Link Unavailable', 'The public verification portal is not configured for this app.');
       return;

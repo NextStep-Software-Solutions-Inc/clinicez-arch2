@@ -46,6 +46,7 @@ import {
 } from '@clinicez/comms-sdk/core';
 import { useClinicComms, type TeleconsultSessionParams } from '../../context/ClinicCommsContext';
 import { useAuth } from '../../context/AuthContext';
+import { joinApiUrl } from '@shared/safe';
 import { clinicService, type TeleconsultStatusDto, type TeleconsultGuestInviteDto } from '../../services/clinicService';
 import { normalizeTeleconsultPaymentPolicy } from '../../utils/teleconsultPolicy';
 import { notify } from '../../utils/feedback';
@@ -622,13 +623,12 @@ async function sendMessageViaRestFallback(
   if (!baseUrl) {
     throw new Error('Comms service unavailable');
   }
-  const cleanBase = baseUrl.replace(/\/+$/, '');
   const ticket =
     commsCtx?.activeTicket ??
     (typeof commsCtx?.refreshTicket === 'function' ? await commsCtx.refreshTicket() : null);
   const token = ticket?.ticket ?? ticket?.token ?? '';
   const res = await fetch(
-    `${cleanBase}/api/v1/comms/conversations/${encodeURIComponent(targetConvId)}/messages`,
+    joinApiUrl(baseUrl, `/comms/conversations/${encodeURIComponent(targetConvId)}/messages`),
     {
       method: 'POST',
       headers: {

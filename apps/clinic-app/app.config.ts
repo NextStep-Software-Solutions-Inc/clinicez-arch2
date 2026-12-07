@@ -2,6 +2,7 @@
 import type { ExpoConfig, ConfigContext } from 'expo/config';
 import * as child_process from 'node:child_process';
 import * as crypto from 'node:crypto';
+import { validateClinicAppBuildEnv } from '../../packages/shared-ts/buildEnvValidation';
 
 /**
  * Native + web build configuration for the Clinic app.
@@ -55,6 +56,10 @@ function sanitizePackageSegment(slug: string): string {
 }
 
 export default ({ config }: ConfigContext): ExpoConfig => {
+  if (process.env.EAS_BUILD === 'true' || process.env.VALIDATE_BUILD_ENV === '1') {
+    validateClinicAppBuildEnv(process.env);
+  }
+
   const rawTag = (
     process.env.APP_TAG ??
     process.env.GIT_TAG ??

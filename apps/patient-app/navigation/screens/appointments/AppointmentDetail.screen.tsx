@@ -52,6 +52,12 @@ import { fetchClinicDetailOnline } from '../../../services/discovery/discoverySe
 import type { AppointmentItem } from '../../../services/appointments/types';
 import { usePatientId } from '../../../hooks/usePatientId';
 import { dialog } from '../../../utils/dialog';
+import {
+  buildMapsDirectionsUrl,
+  buildTelUrl,
+  buildUrlWithParams,
+} from '@shared/safe';
+import { getBaseDomain } from '../../../services/config/appConfig';
 
 type Props = StaticScreenProps<{ appointmentId?: string; id?: string }>;
 
@@ -227,16 +233,12 @@ export default function AppointmentDetailScreen({ route }: Props) {
   const handleGetDirections = () => {
     if (!item) return;
     const label = [item.clinic.name, item.clinic.address].filter(Boolean).join(', ');
-    const query = resolvedCoords
-      ? `${resolvedCoords.lat},${resolvedCoords.lng}`
-      : label;
-    const encodedQuery = encodeURIComponent(query);
-    const url = Platform.select({
-      ios: `http://maps.apple.com/?q=${encodedQuery}`,
-      android: resolvedCoords
-        ? `geo:${resolvedCoords.lat},${resolvedCoords.lng}?q=${encodedQuery}(${encodeURIComponent(item.clinic.name)})`
-        : `geo:0,0?q=${encodedQuery}`,
-      default: `https://www.google.com/maps/search/?api=1&query=${encodedQuery}`,
+    const url = buildMapsDirectionsUrl({
+      query: label,
+      lat: resolvedCoords?.lat,
+      lng: resolvedCoords?.lng,
+      label: item.clinic.name,
+      platform: Platform.OS,
     });
     if (url) {
       Linking.openURL(url).catch(() => {});
@@ -247,7 +249,8 @@ export default function AppointmentDetailScreen({ route }: Props) {
 
   const handleCallClinic = () => {
     if (!clinicPhone) return;
-    Linking.openURL(`tel:${clinicPhone}`).catch(() => {});
+    const url = buildTelUrl(clinicPhone);
+    if (url) Linking.openURL(url).catch(() => {});
   };
 
   const handleViewClinicDetails = () => {
@@ -472,12 +475,13 @@ export default function AppointmentDetailScreen({ route }: Props) {
 
   const handleOpenGoogleCalendar = () => {
     const { start, end, summary, location, description } = buildCalendarEventDetails();
-    const url =
-      `https://calendar.google.com/calendar/render?action=TEMPLATE` +
-      `&text=${encodeURIComponent(summary)}` +
-      `&dates=${formatIcsUtc(start)}/${formatIcsUtc(end)}` +
-      `&details=${encodeURIComponent(description)}` +
-      `&location=${encodeURIComponent(location)}`;
+    const url = buildUrlWithParams('https://calendar.google.com/calendar/render', {
+      action: 'TEMPLATE',
+      text: summary,
+      dates: `${formatIcsUtc(start)}/${formatIcsUtc(end)}`,
+      details: description,
+      location,
+    });
     setShowCalendarModal(false);
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.open(url, '_blank', 'noopener,noreferrer');
@@ -490,13 +494,15 @@ export default function AppointmentDetailScreen({ route }: Props) {
 
   const handleOpenOutlookCalendar = () => {
     const { start, end, summary, location, description } = buildCalendarEventDetails();
-    const url =
-      `https://outlook.live.com/calendar/0/deeplink/compose?path=/calendar/action/compose&rru=addevent` +
-      `&subject=${encodeURIComponent(summary)}` +
-      `&startdt=${encodeURIComponent(start.toISOString())}` +
-      `&enddt=${encodeURIComponent(end.toISOString())}` +
-      `&body=${encodeURIComponent(description)}` +
-      `&location=${encodeURIComponent(location)}`;
+    const url = buildUrlWithParams('https://outlook.live.com/calendar/0/deeplink/compose', {
+      path: '/calendar/action/compose',
+      rru: 'addevent',
+      subject: summary,
+      startdt: start.toISOString(),
+      enddt: end.toISOString(),
+      body: description,
+      location,
+    });
     setShowCalendarModal(false);
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.open(url, '_blank', 'noopener,noreferrer');
@@ -509,12 +515,13 @@ export default function AppointmentDetailScreen({ route }: Props) {
 
   const handleSystemCalendarIcs = async () => {
     const { start, end, summary, location, description } = buildCalendarEventDetails();
+    const uidDomain = getBaseDomain() || 'app.local';
     const icsLines = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
       'PRODID:-//Clinic EZ//Patient Portal//EN',
       'BEGIN:VEVENT',
-      `UID:${item.id}@clinicez.com`,
+      `UID:${item.id}@${uidDomain}`,
       `DTSTAMP:${formatIcsUtc(new Date())}`,
       `DTSTART:${formatIcsUtc(start)}`,
       `DTEND:${formatIcsUtc(end)}`,

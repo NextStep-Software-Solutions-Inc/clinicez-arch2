@@ -16,6 +16,7 @@ WORKDIR /repo
 COPY . .
 RUN bun install --frozen-lockfile
 WORKDIR /repo/apps/clinic-app
+ENV CLINIC_RUNTIME_CONFIG_MODE=container
 RUN bun run build:web
 
 FROM nginx:1.27-alpine AS runtime

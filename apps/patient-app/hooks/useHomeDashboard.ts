@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Platform } from 'react-native';
+import { buildMapsDirectionsUrl } from '@shared/safe';
 import { useNavigation } from '@react-navigation/native';
 import { useUser } from '@clerk/expo';
 import { desc, eq } from 'drizzle-orm';
@@ -282,13 +283,9 @@ export function useHomeDashboard() {
 
   const handleDirections = useCallback(
     async (item: HomeAppointmentCardDto) => {
-      const destination = encodeURIComponent(
-        [item.clinicName, item.clinicAddress].filter(Boolean).join(', '),
-      );
-      const mapUrl = Platform.select({
-        ios: `http://maps.apple.com/?q=${destination}`,
-        android: `geo:0,0?q=${destination}`,
-        default: `https://www.google.com/maps/search/?api=1&query=${destination}`,
+      const mapUrl = buildMapsDirectionsUrl({
+        query: [item.clinicName, item.clinicAddress].filter(Boolean).join(', '),
+        platform: Platform.OS,
       });
       if (mapUrl) {
         const supported = await Linking.canOpenURL(mapUrl).catch(() => false);

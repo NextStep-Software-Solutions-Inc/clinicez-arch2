@@ -4,6 +4,7 @@ import * as child_process from 'node:child_process';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { validatePatientAppBuildEnv } from '../../packages/shared-ts/buildEnvValidation';
 
 const EAS_PROJECT_ID = 'b73e0d31-2001-40df-b1a1-0482faebb5b1';
 const BASE_ID = 'com.nextstepsoftware.clinicez.patient';
@@ -47,6 +48,10 @@ function sanitizePackageSegment(slug: string): string {
 }
 
 export default ({ config }: ConfigContext): ExpoConfig => {
+  if (process.env.EAS_BUILD === 'true' || process.env.VALIDATE_BUILD_ENV === '1') {
+    validatePatientAppBuildEnv(process.env);
+  }
+
   const rawTag = (
     process.env.APP_TAG ??
     process.env.GIT_TAG ??

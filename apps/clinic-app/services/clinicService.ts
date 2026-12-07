@@ -3,6 +3,7 @@ import { clinicApiClient, clinicApiUrl, clinicApiV1Url } from './apiClient';
 import {
   SyncStatus,
   ApiError,
+  joinApiUrl,
   publicRoutes,
   stripMarkdownSingleLine,
   type SearchResponseDto,
@@ -5426,28 +5427,30 @@ export const clinicService = {
     }
 
     // 4. Query Portal directory to resolve tenant -> facility mapping (if portal is reachable)
-    const portalUrl = getSetting('EXPO_PUBLIC_PORTAL_URL') || getPortalBaseUrl();
-    const cleanPortalBase = portalUrl.endsWith('/api/v1') ? portalUrl : `${portalUrl.replace(/\/+$/, '')}/api/v1`;
-    try {
-      const portalRes = await axios.get(`${cleanPortalBase}/tenants/lookup/${encodeURIComponent(clean)}`, {
-        timeout: 5000,
-      });
-      const data = portalRes?.data;
-      if (data?.exists) {
-        const resolvedFacilitySlug = data.facilitySlug || (data.facilityId ? clean : null);
-        if (resolvedFacilitySlug) {
-          const [verified] = await clinicApiClient.get<FacilityLicenseStatus>('/clinic/license', {
-            headers: { 'X-Facility-Slug': resolvedFacilitySlug },
-            params: { facilitySlug: resolvedFacilitySlug },
-            skipAuth: true,
-          });
-          if (verified && verified.status === 'Active' && verified.facilitySlug) {
-            return [verified, null];
+    const portalUrl = (getSetting('EXPO_PUBLIC_PORTAL_URL') || getPortalBaseUrl()).trim();
+    if (portalUrl) {
+      try {
+        const portalRes = await axios.get(
+          joinApiUrl(portalUrl, `/tenants/lookup/${encodeURIComponent(clean)}`),
+          { timeout: 5000 },
+        );
+        const data = portalRes?.data;
+        if (data?.exists) {
+          const resolvedFacilitySlug = data.facilitySlug || (data.facilityId ? clean : null);
+          if (resolvedFacilitySlug) {
+            const [verified] = await clinicApiClient.get<FacilityLicenseStatus>('/clinic/license', {
+              headers: { 'X-Facility-Slug': resolvedFacilitySlug },
+              params: { facilitySlug: resolvedFacilitySlug },
+              skipAuth: true,
+            });
+            if (verified && verified.status === 'Active' && verified.facilitySlug) {
+              return [verified, null];
+            }
           }
         }
+      } catch {
+        // Portal lookup unavailable; fall through
       }
-    } catch {
-      // Portal lookup unavailable; fall through
     }
 
     if (tenantFacility && tenantFacility.facilitySlug) {
@@ -6729,16 +6732,26 @@ export const clinicService = {
       {},
     );
     if (res && res.inviteToken) {
-      const legacyHost = ['portal', 'clinicez', 'com'].join('.');
-      if (
-        !res.inviteUrl ||
-        res.inviteUrl.includes(legacyHost) ||
-        res.inviteUrl.includes('/guest/teleconsult')
-      ) {
-        res.inviteUrl = publicRoutes.teleconsultJoin({
-          baseUrl: getPortalBaseUrl(),
-          token: res.inviteToken,
-        });
+      const portalBase = getPortalBaseUrl().trim();
+      if (portalBase) {
+        let matchesPortalOrigin = false;
+        if (res.inviteUrl) {
+          try {
+            matchesPortalOrigin = new URL(res.inviteUrl).origin === new URL(portalBase).origin;
+          } catch {
+            matchesPortalOrigin = false;
+          }
+        }
+        if (
+          !res.inviteUrl ||
+          !matchesPortalOrigin ||
+          res.inviteUrl.includes('/guest/teleconsult')
+        ) {
+          res.inviteUrl = publicRoutes.teleconsultJoin({
+            baseUrl: portalBase,
+            token: res.inviteToken,
+          });
+        }
       }
     }
     return [res, err] as const;

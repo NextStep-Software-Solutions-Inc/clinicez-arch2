@@ -205,11 +205,14 @@ mock.module('../../utils/alertSounds', () => ({
   playMessageChime: () => {},
 }));
 
+const mockCommsBaseUrl = 'https://comms.dev.clinicez.net';
 mock.module('../services/commsUrl', () => ({
-  getCommsApiBaseUrl: () => 'https://comms.dev.clinicez.net',
+  getCommsApiBaseUrl: () => mockCommsBaseUrl,
+  commsApiUrl: (path: string) => `${mockCommsBaseUrl}/api/v1${path.startsWith('/') ? path : `/${path}`}`,
 }));
 mock.module('../../services/commsUrl', () => ({
-  getCommsApiBaseUrl: () => 'https://comms.dev.clinicez.net',
+  getCommsApiBaseUrl: () => mockCommsBaseUrl,
+  commsApiUrl: (path: string) => `${mockCommsBaseUrl}/api/v1${path.startsWith('/') ? path : `/${path}`}`,
 }));
 
 const samplePdfAttachment = {

@@ -16,6 +16,9 @@ import { mock } from 'bun:test';
 if (typeof (globalThis as Record<string, unknown>).__DEV__ === 'undefined') {
   (globalThis as Record<string, unknown>).__DEV__ = false;
 }
+if (!process.env.EXPO_PUBLIC_CLINIC_APP_SCHEME) {
+  process.env.EXPO_PUBLIC_CLINIC_APP_SCHEME = 'clinicez';
+}
 
 mock.module('react-native', () => ({
   Platform: {
@@ -86,7 +89,7 @@ mock.module('expo-sqlite', () => ({
 }));
 
 mock.module('expo-constants', () => ({
-  default: { expoConfig: { extra: {} } },
+  default: { expoConfig: { scheme: 'clinicez-patient', extra: {} } },
 }));
 
 mock.module('drizzle-orm/expo-sqlite', () => ({

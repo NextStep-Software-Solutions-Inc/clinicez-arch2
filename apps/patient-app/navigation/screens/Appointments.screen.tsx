@@ -52,6 +52,7 @@ import {
   getCachedAppointmentsWithLocalBookings,
 } from '../../services/appointments/appointmentsService';
 import type { AppointmentItem } from '../../services/appointments/types';
+import { buildMapsDirectionsUrl } from '@shared/safe';
 import { queryDirectorySearchCatalog } from '../../services/search/directorySearchService';
 
 interface DraftSummary {
@@ -455,11 +456,9 @@ export default function AppointmentsScreen() {
   );
 
   const handleGetDirections = useCallback((clinicName: string, clinicAddress?: string) => {
-    const query = encodeURIComponent([clinicName, clinicAddress].filter(Boolean).join(', '));
-    const url = Platform.select({
-      ios: `http://maps.apple.com/?q=${query}`,
-      android: `geo:0,0?q=${query}`,
-      default: `https://www.google.com/maps/search/?api=1&query=${query}`,
+    const url = buildMapsDirectionsUrl({
+      query: [clinicName, clinicAddress].filter(Boolean).join(', '),
+      platform: Platform.OS,
     });
     if (url) {
       Linking.openURL(url).catch(() => {});

@@ -43,6 +43,7 @@ const BUILD_SETTINGS: SettingValues = {
   get EXPO_PUBLIC_SERVICE_SUBDOMAINS() { return process.env.EXPO_PUBLIC_SERVICE_SUBDOMAINS; },
   get EXPO_PUBLIC_API_URL_TEMPLATE() { return process.env.EXPO_PUBLIC_API_URL_TEMPLATE; },
   get EXPO_PUBLIC_PORTAL_URL() { return process.env.EXPO_PUBLIC_PORTAL_URL; },
+  get EXPO_PUBLIC_CLINIC_WEB_URL() { return process.env.EXPO_PUBLIC_CLINIC_WEB_URL; },
   get EXPO_PUBLIC_STORAGE_PUBLIC_URL() { return process.env.EXPO_PUBLIC_STORAGE_PUBLIC_URL; },
   get EXPO_PUBLIC_OFFLINE_GRACE_HOURS() { return process.env.EXPO_PUBLIC_OFFLINE_GRACE_HOURS; },
   get EXPO_PUBLIC_ENABLE_COMMS() { return process.env.EXPO_PUBLIC_ENABLE_COMMS; },
@@ -56,9 +57,16 @@ export function getSetting(name: SettingName): string | undefined {
   return pickSetting(runtime, BUILD_SETTINGS, name);
 }
 
-/** Subdomain this app is served from (e.g. <workspace>.<service>.<baseDomain>). */
+/** Configured apex / base domain (e.g. `clinicez.net`), or `''` when unset. */
+export function getBaseDomain(): string {
+  const raw = getSetting('EXPO_PUBLIC_BASE_DOMAIN');
+  if (!raw) return '';
+  return raw.replace(/^\.+/, '').replace(/\/+$/, '').toLowerCase();
+}
+
+/** Subdomain this app is served from (e.g. `<workspace>.<service>.<baseDomain>`), or `''` when unset. */
 export function getServiceSubdomain(): string {
-  return (getSetting('EXPO_PUBLIC_SERVICE_SUBDOMAIN') || 'clinic').trim().toLowerCase();
+  return (getSetting('EXPO_PUBLIC_SERVICE_SUBDOMAIN') ?? '').trim().toLowerCase();
 }
 
 function pageOrigin(): string | null {
@@ -103,8 +111,8 @@ function derivedWebApiUrl(): string {
   return resolveServiceApiUrl({
     hostname: hasLocation ? window.location.hostname : null,
     protocol: hasLocation ? window.location.protocol : null,
-    serviceSubdomain: getSetting('EXPO_PUBLIC_SERVICE_SUBDOMAIN'),
-    baseDomain: getSetting('EXPO_PUBLIC_BASE_DOMAIN'),
+    serviceSubdomain: getServiceSubdomain() || undefined,
+    baseDomain: getBaseDomain() || undefined,
     template: getSetting('EXPO_PUBLIC_API_URL_TEMPLATE'),
     fallbackPort: 5245,
   }).replace(/\/+$/, '');
@@ -127,7 +135,7 @@ export function setStoredServerUrl(url: string | null): string | null {
   return normalized;
 }
 
-/** Origin of the clinic API (without `/api/v1`), or `null` while a native device has not been pointed at a server. */
+/** Origin of the clinic API (without `/api/v1`), or `null` while unconfigured. */
 export function getApiBaseUrl(): string | null {
   if (isNative) return getStoredServerUrl() ?? configuredApiUrl();
   return configuredApiUrl() ?? derivedWebApiUrl();
@@ -158,9 +166,10 @@ export function isWorkspaceRequired(): boolean {
       return false;
     }
   }
-  if (getSetting('EXPO_PUBLIC_BASE_DOMAIN')) return true;
+  if (getBaseDomain()) return true;
+  const serviceSubdomain = getServiceSubdomain();
   const hostname = typeof window !== 'undefined' ? window.location?.hostname : '';
-  return !!hostname && parseServiceHost(hostname, getServiceSubdomain()) !== null;
+  return Boolean(hostname && serviceSubdomain && parseServiceHost(hostname, serviceSubdomain) !== null);
 }
 
 /** How long a native device may keep working offline on a cached session before it must reach the server again. */
@@ -169,32 +178,48 @@ export function getOfflineGraceHours(): number {
 }
 
 /**
- * Resolves the portal base URL from runtime/build-time settings or the current web origin/base domain.
- * Never uses a hardcoded external domain literal to preserve offline LAN compliance.
+ * Resolves the portal (apex) base URL from runtime/build-time settings or the active web service host.
+ * Returns `''` when unconfigured — never falls back to a hardcoded company domain.
  */
 export function getPortalBaseUrl(): string {
   const configured = getSetting('EXPO_PUBLIC_PORTAL_URL');
   if (configured) return configured.replace(/\/+$/, '');
 
-  const baseDomain = getSetting('EXPO_PUBLIC_BASE_DOMAIN');
+  const baseDomain = getBaseDomain();
   if (baseDomain) {
-    const cleanBase = baseDomain.replace(/^\.+/, '').replace(/\/+$/, '');
-    const portalHost = cleanBase.startsWith('portal.') ? cleanBase : `portal.${cleanBase}`;
-    return `https://${portalHost}`;
+    return `https://${baseDomain}`;
   }
 
   if (typeof window !== 'undefined' && window.location?.hostname) {
     const match = window.location.hostname.toLowerCase().match(buildServiceHostRegex());
     if (match) {
       const { protocol, port } = window.location;
-      const host = match[3].startsWith('portal.') ? match[3] : `portal.${match[3]}`;
-      return `${protocol}//${host}${port ? `:${port}` : ''}`;
+      return `${protocol}//${match[3]}${port ? `:${port}` : ''}`;
     }
     if (window.location.origin) return window.location.origin.replace(/\/+$/, '');
   }
 
-  const defaultHost = ['portal', 'clinicez', 'ph'].join('.');
-  return `https://${defaultHost}`;
+  return '';
+}
+
+/**
+ * Resolves the clinic web app origin from explicit setting, active browser origin, or configured subdomain + apex domain.
+ * Returns `''` when unconfigured.
+ */
+export function getClinicWebBaseUrl(): string {
+  const configured = getSetting('EXPO_PUBLIC_CLINIC_WEB_URL');
+  if (configured) return configured.replace(/\/+$/, '');
+
+  const origin = pageOrigin();
+  if (origin) return origin.replace(/\/+$/, '');
+
+  const baseDomain = getBaseDomain();
+  const serviceSubdomain = getServiceSubdomain();
+  if (baseDomain && serviceSubdomain) {
+    return `https://${serviceSubdomain}.${baseDomain}`;
+  }
+
+  return '';
 }
 
 /** Whether real-time clinic communications (chat drawer) is enabled for this deployment. Defaults to true. */

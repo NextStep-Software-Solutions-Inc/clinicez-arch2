@@ -30,7 +30,7 @@ on:
 
 env:
   EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-  EAS_PROJECT_ID: ${{ secrets.EAS_PROJECT_ID_CLINIC_APP || '031bb39b-fac2-413c-8e6b-a777f9acabdf' }}
+  EAS_PROJECT_ID: ${{ secrets.EAS_PROJECT_ID_CLINIC_APP || secrets.EAS_PROJECT_ID }}
 
 jobs:
   eas-build:
@@ -76,6 +76,10 @@ jobs:
           APP_BRANCH: ${{ github.ref_name }}
           APP_VARIANT: ${{ inputs.profile == 'development-device' && 'development' || inputs.profile }}
         run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::Clinic App EAS build blocked: EXPO_TOKEN secret is not set."
+            exit 1
+          fi
           eas build \
             --profile ${{ inputs.profile }} \
             --platform ${{ inputs.platform }} \

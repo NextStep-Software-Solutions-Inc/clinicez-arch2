@@ -136,6 +136,7 @@ import {
   PatientLinkRequestDto,
 } from '../../services/clinicService';
 
+import { resolveAgainstOrigin } from '@shared/safe';
 import { offlineSyncService } from '../../services/offlineSyncService';
 import { getSetting } from '../../services/runtimeConfig';
 import { shouldQueueOffline } from '../../services/outboxPolicy';
@@ -1747,7 +1748,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       contentType: pickedExternalFile.mimeType,
       fileName: pickedExternalFile.name,
       notes: externalNotes.trim() || undefined,
-      documentUrl: [getSetting('EXPO_PUBLIC_STORAGE_PUBLIC_URL'), 'external-labs', 'lab-result.pdf'].filter(Boolean).join('/'),
+      documentUrl: resolveAgainstOrigin('external-labs/lab-result.pdf', getSetting('EXPO_PUBLIC_STORAGE_PUBLIC_URL') ?? ''),
       uploadedBy: currentName || undefined
     });
     setAttaching(false);

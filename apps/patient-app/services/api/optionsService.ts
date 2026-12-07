@@ -1,9 +1,10 @@
 import axios from 'axios';
-import { ensureApiPrefix } from '@shared/safe';
+import { joinApiUrl } from '@shared/safe';
 import type { EhrOptionDescriptor } from '@shared/safe';
+import { getApiBaseUrl } from '../config/appConfig';
 import { storage } from '../../utils/storage';
 
-const BASE_URL = ensureApiPrefix(process.env.EXPO_PUBLIC_API_URL ?? '');
+const API_BASE = getApiBaseUrl();
 
 interface CachedOptionSet {
   version: string;
@@ -38,8 +39,8 @@ export const optionsService = {
     }
 
     try {
-      if (BASE_URL) {
-        const url = `${BASE_URL}/options/${optionSet}`;
+      if (API_BASE) {
+        const url = joinApiUrl(API_BASE, `/options/${optionSet}`);
         const response = await axios.get(url, {
           headers,
           validateStatus: (status) => status === 200 || status === 304,

@@ -1,3 +1,5 @@
+import { resolveAgainstOrigin } from '@shared/safe';
+
 /**
  * Pure helpers for the server (API) address. No React Native imports so they are unit-testable with `bun test`.
  */
@@ -50,7 +52,7 @@ export async function probeServer(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetchImpl(`${serverUrl.replace(/\/+$/, '')}/health`, {
+    const response = await fetchImpl(resolveAgainstOrigin('/health', serverUrl), {
       method: 'GET',
       headers: { Accept: 'application/json, text/plain' },
       signal: controller.signal,

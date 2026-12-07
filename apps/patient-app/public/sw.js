@@ -69,13 +69,15 @@ self.addEventListener('fetch', (event) => {
   }
 
   // 3. STRICT PHI & AUTH BYPASS:
-  // Never intercept or cache API calls, SSE streams, Clerk auth, or backend servers
-  const isApiRoute = url.pathname.startsWith('/api/') || 
-                     url.pathname.includes('/api/v1/') || 
-                     url.pathname.includes('/stream') ||
-                     url.hostname.includes('clerk') ||
-                     url.hostname.includes('patient-api') ||
-                     url.hostname.includes('clinic-api');
+  // Never intercept or cache cross-origin calls, API routes, SSE streams, Clerk auth, or backend servers
+  const isApiRoute =
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.includes('/api/v1/') ||
+    url.pathname.includes('/stream') ||
+    url.hostname.includes('clerk') ||
+    url.hostname.includes('patient-api') ||
+    url.hostname.includes('clinic-api');
 
   if (isApiRoute) {
     return;

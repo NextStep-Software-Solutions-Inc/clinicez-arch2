@@ -31,6 +31,7 @@ import ClinicNotificationCenterModal from '../components/notifications/ClinicNot
 import TeleconsultWaitingRoomModal from '../components/teleconsult/TeleconsultWaitingRoomModal';
 import { ClinicNotificationsProvider } from '../context/ClinicNotificationsContext';
 import { useClinicNotifications } from '../hooks/useClinicNotifications';
+import { getLinkingPrefixes } from '../utils/appSchemes';
 
 /**
  * Bottom tab bar for phones only. Workstation widths use the sidebar instead.
@@ -306,7 +307,7 @@ declare global {
 export const linkingOptions = {
   enabled: 'auto' as const,
   prefixes: [
-    'clinicez://',
+    ...getLinkingPrefixes(),
     ...(typeof window !== 'undefined' && window.location?.origin
       ? [`${window.location.origin}/`, window.location.origin]
       : []),

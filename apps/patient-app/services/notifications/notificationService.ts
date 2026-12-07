@@ -12,9 +12,9 @@ import {
   emitInAppNotificationBanner,
   NEW_REMOTE_NOTIFICATIONS_EVENT,
 } from './notificationRouting';
+import { getEasProjectId } from '../config/appConfig';
 
 const PUSH_TOKEN_KEY = 'push_token';
-const FALLBACK_EAS_PROJECT_ID = 'b73e0d31-2001-40df-b1a1-0482faebb5b1';
 export const NOTIFICATIONS_CHANGED_EVENT = 'notifications-changed';
 
 if (Platform.OS !== 'web' && typeof ExpoNotifications?.setNotificationHandler === 'function') {
@@ -74,7 +74,7 @@ function resolveEasProjectId(): string {
   } catch {
     // Fallback below
   }
-  return process.env.EXPO_PUBLIC_EAS_PROJECT_ID?.trim() || FALLBACK_EAS_PROJECT_ID;
+  return getEasProjectId();
 }
 
 export async function ensureAndroidNotificationChannels(): Promise<void> {

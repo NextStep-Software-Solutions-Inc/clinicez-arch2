@@ -73,6 +73,9 @@ jobs:
       - name: Design token check
         run: node apps/patient-app/scripts/check-tokens.mjs --strict
 
+      - name: Host and link gate
+        run: bun run --cwd apps/patient-app lint:hosts
+
       - name: Test design tokens
         run: bun test packages/design-tokens/src/tokens.test.ts
 
@@ -125,6 +128,10 @@ jobs:
           APP_BRANCH: ${{ github.ref_name }}
           APP_VARIANT: ${{ inputs.profile == 'development-device' && 'development' || inputs.profile }}
         run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::Patient App EAS build blocked: EXPO_TOKEN secret is not set."
+            exit 1
+          fi
           eas build \
             --profile ${{ inputs.profile }} \
             --platform ${{ inputs.platform }} \

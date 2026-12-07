@@ -136,12 +136,74 @@ export const publicRoutes = {
 
   /**
    * Generates mobile app deep link for clinic join intake:
-   * - clinicez://join
-   * - clinicez://join?code=...
+   * - <scheme>://join
+   * - <scheme>://join?code=...
    */
-  mobileJoinDeepLink(code?: string | null): string {
+  mobileJoinDeepLink(code?: string | null, options?: { scheme?: string | null }): string {
+    const scheme = options?.scheme?.trim().replace(/:\/\/*$/, '') || 'clinicez';
     const trimmed = code?.trim();
-    return trimmed ? `clinicez://join?code=${encodeURIComponent(trimmed)}` : 'clinicez://join';
+    return trimmed ? `${scheme}://join?code=${encodeURIComponent(trimmed)}` : `${scheme}://join`;
+  },
+
+  /**
+   * Generates canonical privacy policy URL on a configured portal origin.
+   * Returns empty string when no origin is configured.
+   */
+  privacyPolicy(origin?: string | null): string {
+    const base = cleanBaseUrl(origin);
+    return base ? `${base}/privacy` : '';
+  },
+
+  /**
+   * Generates canonical terms of service URL on a configured portal origin.
+   * Returns empty string when no origin is configured.
+   */
+  termsOfService(origin?: string | null): string {
+    const base = cleanBaseUrl(origin);
+    return base ? `${base}/terms` : '';
+  },
+
+  /**
+   * Generates canonical staff invitation URL:
+   * - /invitations/{token}
+   * - <origin>/invitations/{token}
+   */
+  staffInvitation(token: string, options?: { origin?: string | null }): string {
+    if (!token?.trim()) {
+      throw new Error('token is required');
+    }
+    const base = cleanBaseUrl(options?.origin);
+    return `${base}/invitations/${encodeURIComponent(token.trim())}`;
+  },
+
+  /**
+   * Generates canonical public Cloud Waiting Area TV display URL:
+   * - <origin>/queue-display/{tenantSlug}/{facilitySlug}[?pin=...]
+   */
+  queueDisplay(
+    tenantSlug: string,
+    facilitySlug: string,
+    options?: { origin?: string | null; pin?: string | null }
+  ): string {
+    if (!tenantSlug?.trim() || !facilitySlug?.trim()) {
+      throw new Error('tenantSlug and facilitySlug are required');
+    }
+    const base = cleanBaseUrl(options?.origin);
+    const route = `${base}/queue-display/${encodeURIComponent(tenantSlug.trim())}/${encodeURIComponent(facilitySlug.trim())}`;
+    const pin = options?.pin?.trim();
+    if (!pin) return route;
+    const params = new URLSearchParams({ pin });
+    return `${route}?${params.toString()}`;
+  },
+
+  /**
+   * Generates local LAN Waiting Area TV hash route:
+   * - /#/queue-display
+   * - <origin>/#/queue-display
+   */
+  localQueueDisplay(options?: { origin?: string | null }): string {
+    const base = cleanBaseUrl(options?.origin);
+    return base ? `${base}/#/queue-display` : '/#/queue-display';
   },
 
   /**

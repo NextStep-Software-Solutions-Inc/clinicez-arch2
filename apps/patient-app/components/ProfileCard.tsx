@@ -3,6 +3,7 @@ import { View, Image, Pressable, StyleSheet, ActivityIndicator } from 'react-nat
 import { useUser } from '@clerk/expo';
 import * as ImagePicker from 'expo-image-picker';
 import { File, Paths } from 'expo-file-system';
+import { appendQueryParams } from '@shared/safe';
 import ThemedText from './ui/ThemedText';
 import { AppIcon } from './ui/Icon';
 import { dialog } from '@utils/dialog';
@@ -62,7 +63,7 @@ export default function ProfileCard() {
     (async () => {
       const info = avatarFile.info();
       if (info.exists) {
-        setLocalUri(avatarFile.uri + '?t=' + info.modificationTime);
+        setLocalUri(appendQueryParams(avatarFile.uri, { t: info.modificationTime }));
       }
     })();
   }, []);
@@ -130,7 +131,9 @@ export default function ProfileCard() {
       avatarFile.exists && avatarFile.delete();
       await new File(pickedUri).copy(avatarFile);
       const info = avatarFile.info();
-      setLocalUri(avatarFile.uri + '?t=' + (info.exists ? info.modificationTime : Date.now()));
+      setLocalUri(
+        appendQueryParams(avatarFile.uri, { t: info.exists ? info.modificationTime : Date.now() }),
+      );
 
       // 2. Upload to Clerk
       await user?.setProfileImage({ file: avatarFile });

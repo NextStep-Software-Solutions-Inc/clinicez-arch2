@@ -41,6 +41,7 @@ import { OfflineAlertProvider } from 'contexts/OfflineAlertContext';
 import { useIsLocked, useIsMainReady, useResolvedNavAccess } from 'hooks/useNavState';
 import SessionExpiredBanner from 'components/auth/SessionExpiredBanner';
 import LoadingScreen from './navigation/screens/Loading.screen';
+import { getApiBaseUrl, getClerkPublishableKey } from './services/config/appConfig';
 import LockScreen from './navigation/screens/Lock.screen';
 import UnlockScreen from './navigation/screens/Unlock.screen';
 import * as ExpoNotifications from 'expo-notifications';
@@ -141,7 +142,7 @@ if (Platform.OS === 'web' && typeof window !== 'undefined') {
   }
 }
 
-const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY!;
+const publishableKey = getClerkPublishableKey();
 
 function LockOverlay({ backgroundColor }: { backgroundColor: ColorValue }) {
   const isLocked = useIsLocked();
@@ -310,7 +311,7 @@ function AppWithTheme() {
             <OfflineAlertProvider>
               <PrivacyProvider>
                 <CommsProvider
-                  baseUrl={process.env.EXPO_PUBLIC_API_URL ?? ''}
+                  baseUrl={getApiBaseUrl()}
                   getCommsTicket={getCommsTicket}
                   tenantId="patient-home"
                   facilityId="patient-portal"
