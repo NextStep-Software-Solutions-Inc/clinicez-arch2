@@ -67,4 +67,12 @@ describe('Clinical Records & Trends editorial restyle invariants', () => {
       expect(src).not.toContain('name="chevronRight"');
     }
   });
+
+  test('VitalSigns spans Log Vitals footer button across native mobile and compact web', () => {
+    const src = read('navigation/screens/profile/VitalSigns.screen.tsx');
+    expect(src).toContain("const spanFooterButton = Platform.OS !== 'web' || isCompact");
+    expect(src).toContain('fullWidth={spanFooterButton}');
+    expect(src).toContain('style={spanFooterButton ? styles.footerBtnFull : undefined}');
+    expect(src).toMatch(/footerBtnFull:\s*\{[\s\S]*?width:\s*'100%'/);
+  });
 });

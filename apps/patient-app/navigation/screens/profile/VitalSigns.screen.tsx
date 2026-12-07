@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useRoute, type StaticScreenProps } from '@react-navigation/native';
 import Button from '@ui/Button';
 import EmptyState from '@ui/EmptyState';
@@ -83,7 +83,8 @@ export default function VitalSignsScreen(props?: VitalSignsScreenProps) {
   const patientId = usePatientId();
   const { getToken } = useAuth();
   const { colors, radii, spacing } = useAppTheme();
-  const { isDesktop } = useBreakpoint();
+  const { isCompact, isDesktop } = useBreakpoint();
+  const spanFooterButton = Platform.OS !== 'web' || isCompact;
 
   const {
     isLoading,
@@ -174,12 +175,11 @@ export default function VitalSignsScreen(props?: VitalSignsScreenProps) {
     !isLoading && !error ? (
       <View
         style={[
-          styles.footerRow,
-          isDesktop ? styles.footerRowDesktop : styles.footerRowCompact,
+          spanFooterButton ? styles.footerRowCompact : styles.footerRowDesktop,
           { gap: spacing.md },
         ]}
       >
-        {isDesktop ? (
+        {!spanFooterButton ? (
           <View style={styles.footerSummary}>
             <ThemedText variant="body" color="text" style={editorialType.rowTitle}>
               {allReadings.length === 0
@@ -196,7 +196,8 @@ export default function VitalSignsScreen(props?: VitalSignsScreenProps) {
           variant="primary"
           size="md"
           shape="pill"
-          fullWidth={!isDesktop}
+          fullWidth={spanFooterButton}
+          style={spanFooterButton ? styles.footerBtnFull : undefined}
           onPress={() => setLogModalVisible(true)}
         />
       </View>
@@ -366,16 +367,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   viewTab: {},
-  footerRow: {
+  footerRowDesktop: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     width: '100%',
   },
-  footerRowDesktop: {
-    justifyContent: 'space-between',
-  },
   footerRowCompact: {
-    justifyContent: 'center',
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    width: '100%',
+  },
+  footerBtnFull: {
+    width: '100%',
+    alignSelf: 'stretch',
   },
   footerSummary: {
     flex: 1,
