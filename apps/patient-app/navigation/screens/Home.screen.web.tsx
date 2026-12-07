@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useHomeDashboard } from '../../hooks/useHomeDashboard';
 import { AppIcon } from '../../components/ui/Icon';
 import { SkeletonCard } from '../../components/ui/Skeleton';
@@ -21,7 +21,8 @@ import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 
 export default function HomeScreenWeb() {
   const { colors, typography, radii, spacing } = useClinicalEmpathyTheme();
-  const { isDesktop, isWorkstation } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isDesktop, isWorkstation } = layout;
   const scrollY = useRef(new Animated.Value(0)).current;
 
   const {
@@ -68,8 +69,8 @@ export default function HomeScreenWeb() {
         showBrand={!isWorkstation}
         alwaysShowTitle={isWorkstation}
         showAccountActions={!isWorkstation}
-        maxContentWidth={isWorkstation ? 1120 : undefined}
-        horizontalPadding={isDesktop ? spacing.xl : spacing.lg}
+        maxContentWidth={isWorkstation ? SCREEN_MAX_WIDTH.content : undefined}
+        horizontalPadding={layout.horizontalPadding}
         centerSlot={
           isWorkstation ? (
             <HomeSearchBar
@@ -94,9 +95,9 @@ export default function HomeScreenWeb() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
-            paddingTop: isWorkstation ? spacing.md : spacing.xs,
-            paddingBottom: isOnline ? 40 : 88,
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: layout.headerBelowTopPadding,
+            paddingBottom: layout.getTabBottomPadding(0, { isOnline }),
             gap: spacing.lg,
           },
         ]}
@@ -290,7 +291,7 @@ const styles = StyleSheet.create({
   } as any,
   maxContainer: {
     width: '100%',
-    maxWidth: 1120,
+    maxWidth: SCREEN_MAX_WIDTH.content,
     minWidth: 0,
   },
   desktopGrid: {

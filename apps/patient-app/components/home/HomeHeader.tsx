@@ -5,6 +5,7 @@ import BackButton from '../ui/BackButton';
 import { AppIcon } from '../ui/Icon';
 import { buildWebTooltipProps } from '../ui/textUtils';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import { useScreenLayout } from '../../hooks/useScreenLayout';
 import {
   extractInitials,
   HEADER_REVEAL_SCROLL_END,
@@ -59,6 +60,7 @@ function HomeHeaderComponent({
   onAvatarPress,
 }: HomeHeaderProps) {
   const { colors, typography, radii, spacing } = useClinicalEmpathyTheme();
+  const layout = useScreenLayout();
 
   const titleOpacity = useMemo(
     () =>
@@ -89,7 +91,7 @@ function HomeHeaderComponent({
         styles.wrapper,
         {
           backgroundColor: colors.canvas,
-          paddingHorizontal: horizontalPadding ?? spacing.lg,
+          paddingHorizontal: horizontalPadding ?? layout.horizontalPadding,
           paddingVertical: alwaysShowTitle ? spacing.sm + spacing.xxs : spacing.sm,
         },
       ]}

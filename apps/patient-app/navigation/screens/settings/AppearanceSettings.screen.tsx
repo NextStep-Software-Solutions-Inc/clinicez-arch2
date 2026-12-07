@@ -2,6 +2,7 @@ import React from 'react';
 import { ScrollView } from 'react-native';
 import { useAppearance, ThemePreference } from '../../../contexts/AppearanceContext';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
 
 const THEME_OPTIONS: Array<{ label: string; value: ThemePreference; subtitle: string }> = [
@@ -12,14 +13,17 @@ const THEME_OPTIONS: Array<{ label: string; value: ThemePreference; subtitle: st
 
 export default function AppearanceSettingsScreen() {
   const { themePreference, setThemePreference } = useAppearance();
-  const { spacing, sizes } = useAppTheme();
+  useAppTheme();
+  const layout = useScreenLayout();
 
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{
-        padding: spacing.lg,
-        maxWidth: sizes.formMaxWidth,
+        paddingHorizontal: layout.horizontalPadding,
+        paddingTop: layout.pageTopPadding,
+        paddingBottom: layout.pageBottomPadding,
+        maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
         alignSelf: 'center',
         width: '100%',
       }}

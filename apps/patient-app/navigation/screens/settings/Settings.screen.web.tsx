@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useUser } from '@clerk/expo';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useAppearance } from '../../../contexts/AppearanceContext';
 import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
@@ -18,7 +19,8 @@ const THEME_LABELS: Record<string, string> = {
 
 export default function SettingsScreenWeb() {
   const navigation = useNavigation<any>();
-  const { colors, spacing, sizes } = useAppTheme();
+  const { colors } = useAppTheme();
+  const layout = useScreenLayout();
   const { user, isLoaded: isUserLoaded } = useUser();
   const { logout, hasPIN } = useAuth();
   const { themePreference } = useAppearance();
@@ -52,8 +54,10 @@ export default function SettingsScreenWeb() {
       contentContainerStyle={[
         styles.container,
         {
-          padding: spacing.xl,
-          maxWidth: sizes.formMaxWidth,
+          paddingHorizontal: layout.horizontalPadding,
+          paddingTop: layout.pageTopPadding,
+          paddingBottom: layout.pageBottomPadding,
+          maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
           alignSelf: 'center',
           width: '100%',
         },

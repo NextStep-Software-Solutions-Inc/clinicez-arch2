@@ -10,7 +10,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import type HomeHeaderType from './HomeHeader';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAppTheme } from '../../contexts/ThemeContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useResolvedAvatarUri } from '../../hooks/useResolvedAvatarUri';
 import { db } from '../../db/index';
 import { patients } from '../../db/schema/patients';
@@ -41,8 +41,8 @@ function TabHomeHeaderComponent({
   showBackButton = false,
   onBackPress,
 }: TabHomeHeaderProps) {
-  const { spacing } = useAppTheme();
-  const { isWorkstation } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isWorkstation } = layout;
   const navigation = useNavigation<any>();
   const { internalPatientId: patientId, getToken } = useAuth();
 
@@ -169,7 +169,8 @@ function TabHomeHeaderComponent({
       showBackButton={showBackButton}
       onBackPress={onBackPress}
       alwaysShowTitle={false}
-      horizontalPadding={spacing.lg}
+      maxContentWidth={isWorkstation ? SCREEN_MAX_WIDTH.content : undefined}
+      horizontalPadding={layout.horizontalPadding}
       onBrandPress={navigateToHome}
       onNotificationsPress={() => navigateToMainRoute('NotificationScreen')}
       onAvatarPress={() => navigateToMainRoute('ProfileScreen')}

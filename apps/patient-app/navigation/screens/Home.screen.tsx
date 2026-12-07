@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useContentInsets } from '../../hooks/useContentInsets';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useHomeDashboard } from '../../hooks/useHomeDashboard';
 import { AppIcon } from '../../components/ui/Icon';
 import { SkeletonCard } from '../../components/ui/Skeleton';
@@ -31,7 +31,8 @@ import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 export default function HomeScreen() {
   const { colors, typography, radii, spacing } = useClinicalEmpathyTheme();
   const contentInsets = useContentInsets();
-  const { isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isDesktop } = layout;
   const scrollY = useRef(new Animated.Value(0)).current;
 
   const {
@@ -79,8 +80,8 @@ export default function HomeScreen() {
         avatarUrl={resolvedAvatarUrl}
         unreadCount={effectiveUnreadCount}
         alwaysShowTitle={isDesktop}
-        maxContentWidth={isDesktop ? 1120 : undefined}
-        horizontalPadding={isDesktop ? spacing.xl : spacing.lg}
+        maxContentWidth={isDesktop ? SCREEN_MAX_WIDTH.content : undefined}
+        horizontalPadding={layout.horizontalPadding}
         onNotificationsPress={() => navigateToMainRoute('NotificationScreen')}
         onAvatarPress={() => navigateToMainRoute('ProfileScreen')}
       />
@@ -103,9 +104,9 @@ export default function HomeScreen() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
-            paddingTop: spacing.xs,
-            paddingBottom: Math.max(contentInsets.bottom, 24) + (isOnline ? 28 : 76),
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: layout.headerBelowTopPadding,
+            paddingBottom: layout.getTabBottomPadding(contentInsets.bottom, { isOnline }),
             gap: spacing.lg,
           },
         ]}
@@ -289,7 +290,7 @@ const styles = StyleSheet.create({
   },
   maxContainer: {
     width: '100%',
-    maxWidth: 1120,
+    maxWidth: SCREEN_MAX_WIDTH.content,
     alignSelf: 'center',
   },
   desktopGrid: {

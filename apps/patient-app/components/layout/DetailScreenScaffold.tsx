@@ -16,7 +16,7 @@ import type CollapsibleHeaderType from '../ui/CollapsibleHeader';
 import type { DetailAmbientBackdrop as DetailAmbientBackdropType } from '../discovery/DetailUiParts';
 import { LiveHomeOfflinePillBanner } from '../home/HomeOfflinePillBanner';
 import { useAppTheme } from '../../contexts/ThemeContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 
 const Animated = (RN as unknown as { Animated?: typeof AnimatedType }).Animated;
 const KeyboardAvoidingView = (RN as unknown as { KeyboardAvoidingView?: typeof RN.KeyboardAvoidingView })
@@ -42,8 +42,6 @@ export interface DetailScreenScaffoldProps {
   children: React.ReactNode;
 }
 
-const DETAIL_HEADER_OFFSET = 64;
-
 /**
  * Shared Clinical Empathy scaffold for pushed detail/form sub-screens across
  * iOS, Android, and Web: seamless overlay CollapsibleHeader, soft top ambient wash,
@@ -56,7 +54,7 @@ export default function DetailScreenScaffold({
   alwaysShowHeaderTitle = false,
   headerRight,
   showAmbientBackdrop = true,
-  maxWidth = 820,
+  maxWidth = SCREEN_MAX_WIDTH.detail,
   footer,
   footerMaxWidth,
   refreshing = false,
@@ -68,7 +66,7 @@ export default function DetailScreenScaffold({
   children,
 }: DetailScreenScaffoldProps) {
   const { colors, spacing } = useAppTheme();
-  const { isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const SafeAnimatedValue = Animated?.Value;
@@ -81,7 +79,7 @@ export default function DetailScreenScaffold({
   const isWeb = Platform.OS === 'web';
   const RootWrapper = isWeb || !SafeAreaView ? View : SafeAreaView;
   const rootProps = isWeb || !SafeAreaView ? {} : { edges: [] as const };
-  const horizontalPadding = isDesktop ? spacing.xl : spacing.lg;
+  const horizontalPadding = layout.horizontalPadding;
   const ScrollContainer: any = Animated?.ScrollView ?? ScrollView;
   const hasNativeAnimated = Boolean(
     (Animated as unknown as { View?: unknown } | undefined)?.View &&
@@ -147,10 +145,10 @@ export default function DetailScreenScaffold({
         styles.scrollContent,
         {
           paddingHorizontal: horizontalPadding,
-          paddingTop: insets.top + DETAIL_HEADER_OFFSET + spacing.sm,
+          paddingTop: layout.overlayHeaderTopPadding,
           paddingBottom: footer
-            ? spacing.xl + contentPaddingBottomExtra
-            : Math.max(insets.bottom, spacing.lg) + contentPaddingBottomExtra,
+            ? layout.stickyFooterScrollBottomPadding + contentPaddingBottomExtra
+            : layout.pageBottomPadding + contentPaddingBottomExtra,
         },
       ]}
     >
@@ -167,9 +165,7 @@ export default function DetailScreenScaffold({
           backgroundColor: colors.background,
           borderTopWidth: StyleSheet.hairlineWidth,
           borderTopColor: colors.borderLight,
-          paddingHorizontal: horizontalPadding,
-          paddingTop: spacing.md,
-          paddingBottom: Math.max(insets.bottom, spacing.md),
+          ...layout.stickyFooterBarPadding,
         },
       ]}
     >

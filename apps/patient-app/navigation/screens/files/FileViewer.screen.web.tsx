@@ -32,9 +32,11 @@ import type { FilesScreenProps } from './navigationTypes';
 import FileDetailsModal from '../../../components/files/FileDetailsModal';
 import { dialog } from '@utils/dialog';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { useScreenLayout } from '../../../hooks/useScreenLayout';
 
 export default function FileViewerScreenWeb({ route }: FilesScreenProps<'FileViewerScreen'>) {
   const { colors, spacing, radii, sizes, shadows } = useAppTheme();
+  const layout = useScreenLayout();
   const navigation = useNavigation<any>();
   const patientId = usePatientId();
   const { getToken, isLoaded } = useClerkAuth();
@@ -273,7 +275,7 @@ export default function FileViewerScreenWeb({ route }: FilesScreenProps<'FileVie
 
   if (error) {
     return (
-      <View style={[styles.center, { backgroundColor: colors.background, padding: spacing.xl, gap: spacing.lg }]}>
+      <View style={[styles.center, { backgroundColor: colors.background, paddingHorizontal: layout.horizontalPadding, paddingVertical: spacing.xl, gap: spacing.lg }]}>
         <AppIcon name="alert" size={sizes.avatarMd} color="emergency" />
         <ThemedText variant="h3">Unable to open preview</ThemedText>
         <ThemedText variant="body" color="textMuted" style={[styles.textCenter, { maxWidth: 500 }]}>
@@ -329,7 +331,7 @@ export default function FileViewerScreenWeb({ route }: FilesScreenProps<'FileVie
             })}
           </View>
         ) : (
-          <View style={[styles.center, { padding: spacing.xl }]}>
+          <View style={[styles.center, { paddingHorizontal: layout.horizontalPadding, paddingVertical: spacing.xl }]}>
             <Card
               padding="lg"
               elevation="md"

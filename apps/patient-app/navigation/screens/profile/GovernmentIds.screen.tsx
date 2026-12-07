@@ -16,6 +16,7 @@ import ThemedText from '@ui/ThemedText';
 import Badge from '@ui/Badge';
 import Screen from 'components/layout/Screen';
 import { useAppTheme } from 'contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import { randomUUID } from 'expo-crypto';
 import { usePatientId } from 'hooks/usePatientId';
 import { useAuth } from 'contexts/AuthContext';
@@ -135,6 +136,7 @@ export default function GovernmentIdsScreen() {
   const { getToken } = useAuth();
   const navigation = useNavigation();
   const { colors, spacing, radii } = useAppTheme();
+  const layout = useScreenLayout();
   const headerHeight = useSafeHeaderHeight();
   const [saving, setSaving] = useState(false);
   const [modal, setModal] = useState<'philhealth' | 'disability' | 'hmoPlan' | 'sponsorRel' | null>(null);
@@ -323,7 +325,7 @@ export default function GovernmentIdsScreen() {
   });
 
   return (
-    <Screen width="form" scroll={false} padded={false}>
+    <Screen width="full" scroll={false} padded={false}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -334,7 +336,17 @@ export default function GovernmentIdsScreen() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-          contentContainerStyle={[styles.content, { padding: spacing.lg, paddingBottom: spacing['4xl'] }]}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              paddingTop: layout.pageTopPadding,
+              paddingBottom: layout.stickyFooterScrollBottomPadding + spacing.xl,
+              maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
         >
           <ProfileSectionHeader title="PhilHealth" />
           <Controller control={control} name="philhealthId" render={({ field }) => (

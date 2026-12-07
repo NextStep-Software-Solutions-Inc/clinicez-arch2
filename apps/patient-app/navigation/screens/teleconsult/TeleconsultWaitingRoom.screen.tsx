@@ -28,7 +28,7 @@ import {
 import BackButton from '../../../components/ui/BackButton';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useClinicalEmpathyTheme } from '../../../constants/clinicalEmpathy';
-import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useUser } from '@clerk/expo';
 import { dialog } from '../../../utils/dialog';
@@ -98,7 +98,8 @@ type Props = StaticScreenProps<{
 export default function TeleconsultWaitingRoomScreen({ route }: Props) {
   const { colors, spacing, radii } = useAppTheme();
   const empathy = useClinicalEmpathyTheme();
-  const { isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isDesktop } = layout;
   const navigation = useNavigation<any>();
   const { user } = useUser();
   const { getToken } = useAuth();
@@ -640,7 +641,7 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
         style={[
           styles.topOverlayWrap,
           {
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.md,
+            paddingHorizontal: layout.horizontalPadding,
             paddingTop: isDesktop ? spacing.lg : spacing.sm,
           },
         ]}
@@ -775,7 +776,7 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
         style={[
           styles.bottomOverlayWrap,
           {
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.md,
+            paddingHorizontal: layout.horizontalPadding,
             paddingBottom: isDesktop ? spacing.lg : spacing.md,
             gap: spacing.md,
           },

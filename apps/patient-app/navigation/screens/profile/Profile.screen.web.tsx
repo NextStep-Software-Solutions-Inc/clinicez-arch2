@@ -36,7 +36,7 @@ import { SettingsSection, SettingsRow } from '@ui/SettingsItem';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { useAuth } from 'contexts/AuthContext';
 import { useOfflineAlert } from 'contexts/OfflineAlertContext';
-import { useBreakpoint } from 'hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import { syncFullProfile } from 'services/api/syncService';
 import { loadPatientSex, type PatientSexLookupResult } from 'services/profile/patientSex';
 import { useProfileSync } from 'hooks/useProfileSync';
@@ -148,7 +148,7 @@ export default function ProfileScreenWeb() {
   const { internalPatientId, getToken, isSessionExpired, startReauth } = useAuth();
   const { showOfflineAlert } = useOfflineAlert();
   const { colors, spacing, sizes } = useAppTheme();
-  const { isCompact } = useBreakpoint();
+  const layout = useScreenLayout();
 
   const [counts, setCounts] = useState<Counts | null>(null);
   const [patientSex, setPatientSex] = useState<PatientSexLookupResult>({ sex: null, loaded: false });
@@ -238,8 +238,9 @@ export default function ProfileScreenWeb() {
       contentContainerStyle={[
         styles.scrollContent,
         {
-          padding: isCompact ? spacing.lg : spacing['2xl'],
-          paddingBottom: spacing['4xl'],
+          paddingHorizontal: layout.horizontalPadding,
+          paddingTop: layout.pageTopPadding,
+          paddingBottom: layout.pageBottomPadding,
         },
       ]}
       showsVerticalScrollIndicator={false}
@@ -252,7 +253,7 @@ export default function ProfileScreenWeb() {
         />
       }
     >
-      <View style={[styles.container, { maxWidth: sizes.contentMaxWidth }]}>
+      <View style={[styles.container, { maxWidth: SCREEN_MAX_WIDTH.content }]}>
         <ProfileCard />
 
         <SettingsSection title="About You">

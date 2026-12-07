@@ -16,7 +16,7 @@ import { Divider } from '@ui/Primitives';
 import { ActiveSearchBanner, SearchModal } from '@ui/SearchModal';
 import Screen from '../../../components/layout/Screen';
 import { usePatientId } from 'hooks/usePatientId';
-import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useRegisterHeaderSearch } from '../../../contexts/HeaderSearchContext';
 import {
   FileBrowserFile,
@@ -78,7 +78,8 @@ export default function FilesScreenWeb({ route }: FilesScreenProps<'FilesBrowser
   const navigation = useNavigation<any>();
   const patientId = usePatientId();
   const { getToken } = useClerkAuth();
-  const { isDesktop, isCompact } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isDesktop, isCompact } = layout;
 
   const [query, setQuery] = useState('');
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
@@ -296,8 +297,9 @@ export default function FilesScreenWeb({ route }: FilesScreenProps<'FilesBrowser
           style={[
             styles.container,
             {
-              padding: isCompact ? spacing.md : spacing['2xl'],
-              paddingBottom: spacing['4xl'],
+              paddingHorizontal: layout.horizontalPadding,
+              paddingTop: layout.pageTopPadding,
+              paddingBottom: layout.pageBottomPadding,
               backgroundColor: isDraggingOver ? colors.surfaceHighlight : colors.background,
             },
           ]}
@@ -702,7 +704,7 @@ const styles = StyleSheet.create({
   },
   layoutWrapper: {
     width: '100%',
-    maxWidth: 1400,
+    maxWidth: SCREEN_MAX_WIDTH.content,
     marginHorizontal: 'auto',
   },
   layoutRow: {

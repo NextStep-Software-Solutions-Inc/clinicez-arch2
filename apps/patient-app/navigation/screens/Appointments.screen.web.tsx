@@ -36,7 +36,7 @@ import EmptyAppointmentsView, {
 import { useNotificationContext } from '../../contexts/NotificationContext';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useRegisterHeaderSearch } from '../../contexts/HeaderSearchContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useNetworkOnline } from '../../hooks/useNetworkOnline';
 import { usePatientId } from '../../hooks/usePatientId';
 import { db } from '../../db/index';
@@ -101,7 +101,8 @@ export default function AppointmentsScreenWeb() {
   const { user } = useUser();
   const { unreadCount } = useNotificationContext();
   const { isOnline } = useNetworkOnline();
-  const { isDesktop, isWorkstation } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isWorkstation } = layout;
 
   const scrollY = useRef(new Animated.Value(0)).current;
 
@@ -479,7 +480,7 @@ export default function AppointmentsScreenWeb() {
           showBrand={!isWorkstation}
           alwaysShowTitle={false}
           showAccountActions={!isWorkstation}
-          horizontalPadding={spacing.lg}
+          horizontalPadding={layout.horizontalPadding}
           onBrandPress={() => navigateToTab('HomeScreen')}
           onNotificationsPress={() => navigateToMainRoute('NotificationScreen')}
           onAvatarPress={() => navigateToMainRoute('ProfileScreen')}
@@ -504,15 +505,9 @@ export default function AppointmentsScreenWeb() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
-            paddingTop: isWorkstation ? spacing.xl : spacing.xs,
-            paddingBottom: !isWorkstation
-              ? isOnline
-                ? 84
-                : 132
-              : isOnline
-                ? 40
-                : 88,
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: isWorkstation ? layout.pageTopPadding : layout.headerBelowTopPadding,
+            paddingBottom: layout.getTabBottomPadding(0, { isOnline }),
           },
         ]}
       >
@@ -770,7 +765,7 @@ const styles = StyleSheet.create({
   },
   maxContainer: {
     width: '100%',
-    maxWidth: 1120,
+    maxWidth: SCREEN_MAX_WIDTH.content,
   },
   compactTitleRow: {
     flexDirection: 'row',

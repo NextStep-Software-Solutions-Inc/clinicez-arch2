@@ -6,7 +6,7 @@ import Badge from '@ui/Badge';
 import { AppIcon } from '@ui/Icon';
 import Screen from 'components/layout/Screen';
 import { useAppTheme } from 'contexts/ThemeContext';
-import { useBreakpoint } from 'hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import { db } from '@db/index';
 import { prescriptions } from '@db/schema/prescriptions';
 import { eq, desc } from 'drizzle-orm';
@@ -38,7 +38,8 @@ export default function PrescriptionsScreen() {
   const patientId = usePatientId();
   const { getClinicName } = useClinicNameMap();
   const { colors, radii, spacing } = useAppTheme();
-  const { isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isDesktop } = layout;
 
   const [records, setRecords] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -169,7 +170,7 @@ export default function PrescriptionsScreen() {
   };
 
   return (
-    <Screen width="content" scroll={false} padded={false}>
+    <Screen width="full" scroll={false} padded={false}>
       {isLoading ? (
         <RecordSkeletonList count={3} />
       ) : (
@@ -181,7 +182,15 @@ export default function PrescriptionsScreen() {
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             styles.content,
-            { padding: spacing.lg, paddingBottom: spacing['4xl'], gap: spacing.md },
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              paddingTop: layout.pageTopPadding,
+              paddingBottom: layout.pageBottomPadding,
+              maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.content),
+              width: '100%',
+              alignSelf: 'center',
+              gap: spacing.md,
+            },
           ]}
           columnWrapperStyle={isDesktop ? { gap: spacing.md } : undefined}
           ListHeaderComponent={

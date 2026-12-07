@@ -39,6 +39,7 @@ import EmptyAppointmentsView, {
 import { useNotificationContext } from '../../contexts/NotificationContext';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useContentInsets } from '../../hooks/useContentInsets';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useNetworkOnline } from '../../hooks/useNetworkOnline';
 import { usePatientId } from '../../hooks/usePatientId';
 import { db } from '../../db/index';
@@ -104,6 +105,7 @@ export default function AppointmentsScreen() {
   const { unreadCount } = useNotificationContext();
   const { isOnline } = useNetworkOnline();
   const contentInsets = useContentInsets();
+  const layout = useScreenLayout();
 
   const scrollY = useRef(new Animated.Value(0)).current;
 
@@ -502,6 +504,8 @@ export default function AppointmentsScreen() {
         unreadCount={effectiveUnreadCount}
         showBrand={true}
         alwaysShowTitle={false}
+        maxContentWidth={layout.isWorkstation ? SCREEN_MAX_WIDTH.content : undefined}
+        horizontalPadding={layout.horizontalPadding}
         onBrandPress={() => navigateToTab('HomeScreen')}
         onNotificationsPress={() => navigateToMainRoute('NotificationScreen')}
         onAvatarPress={() => navigateToMainRoute('ProfileScreen')}
@@ -527,12 +531,16 @@ export default function AppointmentsScreen() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingHorizontal: spacing.lg,
-            paddingTop: spacing.xs,
-            paddingBottom: Math.max(contentInsets.bottom, 24) + (isOnline ? 28 : 76),
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop:
+              Platform.OS === 'web' && layout.isWorkstation
+                ? layout.pageTopPadding
+                : layout.headerBelowTopPadding,
+            paddingBottom: layout.getTabBottomPadding(contentInsets.bottom, { isOnline }),
           },
         ]}
       >
+        <View style={styles.maxContainer}>
         {/* Inline Title & Action Row: animates into HomeHeader when scrolled past */}
         <View style={[styles.compactTitleRow, { marginBottom: spacing.lg }]}>
           <View style={styles.titleCol}>
@@ -732,6 +740,7 @@ export default function AppointmentsScreen() {
             </View>
           )}
         </MotionTransitionStage>
+        </View>
       </Animated.ScrollView>
 
       <HomeOfflinePillBanner isOnline={isOnline} />
@@ -759,6 +768,11 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     width: '100%',
+    alignItems: 'center',
+  },
+  maxContainer: {
+    width: '100%',
+    maxWidth: SCREEN_MAX_WIDTH.content,
   },
   compactTitleRow: {
     flexDirection: 'row',

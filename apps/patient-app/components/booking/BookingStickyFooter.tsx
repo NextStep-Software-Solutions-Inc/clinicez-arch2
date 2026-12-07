@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { useScreenLayout } from '../../hooks/useScreenLayout';
 import type { DirectoryDoctorDto } from '../../services/api/homeApi';
 import Button from '../ui/Button';
 import { AppIcon } from '../ui/Icon';
@@ -78,6 +79,7 @@ function BookingStickyFooterComponent({
 }: BookingStickyFooterProps) {
   const { colors, sizes, spacing } = useAppTheme();
   const { isDesktop, width } = useBreakpoint();
+  const layout = useScreenLayout();
   const insets = useSafeAreaInsets();
   const bottomPad = Math.max(insets.bottom, spacing.md);
   const isWorkstation = isDesktop || width >= 768;
@@ -328,7 +330,7 @@ function BookingStickyFooterComponent({
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
           borderTopWidth: sizes.borderWidth,
-          paddingHorizontal: horizontalPadding ?? spacing.lg,
+          paddingHorizontal: horizontalPadding ?? layout.horizontalPadding,
           paddingTop: spacing.md,
           paddingBottom: bottomPad,
         },

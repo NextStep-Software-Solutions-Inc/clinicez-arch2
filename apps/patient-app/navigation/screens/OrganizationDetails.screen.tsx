@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, RefreshControl, StyleSheet, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useAuth as useClerkAuth } from '@clerk/expo';
 import NetInfo from '@react-native-community/netinfo';
@@ -9,6 +9,7 @@ import CollapsibleHeader from '@ui/CollapsibleHeader';
 import EmptyState from '@ui/EmptyState';
 import { Skeleton, SkeletonCard } from '@ui/Skeleton';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useOfflineAlert } from 'contexts/OfflineAlertContext';
 import { safeAwait } from '@shared/safe';
 import { usePatientId } from 'hooks/usePatientId';
@@ -21,7 +22,6 @@ import {
 import type { ConsentSelection, OrganizationDetail } from '../../services/discovery/types';
 import { dialog } from '@utils/dialog';
 import {
-  DETAIL_HEADER_OFFSET,
   DetailAmbientBackdrop,
   StickyBottomActionBar,
 } from '../../components/discovery/DetailUiParts';
@@ -35,7 +35,8 @@ import {
 
 export default function OrganizationDetailsScreen() {
   const { colors, spacing, radii } = useAppTheme();
-  const insets = useSafeAreaInsets();
+  const layout = useScreenLayout();
+  const insets = layout.insets;
   const navigation = useNavigation() as any;
   const route = useRoute() as any;
   const patientId = usePatientId();
@@ -237,9 +238,20 @@ export default function OrganizationDetailsScreen() {
           scrollY={scrollY}
           title="Organization Details"
           alwaysShowTitle
+          maxContentWidth={SCREEN_MAX_WIDTH.content}
+          horizontalPadding={layout.horizontalPadding}
           onBackPress={handleGoBack}
         />
-        <View style={{ padding: spacing.lg, gap: spacing.lg }}>
+        <View
+          style={[
+            styles.maxContainer,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              paddingTop: layout.pageTopPadding,
+              gap: spacing.lg,
+            },
+          ]}
+        >
           <Skeleton height={240} radius={radii.xl} />
           <SkeletonCard />
           <SkeletonCard />
@@ -255,9 +267,11 @@ export default function OrganizationDetailsScreen() {
           scrollY={scrollY}
           title="Organization Details"
           alwaysShowTitle
+          maxContentWidth={SCREEN_MAX_WIDTH.content}
+          horizontalPadding={layout.horizontalPadding}
           onBackPress={handleGoBack}
         />
-        <View style={styles.emptyWrap}>
+        <View style={[styles.emptyWrap, { paddingHorizontal: layout.horizontalPadding }]}>
           <EmptyState
             icon="users"
             title="Organization not found"
@@ -350,6 +364,8 @@ export default function OrganizationDetailsScreen() {
         subtitle={headerSubtitle}
         revealRange={[72, 136]}
         overlay
+        maxContentWidth={SCREEN_MAX_WIDTH.content}
+        horizontalPadding={layout.horizontalPadding}
         onBackPress={handleGoBack}
       />
 
@@ -361,13 +377,16 @@ export default function OrganizationDetailsScreen() {
         )}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{
-          position: 'relative',
-          paddingHorizontal: spacing.lg,
-          paddingTop: insets.top + DETAIL_HEADER_OFFSET + spacing.sm,
-          paddingBottom: spacing['2xl'],
-          gap: spacing.xl,
-        }}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: layout.overlayHeaderTopPadding,
+            paddingBottom: bottomBar
+              ? layout.stickyFooterScrollBottomPadding
+              : layout.pageBottomPadding,
+          },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -379,6 +398,7 @@ export default function OrganizationDetailsScreen() {
       >
         <DetailAmbientBackdrop height={insets.top + 280} />
 
+        <View style={[styles.maxContainer, { gap: spacing.xl }]}>
         <OrganizationHeroCard organization={organization} />
 
         <OrganizationPartneredClinicsSection
@@ -394,6 +414,7 @@ export default function OrganizationDetailsScreen() {
         <OrganizationRequiredSharingSection organization={organization} />
 
         <OrganizationPoliciesSection organization={organization} />
+        </View>
       </Animated.ScrollView>
 
       {bottomBar}
@@ -425,6 +446,16 @@ export default function OrganizationDetailsScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
+  },
+  scrollContent: {
+    width: '100%',
+    alignItems: 'center',
+    position: 'relative',
+  },
+  maxContainer: {
+    width: '100%',
+    maxWidth: SCREEN_MAX_WIDTH.content,
+    alignSelf: 'center',
   },
   emptyWrap: {
     flex: 1,

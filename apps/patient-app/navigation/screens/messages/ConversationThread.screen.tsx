@@ -32,7 +32,7 @@ import { editorialType } from '../../../constants/editorialTypography';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { usePrivacy } from '../../../contexts/PrivacyContext';
-import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import {
   communicationsService,
   type PatientConversationDetailDto,
@@ -92,7 +92,8 @@ export default function ConversationThreadScreen({ route }: Props) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<ThreadAttachment | null>(null);
-  const { isWorkstation, isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isWorkstation, isDesktop } = layout;
   const mountedRef = useRef(true);
   const pendingPayloadsRef = useRef<Map<string, PendingOptimisticPayload>>(new Map());
 
@@ -581,7 +582,7 @@ export default function ConversationThreadScreen({ route }: Props) {
               minHeight: sizes.headerHeight,
               backgroundColor: colors.background,
               borderBottomColor: colors.borderLight,
-              paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+              paddingHorizontal: layout.horizontalPadding,
               paddingTop: Math.max(insets.top, spacing.sm),
               paddingBottom: spacing.sm,
             },
@@ -602,7 +603,7 @@ export default function ConversationThreadScreen({ route }: Props) {
             maxWidth: 640,
             alignSelf: 'center',
             justifyContent: 'center',
-            paddingHorizontal: spacing.lg,
+            paddingHorizontal: layout.horizontalPadding,
           }}
         >
           <EmptyState
@@ -634,7 +635,7 @@ export default function ConversationThreadScreen({ route }: Props) {
             minHeight: sizes.headerHeight,
             backgroundColor: colors.background,
             borderBottomColor: colors.borderLight,
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.md,
+            paddingHorizontal: layout.horizontalPadding,
             paddingTop: Math.max(insets.top, spacing.sm),
             paddingBottom: spacing.sm,
           },
@@ -718,7 +719,7 @@ export default function ConversationThreadScreen({ route }: Props) {
           styles.threadWrapper,
           isWeb && isWorkstation
             ? {
-                paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+                paddingHorizontal: layout.horizontalPadding,
               }
             : null,
         ]}
@@ -827,7 +828,7 @@ const styles = StyleSheet.create({
   },
   headerInner: {
     width: '100%',
-    maxWidth: 960,
+    maxWidth: SCREEN_MAX_WIDTH.thread,
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
@@ -865,7 +866,7 @@ const styles = StyleSheet.create({
   threadCardFrame: {
     flex: 1,
     width: '100%',
-    maxWidth: 960,
+    maxWidth: SCREEN_MAX_WIDTH.thread,
     alignSelf: 'center',
   },
   threadContent: {

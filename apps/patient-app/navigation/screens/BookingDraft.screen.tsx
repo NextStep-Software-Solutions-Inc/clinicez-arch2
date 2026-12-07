@@ -23,6 +23,7 @@ import HomeOfflinePillBanner from '../../components/home/HomeOfflinePillBanner';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useKeyboardVisible } from '../../hooks/useKeyboardVisible';
 import { useSafeHeaderHeight } from '../../hooks/useSafeHeaderHeight';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 
 type Props = StaticScreenProps<BookingRouteParams>;
 
@@ -33,15 +34,17 @@ export default function BookingDraftScreen(props: Props) {
   const insets = useSafeAreaInsets();
   const headerHeight = useSafeHeaderHeight();
   const isKeyboardVisible = useKeyboardVisible();
+  const layout = useScreenLayout();
 
   const routeParams = (route.params ?? props.route?.params) as BookingRouteParams;
   const flow = useBookingFlow(routeParams);
 
+  const chromeMaxWidth = layout.isWorkstation ? SCREEN_MAX_WIDTH.content : undefined;
   const showFooter = flow.currentStep < 5 && !flow.isLoading && !isKeyboardVisible;
   const useVirtualizedList = !flow.isLoading && (flow.currentStep === 1 || flow.currentStep === 2);
   const contentBottomPad = isKeyboardVisible
-    ? spacing['2xl']
-    : insets.bottom + spacing['2xl'];
+    ? layout.stickyFooterScrollBottomPadding
+    : insets.bottom + layout.stickyFooterScrollBottomPadding;
   const modalClinicId = flow.selectedClinic?.id ?? flow.selectedDoctor?.clinicId;
   const modalClinicName = flow.selectedClinic?.name ?? flow.selectedDoctor?.clinicName ?? 'Clinic';
 
@@ -53,6 +56,8 @@ export default function BookingDraftScreen(props: Props) {
       <BookingSeamlessHeader
         scrollY={flow.scrollY}
         isConfirmedStep={flow.currentStep === 5}
+        maxContentWidth={chromeMaxWidth}
+        horizontalPadding={layout.horizontalPadding}
         onBackPress={flow.handleBack}
         onDonePress={() => flow.navigateBackToTabs('AppointmentsScreen')}
       />
@@ -66,10 +71,14 @@ export default function BookingDraftScreen(props: Props) {
           <View
             style={[
               styles.keyboardContainer,
-              { paddingHorizontal: spacing.lg, paddingTop: 4 },
+              { paddingHorizontal: layout.horizontalPadding, paddingTop: layout.headerBelowTopPadding },
             ]}
           >
-            <BookingFlowContent flow={flow} bottomPadding={contentBottomPad} />
+            <BookingFlowContent
+              flow={flow}
+              isWorkstation={layout.isWorkstation}
+              bottomPadding={contentBottomPad}
+            />
           </View>
         ) : (
           <Animated.ScrollView
@@ -85,7 +94,8 @@ export default function BookingDraftScreen(props: Props) {
             contentContainerStyle={[
               styles.scrollContent,
               {
-                paddingHorizontal: spacing.lg,
+                paddingHorizontal: layout.horizontalPadding,
+                paddingTop: layout.headerBelowTopPadding,
                 paddingBottom: contentBottomPad,
               },
             ]}
@@ -93,7 +103,7 @@ export default function BookingDraftScreen(props: Props) {
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets
           >
-            <BookingFlowContent flow={flow} />
+            <BookingFlowContent flow={flow} isWorkstation={layout.isWorkstation} />
           </Animated.ScrollView>
         )}
       </KeyboardAvoidingView>
@@ -121,6 +131,8 @@ export default function BookingDraftScreen(props: Props) {
           formattedCopay={flow.formattedCopay}
           consultationMode={flow.consultationMode}
           isSubmitting={flow.isSubmitting}
+          maxContentWidth={chromeMaxWidth}
+          horizontalPadding={layout.horizontalPadding}
           onProceedStep1={flow.handleProceedStep1}
           onProceedStep2={flow.handleProceedStep2}
           onProceedStep3={flow.handleProceedStep3}
@@ -167,7 +179,5 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 0,
   },
-  scrollContent: {
-    paddingTop: 4,
-  },
+  scrollContent: {},
 });

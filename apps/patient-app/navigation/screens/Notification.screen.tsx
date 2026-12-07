@@ -7,7 +7,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { formatDistanceToNowStrict, isToday, isYesterday, format } from 'date-fns';
@@ -21,7 +21,6 @@ import SearchBar from '../../components/ui/SearchBar';
 import { SwipeActionStrip, type SwipeActionItem } from '../../components/ui/SwipeActionStrip';
 import ThemedText from '../../components/ui/ThemedText';
 import {
-  DETAIL_HEADER_OFFSET,
   DetailAmbientBackdrop,
   DetailHeroTitle,
 } from '../../components/discovery/DetailUiParts';
@@ -31,7 +30,7 @@ import { editorialType } from '../../constants/editorialTypography';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotificationContext } from '../../contexts/NotificationContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
 import { usePatientId } from '../../hooks/usePatientId';
 import {
@@ -123,6 +122,7 @@ function NotificationItem({
   onDelete,
 }: NotificationItemProps) {
   const { colors, radii, sizes, spacing } = useAppTheme();
+  const itemLayout = useScreenLayout();
   const swipeableRef = useRef<any>(null);
 
   const effectiveCategory =
@@ -170,7 +170,7 @@ function NotificationItem({
           styles.rowInner,
           {
             paddingVertical: spacing.md + spacing.xxs,
-            paddingHorizontal: isCompact ? spacing.lg : spacing.sm,
+            paddingHorizontal: isCompact ? itemLayout.horizontalPadding : spacing.sm,
             gap: spacing.md,
             opacity: pressed ? 0.78 : 1,
           },
@@ -269,7 +269,7 @@ function NotificationItem({
   ];
 
   return (
-    <View style={{ marginHorizontal: -spacing.lg }}>
+    <View style={{ marginHorizontal: -itemLayout.horizontalPadding }}>
       <Swipeable
         ref={swipeableRef}
         overshootLeft={false}
@@ -345,11 +345,11 @@ function PermissionBanner({ onPress }: { onPress: () => void }) {
 
 export default function NotificationScreen() {
   const { colors, spacing } = useAppTheme();
-  const { isCompact } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isCompact, insets } = layout;
   const navigation = useNavigation<any>();
   const patientId = usePatientId();
   const { getToken } = useAuth();
-  const insets = useSafeAreaInsets();
   const { unreadCount, refreshNotifications, permissionStatus, requestPermissions } =
     useNotificationContext();
 
@@ -503,12 +503,12 @@ export default function NotificationScreen() {
         accessibilityLabel="Search notifications"
       />
 
-      <View style={{ marginHorizontal: -spacing.lg }}>
+      <View style={{ marginHorizontal: -layout.horizontalPadding }}>
         <FilterChipBar
           items={filterItems}
           selectedKey={activeFilter}
           onSelect={setActiveFilter}
-          contentContainerStyle={{ paddingHorizontal: spacing.lg, gap: spacing.sm }}
+          contentContainerStyle={{ paddingHorizontal: layout.horizontalPadding, gap: spacing.sm }}
         />
       </View>
 
@@ -534,6 +534,8 @@ export default function NotificationScreen() {
         subtitle={unreadCount > 0 ? `${unreadCount} unread` : 'Care alerts'}
         overlay
         revealRange={[48, 112]}
+        maxContentWidth={SCREEN_MAX_WIDTH.content}
+        horizontalPadding={layout.horizontalPadding}
         onBackPress={handleBack}
         right={headerRightActions}
       />
@@ -548,9 +550,12 @@ export default function NotificationScreen() {
         contentContainerStyle={[
           styles.listContent,
           {
-            paddingHorizontal: spacing.lg,
-            paddingTop: insets.top + DETAIL_HEADER_OFFSET + spacing.sm,
-            paddingBottom: Math.max(insets.bottom, spacing.lg) + 36,
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: layout.overlayHeaderTopPadding,
+            paddingBottom: layout.pageBottomPadding,
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.content),
+            width: '100%',
+            alignSelf: 'center',
           },
           sections.length === 0 && styles.listContentEmpty,
         ]}
@@ -621,9 +626,7 @@ export default function NotificationScreen() {
             backgroundColor: colors.background,
             borderTopWidth: StyleSheet.hairlineWidth,
             borderTopColor: colors.borderLight,
-            paddingHorizontal: spacing.lg,
-            paddingTop: spacing.md,
-            paddingBottom: Math.max(insets.bottom, spacing.md),
+            ...layout.stickyFooterBarPadding,
           }}
         >
           <Button

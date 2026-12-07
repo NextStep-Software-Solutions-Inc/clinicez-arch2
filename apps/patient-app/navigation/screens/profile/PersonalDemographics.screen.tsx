@@ -17,6 +17,7 @@ import { usePatientId } from 'hooks/usePatientId';
 import { useAuth } from 'contexts/AuthContext';
 import { useUser } from '@clerk/expo';
 import { useAppTheme } from 'contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import { dialog } from '@utils/dialog';
 import {
   getPatientProfile,
@@ -69,6 +70,7 @@ export default function PersonalDemographicsScreen() {
   const { getToken } = useAuth();
   const navigation = useNavigation();
   const { spacing } = useAppTheme();
+  const layout = useScreenLayout();
   const headerHeight = useSafeHeaderHeight();
   const [saving, setSaving] = useState(false);
   const [modal, setModal] = useState<'sex' | 'civil' | 'blood' | 'education' | null>(null);
@@ -388,7 +390,7 @@ export default function PersonalDemographicsScreen() {
   });
 
   return (
-    <Screen width="form" scroll={false} padded={false}>
+    <Screen width="full" scroll={false} padded={false}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -399,7 +401,17 @@ export default function PersonalDemographicsScreen() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-          contentContainerStyle={[styles.content, { padding: spacing.lg, paddingBottom: spacing['4xl'] }]}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              paddingTop: layout.pageTopPadding,
+              paddingBottom: layout.stickyFooterScrollBottomPadding + spacing.xl,
+              maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
         >
           <ProfileSectionHeader title="Full Name" />
           <ProfileFormGrid>

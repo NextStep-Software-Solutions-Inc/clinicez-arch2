@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useAppTheme } from '../../contexts/ThemeContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useOnboarding } from '../../contexts/OnboardingContext';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
@@ -63,7 +63,8 @@ const slides: Slide[] = [
 export default function OnboardScreenWeb() {
   const navigation = useNavigation<any>();
   const { colors, spacing, radii, sizes } = useAppTheme();
-  const { isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isDesktop } = layout;
   const { complete } = useOnboarding();
   const [activeIndex, setActiveIndex] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -102,7 +103,7 @@ export default function OnboardScreenWeb() {
         style={[
           styles.container,
           isDesktop ? styles.desktopRow : styles.mobileCol,
-          { maxWidth: sizes.contentMaxWidth },
+          { maxWidth: SCREEN_MAX_WIDTH.content },
         ]}
       >
         {/* Left / Hero Showcase Panel */}
@@ -115,7 +116,7 @@ export default function OnboardScreenWeb() {
               borderColor: colors.border,
               borderRightWidth: isDesktop ? 1 : 0,
               borderBottomWidth: isDesktop ? 0 : 1,
-              padding: spacing['2xl'],
+              padding: layout.horizontalPadding,
             },
           ]}
         >
@@ -221,7 +222,7 @@ export default function OnboardScreenWeb() {
           <ScrollView
             contentContainerStyle={[
               styles.actionContent,
-              { padding: spacing['2xl'], gap: spacing.xl },
+              { padding: layout.horizontalPadding, gap: spacing.xl },
             ]}
             showsVerticalScrollIndicator={false}
           >

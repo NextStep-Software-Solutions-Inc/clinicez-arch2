@@ -14,6 +14,7 @@ import Screen from 'components/layout/Screen';
 import { usePatientId } from 'hooks/usePatientId';
 import { useAuth } from 'contexts/AuthContext';
 import { useAppTheme } from 'contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import { dialog } from '@utils/dialog';
 import { flushAndSyncProfile } from 'services/api/syncService';
 import { useProfileSync } from 'hooks/useProfileSync';
@@ -73,6 +74,7 @@ export default function DentalVisionScreen() {
   const patientId = usePatientId();
   const { getToken } = useAuth();
   const { spacing } = useAppTheme();
+  const layout = useScreenLayout();
   const navigation = useNavigation();
   const headerHeight = useSafeHeaderHeight();
   const [saving, setSaving] = useState(false);
@@ -201,7 +203,7 @@ export default function DentalVisionScreen() {
   });
 
   return (
-    <Screen width="form" scroll={false} padded={false}>
+    <Screen width="full" scroll={false} padded={false}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -212,7 +214,17 @@ export default function DentalVisionScreen() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-          contentContainerStyle={[styles.content, { padding: spacing.md }]}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              paddingTop: layout.pageTopPadding,
+              paddingBottom: layout.stickyFooterScrollBottomPadding + spacing.xl,
+              maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
         >
           <ProfileSectionHeader title="Dental Health" />
           <Controller control={control} name="dentistName" render={({ field }) => (

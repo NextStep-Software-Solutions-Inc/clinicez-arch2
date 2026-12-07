@@ -10,7 +10,7 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { StaticScreenProps } from '@react-navigation/native';
 import { addMinutes, format, isToday, parseISO } from 'date-fns';
@@ -40,8 +40,8 @@ import AfterVisitSummaryCard, {
   type LinkedVisitDocument,
 } from '../../../components/records/AfterVisitSummaryCard';
 import { useAppTheme } from '../../../contexts/ThemeContext';
-import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { useNetworkOnline } from '../../../hooks/useNetworkOnline';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { db } from '../../../db/index';
 import {
   getAppointmentDetail,
@@ -84,12 +84,12 @@ export default function AppointmentDetailScreen({ route }: Props) {
   getTokenRef.current = getToken;
   const patientId = usePatientId();
   const { isOnline } = useNetworkOnline();
-  const { isDesktop, width } = useBreakpoint();
-  const insets = useSafeAreaInsets();
+  const layout = useScreenLayout();
+  const { isDesktop, width, insets } = layout;
   const stackClinicActions = width < 360;
 
-  const horizontalPadding = isDesktop ? spacing.xl : spacing.lg;
-  const chromeMaxWidth = isDesktop ? 1120 : undefined;
+  const horizontalPadding = layout.horizontalPadding;
+  const chromeMaxWidth = layout.isWorkstation ? SCREEN_MAX_WIDTH.content : undefined;
 
   const appointmentId = route.params?.appointmentId ?? (route.params as any)?.id ?? '';
 
@@ -331,7 +331,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
             {
               maxWidth: chromeMaxWidth,
               paddingHorizontal: horizontalPadding,
-              paddingTop: spacing.lg,
+              paddingTop: layout.pageTopPadding,
               gap: spacing.lg,
             },
           ]}
@@ -362,7 +362,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
             {
               flex: 1,
               paddingHorizontal: horizontalPadding,
-              paddingTop: spacing['2xl'],
+              paddingTop: layout.pageTopPadding,
               maxWidth: chromeMaxWidth,
             },
           ]}
@@ -1149,8 +1149,8 @@ export default function AppointmentDetailScreen({ route }: Props) {
           styles.scrollContent,
           {
             paddingHorizontal: horizontalPadding,
-            paddingTop: insets.top + DETAIL_HEADER_OFFSET + spacing.xs,
-            paddingBottom: isOnline ? spacing['2xl'] : 88,
+            paddingTop: layout.overlayHeaderTopPadding,
+            paddingBottom: isOnline ? layout.stickyFooterScrollBottomPadding : 88,
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -1207,9 +1207,7 @@ export default function AppointmentDetailScreen({ route }: Props) {
               backgroundColor: colors.card,
               borderTopColor: colors.borderLight,
               borderTopWidth: sizes.borderWidth,
-              paddingHorizontal: horizontalPadding,
-              paddingTop: spacing.md,
-              paddingBottom: spacing.md + insets.bottom,
+              ...layout.stickyFooterBarPadding,
             },
           ]}
         >

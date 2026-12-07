@@ -4,6 +4,7 @@ import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import * as Clipboard from 'expo-clipboard';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
 import { dialog } from '@utils/dialog';
 
@@ -34,14 +35,17 @@ const openUrl = async (url: string) => {
 const SUPPORT_EMAIL = process.env.EXPO_PUBLIC_SUPPORT_EMAIL ?? '';
 
 export default function AboutSettingsScreen() {
-  const { colors, spacing, sizes } = useAppTheme();
+  const { colors } = useAppTheme();
+  const layout = useScreenLayout();
 
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{
-        padding: spacing.lg,
-        maxWidth: sizes.formMaxWidth,
+        paddingHorizontal: layout.horizontalPadding,
+        paddingTop: layout.pageTopPadding,
+        paddingBottom: layout.pageBottomPadding,
+        maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
         alignSelf: 'center',
         width: '100%',
       }}

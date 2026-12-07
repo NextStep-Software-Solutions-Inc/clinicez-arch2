@@ -48,9 +48,11 @@ import FileViewerHeader from '../../../components/files/FileViewerHeader';
 import FileDetailsModal from '../../../components/files/FileDetailsModal';
 import { dialog } from '@utils/dialog';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { useScreenLayout } from '../../../hooks/useScreenLayout';
 
 export default function FileViewerScreen({ route }: FilesScreenProps<'FileViewerScreen'>) {
   const { colors, spacing, radii, sizes, shadows } = useAppTheme();
+  const layout = useScreenLayout();
   const navigation = useNavigation<any>();
   const patientId = usePatientId();
   const { runWithAutoLockPaused } = useAppAuth();
@@ -266,7 +268,7 @@ export default function FileViewerScreen({ route }: FilesScreenProps<'FileViewer
       {/* 2. Main Content Canvas */}
       <View style={styles.canvas}>
         {error ? (
-          <View style={[styles.center, { padding: spacing.xl, gap: spacing.md }]}>
+          <View style={[styles.center, { paddingHorizontal: layout.horizontalPadding, paddingVertical: spacing.xl, gap: spacing.md }]}>
             <View
               style={[
                 styles.errorIconWrap,
@@ -303,7 +305,7 @@ export default function FileViewerScreen({ route }: FilesScreenProps<'FileViewer
             trustAllCerts={false}
           />
         ) : (
-          <View style={[styles.center, { padding: spacing.xl }]}>
+          <View style={[styles.center, { paddingHorizontal: layout.horizontalPadding, paddingVertical: spacing.xl }]}>
             <Card
               padding="lg"
               elevation="md"

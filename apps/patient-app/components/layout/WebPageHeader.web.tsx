@@ -7,7 +7,7 @@ import ClinicEzMark from '@ui/ClinicEzMark';
 import { buildWebTooltipProps } from '@ui/textUtils';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import type { AppTheme } from '../../constants/theme';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useNotificationContext } from '../../contexts/NotificationContext';
 
 interface WebPageHeaderProps {
@@ -98,7 +98,7 @@ export default function WebPageHeader({
   seamless = true,
 }: WebPageHeaderProps) {
   const { colors, spacing, radii, sizes } = useAppTheme();
-  const { isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
   const { unreadCount } = useNotificationContext();
   const actionBtnSize = sizes.controlSm + spacing.xs;
 
@@ -109,7 +109,7 @@ export default function WebPageHeader({
         styles.root,
         {
           minHeight: sizes.headerHeight,
-          paddingHorizontal: isDesktop ? spacing['2xl'] : spacing.lg,
+          paddingHorizontal: layout.horizontalPadding,
           backgroundColor: seamless ? colors.background : colors.surface,
           borderBottomWidth: seamless ? 0 : sizes.borderWidth,
           borderBottomColor: seamless ? colors.transparent : colors.border,
@@ -297,7 +297,7 @@ const styles = StyleSheet.create({
   },
   inner: {
     width: '100%',
-    maxWidth: 1120,
+    maxWidth: SCREEN_MAX_WIDTH.content,
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',

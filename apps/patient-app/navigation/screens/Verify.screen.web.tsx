@@ -3,6 +3,7 @@ import { StyleSheet, View, Pressable, TextInput, ScrollView } from 'react-native
 import { useNavigation } from '@react-navigation/native';
 import { useSignIn, useSignUp } from '@clerk/expo';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
@@ -26,6 +27,7 @@ export default function VerifyScreenWeb() {
   const { signUp, fetchStatus: signUpFetchStatus } = useSignUp();
   const { unlock } = useAuth();
   const { colors, spacing, radii, sizes, typography } = useAppTheme();
+  const layout = useScreenLayout();
 
   const [code, setCode] = useState('');
   const [username, setUsername] = useState('');
@@ -215,14 +217,14 @@ export default function VerifyScreenWeb() {
       contentContainerStyle={[
         styles.scrollContent,
         {
-          paddingVertical: spacing['4xl'],
-          paddingHorizontal: spacing.xl,
+          paddingVertical: layout.isCompact ? spacing['2xl'] : spacing['4xl'],
+          paddingHorizontal: layout.horizontalPadding,
         },
       ]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
-      <View style={[styles.cardContainer, { maxWidth: sizes.dialogWidth, gap: spacing.xl }]}>
+      <View style={[styles.cardContainer, { maxWidth: SCREEN_MAX_WIDTH.dialog, gap: spacing.xl }]}>
         {/* Brand Header */}
         <View style={[styles.brandHeader, { gap: spacing.xs }]}>
           <ClinicEzLogo size={52} subtitle="Patient Portal" />

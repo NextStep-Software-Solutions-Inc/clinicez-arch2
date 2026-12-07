@@ -4,6 +4,7 @@ import Constants from 'expo-constants';
 import { storage as SecureStore } from '../../../utils/storage';
 import { useOnboarding } from '../../../contexts/OnboardingContext';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
 import { useAuth } from '../../../contexts/AuthContext';
 import { seedDemoHealthRecords, clearAllData } from '@db/seedDemoData';
@@ -27,7 +28,8 @@ const SECURE_KEYS = [
 ] as const;
 
 export default function DebugSettingsScreen() {
-  const { colors, spacing, sizes } = useAppTheme();
+  const { colors } = useAppTheme();
+  const layout = useScreenLayout();
   const { isComplete, complete, reset } = useOnboarding();
   const [storeValues, setStoreValues] = useState<Record<string, string | null>>({});
   const { userId, internalPatientId } = useAuth();
@@ -162,8 +164,10 @@ export default function DebugSettingsScreen() {
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{
-        padding: spacing.lg,
-        maxWidth: sizes.formMaxWidth,
+        paddingHorizontal: layout.horizontalPadding,
+        paddingTop: layout.pageTopPadding,
+        paddingBottom: layout.pageBottomPadding,
+        maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
         alignSelf: 'center',
         width: '100%',
       }}

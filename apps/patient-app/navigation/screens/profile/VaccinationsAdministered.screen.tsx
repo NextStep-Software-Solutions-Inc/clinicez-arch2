@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 import { useAppTheme } from 'contexts/ThemeContext';
-import { useBreakpoint } from 'hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import Screen from 'components/layout/Screen';
 import { db } from '@db/index';
 import { vaccinationsAdministered } from '@db/schema/vaccinationsAdministered';
@@ -16,7 +16,8 @@ export default function VaccinationsAdministeredScreen() {
   const patientId = usePatientId();
   const { getClinicName } = useClinicNameMap();
   const { colors, radii, spacing } = useAppTheme();
-  const { isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isDesktop } = layout;
   const [records, setRecords] = useState<any[]>([]);
 
   const load = useCallback(() => {
@@ -31,14 +32,25 @@ export default function VaccinationsAdministeredScreen() {
   useProfileSync(load);
 
   return (
-    <Screen width="content" scroll={false} padded={false}>
+    <Screen width="full" scroll={false} padded={false}>
       <FlatList
         key={isDesktop ? 'grid-2' : 'list-1'}
         numColumns={isDesktop ? 2 : 1}
         data={records}
         keyExtractor={(item) => item.id}
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={[styles.content, { padding: spacing.lg, paddingBottom: spacing['4xl'], gap: spacing.md }]}
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: layout.pageTopPadding,
+            paddingBottom: layout.pageBottomPadding,
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.content),
+            width: '100%',
+            alignSelf: 'center',
+            gap: spacing.md,
+          },
+        ]}
         columnWrapperStyle={isDesktop ? { gap: spacing.md } : undefined}
         ListEmptyComponent={<ProfileSectionHeader title="" description="No vaccinations administered yet." />}
         renderItem={({ item }) => (

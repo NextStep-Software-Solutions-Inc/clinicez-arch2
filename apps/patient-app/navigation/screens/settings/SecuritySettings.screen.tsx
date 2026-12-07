@@ -4,6 +4,7 @@ import { useNavigation } from '@react-navigation/native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
 import PinModal from '@ui/PinModal';
 import { dialog } from '@utils/dialog';
@@ -20,7 +21,8 @@ type LockTimeoutValue = (typeof LOCK_TIMEOUT_OPTIONS)[number]['value'];
 
 export default function SecuritySettingsScreen() {
   const navigation = useNavigation<any>();
-  const { colors, spacing } = useAppTheme();
+  const { colors } = useAppTheme();
+  const layout = useScreenLayout();
   const { hasPIN, biometricsEnabled, lockTimeout, setBiometricsEnabled, setLockTimeout, lock } =
     useAuth();
 
@@ -81,7 +83,15 @@ export default function SecuritySettingsScreen() {
     return (
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ padding: spacing.lg, gap: spacing.xl }}
+        contentContainerStyle={{
+          paddingHorizontal: layout.horizontalPadding,
+          paddingTop: layout.pageTopPadding,
+          paddingBottom: layout.pageBottomPadding,
+          maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
+          alignSelf: 'center',
+          width: '100%',
+          gap: layout.sectionGap,
+        }}
       >
         <SettingsSection
           title="PIN Required"
@@ -102,7 +112,15 @@ export default function SecuritySettingsScreen() {
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ padding: spacing.lg, gap: 0 }}
+      contentContainerStyle={{
+        paddingHorizontal: layout.horizontalPadding,
+        paddingTop: layout.pageTopPadding,
+        paddingBottom: layout.pageBottomPadding,
+        maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
+        alignSelf: 'center',
+        width: '100%',
+        gap: 0,
+      }}
     >
       {/* Biometrics */}
       {biometricsSupported && (

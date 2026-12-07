@@ -9,7 +9,7 @@ import EntityMediaCardHeader from '@ui/EntityMediaCardHeader';
 import ThemedText from '@ui/ThemedText';
 import { AppIcon } from '@ui/Icon';
 import { useAppTheme } from '../../contexts/ThemeContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useOfflineAlert } from 'contexts/OfflineAlertContext';
 import { safeAwait } from '@shared/safe';
 import { usePatientId } from 'hooks/usePatientId';
@@ -77,7 +77,8 @@ function ConsentToggle({
 
 export default function ExploreClinicsScreenWeb() {
     const { colors, spacing, radii, sizes, typography, shadows } = useAppTheme();
-    const { isCompact, isWorkstation, isWide } = useBreakpoint();
+    const layout = useScreenLayout();
+    const { isCompact, isWorkstation, isWide } = layout;
     const navigation = useNavigation() as any;
     const route = useRoute() as any;
     const patientId = usePatientId();
@@ -185,7 +186,13 @@ export default function ExploreClinicsScreenWeb() {
             style={[styles.screen, { backgroundColor: colors.background }]}
             contentContainerStyle={[
                 styles.contentContainer,
-                { padding: isCompact ? spacing.md : spacing.xl, paddingBottom: spacing['4xl'] },
+                {
+                    paddingHorizontal: layout.horizontalPadding,
+                    paddingTop: layout.pageTopPadding,
+                    paddingBottom: layout.pageBottomPadding,
+                    maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.content),
+                    alignSelf: 'center',
+                },
             ]}
         >
             {/* Top Toolbar: Search + Filter Chips */}

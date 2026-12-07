@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { useScreenLayout } from '../../hooks/useScreenLayout';
 import BackButton from '../ui/BackButton';
 import Button from '../ui/Button';
 import ClinicEzLogo from '../ui/ClinicEzLogo';
@@ -29,6 +30,7 @@ function BookingSeamlessHeaderComponent({
   onDonePress,
 }: BookingSeamlessHeaderProps) {
   const { colors, spacing } = useAppTheme();
+  const layout = useScreenLayout();
 
   return (
     <View
@@ -36,7 +38,7 @@ function BookingSeamlessHeaderComponent({
         styles.wrapper,
         {
           backgroundColor: colors.background,
-          paddingHorizontal: horizontalPadding ?? spacing.lg,
+          paddingHorizontal: horizontalPadding ?? layout.horizontalPadding,
           paddingVertical: spacing.sm + spacing.xxs,
         },
       ]}

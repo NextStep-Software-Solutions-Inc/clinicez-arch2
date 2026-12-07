@@ -10,6 +10,7 @@ import ThemedText from '@ui/ThemedText';
 import { AppIcon } from '@ui/Icon';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useContentInsets } from '../../hooks/useContentInsets';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useOfflineAlert } from 'contexts/OfflineAlertContext';
 import { safeAwait } from '@shared/safe';
 import { usePatientId } from 'hooks/usePatientId';
@@ -78,6 +79,7 @@ function ConsentToggle({
 export default function ExploreClinicsScreen() {
     const { colors, spacing, radii, sizes, typography } = useAppTheme();
     const insets = useContentInsets();
+    const layout = useScreenLayout();
     const navigation = useNavigation() as any;
     const route = useRoute() as any;
     const patientId = usePatientId();
@@ -252,7 +254,17 @@ export default function ExploreClinicsScreen() {
                 data={clinics}
                 keyExtractor={(item) => item.id}
                 contentInsetAdjustmentBehavior="automatic"
-                contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + spacing.lg }]}
+                contentContainerStyle={[
+                    styles.listContent,
+                    {
+                        paddingHorizontal: layout.horizontalPadding,
+                        paddingTop: layout.pageTopPadding,
+                        paddingBottom: Math.max(insets.bottom + spacing.lg, layout.pageBottomPadding),
+                        maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.content),
+                        width: '100%',
+                        alignSelf: 'center',
+                    },
+                ]}
                 refreshing={isRefreshing}
                 onRefresh={handleRefresh}
                 ListHeaderComponent={
@@ -479,7 +491,6 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     listContent: {
-        padding: 16,
         gap: 12,
     },
     headerWrap: {

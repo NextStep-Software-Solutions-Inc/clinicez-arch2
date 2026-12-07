@@ -13,7 +13,6 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { typography } from '@clinicez/design-tokens';
 import Card from '../ui/Card';
 import ThemedText from '../ui/ThemedText';
@@ -22,6 +21,7 @@ import { buildWebTooltipProps } from '../ui/textUtils';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { useScreenLayout } from '../../hooks/useScreenLayout';
 import type { ColorToken } from '../../constants/theme';
 
 export function formatPrcCredential(value: string | null | undefined): string {
@@ -952,7 +952,7 @@ export function StickyBottomActionBar({
   secondaryAction,
 }: StickyBottomActionBarProps) {
   const { colors, spacing } = useAppTheme();
-  const insets = useSafeAreaInsets();
+  const layout = useScreenLayout();
   const hasSummary = Boolean(summaryLabel || summaryValue);
 
   if (!primaryAction && !secondaryAction) return null;
@@ -965,9 +965,7 @@ export function StickyBottomActionBar({
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
           borderTopWidth: StyleSheet.hairlineWidth,
-          paddingHorizontal: spacing.lg,
-          paddingTop: spacing.md,
-          paddingBottom: Math.max(insets.bottom, spacing.md),
+          ...layout.stickyFooterBarPadding,
           gap: spacing.md,
         },
       ]}

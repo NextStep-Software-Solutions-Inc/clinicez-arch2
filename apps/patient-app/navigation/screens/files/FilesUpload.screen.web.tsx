@@ -9,7 +9,6 @@ import {
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useAuth as useClerkAuth } from '@clerk/expo';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
 import IconButton from '@ui/IconButton';
@@ -19,7 +18,7 @@ import { editorialType } from '../../../constants/editorialTypography';
 import Screen from '../../../components/layout/Screen';
 import ProfileDatePicker from '../../../components/profile/ProfileDatePicker';
 import { usePatientId } from 'hooks/usePatientId';
-import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useDocumentTypes } from '../../../hooks/useDocumentTypes';
 import {
   formatBytes,
@@ -44,8 +43,8 @@ export function sanitizeTitleFromFileName(fileName: string): string {
 
 export default function FilesUploadScreenWeb({ route }: FilesScreenProps<'FilesUploadScreen'>) {
   const { colors, spacing, radii, sizes } = useAppTheme();
-  const { isCompact, isDesktop } = useBreakpoint();
-  const insets = useSafeAreaInsets();
+  const layout = useScreenLayout();
+  const { isCompact, isDesktop } = layout;
   const navigation = useNavigation<any>();
   const patientId = usePatientId();
   const { getToken } = useClerkAuth();
@@ -189,16 +188,14 @@ export default function FilesUploadScreenWeb({ route }: FilesScreenProps<'FilesU
           backgroundColor: colors.background,
           borderTopWidth: StyleSheet.hairlineWidth,
           borderTopColor: colors.borderLight,
-          paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
-          paddingTop: spacing.md,
-          paddingBottom: Math.max(insets.bottom, spacing.md),
+          ...layout.stickyFooterBarPadding,
         },
       ]}
     >
       <View
         style={[
           styles.footerInner,
-          { maxWidth: isDesktop ? sizes.contentMaxWidth : sizes.formMaxWidth, gap: spacing.md },
+          { maxWidth: isDesktop ? SCREEN_MAX_WIDTH.content : SCREEN_MAX_WIDTH.form, gap: spacing.md },
         ]}
       >
         {!isCompact ? (

@@ -18,6 +18,7 @@ import { randomUUID } from 'expo-crypto';
 import { usePatientId } from 'hooks/usePatientId';
 import { useAuth } from 'contexts/AuthContext';
 import { useAppTheme } from 'contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import { dialog } from '@utils/dialog';
 import { flushAndSyncProfile, deleteProfileListItem } from 'services/api/syncService';
 import { deletePatientHealthcareProvider } from 'services/api/patientApi';
@@ -42,6 +43,7 @@ export default function HealthcareProvidersScreen() {
   const patientId = usePatientId();
   const { getToken } = useAuth();
   const { spacing } = useAppTheme();
+  const layout = useScreenLayout();
   const [providers, setProviders] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
   const [typeModal, setTypeModal] = useState(false);
@@ -146,7 +148,20 @@ export default function HealthcareProvidersScreen() {
 
   return (
     <BottomSheetModalProvider>
-      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { padding: spacing.md }]}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: layout.pageTopPadding,
+            paddingBottom: layout.pageBottomPadding,
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
+            width: '100%',
+            alignSelf: 'center',
+          },
+        ]}
+      >
         <ProfileSectionHeader title="Your Doctors" description="Add your primary care physician and specialists." />
         {providers.map((p) => (
           <ProfileListItemCard

@@ -8,7 +8,6 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { formatDistanceToNowStrict, isToday, isYesterday, format } from 'date-fns';
 import Button from '../../components/ui/Button';
@@ -26,7 +25,6 @@ import {
 } from '../../components/ui/SwipeActionStrip';
 import ThemedText from '../../components/ui/ThemedText';
 import {
-  DETAIL_HEADER_OFFSET,
   DetailAmbientBackdrop,
   DetailHeroTitle,
 } from '../../components/discovery/DetailUiParts';
@@ -37,7 +35,7 @@ import { editorialType } from '../../constants/editorialTypography';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotificationContext } from '../../contexts/NotificationContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { OVERLAY_HEADER_OFFSET, SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
 import { usePatientId } from '../../hooks/usePatientId';
 import {
@@ -92,8 +90,8 @@ function relativeTime(date: Date): string {
 
 export default function NotificationScreenWeb() {
   const { colors, spacing, radii, sizes } = useAppTheme();
-  const { isCompact, isDesktop } = useBreakpoint();
-  const insets = useSafeAreaInsets();
+  const layout = useScreenLayout();
+  const { isCompact, isDesktop, insets } = layout;
   const navigation = useNavigation<any>();
   const patientId = usePatientId();
   const { getToken } = useAuth();
@@ -272,7 +270,7 @@ export default function NotificationScreenWeb() {
   }, [items]);
 
   const verticalRhythm = isCompact ? spacing.md : spacing.lg;
-  const horizontalPadding = isDesktop ? spacing.xl : spacing.lg;
+  const horizontalPadding = layout.horizontalPadding;
 
   const headerRightNode = (
     <View style={styles.headerActionsRow}>
@@ -400,7 +398,7 @@ export default function NotificationScreenWeb() {
         subtitle={unreadCount > 0 ? `${unreadCount} unread` : 'Care alerts'}
         overlay
         revealRange={[48, 112]}
-        maxContentWidth={1120}
+        maxContentWidth={SCREEN_MAX_WIDTH.content}
         horizontalPadding={horizontalPadding}
         onBackPress={handleBack}
         right={isCompact ? headerRightNode : undefined}
@@ -429,7 +427,7 @@ export default function NotificationScreenWeb() {
         }
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingTop: insets.top + DETAIL_HEADER_OFFSET },
+          { paddingTop: insets.top + OVERLAY_HEADER_OFFSET },
         ]}
       >
         <DetailAmbientBackdrop height={insets.top + 260} />
@@ -440,7 +438,7 @@ export default function NotificationScreenWeb() {
             {
               paddingHorizontal: horizontalPadding,
               paddingTop: verticalRhythm,
-              paddingBottom: Math.max(insets.bottom, spacing.xl) + 32,
+              paddingBottom: layout.pageBottomPadding,
               gap: verticalRhythm,
             },
           ]}
@@ -851,7 +849,7 @@ const styles = StyleSheet.create({
   },
   maxContainer: {
     width: '100%',
-    maxWidth: 1120,
+    maxWidth: SCREEN_MAX_WIDTH.content,
   },
   headerActionsRow: {
     flexDirection: 'row',

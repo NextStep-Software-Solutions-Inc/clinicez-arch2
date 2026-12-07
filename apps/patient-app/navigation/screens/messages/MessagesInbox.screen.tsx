@@ -38,8 +38,8 @@ import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useRegisterHeaderSearch } from '../../../contexts/HeaderSearchContext';
 import { usePrivacy } from '../../../contexts/PrivacyContext';
-import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { useContentInsets } from '../../../hooks/useContentInsets';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { usePersistedTab } from '../../../hooks/usePersistedTab';
 import {
   communicationsService,
@@ -101,7 +101,8 @@ export default function MessagesInboxScreen() {
   const [selectedDependentId, setSelectedDependentId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
-  const { isCompact, isDesktop, isWorkstation, width } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isCompact, isDesktop, isWorkstation, width } = layout;
   const useSwipeActions = Platform.OS !== 'web' || isCompact;
   const scrollY = useRef(
     Animated?.Value
@@ -346,8 +347,8 @@ export default function MessagesInboxScreen() {
                   styles.flex,
                   {
                     paddingVertical: spacing.lg,
-                    paddingLeft: useSwipeActions ? spacing.lg : spacing.md,
-                    paddingRight: useSwipeActions ? spacing.lg : spacing.xs,
+                    paddingLeft: useSwipeActions ? layout.horizontalPadding : spacing.md,
+                    paddingRight: useSwipeActions ? layout.horizontalPadding : spacing.xs,
                     borderRadius: !useSwipeActions ? radii.md : 0,
                     gap: spacing.md,
                     backgroundColor: pressed
@@ -542,14 +543,9 @@ export default function MessagesInboxScreen() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
-            paddingTop: isWorkstation && isWeb ? spacing.xl : spacing.xs,
-            paddingBottom:
-              isWeb
-                ? !isWorkstation
-                  ? 96
-                  : 44
-                : Math.max(tabBarBottom, 24) + 32,
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: isWorkstation && isWeb ? layout.pageTopPadding : layout.headerBelowTopPadding,
+            paddingBottom: layout.getTabBottomPadding(tabBarBottom),
           },
         ]}
       >
@@ -617,9 +613,9 @@ export default function MessagesInboxScreen() {
               items={facilityFilterItems}
               selectedKey={facilityFilter}
               onSelect={(id) => setFacilityFilter(id)}
-              style={isCompact ? { marginHorizontal: -spacing.lg } : undefined}
+              style={isCompact ? { marginHorizontal: -layout.horizontalPadding } : undefined}
               contentContainerStyle={
-                isCompact ? { gap: spacing.sm, paddingHorizontal: spacing.lg } : undefined
+                isCompact ? { gap: spacing.sm, paddingHorizontal: layout.horizontalPadding } : undefined
               }
             />
           </View>
@@ -731,7 +727,7 @@ export default function MessagesInboxScreen() {
                       }
                     />
                   ) : (
-                    <View style={useSwipeActions ? { marginHorizontal: -spacing.lg } : undefined}>
+                    <View style={useSwipeActions ? { marginHorizontal: -layout.horizontalPadding } : undefined}>
                       <FlatList
                         data={filteredConversations}
                         keyExtractor={(item) => item.id}
@@ -742,7 +738,7 @@ export default function MessagesInboxScreen() {
                             style={{
                               height: StyleSheet.hairlineWidth,
                               backgroundColor: colors.borderLight,
-                              marginHorizontal: useSwipeActions ? spacing.lg : 0,
+                              marginHorizontal: useSwipeActions ? layout.horizontalPadding : 0,
                             }}
                           />
                         )}
@@ -867,7 +863,7 @@ const styles = StyleSheet.create({
   },
   maxContainer: {
     width: '100%',
-    maxWidth: 1120,
+    maxWidth: SCREEN_MAX_WIDTH.content,
   },
   compactTitleRow: {
     flexDirection: 'row',

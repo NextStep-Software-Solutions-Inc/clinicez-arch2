@@ -24,7 +24,7 @@ import type { DetailAmbientBackdrop as DetailAmbientBackdropType } from 'compone
 import ProfileFormGrid from 'components/profile/ProfileFormGrid';
 import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
-import { useBreakpoint } from 'hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import ProfileFormField from 'components/profile/ProfileFormField';
 import ProfileDatePicker from 'components/profile/ProfileDatePicker';
 import ProfileSelectModal from 'components/profile/ProfileSelectModal';
@@ -39,7 +39,6 @@ import { randomUUID } from 'expo-crypto';
 import { dialog } from '@utils/dialog';
 
 const Animated = (RN as unknown as { Animated?: typeof AnimatedType }).Animated;
-const DETAIL_HEADER_OFFSET = 64;
 
 export default function NcdQuestionnaireScreen() {
   const { selectOptions: q17Options } = useEhrOptions('cvd_risk_level');
@@ -47,7 +46,8 @@ export default function NcdQuestionnaireScreen() {
   const { getToken } = useAuth();
   const navigation = useNavigation<any>();
   const { colors, spacing, radii, sizes } = useAppTheme();
-  const { isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isDesktop } = layout;
   const headerHeight = useSafeHeaderHeight();
   const insets =
     (SafeAreaContext as unknown as { useSafeAreaInsets?: typeof useSafeAreaInsets }).useSafeAreaInsets?.() ?? {
@@ -68,8 +68,8 @@ export default function NcdQuestionnaireScreen() {
       typeof (scrollY as unknown as { interpolate?: unknown })?.interpolate === 'function',
   );
   const isWeb = Platform.OS === 'web';
-  const maxWidth = isDesktop ? 1040 : 820;
-  const horizontalPadding = isDesktop ? spacing.xl : spacing.lg;
+  const maxWidth = isDesktop ? SCREEN_MAX_WIDTH.content : SCREEN_MAX_WIDTH.detail;
+  const horizontalPadding = layout.horizontalPadding;
 
   const handleBack = useCallback(() => {
     if (navigation.canGoBack()) {
@@ -512,8 +512,8 @@ export default function NcdQuestionnaireScreen() {
             styles.scrollContent,
             {
               paddingHorizontal: horizontalPadding,
-              paddingTop: insets.top + DETAIL_HEADER_OFFSET + spacing.sm,
-              paddingBottom: spacing['2xl'],
+              paddingTop: layout.overlayHeaderTopPadding,
+              paddingBottom: layout.stickyFooterScrollBottomPadding,
             },
           ]}
         >

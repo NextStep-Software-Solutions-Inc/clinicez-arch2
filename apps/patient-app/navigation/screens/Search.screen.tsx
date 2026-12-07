@@ -19,7 +19,7 @@ import { useResolvedAvatarUri } from '../../hooks/useResolvedAvatarUri';
 import { usePatientId } from '../../hooks/usePatientId';
 import { useNetworkOnline } from '../../hooks/useNetworkOnline';
 import { useContentInsets } from '../../hooks/useContentInsets';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import {
   AppIcon,
@@ -195,7 +195,8 @@ export default function DirectorySearchScreen() {
   const { unreadCount } = useNotificationContext();
   const { isOnline } = useNetworkOnline();
   const contentInsets = useContentInsets();
-  const { isCompact, isDesktop, isWorkstation } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isCompact, isDesktop, isWorkstation } = layout;
   const isWebWorkstation = Platform.OS === 'web' && isWorkstation;
 
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -638,7 +639,7 @@ export default function DirectorySearchScreen() {
           : category !== 'all'
             ? 'Show All Categories'
             : undefined;
-  const maxWidth = isDesktop ? 1120 : 720;
+  const maxWidth = isDesktop ? SCREEN_MAX_WIDTH.content : SCREEN_MAX_WIDTH.form;
 
   const getInteractiveCardStyle = (
     state: CardInteractionState,
@@ -1191,7 +1192,7 @@ export default function DirectorySearchScreen() {
     );
   };
 
-  const scrollBottomPadding = Math.max(contentInsets.bottom, 24) + (isOnline ? 28 : 76);
+  const scrollBottomPadding = layout.getTabBottomPadding(contentInsets.bottom, { isOnline });
   const handleScrollEvent = Animated.event(
     [{ nativeEvent: { contentOffset: { y: scrollY } } }],
     { useNativeDriver: Platform.OS !== 'web' },
@@ -1219,8 +1220,8 @@ export default function DirectorySearchScreen() {
         showBrand={!isWebWorkstation}
         alwaysShowTitle={true}
         showAccountActions={!isWebWorkstation}
-        maxContentWidth={isDesktop ? 1120 : undefined}
-        horizontalPadding={isDesktop ? spacing.xl : spacing.lg}
+        maxContentWidth={isDesktop ? SCREEN_MAX_WIDTH.content : undefined}
+        horizontalPadding={layout.horizontalPadding}
         onBackPress={handleGoBackHome}
         onBrandPress={handleGoBackHome}
         onNotificationsPress={() => navigateToMainRoute('NotificationScreen')}
@@ -1233,7 +1234,7 @@ export default function DirectorySearchScreen() {
           styles.controlsOuter,
           {
             backgroundColor: colors.background,
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+            paddingHorizontal: layout.horizontalPadding,
             paddingTop: spacing.sm,
             paddingBottom: spacing.sm,
           },
@@ -1421,7 +1422,7 @@ export default function DirectorySearchScreen() {
             style={[
               styles.scrollContent,
               {
-                paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+                paddingHorizontal: layout.horizontalPadding,
                 paddingTop: spacing.sm,
               },
             ]}
@@ -1448,7 +1449,7 @@ export default function DirectorySearchScreen() {
             style={[
               styles.scrollContent,
               {
-                paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+                paddingHorizontal: layout.horizontalPadding,
                 paddingTop: spacing.xl,
               },
             ]}
@@ -1475,7 +1476,7 @@ export default function DirectorySearchScreen() {
             contentContainerStyle={[
               styles.scrollContent,
               {
-                paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+                paddingHorizontal: layout.horizontalPadding,
                 paddingTop: spacing.sm,
                 paddingBottom: scrollBottomPadding,
               },
@@ -1668,8 +1669,8 @@ export default function DirectorySearchScreen() {
             contentContainerStyle={[
               styles.flatListContent,
               {
-                maxWidth: maxWidth + (isDesktop ? spacing.xl * 2 : spacing.lg * 2),
-                paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+                maxWidth: layout.getPaddedColumnMaxWidth(maxWidth),
+                paddingHorizontal: layout.horizontalPadding,
                 paddingTop: spacing.sm,
                 paddingBottom: scrollBottomPadding,
                 gap: spacing.md,

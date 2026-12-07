@@ -5,6 +5,7 @@ import ThemedText from '@ui/ThemedText';
 import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useKeyboardVisible } from '../../hooks/useKeyboardVisible';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 
 interface ProfileSaveBarProps {
   onSave: () => void;
@@ -21,6 +22,7 @@ export default function ProfileSaveBar({
 }: ProfileSaveBarProps) {
   const insets = useSafeAreaInsets();
   const { colors, radii, spacing } = useAppTheme();
+  const layout = useScreenLayout();
   const isDisabled = !isDirty || saving;
   const isKeyboardVisible = useKeyboardVisible();
 
@@ -32,7 +34,7 @@ export default function ProfileSaveBar({
           borderTopColor: colors.borderLight,
           backgroundColor: colors.background,
           paddingBottom: isKeyboardVisible ? spacing.sm : (insets.bottom || spacing.lg),
-          paddingHorizontal: spacing.lg,
+          paddingHorizontal: layout.horizontalPadding,
           paddingTop: spacing.md,
         },
       ]}
@@ -45,6 +47,9 @@ export default function ProfileSaveBar({
           {
             backgroundColor: hovered ? colors.primaryHover : colors.primary,
             borderRadius: radii.lg,
+            maxWidth: SCREEN_MAX_WIDTH.form,
+            width: '100%',
+            alignSelf: 'center',
           },
           isDisabled && styles.disabled,
           pressed && !isDisabled && { opacity: 0.8 },

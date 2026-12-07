@@ -11,6 +11,7 @@ import {
 import { useNavigation } from '@react-navigation/native';
 import { useSignIn } from '@clerk/expo';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
@@ -32,6 +33,7 @@ export default function ForgotPasswordScreen() {
   const navigation = useNavigation<any>();
   const headerHeight = useSafeHeaderHeight();
   const { colors, spacing, radii, sizes, typography } = useAppTheme();
+  const layout = useScreenLayout();
   const { signIn, errors, fetchStatus } = useSignIn();
   const { unlock } = useAuth();
   const [step, setStep] = useState<Step>("email");
@@ -92,9 +94,11 @@ export default function ForgotPasswordScreen() {
         contentContainerStyle={[
           styles.scroll,
           {
-            paddingHorizontal: spacing.xl,
-            paddingTop: spacing.xl,
-            paddingBottom: spacing['2xl'],
+            paddingHorizontal: layout.horizontalPadding,
+            paddingVertical: layout.isCompact ? spacing['2xl'] : spacing['4xl'],
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.dialog),
+            width: '100%',
+            alignSelf: 'center',
             gap: spacing.lg,
           },
         ]}

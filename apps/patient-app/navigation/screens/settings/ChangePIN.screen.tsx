@@ -2,6 +2,7 @@ import React, { useState, useCallback, useEffect } from 'react';
 import { View, StyleSheet, Platform } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useAuth } from '../../../contexts/AuthContext';
 import ThemedText from '@ui/ThemedText';
 import NumericKeypad from '@ui/NumericKeypad';
@@ -29,6 +30,7 @@ const STEP_CONFIG: Record<Step, { title: string; subtitle: string }> = {
 export default function ChangePINScreen() {
   const navigation = useNavigation<any>();
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const layout = useScreenLayout();
   const { verifyPin, savePin } = useAuth();
 
   const [step, setStep] = useState<Step>('verify');
@@ -107,7 +109,16 @@ export default function ChangePINScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingVertical: spacing['3xl'] }]}>
-      <View style={[styles.inner, { maxWidth: sizes.dialogWidth, gap: spacing.xl, paddingHorizontal: spacing.xl }]}>
+      <View
+        style={[
+          styles.inner,
+          {
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.dialog),
+            gap: spacing.xl,
+            paddingHorizontal: layout.horizontalPadding,
+          },
+        ]}
+      >
         {/* Step indicator */}
         <View style={[styles.stepsRow, { gap: spacing.sm }]}>
           {(['verify', 'new', 'confirm'] as Step[]).map((s, i) => (

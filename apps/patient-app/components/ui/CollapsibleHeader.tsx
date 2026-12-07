@@ -3,7 +3,7 @@ import { Animated, Platform, StyleSheet, View, type ViewStyle } from 'react-nati
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HEADER_REVEAL_SCROLL_END, HEADER_REVEAL_SCROLL_START } from '../home/HomeHeader';
 import { useAppTheme } from '../../contexts/ThemeContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import BackButton from './BackButton';
 import ThemedText from './ThemedText';
 
@@ -38,11 +38,11 @@ function CollapsibleHeaderComponent({
   revealRange = [HEADER_REVEAL_SCROLL_START, HEADER_REVEAL_SCROLL_END],
   alwaysShowTitle = false,
   overlay = false,
-  maxContentWidth = 1120,
+  maxContentWidth = SCREEN_MAX_WIDTH.content,
   horizontalPadding,
 }: CollapsibleHeaderProps) {
   const { colors, spacing, sizes, shadows } = useAppTheme();
-  const { isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
   const insets = useSafeAreaInsets();
   const [startOffset, endOffset] = revealRange;
 
@@ -85,7 +85,7 @@ function CollapsibleHeaderComponent({
         overlay ? styles.overlayWrapper : styles.wrapper,
         {
           backgroundColor: overlay ? colors.transparent : colors.background,
-          paddingHorizontal: horizontalPadding ?? (isDesktop ? spacing['2xl'] : spacing.lg),
+          paddingHorizontal: horizontalPadding ?? layout.horizontalPadding,
           paddingTop: overlay ? insets.top + verticalPad : verticalPad,
           paddingBottom: verticalPad,
         },

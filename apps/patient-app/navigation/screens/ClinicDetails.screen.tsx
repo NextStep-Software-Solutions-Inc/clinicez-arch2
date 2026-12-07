@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, RefreshControl, StyleSheet, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useAuth as useClerkAuth } from '@clerk/expo';
 import NetInfo from '@react-native-community/netinfo';
@@ -9,6 +9,7 @@ import CollapsibleHeader from '@ui/CollapsibleHeader';
 import EmptyState from '@ui/EmptyState';
 import { Skeleton, SkeletonCard } from '@ui/Skeleton';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useOfflineAlert } from 'contexts/OfflineAlertContext';
 import { safeAwait } from '@shared/safe';
 import { usePatientId } from 'hooks/usePatientId';
@@ -26,7 +27,6 @@ import GatedServiceCatalogLockedCard from '../../components/clinics/GatedService
 import ClinicJoinCodeModal from '../../components/clinics/ClinicJoinCodeModal';
 import ClinicReceptionQrModal from '../../components/clinics/ClinicReceptionQrModal';
 import {
-  DETAIL_HEADER_OFFSET,
   DetailAmbientBackdrop,
   StickyBottomActionBar,
 } from '../../components/discovery/DetailUiParts';
@@ -44,7 +44,8 @@ import {
 
 export default function ClinicDetailsScreen() {
   const { colors, spacing, radii } = useAppTheme();
-  const insets = useSafeAreaInsets();
+  const layout = useScreenLayout();
+  const insets = layout.insets;
   const navigation = useNavigation() as any;
   const route = useRoute() as any;
   const patientId = usePatientId();
@@ -315,9 +316,20 @@ export default function ClinicDetailsScreen() {
           scrollY={scrollY}
           title="Clinic Details"
           alwaysShowTitle
+          maxContentWidth={SCREEN_MAX_WIDTH.content}
+          horizontalPadding={layout.horizontalPadding}
           onBackPress={handleGoBack}
         />
-        <View style={{ padding: spacing.lg, gap: spacing.lg }}>
+        <View
+          style={[
+            styles.maxContainer,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              paddingTop: layout.pageTopPadding,
+              gap: spacing.lg,
+            },
+          ]}
+        >
           <Skeleton height={240} radius={radii.xl} />
           <SkeletonCard />
           <SkeletonCard />
@@ -333,14 +345,18 @@ export default function ClinicDetailsScreen() {
           scrollY={scrollY}
           title="Clinic Details"
           alwaysShowTitle
+          maxContentWidth={SCREEN_MAX_WIDTH.content}
+          horizontalPadding={layout.horizontalPadding}
           onBackPress={handleGoBack}
         />
-        <EmptyState
-          title="Clinic not found"
-          message="This clinic may no longer be available in your cached catalog."
-          actionLabel="Go back"
-          onActionPress={handleGoBack}
-        />
+        <View style={[styles.maxContainer, { flex: 1, justifyContent: 'center', paddingHorizontal: layout.horizontalPadding }]}>
+          <EmptyState
+            title="Clinic not found"
+            message="This clinic may no longer be available in your cached catalog."
+            actionLabel="Go back"
+            onActionPress={handleGoBack}
+          />
+        </View>
       </SafeAreaView>
     );
   }
@@ -446,6 +462,8 @@ export default function ClinicDetailsScreen() {
         }
         revealRange={[72, 136]}
         overlay
+        maxContentWidth={SCREEN_MAX_WIDTH.content}
+        horizontalPadding={layout.horizontalPadding}
         onBackPress={handleGoBack}
       />
 
@@ -457,13 +475,16 @@ export default function ClinicDetailsScreen() {
         )}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{
-          position: 'relative',
-          paddingHorizontal: spacing.lg,
-          paddingTop: insets.top + DETAIL_HEADER_OFFSET + spacing.sm,
-          paddingBottom: spacing['2xl'],
-          gap: spacing.xl,
-        }}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: layout.overlayHeaderTopPadding,
+            paddingBottom: bottomBar
+              ? layout.stickyFooterScrollBottomPadding
+              : layout.pageBottomPadding,
+          },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -475,6 +496,7 @@ export default function ClinicDetailsScreen() {
       >
         <DetailAmbientBackdrop height={insets.top + 280} />
 
+        <View style={[styles.maxContainer, { gap: spacing.xl }]}>
         <ClinicHeroCard clinic={clinic} />
 
         <ClinicLocationHoursCard clinic={clinic} />
@@ -522,6 +544,7 @@ export default function ClinicDetailsScreen() {
         />
 
         <ClinicPoliciesSection clinic={clinic} />
+        </View>
       </Animated.ScrollView>
 
       {bottomBar}
@@ -569,5 +592,15 @@ export default function ClinicDetailsScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
+  },
+  scrollContent: {
+    width: '100%',
+    alignItems: 'center',
+    position: 'relative',
+  },
+  maxContainer: {
+    width: '100%',
+    maxWidth: SCREEN_MAX_WIDTH.content,
+    alignSelf: 'center',
   },
 });

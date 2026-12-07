@@ -11,6 +11,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useSignIn, useSSO } from '@clerk/expo';
 import * as WebBrowser from 'expo-web-browser';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
@@ -34,6 +35,7 @@ export default function LoginScreen() {
   const { startSSOFlow } = useSSO();
   const { unlock, isReauthenticating, cancelReauth } = useAuth();
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const layout = useScreenLayout();
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -120,9 +122,11 @@ export default function LoginScreen() {
         contentContainerStyle={[
           styles.scroll,
           {
-            paddingHorizontal: spacing.xl,
-            paddingTop: spacing['2xl'],
-            paddingBottom: spacing['2xl'],
+            paddingHorizontal: layout.horizontalPadding,
+            paddingVertical: layout.isCompact ? spacing['2xl'] : spacing['4xl'],
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.dialog),
+            width: '100%',
+            alignSelf: 'center',
             gap: spacing.lg,
           },
         ]}

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Linking, ScrollView, StyleSheet, View } from 'react-native';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useAuth } from '../../../contexts/AuthContext';
 import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
 import Button from '@ui/Button';
@@ -94,7 +95,8 @@ function PermissionStatusCard({
 // ─── Screen ────────────────────────────────────────────────────────────────────
 
 export default function NotificationsSettingsScreen() {
-  const { colors, spacing } = useAppTheme();
+  const { colors } = useAppTheme();
+  const layout = useScreenLayout();
   const patientId = usePatientId();
   const { getToken } = useAuth();
   const { permissionStatus, requestPermissions, refreshNotifications } =
@@ -197,7 +199,17 @@ export default function NotificationsSettingsScreen() {
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={[styles.container, { padding: spacing.lg }]}
+      contentContainerStyle={[
+        styles.container,
+        {
+          paddingHorizontal: layout.horizontalPadding,
+          paddingTop: layout.pageTopPadding,
+          paddingBottom: layout.pageBottomPadding,
+          maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
+          alignSelf: 'center',
+          width: '100%',
+        },
+      ]}
     >
       <PermissionStatusCard
         status={normalizedStatus}

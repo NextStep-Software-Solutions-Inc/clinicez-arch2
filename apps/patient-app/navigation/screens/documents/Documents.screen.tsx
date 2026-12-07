@@ -19,6 +19,7 @@ import { inboxPrescriptions, type InboxPrescription } from '@db/schema/inboxPres
 import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { usePatientId } from 'hooks/usePatientId';
+import { SCREEN_MAX_WIDTH } from 'hooks/useScreenLayout';
 import { useDocumentsPull, useLocalQuery } from 'hooks/useDocuments';
 import { parseLabRequestItems, parsePrescriptionItems } from 'services/sync/documentMappers';
 import {
@@ -289,7 +290,7 @@ export default function DocumentsScreen() {
     <DetailScreenScaffold
       headerTitle="Clinical Documents"
       headerSubtitle="Prescriptions, lab orders & certificates"
-      maxWidth={1024}
+      maxWidth={SCREEN_MAX_WIDTH.content}
       refreshing={refreshing}
       onRefresh={() => void refresh()}
     >

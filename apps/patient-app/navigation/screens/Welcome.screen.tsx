@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
 import Card from '@ui/Card';
@@ -11,9 +12,20 @@ import ClinicEzMark from '@ui/ClinicEzMark';
 export default function WelcomeScreen() {
   const navigation = useNavigation<any>();
   const { colors, spacing } = useAppTheme();
+  const layout = useScreenLayout();
 
   return (
-    <View style={[styles.page, { backgroundColor: colors.background, paddingHorizontal: spacing.xl, paddingVertical: spacing['3xl'] }]}>
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <View
+        style={[
+          styles.page,
+          {
+            paddingHorizontal: layout.horizontalPadding,
+            paddingVertical: layout.isCompact ? spacing['2xl'] : spacing['3xl'],
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
+          },
+        ]}
+      >
       <View style={[styles.hero, { gap: spacing.md }]}>
         <View style={[styles.featureHeader, { gap: spacing.sm }]}>
           <ClinicEzMark size={36} variant="inverted" />
@@ -73,13 +85,19 @@ export default function WelcomeScreen() {
           })
         }
       />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   page: {
     flex: 1,
+    width: '100%',
+    alignSelf: 'center',
     justifyContent: 'space-between',
   },
   hero: {

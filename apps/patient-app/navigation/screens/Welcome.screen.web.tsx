@@ -2,7 +2,7 @@ import React from 'react';
 import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useAppTheme } from '../../contexts/ThemeContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
 import Card from '@ui/Card';
@@ -48,8 +48,9 @@ function FeatureCard({ icon, badge, title, description }: FeatureCardProps) {
 
 export default function WelcomeScreenWeb() {
   const navigation = useNavigation<any>();
-  const { colors, spacing, radii, sizes } = useAppTheme();
-  const { isDesktop } = useBreakpoint();
+  const { colors, spacing, radii } = useAppTheme();
+  const layout = useScreenLayout();
+  const { isDesktop } = layout;
 
   const handleGetStarted = () => {
     navigation.navigate('Onboarding', { screen: 'Onboard' });
@@ -65,9 +66,9 @@ export default function WelcomeScreenWeb() {
       contentContainerStyle={[
         styles.scrollContent,
         {
-          paddingHorizontal: spacing.xl,
-          paddingVertical: spacing['2xl'],
-          maxWidth: sizes.contentMaxWidth,
+          paddingHorizontal: layout.horizontalPadding,
+          paddingVertical: layout.pageTopPadding,
+          maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.content),
         },
       ]}
       showsVerticalScrollIndicator={false}
@@ -88,7 +89,7 @@ export default function WelcomeScreenWeb() {
       </View>
 
       {/* Hero Section */}
-      <View style={[styles.heroSection, { maxWidth: sizes.formMaxWidth, gap: spacing.lg, marginBottom: spacing['4xl'] }]}>
+      <View style={[styles.heroSection, { maxWidth: SCREEN_MAX_WIDTH.form, gap: spacing.lg, marginBottom: spacing['4xl'] }]}>
         <View
           style={[
             styles.pillBanner,

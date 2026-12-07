@@ -48,7 +48,7 @@ import {
 } from '../../../db/schema/inboxMedicalCertificates';
 import { inboxPrescriptions, type InboxPrescription } from '../../../db/schema/inboxPrescriptions';
 import { vitalSigns, type VitalSign } from '../../../db/schema/vitalSigns';
-import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useContentInsets } from '../../../hooks/useContentInsets';
 import { useFilesBrowser } from '../../../hooks/useFilesBrowser';
 import { usePatientId } from '../../../hooks/usePatientId';
@@ -177,7 +177,8 @@ function DocumentRow({
 
 export default function RecordsScreen() {
   const { colors, spacing, radii, sizes } = useAppTheme();
-  const { isCompact, isWorkstation, isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isCompact, isWorkstation, isDesktop } = layout;
   const contentInsets = useContentInsets();
   const navigation = useNavigation<any>();
   const patientId = usePatientId();
@@ -966,14 +967,9 @@ export default function RecordsScreen() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
-            paddingTop: isWorkstation && isWeb ? spacing.xl : spacing.xs,
-            paddingBottom:
-              isWeb
-                ? !isWorkstation
-                  ? 96
-                  : 44
-                : Math.max(contentInsets.bottom, 24) + 32,
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: isWorkstation && isWeb ? layout.pageTopPadding : layout.headerBelowTopPadding,
+            paddingBottom: layout.getTabBottomPadding(contentInsets.bottom),
           },
         ]}
       >
@@ -1075,19 +1071,19 @@ export default function RecordsScreen() {
                 items={clinicFilterItems}
                 selectedKey={clinicFilter}
                 onSelect={setClinicFilter}
-                style={isCompact ? { marginHorizontal: -spacing.lg } : undefined}
+                style={isCompact ? { marginHorizontal: -layout.horizontalPadding } : undefined}
                 contentContainerStyle={
-                  isCompact ? { gap: spacing.sm, paddingHorizontal: spacing.lg } : undefined
+                  isCompact ? { gap: spacing.sm, paddingHorizontal: layout.horizontalPadding } : undefined
                 }
               />
             ) : (
-              <View style={isCompact ? { marginHorizontal: -spacing.lg } : undefined}>
+              <View style={isCompact ? { marginHorizontal: -layout.horizontalPadding } : undefined}>
                 <CategoryPillBar
                   selectedCategory={activeUploadCategory}
                   onSelectCategory={setActiveUploadCategory}
                   counts={categoryCounts}
                   contentContainerStyle={
-                    isCompact ? { gap: spacing.sm, paddingHorizontal: spacing.lg } : undefined
+                    isCompact ? { gap: spacing.sm, paddingHorizontal: layout.horizontalPadding } : undefined
                   }
                 />
               </View>
@@ -1204,7 +1200,7 @@ export default function RecordsScreen() {
                           {filteredUploads.length} {filteredUploads.length === 1 ? 'File' : 'Files'}
                         </ThemedText>
                       </View>
-                      <View style={Platform.OS !== 'web' || isCompact ? { marginHorizontal: -spacing.lg } : undefined}>
+                      <View style={Platform.OS !== 'web' || isCompact ? { marginHorizontal: -layout.horizontalPadding } : undefined}>
                         {filteredUploads.map((file, index) => (
                           <MotionCardEnter key={file.id} index={index}>
                             <FileRow
@@ -1321,7 +1317,7 @@ const styles = StyleSheet.create({
   },
   maxContainer: {
     width: '100%',
-    maxWidth: 1120,
+    maxWidth: SCREEN_MAX_WIDTH.content,
   },
   compactTitleRow: {
     flexDirection: 'row',

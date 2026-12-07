@@ -231,7 +231,7 @@ describe('Booking Location Filter, Double-Border Removal, Appointment Detail & R
 
     expect(detailSrc).toContain('useFocusEffect');
     expect(detailSrc).toContain('DetailHeroTitle');
-    expect(detailSrc).toContain('const chromeMaxWidth = isDesktop ? 1120 : undefined;');
+    expect(detailSrc).toContain('const chromeMaxWidth = layout.isWorkstation ? SCREEN_MAX_WIDTH.content : undefined;');
     expect(detailSrc).toContain('maxContentWidth={chromeMaxWidth}');
     expect(detailSrc).toContain('RefreshControl');
     expect(detailSrc).toContain('isCanceling');
@@ -274,7 +274,7 @@ describe('Booking Location Filter, Double-Border Removal, Appointment Detail & R
     expect(reschedSrc).toContain('CollapsibleHeader');
     expect(reschedSrc).toContain('overlay');
     expect(reschedSrc).toContain('DETAIL_HEADER_OFFSET');
-    expect(reschedSrc).toContain('const chromeMaxWidth = isDesktop ? 1120 : undefined;');
+    expect(reschedSrc).toContain('const chromeMaxWidth = layout.isWorkstation ? SCREEN_MAX_WIDTH.content : undefined;');
     expect(reschedSrc).toContain('maxContentWidth={chromeMaxWidth}');
     expect(reschedSrc).toContain('BookingDateStrip');
     expect(reschedSrc).toContain('BookingSlotGrid');

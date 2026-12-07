@@ -4,6 +4,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useUser, useSession, useClerk } from '@clerk/expo';
 import { useForm, Controller } from 'react-hook-form';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useSafeHeaderHeight } from '../../../hooks/useSafeHeaderHeight';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
@@ -96,6 +97,7 @@ function PasswordField({
 export default function ChangePasswordScreen() {
   const navigation = useNavigation<any>();
   const { colors, spacing, radii, sizes, typography } = useAppTheme();
+  const layout = useScreenLayout();
   const { user, isLoaded: isUserLoaded } = useUser();
   const { session, isLoaded: isSessionLoaded } = useSession();
   const clerk = useClerk();
@@ -180,12 +182,13 @@ export default function ChangePasswordScreen() {
           contentContainerStyle={[
             styles.container,
             {
-              padding: spacing.lg,
+              paddingHorizontal: layout.horizontalPadding,
+              paddingTop: layout.pageTopPadding,
+              paddingBottom: layout.pageBottomPadding,
               gap: spacing.lg,
-              maxWidth: sizes.formMaxWidth,
+              maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
               alignSelf: 'center',
               width: '100%',
-              paddingBottom: spacing['3xl'] ?? 48,
             },
           ]}
         >
@@ -228,12 +231,13 @@ export default function ChangePasswordScreen() {
         contentContainerStyle={[
           styles.container,
           {
-            padding: spacing.lg,
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: layout.pageTopPadding,
+            paddingBottom: layout.pageBottomPadding,
             gap: spacing.lg,
-            maxWidth: sizes.formMaxWidth,
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
             alignSelf: 'center',
             width: '100%',
-            paddingBottom: spacing['3xl'] ?? 48,
           },
         ]}
       >

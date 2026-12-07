@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Platform, StyleSheet, View, type ViewStyle } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useAuth as useClerkAuth } from '@clerk/expo';
 import NetInfo from '@react-native-community/netinfo';
@@ -9,7 +9,7 @@ import CollapsibleHeader from '@ui/CollapsibleHeader';
 import EmptyState from '@ui/EmptyState';
 import { Skeleton, SkeletonCard } from '@ui/Skeleton';
 import { useAppTheme } from '../../contexts/ThemeContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useOfflineAlert } from 'contexts/OfflineAlertContext';
 import { safeAwait } from '@shared/safe';
 import { usePatientId } from 'hooks/usePatientId';
@@ -27,7 +27,6 @@ import GatedServiceCatalogLockedCard from '../../components/clinics/GatedService
 import ClinicJoinCodeModal from '../../components/clinics/ClinicJoinCodeModal';
 import ClinicReceptionQrModal from '../../components/clinics/ClinicReceptionQrModal';
 import {
-  DETAIL_HEADER_OFFSET,
   DetailAmbientBackdrop,
   StickyBottomActionBar,
 } from '../../components/discovery/DetailUiParts';
@@ -46,8 +45,9 @@ import {
 
 export default function ClinicDetailsScreenWeb() {
   const { colors, spacing, radii, sizes } = useAppTheme();
-  const { isDesktop } = useBreakpoint();
-  const insets = useSafeAreaInsets();
+  const layout = useScreenLayout();
+  const { isDesktop } = layout;
+  const insets = layout.insets;
   const navigation = useNavigation() as any;
   const route = useRoute() as any;
   const patientId = usePatientId();
@@ -272,6 +272,8 @@ export default function ClinicDetailsScreenWeb() {
           scrollY={scrollY}
           title="Clinic Details"
           alwaysShowTitle
+          maxContentWidth={SCREEN_MAX_WIDTH.content}
+          horizontalPadding={layout.horizontalPadding}
           onBackPress={handleGoBack}
         />
         <View
@@ -279,8 +281,8 @@ export default function ClinicDetailsScreenWeb() {
             styles.loadingContainer,
             {
               backgroundColor: colors.background,
-              paddingHorizontal: isDesktop ? spacing['2xl'] : spacing.lg,
-              paddingTop: spacing.xs,
+              paddingHorizontal: layout.horizontalPadding,
+              paddingTop: layout.pageTopPadding,
             },
           ]}
         >
@@ -428,6 +430,8 @@ export default function ClinicDetailsScreenWeb() {
         }
         revealRange={[72, 136]}
         overlay
+        maxContentWidth={SCREEN_MAX_WIDTH.content}
+        horizontalPadding={layout.horizontalPadding}
         onBackPress={handleGoBack}
       />
 
@@ -442,9 +446,11 @@ export default function ClinicDetailsScreenWeb() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingHorizontal: isDesktop ? spacing['2xl'] : spacing.lg,
-            paddingTop: insets.top + DETAIL_HEADER_OFFSET + spacing.sm,
-            paddingBottom: isDesktop ? spacing['4xl'] : spacing['2xl'],
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: layout.overlayHeaderTopPadding,
+            paddingBottom: mobileBottomBar
+              ? layout.stickyFooterScrollBottomPadding
+              : layout.pageBottomPadding,
           },
         ]}
       >
@@ -595,7 +601,7 @@ const styles = StyleSheet.create({
   },
   maxContainer: {
     width: '100%',
-    maxWidth: 1120,
+    maxWidth: SCREEN_MAX_WIDTH.content,
   },
   desktopRow: {
     flexDirection: 'row',

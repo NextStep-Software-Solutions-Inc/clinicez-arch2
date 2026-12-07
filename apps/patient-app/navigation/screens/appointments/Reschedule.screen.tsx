@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Platform, StyleSheet, View, type ViewStyle } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { StaticScreenProps } from '@react-navigation/native';
 import { format, isSameDay, parseISO } from 'date-fns';
@@ -35,8 +35,8 @@ import { useAuth } from '../../../contexts/AuthContext';
 import { useOfflineAlert } from '../../../contexts/OfflineAlertContext';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { db } from '../../../db/index';
-import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { useNetworkOnline } from '../../../hooks/useNetworkOnline';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import {
   getClinicBookingCapabilities,
   searchDirectoryCatalog,
@@ -88,16 +88,16 @@ function resolveInitialManilaDate(scheduledIso: string | null | undefined, today
 export default function RescheduleScreen({ route }: Props) {
   const { colors, radii, sizes, spacing } = useAppTheme();
   const navigation = useNavigation<any>();
-  const insets = useSafeAreaInsets();
-  const { isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isDesktop, insets } = layout;
   const { isOnline } = useNetworkOnline();
   const { showOfflineAlert } = useOfflineAlert();
   const { getToken, internalPatientId } = useAuth();
   const getTokenRef = useRef(getToken);
   getTokenRef.current = getToken;
 
-  const horizontalPadding = isDesktop ? spacing.xl : spacing.lg;
-  const chromeMaxWidth = isDesktop ? 1120 : undefined;
+  const horizontalPadding = layout.horizontalPadding;
+  const chromeMaxWidth = layout.isWorkstation ? SCREEN_MAX_WIDTH.content : undefined;
 
   const rawParams = (route.params ?? {}) as any;
   const appointmentId = rawParams.appointmentId ?? rawParams.id ?? '';
@@ -600,7 +600,7 @@ export default function RescheduleScreen({ route }: Props) {
             {
               maxWidth: chromeMaxWidth,
               paddingHorizontal: horizontalPadding,
-              paddingTop: spacing.md,
+              paddingTop: layout.pageTopPadding,
               gap: spacing.lg,
             },
           ]}
@@ -631,7 +631,7 @@ export default function RescheduleScreen({ route }: Props) {
             {
               flex: 1,
               paddingHorizontal: horizontalPadding,
-              paddingTop: spacing['2xl'],
+              paddingTop: layout.pageTopPadding,
               maxWidth: chromeMaxWidth,
             },
           ]}
@@ -927,8 +927,8 @@ export default function RescheduleScreen({ route }: Props) {
           styles.scrollContent,
           {
             paddingHorizontal: horizontalPadding,
-            paddingTop: insets.top + DETAIL_HEADER_OFFSET + spacing.xs,
-            paddingBottom: spacing['2xl'],
+            paddingTop: layout.overlayHeaderTopPadding,
+            paddingBottom: layout.stickyFooterScrollBottomPadding,
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -978,9 +978,7 @@ export default function RescheduleScreen({ route }: Props) {
             backgroundColor: colors.card,
             borderTopColor: colors.borderLight,
             borderTopWidth: sizes.borderWidth,
-            paddingHorizontal: horizontalPadding,
-            paddingTop: spacing.md,
-            paddingBottom: spacing.md + insets.bottom,
+            ...layout.stickyFooterBarPadding,
           },
         ]}
       >

@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useSignIn, useSignUp } from '@clerk/expo';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
@@ -34,6 +35,7 @@ export default function VerifyScreen() {
   const { unlock } = useAuth();
   const headerHeight = useSafeHeaderHeight();
   const { colors, spacing, radii, sizes, typography } = useAppTheme();
+  const layout = useScreenLayout();
 
   const [code, setCode] = useState('');
   const [username, setUsername] = useState('');
@@ -227,9 +229,11 @@ export default function VerifyScreen() {
         contentContainerStyle={[
           styles.scroll,
           {
-            paddingHorizontal: spacing.xl,
-            paddingTop: spacing['2xl'],
-            paddingBottom: spacing['2xl'],
+            paddingHorizontal: layout.horizontalPadding,
+            paddingVertical: layout.isCompact ? spacing['2xl'] : spacing['4xl'],
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.dialog),
+            width: '100%',
+            alignSelf: 'center',
             gap: spacing.lg,
           },
         ]}

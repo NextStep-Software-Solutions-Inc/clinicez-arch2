@@ -19,6 +19,7 @@ import RenameModal from '../../../components/ui/RenameModal';
 import BottomTabsHeaderRight from '../../../components/BottomTabsHeaderRight';
 import { usePatientId } from 'hooks/usePatientId';
 import { useContentInsets } from '../../../hooks/useContentInsets';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import {
   FileBrowserFile,
   deleteItem,
@@ -50,6 +51,13 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
   const patientId = usePatientId();
   const { getToken } = useClerkAuth();
   const contentInsets = useContentInsets();
+  const layout = useScreenLayout();
+  const centeredItemStyle = {
+    paddingHorizontal: layout.horizontalPadding,
+    maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.content),
+    width: '100%' as const,
+    alignSelf: 'center' as const,
+  };
   const { runWithAutoLockPaused } = useAppAuth();
 
   const [renameTarget, setRenameTarget] = useState<{ id: string; initialName: string } | null>(null);
@@ -233,8 +241,8 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
         contentContainerStyle={[
           styles.listContent,
           {
-            paddingTop: spacing.md,
-            paddingBottom: contentInsets.bottom + spacing['3xl'],
+            paddingTop: layout.pageTopPadding,
+            paddingBottom: layout.getTabBottomPadding(contentInsets.bottom),
           },
         ]}
         ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
@@ -246,7 +254,7 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
               counts={categoryCounts}
             />
             {hasActiveSearch ? (
-              <View style={{ paddingHorizontal: spacing.lg }}>
+              <View style={centeredItemStyle}>
                 <ActiveSearchBanner
                   query={query}
                   onEdit={openSearchDialog}
@@ -254,18 +262,20 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
                 />
               </View>
             ) : null}
-            <FilesHeader
-              contents={contents ?? null}
-              failedCount={failedCount}
-              isSyncing={isSyncing}
-              onSync={handleSync}
-              onRetryFailed={handleRetryFailed}
-              patientId={patientId}
-            />
+            <View style={{ maxWidth: SCREEN_MAX_WIDTH.content, width: '100%', alignSelf: 'center' }}>
+              <FilesHeader
+                contents={contents ?? null}
+                failedCount={failedCount}
+                isSyncing={isSyncing}
+                onSync={handleSync}
+                onRetryFailed={handleRetryFailed}
+                patientId={patientId}
+              />
+            </View>
           </View>
         }
         ListEmptyComponent={
-          <View style={{ paddingHorizontal: spacing.lg }}>
+          <View style={centeredItemStyle}>
             <EmptyState
               title={hasActiveSearch || activeCategory !== 'all' ? 'No matching records' : 'No health records yet'}
               message={
@@ -286,7 +296,7 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
           </View>
         }
         renderItem={({ item }) => (
-          <View style={{ paddingHorizontal: spacing.lg }}>
+          <View style={centeredItemStyle}>
             <FileRow
               item={item}
               onPress={() => {
@@ -313,7 +323,7 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
 
       {/* Floating Action Button */}
       <View
-        style={[styles.fabWrap, { right: spacing.lg, bottom: contentInsets.fabBottom + spacing.lg }]}
+        style={[styles.fabWrap, { right: layout.horizontalPadding, bottom: contentInsets.fabBottom + spacing.lg }]}
         pointerEvents="box-none"
       >
         <Pressable

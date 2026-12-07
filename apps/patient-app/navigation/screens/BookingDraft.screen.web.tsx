@@ -14,22 +14,22 @@ import ClinicJoinCodeModal from '../../components/clinics/ClinicJoinCodeModal';
 import ClinicReceptionQrModal from '../../components/clinics/ClinicReceptionQrModal';
 import HomeOfflinePillBanner from '../../components/home/HomeOfflinePillBanner';
 import { useAppTheme } from '../../contexts/ThemeContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 
 type Props = StaticScreenProps<BookingRouteParams>;
 
 /** Web entry screen supporting virtualized Step 1 and scrollable Steps 2-4. */
 export default function BookingDraftScreenWeb(props: Props) {
-  const { colors, spacing } = useAppTheme();
+  const { colors } = useAppTheme();
   const route = useRoute<any>();
-  const { isDesktop, width } = useBreakpoint();
-  const isWorkstation = isDesktop || width >= 768;
+  const layout = useScreenLayout();
+  const isWorkstation = layout.isWorkstation;
 
   const routeParams = (route.params ?? props.route?.params) as BookingRouteParams;
   const flow = useBookingFlow(routeParams);
 
-  const horizontalPadding = isWorkstation ? spacing.xl : spacing.lg;
-  const chromeMaxWidth = isWorkstation ? 1120 : undefined;
+  const horizontalPadding = layout.horizontalPadding;
+  const chromeMaxWidth = isWorkstation ? SCREEN_MAX_WIDTH.content : undefined;
   const showFooter = flow.currentStep < 5 && !flow.isLoading;
   const useVirtualizedList = !flow.isLoading && (flow.currentStep === 1 || flow.currentStep === 2);
   const modalClinicId = flow.selectedClinic?.id ?? flow.selectedDoctor?.clinicId;
@@ -51,13 +51,13 @@ export default function BookingDraftScreenWeb(props: Props) {
         <View
           style={[
             styles.step1Wrap,
-            { paddingHorizontal: horizontalPadding, paddingTop: 4 },
+            { paddingHorizontal: horizontalPadding, paddingTop: layout.headerBelowTopPadding },
           ]}
         >
           <BookingFlowContent
             flow={flow}
             isWorkstation={isWorkstation}
-            bottomPadding={spacing['2xl']}
+            bottomPadding={layout.stickyFooterScrollBottomPadding}
           />
         </View>
       ) : (
@@ -80,7 +80,8 @@ export default function BookingDraftScreenWeb(props: Props) {
             styles.scrollContent,
             {
               paddingHorizontal: horizontalPadding,
-              paddingBottom: spacing['2xl'],
+              paddingTop: layout.headerBelowTopPadding,
+              paddingBottom: layout.stickyFooterScrollBottomPadding,
             },
           ]}
           showsVerticalScrollIndicator={false}
@@ -124,7 +125,7 @@ export default function BookingDraftScreenWeb(props: Props) {
 
       <HomeOfflinePillBanner
         isOnline={flow.isOnline}
-        bottomOffset={showFooter ? 124 : spacing.lg}
+        bottomOffset={showFooter ? 124 : layout.horizontalPadding}
       />
 
       {modalClinicId ? (
@@ -163,7 +164,5 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 0,
   },
-  scrollContent: {
-    paddingTop: 4,
-  },
+  scrollContent: {},
 });

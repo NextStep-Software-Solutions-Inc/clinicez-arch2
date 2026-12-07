@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import NetInfo from '@react-native-community/netinfo';
 import { db } from '@db/index';
@@ -34,6 +34,7 @@ import ProfileCard from 'components/ProfileCard';
 import ReproductiveHealthSection from 'components/profile/ReproductiveHealthSection';
 import { SettingsSection, SettingsRow } from '@ui/SettingsItem';
 import { useContentInsets } from 'hooks/useContentInsets';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { useAuth } from 'contexts/AuthContext';
 import { useOfflineAlert } from 'contexts/OfflineAlertContext';
@@ -245,12 +246,20 @@ export default function ProfileScreen() {
   const c = counts;
   const { colors, spacing } = useAppTheme();
   const { bottom: tabBarBottom } = useContentInsets();
+  const layout = useScreenLayout();
 
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       style={{ backgroundColor: colors.background }}
-      contentContainerStyle={[styles.container, { padding: spacing.lg, paddingBottom: tabBarBottom, gap: spacing.xs }]}
+      contentContainerStyle={[
+        styles.scrollContent,
+        {
+          paddingHorizontal: layout.horizontalPadding,
+          paddingTop: layout.pageTopPadding,
+          paddingBottom: layout.getTabBottomPadding(tabBarBottom),
+        },
+      ]}
       refreshControl={
         <RefreshControl
           refreshing={isRefreshing}
@@ -260,6 +269,7 @@ export default function ProfileScreen() {
         />
       }
     >
+      <View style={[styles.container, { maxWidth: SCREEN_MAX_WIDTH.content, gap: spacing.xs }]}>
       <ProfileCard />
 
       <SettingsSection title="About You">
@@ -476,10 +486,17 @@ export default function ProfileScreen() {
           onPress={() => navigation.navigate('Main', { screen: 'NcdQuestionnaireScreen' })}
         />
       </SettingsSection>
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {},
+  scrollContent: {
+    flexGrow: 1,
+  },
+  container: {
+    width: '100%',
+    alignSelf: 'center',
+  },
 });

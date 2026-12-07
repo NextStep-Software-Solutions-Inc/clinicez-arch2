@@ -6,7 +6,7 @@ import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
 import Button from '@ui/Button';
 import ThemedText from '@ui/ThemedText';
 import { editorialType } from '../../../constants/editorialTypography';
-import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useNotificationContext } from '../../../contexts/NotificationContext';
 import { usePatientId } from '../../../hooks/usePatientId';
 import {
@@ -25,8 +25,9 @@ import type { NotificationCategory } from '@db/schema/notifications';
 import { dialog } from '@utils/dialog';
 
 export default function NotificationsSettingsScreenWeb() {
-  const { colors, spacing, radii, sizes } = useAppTheme();
-  const { isDesktop } = useBreakpoint();
+  const { colors, spacing, radii } = useAppTheme();
+  const layout = useScreenLayout();
+  const { isDesktop } = layout;
   const patientId = usePatientId();
   const { getToken } = useAuth();
   const { permissionStatus, requestPermissions, refreshNotifications } = useNotificationContext();
@@ -179,8 +180,12 @@ export default function NotificationsSettingsScreenWeb() {
       contentContainerStyle={[
         styles.container,
         {
-          padding: spacing.xl,
-          maxWidth: isDesktop ? 1040 : sizes.formMaxWidth,
+          paddingHorizontal: layout.horizontalPadding,
+          paddingTop: layout.pageTopPadding,
+          paddingBottom: layout.pageBottomPadding,
+          maxWidth: isDesktop
+            ? layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.content)
+            : layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
           alignSelf: 'center',
           width: '100%',
         },

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, type StaticScreenProps } from '@react-navigation/native';
 import { eq } from 'drizzle-orm';
 import ThemedText from '../../../components/ui/ThemedText';
@@ -15,7 +15,6 @@ import { Skeleton, SkeletonCard } from '../../../components/ui/Skeleton';
 import EmptyState from '../../../components/ui/EmptyState';
 import { buildWebTooltipProps } from '../../../components/ui/textUtils';
 import {
-  DETAIL_HEADER_OFFSET,
   ClinicSquircleThumb,
   DetailAmbientBackdrop,
   DetailHeroAvatar,
@@ -29,7 +28,7 @@ import {
 } from '../../../components/discovery/DetailUiParts';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
-import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { usePatientId } from '../../../hooks/usePatientId';
 import {
   getPractitionerProfile,
@@ -68,8 +67,9 @@ interface ResolvedClinicEntry {
 
 export default function ProviderProfileScreen({ route }: Props) {
   const { colors, spacing, radii, sizes } = useAppTheme();
-  const { isDesktop } = useBreakpoint();
-  const insets = useSafeAreaInsets();
+  const layout = useScreenLayout();
+  const { isDesktop } = layout;
+  const insets = layout.insets;
   const navigation = useNavigation<any>();
   const { getToken } = useAuth();
   const getTokenRef = useRef(getToken);
@@ -336,14 +336,16 @@ export default function ProviderProfileScreen({ route }: Props) {
           scrollY={scrollY}
           title="Doctor Profile"
           alwaysShowTitle
+          maxContentWidth={SCREEN_MAX_WIDTH.content}
+          horizontalPadding={layout.horizontalPadding}
           onBackPress={handleGoBack}
         />
         <View
           style={[
             styles.scrollInner,
             {
-              paddingHorizontal: isDesktop ? spacing['2xl'] : spacing.lg,
-              paddingTop: spacing.md,
+              paddingHorizontal: layout.horizontalPadding,
+              paddingTop: layout.pageTopPadding,
               gap: spacing.xl,
             },
           ]}
@@ -371,9 +373,11 @@ export default function ProviderProfileScreen({ route }: Props) {
           scrollY={scrollY}
           title="Doctor Profile"
           alwaysShowTitle
+          maxContentWidth={SCREEN_MAX_WIDTH.content}
+          horizontalPadding={layout.horizontalPadding}
           onBackPress={handleGoBack}
         />
-        <View style={styles.emptyWrap}>
+        <View style={[styles.emptyWrap, { padding: layout.horizontalPadding }]}>
           <EmptyState
             icon="stethoscope"
             title="Provider Not Found"
@@ -548,6 +552,8 @@ export default function ProviderProfileScreen({ route }: Props) {
         subtitle={provider.specialty}
         revealRange={[72, 136]}
         overlay
+        maxContentWidth={SCREEN_MAX_WIDTH.content}
+        horizontalPadding={layout.horizontalPadding}
         onBackPress={handleGoBack}
       />
 
@@ -562,9 +568,11 @@ export default function ProviderProfileScreen({ route }: Props) {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingHorizontal: isDesktop ? spacing['2xl'] : spacing.lg,
-            paddingTop: insets.top + DETAIL_HEADER_OFFSET + spacing.sm,
-            paddingBottom: isDesktop ? spacing['4xl'] : spacing['2xl'],
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: layout.overlayHeaderTopPadding,
+            paddingBottom: mobileFooter
+              ? layout.stickyFooterScrollBottomPadding
+              : layout.pageBottomPadding,
           },
         ]}
       >
@@ -882,7 +890,6 @@ const styles = StyleSheet.create({
   emptyWrap: {
     flex: 1,
     justifyContent: 'center',
-    padding: 24,
   },
   scrollContent: {
     width: '100%',
@@ -891,7 +898,7 @@ const styles = StyleSheet.create({
   },
   scrollInner: {
     width: '100%',
-    maxWidth: 1120,
+    maxWidth: SCREEN_MAX_WIDTH.content,
     alignSelf: 'center',
   },
   desktopRow: {
