@@ -568,7 +568,12 @@ export default function ConversationThreadScreen({ route }: Props) {
 
   if (!conversationId) {
     return (
-      <Screen width="full" contentContainerStyle={styles.screenContainer}>
+      <Screen
+        width="full"
+        scroll={false}
+        padded={false}
+        contentContainerStyle={styles.screenContainer}
+      >
         <View
           style={[
             styles.headerBar,
@@ -614,7 +619,13 @@ export default function ConversationThreadScreen({ route }: Props) {
   }
 
   return (
-    <Screen width="full" contentContainerStyle={styles.screenContainer}>
+    <Screen
+      width="full"
+      scroll={false}
+      padded={false}
+      keyboardBehavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      contentContainerStyle={styles.screenContainer}
+    >
       {/* Thread Header Bar */}
       <View
         style={[
@@ -760,6 +771,8 @@ export default function ConversationThreadScreen({ route }: Props) {
           }
           allowAttachmentRename
           renderRenameIcon={() => <AppIcon name="edit" size={14} color="primaryText" />}
+          composerVariant="docked"
+          composerBottomInset={insets.bottom}
           renderSendIcon={() => <AppIcon name="send" size={16} color="onPrimary" />}
           renderAttachButton={({ onPress, disabled, loading }) => (
             <IconButton

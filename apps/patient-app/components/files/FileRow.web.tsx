@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ColorValue, DeviceEventEmitter, Pressable, StyleSheet, View } from 'react-native';
 import { AppIcon, type IconName } from '@ui/Icon';
+import IconButton from '@ui/IconButton';
 import ThemedText from '@ui/ThemedText';
 import { CircularProgress } from '../ui/CircularProgress';
 import { FileBrowserFile } from '../../services/files';
@@ -9,6 +10,7 @@ import {
   formatRecordSubtitle,
 } from '../../services/files/recordPresentation';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type { ColorToken } from '../../constants/theme';
 import { ClinicalUrgencyBadge } from '../records/ClinicalUrgencyBadge';
 import { SyncStatusDot } from './SyncStatusDot';
@@ -71,6 +73,7 @@ export function FileRow({
   onErrorPress?: () => void;
 }) {
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const { isCompact } = useBreakpoint();
   const [isHovered, setIsHovered] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
 
@@ -109,6 +112,7 @@ export function FileRow({
   return (
     <WebSwipeableRow
       rowId={item.id}
+      enabled={isCompact}
       borderRadius={0}
       actionWidth={actionWidth}
       renderRightActions={(close) => (
@@ -170,105 +174,151 @@ export function FileRow({
       )}
     >
       {({ isOpen, close, consumeDragGuard }) => (
-        <Pressable
-          onPress={() => {
-            if (consumeDragGuard()) return;
-            if (isOpen) {
-              close();
-              return;
-            }
-            onPress();
-          }}
-          onHoverIn={() => setIsHovered(true)}
-          onHoverOut={() => setIsHovered(false)}
-          accessibilityRole="button"
-          accessibilityLabel={displayFileName}
-          style={({ pressed }) => [
-            styles.row,
+        <View
+          style={[
+            styles.rowWrap,
             {
               backgroundColor: isHovered ? colors.surfaceSubtle : colors.background,
-              paddingVertical: spacing.md + spacing.xxs,
-              paddingHorizontal: spacing.xs,
-              gap: spacing.md,
               borderBottomWidth: showDivider ? StyleSheet.hairlineWidth : 0,
               borderBottomColor: colors.borderLight,
-              opacity: pressed ? 0.88 : 1,
             },
           ]}
         >
-          <View
-            style={[
-              styles.rowIcon,
+          <Pressable
+            onPress={() => {
+              if (consumeDragGuard()) return;
+              if (isOpen) {
+                close();
+                return;
+              }
+              onPress();
+            }}
+            onHoverIn={() => setIsHovered(true)}
+            onHoverOut={() => setIsHovered(false)}
+            accessibilityRole="button"
+            accessibilityLabel={displayFileName}
+            style={({ pressed }) => [
+              styles.row,
+              styles.flex,
               {
-                width: 40,
-                height: 40,
-                borderRadius: radii.full,
-                backgroundColor: colors[
-                  meta.colorToken === 'info' ? 'infoBg' :
-                    meta.colorToken === 'success' ? 'successBg' :
-                      meta.colorToken === 'warning' ? 'warningBg' :
-                        meta.colorToken === 'emergency' ? 'emergencyBg' :
-                          meta.colorToken === 'purple' ? 'purpleBg' : 'surfaceSubtle'
-                ],
+                paddingVertical: spacing.md + spacing.xxs,
+                paddingHorizontal: spacing.xs,
+                gap: spacing.md,
+                opacity: pressed ? 0.88 : 1,
               },
             ]}
           >
-            <AppIcon name={meta.icon} color={meta.colorToken} size={sizes.iconMd} />
-          </View>
-
-          <View style={styles.rowBody}>
-            {/* Filename.ext + Urgent/STAT clinical indicator */}
-            <View style={[styles.titleRow, { gap: spacing.xs, marginBottom: spacing.xxs }]}>
-              <ThemedText variant="bodyMedium" numberOfLines={1} style={styles.titleText}>
-                {displayFileName}
-              </ThemedText>
-              <ClinicalUrgencyBadge
-                urgency={(item as any).urgency}
-                isCritical={(item as any).isCritical}
-              />
+            <View
+              style={[
+                styles.rowIcon,
+                {
+                  width: 40,
+                  height: 40,
+                  borderRadius: radii.full,
+                  backgroundColor: colors[
+                    meta.colorToken === 'info' ? 'infoBg' :
+                      meta.colorToken === 'success' ? 'successBg' :
+                        meta.colorToken === 'warning' ? 'warningBg' :
+                          meta.colorToken === 'emergency' ? 'emergencyBg' :
+                            meta.colorToken === 'purple' ? 'purpleBg' : 'surfaceSubtle'
+                  ],
+                },
+              ]}
+            >
+              <AppIcon name={meta.icon} color={meta.colorToken} size={sizes.iconMd} />
             </View>
 
-            {/* Timestamp + file size subtitle */}
-            <View style={[styles.subtitleRow, { gap: spacing.xs }]}>
-              {recordSubtitle ? (
-                <ThemedText variant="small" color="textMuted" numberOfLines={1} style={styles.subtitleText}>
-                  {recordSubtitle}
+            <View style={styles.rowBody}>
+              {/* Filename.ext + Urgent/STAT clinical indicator */}
+              <View style={[styles.titleRow, { gap: spacing.xs, marginBottom: spacing.xxs }]}>
+                <ThemedText variant="bodyMedium" numberOfLines={1} style={styles.titleText}>
+                  {displayFileName}
+                </ThemedText>
+                <ClinicalUrgencyBadge
+                  urgency={(item as any).urgency}
+                  isCritical={(item as any).isCritical}
+                />
+              </View>
+
+              {/* Timestamp + file size subtitle */}
+              <View style={[styles.subtitleRow, { gap: spacing.xs }]}>
+                {recordSubtitle ? (
+                  <ThemedText variant="small" color="textMuted" numberOfLines={1} style={styles.subtitleText}>
+                    {recordSubtitle}
+                  </ThemedText>
+                ) : null}
+              </View>
+
+              {item.syncStatus === 'failed' && (item.syncError || item.lastSyncError) ? (
+                <ThemedText variant="caption" color="emergencyText" numberOfLines={2} style={{ marginTop: spacing.xxs }}>
+                  {item.syncError || item.lastSyncError}
                 </ThemedText>
               ) : null}
             </View>
 
-            {item.syncStatus === 'failed' && (item.syncError || item.lastSyncError) ? (
-              <ThemedText variant="caption" color="emergencyText" numberOfLines={2} style={{ marginTop: spacing.xxs }}>
-                {item.syncError || item.lastSyncError}
-              </ThemedText>
-            ) : null}
-          </View>
-
-          {/* Color-coded sync status dot (or progress ring while syncing) */}
-          {item.syncStatus === 'failed' ? (
-            <Pressable
-              onPress={(e) => {
-                e.stopPropagation();
-                onErrorPress?.();
-              }}
-              style={{ padding: spacing.xs, margin: -spacing.xs }}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="Sync error details"
-            >
+            {/* Color-coded sync status dot (or progress ring while syncing) */}
+            {item.syncStatus === 'failed' ? (
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  onErrorPress?.();
+                }}
+                style={{ padding: spacing.xs, margin: -spacing.xs }}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Sync error details"
+              >
+                <SyncStatusDot status={item.syncStatus} />
+              </Pressable>
+            ) : item.syncStatus === 'syncing' ? (
+              <CircularProgress
+                progress={uploadProgress}
+                size={sizes.iconLg}
+                color={colors.info}
+                trackColor={colors.surfaceSubtle}
+              />
+            ) : (
               <SyncStatusDot status={item.syncStatus} />
-            </Pressable>
-          ) : item.syncStatus === 'syncing' ? (
-            <CircularProgress
-              progress={uploadProgress}
-              size={sizes.iconLg}
-              color={colors.info}
-              trackColor={colors.surfaceSubtle}
-            />
-          ) : (
-            <SyncStatusDot status={item.syncStatus} />
-          )}
-        </Pressable>
+            )}
+          </Pressable>
+
+          {/* Inline row actions on desktop/tablet Web (mobile Web uses swipe) */}
+          {!isCompact ? (
+            <View style={[styles.inlineActions, { gap: spacing.xxs, paddingRight: spacing.xs }]}>
+              {hasExportAction ? (
+                <IconButton
+                  icon={preferShareLabel ? 'share' : 'download'}
+                  accessibilityLabel={preferShareLabel ? 'Share' : 'Download'}
+                  color="infoText"
+                  tone="plain"
+                  hitSize={34}
+                  size={17}
+                  onPress={handleExportClick}
+                />
+              ) : null}
+              {onRename ? (
+                <IconButton
+                  icon="edit"
+                  accessibilityLabel="Rename"
+                  color="textSecondary"
+                  tone="plain"
+                  hitSize={34}
+                  size={17}
+                  onPress={onRename}
+                />
+              ) : null}
+              <IconButton
+                icon="trash"
+                accessibilityLabel="Delete"
+                color="emergency"
+                tone="plain"
+                hitSize={34}
+                size={17}
+                onPress={onDelete}
+              />
+            </View>
+          ) : null}
+        </View>
       )}
     </WebSwipeableRow>
   );
@@ -277,9 +327,22 @@ export function FileRow({
 export default FileRow;
 
 const styles = StyleSheet.create({
+  rowWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  flex: {
+    flex: 1,
+    minWidth: 0,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  inlineActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
   },
   rowIcon: {
     alignItems: 'center',

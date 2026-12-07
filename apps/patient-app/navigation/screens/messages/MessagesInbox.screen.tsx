@@ -32,6 +32,7 @@ import { SkeletonCard } from '../../../components/ui/Skeleton';
 import ThemedText from '../../../components/ui/ThemedText';
 import { LiveHomeOfflinePillBanner } from '../../../components/home/HomeOfflinePillBanner';
 import TabHomeHeader from '../../../components/home/TabHomeHeader';
+import { SwipeableConversationRow } from '../../../components/messages/SwipeableConversationRow';
 import { editorialType } from '../../../constants/editorialTypography';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
@@ -101,6 +102,7 @@ export default function MessagesInboxScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const { isCompact, isDesktop, isWorkstation, width } = useBreakpoint();
+  const useSwipeActions = Platform.OS !== 'web' || isCompact;
   const scrollY = useRef(
     Animated?.Value
       ? new Animated.Value(0)
@@ -269,6 +271,20 @@ export default function MessagesInboxScreen() {
     [getToken, hideConversation],
   );
 
+  const openConversation = useCallback(
+    (item: PatientConversationDto) => {
+      navigation.navigate('Main', {
+        screen: 'ConversationThreadScreen',
+        params: {
+          conversationId: item.id,
+          title: item.facilityName,
+          scope: item.homeFacilityType,
+        },
+      });
+    },
+    [navigation],
+  );
+
   const renderConversationItem = ({
     item,
     index,
@@ -306,48 +322,46 @@ export default function MessagesInboxScreen() {
 
     return (
       <MotionCardEnter index={index}>
-        <View
-          style={[
-            styles.rowWrap,
-            {
-              borderRadius: !isCompact ? radii.md : 0,
-              backgroundColor: isUnread ? colors.surfaceSubtle : 'transparent',
-            },
-          ]}
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Open conversation: ${distinctSubject || categoryLabel} with ${item.facilityName}`}
-            onPress={() =>
-              navigation.navigate('Main', {
-                screen: 'ConversationThreadScreen',
-                params: {
-                  conversationId: item.id,
-                  title: item.facilityName,
-                  scope: item.homeFacilityType,
-                },
-              })
-            }
-            style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
-              styles.pressableRow,
-              styles.flex,
-              {
-                paddingVertical: spacing.lg,
-                paddingLeft: isCompact ? spacing.xs : spacing.md,
-                paddingRight: spacing.xs,
-                borderRadius: !isCompact ? radii.md : 0,
-                gap: spacing.md,
-                backgroundColor: pressed
-                  ? colors.surfaceSubtle
-                  : hovered
-                    ? colors.surfaceMuted
-                    : 'transparent',
-              },
-              Platform.OS === 'web'
-                ? ({ cursor: 'pointer', transition: 'background-color 140ms ease' } as unknown as ViewStyle)
-                : null,
-            ]}
+        <View style={useSwipeActions ? { marginHorizontal: -spacing.lg } : undefined}>
+          <SwipeableConversationRow
+            rowId={item.id}
+            enabled={useSwipeActions}
+            onReply={() => openConversation(item)}
+            onHide={() => void handleHideCopy(item)}
           >
+            <View
+              style={[
+                styles.rowWrap,
+                {
+                  borderRadius: !useSwipeActions ? radii.md : 0,
+                  backgroundColor: isUnread ? colors.surfaceSubtle : colors.background,
+                },
+              ]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Open conversation: ${distinctSubject || categoryLabel} with ${item.facilityName}`}
+                onPress={() => openConversation(item)}
+                style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
+                  styles.pressableRow,
+                  styles.flex,
+                  {
+                    paddingVertical: spacing.lg,
+                    paddingLeft: useSwipeActions ? spacing.lg : spacing.md,
+                    paddingRight: useSwipeActions ? spacing.lg : spacing.xs,
+                    borderRadius: !useSwipeActions ? radii.md : 0,
+                    gap: spacing.md,
+                    backgroundColor: pressed
+                      ? colors.surfaceSubtle
+                      : hovered
+                        ? colors.surfaceMuted
+                        : 'transparent',
+                  },
+                  Platform.OS === 'web'
+                    ? ({ cursor: 'pointer', transition: 'background-color 140ms ease' } as unknown as ViewStyle)
+                    : null,
+                ]}
+              >
             {/* Leading Facility Monogram Avatar (borderless tonal wash) */}
             <View
               style={[
@@ -443,21 +457,25 @@ export default function MessagesInboxScreen() {
             </View>
           </Pressable>
 
-          {/* Sibling hide-copy button (kept outside row Pressable to avoid nested <button> on Web) */}
-          <View style={[styles.rowHideSlot, { paddingRight: isCompact ? 0 : spacing.xs }]}>
-            <IconButton
-              icon="archive"
-              accessibilityLabel="Hide My Copy"
-              tone="plain"
-              color="textMuted"
-              size={17}
-              hitSize={36}
-              onPress={(e: any) => {
-                e?.stopPropagation?.();
-                void handleHideCopy(item);
-              }}
-            />
-          </View>
+          {/* Desktop/tablet Web inline hide-copy button (native + mobile Web use swipe actions) */}
+          {!useSwipeActions ? (
+            <View style={[styles.rowHideSlot, { paddingRight: spacing.xs }]}>
+              <IconButton
+                icon="archive"
+                accessibilityLabel="Hide My Copy"
+                tone="plain"
+                color="textMuted"
+                size={17}
+                hitSize={36}
+                onPress={(e: any) => {
+                  e?.stopPropagation?.();
+                  void handleHideCopy(item);
+                }}
+              />
+            </View>
+          ) : null}
+        </View>
+          </SwipeableConversationRow>
         </View>
       </MotionCardEnter>
     );
@@ -538,54 +556,34 @@ export default function MessagesInboxScreen() {
         ]}
       >
         <View style={styles.maxContainer}>
-          {/* Hero Title & Header Actions Row */}
-          <View style={{ marginBottom: spacing.lg }}>
-            <View style={[styles.heroTopRow, { gap: spacing.sm }]}>
-              <ThemedText
-                variant="h1"
-                numberOfLines={1}
-                style={[fluidHeroStyle, editorialType.hero, styles.heroTitle]}
-              >
+          {/* Hero Header & Primary CTA Row (aligned with Health Records) */}
+          <View style={[styles.compactTitleRow, { marginBottom: spacing.lg }]}>
+            <View style={styles.titleCol}>
+              <ThemedText variant="h1" numberOfLines={1} style={[fluidHeroStyle, editorialType.hero]}>
                 Messages
               </ThemedText>
-
-              <View style={[styles.heroActions, { gap: spacing.xs }]}>
-                <IconButton
-                  icon={privacyBlurEnabled ? 'eyeOff' : 'eye'}
-                  accessibilityLabel={
-                    privacyBlurEnabled ? 'Disable Privacy Blur' : 'Enable Privacy Blur'
-                  }
-                  tone={privacyBlurEnabled ? 'tinted' : 'filled'}
-                  color="textSecondary"
-                  active={privacyBlurEnabled}
-                  hitSize={36}
-                  size={18}
-                  tooltipPlacement="bottom"
-                  onPress={togglePrivacyBlur}
-                />
-                <Button
-                  label="New Message"
-                  variant="primary"
-                  size={isCompact ? 'sm' : 'md'}
-                  shape="pill"
-                  accessibilityLabel="Start a new message inquiry"
-                  onPress={() =>
-                    navigation.navigate('Main', {
-                      screen: 'NewMessageInquiryScreen',
-                    })
-                  }
-                />
-              </View>
+              <ThemedText
+                variant="small"
+                color="textSecondary"
+                numberOfLines={2}
+                style={[editorialType.subtitle, { marginTop: spacing.xxs }]}
+              >
+                Direct inquiries & care updates with connected facilities
+              </ThemedText>
             </View>
 
-            <ThemedText
-              variant="small"
-              color="textSecondary"
-              numberOfLines={2}
-              style={[editorialType.subtitle, { marginTop: spacing.xxs }]}
-            >
-              Direct inquiries & care updates with connected facilities
-            </ThemedText>
+            <Button
+              label="New Message"
+              variant="primary"
+              size="md"
+              shape="pill"
+              accessibilityLabel="Start a new message inquiry"
+              onPress={() =>
+                navigation.navigate('Main', {
+                  screen: 'NewMessageInquiryScreen',
+                })
+              }
+            />
           </View>
 
           {/* Search & Facility Filter Controls */}
@@ -651,21 +649,61 @@ export default function MessagesInboxScreen() {
             ) : (
               <View style={isDesktop ? [styles.desktopColumns, { gap: spacing['2xl'] }] : { gap: spacing.xl }}>
                 <View style={isDesktop ? styles.desktopPrimaryCol : undefined}>
-                  {visibleScopedConversations.length > 0 ? (
-                    <View style={[styles.summaryStrip, { marginBottom: spacing.md, paddingHorizontal: isCompact ? spacing.xs : spacing.md }]}>
-                      <ThemedText variant="caption" color="textMuted">
-                        {visibleScopedConversations.length}{' '}
-                        {visibleScopedConversations.length === 1 ? 'conversation' : 'conversations'}
-                        {' · '}
-                        {totalUnreadCount} unread
+                  <View
+                    style={[
+                      styles.summaryStrip,
+                      {
+                        marginBottom: spacing.md,
+                        paddingHorizontal: isCompact ? spacing.xxs : spacing.md,
+                      },
+                    ]}
+                  >
+                    <ThemedText variant="caption" color="textMuted">
+                      {visibleScopedConversations.length}{' '}
+                      {visibleScopedConversations.length === 1 ? 'conversation' : 'conversations'}
+                      {' · '}
+                      {totalUnreadCount} unread
+                    </ThemedText>
+
+                    <Pressable
+                      onPress={togglePrivacyBlur}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        privacyBlurEnabled ? 'Disable Privacy Blur' : 'Enable Privacy Blur'
+                      }
+                      accessibilityState={{ selected: privacyBlurEnabled }}
+                      hitSlop={8}
+                      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
+                        styles.privacyTogglePill,
+                        {
+                          backgroundColor: privacyBlurEnabled
+                            ? colors.primaryLight
+                            : hovered
+                              ? colors.surfaceSubtle
+                              : colors.transparent,
+                          borderRadius: radii.full,
+                          paddingHorizontal: spacing.sm,
+                          paddingVertical: spacing.xxs + 2,
+                          opacity: pressed ? 0.78 : 1,
+                        },
+                        Platform.OS === 'web'
+                          ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                          : null,
+                      ]}
+                    >
+                      <AppIcon
+                        name={privacyBlurEnabled ? 'eyeOff' : 'eye'}
+                        size={15}
+                        color={privacyBlurEnabled ? 'primaryText' : 'textSecondary'}
+                      />
+                      <ThemedText
+                        variant="captionMedium"
+                        color={privacyBlurEnabled ? 'primaryText' : 'textSecondary'}
+                      >
+                        {privacyBlurEnabled ? 'Blur On' : 'Privacy Blur'}
                       </ThemedText>
-                      {privacyBlurEnabled ? (
-                        <ThemedText variant="captionMedium" color="primary">
-                          Privacy Blur active
-                        </ThemedText>
-                      ) : null}
-                    </View>
-                  ) : null}
+                    </Pressable>
+                  </View>
 
                   {filteredConversations.length === 0 ? (
                     <EmptyState
@@ -830,19 +868,20 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 1120,
   },
-  heroTopRow: {
+  compactTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
   },
-  heroTitle: {
-    flexShrink: 1,
+  titleCol: {
+    flex: 1,
     minWidth: 0,
   },
-  heroActions: {
+  privacyTogglePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexShrink: 0,
+    gap: 6,
   },
   rowWrap: {
     width: '100%',

@@ -279,6 +279,7 @@ const styles = StyleSheet.create({
   },
   fullWidth: {
     alignSelf: 'stretch',
+    width: '100%',
   },
   content: {
     flexDirection: 'row',

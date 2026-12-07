@@ -1055,4 +1055,49 @@ describe('Native UI ChatDrawer & MessageThread (#212, #213, #158)', () => {
 
     harness.unmount();
   });
+
+  it('MessageThread docked composer mode pins inputContainer non-absolutely at bottom with bottom inset', () => {
+    const harness = createHookHarness(() =>
+      MessageThread({
+        conversationId: 'conv-docked',
+        conversationTitle: 'Nextstep OPD',
+        conversationScope: 'Clinic',
+        messages: [],
+        currentUserId: 'pat-1',
+        onSendMessage: async () => {},
+        onResendMessage: async () => {},
+        privacyBlurEnabled: false,
+        onTogglePrivacyBlur: () => {},
+        composerVariant: 'docked',
+        composerBottomInset: 24,
+        colors: lightColors,
+        shadows: createShadows(lightColors)
+      })
+    );
+
+    const composerBox = findElement(
+      harness.result.current,
+      (el) => el.props?.testID === 'message-composer-box'
+    );
+    expect(composerBox).not.toBeNull();
+
+    // Locate parent container holding composerBox (inputContainer)
+    const inputContainerEl = findElement(
+      harness.result.current,
+      (el) =>
+        Array.isArray(el.props?.children) &&
+        el.props.children.some((child: any) => child?.props?.testID === 'message-composer-box')
+    );
+    expect(inputContainerEl).not.toBeNull();
+    const flattenedContainerStyle = Object.assign(
+      {},
+      ...(Array.isArray(inputContainerEl.props.style)
+        ? inputContainerEl.props.style.filter(Boolean)
+        : [inputContainerEl.props.style])
+    );
+    expect(flattenedContainerStyle.position).toBe('relative');
+    expect(flattenedContainerStyle.paddingBottom).toBe(24);
+
+    harness.unmount();
+  });
 });

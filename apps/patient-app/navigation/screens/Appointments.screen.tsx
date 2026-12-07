@@ -24,6 +24,7 @@ import {
   DetailHeroTitle,
   formatDoctorDisplayName,
 } from '../../components/discovery/DetailUiParts';
+import { editorialType } from '../../constants/editorialTypography';
 import BottomTabsHeaderRight from '../../components/BottomTabsHeaderRight';
 import HomeHeader from '../../components/home/HomeHeader';
 import HomeOfflinePillBanner from '../../components/home/HomeOfflinePillBanner';
@@ -535,12 +536,12 @@ export default function AppointmentsScreen() {
         {/* Inline Title & Action Row: animates into HomeHeader when scrolled past */}
         <View style={[styles.compactTitleRow, { marginBottom: spacing.lg }]}>
           <View style={styles.titleCol}>
-            <DetailHeroTitle>Appointments</DetailHeroTitle>
+            <DetailHeroTitle style={editorialType.hero}>Appointments</DetailHeroTitle>
             <ThemedText
               variant="small"
               color="textSecondary"
               numberOfLines={2}
-              style={{ marginTop: spacing.xxs }}
+              style={[editorialType.subtitle, { marginTop: spacing.xxs }]}
             >
               Scheduled visits across open network
             </ThemedText>
@@ -551,7 +552,6 @@ export default function AppointmentsScreen() {
             variant="primary"
             size="md"
             shape="pill"
-            icon="plus"
             accessibilityLabel="Book New Appointment"
             onPress={() => navigateToMainRoute('BookingDraftScreen')}
           />
@@ -762,15 +762,12 @@ const styles = StyleSheet.create({
   },
   compactTitleRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
   },
   titleCol: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 180,
+    flex: 1,
     minWidth: 0,
   },
   sectionHeaderRow: {

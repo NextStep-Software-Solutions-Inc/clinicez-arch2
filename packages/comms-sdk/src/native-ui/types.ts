@@ -207,6 +207,10 @@ export interface MessageThreadProps {
     onPress: () => void;
     disabled: boolean;
   }) => React.ReactNode;
+  /** Layout mode for the message composer bar (`floating` overlays scroll content; `docked` fixes flush at bottom). */
+  composerVariant?: 'floating' | 'docked';
+  /** Bottom safe-area padding applied when `composerVariant` is `docked`. */
+  composerBottomInset?: number;
   /** Optional quick-action strip rendered directly above the floating composer box. */
   composerTopSlot?: React.ReactNode;
   /** Optional avatar renderer shown beside incoming messages in the thread. */

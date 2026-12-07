@@ -125,7 +125,6 @@ export default function PrescriptionDetailScreen({ route }: Props) {
             label="Open verification"
             variant="primary"
             shape="pill"
-            fullWidth={isCompact}
             onPress={() => void Linking.openURL(verificationUrl)}
             style={!isCompact ? styles.footerPrimaryBtn : styles.flex}
           />

@@ -444,6 +444,8 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   renderVoiceButton,
   renderRecordingControls,
   renderSendButton,
+  composerVariant = 'floating',
+  composerBottomInset = 0,
   composerTopSlot,
   renderSenderAvatar,
   canWriteInternalNotes = false,
@@ -471,6 +473,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     [c, shadowsProp]
   );
   const styles = useMemo(() => createStyles(c, s, brandLabelColor), [c, s, brandLabelColor]);
+  const isDockedComposer = composerVariant === 'docked';
 
   const [inputText, setInputText] = useState('');
   const [inputHeight, setInputHeight] = useState(38);
@@ -1925,9 +1928,11 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
             contentContainerStyle={[
               styles.messageListContent,
               !effectiveReadOnly &&
-                (composerTopSlot
-                  ? styles.messageListContentWithComposerAndTopSlot
-                  : styles.messageListContentWithFloatingComposer)
+                (isDockedComposer
+                  ? styles.messageListContentDocked
+                  : composerTopSlot
+                    ? styles.messageListContentWithComposerAndTopSlot
+                    : styles.messageListContentWithFloatingComposer)
             ]}
             onScroll={handleScroll}
             onContentSizeChange={handleContentSizeChange}
@@ -2617,7 +2622,11 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
         <View
           style={[
             styles.newMessagesPillContainer,
-            !effectiveReadOnly && Boolean(composerTopSlot) && styles.newMessagesPillContainerWithTopSlot
+            isDockedComposer && styles.newMessagesPillContainerDocked,
+            !isDockedComposer &&
+              !effectiveReadOnly &&
+              Boolean(composerTopSlot) &&
+              styles.newMessagesPillContainerWithTopSlot
           ]}
           pointerEvents="box-none"
         >
@@ -2659,7 +2668,14 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
           </View>
         )
       ) : (
-        <View style={styles.inputContainer} pointerEvents="box-none">
+        <View
+          style={[
+            styles.inputContainer,
+            isDockedComposer && styles.inputContainerDocked,
+            isDockedComposer && { paddingBottom: Math.max(composerBottomInset, spaceScale.sm) }
+          ]}
+          pointerEvents={isDockedComposer ? undefined : 'box-none'}
+        >
           {/* Quick-reply pills floating directly above the composer box (auto-hides while typing or recording) */}
           {composerTopSlot &&
           !isRecordingVoice &&
@@ -2675,6 +2691,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
             testID="message-composer-box"
             style={[
               styles.composerBox,
+              isDockedComposer && styles.composerBoxDocked,
               isInputFocused && !isInternal && styles.composerBoxFocused,
               isInternal && styles.composerBoxInternal,
               isRecordingVoice && styles.composerBoxRecording
@@ -3244,6 +3261,9 @@ function createStyles(
     newMessagesPillContainerWithTopSlot: {
       bottom: 154,
     },
+    newMessagesPillContainerDocked: {
+      bottom: spaceScale.md,
+    },
     newMessagesPill: {
       backgroundColor: c.primary,
       paddingHorizontal: spaceScale.md,
@@ -3265,6 +3285,9 @@ function createStyles(
     },
     messageListContentWithComposerAndTopSlot: {
       paddingBottom: 158
+    },
+    messageListContentDocked: {
+      paddingBottom: spaceScale.md,
     },
     loadMoreRow: {
       alignItems: 'center',
@@ -3724,6 +3747,17 @@ function createStyles(
       backgroundColor: c.transparent,
       zIndex: 12,
     },
+    inputContainerDocked: {
+      position: 'relative',
+      left: undefined,
+      right: undefined,
+      bottom: undefined,
+      backgroundColor: c.background,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: c.borderLight,
+      paddingHorizontal: spaceScale.md,
+      paddingTop: spaceScale.sm,
+    },
     composerTopSlotWrap: {
       marginBottom: 6,
     },
@@ -3793,6 +3827,9 @@ function createStyles(
             WebkitBackdropFilter: 'blur(14px)',
           } as any)
         : {}),
+    },
+    composerBoxDocked: {
+      ...s.none,
     },
     composerBoxFocused: {
       borderColor: c.primaryBorder,
