@@ -166,8 +166,12 @@ export async function preparePreviewFile(
       const hasLocal = await options.blobStorage.hasBlob(localUri);
       if (!hasLocal) localUri = null;
     } else {
-      const localFile = new File(localUri);
-      if (!localFile.exists) {
+      try {
+        const localFile = new File(localUri);
+        if (!localFile.exists) {
+          localUri = null;
+        }
+      } catch {
         localUri = null;
       }
     }

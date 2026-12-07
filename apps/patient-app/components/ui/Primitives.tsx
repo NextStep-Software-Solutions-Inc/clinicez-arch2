@@ -205,11 +205,13 @@ export function ProgressBar({
   value,
   tone = 'primary',
   label,
+  trackColor,
 }: {
   /** 0..1 */
   value: number;
   tone?: 'primary' | 'success' | 'warning' | 'danger';
   label?: string;
+  trackColor?: string;
 }) {
   const { colors, radii, spacing } = useAppTheme();
   const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
@@ -220,7 +222,12 @@ export function ProgressBar({
       accessibilityRole="progressbar"
       accessibilityLabel={label}
       accessibilityValue={{ min: 0, max: 100, now: Math.round(clamped * 100) }}
-      style={{ height: spacing.sm, borderRadius: radii.full, backgroundColor: colors.surfaceSubtle, overflow: 'hidden' }}
+      style={{
+        height: spacing.sm,
+        borderRadius: radii.full,
+        backgroundColor: trackColor ?? colors.surfaceSubtle,
+        overflow: 'hidden',
+      }}
     >
       <View style={{ width: `${clamped * 100}%`, height: '100%', backgroundColor: fill, borderRadius: radii.full }} />
     </View>

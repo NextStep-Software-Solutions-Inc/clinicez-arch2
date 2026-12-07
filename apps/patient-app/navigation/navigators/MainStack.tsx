@@ -320,7 +320,7 @@ const MainStack = createNativeStackNavigator({
     // ── Profile Part B (read-only) ────────────────────────────────────────────
     VitalSignsScreen: createNativeStackScreen({
       screen: VitalSignsScreen,
-      options: { title: 'Vital Signs', headerLargeTitleEnabled: true },
+      options: { title: 'Vital Signs', headerShown: false },
     }),
     ConsultationsScreen: createNativeStackScreen({
       screen: ConsultationsScreen,
@@ -332,7 +332,7 @@ const MainStack = createNativeStackNavigator({
     }),
     LabResultsScreen: createNativeStackScreen({
       screen: LabResultsScreen,
-      options: { title: 'Lab Results', headerLargeTitleEnabled: true },
+      options: { title: 'Lab Results', headerShown: false },
     }),
     ImagingResultsScreen: createNativeStackScreen({
       screen: ImagingResultsScreen,
@@ -344,15 +344,15 @@ const MainStack = createNativeStackNavigator({
     }),
     ClinicalAssessmentsScreen: createNativeStackScreen({
       screen: ClinicalAssessmentsScreen,
-      options: { title: 'Clinical Assessments', headerLargeTitleEnabled: true },
+      options: { title: 'Clinical Assessments', headerShown: false },
     }),
     PhysicalExamScreen: createNativeStackScreen({
       screen: PhysicalExamScreen,
-      options: { title: 'Physical Exam', headerLargeTitleEnabled: true },
+      options: { title: 'Physical Exam', headerShown: false },
     }),
     NcdQuestionnaireScreen: createNativeStackScreen({
       screen: NcdQuestionnaireScreen,
-      options: { title: 'NCD Questionnaire', headerLargeTitleEnabled: true },
+      options: { title: 'NCD Questionnaire', headerShown: false },
     }),
     // ── Sharing ───────────────────────────────────────────────────────────────
     ShareRecordsScreen: createNativeStackScreen({

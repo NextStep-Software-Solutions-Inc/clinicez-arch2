@@ -1014,4 +1014,45 @@ describe('Native UI ChatDrawer & MessageThread (#212, #213, #158)', () => {
 
     convHarness.unmount();
   });
+
+  it('MessageThread native text Send fallback expands to a pill button instead of a cramped fixed circle', () => {
+    const harness = createHookHarness(() =>
+      MessageThread({
+        conversationId: 'conv-send-fallback',
+        conversationTitle: 'Nextstep OPD',
+        conversationScope: 'Clinic',
+        messages: [],
+        currentUserId: 'pat-1',
+        onSendMessage: async () => {},
+        onResendMessage: async () => {},
+        privacyBlurEnabled: false,
+        onTogglePrivacyBlur: () => {},
+        colors: lightColors,
+        shadows: createShadows(lightColors)
+      })
+    );
+
+    const inputEl = findElement(
+      harness.result.current,
+      (el) => el.props?.accessibilityLabel === 'Message input field'
+    );
+    expect(inputEl).not.toBeNull();
+    inputEl.props.onChangeText('need help');
+    harness.rerender();
+
+    const sendBtn = findElement(
+      harness.result.current,
+      (el) => el.props?.accessibilityLabel === 'Send message'
+    );
+    expect(sendBtn).not.toBeNull();
+    expect(getTextContent(sendBtn).trim()).toBe('Send');
+    const flattenedSendStyle = Object.assign(
+      {},
+      ...(Array.isArray(sendBtn.props.style) ? sendBtn.props.style.filter(Boolean) : [sendBtn.props.style])
+    );
+    expect(flattenedSendStyle.minWidth).toBeGreaterThanOrEqual(64);
+    expect(flattenedSendStyle.width).toBeUndefined();
+
+    harness.unmount();
+  });
 });

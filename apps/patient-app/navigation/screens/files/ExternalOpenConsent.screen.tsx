@@ -28,6 +28,15 @@ export default function ExternalOpenConsentScreen({ route }: FilesScreenProps<'E
   const [fileName, setFileName] = useState('File');
   const [isOpening, setIsOpening] = useState(false);
 
+  // Hide parent bottom tab bar while confirming external open so sticky action buttons stay visible
+  useEffect(() => {
+    const parent = navigation.getParent();
+    parent?.setOptions?.({ tabBarStyle: { display: 'none' } });
+    return () => {
+      parent?.setOptions?.({ tabBarStyle: undefined });
+    };
+  }, [navigation]);
+
   useEffect(() => {
     if (!fileId) return;
     getFileById(patientId, fileId).then((file) => {

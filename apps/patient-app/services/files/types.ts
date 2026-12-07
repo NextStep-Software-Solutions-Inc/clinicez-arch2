@@ -1,7 +1,7 @@
 import type { File as ExpoFile } from 'expo-file-system';
 import type { FileMetadata } from '@db/schema/filesMetadata';
 import type { DocumentType } from '@db/schema/documentTypes';
-import type { AuthTokenProvider, IBlobStorage } from '../storage/blobStorage';
+import type { AuthTokenProvider, IBlobStorage } from '../storage/blobStorageShared';
 
 export type GetToken = AuthTokenProvider;
 

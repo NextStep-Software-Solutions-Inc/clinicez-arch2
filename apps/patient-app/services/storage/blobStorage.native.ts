@@ -1,6 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import * as FileSystemLegacy from 'expo-file-system/legacy';
-import { BlobFetchError, type IBlobStorage } from './blobStorage';
+import { BlobFetchError, type IBlobStorage } from './blobStorageShared';
 
 const BASE_BLOB_DIR = 'ClinicEZ-blobs';
 

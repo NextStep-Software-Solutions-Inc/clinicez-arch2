@@ -141,6 +141,7 @@ export const iconNames = [
   'calendarPlus',
   'clipboardCheck',
   'maximize',
+  'send',
 ] as const;
 
 export type IconName = (typeof iconNames)[number];

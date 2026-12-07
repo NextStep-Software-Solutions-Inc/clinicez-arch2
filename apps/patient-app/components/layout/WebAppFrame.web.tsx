@@ -43,6 +43,11 @@ const SELF_HEADER_PUSHED_SCREENS = new Set([
   'UploadLabResultScreen',
   'ExternalDispenseScreen',
   'ExternalOpenConsentScreen',
+  'VitalSignsScreen',
+  'LabResultsScreen',
+  'PhysicalExamScreen',
+  'ClinicalAssessmentsScreen',
+  'NcdQuestionnaireScreen',
 ]);
 
 const FULLSCREEN_SCREENS = new Set([

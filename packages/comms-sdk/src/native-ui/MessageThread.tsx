@@ -2950,42 +2950,48 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                           disabled: isSendDisabled
                         })
                       ) : (
-                        <TouchableOpacity
-                          style={[
-                            styles.sendButton,
-                            isSendDisabled && styles.sendButtonDisabled
-                          ]}
-                          onPress={handleSend}
-                          disabled={isSendDisabled}
-                          accessibilityRole="button"
-                          accessibilityState={{ disabled: isSendDisabled }}
-                          accessibilityLabel="Send message"
-                        >
-                          {renderSendIcon ? (
-                            renderSendIcon()
-                          ) : isLiveWebDom ? (
-                            React.createElement(
-                              'svg',
-                              {
-                                width: 15,
-                                height: 15,
-                                viewBox: '0 0 24 24',
-                                fill: 'none',
-                                stroke: c.onPrimary,
-                                strokeWidth: 2,
-                                strokeLinecap: 'round',
-                                strokeLinejoin: 'round',
-                                'aria-hidden': true
-                              },
-                              [
-                                React.createElement('path', { key: 'p1', d: 'm22 2-7 20-4-9-9-4Z' }),
-                                React.createElement('path', { key: 'p2', d: 'M22 2 11 13' })
-                              ]
-                            )
-                          ) : (
-                            <Text style={styles.sendButtonText}>Send</Text>
-                          )}
-                        </TouchableOpacity>
+                        (() => {
+                          const usesTextSendFallback = !renderSendIcon && !isLiveWebDom;
+                          return (
+                            <TouchableOpacity
+                              style={[
+                                styles.sendButton,
+                                usesTextSendFallback && styles.sendButtonTextFallback,
+                                isSendDisabled && styles.sendButtonDisabled
+                              ]}
+                              onPress={handleSend}
+                              disabled={isSendDisabled}
+                              accessibilityRole="button"
+                              accessibilityState={{ disabled: isSendDisabled }}
+                              accessibilityLabel="Send message"
+                            >
+                              {renderSendIcon ? (
+                                renderSendIcon()
+                              ) : isLiveWebDom ? (
+                                React.createElement(
+                                  'svg',
+                                  {
+                                    width: 15,
+                                    height: 15,
+                                    viewBox: '0 0 24 24',
+                                    fill: 'none',
+                                    stroke: c.onPrimary,
+                                    strokeWidth: 2,
+                                    strokeLinecap: 'round',
+                                    strokeLinejoin: 'round',
+                                    'aria-hidden': true
+                                  },
+                                  [
+                                    React.createElement('path', { key: 'p1', d: 'm22 2-7 20-4-9-9-4Z' }),
+                                    React.createElement('path', { key: 'p2', d: 'M22 2 11 13' })
+                                  ]
+                                )
+                              ) : (
+                                <Text style={styles.sendButtonText}>Send</Text>
+                              )}
+                            </TouchableOpacity>
+                          );
+                        })()
                       )
                     ) : onStartVoiceRecording ? (
                       renderVoiceButton ? (
@@ -4243,15 +4249,20 @@ function createStyles(
       color: c.warningText,
     },
     sendButton: {
-      width: 34,
-      height: 34,
-      minWidth: 34,
-      minHeight: 34,
+      width: 36,
+      height: 36,
+      minWidth: 36,
+      minHeight: 36,
       backgroundColor: c.primary,
       borderRadius: radiusScale.full,
       justifyContent: 'center',
       alignItems: 'center',
       ...s.brandSm
+    },
+    sendButtonTextFallback: {
+      width: undefined,
+      minWidth: 64,
+      paddingHorizontal: spaceScale.md,
     },
     sendButtonDisabled: {
       opacity: 0.42,

@@ -422,7 +422,9 @@ export default function MessagesInboxScreen() {
                     privacyBlurEnabled && styles.blurredText,
                   ]}
                 >
-                  {privacyBlurEnabled ? '••••••••••••••••••••••••••••••••' : item.lastMessagePreview}
+                  {privacyBlurEnabled
+                    ? '••••••••••••••••••••••••••••••••'
+                    : (item.lastMessagePreview || '').replace(/\s+/g, ' ').trim()}
                 </ThemedText>
 
                 {isUnread && (
@@ -444,9 +446,11 @@ export default function MessagesInboxScreen() {
           {/* Sibling hide-copy button (kept outside row Pressable to avoid nested <button> on Web) */}
           <View style={[styles.rowHideSlot, { paddingRight: isCompact ? 0 : spacing.xs }]}>
             <IconButton
-              icon="eyeOff"
+              icon="archive"
               accessibilityLabel="Hide My Copy"
               tone="plain"
+              color="textMuted"
+              size={17}
               hitSize={36}
               onPress={(e: any) => {
                 e?.stopPropagation?.();
@@ -535,45 +539,53 @@ export default function MessagesInboxScreen() {
       >
         <View style={styles.maxContainer}>
           {/* Hero Title & Header Actions Row */}
-          <View style={[styles.heroRow, { marginBottom: spacing.lg }]}>
-            <View style={styles.heroTitleCol}>
-              <ThemedText variant="h1" style={[fluidHeroStyle, editorialType.hero]}>
+          <View style={{ marginBottom: spacing.lg }}>
+            <View style={[styles.heroTopRow, { gap: spacing.sm }]}>
+              <ThemedText
+                variant="h1"
+                numberOfLines={1}
+                style={[fluidHeroStyle, editorialType.hero, styles.heroTitle]}
+              >
                 Messages
               </ThemedText>
-              <ThemedText
-                variant="small"
-                color="textSecondary"
-                numberOfLines={2}
-                style={[editorialType.subtitle, { marginTop: spacing.xxs }]}
-              >
-                Direct inquiries & care updates with connected facilities
-              </ThemedText>
+
+              <View style={[styles.heroActions, { gap: spacing.xs }]}>
+                <IconButton
+                  icon={privacyBlurEnabled ? 'eyeOff' : 'eye'}
+                  accessibilityLabel={
+                    privacyBlurEnabled ? 'Disable Privacy Blur' : 'Enable Privacy Blur'
+                  }
+                  tone={privacyBlurEnabled ? 'tinted' : 'filled'}
+                  color="textSecondary"
+                  active={privacyBlurEnabled}
+                  hitSize={36}
+                  size={18}
+                  tooltipPlacement="bottom"
+                  onPress={togglePrivacyBlur}
+                />
+                <Button
+                  label="New Message"
+                  variant="primary"
+                  size={isCompact ? 'sm' : 'md'}
+                  shape="pill"
+                  accessibilityLabel="Start a new message inquiry"
+                  onPress={() =>
+                    navigation.navigate('Main', {
+                      screen: 'NewMessageInquiryScreen',
+                    })
+                  }
+                />
+              </View>
             </View>
 
-            <View style={[styles.heroActions, { gap: spacing.xs }]}>
-              <IconButton
-                icon={privacyBlurEnabled ? 'eyeOff' : 'eye'}
-                accessibilityLabel={
-                  privacyBlurEnabled ? 'Disable Privacy Blur' : 'Enable Privacy Blur'
-                }
-                tone={privacyBlurEnabled ? 'tinted' : 'outline'}
-                active={privacyBlurEnabled}
-                tooltipPlacement="bottom"
-                onPress={togglePrivacyBlur}
-              />
-              <Button
-                label="New Message"
-                variant="primary"
-                size="md"
-                shape="pill"
-                accessibilityLabel="Start a new message inquiry"
-                onPress={() =>
-                  navigation.navigate('Main', {
-                    screen: 'NewMessageInquiryScreen',
-                  })
-                }
-              />
-            </View>
+            <ThemedText
+              variant="small"
+              color="textSecondary"
+              numberOfLines={2}
+              style={[editorialType.subtitle, { marginTop: spacing.xxs }]}
+            >
+              Direct inquiries & care updates with connected facilities
+            </ThemedText>
           </View>
 
           {/* Search & Facility Filter Controls */}
@@ -818,16 +830,14 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 1120,
   },
-  heroRow: {
+  heroTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 12,
   },
-  heroTitleCol: {
-    flex: 1,
-    minWidth: 180,
+  heroTitle: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   heroActions: {
     flexDirection: 'row',

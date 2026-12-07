@@ -709,7 +709,7 @@ describe('Issue #247: Session Expiry, Hydration Queue Scoping, Profile Sync & Pl
 
       const filesWeb = readApp('services/files/filesService.web.ts');
       const filesNative = readApp('services/files/filesService.ts');
-      const blobStorageSrc = readApp('services/storage/blobStorage.ts');
+      const blobStorageSrc = readApp('services/storage/blobStorageShared.ts');
       expect(filesWeb).toContain('downloadBlobWithAuthRetry');
       expect(filesNative).toContain('downloadBlobWithAuthRetry');
       expect(blobStorageSrc).toContain('!token || !token.trim()');

@@ -1,2 +1,2 @@
-export * from '../storage/blobStorage';
+export * from '../storage/blobStorageShared';
 export { blobStorage } from '../storage';

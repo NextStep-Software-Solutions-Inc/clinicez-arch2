@@ -1,4 +1,4 @@
-import { BlobFetchError, type IBlobStorage } from './blobStorage';
+import { BlobFetchError, type IBlobStorage } from './blobStorageShared';
 
 const IDB_BLOB_DB = 'ClinicEzPatientBlobs';
 const IDB_BLOB_STORE = 'blobs';

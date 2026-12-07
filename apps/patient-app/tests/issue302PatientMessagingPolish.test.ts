@@ -185,11 +185,13 @@ describe('Issue #302: Patient Portal Messaging Header Deduplication & Attachment
       }),
     );
 
-    // Embedded MessageThread receives showHeader={false} and allowAttachmentRename={true}
+    // Embedded MessageThread receives showHeader={false}, allowAttachmentRename={true}, and custom composer icon renderers
     expect(capturedMessageThreadProps).not.toBeNull();
     expect(capturedMessageThreadProps.showHeader).toBe(false);
     expect(capturedMessageThreadProps.allowAttachmentRename).toBe(true);
     expect(typeof capturedMessageThreadProps.renderRenameIcon).toBe('function');
+    expect(typeof capturedMessageThreadProps.renderSendIcon).toBe('function');
+    expect(typeof capturedMessageThreadProps.renderAttachButton).toBe('function');
 
     // Only one Nextstep OPD heading rendered (no duplicate SDK thread header)
     expect(html.match(/Nextstep OPD/g)?.length).toBe(1);
@@ -197,10 +199,25 @@ describe('Issue #302: Patient Portal Messaging Header Deduplication & Attachment
     // Scope badge pill rendered in the single remaining header
     expect(html).toContain('data-badge="Clinic"');
 
-    // Only one Privacy Blur eye button exists; no SDK btn-toggle-privacy-blur
+    // Only one Privacy Blur eye button exists; Hide My Copy uses archive (not trash)
     expect(html.match(/Enable Privacy Blur/g)?.length).toBe(1);
+    expect(html).toContain('data-icon="archive"');
+    expect(html).not.toContain('data-icon="trash"');
     expect(html).not.toContain('btn-toggle-privacy-blur');
     expect(html).not.toContain('Enable patient privacy blur');
+  });
+
+  it('MessagesInboxScreen uses non-wrapping heroTopRow and archive icon for per-row Hide My Copy', () => {
+    const inboxPath = path.resolve(
+      import.meta.dir,
+      '../navigation/screens/messages/MessagesInbox.screen.tsx',
+    );
+    const src = fs.readFileSync(inboxPath, 'utf8');
+    expect(src).toContain('styles.heroTopRow');
+    expect(src).not.toContain('styles.heroRow');
+    expect(src).toContain('icon="archive"');
+    expect(src).toContain('accessibilityLabel="Hide My Copy"');
+    expect(src).not.toMatch(/rowHideSlot[\s\S]*?icon="eyeOff"/);
   });
 
   it('WebAppFrame suppresses duplicate WebPageHeader on ConversationThreadScreen', () => {

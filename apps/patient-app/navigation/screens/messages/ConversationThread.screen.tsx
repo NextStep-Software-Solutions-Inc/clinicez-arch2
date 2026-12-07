@@ -623,7 +623,7 @@ export default function ConversationThreadScreen({ route }: Props) {
             minHeight: sizes.headerHeight,
             backgroundColor: colors.background,
             borderBottomColor: colors.borderLight,
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
+            paddingHorizontal: isDesktop ? spacing.xl : spacing.md,
             paddingTop: Math.max(insets.top, spacing.sm),
             paddingBottom: spacing.sm,
           },
@@ -639,6 +639,8 @@ export default function ConversationThreadScreen({ route }: Props) {
             style={[
               styles.headerTile,
               {
+                width: isDesktop ? 36 : 34,
+                height: isDesktop ? 36 : 34,
                 backgroundColor: facilityBg,
                 borderRadius: radii.full,
               },
@@ -670,21 +672,28 @@ export default function ConversationThreadScreen({ route }: Props) {
             </ThemedText>
           </View>
 
-          <View style={[styles.headerActions, { gap: spacing.xs }]}>
+          <View style={[styles.headerActions, { gap: spacing.xxs }]}>
             <IconButton
               icon={privacyBlurEnabled ? 'eyeOff' : 'eye'}
               accessibilityLabel={
                 privacyBlurEnabled ? 'Disable Privacy Blur' : 'Enable Privacy Blur'
               }
-              tone={privacyBlurEnabled ? 'tinted' : 'outline'}
+              tone={privacyBlurEnabled ? 'tinted' : 'plain'}
+              color="textSecondary"
+              active={privacyBlurEnabled}
+              hitSize={36}
+              size={18}
               tooltipPlacement="bottom"
               onPress={togglePrivacyBlur}
             />
 
             <IconButton
-              icon="trash"
+              icon="archive"
               accessibilityLabel="Hide My Copy"
-              tone="outline"
+              tone="plain"
+              color="textSecondary"
+              hitSize={36}
+              size={18}
               tooltipPlacement="bottom"
               onPress={handleHideCopy}
             />
@@ -751,6 +760,19 @@ export default function ConversationThreadScreen({ route }: Props) {
           }
           allowAttachmentRename
           renderRenameIcon={() => <AppIcon name="edit" size={14} color="primaryText" />}
+          renderSendIcon={() => <AppIcon name="send" size={16} color="onPrimary" />}
+          renderAttachButton={({ onPress, disabled, loading }) => (
+            <IconButton
+              icon="plus"
+              accessibilityLabel="Attach file"
+              tone="plain"
+              color="textSecondary"
+              size={20}
+              hitSize={36}
+              disabled={disabled || loading}
+              onPress={onPress}
+            />
+          )}
           privacyBlurEnabled={privacyBlurEnabled}
           onTogglePrivacyBlur={togglePrivacyBlur}
           showHeader={false}
@@ -796,11 +818,11 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   headerTile: {
-    width: 36,
-    height: 36,
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -812,7 +834,7 @@ const styles = StyleSheet.create({
   headerTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
     gap: 6,
   },
   headerTitleText: {

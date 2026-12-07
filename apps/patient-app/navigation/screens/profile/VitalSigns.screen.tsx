@@ -4,10 +4,9 @@ import { useRoute, type StaticScreenProps } from '@react-navigation/native';
 import Button from '@ui/Button';
 import EmptyState from '@ui/EmptyState';
 import { FilterChipBar, type FilterChipItem } from '@ui/FilterChipBar';
-import { AppIcon } from '@ui/Icon';
 import ThemedText from '@ui/ThemedText';
 import LogVitalsModal from 'components/home/LogVitalsModal';
-import Screen from 'components/layout/Screen';
+import DetailScreenScaffold from 'components/layout/DetailScreenScaffold';
 import { RecordSkeletonList } from 'components/records/RecordSkeletonList';
 import {
   PatientVitalsOverview,
@@ -16,8 +15,10 @@ import {
   PatientVitalsTrendChart,
 } from 'components/vitals';
 import { PATIENT_METRIC_META } from 'components/vitals/vitalMetricMeta';
+import { editorialType } from 'constants/editorialTypography';
 import { useAuth } from 'contexts/AuthContext';
 import { useAppTheme } from 'contexts/ThemeContext';
+import { useBreakpoint } from 'hooks/useBreakpoint';
 import { usePatientId } from 'hooks/usePatientId';
 import {
   usePatientVitalsHistory,
@@ -82,6 +83,7 @@ export default function VitalSignsScreen(props?: VitalSignsScreenProps) {
   const patientId = usePatientId();
   const { getToken } = useAuth();
   const { colors, radii, spacing } = useAppTheme();
+  const { isDesktop } = useBreakpoint();
 
   const {
     isLoading,
@@ -168,26 +170,58 @@ export default function VitalSignsScreen(props?: VitalSignsScreenProps) {
 
   const trendStats = getSummaryStats(selectedMetric);
 
-  return (
-    <Screen width="content" scroll={true} padded={true} onRefresh={() => void reload()} refreshing={false}>
-      <View style={{ gap: spacing.md }}>
-        {/* Header Bar */}
-        <View style={[styles.headerRow, { gap: spacing.sm }]}>
-          <View style={{ flex: 1, gap: spacing.xxs }}>
-            <ThemedText variant="h2" color="text">
-              Vital Signs Studio
+  const footerNode =
+    !isLoading && !error ? (
+      <View
+        style={[
+          styles.footerRow,
+          isDesktop ? styles.footerRowDesktop : styles.footerRowCompact,
+          { gap: spacing.md },
+        ]}
+      >
+        {isDesktop ? (
+          <View style={styles.footerSummary}>
+            <ThemedText variant="body" color="text" style={editorialType.rowTitle}>
+              {allReadings.length === 0
+                ? 'Start your vitals log'
+                : `${allReadings.length} ${allReadings.length === 1 ? 'reading' : 'readings'} tracked`}
             </ThemedText>
-            <ThemedText variant="small" color="textSecondary">
-              Clinic checkups and self-logged readings in one calm timeline
+            <ThemedText variant="caption" color="textMuted" style={editorialType.subtitle}>
+              {clinicCount} clinic verified · {selfCount} self-logged
             </ThemedText>
           </View>
-          <Button
-            label="Log Vitals"
-            icon="plus"
-            size="sm"
-            variant="primary"
-            onPress={() => setLogModalVisible(true)}
-          />
+        ) : null}
+        <Button
+          label="Log Vitals"
+          variant="primary"
+          size="md"
+          shape="pill"
+          fullWidth={!isDesktop}
+          onPress={() => setLogModalVisible(true)}
+        />
+      </View>
+    ) : undefined;
+
+  return (
+    <DetailScreenScaffold
+      headerTitle="Vital Signs Studio"
+      maxWidth={isDesktop ? 1040 : 820}
+      refreshing={false}
+      onRefresh={() => void reload()}
+      footer={footerNode}
+    >
+      <View style={{ gap: spacing.xl }}>
+        {/* Open-Canvas Editorial Hero */}
+        <View style={{ gap: spacing.xs }}>
+          <ThemedText variant="caption" color="primaryText" style={editorialType.eyebrow}>
+            CLINICAL VITALS & TELEMETRY
+          </ThemedText>
+          <ThemedText variant="h1" color="text" style={editorialType.hero}>
+            Vital Signs Studio
+          </ThemedText>
+          <ThemedText variant="body" color="textSecondary" style={editorialType.body}>
+            Clinic checkups and self-logged readings in one calm timeline.
+          </ThemedText>
         </View>
 
         {isLoading ? (
@@ -209,12 +243,21 @@ export default function VitalSignsScreen(props?: VitalSignsScreenProps) {
             onActionPress={() => setLogModalVisible(true)}
           />
         ) : (
-          <View style={{ gap: spacing.md }}>
-            {/* Presentation Switcher */}
+          <View style={{ gap: spacing.lg }}>
+            {/* Pill-Track Presentation Switcher */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={[styles.viewSwitcher, { gap: spacing.xs }]}
+              style={isDesktop ? styles.viewSwitcherAlignStart : undefined}
+              contentContainerStyle={[
+                styles.viewSwitcherTrack,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderRadius: radii.full,
+                  padding: spacing.xxs,
+                  gap: spacing.xxs,
+                },
+              ]}
             >
               {VIEW_TABS.map((tab) => {
                 const isActive = activeView === tab.key;
@@ -227,17 +270,17 @@ export default function VitalSignsScreen(props?: VitalSignsScreenProps) {
                     style={[
                       styles.viewTab,
                       {
-                        backgroundColor: isActive ? colors.primary : colors.card,
-                        borderColor: isActive ? colors.primary : colors.border,
-                        borderRadius: radii.md,
-                        paddingHorizontal: spacing.md,
+                        backgroundColor: isActive ? colors.primary : colors.transparent,
+                        borderRadius: radii.full,
+                        paddingHorizontal: isDesktop ? spacing.lg : spacing.sm,
                         paddingVertical: spacing.sm,
                       },
                     ]}
                   >
                     <ThemedText
-                      variant="smallBold"
+                      variant="small"
                       color={isActive ? 'onPrimary' : 'textSecondary'}
+                      style={editorialType.actionLabel}
                     >
                       {tab.label}
                     </ThemedText>
@@ -310,22 +353,32 @@ export default function VitalSignsScreen(props?: VitalSignsScreenProps) {
         onClose={() => setLogModalVisible(false)}
         onSubmit={handleSaveVitals}
       />
-    </Screen>
+    </DetailScreenScaffold>
   );
 }
 
 const styles = StyleSheet.create({
-  headerRow: {
+  viewSwitcherAlignStart: {
+    alignSelf: 'flex-start',
+  },
+  viewSwitcherTrack: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  viewTab: {},
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: '100%',
+  },
+  footerRowDesktop: {
     justifyContent: 'space-between',
-    flexWrap: 'wrap',
   },
-  viewSwitcher: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  footerRowCompact: {
+    justifyContent: 'center',
   },
-  viewTab: {
-    borderWidth: 1,
+  footerSummary: {
+    flex: 1,
+    gap: 2,
   },
 });

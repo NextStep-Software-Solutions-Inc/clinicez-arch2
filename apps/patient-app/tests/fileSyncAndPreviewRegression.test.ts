@@ -803,4 +803,45 @@ describe('File Sync, Backend Document Types Reconciliation, and Reopen Preview R
       expect(source).not.toMatch(/Promise\.all\s*\(\s*\[[^\]]*getFileById[^\]]*preparePreviewFile/s);
     }
   });
+
+  test('storage modules avoid Metro .native/.web shadowing of blobStorage helpers and export downloadBlobWithAuthRetry cleanly', async () => {
+    const appRoot = path.resolve(import.meta.dir, '..');
+    const storageFiles = [
+      'services/storage/index.native.ts',
+      'services/storage/index.web.ts',
+      'services/storage/blobStorage.native.ts',
+      'services/storage/blobStorage.web.ts',
+      'services/files/blobStorage.ts',
+      'services/files/types.ts',
+    ];
+
+    for (const relPath of storageFiles) {
+      const content = fs.readFileSync(path.join(appRoot, relPath), 'utf8');
+      expect(content).toContain('blobStorageShared');
+      expect(content).not.toMatch(/from ['"]\.\/blobStorage['"]/);
+      expect(content).not.toMatch(/from ['"]\.\.\/storage\/blobStorage['"]/);
+    }
+
+    const webIndex = await import('../services/storage/index.web');
+    const sharedMod = await import('../services/storage/blobStorageShared');
+    expect(typeof webIndex.downloadBlobWithAuthRetry).toBe('function');
+    expect(typeof webIndex.BlobFetchError).toBe('function');
+    expect(typeof sharedMod.downloadBlobWithAuthRetry).toBe('function');
+    expect(typeof sharedMod.BlobFetchError).toBe('function');
+  });
+
+  test('MainBottomTabs, WebNavBar, FilesUpload, and ExternalOpenConsent hide bottom tab bar on modal form routes', () => {
+    const appRoot = path.resolve(import.meta.dir, '..');
+    const tabsSrc = fs.readFileSync(path.join(appRoot, 'navigation/navigators/MainBottomTabs.tsx'), 'utf8');
+    const webNavBarSrc = fs.readFileSync(path.join(appRoot, 'components/ui/WebNavBar.web.tsx'), 'utf8');
+    const uploadSrc = fs.readFileSync(path.join(appRoot, 'navigation/screens/files/FilesUpload.screen.tsx'), 'utf8');
+    const consentSrc = fs.readFileSync(path.join(appRoot, 'navigation/screens/files/ExternalOpenConsent.screen.tsx'), 'utf8');
+
+    expect(tabsSrc).toContain('FilesUploadScreen');
+    expect(tabsSrc).toContain('ExternalOpenConsentScreen');
+    expect(webNavBarSrc).toContain('FilesUploadScreen');
+    expect(webNavBarSrc).toContain('ExternalOpenConsentScreen');
+    expect(uploadSrc).toContain("tabBarStyle: { display: 'none' }");
+    expect(consentSrc).toContain("tabBarStyle: { display: 'none' }");
+  });
 });

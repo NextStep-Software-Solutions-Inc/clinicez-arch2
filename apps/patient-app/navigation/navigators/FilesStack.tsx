@@ -1,5 +1,6 @@
 import { createNativeStackNavigator, createNativeStackScreen } from '@react-navigation/native-stack';
 import { isLiquidGlassSupported } from '@callstack/liquid-glass';
+import { Platform } from 'react-native';
 import { unifiedNativeStackHeaderOptions } from './headerOptions';
 
 import RecordsScreen from '../screens/records/Records.screen';
@@ -26,7 +27,7 @@ const FilesStack = createNativeStackNavigator({
       screen: FilesUploadScreen,
       options: {
         title: 'Add Health Record',
-        presentation: 'modal',
+        presentation: Platform.OS === 'ios' ? 'modal' : 'card',
         headerShown: false,
       },
     }),
@@ -38,7 +39,7 @@ const FilesStack = createNativeStackNavigator({
       screen: ExternalOpenConsentScreen,
       options: {
         title: 'Open in Another App',
-        presentation: 'modal',
+        presentation: Platform.OS === 'ios' ? 'modal' : 'card',
         headerShown: false,
       },
     }),

@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ThemedText from '@ui/ThemedText';
+import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useKeyboardVisible } from '../../hooks/useKeyboardVisible';
 
@@ -29,7 +30,7 @@ export default function ProfileSaveBar({
         styles.bar,
         {
           borderTopColor: colors.borderLight,
-          backgroundColor: colors.surface,
+          backgroundColor: colors.background,
           paddingBottom: isKeyboardVisible ? spacing.sm : (insets.bottom || spacing.lg),
           paddingHorizontal: spacing.lg,
           paddingTop: spacing.md,
@@ -55,7 +56,7 @@ export default function ProfileSaveBar({
         {saving ? (
           <ActivityIndicator color={colors.onPrimary} size="small" />
         ) : (
-          <ThemedText variant="bodyBold" style={{ color: colors.onPrimary }}>
+          <ThemedText variant="body" style={[editorialType.actionLabel, { color: colors.onPrimary }]}>
             {label}
           </ThemedText>
         )}

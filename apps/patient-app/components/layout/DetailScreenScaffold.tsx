@@ -85,7 +85,8 @@ export default function DetailScreenScaffold({
   const ScrollContainer: any = Animated?.ScrollView ?? ScrollView;
   const hasNativeAnimated = Boolean(
     (Animated as unknown as { View?: unknown } | undefined)?.View &&
-      (Animated as unknown as { ScrollView?: unknown } | undefined)?.ScrollView,
+      (Animated as unknown as { ScrollView?: unknown } | undefined)?.ScrollView &&
+      typeof (scrollY as unknown as { interpolate?: unknown })?.interpolate === 'function',
   );
 
   const handleBack = useCallback(() => {
@@ -239,6 +240,8 @@ const styles = StyleSheet.create({
   footerBar: {
     width: '100%',
     alignItems: 'center',
+    zIndex: 20,
+    elevation: 8,
   },
   footerInner: {
     width: '100%',

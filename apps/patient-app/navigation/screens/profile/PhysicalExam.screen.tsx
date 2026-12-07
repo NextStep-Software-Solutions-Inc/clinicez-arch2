@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { desc, eq } from 'drizzle-orm';
 import Badge from '@ui/Badge';
 import EmptyState from '@ui/EmptyState';
-import { AppIcon } from '@ui/Icon';
 import ThemedText from '@ui/ThemedText';
-import Screen from 'components/layout/Screen';
+import DetailScreenScaffold from 'components/layout/DetailScreenScaffold';
 import { RecordSkeletonList } from 'components/records/RecordSkeletonList';
+import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { db } from '@db/index';
 import { patientPhysicalExamProfile } from '@db/schema/patientPhysicalExamProfile';
@@ -33,7 +33,7 @@ function formatExamDate(raw: string): string {
 export default function PhysicalExamScreen() {
   const patientId = usePatientId();
   const { clinicNameMap } = useClinicNameMap();
-  const { colors, radii, spacing, sizes } = useAppTheme();
+  const { colors, radii, spacing } = useAppTheme();
   const { isDesktop } = useBreakpoint();
 
   const [rawRows, setRawRows] = useState<PatientPhysicalExamRowInput[]>([]);
@@ -79,11 +79,34 @@ export default function PhysicalExamScreen() {
   );
 
   return (
-    <Screen width="content" scroll={false} padded={false}>
-      {isLoading ? (
-        <RecordSkeletonList count={3} />
-      ) : error ? (
-        <View style={{ padding: spacing.lg }}>
+    <DetailScreenScaffold
+      headerTitle="Physical Examinations"
+      maxWidth={isDesktop ? 1040 : 820}
+      refreshing={isLoading}
+      onRefresh={() => void load()}
+    >
+      <View style={{ gap: spacing.xl }}>
+        {/* Open-Canvas Editorial Hero */}
+        <View style={{ gap: spacing.xs }}>
+          <ThemedText variant="caption" color="primaryText" style={editorialType.eyebrow}>
+            CLINICIAN EXAMINATIONS
+          </ThemedText>
+          <ThemedText variant="h1" color="text" style={editorialType.hero}>
+            Physical Examinations
+          </ThemedText>
+          <ThemedText variant="body" color="textSecondary" style={editorialType.body}>
+            Plain-language summaries of physical checkups documented by your healthcare providers.
+          </ThemedText>
+          {!isLoading && exams.length > 0 ? (
+            <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+              {exams.length} {exams.length === 1 ? 'examination' : 'examinations'} on record
+            </ThemedText>
+          ) : null}
+        </View>
+
+        {isLoading ? (
+          <RecordSkeletonList count={3} />
+        ) : error ? (
           <EmptyState
             icon="alert"
             title="Could Not Load Physical Exams"
@@ -91,229 +114,180 @@ export default function PhysicalExamScreen() {
             actionLabel="Try Again"
             onActionPress={() => void load()}
           />
-        </View>
-      ) : (
-        <FlatList
-          key={isDesktop ? 'grid-2' : 'list-1'}
-          numColumns={isDesktop ? 2 : 1}
-          data={exams}
-          keyExtractor={(item) => item.id}
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[
-            styles.content,
-            { padding: spacing.lg, paddingBottom: spacing['4xl'], gap: spacing.md },
-          ]}
-          columnWrapperStyle={isDesktop ? { gap: spacing.md } : undefined}
-          ListHeaderComponent={
-            <View
-              style={[
-                styles.banner,
-                {
-                  backgroundColor: colors.infoBg,
-                  borderColor: colors.infoBorder,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.xs,
-                },
-              ]}
-            >
-              <View style={[styles.rowCenter, { gap: spacing.xs }]}>
-                <AppIcon name="stethoscope" size={sizes.iconMd} color={colors.infoText} />
-                <ThemedText variant="bodyBold" style={{ color: colors.infoText }}>
-                  Physical Examination Summaries
-                </ThemedText>
-              </View>
-              <ThemedText variant="caption" color="textSecondary" style={styles.lineHeightBody}>
-                Clear, plain-language summaries of physical checkups documented by your healthcare providers.
-              </ThemedText>
-            </View>
-          }
-          ListEmptyComponent={
-            <EmptyState
-              icon="stethoscope"
-              title="No Physical Examinations Yet"
-              message="Physical checkup notes recorded during your clinic visits will appear here in plain language."
-            />
-          }
-          renderItem={({ item }) => {
-            const abnormalSystems = item.systems.filter((s) => !s.isNormal);
-            return (
-              <View
-                style={[
-                  styles.card,
-                  {
-                    backgroundColor: colors.card,
-                    borderColor: colors.border,
-                    borderRadius: radii.xl,
-                    padding: spacing.md,
-                    gap: spacing.md,
-                    flex: 1,
-                  },
-                ]}
-              >
-                {/* Visit Header & Clinic Attribution */}
-                <View style={[styles.rowBetween, { gap: spacing.sm }]}>
-                  <View style={{ flex: 1, gap: spacing.xxs }}>
-                    <ThemedText variant="h3" color="text">
-                      {formatExamDate(item.examDate)}
-                    </ThemedText>
-                    <ThemedText variant="caption" color="textMuted" numberOfLines={1}>
-                      {item.clinicName ?? 'Clinic Visit'}
-                    </ThemedText>
-                  </View>
-                  <Badge
-                    label={
-                      item.isAllNormal
-                        ? 'All Normal'
-                        : `${item.abnormalCount} ${item.abnormalCount === 1 ? 'Finding' : 'Findings'}`
-                    }
-                    tone={item.isAllNormal ? 'success' : 'warning'}
-                    icon={item.isAllNormal ? 'checkCircle' : 'info'}
-                    size="sm"
-                  />
-                </View>
-
-                {/* General Survey */}
+        ) : exams.length === 0 ? (
+          <EmptyState
+            icon="stethoscope"
+            title="No Physical Examinations Yet"
+            message="Physical checkup notes recorded during your clinic visits will appear here in plain language."
+          />
+        ) : (
+          <View style={[styles.cardsGrid, { gap: spacing.md }]}>
+            {exams.map((item) => {
+              const abnormalSystems = item.systems.filter((s) => !s.isNormal);
+              return (
                 <View
+                  key={item.id}
                   style={[
-                    styles.surveyBox,
+                    styles.card,
                     {
+                      width: isDesktop ? '48.8%' : '100%',
                       backgroundColor: colors.surfaceSubtle,
-                      borderColor: colors.borderLight,
-                      borderRadius: radii.md,
-                      padding: spacing.sm,
-                      gap: spacing.xs,
+                      borderRadius: radii.xl,
+                      padding: spacing.lg,
+                      gap: spacing.md,
                     },
                   ]}
                 >
+                  {/* Visit Header & Clinic Attribution */}
                   <View style={[styles.rowBetween, { gap: spacing.sm }]}>
-                    <ThemedText variant="captionBold" color="textMuted">
-                      GENERAL APPEARANCE
-                    </ThemedText>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <ThemedText variant="body" color="text" style={editorialType.rowTitle}>
+                        {formatExamDate(item.examDate)}
+                      </ThemedText>
+                      <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel} numberOfLines={1}>
+                        {item.clinicName ?? 'Clinic Visit'}
+                      </ThemedText>
+                    </View>
                     <Badge
-                      label={item.generalSurvey.label}
-                      tone={item.generalSurvey.isNormal ? 'success' : 'warning'}
+                      label={
+                        item.isAllNormal
+                          ? 'All Normal'
+                          : `${item.abnormalCount} ${item.abnormalCount === 1 ? 'Finding' : 'Findings'}`
+                      }
+                      tone={item.isAllNormal ? 'success' : 'warning'}
                       size="sm"
                     />
                   </View>
-                  {item.generalSurveyRemarks ? (
-                    <ThemedText variant="small" color="textSecondary">
-                      {item.generalSurveyRemarks}
-                    </ThemedText>
-                  ) : null}
-                </View>
 
-                {/* Subtle Callout for Abnormal Findings */}
-                {abnormalSystems.length > 0 ? (
+                  {/* General Survey Inset */}
                   <View
                     style={[
-                      styles.calloutBox,
+                      styles.surveyBox,
                       {
-                        backgroundColor: colors.warningBg,
-                        borderColor: colors.warningBorder,
-                        borderRadius: radii.md,
-                        padding: spacing.sm,
+                        backgroundColor: colors.card,
+                        borderRadius: radii.lg,
+                        padding: spacing.md,
                         gap: spacing.xs,
                       },
                     ]}
                   >
-                    <View style={[styles.rowCenter, { gap: spacing.xs }]}>
-                      <AppIcon name="info" size={14} color={colors.warningText} />
-                      <ThemedText variant="smallBold" style={{ color: colors.warningText }}>
-                        Points Noted by Your Clinician
+                    <View style={[styles.rowBetween, { gap: spacing.sm }]}>
+                      <ThemedText variant="caption" color="textMuted" style={editorialType.eyebrow}>
+                        GENERAL APPEARANCE
                       </ThemedText>
+                      <Badge
+                        label={item.generalSurvey.label}
+                        tone={item.generalSurvey.isNormal ? 'success' : 'warning'}
+                        size="sm"
+                      />
                     </View>
-                    {abnormalSystems.map((sys) => (
-                      <ThemedText key={sys.system} variant="caption" color="textSecondary">
-                        {sys.label}: {sys.decodedLabels.join(', ') || sys.summary}
-                        {sys.remarks ? ` — ${sys.remarks}` : ''}
+                    {item.generalSurveyRemarks ? (
+                      <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+                        {item.generalSurveyRemarks}
                       </ThemedText>
-                    ))}
+                    ) : null}
                   </View>
-                ) : null}
 
-                {/* Decoded Organ Systems List */}
-                {item.systems.length > 0 ? (
-                  <View style={{ gap: spacing.xs }}>
-                    {item.systems.map((sys) => (
-                      <View
-                        key={sys.system}
-                        style={[
-                          styles.systemRow,
-                          {
-                            borderBottomColor: colors.borderLight,
-                            paddingVertical: spacing.xs,
-                            gap: spacing.sm,
-                          },
-                        ]}
-                      >
-                        <View style={{ flex: 1, gap: 2 }}>
-                          <ThemedText variant="smallBold" color="text">
-                            {sys.label}
-                          </ThemedText>
-                          <ThemedText variant="caption" color="textSecondary">
-                            {sys.decodedLabels.length > 0
-                              ? sys.decodedLabels.join(', ')
-                              : sys.summary}
-                          </ThemedText>
-                          {sys.remarks ? (
-                            <ThemedText variant="caption" color="textMuted">
-                              Note: {sys.remarks}
+                  {/* Tinted Borderless Callout for Abnormal Findings */}
+                  {abnormalSystems.length > 0 ? (
+                    <View
+                      style={[
+                        styles.calloutBox,
+                        {
+                          backgroundColor: colors.warningBg,
+                          borderRadius: radii.lg,
+                          padding: spacing.md,
+                          gap: spacing.xs,
+                        },
+                      ]}
+                    >
+                      <ThemedText variant="caption" style={[editorialType.eyebrow, { color: colors.warningText }]}>
+                        POINTS NOTED BY YOUR CLINICIAN
+                      </ThemedText>
+                      {abnormalSystems.map((sys) => (
+                        <ThemedText
+                          key={sys.system}
+                          variant="small"
+                          color="textSecondary"
+                          style={editorialType.subtitle}
+                        >
+                          {sys.label}: {sys.decodedLabels.join(', ') || sys.summary}
+                          {sys.remarks ? ` — ${sys.remarks}` : ''}
+                        </ThemedText>
+                      ))}
+                    </View>
+                  ) : null}
+
+                  {/* Decoded Organ Systems List */}
+                  {item.systems.length > 0 ? (
+                    <View>
+                      {item.systems.map((sys, idx) => (
+                        <View
+                          key={sys.system}
+                          style={[
+                            styles.systemRow,
+                            {
+                              borderBottomColor: colors.borderLight,
+                              borderBottomWidth: idx < item.systems.length - 1 ? StyleSheet.hairlineWidth : 0,
+                              paddingVertical: spacing.sm,
+                              gap: spacing.sm,
+                            },
+                          ]}
+                        >
+                          <View style={{ flex: 1, gap: 2 }}>
+                            <ThemedText variant="small" color="text" style={editorialType.rowTitle}>
+                              {sys.label}
                             </ThemedText>
-                          ) : null}
+                            <ThemedText variant="caption" color="textSecondary" style={editorialType.subtitle}>
+                              {sys.decodedLabels.length > 0
+                                ? sys.decodedLabels.join(', ')
+                                : sys.summary}
+                            </ThemedText>
+                            {sys.remarks ? (
+                              <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+                                Note: {sys.remarks}
+                              </ThemedText>
+                            ) : null}
+                          </View>
+                          <Badge
+                            label={sys.isNormal ? 'Normal' : 'Noted'}
+                            tone={sys.isNormal ? 'success' : 'warning'}
+                            size="sm"
+                          />
                         </View>
-                        <Badge
-                          label={sys.isNormal ? 'Normal' : 'Noted'}
-                          tone={sys.isNormal ? 'success' : 'warning'}
-                          size="sm"
-                        />
-                      </View>
-                    ))}
-                  </View>
-                ) : (
-                  <ThemedText variant="caption" color="textMuted">
-                    No individual system notes were recorded for this visit.
-                  </ThemedText>
-                )}
-              </View>
-            );
-          }}
-        />
-      )}
-    </Screen>
+                      ))}
+                    </View>
+                  ) : (
+                    <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+                      No individual system notes were recorded for this visit.
+                    </ThemedText>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </View>
+    </DetailScreenScaffold>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {},
-  banner: {
-    borderWidth: 1,
+  cardsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
   },
-  card: {
-    borderWidth: 1,
-  },
+  card: {},
   rowBetween: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  rowCenter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  surveyBox: {
-    borderWidth: 1,
-  },
-  calloutBox: {
-    borderWidth: 1,
-  },
+  surveyBox: {},
+  calloutBox: {},
   systemRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  lineHeightBody: {
-    lineHeight: 18,
   },
 });

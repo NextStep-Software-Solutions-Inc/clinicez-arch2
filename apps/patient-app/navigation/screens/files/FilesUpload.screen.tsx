@@ -67,6 +67,15 @@ export default function FilesUploadScreen() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  // Hide parent bottom tab bar while filling out Add Health Record so sticky save footer stays unobstructed
+  useEffect(() => {
+    const parent = navigation.getParent();
+    parent?.setOptions?.({ tabBarStyle: { display: 'none' } });
+    return () => {
+      parent?.setOptions?.({ tabBarStyle: undefined });
+    };
+  }, [navigation]);
+
   // Keep selectedDocumentTypeId synchronized with active backend DocumentTypes
   useEffect(() => {
     if (!documentTypes.length) return;

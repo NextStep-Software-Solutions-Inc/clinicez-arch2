@@ -121,6 +121,7 @@ import {
   CalendarPlus,
   ClipboardCheck,
   Maximize,
+  Send,
   type LucideIcon,
 } from 'lucide-react-native';
 import { useAppTheme } from '../../contexts/ThemeContext';
@@ -268,6 +269,7 @@ const WEB_ICONS: Record<IconName, LucideIcon> = {
   calendarPlus: CalendarPlus,
   clipboardCheck: ClipboardCheck,
   maximize: Maximize,
+  send: Send,
 };
 
 /**
