@@ -119,7 +119,9 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
   onDownload,
   onOpenInNewTab,
   renderNativePdf,
+  renderNativeImage,
   renderContainer,
+  presentation = 'auto',
   colors,
   shadows: shadowsProp,
   testID = 'attachment-preview-modal',
@@ -138,6 +140,16 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
   const platformOs = (ReactNative as { Platform?: { OS?: string } }).Platform?.OS;
   const isWeb = isLiveWebDom || platformOs === 'web' || platformOs === undefined;
   const RNImage = (ReactNative as { Image?: React.ComponentType<any> }).Image;
+  const useWindowDims = (ReactNative as { useWindowDimensions?: () => { width: number; height: number } })
+    .useWindowDimensions;
+  const viewportDims =
+    typeof useWindowDims === 'function' ? useWindowDims() : { width: 1024, height: 800 };
+  const isCompactViewport =
+    presentation === 'sheet'
+      ? true
+      : presentation === 'dialog'
+        ? false
+        : viewportDims.width < 640;
 
   const [loadedPreview, setLoadedPreview] = useState<AttachmentPreviewData | null>(null);
   const [internalLoading, setInternalLoading] = useState(false);
@@ -361,46 +373,188 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
 
   const canShowActions = Boolean(activePreview && !isLoading && !error);
   const showOpenInNewTab = Boolean(canShowActions && (isWeb || onOpenInNewTab));
+  const useCustomNativeImage = Boolean(!isWeb && renderNativeImage);
+
+  const kindBadgeCode =
+    previewKind === 'pdf'
+      ? 'PDF'
+      : previewKind === 'image'
+        ? 'IMG'
+        : previewKind === 'audio'
+          ? 'AUD'
+          : 'FILE';
+
+  const renderKindBadgeIcon = () => {
+    const iconColor = previewKind === 'pdf' ? c.emergencyText : c.primaryText;
+    if (isLiveWebDom) {
+      if (previewKind === 'image') {
+        return React.createElement(
+          'svg',
+          {
+            width: 18,
+            height: 18,
+            viewBox: '0 0 24 24',
+            fill: 'none',
+            stroke: iconColor,
+            strokeWidth: 2,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+            'aria-hidden': true,
+          },
+          [
+            React.createElement('rect', { key: 'r', x: 3, y: 3, width: 18, height: 18, rx: 2, ry: 2 }),
+            React.createElement('circle', { key: 'c', cx: 9, cy: 9, r: 2 }),
+            React.createElement('path', { key: 'p', d: 'm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21' }),
+          ],
+        );
+      }
+      if (previewKind === 'audio') {
+        return React.createElement(
+          'svg',
+          {
+            width: 18,
+            height: 18,
+            viewBox: '0 0 24 24',
+            fill: 'none',
+            stroke: iconColor,
+            strokeWidth: 2,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+            'aria-hidden': true,
+          },
+          [
+            React.createElement('path', { key: 'p1', d: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z' }),
+            React.createElement('path', { key: 'p2', d: 'M19 10v2a7 7 0 0 1-14 0v-2' }),
+            React.createElement('line', { key: 'l1', x1: 12, y1: 19, x2: 12, y2: 22 }),
+          ],
+        );
+      }
+      return React.createElement(
+        'svg',
+        {
+          width: 18,
+          height: 18,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: iconColor,
+          strokeWidth: 2,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        },
+        [
+          React.createElement('path', {
+            key: 'p1',
+            d: 'M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z',
+          }),
+          React.createElement('polyline', { key: 'p2', points: '14 2 14 8 20 8' }),
+        ],
+      );
+    }
+    return (
+      <Text
+        style={[
+          styles.kindBadgeText,
+          previewKind === 'pdf' && styles.kindBadgeTextDanger,
+        ]}
+      >
+        {kindBadgeCode}
+      </Text>
+    );
+  };
+
+  const renderCloseGlyph = () => {
+    if (isLiveWebDom) {
+      return React.createElement(
+        'svg',
+        {
+          width: 16,
+          height: 16,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: c.textSecondary,
+          strokeWidth: 2.2,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        },
+        [
+          React.createElement('line', { key: 'l1', x1: 18, y1: 6, x2: 6, y2: 18 }),
+          React.createElement('line', { key: 'l2', x1: 6, y1: 6, x2: 18, y2: 18 }),
+        ],
+      );
+    }
+    return (
+      <View style={styles.closeGlyphBox}>
+        <View style={[styles.closeGlyphBar, { transform: [{ rotate: '45deg' }] }]} />
+        <View style={[styles.closeGlyphBar, { transform: [{ rotate: '-45deg' }] }]} />
+      </View>
+    );
+  };
 
   const bodyContent = (
-    <View style={styles.body}>
+    <View style={[styles.body, isCompactViewport && styles.bodyCompact]}>
       {isLoading ? (
         <View style={styles.stateContainer} testID={`${testID}-loading`}>
-          <ActivityIndicator size="large" color={c.primary} />
-          <Text style={styles.stateText}>Loading attachment preview...</Text>
+          <View style={styles.feedbackCard}>
+            <View style={styles.loadingHalo}>
+              <ActivityIndicator size="small" color={c.primary} />
+            </View>
+            <Text style={styles.feedbackTitle}>Loading preview...</Text>
+            <Text style={styles.stateText}>
+              {previewKind === 'image'
+                ? 'Fetching full-resolution image securely.'
+                : 'Decrypting attachment for preview.'}
+            </Text>
+            {displaySize ? (
+              <View style={styles.metaPill}>
+                <Text style={styles.metaPillText}>{displaySize}</Text>
+              </View>
+            ) : null}
+          </View>
         </View>
       ) : error ? (
         <View style={styles.stateContainer} testID={`${testID}-error`}>
-          <Text style={styles.errorTitle}>Unable to Preview Attachment</Text>
-          <Text style={styles.errorSubtitle}>{error}</Text>
-          {!isControlled && Boolean(loadPreview) && (
-            <TouchableOpacity
-              style={styles.primaryButton}
-              onPress={handleRetry}
-              accessibilityRole="button"
-              accessibilityLabel="Retry loading attachment preview"
-              testID={`${testID}-retry-btn`}
-            >
-              <Text style={styles.primaryButtonText}>Retry</Text>
-            </TouchableOpacity>
-          )}
+          <View style={styles.feedbackCard}>
+            <View style={styles.errorHalo}>
+              <Text style={styles.errorHaloText}>!</Text>
+            </View>
+            <Text style={styles.errorTitle}>Unable to Preview Attachment</Text>
+            <Text style={styles.errorSubtitle}>{error}</Text>
+            {!isControlled && Boolean(loadPreview) && (
+              <TouchableOpacity
+                style={styles.retryButton}
+                onPress={handleRetry}
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading attachment preview"
+                testID={`${testID}-retry-btn`}
+              >
+                <Text style={styles.primaryButtonText}>Try Again</Text>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
       ) : activePreview ? (
         previewKind === 'image' ? (
-          <View style={styles.imageStage} testID={`${testID}-image-container`}>
+          <View
+            style={[styles.imageStage, useCustomNativeImage && styles.imageStageFlush]}
+            testID={`${testID}-image-container`}
+          >
             <View style={styles.mediaFrame}>
-              {isLiveWebDom || !RNImage ? (
+              {!isWeb && renderNativeImage ? (
+                renderNativeImage(activePreview.uri, displayFileName)
+              ) : isLiveWebDom || !RNImage ? (
                 React.createElement('img', {
                   src: activePreview.uri,
                   alt: displayFileName,
                   onDoubleClick: () => setZoomLevel((z) => (z > 1 ? 1 : 2)),
                   style: {
                     maxWidth: '100%',
-                    maxHeight: '64vh',
+                    maxHeight: isCompactViewport ? '58vh' : '64vh',
                     objectFit: 'contain',
                     borderRadius: radiusScale.md,
                     display: 'block',
-                    boxShadow: '0 8px 28px rgba(15, 23, 42, 0.14)',
+                    boxShadow: (s.lg as { boxShadow?: string } | undefined)?.boxShadow,
                     transform: `scale(${zoomLevel})`,
                     transition: 'transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)',
                     cursor: zoomLevel > 1 ? 'zoom-out' : 'zoom-in',
@@ -409,14 +563,14 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
               ) : (
                 <RNImage
                   source={{ uri: activePreview.uri }}
-                  style={styles.previewImage}
+                  style={[styles.previewImage, { transform: [{ scale: zoomLevel }] }]}
                   resizeMode="contain"
                   accessibilityLabel={displayFileName}
                 />
               )}
             </View>
 
-            {isLiveWebDom ? (
+            {!useCustomNativeImage ? (
               <View style={styles.zoomToolbar} testID={`${testID}-zoom-controls`}>
                 <TouchableOpacity
                   style={[styles.zoomBtn, zoomLevel <= 0.5 && styles.zoomBtnDisabled]}
@@ -457,7 +611,7 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
               style: {
                 width: '100%',
                 height: '100%',
-                minHeight: 480,
+                minHeight: isCompactViewport ? 360 : 480,
                 border: 'none',
                 borderRadius: radiusScale.md,
                 backgroundColor: c.surface,
@@ -467,14 +621,17 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
           </View>
         ) : previewKind === 'audio' && isWeb ? (
           <View style={styles.stateContainer} testID={`${testID}-audio-container`}>
-            {React.createElement('audio', {
-              src: activePreview.uri,
-              controls: true,
-              style: {
-                width: '100%',
-                maxWidth: 420,
-              },
-            })}
+            <View style={styles.feedbackCard}>
+              <Text style={styles.fallbackTitle}>{displayFileName}</Text>
+              {React.createElement('audio', {
+                src: activePreview.uri,
+                controls: true,
+                style: {
+                  width: '100%',
+                  maxWidth: 420,
+                },
+              })}
+            </View>
           </View>
         ) : previewKind === 'pdf' && renderNativePdf ? (
           <View style={styles.pdfFrame} testID={`${testID}-native-pdf-container`}>
@@ -482,69 +639,71 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
           </View>
         ) : (
           <View style={styles.stateContainer} testID={`${testID}-fallback`}>
-            <Text style={styles.fallbackTitle}>{displayFileName}</Text>
-            <Text style={styles.stateText}>
-              {previewKind === 'pdf'
-                ? 'Use Download to open this PDF with your device viewer.'
-                : 'Inline preview is not available for this file type.'}
-            </Text>
-            <View style={styles.fallbackActions}>
-              <TouchableOpacity
-                style={styles.primaryButton}
-                onPress={() => {
-                  void handleDownload();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={`Download ${displayFileName}`}
-              >
-                <Text style={styles.primaryButtonText}>Download File</Text>
-              </TouchableOpacity>
-              {showOpenInNewTab &&
-                (isWeb && !onOpenInNewTab && (activePreview.externalViewUrl || activePreview.uri)
-                  ? React.createElement(
-                      'a',
-                      {
-                        href: activePreview.externalViewUrl || activePreview.uri,
-                        target: '_blank',
-                        rel: (activePreview.externalViewUrl || activePreview.uri).startsWith('blob:')
-                          ? undefined
-                          : 'noopener noreferrer',
-                        'aria-label': `Open ${displayFileName} in new tab`,
-                        onClick: () => {
-                          if (!activePreview.externalViewUrl && activePreview.uri.startsWith('blob:')) {
-                            deferredRevokeRef.current = true;
-                          }
+            <View style={styles.feedbackCard}>
+              <Text style={styles.fallbackTitle}>{displayFileName}</Text>
+              <Text style={styles.stateText}>
+                {previewKind === 'pdf'
+                  ? 'Use Download to open this PDF with your device viewer.'
+                  : 'Inline preview is not available for this file type.'}
+              </Text>
+              <View style={styles.fallbackActions}>
+                <TouchableOpacity
+                  style={styles.primaryButton}
+                  onPress={() => {
+                    void handleDownload();
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Download ${displayFileName}`}
+                >
+                  <Text style={styles.primaryButtonText}>Download File</Text>
+                </TouchableOpacity>
+                {showOpenInNewTab &&
+                  (isWeb && !onOpenInNewTab && (activePreview.externalViewUrl || activePreview.uri)
+                    ? React.createElement(
+                        'a',
+                        {
+                          href: activePreview.externalViewUrl || activePreview.uri,
+                          target: '_blank',
+                          rel: (activePreview.externalViewUrl || activePreview.uri).startsWith('blob:')
+                            ? undefined
+                            : 'noopener noreferrer',
+                          'aria-label': `Open ${displayFileName} in new tab`,
+                          onClick: () => {
+                            if (!activePreview.externalViewUrl && activePreview.uri.startsWith('blob:')) {
+                              deferredRevokeRef.current = true;
+                            }
+                          },
+                          style: {
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            minHeight: sizes.touchTarget,
+                            padding: `0 ${spaceScale.md}px`,
+                            borderRadius: radiusScale.full,
+                            border: `1px solid ${c.border}`,
+                            backgroundColor: c.surfaceSubtle,
+                            color: c.text,
+                            fontSize: fontSizeScale.sm,
+                            fontWeight: 600,
+                            textDecoration: 'none',
+                            cursor: 'pointer',
+                          },
                         },
-                        style: {
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          minHeight: sizes.touchTarget,
-                          padding: `0 ${spaceScale.md}px`,
-                          borderRadius: radiusScale.md,
-                          border: `1px solid ${c.border}`,
-                          backgroundColor: c.surfaceSubtle,
-                          color: c.text,
-                          fontSize: fontSizeScale.sm,
-                          fontWeight: 600,
-                          textDecoration: 'none',
-                          cursor: 'pointer',
-                        },
-                      },
-                      'Open in New Tab',
-                    )
-                  : (
-                    <TouchableOpacity
-                      style={styles.actionButton}
-                      onPress={() => {
-                        void handleOpenInNewTab();
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Open ${displayFileName} in new tab`}
-                    >
-                      <Text style={styles.actionButtonText}>Open in New Tab</Text>
-                    </TouchableOpacity>
-                  ))}
+                        'Open in New Tab',
+                      )
+                    : (
+                      <TouchableOpacity
+                        style={styles.actionButton}
+                        onPress={() => {
+                          void handleOpenInNewTab();
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Open ${displayFileName} in new tab`}
+                      >
+                        <Text style={styles.actionButtonText}>Open in New Tab</Text>
+                      </TouchableOpacity>
+                    ))}
+              </View>
             </View>
           </View>
         )
@@ -587,11 +746,15 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
     <Modal
       visible={visible}
       transparent
-      animationType="fade"
+      animationType={isCompactViewport ? 'slide' : 'fade'}
+      presentationStyle="overFullScreen"
       onRequestClose={onClose}
       testID={testID}
     >
-      <View style={styles.overlay} testID={`${testID}-overlay`}>
+      <View
+        style={[styles.overlay, isCompactViewport && styles.overlayCompact]}
+        testID={`${testID}-overlay`}
+      >
         <TouchableOpacity
           style={styles.backdrop}
           activeOpacity={1}
@@ -600,36 +763,99 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
           accessibilityLabel="Dismiss attachment preview"
         />
 
-        <View style={styles.card} testID={`${testID}-card`}>
+        <View
+          style={[styles.card, isCompactViewport && styles.cardCompact]}
+          testID={`${testID}-card`}
+        >
+          {isCompactViewport ? <View style={styles.grabHandle} /> : null}
+
           {/* Modal Header */}
-          <View style={styles.header}>
-            <View style={styles.headerInfo}>
-              <Text style={styles.headerTitle} numberOfLines={1}>
-                {displayFileName}
-              </Text>
-              <Text style={styles.headerSubtitle} numberOfLines={1}>
-                {subtitleText}
-              </Text>
+          <View style={[styles.header, isCompactViewport && styles.headerCompact]}>
+            <View style={styles.headerLead}>
+              <View
+                style={[
+                  styles.kindBadgeTile,
+                  previewKind === 'pdf' && styles.kindBadgeTileDanger,
+                ]}
+              >
+                {renderKindBadgeIcon()}
+              </View>
+              <View style={styles.headerInfo}>
+                <Text style={styles.headerTitle} numberOfLines={1}>
+                  {displayFileName}
+                </Text>
+                <Text style={styles.headerSubtitle} numberOfLines={1}>
+                  {subtitleText}
+                </Text>
+              </View>
             </View>
 
             <View style={styles.headerActions}>
-              {canShowActions && (
-                <TouchableOpacity
-                  style={styles.actionButton}
-                  onPress={() => {
-                    void handleDownload();
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Download ${displayFileName}`}
-                  testID={`${testID}-download-btn`}
-                >
-                  <Text style={styles.actionButtonText}>Download</Text>
-                </TouchableOpacity>
-              )}
+              {!isCompactViewport && canShowActions ? (
+                <>
+                  <TouchableOpacity
+                    style={styles.actionButton}
+                    onPress={() => {
+                      void handleDownload();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Download ${displayFileName}`}
+                    testID={`${testID}-download-btn`}
+                  >
+                    <Text style={styles.actionButtonText}>Download</Text>
+                  </TouchableOpacity>
 
-              {showOpenInNewTab && (
+                  {showOpenInNewTab ? (
+                    <TouchableOpacity
+                      style={styles.actionButton}
+                      onPress={() => {
+                        void handleOpenInNewTab();
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${displayFileName} in new tab`}
+                      testID={`${testID}-open-tab-btn`}
+                    >
+                      <Text style={styles.actionButtonText}>Open in New Tab</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </>
+              ) : null}
+
+              <TouchableOpacity
+                style={styles.closeButton}
+                onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="Close attachment preview"
+                testID={`${testID}-close-btn`}
+              >
+                {renderCloseGlyph()}
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Modal Body */}
+          {bodyContent}
+
+          {/* Compact Mobile Action Footer */}
+          {isCompactViewport && canShowActions ? (
+            <View style={styles.compactFooter}>
+              <TouchableOpacity
+                style={[styles.primaryButton, styles.compactFooterBtn]}
+                onPress={() => {
+                  void handleDownload();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Download ${displayFileName}`}
+                testID={`${testID}-download-btn`}
+              >
+                <Text style={styles.primaryButtonText}>
+                  {isWeb ? 'Download' : 'Save / Share'}
+                </Text>
+              </TouchableOpacity>
+
+              {showOpenInNewTab ? (
                 <TouchableOpacity
-                  style={styles.actionButton}
+                  style={[styles.actionButton, styles.compactFooterBtn]}
                   onPress={() => {
                     void handleOpenInNewTab();
                   }}
@@ -639,25 +865,9 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
                 >
                   <Text style={styles.actionButtonText}>Open in New Tab</Text>
                 </TouchableOpacity>
-              )}
-
-              <TouchableOpacity
-                style={styles.closeButton}
-                onPress={onClose}
-                accessibilityRole="button"
-                accessibilityLabel="Close attachment preview"
-                testID={`${testID}-close-btn`}
-              >
-                <View style={styles.closeGlyphBox}>
-                  <View style={[styles.closeGlyphBar, { transform: [{ rotate: '45deg' }] }]} />
-                  <View style={[styles.closeGlyphBar, { transform: [{ rotate: '-45deg' }] }]} />
-                </View>
-              </TouchableOpacity>
+              ) : null}
             </View>
-          </View>
-
-          {/* Modal Body */}
-          {bodyContent}
+          ) : null}
         </View>
       </View>
     </Modal>
@@ -674,8 +884,13 @@ function createStyles(
       backgroundColor: c.overlay,
       justifyContent: 'center',
       alignItems: 'center',
-      padding: spaceScale.md,
+      padding: spaceScale.lg,
       zIndex: 10500,
+    },
+    overlayCompact: {
+      justifyContent: 'flex-end',
+      alignItems: 'stretch',
+      padding: 0,
     },
     backdrop: {
       position: 'absolute',
@@ -690,32 +905,86 @@ function createStyles(
       height: '88%',
       maxHeight: '92%',
       backgroundColor: c.surface,
-      borderRadius: radiusScale.lg,
+      borderRadius: radiusScale.xl,
       borderWidth: 1,
       borderColor: c.border,
       overflow: 'hidden',
       flexDirection: 'column',
       ...s.lg,
     },
+    cardCompact: {
+      maxWidth: '100%',
+      height: '90%',
+      maxHeight: '92%',
+      borderTopLeftRadius: radiusScale.xl,
+      borderTopRightRadius: radiusScale.xl,
+      borderBottomLeftRadius: 0,
+      borderBottomRightRadius: 0,
+      borderBottomWidth: 0,
+    },
+    grabHandle: {
+      width: 36,
+      height: 4,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.borderDark,
+      alignSelf: 'center',
+      marginTop: spaceScale.sm,
+      marginBottom: spaceScale.xxs,
+    },
     header: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      flexWrap: 'wrap',
       gap: spaceScale.sm,
-      paddingHorizontal: spaceScale.md,
-      paddingVertical: spaceScale.sm,
-      backgroundColor: c.surfaceSubtle,
+      paddingHorizontal: spaceScale.lg,
+      paddingVertical: spaceScale.md,
+      backgroundColor: c.surface,
       borderBottomWidth: 1,
-      borderBottomColor: c.border,
+      borderBottomColor: c.borderLight,
+    },
+    headerCompact: {
+      paddingHorizontal: spaceScale.md,
+      paddingTop: spaceScale.sm,
+      paddingBottom: spaceScale.sm,
+    },
+    headerLead: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spaceScale.sm,
+    },
+    kindBadgeTile: {
+      width: 38,
+      height: 38,
+      borderRadius: radiusScale.md,
+      backgroundColor: c.primarySubtle,
+      borderWidth: 1,
+      borderColor: c.primaryBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    kindBadgeTileDanger: {
+      backgroundColor: c.emergencyBg,
+      borderColor: c.emergencyBorder,
+    },
+    kindBadgeText: {
+      fontSize: fontSizeScale.xs,
+      fontWeight: '700',
+      color: c.primaryText,
+      letterSpacing: 0.3,
+    },
+    kindBadgeTextDanger: {
+      color: c.emergencyText,
     },
     headerInfo: {
       flex: 1,
-      minWidth: 160,
+      minWidth: 0,
     },
     headerTitle: {
-      fontSize: fontSizeScale.sm,
-      fontWeight: '600',
+      fontSize: fontSizeScale.md,
+      fontWeight: '700',
       color: c.text,
     },
     headerSubtitle: {
@@ -726,14 +995,14 @@ function createStyles(
     headerActions: {
       flexDirection: 'row',
       alignItems: 'center',
-      flexWrap: 'wrap',
+      flexShrink: 0,
       gap: spaceScale.xs,
     },
     actionButton: {
       minHeight: sizes.touchTarget,
       paddingHorizontal: spaceScale.md,
-      borderRadius: radiusScale.sm,
-      backgroundColor: c.surface,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.surfaceSubtle,
       borderWidth: 1,
       borderColor: c.border,
       alignItems: 'center',
@@ -747,10 +1016,21 @@ function createStyles(
     primaryButton: {
       minHeight: sizes.touchTarget,
       paddingHorizontal: spaceScale.lg,
-      borderRadius: radiusScale.sm,
+      borderRadius: radiusScale.full,
       backgroundColor: c.primary,
       alignItems: 'center',
       justifyContent: 'center',
+      ...s.brandSm,
+    },
+    retryButton: {
+      minHeight: sizes.touchTarget,
+      minWidth: 136,
+      paddingHorizontal: spaceScale.xl,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: spaceScale.xs,
       ...s.brandSm,
     },
     primaryButtonText: {
@@ -759,12 +1039,12 @@ function createStyles(
       color: c.onPrimary,
     },
     closeButton: {
-      width: sizes.touchTarget,
-      height: sizes.touchTarget,
-      minWidth: sizes.touchTarget,
-      minHeight: sizes.touchTarget,
-      borderRadius: radiusScale.sm,
-      backgroundColor: c.surface,
+      width: 38,
+      height: 38,
+      minWidth: 38,
+      minHeight: 38,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.surfaceSubtle,
       borderWidth: 1,
       borderColor: c.border,
       alignItems: 'center',
@@ -785,23 +1065,32 @@ function createStyles(
     },
     body: {
       flex: 1,
-      backgroundColor: c.surfaceMuted,
+      width: '100%',
+      backgroundColor: c.background,
       alignItems: 'center',
       justifyContent: 'center',
       minHeight: 380,
     },
+    bodyCompact: {
+      minHeight: 240,
+    },
     imageStage: {
       flex: 1,
       width: '100%',
-      minHeight: 420,
-      backgroundColor: c.surfaceMuted,
+      minHeight: 280,
+      backgroundColor: c.background,
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: spaceScale.lg,
       paddingTop: spaceScale.lg,
-      paddingBottom: 64,
+      paddingBottom: 68,
       position: 'relative',
       overflow: 'hidden',
+    },
+    imageStageFlush: {
+      paddingHorizontal: spaceScale.sm,
+      paddingTop: spaceScale.sm,
+      paddingBottom: spaceScale.sm,
     },
     mediaFrame: {
       flex: 1,
@@ -862,9 +1151,6 @@ function createStyles(
       flex: 1,
       width: '100%',
       height: '100%',
-      borderRadius: radiusScale.md,
-      borderWidth: 1,
-      borderColor: c.border,
       backgroundColor: c.surface,
       overflow: 'hidden',
     },
@@ -873,17 +1159,77 @@ function createStyles(
       width: '100%',
       alignItems: 'center',
       justifyContent: 'center',
-      padding: spaceScale.xl,
-      gap: spaceScale.md,
+      padding: spaceScale.lg,
+    },
+    feedbackCard: {
+      width: '100%',
+      maxWidth: 360,
+      backgroundColor: c.surface,
+      borderRadius: radiusScale.lg,
+      borderWidth: 1,
+      borderColor: c.border,
+      paddingHorizontal: spaceScale.xl,
+      paddingVertical: spaceScale.xl,
+      alignItems: 'center',
+      gap: spaceScale.sm,
+      ...s.sm,
+    },
+    loadingHalo: {
+      width: 52,
+      height: 52,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.primarySubtle,
+      borderWidth: 1,
+      borderColor: c.primaryBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: spaceScale.xs,
+    },
+    errorHalo: {
+      width: 52,
+      height: 52,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.emergencyBg,
+      borderWidth: 1,
+      borderColor: c.emergencyBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: spaceScale.xs,
+    },
+    errorHaloText: {
+      fontSize: fontSizeScale.xl,
+      fontWeight: '800',
+      color: c.emergencyText,
+    },
+    feedbackTitle: {
+      fontSize: fontSizeScale.md,
+      fontWeight: '700',
+      color: c.text,
+      textAlign: 'center',
+    },
+    metaPill: {
+      marginTop: spaceScale.xs,
+      paddingHorizontal: spaceScale.sm,
+      paddingVertical: 4,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: c.borderLight,
+    },
+    metaPillText: {
+      fontSize: fontSizeScale.xs,
+      fontWeight: '600',
+      color: c.textSecondary,
     },
     stateText: {
       fontSize: fontSizeScale.sm,
       color: c.textMuted,
       textAlign: 'center',
+      lineHeight: 20,
     },
     fallbackTitle: {
       fontSize: fontSizeScale.md,
-      fontWeight: '600',
+      fontWeight: '700',
       color: c.text,
       textAlign: 'center',
     },
@@ -893,18 +1239,34 @@ function createStyles(
       flexWrap: 'wrap',
       justifyContent: 'center',
       gap: spaceScale.sm,
+      marginTop: spaceScale.xs,
     },
     errorTitle: {
       fontSize: fontSizeScale.md,
-      fontWeight: '600',
-      color: c.emergencyText,
+      fontWeight: '700',
+      color: c.text,
       textAlign: 'center',
     },
     errorSubtitle: {
       fontSize: fontSizeScale.sm,
-      color: c.textMuted,
+      color: c.textSecondary,
       textAlign: 'center',
-      maxWidth: 420,
+      lineHeight: 20,
+      maxWidth: 320,
+    },
+    compactFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spaceScale.sm,
+      paddingHorizontal: spaceScale.md,
+      paddingVertical: spaceScale.sm,
+      paddingBottom: spaceScale.md,
+      backgroundColor: c.surface,
+      borderTopWidth: 1,
+      borderTopColor: c.borderLight,
+    },
+    compactFooterBtn: {
+      flex: 1,
     },
   });
 }

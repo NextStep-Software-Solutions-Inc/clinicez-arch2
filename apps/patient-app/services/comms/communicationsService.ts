@@ -101,6 +101,13 @@ export interface PatientConversationDto {
   relationshipToPatient?: string | null;
 }
 
+export interface PaginatedPatientMessagesDto {
+  items: PatientMessageDto[];
+  hasMore: boolean;
+  nextBeforeSeq?: number | null;
+  nextBeforeMessageId?: string | null;
+}
+
 export interface PatientConversationDetailDto {
   id: string;
   patientId: string;
@@ -212,6 +219,31 @@ function ensureBlobContentType(blob: Blob, fallbackContentType: string): Blob {
   return blob;
 }
 
+/** Reads binary bytes from a Blob across Web, Node/Bun, and React Native Hermes (where Blob.arrayBuffer is undefined). */
+async function blobToUint8Array(blob: Blob): Promise<Uint8Array> {
+  if (typeof (blob as { arrayBuffer?: () => Promise<ArrayBuffer> }).arrayBuffer === 'function') {
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+  if (typeof FileReader !== 'undefined') {
+    const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        if (reader.result instanceof ArrayBuffer) {
+          resolve(reader.result);
+        } else {
+          reject(new Error('Failed to read attachment bytes.'));
+        }
+      };
+      reader.onerror = () => {
+        reject(reader.error ?? new Error('Failed to read attachment bytes.'));
+      };
+      reader.readAsArrayBuffer(blob);
+    });
+    return new Uint8Array(buffer);
+  }
+  throw new Error('Binary attachment decoding is unavailable on this device.');
+}
+
 // ── Service Implementation ───────────────────────────────────────────────────
 
 export const communicationsService = {
@@ -247,16 +279,40 @@ export const communicationsService = {
   },
 
   /**
-   * Retrieve conversation thread detail with chronological public messages.
+   * Retrieve conversation thread detail with optional chronological public messages.
    * Calling this resets the conversation's unread badge count to 0.
    */
   async getConversationDetail(
     getToken: () => Promise<string | null>,
     conversationId: string,
+    options?: { includeMessages?: boolean },
   ): Promise<PatientConversationDetailDto> {
-    return api.get<PatientConversationDetailDto>(
+    const path =
+      options?.includeMessages === false
+        ? `/patient/conversations/${conversationId}?includeMessages=false`
+        : `/patient/conversations/${conversationId}`;
+    return api.get<PatientConversationDetailDto>(getToken, path);
+  },
+
+  /**
+   * Retrieve cursor-paginated messages for a conversation thread (latest page when cursors omitted).
+   */
+  async getConversationMessages(
+    getToken: () => Promise<string | null>,
+    conversationId: string,
+    options?: { beforeSeq?: number | null; beforeMessageId?: string | null; limit?: number },
+  ): Promise<PaginatedPatientMessagesDto> {
+    const params = new URLSearchParams();
+    params.set('limit', String(options?.limit ?? 30));
+    if (typeof options?.beforeSeq === 'number' && options.beforeSeq > 0) {
+      params.set('beforeSeq', String(options.beforeSeq));
+    }
+    if (options?.beforeMessageId) {
+      params.set('beforeMessageId', options.beforeMessageId);
+    }
+    return api.get<PaginatedPatientMessagesDto>(
       getToken,
-      `/patient/conversations/${conversationId}`,
+      `/patient/conversations/${conversationId}/messages?${params.toString()}`,
     );
   },
 
@@ -419,30 +475,49 @@ export const communicationsService = {
   },
 
   /**
-   * Fetch and normalize a decrypted communication attachment Blob for preview or download.
+   * Fetch and normalize a decrypted communication attachment Blob for preview, thumbnail, or download.
    */
   async fetchAttachmentBlob(
     getToken: () => Promise<string | null>,
     attachmentId: string,
     contentType?: string,
+    options?: { variant?: 'thumbnail'; maxWidth?: number },
   ): Promise<{ blob: Blob; mimeType: string }> {
+    const query =
+      options?.variant === 'thumbnail'
+        ? `?variant=thumbnail&maxWidth=${encodeURIComponent(String(options.maxWidth ?? 320))}`
+        : '';
     const rawBlob = await api.getBlob(
       getToken,
-      `/patient/communications/attachments/${attachmentId}/download`,
+      `/patient/communications/attachments/${attachmentId}/download${query}`,
     );
-    const mimeType = contentType || rawBlob.type || 'application/octet-stream';
-    const blob = rawBlob.type === mimeType ? rawBlob : new Blob([rawBlob], { type: mimeType });
+    const mimeType =
+      options?.variant === 'thumbnail'
+        ? rawBlob.type || 'image/webp'
+        : contentType || rawBlob.type || 'application/octet-stream';
+    const blob =
+      rawBlob.type === mimeType || Platform.OS !== 'web'
+        ? rawBlob
+        : new Blob([rawBlob], { type: mimeType });
     return { blob, mimeType };
   },
 
   /**
    * Persist an attachment Blob to local cache on native platforms and return its file URI.
    */
-  async writeAttachmentBlobToCache(blob: Blob, fileName: string): Promise<string> {
+  async writeAttachmentBlobToCache(
+    blob: Blob,
+    fileName: string,
+    cacheKeyPrefix?: string,
+  ): Promise<string> {
     const { File, Paths } = await import('expo-file-system');
     const safeName = (fileName || 'attachment').replace(/[^\w.\-_]/g, '_');
-    const targetFile = new File(Paths.cache, safeName);
-    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const safePrefix = cacheKeyPrefix ? `${cacheKeyPrefix.replace(/[^\w.\-_]/g, '_')}_` : '';
+    const targetFile = new File(Paths.cache, `${safePrefix}${safeName}`);
+    const bytes = await blobToUint8Array(blob);
+    if (typeof targetFile.create === 'function') {
+      targetFile.create({ overwrite: true });
+    }
     targetFile.write(bytes);
     return targetFile.uri;
   },

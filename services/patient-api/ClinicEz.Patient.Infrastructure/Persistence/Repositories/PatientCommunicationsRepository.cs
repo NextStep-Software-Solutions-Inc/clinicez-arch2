@@ -39,6 +39,13 @@ public sealed class PatientCommunicationsRepository : BaseRepository<PatientConv
             .FirstOrDefaultAsync(c => c.Id == conversationId, ct);
     }
 
+    public async Task<PatientConversation?> GetConversationMetadataAsync(Guid conversationId, CancellationToken ct = default)
+    {
+        return await Context.PatientConversations
+            .Include(c => c.Patient)
+            .FirstOrDefaultAsync(c => c.Id == conversationId, ct);
+    }
+
     public async Task<PatientConversation?> GetConversationWithMessagesAsync(Guid conversationId, CancellationToken ct = default)
     {
         return await Context.PatientConversations
@@ -46,6 +53,93 @@ public sealed class PatientCommunicationsRepository : BaseRepository<PatientConv
             .Include(c => c.Messages.OrderBy(m => m.CreatedAtUtc).ThenBy(m => m.Seq).ThenBy(m => m.Id))
                 .ThenInclude(m => m.Attachments)
             .FirstOrDefaultAsync(c => c.Id == conversationId, ct);
+    }
+
+    public async Task<(IReadOnlyList<PatientMessage> Items, bool HasMore, long? NextBeforeSeq, Guid? NextBeforeMessageId)> GetPaginatedMessagesAsync(
+        Guid conversationId,
+        long? beforeSeq,
+        Guid? beforeMessageId,
+        int limit,
+        CancellationToken ct = default)
+    {
+        var safeLimit = Math.Clamp(limit <= 0 ? 30 : limit, 1, 100);
+
+        PatientMessage? anchor = null;
+        if (beforeMessageId.HasValue && beforeMessageId.Value != Guid.Empty)
+        {
+            anchor = await Context.PatientMessages
+                .AsNoTracking()
+                .FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.Id == beforeMessageId.Value, ct);
+
+            if (anchor == null)
+            {
+                return (Array.Empty<PatientMessage>(), false, null, null);
+            }
+        }
+
+        IQueryable<PatientMessage> query = Context.PatientMessages
+            .AsNoTracking()
+            .Include(m => m.Attachments)
+            .Where(m => m.ConversationId == conversationId);
+
+        List<PatientMessage> rows;
+        if (anchor != null)
+        {
+            var anchorCreatedAt = anchor.CreatedAtUtc;
+            var anchorSeq = anchor.Seq;
+            var anchorId = anchor.Id;
+
+            var candidates = await query
+                .Where(m => m.CreatedAtUtc <= anchorCreatedAt)
+                .OrderByDescending(m => m.CreatedAtUtc)
+                .ThenByDescending(m => m.Seq)
+                .ThenByDescending(m => m.Id)
+                .Take(safeLimit + 16)
+                .ToListAsync(ct);
+
+            rows = candidates
+                .Where(m =>
+                    m.CreatedAtUtc < anchorCreatedAt ||
+                    (m.CreatedAtUtc == anchorCreatedAt &&
+                     (m.Seq < anchorSeq || (m.Seq == anchorSeq && m.Id.CompareTo(anchorId) < 0))))
+                .Take(safeLimit + 1)
+                .ToList();
+        }
+        else if (beforeSeq.HasValue && beforeSeq.Value > 0)
+        {
+            var cursor = beforeSeq.Value;
+            rows = await query
+                .Where(m => m.Seq < cursor)
+                .OrderByDescending(m => m.Seq)
+                .ThenByDescending(m => m.CreatedAtUtc)
+                .ThenByDescending(m => m.Id)
+                .Take(safeLimit + 1)
+                .ToListAsync(ct);
+        }
+        else
+        {
+            rows = await query
+                .OrderByDescending(m => m.CreatedAtUtc)
+                .ThenByDescending(m => m.Seq)
+                .ThenByDescending(m => m.Id)
+                .Take(safeLimit + 1)
+                .ToListAsync(ct);
+        }
+
+        var hasMore = rows.Count > safeLimit;
+        if (hasMore)
+        {
+            rows = rows.Take(safeLimit).ToList();
+        }
+
+        // Return in ascending chronological order for natural chat rendering
+        rows.Reverse();
+
+        var oldest = rows.Count > 0 ? rows[0] : null;
+        long? nextBeforeSeq = hasMore && oldest != null ? oldest.Seq : null;
+        Guid? nextBeforeMessageId = hasMore && oldest != null ? oldest.Id : null;
+
+        return (rows, hasMore, nextBeforeSeq, nextBeforeMessageId);
     }
 
     public async Task<PatientMessage?> GetMessageByIdAsync(Guid messageId, CancellationToken ct = default)

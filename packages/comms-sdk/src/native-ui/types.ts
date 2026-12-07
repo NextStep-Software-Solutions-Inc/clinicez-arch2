@@ -110,6 +110,8 @@ export interface AttachmentPreviewModalProps {
   onOpenInNewTab?: (attachment: ThreadAttachment, preview: AttachmentPreviewData) => void | Promise<void>;
   /** Optional native PDF renderer (e.g. react-native-pdf on iOS/Android). */
   renderNativePdf?: (uri: string, fileName: string) => React.ReactNode;
+  /** Optional native zoomable image renderer (e.g. GestureHandler + Reanimated ZoomableImage). */
+  renderNativeImage?: (uri: string, fileName: string) => React.ReactNode;
   /** Optional host-provided canonical modal container wrapper. */
   renderContainer?: (params: {
     visible: boolean;
@@ -124,6 +126,8 @@ export interface AttachmentPreviewModalProps {
     onPrepareOpenInNewTab?: () => void;
     children: React.ReactNode;
   }) => React.ReactNode;
+  /** Optional presentation mode override (`auto` adapts via viewport width). */
+  presentation?: 'auto' | 'sheet' | 'dialog';
   colors?: CommsThemeColors;
   shadows?: CommsThemeShadows;
   testID?: string;

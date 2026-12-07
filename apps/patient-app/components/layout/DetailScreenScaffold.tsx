@@ -117,6 +117,7 @@ export default function DetailScreenScaffold({
         styles.flex,
         isWeb ? ({ overscrollBehavior: 'none' } as unknown as ViewStyle) : null,
       ]}
+      nestedScrollEnabled
       overScrollMode="never"
       bounces={false}
       showsVerticalScrollIndicator={false}

@@ -288,6 +288,7 @@ describe('Booking Location Filter, Double-Border Removal, Appointment Detail & R
     expect(reschedSrc).toContain('recommendedSlotId={recommendedSlotId}');
     expect(reschedSrc).toContain('RESCHEDULE_REASON_PRESETS');
     expect(reschedSrc).toContain('stickyFooterOuter');
+    expect(reschedSrc).toContain('nestedScrollEnabled');
     expect(reschedSrc).toContain('Clinic Assigns Doctor &amp; Time Slot');
     expect(reschedSrc).toContain('isClinicAssigned');
     expect(reschedSrc).not.toContain('<Card');

@@ -102,6 +102,7 @@ export default function Screen({
   if (footer) {
     const scrollContent = (
       <ScrollView
+        nestedScrollEnabled
         {...rest}
         style={[styles.flex, { backgroundColor: colors[background] }, style]}
         contentContainerStyle={[
@@ -185,6 +186,7 @@ export default function Screen({
 
   return (
     <ScrollView
+      nestedScrollEnabled
       {...rest}
       style={[styles.flex, { backgroundColor: colors[background] }, style]}
       contentContainerStyle={[

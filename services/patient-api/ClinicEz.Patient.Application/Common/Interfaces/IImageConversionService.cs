@@ -22,4 +22,11 @@ public interface IImageConversionService
         string originalFileName,
         string declaredContentType,
         CancellationToken ct = default);
+
+    bool TryGenerateThumbnail(
+        byte[] sourceBytes,
+        string contentType,
+        int requestedMaxDimension,
+        out byte[] thumbnailBytes,
+        out string thumbnailContentType);
 }

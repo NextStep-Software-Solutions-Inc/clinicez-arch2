@@ -15,7 +15,16 @@ public interface IPatientCommunicationsRepository
 
     Task<PatientConversation?> GetConversationByIdAsync(Guid conversationId, CancellationToken ct = default);
 
+    Task<PatientConversation?> GetConversationMetadataAsync(Guid conversationId, CancellationToken ct = default);
+
     Task<PatientConversation?> GetConversationWithMessagesAsync(Guid conversationId, CancellationToken ct = default);
+
+    Task<(IReadOnlyList<PatientMessage> Items, bool HasMore, long? NextBeforeSeq, Guid? NextBeforeMessageId)> GetPaginatedMessagesAsync(
+        Guid conversationId,
+        long? beforeSeq,
+        Guid? beforeMessageId,
+        int limit,
+        CancellationToken ct = default);
 
     Task<PatientMessage?> GetMessageByIdAsync(Guid messageId, CancellationToken ct = default);
 

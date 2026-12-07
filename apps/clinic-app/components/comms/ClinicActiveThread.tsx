@@ -946,9 +946,34 @@ export default function ClinicActiveThread({
 
       const { File, Paths } = await import('expo-file-system');
       const safeName = (att.fileName || 'attachment').replace(/[^\w.\-_]/g, '_');
-      const cacheName = variant === 'thumbnail' ? `thumb_${att.attachmentId}_${safeName}` : safeName;
+      const cacheName =
+        variant === 'thumbnail'
+          ? `thumb_${att.attachmentId}_${safeName}`
+          : `full_${att.attachmentId}_${safeName}`;
       const targetFile = new File(Paths.cache, cacheName);
-      const bytes = new Uint8Array(await typedBlob.arrayBuffer());
+      let arrayBuffer: ArrayBuffer;
+      if (typeof (typedBlob as { arrayBuffer?: () => Promise<ArrayBuffer> }).arrayBuffer === 'function') {
+        arrayBuffer = await typedBlob.arrayBuffer();
+      } else if (typeof FileReader !== 'undefined') {
+        arrayBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            if (reader.result instanceof ArrayBuffer) {
+              resolve(reader.result);
+            } else {
+              reject(new Error('Failed to read attachment bytes.'));
+            }
+          };
+          reader.onerror = () => reject(reader.error ?? new Error('Failed to read attachment bytes.'));
+          reader.readAsArrayBuffer(typedBlob);
+        });
+      } else {
+        throw new Error('Binary attachment decoding is unavailable on this device.');
+      }
+      const bytes = new Uint8Array(arrayBuffer);
+      if (typeof targetFile.create === 'function') {
+        targetFile.create({ overwrite: true });
+      }
       targetFile.write(bytes);
       return {
         uri: targetFile.uri,

@@ -28,6 +28,10 @@ import {
   renderNativePdfPreview,
   supportsNativeInlinePdf,
 } from '../../../components/files/NativePdfPreview';
+import {
+  renderNativeImagePreview,
+  supportsNativeZoomableImage,
+} from '../../../components/files/NativeImagePreview';
 import { editorialType } from '../../../constants/editorialTypography';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
@@ -92,10 +96,16 @@ export default function ConversationThreadScreen({ route }: Props) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<ThreadAttachment | null>(null);
+  const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
+  const [isLoadingEarlier, setIsLoadingEarlier] = useState(false);
   const layout = useScreenLayout();
   const { isWorkstation, isDesktop } = layout;
   const mountedRef = useRef(true);
   const pendingPayloadsRef = useRef<Map<string, PendingOptimisticPayload>>(new Map());
+  const oldestCursorRef = useRef<{ beforeSeq: number | null; beforeMessageId: string | null } | null>(null);
+  const isLoadingEarlierRef = useRef(false);
+  const initialPageLoadedForRef = useRef<string | null>(null);
+  const PAGE_SIZE = 30;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -121,6 +131,14 @@ export default function ConversationThreadScreen({ route }: Props) {
     return names;
   }, [messages]);
 
+  useEffect(() => {
+    oldestCursorRef.current = null;
+    isLoadingEarlierRef.current = false;
+    initialPageLoadedForRef.current = null;
+    setHasEarlierMessages(false);
+    setIsLoadingEarlier(false);
+  }, [conversationId]);
+
   const loadThread = useCallback(async () => {
     if (!conversationId) {
       setError(null);
@@ -128,22 +146,51 @@ export default function ConversationThreadScreen({ route }: Props) {
       return;
     }
     try {
-      const detail = await communicationsService.getConversationDetail(getToken, conversationId);
+      const [detail, page] = await Promise.all([
+        communicationsService.getConversationDetail(getToken, conversationId, {
+          includeMessages: false,
+        }),
+        communicationsService
+          .getConversationMessages(getToken, conversationId, { limit: PAGE_SIZE })
+          .catch(() => null),
+      ]);
       if (!mountedRef.current) return;
       setConversation(detail);
-      const patientSideNames = (detail.messages ?? [])
+
+      const rawMessages = page?.items ?? detail.messages ?? [];
+      const patientSideNames = rawMessages
         .filter((m) => m.senderType === 'Patient' || (m.senderType as string) === 'Guardian')
         .map((m) => m.senderName);
-      const mapped = (detail.messages ?? []).map((m) =>
+      const mapped = rawMessages.map((m) =>
         mapPatientMessageToThreadMessage(m, detail.facilityName, patientSideNames),
       );
 
+      if (page && initialPageLoadedForRef.current !== conversationId) {
+        initialPageLoadedForRef.current = conversationId;
+        const oldest = rawMessages.length > 0 ? rawMessages[0] : null;
+        oldestCursorRef.current = page.hasMore
+          ? {
+              beforeSeq: page.nextBeforeSeq ?? oldest?.seq ?? null,
+              beforeMessageId: page.nextBeforeMessageId ?? oldest?.id ?? null,
+            }
+          : null;
+        setHasEarlierMessages(Boolean(page.hasMore));
+      } else if (!page && initialPageLoadedForRef.current !== conversationId) {
+        initialPageLoadedForRef.current = conversationId;
+        oldestCursorRef.current = null;
+        setHasEarlierMessages(false);
+      }
+
       if (isConversationClosed(detail)) {
         pendingPayloadsRef.current.clear();
-        setMessages(sortThreadMessages(mapped));
+        setMessages((prev) => {
+          const latestById = new Map(mapped.map((m) => [m.id, m]));
+          const preservedEarlier = prev.filter((m) => !latestById.has(m.id) && !pendingPayloadsRef.current.has(m.id));
+          return sortThreadMessages([...preservedEarlier, ...mapped]);
+        });
       } else {
         const persistedClientIds = new Set(
-          (detail.messages ?? []).map((m) => m.clientMessageId).filter(Boolean),
+          rawMessages.map((m) => m.clientMessageId).filter(Boolean),
         );
         for (const pendingId of Array.from(pendingPayloadsRef.current.keys())) {
           if (persistedClientIds.has(pendingId)) {
@@ -151,10 +198,13 @@ export default function ConversationThreadScreen({ route }: Props) {
           }
         }
         setMessages((prev) => {
-          const retainedOptimistic = prev.filter(
-            (m) => pendingPayloadsRef.current.has(m.id) && !persistedClientIds.has(m.id),
-          );
-          return sortThreadMessages([...mapped, ...retainedOptimistic]);
+          const latestById = new Map(mapped.map((m) => [m.id, m]));
+          const preserved = prev.filter((m) => {
+            if (latestById.has(m.id)) return false;
+            if (pendingPayloadsRef.current.has(m.id) && persistedClientIds.has(m.id)) return false;
+            return true;
+          });
+          return sortThreadMessages([...preserved, ...mapped]);
         });
       }
       setError(null);
@@ -168,6 +218,62 @@ export default function ConversationThreadScreen({ route }: Props) {
       }
     }
   }, [conversationId, getToken]);
+
+  const loadEarlierMessages = useCallback(async () => {
+    if (!conversationId || isLoadingEarlierRef.current || !hasEarlierMessages) {
+      return;
+    }
+    const cursor = oldestCursorRef.current;
+    if (!cursor || (!cursor.beforeMessageId && !(cursor.beforeSeq && cursor.beforeSeq > 1))) {
+      setHasEarlierMessages(false);
+      return;
+    }
+
+    isLoadingEarlierRef.current = true;
+    setIsLoadingEarlier(true);
+    try {
+      const page = await communicationsService.getConversationMessages(getToken, conversationId, {
+        beforeSeq: cursor.beforeSeq,
+        beforeMessageId: cursor.beforeMessageId,
+        limit: PAGE_SIZE,
+      });
+      if (!mountedRef.current) return;
+
+      const patientSideNames = page.items
+        .filter((m) => m.senderType === 'Patient' || (m.senderType as string) === 'Guardian')
+        .map((m) => m.senderName);
+      const facilityName = conversation?.facilityName ?? initialTitle;
+      const mappedOlder = page.items.map((m) =>
+        mapPatientMessageToThreadMessage(m, facilityName, patientSideNames),
+      );
+
+      if (mappedOlder.length > 0) {
+        setMessages((prev) => {
+          const existingIds = new Set(prev.map((m) => m.id));
+          const uniqueOlder = mappedOlder.filter((m) => !existingIds.has(m.id));
+          if (uniqueOlder.length === 0) return prev;
+          return sortThreadMessages([...uniqueOlder, ...prev]);
+        });
+      }
+
+      const oldest = page.items.length > 0 ? page.items[0] : null;
+      const hasNext = Boolean(page.hasMore && page.items.length > 0);
+      oldestCursorRef.current = hasNext
+        ? {
+            beforeSeq: page.nextBeforeSeq ?? oldest?.seq ?? null,
+            beforeMessageId: page.nextBeforeMessageId ?? oldest?.id ?? null,
+          }
+        : null;
+      setHasEarlierMessages(hasNext);
+    } catch (err) {
+      console.warn('[ConversationThread] Failed to load earlier messages:', err);
+    } finally {
+      if (mountedRef.current) {
+        isLoadingEarlierRef.current = false;
+        setIsLoadingEarlier(false);
+      }
+    }
+  }, [conversation?.facilityName, conversationId, getToken, hasEarlierMessages, initialTitle]);
 
   useEffect(() => {
     loadThread();
@@ -232,8 +338,11 @@ export default function ConversationThreadScreen({ route }: Props) {
     setPreviewAttachment(att);
   }, []);
 
-  const handleLoadAttachmentPreview = useCallback(
-    async (att: ThreadAttachment): Promise<AttachmentPreviewData> => {
+  const fetchAttachmentPreviewVariant = useCallback(
+    async (
+      att: ThreadAttachment,
+      variant?: 'thumbnail',
+    ): Promise<AttachmentPreviewData> => {
       if (!att.attachmentId) {
         throw new Error('This attachment is still syncing. Please try again shortly.');
       }
@@ -242,6 +351,7 @@ export default function ConversationThreadScreen({ route }: Props) {
         getToken,
         att.attachmentId,
         att.contentType,
+        variant === 'thumbnail' ? { variant: 'thumbnail', maxWidth: 320 } : undefined,
       );
 
       if (
@@ -264,7 +374,13 @@ export default function ConversationThreadScreen({ route }: Props) {
         };
       }
 
-      const fileUri = await communicationsService.writeAttachmentBlobToCache(blob, att.fileName);
+      const cachePrefix =
+        variant === 'thumbnail' ? `thumb_${att.attachmentId}` : `full_${att.attachmentId}`;
+      const fileUri = await communicationsService.writeAttachmentBlobToCache(
+        blob,
+        att.fileName,
+        cachePrefix,
+      );
       return {
         uri: fileUri,
         mimeType,
@@ -274,6 +390,17 @@ export default function ConversationThreadScreen({ route }: Props) {
       };
     },
     [getToken],
+  );
+
+  const handleLoadAttachmentPreview = useCallback(
+    (att: ThreadAttachment): Promise<AttachmentPreviewData> => fetchAttachmentPreviewVariant(att),
+    [fetchAttachmentPreviewVariant],
+  );
+
+  const handleLoadAttachmentThumbnail = useCallback(
+    (att: ThreadAttachment): Promise<AttachmentPreviewData> =>
+      fetchAttachmentPreviewVariant(att, 'thumbnail'),
+    [fetchAttachmentPreviewVariant],
   );
 
   const handleDownloadNativeAttachment = useCallback(
@@ -737,6 +864,11 @@ export default function ConversationThreadScreen({ route }: Props) {
           onAcknowledgeMessage={handleAcknowledge}
           onPickAttachment={isClosed ? undefined : handlePickAttachment}
           onOpenAttachment={handleOpenAttachment}
+          loadAttachmentPreview={handleLoadAttachmentPreview}
+          loadAttachmentThumbnail={handleLoadAttachmentThumbnail}
+          hasMoreHistory={hasEarlierMessages}
+          isLoadingMoreHistory={isLoadingEarlier}
+          onLoadMoreHistory={loadEarlierMessages}
           isArchived={isClosed}
           isReadOnly={isClosed}
           readOnlyBanner={
@@ -809,6 +941,11 @@ export default function ConversationThreadScreen({ route }: Props) {
           renderNativePdf={
             supportsNativeInlinePdf
               ? (uri) => renderNativePdfPreview({ uri, backgroundColor: colors.background })
+              : undefined
+          }
+          renderNativeImage={
+            supportsNativeZoomableImage
+              ? (uri) => renderNativeImagePreview({ uri })
               : undefined
           }
           colors={colors}

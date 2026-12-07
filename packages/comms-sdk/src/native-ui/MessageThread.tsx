@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
+import * as ReactNative from 'react-native';
 import {
   ActivityIndicator,
   ScrollView,
@@ -474,6 +475,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   );
   const styles = useMemo(() => createStyles(c, s, brandLabelColor), [c, s, brandLabelColor]);
   const isDockedComposer = composerVariant === 'docked';
+  const RNImage = (ReactNative as { Image?: React.ComponentType<any> }).Image;
 
   const [inputText, setInputText] = useState('');
   const [inputHeight, setInputHeight] = useState(38);
@@ -1938,6 +1940,9 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
             onContentSizeChange={handleContentSizeChange}
             onLayout={handleScrollViewLayout}
             onScrollBeginDrag={handleUserScrollIntent}
+            {...(!isLiveWebDom
+              ? ({ maintainVisibleContentPosition: { minIndexForVisible: 0 } } as Record<string, unknown>)
+              : {})}
             {...(isLiveWebDom ? ({ onWheel: handleUserScrollIntent } as Record<string, unknown>) : {})}
             scrollEventThrottle={16}
           >
@@ -2188,11 +2193,12 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                       const isLoadingThumb = Boolean(loadingPreviewKeys[attKey]);
                       const handleImagePress = () => {
                         if (isBlocked) return;
-                        if (!loadedThumb?.uri && loadAttachmentPreview) {
-                          void handleLoadOnDemandPreview(att);
-                        }
                         if (onOpenAttachment) {
                           onOpenAttachment(att, msg);
+                          return;
+                        }
+                        if (!loadedThumb?.uri && loadAttachmentPreview) {
+                          void handleLoadOnDemandPreview(att);
                         }
                       };
                       return (
@@ -2213,7 +2219,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                               accessibilityRole="button"
                               accessibilityLabel={`Open attachment ${att.fileName}`}
                             >
-                              {isLiveWebDom ? (
+                              {isLiveWebDom || !RNImage ? (
                                 React.createElement('img', {
                                   src: loadedThumb.uri,
                                   alt: att.fileName,
@@ -2228,7 +2234,15 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                                   }
                                 })
                               ) : (
-                                <Text style={styles.attachmentName}>{att.fileName}</Text>
+                                <RNImage
+                                  source={{ uri: loadedThumb.uri }}
+                                  style={[
+                                    styles.imageThumbNative,
+                                    compactGrid && styles.imageThumbNativeGrid
+                                  ]}
+                                  resizeMode="cover"
+                                  accessibilityLabel={att.fileName}
+                                />
                               )}
                             </TouchableOpacity>
                           ) : (
@@ -2264,7 +2278,11 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                                     React.createElement('path', { key: 'p', d: 'm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21' })
                                   ]
                                 )
-                              ) : null}
+                              ) : (
+                                <View style={styles.imageNativeBadge}>
+                                  <Text style={styles.imageNativeBadgeText}>IMG</Text>
+                                </View>
+                              )}
                               <Text style={styles.imagePlaceholderLabel} numberOfLines={1}>
                                 {isObscured
                                   ? '[Hidden photo]'
@@ -4015,6 +4033,29 @@ function createStyles(
     imageThumbFrame: {
       padding: 4,
       paddingBottom: 0,
+    },
+    imageThumbNative: {
+      width: '100%',
+      height: 180,
+      borderRadius: radiusScale.sm,
+      backgroundColor: c.surfaceSubtle,
+    },
+    imageThumbNativeGrid: {
+      height: 112,
+    },
+    imageNativeBadge: {
+      paddingHorizontal: spaceScale.sm,
+      paddingVertical: 4,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.primarySubtle,
+      borderWidth: 1,
+      borderColor: c.primaryBorder,
+    },
+    imageNativeBadgeText: {
+      fontSize: fontSizeScale.xs,
+      fontWeight: '700',
+      color: brandLabelColor,
+      letterSpacing: 0.4,
     },
     imagePlaceholderFrame: {
       minHeight: 160,

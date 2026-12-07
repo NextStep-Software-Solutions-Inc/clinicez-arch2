@@ -12,7 +12,8 @@ namespace ClinicEz.Patient.Application.Features.Communications.Queries;
 
 public sealed record GetPatientConversationDetailQuery(
     Guid ConversationId,
-    string ClerkUserId) : IRequest<PatientConversationDetailDto>;
+    string ClerkUserId,
+    bool IncludeMessages = true) : IRequest<PatientConversationDetailDto>;
 
 public sealed class GetPatientConversationDetailQueryHandler : IRequestHandler<GetPatientConversationDetailQuery, PatientConversationDetailDto>
 {
@@ -34,7 +35,9 @@ public sealed class GetPatientConversationDetailQueryHandler : IRequestHandler<G
         GetPatientConversationDetailQuery request,
         CancellationToken ct)
     {
-        var conversation = await _commsRepo.GetConversationWithMessagesAsync(request.ConversationId, ct);
+        var conversation = request.IncludeMessages
+            ? await _commsRepo.GetConversationWithMessagesAsync(request.ConversationId, ct)
+            : await _commsRepo.GetConversationMetadataAsync(request.ConversationId, ct);
         if (conversation == null)
         {
             throw new NotFoundException($"Conversation '{request.ConversationId}' was not found.");
@@ -58,44 +61,46 @@ public sealed class GetPatientConversationDetailQueryHandler : IRequestHandler<G
             ? $"{conversation.Patient.FirstName} {conversation.Patient.LastName}".Trim()
             : null;
 
-        var messages = conversation.Messages
-            .OrderBy(m => m.CreatedAtUtc)
-            .ThenBy(m => m.Seq)
-            .ThenBy(m => m.Id)
-            .Select(m => new PatientMessageDto(
-                m.Id,
-                m.ConversationId,
-                m.Seq,
-                m.ClientMessageId,
-                m.SenderType,
-                m.SenderId,
-                CommsAttachmentHelpers.ResolveSenderDisplayName(
+        var messages = request.IncludeMessages
+            ? conversation.Messages
+                .OrderBy(m => m.CreatedAtUtc)
+                .ThenBy(m => m.Seq)
+                .ThenBy(m => m.Id)
+                .Select(m => new PatientMessageDto(
+                    m.Id,
+                    m.ConversationId,
+                    m.Seq,
+                    m.ClientMessageId,
                     m.SenderType,
-                    m.SenderName,
-                    conversation.FacilityName,
-                    patientFullName,
-                    conversation.SubmittingAccountName),
-                m.ContentText,
-                m.RequiresAcknowledgement,
-                m.IsAcknowledged,
-                m.AcknowledgedAtUtc,
-                m.AcknowledgedByAccountId,
-                m.AcknowledgedByName,
-                m.DeliveryState,
-                m.CreatedAtUtc,
-                m.ReceivedAtUtc,
-                m.RetentionDeadlineUtc,
-                m.Attachments.Select(a => new PatientMessageAttachmentDto(
-                    a.Id,
-                    a.MessageId,
-                    a.StorageKey,
-                    a.FileName,
-                    a.ContentType,
-                    a.FileSizeBytes,
-                    a.HashSha256,
-                    a.ScanStatus
+                    m.SenderId,
+                    CommsAttachmentHelpers.ResolveSenderDisplayName(
+                        m.SenderType,
+                        m.SenderName,
+                        conversation.FacilityName,
+                        patientFullName,
+                        conversation.SubmittingAccountName),
+                    m.ContentText,
+                    m.RequiresAcknowledgement,
+                    m.IsAcknowledged,
+                    m.AcknowledgedAtUtc,
+                    m.AcknowledgedByAccountId,
+                    m.AcknowledgedByName,
+                    m.DeliveryState,
+                    m.CreatedAtUtc,
+                    m.ReceivedAtUtc,
+                    m.RetentionDeadlineUtc,
+                    m.Attachments.Select(a => new PatientMessageAttachmentDto(
+                        a.Id,
+                        a.MessageId,
+                        a.StorageKey,
+                        a.FileName,
+                        a.ContentType,
+                        a.FileSizeBytes,
+                        a.HashSha256,
+                        a.ScanStatus
+                    )).ToList()
                 )).ToList()
-            )).ToList();
+            : [];
 
         return new PatientConversationDetailDto(
             conversation.Id,

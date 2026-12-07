@@ -916,6 +916,7 @@ export default function RescheduleScreen({ route }: Props) {
             ? ({ overscrollBehavior: 'none' } as unknown as ViewStyle)
             : null,
         ]}
+        nestedScrollEnabled
         overScrollMode="never"
         bounces={false}
         keyboardShouldPersistTaps="handled"

@@ -11,7 +11,9 @@ using ClinicEz.Patient.Application.Common.Interfaces;
 using Microsoft.Extensions.Logging;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats.Jpeg;
+using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing;
 
 namespace ClinicEz.Patient.Infrastructure.Services;
 
@@ -268,6 +270,51 @@ public sealed class ImageConversionService : IImageConversionService
         }
 
         return Failure(safeFileName, declaredContentType, "Unhandled file format.");
+    }
+
+    public bool TryGenerateThumbnail(
+        byte[] sourceBytes,
+        string contentType,
+        int requestedMaxDimension,
+        out byte[] thumbnailBytes,
+        out string thumbnailContentType)
+    {
+        thumbnailBytes = [];
+        thumbnailContentType = "image/webp";
+
+        if (sourceBytes == null || sourceBytes.Length == 0) return false;
+        if (!contentType.Equals("image/jpeg", StringComparison.OrdinalIgnoreCase) &&
+            !contentType.Equals("image/jpg", StringComparison.OrdinalIgnoreCase) &&
+            !contentType.Equals("image/png", StringComparison.OrdinalIgnoreCase) &&
+            !contentType.Equals("image/webp", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var maxDim = Math.Clamp(requestedMaxDimension, 120, 720);
+        try
+        {
+            using var image = Image.Load(sourceBytes);
+            if (image.Width > maxDim || image.Height > maxDim)
+            {
+                image.Mutate(x => x.Resize(new ResizeOptions
+                {
+                    Mode = ResizeMode.Max,
+                    Size = new Size(maxDim, maxDim),
+                    Sampler = KnownResamplers.Lanczos3
+                }));
+            }
+
+            using var output = new MemoryStream();
+            image.Save(output, new WebpEncoder { Quality = 68 });
+            thumbnailBytes = output.ToArray();
+            return thumbnailBytes.Length > 0;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Thumbnail generation skipped for contentType {ContentType}", contentType);
+            return false;
+        }
     }
 
     private static (bool IsClean, string? QuarantineReason) ScanPdfForActiveContent(byte[] bytes)
