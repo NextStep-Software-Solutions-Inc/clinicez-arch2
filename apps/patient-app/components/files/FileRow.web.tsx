@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ColorValue, DeviceEventEmitter, Pressable, StyleSheet, View } from 'react-native';
 import { AppIcon, type IconName } from '@ui/Icon';
 import IconButton from '@ui/IconButton';
+import { getSwipeStripWidth, SwipeActionStrip, type SwipeActionItem } from '@ui/SwipeActionStrip';
 import ThemedText from '@ui/ThemedText';
 import { CircularProgress } from '../ui/CircularProgress';
 import { FileBrowserFile } from '../../services/files';
@@ -55,6 +56,7 @@ export function Icon({
 export function FileRow({
   item,
   showDivider = false,
+  fullBleed = false,
   onPress,
   onDelete,
   onShare,
@@ -64,6 +66,7 @@ export function FileRow({
 }: {
   item: BrowserItem;
   showDivider?: boolean;
+  fullBleed?: boolean;
   onPress: () => void;
   onMove?: () => void;
   onDelete: () => void;
@@ -96,8 +99,6 @@ export function FileRow({
   const preferShareLabel = Boolean(
     onShare && typeof navigator !== 'undefined' && typeof navigator.share === 'function'
   );
-  const actionCount = (hasExportAction ? 1 : 0) + (onRename ? 1 : 0) + 1;
-  const actionWidth = actionCount * sizes.avatarLg;
 
   const handleExportClick = () => {
     if (preferShareLabel && onShare) {
@@ -109,6 +110,42 @@ export function FileRow({
     }
   };
 
+  const swipeActions: SwipeActionItem[] = [
+    ...(hasExportAction
+      ? [
+          {
+            key: 'export',
+            label: preferShareLabel ? 'Share' : 'Download',
+            icon: (preferShareLabel ? 'share' : 'download') as IconName,
+            tone: 'info' as const,
+            accessibilityLabel: preferShareLabel ? 'Share' : 'Download',
+            onPress: handleExportClick,
+          },
+        ]
+      : []),
+    ...(onRename
+      ? [
+          {
+            key: 'rename',
+            label: 'Rename',
+            icon: 'edit' as IconName,
+            tone: 'neutral' as const,
+            accessibilityLabel: 'Rename',
+            onPress: onRename,
+          },
+        ]
+      : []),
+    {
+      key: 'delete',
+      label: 'Delete',
+      icon: 'trash',
+      tone: 'danger',
+      accessibilityLabel: 'Delete',
+      onPress: onDelete,
+    },
+  ];
+  const actionWidth = getSwipeStripWidth(swipeActions.length);
+
   return (
     <WebSwipeableRow
       rowId={item.id}
@@ -116,61 +153,7 @@ export function FileRow({
       borderRadius={0}
       actionWidth={actionWidth}
       renderRightActions={(close) => (
-        <View style={styles.swipeWrap}>
-          {hasExportAction ? (
-            <Pressable
-              onPress={(e) => {
-                e.stopPropagation();
-                close();
-                handleExportClick();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={preferShareLabel ? 'Share' : 'Download'}
-              style={[styles.swipeBtn, { backgroundColor: colors.infoBg, width: sizes.avatarLg }]}
-            >
-              <AppIcon
-                name={preferShareLabel ? 'share' : 'download'}
-                color="infoText"
-                size={sizes.iconMd}
-              />
-              <ThemedText variant="captionMedium" color="infoText">
-                {preferShareLabel ? 'Share' : 'Download'}
-              </ThemedText>
-            </Pressable>
-          ) : null}
-          {onRename ? (
-            <Pressable
-              onPress={(e) => {
-                e.stopPropagation();
-                close();
-                onRename();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Rename"
-              style={[styles.swipeBtn, { backgroundColor: colors.surfaceSubtle, width: sizes.avatarLg }]}
-            >
-              <AppIcon name="edit" color="textSecondary" size={sizes.iconMd} />
-              <ThemedText variant="captionMedium" color="textSecondary">
-                Rename
-              </ThemedText>
-            </Pressable>
-          ) : null}
-          <Pressable
-            onPress={(e) => {
-              e.stopPropagation();
-              close();
-              onDelete();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Delete"
-            style={[styles.swipeBtn, { backgroundColor: colors.emergencyBg, width: sizes.avatarLg }]}
-          >
-            <AppIcon name="trash" color="emergencyText" size={sizes.iconMd} />
-            <ThemedText variant="captionMedium" color="emergencyText">
-              Delete
-            </ThemedText>
-          </Pressable>
-        </View>
+        <SwipeActionStrip actions={swipeActions} onActionStart={close} />
       )}
     >
       {({ isOpen, close, consumeDragGuard }) => (
@@ -202,7 +185,7 @@ export function FileRow({
               styles.flex,
               {
                 paddingVertical: spacing.md + spacing.xxs,
-                paddingHorizontal: spacing.xs,
+                paddingHorizontal: fullBleed && isCompact ? spacing.lg : spacing.xs,
                 gap: spacing.md,
                 opacity: pressed ? 0.88 : 1,
               },
@@ -366,16 +349,5 @@ const styles = StyleSheet.create({
   },
   subtitleText: {
     flexShrink: 1,
-  },
-  swipeWrap: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    overflow: 'hidden',
-    height: '100%',
-  },
-  swipeBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
   },
 });

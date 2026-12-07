@@ -19,6 +19,11 @@ import { AppIcon, type IconName } from '../../components/ui/Icon';
 import IconButton from '../../components/ui/IconButton';
 import { MotionCardEnter, MotionTransitionStage } from '../../components/ui/Motion';
 import SearchBar from '../../components/ui/SearchBar';
+import {
+  getSwipeStripWidth,
+  SwipeActionStrip,
+  type SwipeActionItem,
+} from '../../components/ui/SwipeActionStrip';
 import ThemedText from '../../components/ui/ThemedText';
 import {
   DETAIL_HEADER_OFFSET,
@@ -584,7 +589,28 @@ export default function NotificationScreenWeb() {
                                 : new Date(item.createdAt as number);
                             const idx = cardRenderIndex++;
                             const showDivider = idxInGroup < data.length - 1;
-                            const rightSwipeWidth = !item.isRead ? 156 : 80;
+                            const rightSwipeActions: SwipeActionItem[] = [
+                              ...(!item.isRead
+                                ? [
+                                    {
+                                      key: 'read',
+                                      label: 'Read',
+                                      icon: 'check' as IconName,
+                                      tone: 'primary' as const,
+                                      accessibilityLabel: 'Mark notification as read',
+                                      onPress: () => void handleMarkReadSingle(item.id),
+                                    },
+                                  ]
+                                : []),
+                              {
+                                key: 'delete',
+                                label: 'Delete',
+                                icon: 'trash',
+                                tone: 'danger',
+                                accessibilityLabel: 'Delete notification',
+                                onPress: () => void handleDelete(item.id),
+                              },
+                            ];
 
                             return (
                               <MotionCardEnter key={item.id} index={idx}>
@@ -592,76 +618,33 @@ export default function NotificationScreenWeb() {
                                   enabled={isCompact}
                                   rowId={item.id}
                                   borderRadius={0}
-                                  leftActionWidth={!item.isRead ? 80 : 0}
-                                  actionWidth={rightSwipeWidth}
+                                  leftActionWidth={getSwipeStripWidth(!item.isRead ? 1 : 0)}
+                                  actionWidth={getSwipeStripWidth(rightSwipeActions.length)}
                                   renderLeftActions={
                                     !item.isRead
                                       ? (close) => (
-                                          <Pressable
-                                            onPress={(e: any) => {
-                                              e?.stopPropagation?.();
-                                              close();
-                                              void handleMarkReadSingle(item.id, e);
-                                            }}
-                                            accessibilityRole="button"
-                                            accessibilityLabel="Mark notification as read"
-                                            style={[
-                                              styles.swipeBtn,
-                                              { backgroundColor: colors.primary, width: 80 },
+                                          <SwipeActionStrip
+                                            side="left"
+                                            actions={[
+                                              {
+                                                key: 'read-left',
+                                                label: 'Read',
+                                                icon: 'check',
+                                                tone: 'primary',
+                                                accessibilityLabel: 'Mark notification as read',
+                                                onPress: () => void handleMarkReadSingle(item.id),
+                                              },
                                             ]}
-                                          >
-                                            <AppIcon name="check" size={sizes.iconMd} color="onPrimary" />
-                                            <ThemedText variant="captionMedium" color="onPrimary">
-                                              Read
-                                            </ThemedText>
-                                          </Pressable>
+                                            onActionStart={close}
+                                          />
                                         )
                                       : undefined
                                   }
                                   renderRightActions={(close) => (
-                                    <View style={styles.swipeRightGroup}>
-                                      {!item.isRead ? (
-                                        <Pressable
-                                          onPress={(e: any) => {
-                                            e?.stopPropagation?.();
-                                            close();
-                                            void handleMarkReadSingle(item.id, e);
-                                          }}
-                                          accessibilityRole="button"
-                                          accessibilityLabel="Mark notification as read"
-                                          style={[
-                                            styles.swipeBtn,
-                                            { backgroundColor: colors.primary, width: 78 },
-                                          ]}
-                                        >
-                                          <AppIcon name="check" size={sizes.iconMd} color="onPrimary" />
-                                          <ThemedText variant="captionMedium" color="onPrimary">
-                                            Read
-                                          </ThemedText>
-                                        </Pressable>
-                                      ) : null}
-                                      <Pressable
-                                        onPress={(e: any) => {
-                                          e?.stopPropagation?.();
-                                          close();
-                                          void handleDelete(item.id, e);
-                                        }}
-                                        accessibilityRole="button"
-                                        accessibilityLabel="Delete notification"
-                                        style={[
-                                          styles.swipeBtn,
-                                          {
-                                            backgroundColor: colors.emergency,
-                                            width: !item.isRead ? 78 : 80,
-                                          },
-                                        ]}
-                                      >
-                                        <AppIcon name="trash" size={sizes.iconMd} color="textInverted" />
-                                        <ThemedText variant="captionMedium" color="textInverted">
-                                          Delete
-                                        </ThemedText>
-                                      </Pressable>
-                                    </View>
+                                    <SwipeActionStrip
+                                      actions={rightSwipeActions}
+                                      onActionStart={close}
+                                    />
                                   )}
                                 >
                                   {({ isOpen, close, consumeDragGuard }) => (
@@ -959,16 +942,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flexShrink: 0,
-  },
-  swipeRightGroup: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    height: '100%',
-  },
-  swipeBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    height: '100%',
   },
 });

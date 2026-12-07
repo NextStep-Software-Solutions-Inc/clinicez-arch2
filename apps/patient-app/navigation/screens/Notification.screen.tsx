@@ -18,6 +18,7 @@ import { FilterChipBar, type FilterChipItem } from '../../components/ui/FilterCh
 import { AppIcon, type IconName } from '../../components/ui/Icon';
 import IconButton from '../../components/ui/IconButton';
 import SearchBar from '../../components/ui/SearchBar';
+import { SwipeActionStrip, type SwipeActionItem } from '../../components/ui/SwipeActionStrip';
 import ThemedText from '../../components/ui/ThemedText';
 import {
   DETAIL_HEADER_OFFSET,
@@ -244,6 +245,29 @@ function NotificationItem({
     return rowNode;
   }
 
+  const rightSwipeActions: SwipeActionItem[] = [
+    ...(!item.isRead
+      ? [
+          {
+            key: 'read',
+            label: 'Read',
+            icon: 'check' as IconName,
+            tone: 'primary' as const,
+            accessibilityLabel: 'Mark notification as read',
+            onPress: handleMarkRead,
+          },
+        ]
+      : []),
+    {
+      key: 'delete',
+      label: 'Delete',
+      icon: 'trash',
+      tone: 'danger',
+      accessibilityLabel: 'Delete notification',
+      onPress: handleDelete,
+    },
+  ];
+
   return (
     <View style={{ marginHorizontal: -spacing.lg }}>
       <Swipeable
@@ -253,47 +277,28 @@ function NotificationItem({
         renderLeftActions={
           !item.isRead
             ? () => (
-                <Pressable
-                  onPress={handleMarkRead}
-                  accessibilityRole="button"
-                  accessibilityLabel="Mark notification as read"
-                  style={[styles.swipeBtn, { backgroundColor: colors.primary, width: sizes.avatarLg + 16 }]}
-                >
-                  <AppIcon name="check" size={sizes.iconMd} color="onPrimary" />
-                  <ThemedText variant="captionMedium" color="onPrimary">
-                    Read
-                  </ThemedText>
-                </Pressable>
+                <SwipeActionStrip
+                  side="left"
+                  actions={[
+                    {
+                      key: 'read-left',
+                      label: 'Read',
+                      icon: 'check',
+                      tone: 'primary',
+                      accessibilityLabel: 'Mark notification as read',
+                      onPress: handleMarkRead,
+                    },
+                  ]}
+                  onActionStart={() => swipeableRef.current?.close()}
+                />
               )
             : undefined
         }
         renderRightActions={() => (
-          <View style={styles.swipeRightGroup}>
-            {!item.isRead ? (
-              <Pressable
-                onPress={handleMarkRead}
-                accessibilityRole="button"
-                accessibilityLabel="Mark notification as read"
-                style={[styles.swipeBtn, { backgroundColor: colors.primary, width: sizes.avatarLg + 12 }]}
-              >
-                <AppIcon name="check" size={sizes.iconMd} color="onPrimary" />
-                <ThemedText variant="captionMedium" color="onPrimary">
-                  Read
-                </ThemedText>
-              </Pressable>
-            ) : null}
-            <Pressable
-              onPress={handleDelete}
-              accessibilityRole="button"
-              accessibilityLabel="Delete notification"
-              style={[styles.swipeBtn, { backgroundColor: colors.emergency, width: sizes.avatarLg + 12 }]}
-            >
-              <AppIcon name="trash" size={sizes.iconMd} color="textInverted" />
-              <ThemedText variant="captionMedium" color="textInverted">
-                Delete
-              </ThemedText>
-            </Pressable>
-          </View>
+          <SwipeActionStrip
+            actions={rightSwipeActions}
+            onActionStart={() => swipeableRef.current?.close()}
+          />
         )}
       >
         {rowNode}
@@ -700,15 +705,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flexShrink: 0,
-  },
-  swipeRightGroup: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-  },
-  swipeBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
   },
   permissionBanner: {
     flexDirection: 'row',

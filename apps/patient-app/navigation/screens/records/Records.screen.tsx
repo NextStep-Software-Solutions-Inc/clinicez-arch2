@@ -1204,11 +1204,12 @@ export default function RecordsScreen() {
                           {filteredUploads.length} {filteredUploads.length === 1 ? 'File' : 'Files'}
                         </ThemedText>
                       </View>
-                      <View>
+                      <View style={Platform.OS !== 'web' || isCompact ? { marginHorizontal: -spacing.lg } : undefined}>
                         {filteredUploads.map((file, index) => (
                           <MotionCardEnter key={file.id} index={index}>
                             <FileRow
                               item={file}
+                              fullBleed={Platform.OS !== 'web' || isCompact}
                               showDivider={index < filteredUploads.length - 1}
                               onPress={() =>
                                 navigation.navigate('FileViewerScreen', {

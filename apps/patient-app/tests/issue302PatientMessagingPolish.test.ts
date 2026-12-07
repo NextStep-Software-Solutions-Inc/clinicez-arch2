@@ -217,9 +217,20 @@ describe('Issue #302: Patient Portal Messaging Header Deduplication & Attachment
     expect(src).toContain('styles.compactTitleRow');
     expect(src).toContain('size="md"');
     expect(src).toContain('SwipeableConversationRow');
+    expect(src).toContain("const useSwipeActions = Platform.OS !== 'web' || isCompact");
     expect(src).toContain('icon="archive"');
     expect(src).toContain('accessibilityLabel="Hide My Copy"');
     expect(src).not.toMatch(/rowHideSlot[\s\S]*?icon="eyeOff"/);
+
+    for (const rel of [
+      '../components/messages/SwipeableConversationRow.tsx',
+      '../components/messages/SwipeableConversationRow.web.tsx',
+      '../navigation/screens/Notification.screen.tsx',
+      '../navigation/screens/Notification.screen.web.tsx',
+    ]) {
+      const swipeSrc = fs.readFileSync(path.resolve(import.meta.dir, rel), 'utf8');
+      expect(swipeSrc).toContain('SwipeActionStrip');
+    }
 
     const threadPath = path.resolve(
       import.meta.dir,

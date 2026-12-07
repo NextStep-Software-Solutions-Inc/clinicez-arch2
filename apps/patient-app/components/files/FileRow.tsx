@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ColorValue, DeviceEventEmitter, Pressable, StyleSheet, View } from 'react-native';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { AppIcon, type IconName } from '@ui/Icon';
+import { SwipeActionStrip, type SwipeActionItem } from '@ui/SwipeActionStrip';
 import ThemedText from '@ui/ThemedText';
 import { CircularProgress } from '../ui/CircularProgress';
 import { FileBrowserFile } from '../../services/files';
@@ -53,6 +54,7 @@ export function Icon({
 export function FileRow({
   item,
   showDivider = false,
+  fullBleed = false,
   onPress,
   onDelete,
   onShare,
@@ -61,6 +63,7 @@ export function FileRow({
 }: {
   item: BrowserItem;
   showDivider?: boolean;
+  fullBleed?: boolean;
   onPress: () => void;
   onMove?: () => void;
   onDelete: () => void;
@@ -88,47 +91,42 @@ export function FileRow({
 
   const swipeableRef = React.useRef<any>(null);
 
+  const swipeActions: SwipeActionItem[] = [
+    {
+      key: 'share',
+      label: 'Share',
+      icon: 'share',
+      tone: 'info',
+      accessibilityLabel: 'Share',
+      onPress: onShare,
+    },
+    ...(onRename
+      ? [
+          {
+            key: 'rename',
+            label: 'Rename',
+            icon: 'edit' as IconName,
+            tone: 'neutral' as const,
+            accessibilityLabel: 'Rename',
+            onPress: onRename,
+          },
+        ]
+      : []),
+    {
+      key: 'delete',
+      label: 'Delete',
+      icon: 'trash',
+      tone: 'danger',
+      accessibilityLabel: 'Delete',
+      onPress: onDelete,
+    },
+  ];
+
   const renderRightActions = () => (
-    <View style={[styles.swipeWrap, { borderRadius: radii.lg, marginLeft: spacing.xs }]}>
-      <Pressable
-        onPress={() => {
-          swipeableRef.current?.close();
-          onShare();
-        }}
-        accessibilityRole="button"
-        accessibilityLabel="Share"
-        style={[styles.swipeBtn, { backgroundColor: colors.infoBg, width: sizes.avatarLg }]}
-      >
-        <AppIcon name="share" color="infoText" size={sizes.iconMd} />
-        <ThemedText variant="captionMedium" color="infoText">Share</ThemedText>
-      </Pressable>
-      {onRename ? (
-        <Pressable
-          onPress={() => {
-            swipeableRef.current?.close();
-            onRename();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Rename"
-          style={[styles.swipeBtn, { backgroundColor: colors.surfaceSubtle, width: sizes.avatarLg }]}
-        >
-          <AppIcon name="edit" color="textSecondary" size={sizes.iconMd} />
-          <ThemedText variant="captionMedium" color="textSecondary">Rename</ThemedText>
-        </Pressable>
-      ) : null}
-      <Pressable
-        onPress={() => {
-          swipeableRef.current?.close();
-          onDelete();
-        }}
-        accessibilityRole="button"
-        accessibilityLabel="Delete"
-        style={[styles.swipeBtn, { backgroundColor: colors.emergencyBg, width: sizes.avatarLg }]}
-      >
-        <AppIcon name="trash" color="emergencyText" size={sizes.iconMd} />
-        <ThemedText variant="captionMedium" color="emergencyText">Delete</ThemedText>
-      </Pressable>
-    </View>
+    <SwipeActionStrip
+      actions={swipeActions}
+      onActionStart={() => swipeableRef.current?.close()}
+    />
   );
 
   return (
@@ -142,7 +140,7 @@ export function FileRow({
           {
             backgroundColor: colors.background,
             paddingVertical: spacing.md + spacing.xxs,
-            paddingHorizontal: spacing.xs,
+            paddingHorizontal: fullBleed ? spacing.lg : spacing.xs,
             gap: spacing.md,
             borderBottomWidth: showDivider ? StyleSheet.hairlineWidth : 0,
             borderBottomColor: colors.borderLight,
@@ -252,15 +250,5 @@ const styles = StyleSheet.create({
   },
   subtitleText: {
     flexShrink: 1,
-  },
-  swipeWrap: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    overflow: 'hidden',
-  },
-  swipeBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
   },
 });

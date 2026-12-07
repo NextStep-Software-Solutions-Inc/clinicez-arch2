@@ -63,9 +63,16 @@ describe('2. WebSwipeableRow — Swipe-to-reveal row actions on Web', () => {
   test('FileRow.web.tsx wraps rows in WebSwipeableRow and removes desktop-only hover action buttons', () => {
     const fileRowWeb = readApp('components/files/FileRow.web.tsx');
     expect(fileRowWeb.includes('<WebSwipeableRow')).toBe(true);
+    expect(fileRowWeb.includes('enabled={isCompact}')).toBe(true);
+    expect(fileRowWeb.includes('SwipeActionStrip')).toBe(true);
+    expect(fileRowWeb.includes('styles.inlineActions')).toBe(true);
     expect(fileRowWeb.includes('renderRightActions')).toBe(true);
     expect(fileRowWeb.includes('!isCompact && isHovered')).toBe(false);
     expect(fileRowWeb.includes('styles.quickActions')).toBe(false);
+
+    const fileRowNative = readApp('components/files/FileRow.tsx');
+    expect(fileRowNative.includes('SwipeActionStrip')).toBe(true);
+    expect(fileRowNative.includes('marginLeft: spacing.xs')).toBe(false);
 
     const swipeSource = readApp('components/files/WebSwipeableRow.web.tsx');
     expect(swipeSource.includes("touchAction: 'pan-y'")).toBe(true);

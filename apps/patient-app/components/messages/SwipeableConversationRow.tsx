@@ -1,8 +1,5 @@
 import React, { useRef } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import { AppIcon } from '../ui/Icon';
-import ThemedText from '../ui/ThemedText';
-import { useAppTheme } from '../../contexts/ThemeContext';
+import { SwipeActionStrip } from '../ui/SwipeActionStrip';
 
 let NativeSwipeable: any = null;
 try {
@@ -30,53 +27,39 @@ export function SwipeableConversationRow({
   onHide,
   children,
 }: SwipeableConversationRowProps) {
-  const { colors, sizes } = useAppTheme();
   const swipeableRef = useRef<any>(null);
 
   if (!enabled || !NativeSwipeable) {
     return <>{children}</>;
   }
 
-  const actionWidth = sizes.avatarLg + 8;
-
-  const renderRightActions = () => (
-    <View style={styles.swipeRightGroup}>
-      <Pressable
-        onPress={() => {
-          swipeableRef.current?.close();
-          onReply();
-        }}
-        accessibilityRole="button"
-        accessibilityLabel="Reply to conversation"
-        style={[styles.swipeBtn, { backgroundColor: colors.primaryLight, width: actionWidth }]}
-      >
-        <AppIcon name="chat" size={sizes.iconMd} color="primaryText" />
-        <ThemedText variant="captionMedium" color="primaryText">
-          Reply
-        </ThemedText>
-      </Pressable>
-      <Pressable
-        onPress={() => {
-          swipeableRef.current?.close();
-          onHide();
-        }}
-        accessibilityRole="button"
-        accessibilityLabel="Hide My Copy"
-        style={[styles.swipeBtn, { backgroundColor: colors.warningBg, width: actionWidth }]}
-      >
-        <AppIcon name="archive" size={sizes.iconMd} color="warningText" />
-        <ThemedText variant="captionMedium" color="warningText">
-          Hide
-        </ThemedText>
-      </Pressable>
-    </View>
-  );
-
   return (
     <NativeSwipeable
       ref={swipeableRef}
       overshootRight={false}
-      renderRightActions={renderRightActions}
+      renderRightActions={() => (
+        <SwipeActionStrip
+          actions={[
+            {
+              key: 'reply',
+              label: 'Reply',
+              icon: 'chat',
+              tone: 'primary',
+              accessibilityLabel: 'Reply to conversation',
+              onPress: onReply,
+            },
+            {
+              key: 'hide',
+              label: 'Hide',
+              icon: 'archive',
+              tone: 'warning',
+              accessibilityLabel: 'Hide My Copy',
+              onPress: onHide,
+            },
+          ]}
+          onActionStart={() => swipeableRef.current?.close()}
+        />
+      )}
     >
       {children}
     </NativeSwipeable>
@@ -84,15 +67,3 @@ export function SwipeableConversationRow({
 }
 
 export default SwipeableConversationRow;
-
-const styles = StyleSheet.create({
-  swipeRightGroup: {
-    flexDirection: 'row',
-  },
-  swipeBtn: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 6,
-  },
-});

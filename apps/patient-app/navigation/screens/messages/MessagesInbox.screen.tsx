@@ -322,13 +322,12 @@ export default function MessagesInboxScreen() {
 
     return (
       <MotionCardEnter index={index}>
-        <View style={useSwipeActions ? { marginHorizontal: -spacing.lg } : undefined}>
-          <SwipeableConversationRow
-            rowId={item.id}
-            enabled={useSwipeActions}
-            onReply={() => openConversation(item)}
-            onHide={() => void handleHideCopy(item)}
-          >
+        <SwipeableConversationRow
+          rowId={item.id}
+          enabled={useSwipeActions}
+          onReply={() => openConversation(item)}
+          onHide={() => void handleHideCopy(item)}
+        >
             <View
               style={[
                 styles.rowWrap,
@@ -466,7 +465,7 @@ export default function MessagesInboxScreen() {
                 tone="plain"
                 color="textMuted"
                 size={17}
-                hitSize={36}
+                hitSize={34}
                 onPress={(e: any) => {
                   e?.stopPropagation?.();
                   void handleHideCopy(item);
@@ -476,7 +475,6 @@ export default function MessagesInboxScreen() {
           ) : null}
         </View>
           </SwipeableConversationRow>
-        </View>
       </MotionCardEnter>
     );
   };
@@ -733,20 +731,23 @@ export default function MessagesInboxScreen() {
                       }
                     />
                   ) : (
-                    <FlatList
-                      data={filteredConversations}
-                      keyExtractor={(item) => item.id}
-                      renderItem={renderConversationItem}
-                      scrollEnabled={false}
-                      ItemSeparatorComponent={() => (
-                        <View
-                          style={{
-                            height: StyleSheet.hairlineWidth,
-                            backgroundColor: colors.borderLight,
-                          }}
-                        />
-                      )}
-                    />
+                    <View style={useSwipeActions ? { marginHorizontal: -spacing.lg } : undefined}>
+                      <FlatList
+                        data={filteredConversations}
+                        keyExtractor={(item) => item.id}
+                        renderItem={renderConversationItem}
+                        scrollEnabled={false}
+                        ItemSeparatorComponent={() => (
+                          <View
+                            style={{
+                              height: StyleSheet.hairlineWidth,
+                              backgroundColor: colors.borderLight,
+                              marginHorizontal: useSwipeActions ? spacing.lg : 0,
+                            }}
+                          />
+                        )}
+                      />
+                    </View>
                   )}
                 </View>
 
