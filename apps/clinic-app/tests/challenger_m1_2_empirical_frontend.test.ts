@@ -202,7 +202,7 @@ describe('Challenger 2 — Milestone 1 Frontend Empirical Stress Test Suite', ()
       const screenCode = readFileSync(screenPath, 'utf-8');
 
       // Check PatientFilter type union definition
-      expect(screenCode).toContain("'ALL' | 'MY_PATIENTS' | 'STUDENTS' | 'EMPLOYEES' | 'ALERTS' | 'SENIOR_PWD'");
+      expect(screenCode).toContain("'ALL' | 'MY_PATIENTS' | 'STUDENTS' | 'EMPLOYEES' | 'ALERTS' | 'SENIOR_PWD' | 'ARCHIVED'");
 
       // Extract options passed into segmented Tabs<PatientFilter>
       const segmentedControlMatch = screenCode.match(/<Tabs<PatientFilter>[\s\S]*?variant="segmented"[\s\S]*?options=\{\(\[([\s\S]*?)\]\s+as\s+TabOption<PatientFilter>\[\]\)/);
@@ -218,6 +218,7 @@ describe('Challenger 2 — Milestone 1 Frontend Empirical Stress Test Suite', ()
         'EMPLOYEES',
         'ALERTS',
         'SENIOR_PWD',
+        'ARCHIVED',
       ]);
 
       // Confirm index 1 is strictly 'MY_PATIENTS'
