@@ -42,7 +42,7 @@ jobs:
         run: |
           REPO_ROOT=$(git rev-parse --show-toplevel)
           cd "$REPO_ROOT"
-          CHANNEL=$(APP_BRANCH="${{ github.ref_name || 'branch' }}" bun -e "import getConfig from './apps/clinic-app/app.config.ts'; const cfg = getConfig({ projectRoot: 'apps/clinic-app', staticConfig: {} }); console.log(cfg.updates?.requestHeaders?.['expo-channel-name'] ?? 'br-branch');")
+          CHANNEL=$(EAS_BUILD="" VALIDATE_BUILD_ENV="" APP_BRANCH="${{ github.ref_name || 'branch' }}" bun -e "import getConfig from './apps/clinic-app/app.config.ts'; const cfg = getConfig({ projectRoot: 'apps/clinic-app', staticConfig: {} }); console.log(cfg.updates?.requestHeaders?.['expo-channel-name'] ?? 'br-branch');")
           set-output channel "$CHANNEL"
     outputs:
       channel: ${{ steps.resolve_channel.outputs.channel }}

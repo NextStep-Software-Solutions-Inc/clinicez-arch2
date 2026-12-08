@@ -49,7 +49,7 @@ jobs:
           REPO_ROOT=$(git rev-parse --show-toplevel)
           cd "$REPO_ROOT"
           export PATH="$HOME/.bun/bin:$PATH"
-          CHANNEL=$(APP_BRANCH="${{ github.ref_name || 'preview' }}" bun -e "import getConfig from './apps/patient-app/app.config.ts'; const cfg = getConfig({ projectRoot: 'apps/patient-app', staticConfig: {} }); console.log(cfg.updates?.requestHeaders?.['expo-channel-name'] ?? 'br-preview');")
+          CHANNEL=$(EAS_BUILD="" VALIDATE_BUILD_ENV="" APP_BRANCH="${{ github.ref_name || 'preview' }}" bun -e "import getConfig from './apps/patient-app/app.config.ts'; const cfg = getConfig({ projectRoot: 'apps/patient-app', staticConfig: {} }); console.log(cfg.updates?.requestHeaders?.['expo-channel-name'] ?? 'br-preview');")
           set-output channel "$CHANNEL"
     outputs:
       channel: ${{ steps.resolve_channel.outputs.channel }}

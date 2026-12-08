@@ -141,6 +141,8 @@ describe('Part 1 Post-Audit Runtime & CI Hardening', () => {
       delete process.env.APP_VARIANT;
       delete process.env.IOS_BUNDLE_IDENTIFIER;
       delete process.env.IOS_BUNDLE_ID;
+      delete process.env.EAS_BUILD;
+      delete process.env.VALIDATE_BUILD_ENV;
 
       const cfg = getAppConfig({ projectRoot: APP_ROOT, staticConfig: {} });
       expect(cfg.ios?.bundleIdentifier).toBe('com.nextstepsoftware.clinicez.patient.preview');

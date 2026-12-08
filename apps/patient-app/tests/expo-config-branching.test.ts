@@ -35,6 +35,8 @@ function evaluateConfigWithEnv(env: Record<string, string | undefined>): ExpoCon
     delete process.env.IOS_BUNDLE_ID;
     delete process.env.GOOGLE_SERVICES_JSON;
     delete process.env.SQLITE_DB_NAME;
+    delete process.env.EAS_BUILD;
+    delete process.env.VALIDATE_BUILD_ENV;
 
     // Apply simulated environment
     Object.assign(process.env, env);
