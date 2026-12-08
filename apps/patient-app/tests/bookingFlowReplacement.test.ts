@@ -365,6 +365,9 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
     expect(filterBarSrc.includes('onFilterSlidersPress ?? (() => {})')).toBe(false);
     expect(filterBarSrc.includes('SearchBar')).toBe(true);
     expect(filterBarSrc.includes('FilterChipBar')).toBe(true);
+    expect(filterBarSrc.includes("key: 'drafts'")).toBe(true);
+    expect(filterBarSrc.includes("label: 'Drafts'")).toBe(true);
+    expect(filterBarSrc.includes("'Waitlist'")).toBe(false);
 
     for (const screenPath of [
       'navigation/screens/Appointments.screen.tsx',
@@ -383,6 +386,8 @@ describe('Patient Appointment Booking Flow Replacement Suite', () => {
       expect(src.includes('onQuickConnectPress')).toBe(false);
       expect(src.includes('clinicId: item.clinic.id')).toBe(true);
       expect(src.includes('currentScheduledAt: item.scheduledAt')).toBe(true);
+      expect(src.includes('drafts: drafts.length')).toBe(true);
+      expect(src.includes("activeTab === 'drafts'")).toBe(true);
     }
 
     const detailSrc = readAppFile('navigation/screens/appointments/AppointmentDetail.screen.tsx');

@@ -94,7 +94,7 @@ const TAB_ORDER: Record<AppointmentFilterTab, number> = {
   all: 0,
   upcoming: 1,
   past: 2,
-  waitlist: 3,
+  drafts: 3,
 };
 
 export default function AppointmentsScreen() {
@@ -429,7 +429,7 @@ export default function AppointmentsScreen() {
     if (activeTab === 'past') {
       return result.filter(isPastItem);
     }
-    if (activeTab === 'waitlist') {
+    if (activeTab === 'drafts') {
       return [];
     }
     return result;
@@ -574,6 +574,7 @@ export default function AppointmentsScreen() {
             all: appointments.length,
             upcoming: countUpcoming,
             past: countPast,
+            drafts: drafts.length,
           }}
         />
 
@@ -598,7 +599,7 @@ export default function AppointmentsScreen() {
               <SkeletonCard />
               <SkeletonCard />
             </View>
-          ) : activeTab === 'waitlist' ? (
+          ) : activeTab === 'drafts' ? (
             <View style={{ gap: spacing.md }}>
               <View style={styles.sectionHeaderRow}>
                 <ThemedText variant="h3" accessibilityRole="header">
@@ -612,7 +613,7 @@ export default function AppointmentsScreen() {
               {drafts.length === 0 ? (
                 <EmptyAppointmentsView
                   title="No Booking Drafts Yet"
-                  subtitle="Unfinished appointment bookings and waitlist requests will appear here."
+                  subtitle="Unfinished appointment bookings will appear here."
                   onFindDoctorPress={() => navigateToMainRoute('BookingDraftScreen')}
                   suggestedServices={suggestedServices}
                 />

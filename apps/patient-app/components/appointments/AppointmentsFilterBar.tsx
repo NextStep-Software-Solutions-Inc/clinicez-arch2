@@ -6,7 +6,7 @@ import SearchBar from '../ui/SearchBar';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 
-export type AppointmentFilterTab = 'all' | 'upcoming' | 'past' | 'waitlist';
+export type AppointmentFilterTab = 'all' | 'upcoming' | 'past' | 'drafts';
 
 export interface AppointmentsFilterBarProps {
   searchQuery: string;
@@ -17,6 +17,7 @@ export interface AppointmentsFilterBarProps {
     all: number;
     upcoming: number;
     past: number;
+    drafts?: number;
   };
   onFilterSlidersPress?: () => void;
   hideTabs?: boolean;
@@ -41,7 +42,7 @@ function AppointmentsFilterBarComponent({
             { key: 'all', label: 'All', count: counts.all },
             { key: 'upcoming', label: 'Upcoming', count: counts.upcoming },
             { key: 'past', label: 'Past', count: counts.past },
-            { key: 'waitlist', label: 'Waitlist' },
+            { key: 'drafts', label: 'Drafts', count: counts.drafts },
           ]
         : [],
     [counts],
