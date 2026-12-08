@@ -1,5 +1,7 @@
-import { Linking, StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import type { StaticScreenProps } from '@react-navigation/native';
+import { useAuth as useClerkAuth } from '@clerk/expo';
 import { eq } from 'drizzle-orm';
 import { format } from 'date-fns';
 import { Image } from 'expo-image';
@@ -27,6 +29,15 @@ import {
   provenanceBadge,
   verificationBadge,
 } from 'services/documents/presentation';
+import {
+  buildClinicDocumentFilename,
+  buildClinicDocumentPdfUrl,
+  prepareAuthenticatedDocumentPreview,
+  resolveAuthenticatedDocumentUrl,
+} from 'services/documents/documentPdfService';
+import DocumentPdfPreviewModal, {
+  useDocumentPdfActions,
+} from 'components/documents/DocumentPdfPreviewModal';
 import type { LabObservationDto } from 'services/api/documentsApi';
 
 type Props = StaticScreenProps<{ id: string }>;
@@ -47,9 +58,11 @@ function groupByPanel(observations: LabObservationDto[]): { panel: string; rows:
 export default function LabResultDetailScreen({ route }: Props) {
   const { id } = route.params;
   const patientId = usePatientId();
+  const { getToken } = useClerkAuth();
   const { colors, spacing, radii, sizes } = useAppTheme();
   const { isCompact, isDesktop } = useBreakpoint();
   const { refreshing, refresh } = useDocumentsPull();
+  const [imagePreviewUri, setImagePreviewUri] = useState<string | null>(null);
 
   const { data: result, loaded } = useLocalQuery<InboxLabResult | null>(
     async () => {
@@ -59,6 +72,52 @@ export default function LabResultDetailScreen({ route }: Props) {
     null,
     [id, patientId],
   );
+
+  const rawFileUrl = result?.fileUrl ?? null;
+  const fileKind = rawFileUrl ? fileKindFromUrl(rawFileUrl) : 'pdf';
+  const authenticatedFileUrl = rawFileUrl
+    ? resolveAuthenticatedDocumentUrl(rawFileUrl)
+    : result && patientId
+      ? buildClinicDocumentPdfUrl(patientId, 'lab-results', result.id)
+      : null;
+  const downloadFileName = buildClinicDocumentFilename(
+    'lab-results',
+    result?.title ?? id,
+    fileKind === 'image' ? 'jpg' : 'pdf',
+  );
+  const pdfActions = useDocumentPdfActions(authenticatedFileUrl, downloadFileName, getToken);
+
+  useEffect(() => {
+    if (!rawFileUrl || fileKind !== 'image' || !authenticatedFileUrl) {
+      setImagePreviewUri(null);
+      return;
+    }
+
+    let cancelled = false;
+    let revokeFn: (() => void) | undefined;
+
+    prepareAuthenticatedDocumentPreview({
+      url: authenticatedFileUrl,
+      fileName: downloadFileName,
+      getToken,
+    })
+      .then((prepared) => {
+        if (cancelled) {
+          prepared.revoke?.();
+          return;
+        }
+        revokeFn = prepared.revoke;
+        setImagePreviewUri(prepared.uri);
+      })
+      .catch(() => {
+        if (!cancelled) setImagePreviewUri(null);
+      });
+
+    return () => {
+      cancelled = true;
+      revokeFn?.();
+    };
+  }, [authenticatedFileUrl, downloadFileName, fileKind, getToken, rawFileUrl]);
 
   if (!loaded) {
     return (
@@ -85,18 +144,26 @@ export default function LabResultDetailScreen({ route }: Props) {
   const provenance = provenanceBadge(result.source);
   const verification = verificationBadge(result.verification, result.remarks);
   const groups = groupByPanel(parseObservations(result.observationsJson));
-  const { fileUrl } = result;
-  const fileKind = fileUrl ? fileKindFromUrl(fileUrl) : 'other';
 
-  const footerNode = fileUrl ? (
-    <View style={styles.footerActions}>
+  const footerNode = authenticatedFileUrl ? (
+    <View style={[styles.footerActions, { gap: spacing.sm }]}>
       <Button
-        label={fileKind === 'pdf' ? 'Open PDF' : 'Open file'}
+        label={fileKind === 'image' ? 'View file' : 'View PDF'}
+        icon="eye"
+        variant="outline"
+        shape="pill"
+        loading={pdfActions.isLoadingPreview}
+        onPress={() => void pdfActions.handleViewPdf()}
+        style={!isCompact ? styles.footerSecondaryBtn : styles.flex}
+      />
+      <Button
+        label={fileKind === 'image' ? 'Download file' : 'Download PDF'}
+        icon="download"
         variant="primary"
         shape="pill"
-        fullWidth={isCompact}
-        onPress={() => void Linking.openURL(fileUrl)}
-        style={!isCompact ? styles.footerPrimaryBtn : undefined}
+        loading={pdfActions.isDownloading}
+        onPress={() => void pdfActions.handleDownloadPdf()}
+        style={!isCompact ? styles.footerPrimaryBtn : styles.flex}
       />
     </View>
   ) : undefined;
@@ -186,7 +253,7 @@ export default function LabResultDetailScreen({ route }: Props) {
     ) : null;
 
   const attachedPreviewSection =
-    fileUrl && fileKind === 'image' ? (
+    rawFileUrl && fileKind === 'image' && imagePreviewUri ? (
       <MotionCardEnter index={2}>
         <View
           style={{
@@ -198,7 +265,7 @@ export default function LabResultDetailScreen({ route }: Props) {
         >
           <ThemedText variant="h3" style={editorialType.sectionTitle}>Attached file</ThemedText>
           <Image
-            source={{ uri: fileUrl }}
+            source={{ uri: imagePreviewUri }}
             contentFit="contain"
             accessibilityLabel={`${result.title} attachment`}
             style={{
@@ -215,6 +282,7 @@ export default function LabResultDetailScreen({ route }: Props) {
   const hasRightCol = Boolean(impressionSection || attachedPreviewSection);
 
   return (
+    <>
     <DetailScreenScaffold
       headerTitle={result.title}
       headerSubtitle={result.laboratoryName}
@@ -263,6 +331,19 @@ export default function LabResultDetailScreen({ route }: Props) {
         </View>
       )}
     </DetailScreenScaffold>
+
+      <DocumentPdfPreviewModal
+        visible={pdfActions.previewVisible}
+        title={result.title}
+        preview={pdfActions.preview}
+        isLoading={pdfActions.isLoadingPreview}
+        error={pdfActions.previewError}
+        isDownloading={pdfActions.isDownloading}
+        onClose={pdfActions.handleClosePreview}
+        onDownload={() => void pdfActions.handleDownloadPdf()}
+        onRetry={() => void pdfActions.handleViewPdf()}
+      />
+    </>
   );
 }
 
@@ -274,6 +355,8 @@ const styles = StyleSheet.create({
   desktopColumns: { flexDirection: 'row', alignItems: 'flex-start', width: '100%' },
   desktopPrimaryCol: { flex: 7, minWidth: 0 },
   desktopSideCol: { flex: 5, minWidth: 280 },
-  footerActions: { flexDirection: 'row', justifyContent: 'flex-end', width: '100%' },
+  flex: { flex: 1, minWidth: 0 },
+  footerActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', width: '100%' },
   footerPrimaryBtn: { minWidth: 180 },
+  footerSecondaryBtn: { minWidth: 160 },
 });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 import type { StaticScreenProps } from '@react-navigation/native';
+import { useAuth as useClerkAuth } from '@clerk/expo';
 import { eq } from 'drizzle-orm';
 import { format } from 'date-fns';
 import * as Clipboard from 'expo-clipboard';
@@ -21,6 +22,13 @@ import ProfileReadOnlyField from 'components/profile/ProfileReadOnlyField';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { usePatientId } from 'hooks/usePatientId';
 import { useDocumentsPull, useLocalQuery } from 'hooks/useDocuments';
+import {
+  buildClinicDocumentFilename,
+  buildClinicDocumentPdfUrl,
+} from 'services/documents/documentPdfService';
+import DocumentPdfPreviewModal, {
+  useDocumentPdfActions,
+} from 'components/documents/DocumentPdfPreviewModal';
 
 type Props = StaticScreenProps<{ id: string }>;
 
@@ -36,6 +44,7 @@ function validity(from: Date | null, to: Date | null): string | null {
 export default function MedicalCertificateDetailScreen({ route }: Props) {
   const { id } = route.params;
   const patientId = usePatientId();
+  const { getToken } = useClerkAuth();
   const { colors, spacing, radii } = useAppTheme();
   const { isCompact, isDesktop } = useBreakpoint();
   const { refreshing, refresh } = useDocumentsPull();
@@ -53,6 +62,12 @@ export default function MedicalCertificateDetailScreen({ route }: Props) {
     null,
     [id, patientId],
   );
+
+  const pdfUrl = certificate && patientId
+    ? buildClinicDocumentPdfUrl(patientId, 'medical-certificates', certificate.id)
+    : null;
+  const pdfFileName = buildClinicDocumentFilename('medical-certificates', certificate?.certificateNumber ?? id);
+  const pdfActions = useDocumentPdfActions(pdfUrl, pdfFileName, getToken);
 
   if (!loaded) {
     return (
@@ -116,12 +131,15 @@ export default function MedicalCertificateDetailScreen({ route }: Props) {
       >
         <ThemedText variant="h3" style={editorialType.sectionTitle}>Details</ThemedText>
         <View style={{ gap: spacing.xs }}>
-          <ProfileReadOnlyField label="Issued by" value={certificate.issuerName} />
-          <ProfileReadOnlyField label="Doctor" value={certificate.doctorName} />
-          <ProfileReadOnlyField label="Doctor PRC licence" value={certificate.doctorPrcLicense} />
-          <ProfileReadOnlyField label="Valid" value={validity(certificate.validFrom, certificate.validTo)} />
-          <ProfileReadOnlyField label="Diagnosis" value={certificate.diagnosis} markdown />
-          <ProfileReadOnlyField label="Remarks" value={certificate.remarks} markdown />
+          <ProfileReadOnlyField label="Issued by" value={certificate.issuerName} emptyText="Not specified" />
+          <ProfileReadOnlyField label="Doctor" value={certificate.doctorName} emptyText="Not specified" />
+          <ProfileReadOnlyField label="Doctor PRC licence" value={certificate.doctorPrcLicense} emptyText="Not specified" />
+          <ProfileReadOnlyField
+            label="Valid"
+            value={validity(certificate.validFrom, certificate.validTo) ?? `Issued ${format(certificate.issuedAt, DATE_FORMAT)}`}
+          />
+          <ProfileReadOnlyField label="Diagnosis" value={certificate.diagnosis} markdown emptyText="Not specified" />
+          <ProfileReadOnlyField label="Remarks" value={certificate.remarks} markdown emptyText="Not specified" />
         </View>
       </View>
     </MotionCardEnter>
@@ -158,6 +176,7 @@ export default function MedicalCertificateDetailScreen({ route }: Props) {
   ) : null;
 
   return (
+    <>
     <DetailScreenScaffold
       headerTitle={certificate.purpose}
       headerSubtitle={`Certificate ${certificate.certificateNumber}`}
@@ -180,6 +199,26 @@ export default function MedicalCertificateDetailScreen({ route }: Props) {
         <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
           {`Certificate ${certificate.certificateNumber} · Issued ${format(certificate.issuedAt, DATE_FORMAT)}`}
         </ThemedText>
+        <View style={[styles.pdfActionsRow, { gap: spacing.sm, marginTop: spacing.xs }]}>
+          <Button
+            label="View PDF"
+            icon="eye"
+            variant="outline"
+            size="sm"
+            shape="pill"
+            loading={pdfActions.isLoadingPreview}
+            onPress={() => void pdfActions.handleViewPdf()}
+          />
+          <Button
+            label="Download PDF"
+            icon="download"
+            variant="outline"
+            size="sm"
+            shape="pill"
+            loading={pdfActions.isDownloading}
+            onPress={() => void pdfActions.handleDownloadPdf()}
+          />
+        </View>
       </View>
 
       {isDesktop && verificationSection ? (
@@ -194,6 +233,19 @@ export default function MedicalCertificateDetailScreen({ route }: Props) {
         </View>
       )}
     </DetailScreenScaffold>
+
+      <DocumentPdfPreviewModal
+        visible={pdfActions.previewVisible}
+        title={`Certificate ${certificate.certificateNumber}`}
+        preview={pdfActions.preview}
+        isLoading={pdfActions.isLoadingPreview}
+        error={pdfActions.previewError}
+        isDownloading={pdfActions.isDownloading}
+        onClose={pdfActions.handleClosePreview}
+        onDownload={() => void pdfActions.handleDownloadPdf()}
+        onRetry={() => void pdfActions.handleViewPdf()}
+      />
+    </>
   );
 }
 
@@ -205,4 +257,5 @@ const styles = StyleSheet.create({
   footerActions: { flexDirection: 'row', justifyContent: 'flex-end', width: '100%' },
   footerPrimaryBtn: { minWidth: 180 },
   footerSecondaryBtn: { minWidth: 140 },
+  pdfActionsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
 });

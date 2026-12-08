@@ -1,10 +1,11 @@
 import type { ThreadAttachment, ThreadMessage } from '@clinicez/comms-sdk/native-ui';
-import type { RequestStatus } from '@clinicez/comms-sdk/core';
+import { isRedundantCategorySubject, type RequestStatus } from '@clinicez/comms-sdk/core';
 import type {
   PatientConversationDetailDto,
   PatientMessageDto,
 } from './communicationsService';
 import type { BadgeTone } from '../../components/ui/Badge';
+import type { BookingRouteParams } from '../../components/booking/bookingUtils';
 
 const GENERIC_STAFF_NAMES = new Set([
   'staff',
@@ -218,5 +219,42 @@ export function mapPatientMessageToThreadMessage(
     acknowledgedByName: msg.acknowledgedByName,
     acknowledgedAtUtc: msg.acknowledgedAtUtc,
     attachments,
+  };
+}
+
+export function isNeedsVisitConversation(
+  conversation?: Pick<PatientConversationDetailDto, 'status' | 'triageDisposition'> | null,
+): boolean {
+  return (
+    conversation?.status === 'NeedsVisit' ||
+    conversation?.triageDisposition === 'NeedsVisit'
+  );
+}
+
+export function buildNeedsVisitBookingParams(
+  conversation?: Pick<
+    PatientConversationDetailDto,
+    'homeFacilityId' | 'homeFacilityType' | 'subject' | 'category'
+  > | null,
+): BookingRouteParams {
+  if (!conversation) return undefined;
+
+  const facilityType = conversation.homeFacilityType?.trim();
+  const isClinicFacility =
+    !facilityType || facilityType.toLowerCase() === 'clinic';
+  const rawFacilityId = conversation.homeFacilityId?.trim();
+  const clinicId = isClinicFacility && rawFacilityId ? rawFacilityId : undefined;
+
+  const rawSubject = conversation.subject?.trim();
+  const reason =
+    rawSubject &&
+    !isRedundantCategorySubject(rawSubject, conversation.category)
+      ? rawSubject
+      : undefined;
+
+  if (!clinicId && !reason) return undefined;
+  return {
+    ...(clinicId ? { clinicId } : {}),
+    ...(reason ? { reason } : {}),
   };
 }

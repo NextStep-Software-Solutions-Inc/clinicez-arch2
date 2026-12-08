@@ -82,6 +82,12 @@ public sealed class IssueMedicalCertificateCommandHandler : IRequestHandler<Issu
         var verifyUrl = _security.GenerateVerificationUrl(
             VerificationUrlResolver.Resolve(_configuration), "med-cert", cert.CertificateNumber, digest);
 
+        var validFromDate = cert.RestStartDate ?? cert.IssueDate;
+        var validToDate = cert.RestEndDate
+            ?? (cert.RecommendedRestDays is > 0
+                ? validFromDate.AddDays(cert.RecommendedRestDays.Value - 1)
+                : (DateOnly?)null);
+
         await _documents.PublishAsync(new PatientDocumentDraft(
             cert.ClinicId,
             cert.PatientId,
@@ -108,8 +114,8 @@ public sealed class IssueMedicalCertificateCommandHandler : IRequestHandler<Issu
                 Diagnosis = cert.Diagnosis,
                 Remarks = cert.Remarks,
                 RestDays = cert.RecommendedRestDays,
-                ValidFrom = cert.RestStartDate?.ToDateTime(TimeOnly.MinValue),
-                ValidTo = cert.RestEndDate?.ToDateTime(TimeOnly.MinValue),
+                ValidFrom = validFromDate.ToDateTime(TimeOnly.MinValue),
+                ValidTo = validToDate?.ToDateTime(TimeOnly.MinValue),
                 IssuedAtUtc = issuedAt,
                 VerificationToken = cert.CertificateNumber,
                 VerificationUrl = verifyUrl

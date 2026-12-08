@@ -1,5 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 import { useNavigation, type StaticScreenProps } from '@react-navigation/native';
+import { useAuth as useClerkAuth } from '@clerk/expo';
 import { desc, eq } from 'drizzle-orm';
 import { format } from 'date-fns';
 import ThemedText from '@ui/ThemedText';
@@ -30,8 +31,16 @@ import {
   labTimeline,
   paymentChip,
   provenanceBadge,
+  shouldShowLabDownstreamFields,
   showLabClaimQr,
 } from 'services/documents/presentation';
+import {
+  buildClinicDocumentFilename,
+  buildClinicDocumentPdfUrl,
+} from 'services/documents/documentPdfService';
+import DocumentPdfPreviewModal, {
+  useDocumentPdfActions,
+} from 'components/documents/DocumentPdfPreviewModal';
 
 type Props = StaticScreenProps<{ id: string }>;
 
@@ -46,6 +55,7 @@ const DATE_FORMAT = 'MMM d, yyyy h:mm a';
 export default function LabRequestDetailScreen({ route }: Props) {
   const { id } = route.params;
   const patientId = usePatientId();
+  const { getToken } = useClerkAuth();
   const navigation = useNavigation<any>();
   const { colors, spacing, radii } = useAppTheme();
   const { isCompact, isDesktop } = useBreakpoint();
@@ -71,6 +81,11 @@ export default function LabRequestDetailScreen({ route }: Props) {
   );
 
   const { request, results } = data;
+  const pdfUrl = request && patientId
+    ? buildClinicDocumentPdfUrl(patientId, 'lab-requests', request.id)
+    : null;
+  const pdfFileName = buildClinicDocumentFilename('lab-requests', request?.accessionNumber ?? id);
+  const pdfActions = useDocumentPdfActions(pdfUrl, pdfFileName, getToken);
 
   if (!loaded) {
     return (
@@ -99,6 +114,10 @@ export default function LabRequestDetailScreen({ route }: Props) {
   const amount = formatAmount(request.quotedAmount, request.currency);
   const items = parseLabRequestItems(request.itemsJson);
   const allowUpload = canUploadLabResult(request.stage);
+  const labVisibility = shouldShowLabDownstreamFields(request.stage, {
+    laboratoryName: request.laboratoryName,
+    amount,
+  });
 
   const footerNode = allowUpload ? (
     <View style={styles.footerActions}>
@@ -143,10 +162,15 @@ export default function LabRequestDetailScreen({ route }: Props) {
       >
         <ThemedText variant="h3" style={editorialType.sectionTitle}>Details</ThemedText>
         <View style={{ gap: spacing.xs }}>
-          <ProfileReadOnlyField label="Laboratory" value={request.laboratoryName} />
-          <ProfileReadOnlyField label="Quoted amount" value={amount} />
-          <ProfileReadOnlyField label="Accession number" value={request.accessionNumber} />
-          <ProfileReadOnlyField label="Reason" value={request.reason} markdown />
+          <ProfileReadOnlyField label="Ordering facility" value={request.orderingFacilityName} emptyText="Not specified" />
+          {labVisibility.showLaboratory ? (
+            <ProfileReadOnlyField label="Laboratory" value={request.laboratoryName} emptyText="Not specified" />
+          ) : null}
+          {labVisibility.showQuotedAmount ? (
+            <ProfileReadOnlyField label="Quoted amount" value={amount} />
+          ) : null}
+          <ProfileReadOnlyField label="Accession number" value={request.accessionNumber} emptyText="Not specified" />
+          <ProfileReadOnlyField label="Reason" value={request.reason} markdown emptyText="Not specified" />
         </View>
       </View>
     </MotionCardEnter>
@@ -247,6 +271,7 @@ export default function LabRequestDetailScreen({ route }: Props) {
     ) : null;
 
   return (
+    <>
     <DetailScreenScaffold
       headerTitle={request.title}
       headerSubtitle={request.orderingFacilityName ?? 'Accredited Facility'}
@@ -265,6 +290,26 @@ export default function LabRequestDetailScreen({ route }: Props) {
         <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
           {`${request.orderingFacilityName ?? 'Unknown facility'} · Issued ${format(request.issuedAt, DATE_FORMAT)}`}
         </ThemedText>
+        <View style={[styles.pdfActionsRow, { gap: spacing.sm, marginTop: spacing.xs }]}>
+          <Button
+            label="View PDF"
+            icon="eye"
+            variant="outline"
+            size="sm"
+            shape="pill"
+            loading={pdfActions.isLoadingPreview}
+            onPress={() => void pdfActions.handleViewPdf()}
+          />
+          <Button
+            label="Download PDF"
+            icon="download"
+            variant="outline"
+            size="sm"
+            shape="pill"
+            loading={pdfActions.isDownloading}
+            onPress={() => void pdfActions.handleDownloadPdf()}
+          />
+        </View>
       </View>
 
       {isDesktop ? (
@@ -289,6 +334,19 @@ export default function LabRequestDetailScreen({ route }: Props) {
         </View>
       )}
     </DetailScreenScaffold>
+
+      <DocumentPdfPreviewModal
+        visible={pdfActions.previewVisible}
+        title={request.title}
+        preview={pdfActions.preview}
+        isLoading={pdfActions.isLoadingPreview}
+        error={pdfActions.previewError}
+        isDownloading={pdfActions.isDownloading}
+        onClose={pdfActions.handleClosePreview}
+        onDownload={() => void pdfActions.handleDownloadPdf()}
+        onRetry={() => void pdfActions.handleViewPdf()}
+      />
+    </>
   );
 }
 
@@ -298,4 +356,5 @@ const styles = StyleSheet.create({
   desktopSideCol: { flex: 5, minWidth: 280 },
   footerActions: { flexDirection: 'row', justifyContent: 'flex-end', width: '100%' },
   footerPrimaryBtn: { minWidth: 190 },
+  pdfActionsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
 });

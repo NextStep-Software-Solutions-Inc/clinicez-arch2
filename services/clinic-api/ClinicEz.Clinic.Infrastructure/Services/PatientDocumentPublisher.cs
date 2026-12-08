@@ -26,6 +26,10 @@ public sealed class PatientDocumentPublisher : IPatientDocumentPublisher
         var address = await _addresses.ResolveAsync(draft.ClinicId, draft.ClinicPatientId, ct);
         if (address == null) return false;
 
+        object? normalizedBody = draft.Body is MedicalCertificateIssuedPayload medCert
+            ? medCert with { PatientId = address.SyncPatientId }
+            : draft.Body;
+
         var payload = new PatientDocumentIssuedPayload
         {
             DocumentId = draft.DocumentId,
@@ -43,9 +47,9 @@ public sealed class PatientDocumentPublisher : IPatientDocumentPublisher
             VerificationToken = draft.VerificationToken,
             VerificationUrl = draft.VerificationUrl,
             ClaimToken = draft.ClaimToken,
-            Body = draft.Body is null
+            Body = normalizedBody is null
                 ? null
-                : JsonSerializer.SerializeToElement(draft.Body, draft.Body.GetType(), InteropJson.Options)
+                : JsonSerializer.SerializeToElement(normalizedBody, normalizedBody.GetType(), InteropJson.Options)
         };
 
         _publisher.Enqueue(InteropTypes.PatientDocumentIssued, address.From, address.To, draft.DocumentId, payload);

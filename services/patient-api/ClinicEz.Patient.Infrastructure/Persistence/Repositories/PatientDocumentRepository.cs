@@ -12,7 +12,9 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
     public PatientDocumentRepository(ApplicationDbContext context) => _context = context;
 
     public Task<LabRequestSlip?> GetLabSlipAsync(Guid patientId, Guid requisitionId, CancellationToken cancellationToken = default) =>
-        _context.LabRequestSlips.FirstOrDefaultAsync(s => s.PatientId == patientId && s.RequisitionId == requisitionId, cancellationToken);
+        _context.LabRequestSlips.FirstOrDefaultAsync(
+            s => s.PatientId == patientId && (s.RequisitionId == requisitionId || s.Id == requisitionId),
+            cancellationToken);
 
     public async Task AddLabSlipAsync(LabRequestSlip slip, CancellationToken cancellationToken = default) =>
         await _context.LabRequestSlips.AddAsync(slip, cancellationToken);
@@ -26,7 +28,9 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
     public Task<PrescriptionDocument?> GetPrescriptionAsync(Guid patientId, Guid prescriptionId, CancellationToken cancellationToken = default) =>
         _context.PrescriptionDocuments
             .Include(p => p.Lines)
-            .FirstOrDefaultAsync(p => p.PatientId == patientId && p.PrescriptionId == prescriptionId, cancellationToken);
+            .FirstOrDefaultAsync(
+                p => p.PatientId == patientId && (p.PrescriptionId == prescriptionId || p.Id == prescriptionId),
+                cancellationToken);
 
     public async Task AddPrescriptionAsync(PrescriptionDocument prescription, CancellationToken cancellationToken = default) =>
         await _context.PrescriptionDocuments.AddAsync(prescription, cancellationToken);
@@ -69,7 +73,9 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
             .ToListAsync(cancellationToken);
 
     public Task<MedicalCertificate?> GetCertificateAsync(Guid patientId, Guid certificateId, CancellationToken cancellationToken = default) =>
-        _context.MedicalCertificates.FirstOrDefaultAsync(c => c.PatientId == patientId && c.CertificateId == certificateId, cancellationToken);
+        _context.MedicalCertificates.FirstOrDefaultAsync(
+            c => c.PatientId == patientId && (c.CertificateId == certificateId || c.Id == certificateId),
+            cancellationToken);
 
     public async Task AddCertificateAsync(MedicalCertificate certificate, CancellationToken cancellationToken = default) =>
         await _context.MedicalCertificates.AddAsync(certificate, cancellationToken);
