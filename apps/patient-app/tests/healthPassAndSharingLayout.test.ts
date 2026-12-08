@@ -1,0 +1,97 @@
+import { describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const APP_ROOT = path.resolve(import.meta.dir, '..');
+
+function readAppFile(relPath: string): string {
+  return fs.readFileSync(path.join(APP_ROOT, relPath), 'utf8').replace(/\r\n/g, '\n');
+}
+
+const SHARING_SCREENS = [
+  'ShareRecordsScreen',
+  'ShareCodeScreen',
+  'AccessGrantsScreen',
+  'AccessLogScreen',
+] as const;
+
+const SHARING_SCREEN_FILES = [
+  'navigation/screens/sharing/ShareRecords.screen.tsx',
+  'navigation/screens/sharing/ShareCode.screen.tsx',
+  'navigation/screens/sharing/AccessGrants.screen.tsx',
+  'navigation/screens/sharing/AccessLog.screen.tsx',
+] as const;
+
+describe('Clinic EZ Health Pass & Sharing Screens Layout Parity', () => {
+  test('all 4 sharing screens render single collapsible header on Native and Web', () => {
+    const mainStackSrc = readAppFile('navigation/navigators/MainStack.tsx');
+    const mainStackWebSrc = readAppFile('navigation/navigators/MainStack.web.tsx');
+    const webFrameSrc = readAppFile('components/layout/WebAppFrame.web.tsx');
+
+    const selfHeaderMatch = webFrameSrc.match(/SELF_HEADER_PUSHED_SCREENS\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
+    expect(selfHeaderMatch).not.toBeNull();
+    const selfHeaderSet = selfHeaderMatch![1];
+
+    for (const screenName of SHARING_SCREENS) {
+      const routeMatch = mainStackSrc.match(
+        new RegExp(`${screenName}: createNativeStackScreen\\([\\s\\S]*?\\}\\),`),
+      );
+      expect(routeMatch).not.toBeNull();
+      expect(routeMatch![0]).toContain('headerShown: false');
+      expect(mainStackWebSrc).toContain(`'${screenName}'`);
+      expect(selfHeaderSet).toContain(`'${screenName}'`);
+    }
+  });
+
+  test('all 4 sharing screens adopt DetailScreenScaffold, useScreenLayout, editorialType, and responsive isDesktop layouts', () => {
+    for (const file of SHARING_SCREEN_FILES) {
+      const src = readAppFile(file);
+      expect(src).toContain('DetailScreenScaffold');
+      expect(src).toContain('useScreenLayout');
+      expect(src).toContain('editorialType');
+      expect(src).toContain('isDesktop');
+      expect(src).not.toMatch(/fontWeight:\s*['"](?:600|700|800)['"]/);
+      expect(src).not.toContain('name="chevronRight"');
+    }
+  });
+
+  test('ShareRecordsScreen and HealthPassCard align on Clinic Check-In Health Pass naming and Open Pass CTA', () => {
+    const src = readAppFile('navigation/screens/sharing/ShareRecords.screen.tsx');
+    const cardSrc = readAppFile('components/home/HealthPassCard.tsx');
+
+    expect(cardSrc).toContain('CLINIC CHECK-IN HEALTH PASS');
+    expect(cardSrc).toContain('Open Pass');
+    expect(cardSrc).not.toContain('View Card');
+
+    expect(src).toContain('LinearGradient');
+    expect(src).toContain('CLINIC CHECK-IN HEALTH PASS');
+    expect(src).toContain('Clinic Check-In Health Pass');
+    expect(src).toContain('loadLocalHomeDashboardSnapshot');
+    expect(src).toContain('Modal');
+    expect(src).toContain('onEnlarge');
+    expect(src).toContain(
+      "navigation.navigate('Main', { screen: 'ShareCodeScreen', params: { scopes } })",
+    );
+    expect(src).toContain("navigation.navigate('Main', { screen: 'AccessGrantsScreen' })");
+  });
+
+  test('RotatingQr dynamically reflects maxRedemptions and supports refresh and enlarge controls', () => {
+    const src = readAppFile('components/sharing/RotatingQr.tsx');
+
+    expect(src).toContain('effectiveScans');
+    expect(src).toContain('Single-use · renews automatically');
+    expect(src).toContain('Up to ${effectiveScans} scans · renews automatically');
+    expect(src).toContain('Tap to enlarge');
+    expect(src).toContain('onRefresh');
+  });
+
+  test('useShareQr uses useNetworkOnline, guards patientId, and exposes manual refresh', () => {
+    const src = readAppFile('hooks/useShareQr.ts');
+
+    expect(src).toContain('useNetworkOnline');
+    expect(src).toContain('Boolean(patientId)');
+    expect(src).toContain('refresh:');
+    expect(src).toContain('isRefreshing:');
+    expect(src).not.toContain('@react-native-community/netinfo');
+  });
+});

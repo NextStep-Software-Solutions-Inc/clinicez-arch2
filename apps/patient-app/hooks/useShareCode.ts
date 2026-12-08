@@ -54,6 +54,7 @@ export function useShareCode(patientId: string, scopes: readonly SharingScope[])
   );
 
   const generate = useCallback(async () => {
+    if (!patientId || scopes.length === 0) return;
     stopWatchRef.current?.();
     stopWatchRef.current = null;
     generationRef.current += 1;

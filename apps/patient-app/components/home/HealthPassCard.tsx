@@ -47,7 +47,7 @@ function HealthPassCardComponent({
         </View>
         <View style={styles.brandStack}>
           <Text style={[typography.overline, { color: colors.healthPassMuted }]}>
-            CLINIC EZ HEALTH PASS
+            CLINIC CHECK-IN HEALTH PASS
           </Text>
         </View>
       </View>
@@ -132,7 +132,7 @@ function HealthPassCardComponent({
         <Pressable
           onPress={onViewCardPress}
           accessibilityRole="button"
-          accessibilityLabel="View Health Pass Card"
+          accessibilityLabel="Open Clinic Check-In Health Pass"
           style={({ pressed }) => [
             styles.viewCardBtn,
             {
@@ -145,7 +145,7 @@ function HealthPassCardComponent({
             },
           ]}
         >
-          <Text style={[typography.labelMd, { color: colors.primary }]}>View Card</Text>
+          <Text style={[typography.labelMd, { color: colors.primary }]}>Open Pass</Text>
           <AppIcon name="forward" size={14} color={colors.primary} />
         </Pressable>
       </View>

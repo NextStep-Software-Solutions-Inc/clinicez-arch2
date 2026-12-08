@@ -367,19 +367,19 @@ const MainStack = createNativeStackNavigator({
     // ── Sharing ───────────────────────────────────────────────────────────────
     ShareRecordsScreen: createNativeStackScreen({
       screen: ShareRecordsScreen,
-      options: { title: 'Share my records', headerLargeTitleEnabled: true },
+      options: { title: 'Clinic Check-In Health Pass', headerShown: false },
     }),
     ShareCodeScreen: createNativeStackScreen({
       screen: ShareCodeScreen,
-      options: { title: 'Share with a code' },
+      options: { title: 'One-Time Check-In Code', headerShown: false },
     }),
     AccessGrantsScreen: createNativeStackScreen({
       screen: AccessGrantsScreen,
-      options: { title: 'Who has access', headerLargeTitleEnabled: true },
+      options: { title: 'Who has access', headerShown: false },
     }),
     AccessLogScreen: createNativeStackScreen({
       screen: AccessLogScreen,
-      options: { title: 'Access activity' },
+      options: { title: 'Access activity', headerShown: false },
     }),
     // ── Devices ───────────────────────────────────────────────────────────────
     MyDevicesScreen: createNativeStackScreen({
