@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 import { useNavigation, type StaticScreenProps } from '@react-navigation/native';
+import { useAuth as useClerkAuth } from '@clerk/expo';
 import { eq } from 'drizzle-orm';
 import { format } from 'date-fns';
 import * as Clipboard from 'expo-clipboard';
@@ -28,8 +29,16 @@ import {
   canDispenseElsewhere,
   formatAmount,
   prescriptionStageChip,
+  shouldShowPrescriptionPharmacyFields,
   showPrescriptionClaimQr,
 } from 'services/documents/presentation';
+import {
+  buildClinicDocumentFilename,
+  buildClinicDocumentPdfUrl,
+} from 'services/documents/documentPdfService';
+import DocumentPdfPreviewModal, {
+  useDocumentPdfActions,
+} from 'components/documents/DocumentPdfPreviewModal';
 import type { PrescriptionItemDto } from 'services/api/documentsApi';
 
 type Props = StaticScreenProps<{ id: string }>;
@@ -46,6 +55,7 @@ function itemSubtitle(item: PrescriptionItemDto): string {
 export default function PrescriptionDetailScreen({ route }: Props) {
   const { id } = route.params;
   const patientId = usePatientId();
+  const { getToken } = useClerkAuth();
   const navigation = useNavigation<any>();
   const { colors, spacing, radii } = useAppTheme();
   const { isCompact, isDesktop } = useBreakpoint();
@@ -60,6 +70,12 @@ export default function PrescriptionDetailScreen({ route }: Props) {
     null,
     [id, patientId],
   );
+
+  const pdfUrl = prescription && patientId
+    ? buildClinicDocumentPdfUrl(patientId, 'prescriptions', prescription.id)
+    : null;
+  const pdfFileName = buildClinicDocumentFilename('prescriptions', prescription?.prescriptionNumber ?? id);
+  const pdfActions = useDocumentPdfActions(pdfUrl, pdfFileName, getToken);
 
   if (!loaded) {
     return (
@@ -89,6 +105,12 @@ export default function PrescriptionDetailScreen({ route }: Props) {
   const pharmacy = prescription.externalPharmacyName ?? prescription.pharmacyName;
   const { verificationUrl } = prescription;
   const allowExternalDispense = canDispenseElsewhere(prescription.stage);
+  const downstreamVisibility = shouldShowPrescriptionPharmacyFields(prescription.stage, {
+    pharmacy,
+    amount,
+    receiptNumber: prescription.receiptNumber,
+    dispensedAt: prescription.dispensedAt,
+  });
 
   const handleCopyLink = async () => {
     if (!verificationUrl) return;
@@ -176,17 +198,26 @@ export default function PrescriptionDetailScreen({ route }: Props) {
       >
         <ThemedText variant="h3" style={editorialType.sectionTitle}>Prescription Details</ThemedText>
         <View style={{ gap: spacing.xs }}>
-          <ProfileReadOnlyField label="Facility" value={prescription.orderingFacilityName} />
-          <ProfileReadOnlyField label="Prescriber PRC licence" value={prescription.prescriberPrcLicense} />
-          <ProfileReadOnlyField label="Diagnosis" value={prescription.diagnosis} markdown />
-          <ProfileReadOnlyField label="Instructions" value={prescription.instructions} markdown />
-          <ProfileReadOnlyField label="Pharmacy" value={pharmacy} />
-          <ProfileReadOnlyField label="Quoted amount" value={amount} />
-          <ProfileReadOnlyField label="Receipt number" value={prescription.receiptNumber} />
-          <ProfileReadOnlyField
-            label="Dispensed"
-            value={prescription.dispensedAt ? format(prescription.dispensedAt, DATE_FORMAT) : null}
-          />
+          <ProfileReadOnlyField label="Facility" value={prescription.orderingFacilityName} emptyText="Not specified" />
+          <ProfileReadOnlyField label="Prescriber" value={prescription.prescriberName} emptyText="Not specified" />
+          <ProfileReadOnlyField label="Prescriber PRC licence" value={prescription.prescriberPrcLicense} emptyText="Not specified" />
+          <ProfileReadOnlyField label="Diagnosis" value={prescription.diagnosis} markdown emptyText="Not specified" />
+          <ProfileReadOnlyField label="Instructions" value={prescription.instructions} markdown emptyText="Not specified" />
+          {downstreamVisibility.showPharmacy ? (
+            <ProfileReadOnlyField label="Pharmacy" value={pharmacy} emptyText="Not specified" />
+          ) : null}
+          {downstreamVisibility.showQuotedAmount ? (
+            <ProfileReadOnlyField label="Quoted amount" value={amount} />
+          ) : null}
+          {downstreamVisibility.showReceiptNumber ? (
+            <ProfileReadOnlyField label="Receipt number" value={prescription.receiptNumber} />
+          ) : null}
+          {downstreamVisibility.showDispensedAt ? (
+            <ProfileReadOnlyField
+              label="Dispensed"
+              value={prescription.dispensedAt ? format(prescription.dispensedAt, DATE_FORMAT) : null}
+            />
+          ) : null}
         </View>
       </View>
     </MotionCardEnter>
@@ -253,6 +284,7 @@ export default function PrescriptionDetailScreen({ route }: Props) {
   ) : null;
 
   return (
+    <>
     <DetailScreenScaffold
       headerTitle={`Prescription ${prescription.prescriptionNumber}`}
       headerSubtitle={prescription.prescriberName}
@@ -269,6 +301,26 @@ export default function PrescriptionDetailScreen({ route }: Props) {
         <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
           {`${prescription.prescriberName} · Issued ${format(prescription.issuedAt, DATE_FORMAT)}`}
         </ThemedText>
+        <View style={[styles.pdfActionsRow, { gap: spacing.sm, marginTop: spacing.xs }]}>
+          <Button
+            label="View PDF"
+            icon="eye"
+            variant="outline"
+            size="sm"
+            shape="pill"
+            loading={pdfActions.isLoadingPreview}
+            onPress={() => void pdfActions.handleViewPdf()}
+          />
+          <Button
+            label="Download PDF"
+            icon="download"
+            variant="outline"
+            size="sm"
+            shape="pill"
+            loading={pdfActions.isDownloading}
+            onPress={() => void pdfActions.handleDownloadPdf()}
+          />
+        </View>
       </View>
 
       {isDesktop && (claimQrSection || verificationSection) ? (
@@ -291,6 +343,19 @@ export default function PrescriptionDetailScreen({ route }: Props) {
         </View>
       )}
     </DetailScreenScaffold>
+
+      <DocumentPdfPreviewModal
+        visible={pdfActions.previewVisible}
+        title={`Prescription ${prescription.prescriptionNumber}`}
+        preview={pdfActions.preview}
+        isLoading={pdfActions.isLoadingPreview}
+        error={pdfActions.previewError}
+        isDownloading={pdfActions.isDownloading}
+        onClose={pdfActions.handleClosePreview}
+        onDownload={() => void pdfActions.handleDownloadPdf()}
+        onRetry={() => void pdfActions.handleViewPdf()}
+      />
+    </>
   );
 }
 
@@ -302,4 +367,5 @@ const styles = StyleSheet.create({
   footerActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', width: '100%' },
   footerPrimaryBtn: { minWidth: 190 },
   footerSecondaryBtn: { minWidth: 170 },
+  pdfActionsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
 });

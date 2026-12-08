@@ -627,15 +627,30 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                 : null;
         }
 
-        if (string.IsNullOrWhiteSpace(encounter.DoctorPrcLicense))
+        var effectivePrc = !string.IsNullOrWhiteSpace(encounter.DoctorPrcLicense)
+            ? encounter.DoctorPrcLicense.Trim()
+            : doctor?.PrcLicenseNumber?.Trim();
+
+        if (string.IsNullOrWhiteSpace(effectivePrc))
         {
             return routed
                 ? throw new BadRequestException("The prescribing doctor's PRC license number is required to send a prescription to a pharmacy.")
                 : null;
         }
 
+        var diagnosisSummary = !string.IsNullOrWhiteSpace(encounter.Assessment)
+            ? encounter.Assessment.Trim()
+            : encounter.Diagnoses != null && encounter.Diagnoses.Count > 0
+                ? string.Join("; ", encounter.Diagnoses.Select(d =>
+                    string.IsNullOrWhiteSpace(d.Icd10Code) ? d.Description : $"{d.Icd10Code} - {d.Description}"))
+                : !string.IsNullOrWhiteSpace(encounter.SpecificDiagnosisCodes)
+                    ? encounter.SpecificDiagnosisCodes.Trim()
+                    : null;
+
         var portalBase = VerificationUrlResolver.Resolve(_configuration);
-        var rxVerifyUrl = PublicRoutes.VerifyRx(encounter.RxPublicVerificationToken!, portalBase);
+        var rxVerifyUrl = !string.IsNullOrWhiteSpace(encounter.RxPublicVerificationToken)
+            ? PublicRoutes.VerifyRx(encounter.RxPublicVerificationToken, portalBase)
+            : null;
 
         return new Interop.PrescriptionIssuedEvent
         {
@@ -652,9 +667,9 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
             {
                 DoctorId = encounter.DoctorId.ToString(),
                 DoctorName = encounter.DoctorName,
-                PrcLicenseNumber = encounter.DoctorPrcLicense,
-                PtrNumber = encounter.DoctorPtr,
-                S2LicenseNumber = encounter.DoctorS2License,
+                PrcLicenseNumber = effectivePrc,
+                PtrNumber = encounter.DoctorPtr ?? doctor?.PtrNumber,
+                S2LicenseNumber = encounter.DoctorS2License ?? doctor?.S2LicenseNumber,
                 Specialization = doctor?.Specialty
             },
             Patient = new Interop.PrescriptionPatientDto
@@ -670,11 +685,11 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                     ? string.Join(", ", patient.Allergies.Select(a => a.Allergen))
                     : "None"
             },
-            ClinicalDiagnosis = encounter.Assessment,
-            SpecialInstructions = encounter.Plan,
-            PublicVerificationToken = encounter.RxPublicVerificationToken!,
-            PublicVerificationUrl = rxVerifyUrl,
-            QrPayload = rxVerifyUrl,
+            ClinicalDiagnosis = diagnosisSummary,
+            SpecialInstructions = !string.IsNullOrWhiteSpace(encounter.Plan) ? encounter.Plan.Trim() : null,
+            PublicVerificationToken = encounter.RxPublicVerificationToken ?? string.Empty,
+            PublicVerificationUrl = rxVerifyUrl ?? string.Empty,
+            QrPayload = rxVerifyUrl ?? string.Empty,
             IssuedAt = encounter.SignedAt ?? DateTime.UtcNow,
             Items = encounter.Prescriptions.Select(p => new Interop.PrescriptionItemDto
             {
@@ -718,6 +733,12 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                 cert.QueueItemId ??= queueItemId;
                 cert.IsSigned = true;
                 cert.SignedAt = signedAt;
+                if (string.IsNullOrWhiteSpace(cert.PrcLicenseNumber))
+                    cert.PrcLicenseNumber = encounter.DoctorPrcLicense ?? doctor?.PrcLicenseNumber ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(cert.PtrNumber))
+                    cert.PtrNumber = encounter.DoctorPtr ?? doctor?.PtrNumber;
+                if (string.IsNullOrWhiteSpace(cert.Diagnosis) && !string.IsNullOrWhiteSpace(encounter.Assessment))
+                    cert.Diagnosis = encounter.Assessment.Trim();
                 cert.SecurityDigest = security.ComputeDocumentDigest(
                     cert.TenantId, "MED-CERT", cert.CertificateNumber, cert.PatientId, cert.PrcLicenseNumber, signedAt);
                 _medCertRepository.Update(cert);
@@ -726,6 +747,11 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                 {
                     var verifyUrl = security.GenerateVerificationUrl(
                         VerificationUrlResolver.Resolve(_configuration), "med-cert", cert.CertificateNumber, cert.SecurityDigest);
+                    var validFromDate = cert.RestStartDate ?? cert.IssueDate;
+                    var validToDate = cert.RestEndDate
+                        ?? (cert.RecommendedRestDays is > 0
+                            ? validFromDate.AddDays(cert.RecommendedRestDays.Value - 1)
+                            : (DateOnly?)null);
 
                     await _documents.PublishAsync(new PatientDocumentDraft(
                         cert.ClinicId,
@@ -753,8 +779,8 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                             Diagnosis = cert.Diagnosis,
                             Remarks = cert.Remarks,
                             RestDays = cert.RecommendedRestDays,
-                            ValidFrom = cert.RestStartDate?.ToDateTime(TimeOnly.MinValue),
-                            ValidTo = cert.RestEndDate?.ToDateTime(TimeOnly.MinValue),
+                            ValidFrom = validFromDate.ToDateTime(TimeOnly.MinValue),
+                            ValidTo = validToDate?.ToDateTime(TimeOnly.MinValue),
                             IssuedAtUtc = signedAt,
                             VerificationToken = cert.CertificateNumber,
                             VerificationUrl = verifyUrl

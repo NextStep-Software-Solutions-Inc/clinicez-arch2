@@ -118,7 +118,13 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
         slip.Urgency = body.Urgency;
         slip.ItemsJson = JsonSerializer.Serialize(
             body.Items.Select(i => new LabRequestItemDto(i.ItemCode, i.ItemName, i.Category)), ItemJson);
-        slip.ClaimToken = payload.ClaimToken ?? slip.ClaimToken;
+        var reasonParts = new[] { body.ProvisionalDiagnosis?.Trim(), body.FastingInstructions?.Trim() }
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (reasonParts.Length > 0)
+            slip.Reason = string.Join(" — ", reasonParts);
+        slip.ClaimToken = FirstNonEmpty(payload.ClaimToken, slip.ClaimToken);
         slip.IssuedAt = PatientDocumentStore.Utc(body.IssuedAt);
         slip.HasDetails = true;
 
@@ -150,12 +156,12 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
         rx.OrderingTenantId = body.TenantId;
         rx.OrderingFacilityId = body.OrderingFacilityId;
         rx.OrderingFacilityName = body.OrderingFacilityName;
-        rx.PrescriberName = body.PrescriberDoctor.DoctorName;
-        rx.PrescriberPrcLicense = body.PrescriberDoctor.PrcLicenseNumber;
-        rx.Diagnosis = body.ClinicalDiagnosis;
-        rx.Instructions = body.SpecialInstructions;
-        rx.ClaimToken = payload.ClaimToken ?? rx.ClaimToken;
-        rx.VerificationUrl = FirstNonEmpty(payload.VerificationUrl, body.PublicVerificationUrl) ?? rx.VerificationUrl;
+        rx.PrescriberName = FirstNonEmpty(body.PrescriberDoctor.DoctorName, rx.PrescriberName) ?? string.Empty;
+        rx.PrescriberPrcLicense = FirstNonEmpty(body.PrescriberDoctor.PrcLicenseNumber, rx.PrescriberPrcLicense) ?? string.Empty;
+        rx.Diagnosis = FirstNonEmpty(body.ClinicalDiagnosis, rx.Diagnosis);
+        rx.Instructions = FirstNonEmpty(body.SpecialInstructions, rx.Instructions);
+        rx.ClaimToken = FirstNonEmpty(payload.ClaimToken, rx.ClaimToken);
+        rx.VerificationUrl = FirstNonEmpty(payload.VerificationUrl, body.PublicVerificationUrl, rx.VerificationUrl);
         rx.IssuedAt = issuedAt;
         rx.HasDetails = true;
 

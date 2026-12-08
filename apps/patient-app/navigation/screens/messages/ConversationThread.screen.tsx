@@ -19,6 +19,7 @@ import {
 } from '@clinicez/comms-sdk/core';
 import Screen from '../../../components/layout/Screen';
 import Badge from '../../../components/ui/Badge';
+import Button from '../../../components/ui/Button';
 import { AppIcon, type IconName } from '../../../components/ui/Icon';
 import BackButton from '../../../components/ui/BackButton';
 import EmptyState from '../../../components/ui/EmptyState';
@@ -42,10 +43,12 @@ import {
   type PatientConversationDetailDto,
 } from '../../../services/comms/communicationsService';
 import {
+  buildNeedsVisitBookingParams,
   extractSendErrorMessage,
   formatDeclineReasonCode,
   getPatientClosedBannerText,
   getPatientStatusBadgeTone,
+  isNeedsVisitConversation,
   isTerminalSendError,
   mapPatientMessageToThreadMessage,
   resolvePatientThreadSenderName,
@@ -54,8 +57,10 @@ import {
 import { dialog } from '../../../utils/dialog';
 
 export {
+  buildNeedsVisitBookingParams,
   formatDeclineReasonCode,
   getPatientClosedBannerText,
+  isNeedsVisitConversation,
   isTerminalSendError,
   mapPatientMessageToThreadMessage,
   resolvePatientThreadSenderName,
@@ -119,7 +124,12 @@ export default function ConversationThreadScreen({ route }: Props) {
   const isClosed = isConversationClosed(conversation);
   const isDeclined =
     conversation?.status === 'Declined' || conversation?.triageDisposition === 'Declined';
+  const isNeedsVisit = isNeedsVisitConversation(conversation);
   const closedBannerText = isClosed ? getPatientClosedBannerText(conversation) : null;
+
+  const handleBookAppointment = useCallback(() => {
+    navigation.navigate('BookingDraftScreen', buildNeedsVisitBookingParams(conversation));
+  }, [conversation, navigation]);
 
   const knownPatientNames = useMemo(() => {
     const names: string[] = [];
@@ -887,6 +897,8 @@ export default function ConversationThreadScreen({ route }: Props) {
               <View
                 style={[
                   styles.readOnlyBanner,
+                  isNeedsVisit && isWorkstation ? styles.readOnlyBannerRow : null,
+                  isNeedsVisit && !isWorkstation ? styles.readOnlyBannerStacked : null,
                   {
                     backgroundColor: isDeclined ? colors.emergencyBg : colors.surfaceSubtle,
                     borderTopColor: isDeclined ? colors.emergencyBorder : colors.border,
@@ -898,18 +910,31 @@ export default function ConversationThreadScreen({ route }: Props) {
                 testID="patient-thread-closed-banner"
                 accessibilityRole="text"
               >
-                <AppIcon
-                  name={isDeclined ? 'alert' : 'lock'}
-                  size={16}
-                  color={isDeclined ? colors.emergencyText : colors.textMuted}
-                />
-                <ThemedText
-                  variant="captionMedium"
-                  color={isDeclined ? colors.emergencyText : colors.textMuted}
-                  style={styles.readOnlyBannerText}
-                >
-                  {closedBannerText}
-                </ThemedText>
+                <View style={styles.readOnlyBannerMessageRow}>
+                  <AppIcon
+                    name={isDeclined ? 'alert' : 'lock'}
+                    size={16}
+                    color={isDeclined ? colors.emergencyText : colors.textMuted}
+                  />
+                  <ThemedText
+                    variant="captionMedium"
+                    color={isDeclined ? colors.emergencyText : colors.textMuted}
+                    style={styles.readOnlyBannerText}
+                  >
+                    {closedBannerText}
+                  </ThemedText>
+                </View>
+                {isNeedsVisit ? (
+                  <Button
+                    label="Book an Appointment"
+                    icon="calendar"
+                    size="sm"
+                    shape="pill"
+                    onPress={handleBookAppointment}
+                    testID="needs-visit-book-appointment-btn"
+                    fullWidth={!isWorkstation}
+                  />
+                ) : null}
               </View>
             ) : undefined
           }
@@ -1026,6 +1051,22 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  readOnlyBannerRow: {
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  readOnlyBannerStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 10,
+  },
+  readOnlyBannerMessageRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    flexShrink: 1,
   },
   readOnlyBannerText: {
     flexShrink: 1,
