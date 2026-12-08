@@ -6,6 +6,7 @@ import { inboxLabRequests } from '@db/schema/inboxLabRequests';
 import { inboxLabResults } from '@db/schema/inboxLabResults';
 import { inboxMedicalCertificates } from '@db/schema/inboxMedicalCertificates';
 import { inboxPrescriptions } from '@db/schema/inboxPrescriptions';
+import { inboxReferralLetters } from '@db/schema/inboxReferralLetters';
 import { syncCursors } from '@db/schema/syncCursors';
 import { fetchSyncChanges, type SyncChangesPage } from '../api/documentsApi';
 import { upsertRemoteNotifications } from '../notifications/notificationService';
@@ -14,6 +15,7 @@ import {
   toLabResultRow,
   toMedicalCertificateRow,
   toPrescriptionRow,
+  toReferralLetterRow,
 } from './documentMappers';
 import { pageHasDocumentChanges, pullAllChanges } from './pullChanges';
 import { preCacheUncachedDocuments } from './preCachingService';
@@ -68,6 +70,13 @@ async function applyPage(patientId: string, page: SyncChangesPage): Promise<void
       .insert(inboxMedicalCertificates)
       .values(row)
       .onConflictDoUpdate({ target: inboxMedicalCertificates.id, set: row });
+  }
+  for (const dto of page.referralLetters ?? []) {
+    const row = toReferralLetterRow(patientId, dto);
+    await originalDb
+      .insert(inboxReferralLetters)
+      .values(row)
+      .onConflictDoUpdate({ target: inboxReferralLetters.id, set: row });
   }
   await upsertRemoteNotifications(patientId, page.notifications);
 }

@@ -188,6 +188,7 @@ export const linking: LinkingOptions<RootParamList> = {
           ExternalDispenseScreen: 'documents/prescriptions/:id/dispense',
           LabResultDetailScreen: 'documents/results/:id',
           MedicalCertificateDetailScreen: 'documents/certificates/:id',
+          ReferralLetterDetailScreen: 'documents/referrals/:id',
 
           // Communications & Teleconsultation
           MessagesInboxScreen: 'messages',

@@ -83,6 +83,7 @@ const RECORDS_ROUTES = new Set([
   'ExternalDispenseScreen',
   'LabResultDetailScreen',
   'MedicalCertificateDetailScreen',
+  'ReferralLetterDetailScreen',
   'ShareRecordsScreen',
   'ShareCodeScreen',
   'AccessGrantsScreen',

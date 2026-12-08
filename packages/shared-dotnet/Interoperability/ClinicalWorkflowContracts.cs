@@ -40,7 +40,7 @@ public enum VerificationState { Verified, Unverified, Rejected }
 public enum RxStage { Issued, Accepted, PartiallyAccepted, Rejected, Dispensed, ExternalDispensed }
 
 [JsonConverter(typeof(StrictJsonStringEnumConverter))]
-public enum PatientDocumentKind { LabRequest, Prescription, LabResult, MedicalCertificate, DispenseReceipt }
+public enum PatientDocumentKind { LabRequest, Prescription, LabResult, MedicalCertificate, DispenseReceipt, ReferralLetter }
 
 [JsonConverter(typeof(StrictJsonStringEnumConverter))]
 public enum UploaderKind { ExternalLab, Patient }
@@ -263,8 +263,34 @@ public record PatientDocumentIssuedPayload
     public string? VerificationUrl { get; init; }
     /// <summary>QR content patients show at a lab/pharmacy to claim the order (hub claim token).</summary>
     public string? ClaimToken { get; init; }
-    /// <summary>Kind-specific structured body: LabRequisitionIssuedEvent, PrescriptionIssuedEvent, DiagnosticReportFinalizedEvent, MedicalCertificateIssuedPayload, PrescriptionDispensedEvent.</summary>
+    /// <summary>Kind-specific structured body: LabRequisitionIssuedEvent, PrescriptionIssuedEvent, DiagnosticReportFinalizedEvent, MedicalCertificateIssuedPayload, PrescriptionDispensedEvent, ReferralLetterIssuedPayload.</summary>
     public JsonElement? Body { get; init; }
+}
+
+public record ReferralLetterIssuedPayload
+{
+    public Guid ReferralId { get; init; }
+    public string ReferralNumber { get; init; } = string.Empty;
+    public Guid PatientId { get; init; }
+    public string PatientName { get; init; } = string.Empty;
+    public string IssuerTenantId { get; init; } = string.Empty;
+    public string IssuerFacilityId { get; init; } = string.Empty;
+    public string IssuerName { get; init; } = string.Empty;
+    public string ReferringDoctorName { get; init; } = string.Empty;
+    public string ReferringDoctorPrcLicense { get; init; } = string.Empty;
+    public string? ReferredToDoctor { get; init; }
+    public string ReferredToFacility { get; init; } = string.Empty;
+    public string ReferredDepartment { get; init; } = string.Empty;
+    public string Urgency { get; init; } = "Routine";
+    public string ReasonForReferral { get; init; } = string.Empty;
+    public string ProvisionalDiagnosis { get; init; } = string.Empty;
+    public string ClinicalSummary { get; init; } = string.Empty;
+    public string? CurrentMedications { get; init; }
+    public string? AttachedDiagnostics { get; init; }
+    public DateTime ReferralDate { get; init; } = DateTime.UtcNow;
+    public DateTime IssuedAtUtc { get; init; } = DateTime.UtcNow;
+    public string? VerificationToken { get; init; }
+    public string? VerificationUrl { get; init; }
 }
 
 public record MedicalCertificateIssuedPayload

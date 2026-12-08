@@ -11,5 +11,6 @@ public interface IPatientDocumentPdfGenerator
     byte[] GeneratePrescriptionPdf(PrescriptionDocument rx, Domain.Entities.Patient? patient);
     byte[] GenerateLabRequestPdf(LabRequestSlip slip, Domain.Entities.Patient? patient);
     byte[] GenerateMedicalCertificatePdf(MedicalCertificate cert, Domain.Entities.Patient? patient);
+    byte[] GenerateReferralLetterPdf(ReferralLetter referral, Domain.Entities.Patient? patient);
     byte[] GenerateLabResultPdf(LabResultReport report, Domain.Entities.Patient? patient);
 }

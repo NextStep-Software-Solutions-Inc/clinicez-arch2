@@ -168,6 +168,12 @@ export function resolveNotificationNavTarget(
     return { screen: 'DocumentsScreen', params: { initialTab: 'certificates' } };
   }
 
+  if (route === 'ReferralLetterDetailScreen' || payload.referralId || category === 'referral' || category === 'referral_letter' || type === 'referral' || type === 'referral_letter') {
+    const id = String(payload.referralId ?? payload.documentId ?? sourceId ?? '');
+    if (id) return { screen: 'ReferralLetterDetailScreen', params: { id } };
+    return { screen: 'DocumentsScreen', params: { initialTab: 'referrals' } };
+  }
+
   if (action === 'records') {
     return {
       screen: 'BottomTabs',

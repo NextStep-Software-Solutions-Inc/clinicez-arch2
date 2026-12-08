@@ -63,4 +63,5 @@ export * from './inboxLabRequests';
 export * from './inboxPrescriptions';
 export * from './inboxLabResults';
 export * from './inboxMedicalCertificates';
+export * from './inboxReferralLetters';
 export * from './syncCursors';

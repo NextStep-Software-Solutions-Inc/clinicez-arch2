@@ -20,7 +20,8 @@ public sealed record PatientDataExportDto(
     IReadOnlyList<LabResultDto> LabResults,
     IReadOnlyList<MedicalCertificateDto> MedicalCertificates,
     IReadOnlyList<AccessGrantDto> Grants,
-    IReadOnlyList<AccessLogDto> AccessLog);
+    IReadOnlyList<AccessLogDto> AccessLog,
+    IReadOnlyList<ReferralLetterDto>? ReferralLetters = null);
 
 public sealed record ExportPatientDataQuery(Guid PatientId) : IRequest<PatientDataExportDto>;
 
@@ -62,6 +63,7 @@ public sealed class ExportPatientDataQueryHandler : IRequestHandler<ExportPatien
         var prescriptions = await _documents.GetPrescriptionsAsync(request.PatientId, cancellationToken);
         var reports = await _documents.GetLabReportsAsync(request.PatientId, cancellationToken);
         var certificates = await _documents.GetCertificatesAsync(request.PatientId, cancellationToken);
+        var referrals = await _documents.GetReferralLettersAsync(request.PatientId, cancellationToken);
         var grants = await _access.GetGrantsAsync(request.PatientId, cancellationToken);
         var (logs, _) = await _access.GetLogAsync(request.PatientId, null, 0, int.MaxValue, cancellationToken);
 
@@ -85,6 +87,7 @@ public sealed class ExportPatientDataQueryHandler : IRequestHandler<ExportPatien
             logs.Select(l => new AccessLogDto(
                 l.Id, l.GrantId,
                 facilityByGrant.TryGetValue(l.GrantId, out var facilityId) ? names.GetValueOrDefault(facilityId) : null,
-                l.Actor, l.Action, l.Detail, l.CreatedAt)).ToList());
+                l.Actor, l.Action, l.Detail, l.CreatedAt)).ToList(),
+            referrals.Select(PatientDocumentMapper.ToDto).ToList());
     }
 }

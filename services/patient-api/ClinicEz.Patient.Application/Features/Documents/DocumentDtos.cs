@@ -96,6 +96,26 @@ public sealed record MedicalCertificateDto(
     DateTime IssuedAt,
     DateTime UpdatedAt);
 
+public sealed record ReferralLetterDto(
+    Guid Id,
+    string ReferralNumber,
+    string IssuerName,
+    string ReferringDoctorName,
+    string ReferringDoctorPrcLicense,
+    string? ReferredToDoctor,
+    string ReferredToFacility,
+    string ReferredDepartment,
+    string Urgency,
+    string ReasonForReferral,
+    string ProvisionalDiagnosis,
+    string ClinicalSummary,
+    string? CurrentMedications,
+    string? AttachedDiagnostics,
+    string? VerificationUrl,
+    DateTime ReferralDate,
+    DateTime IssuedAt,
+    DateTime UpdatedAt);
+
 /// <summary>One page of the incremental pull: rows changed since the caller's cursor.</summary>
 public sealed record SyncChangesDto(
     string Cursor,
@@ -105,4 +125,5 @@ public sealed record SyncChangesDto(
     IReadOnlyList<LabResultDto> LabResults,
     IReadOnlyList<MedicalCertificateDto> MedicalCertificates,
     IReadOnlyList<AccessGrantDto> Grants,
-    IReadOnlyList<NotificationDto> Notifications);
+    IReadOnlyList<NotificationDto> Notifications,
+    IReadOnlyList<ReferralLetterDto>? ReferralLetters = null);

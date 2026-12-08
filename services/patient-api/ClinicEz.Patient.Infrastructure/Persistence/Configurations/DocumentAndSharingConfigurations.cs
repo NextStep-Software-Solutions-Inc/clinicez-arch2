@@ -165,6 +165,39 @@ public sealed class MedicalCertificateConfiguration : IEntityTypeConfiguration<M
     }
 }
 
+public sealed class ReferralLetterConfiguration : IEntityTypeConfiguration<ReferralLetter>
+{
+    public void Configure(EntityTypeBuilder<ReferralLetter> builder)
+    {
+        builder.HasKey(r => r.Id);
+        builder.ConfigureAudit();
+        builder.Property(r => r.ReferralNumber).HasMaxLength(60).IsRequired();
+        builder.Property(r => r.IssuerTenantId).HasMaxLength(100).IsRequired();
+        builder.Property(r => r.IssuerFacilityId).HasMaxLength(64).IsRequired();
+        builder.Property(r => r.IssuerName).HasMaxLength(200).IsRequired();
+        builder.Property(r => r.ReferringDoctorName).HasMaxLength(200).IsRequired();
+        builder.Property(r => r.ReferringDoctorPrcLicense).HasMaxLength(50).IsRequired();
+        builder.Property(r => r.ReferredToDoctor).HasMaxLength(200);
+        builder.Property(r => r.ReferredToFacility).HasMaxLength(200).IsRequired();
+        builder.Property(r => r.ReferredDepartment).HasMaxLength(150).IsRequired();
+        builder.Property(r => r.Urgency).HasMaxLength(30).IsRequired();
+        builder.Property(r => r.ReasonForReferral).HasMaxLength(1000).IsRequired();
+        builder.Property(r => r.ProvisionalDiagnosis).HasMaxLength(500).IsRequired();
+        builder.Property(r => r.ClinicalSummary).HasMaxLength(4000).IsRequired();
+        builder.Property(r => r.CurrentMedications).HasMaxLength(2000);
+        builder.Property(r => r.AttachedDiagnostics).HasMaxLength(2000);
+        builder.Property(r => r.VerificationToken).HasMaxLength(200);
+        builder.Property(r => r.VerificationUrl).HasMaxLength(500);
+
+        builder.HasOne(r => r.Patient)
+            .WithMany()
+            .HasForeignKey(r => r.PatientId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasIndex(r => new { r.PatientId, r.ReferralId }).IsUnique();
+    }
+}
+
 public sealed class PrescriptionDocumentConfiguration : IEntityTypeConfiguration<PrescriptionDocument>
 {
     public void Configure(EntityTypeBuilder<PrescriptionDocument> builder)

@@ -47,6 +47,7 @@ import {
   type InboxMedicalCertificate,
 } from '../../../db/schema/inboxMedicalCertificates';
 import { inboxPrescriptions, type InboxPrescription } from '../../../db/schema/inboxPrescriptions';
+import { inboxReferralLetters, type InboxReferralLetter } from '../../../db/schema/inboxReferralLetters';
 import { vitalSigns, type VitalSign } from '../../../db/schema/vitalSigns';
 import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useContentInsets } from '../../../hooks/useContentInsets';
@@ -80,7 +81,8 @@ type ClinicFilterId =
   | 'prescriptions'
   | 'results'
   | 'labRequests'
-  | 'certificates';
+  | 'certificates'
+  | 'referrals';
 
 function summarise(names: string[], emptyLabel: string): string {
   if (names.length === 0) return emptyLabel;
@@ -224,6 +226,7 @@ export default function RecordsScreen() {
   const [labResultList, setLabResultList] = useState<InboxLabResult[]>([]);
   const [labRequestList, setLabRequestList] = useState<InboxLabRequest[]>([]);
   const [certificateList, setCertificateList] = useState<InboxMedicalCertificate[]>([]);
+  const [referralList, setReferralList] = useState<InboxReferralLetter[]>([]);
   const [isLoadingClinic, setIsLoadingClinic] = useState(true);
   const [isRefreshingClinic, setIsRefreshingClinic] = useState(false);
 
@@ -350,7 +353,7 @@ export default function RecordsScreen() {
   const loadClinicDocuments = useCallback(async () => {
     if (!patientId) return;
     try {
-      const [consults, vitalsRows, rxs, labs, requests, certs] = await Promise.all([
+      const [consults, vitalsRows, rxs, labs, requests, certs, referrals] = await Promise.all([
         db
           .select()
           .from(consultations)
@@ -382,6 +385,11 @@ export default function RecordsScreen() {
           .from(inboxMedicalCertificates)
           .where(eq(inboxMedicalCertificates.patientId, patientId))
           .orderBy(desc(inboxMedicalCertificates.issuedAt)),
+        db
+          .select()
+          .from(inboxReferralLetters)
+          .where(eq(inboxReferralLetters.patientId, patientId))
+          .orderBy(desc(inboxReferralLetters.issuedAt)),
       ]);
 
       setConsultationList(consults);
@@ -390,6 +398,7 @@ export default function RecordsScreen() {
       setLabResultList(labs);
       setLabRequestList(requests);
       setCertificateList(certs);
+      setReferralList(referrals);
     } catch (e) {
       console.error('Failed to load clinic documents:', e);
     }
@@ -513,6 +522,23 @@ export default function RecordsScreen() {
     [certificateList, searchQuery],
   );
 
+  const filteredReferrals = useMemo(
+    () =>
+      referralList.filter((ref) =>
+        includesKeyword(
+          searchQuery,
+          ref.referralNumber,
+          ref.referredToFacility,
+          ref.referredDepartment,
+          ref.referredToDoctor,
+          ref.referringDoctorName,
+          ref.reasonForReferral,
+          ref.provisionalDiagnosis,
+        ),
+      ),
+    [referralList, searchQuery],
+  );
+
   const clinicFilterItems = useMemo<ReadonlyArray<FilterChipItem<ClinicFilterId>>>(
     () => [
       {
@@ -523,13 +549,15 @@ export default function RecordsScreen() {
           prescriptionList.length +
           labResultList.length +
           labRequestList.length +
-          certificateList.length,
+          certificateList.length +
+          referralList.length,
       },
       { key: 'visits', label: 'Visits & Care Summaries', count: consultationList.length },
       { key: 'prescriptions', label: 'Prescriptions', count: prescriptionList.length },
       { key: 'results', label: 'Lab & Imaging', count: labResultList.length },
       { key: 'labRequests', label: 'Lab Requests', count: labRequestList.length },
       { key: 'certificates', label: 'Certificates', count: certificateList.length },
+      { key: 'referrals', label: 'Referrals', count: referralList.length },
     ],
     [
       certificateList.length,
@@ -537,6 +565,7 @@ export default function RecordsScreen() {
       labRequestList.length,
       labResultList.length,
       prescriptionList.length,
+      referralList.length,
     ],
   );
 
@@ -550,13 +579,16 @@ export default function RecordsScreen() {
     clinicFilter === 'all' || clinicFilter === 'labRequests' ? filteredLabRequests : [];
   const visibleCertificates =
     clinicFilter === 'all' || clinicFilter === 'certificates' ? filteredCertificates : [];
+  const visibleReferrals =
+    clinicFilter === 'all' || clinicFilter === 'referrals' ? filteredReferrals : [];
 
   const visibleClinicCount =
     visibleConsultations.length +
     visiblePrescriptions.length +
     visibleLabResults.length +
     visibleLabRequests.length +
-    visibleCertificates.length;
+    visibleCertificates.length +
+    visibleReferrals.length;
 
   // Uploaded files filtered by category + keyword search
   const filteredUploads = useMemo(() => {
@@ -896,6 +928,49 @@ export default function RecordsScreen() {
                     navigation.navigate('Main', {
                       screen: 'MedicalCertificateDetailScreen',
                       params: { id: cert.id },
+                    })
+                  }
+                />
+              </MotionCardEnter>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      {visibleReferrals.length > 0 ? (
+        <View style={{ gap: spacing.sm }}>
+          <View style={styles.sectionHeaderRow}>
+            <ThemedText variant="h3" accessibilityRole="header" style={editorialType.sectionTitle}>
+              Referral Letters
+            </ThemedText>
+            <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+              {visibleReferrals.length}{' '}
+              {visibleReferrals.length === 1 ? 'Referral' : 'Referrals'}
+            </ThemedText>
+          </View>
+          <View>
+            {visibleReferrals.map((ref, idx) => (
+              <MotionCardEnter key={ref.id} index={clinicRenderIndex++}>
+                <DocumentRow
+                  title={ref.referredToFacility}
+                  subtitle={`${ref.referredDepartment} · ${ref.referralNumber}`}
+                  caption={`${ref.referringDoctorName} · ${format(ref.issuedAt, 'MMM d, yyyy')}`}
+                  chips={[
+                    {
+                      label: ref.urgency,
+                      tone:
+                        ref.urgency.toLowerCase() === 'emergent'
+                          ? 'danger'
+                          : ref.urgency.toLowerCase() === 'urgent'
+                            ? 'warning'
+                            : 'info',
+                    },
+                  ]}
+                  showDivider={idx < visibleReferrals.length - 1}
+                  onPress={() =>
+                    navigation.navigate('Main', {
+                      screen: 'ReferralLetterDetailScreen',
+                      params: { id: ref.id },
                     })
                   }
                 />

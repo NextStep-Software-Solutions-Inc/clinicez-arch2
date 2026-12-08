@@ -809,6 +809,48 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                 referral.SecurityDigest = security.ComputeDocumentDigest(
                     referral.TenantId, "REFERRAL", referral.ReferralNumber, referral.PatientId, prc, signedAt);
                 _referralRepository.Update(referral);
+
+                if (clinic != null)
+                {
+                    var verifyUrl = security.GenerateVerificationUrl(
+                        VerificationUrlResolver.Resolve(_configuration), "referral", referral.ReferralNumber, referral.SecurityDigest);
+
+                    await _documents.PublishAsync(new PatientDocumentDraft(
+                        referral.ClinicId,
+                        referral.PatientId,
+                        referral.Id,
+                        Interop.PatientDocumentKind.ReferralLetter,
+                        $"Referral letter {referral.ReferralNumber}",
+                        signedAt,
+                        Status: "Issued",
+                        VerificationToken: referral.ReferralNumber,
+                        VerificationUrl: verifyUrl,
+                        Body: new Interop.ReferralLetterIssuedPayload
+                        {
+                            ReferralId = referral.Id,
+                            ReferralNumber = referral.ReferralNumber,
+                            PatientId = referral.PatientId,
+                            PatientName = referral.PatientName,
+                            IssuerTenantId = clinic.TenantId,
+                            IssuerFacilityId = clinic.ClinicId.ToString(),
+                            IssuerName = clinic.Name,
+                            ReferringDoctorName = referral.ReferringDoctorName,
+                            ReferringDoctorPrcLicense = prc,
+                            ReferredToDoctor = referral.ReferredToDoctor,
+                            ReferredToFacility = referral.ReferredToFacility,
+                            ReferredDepartment = referral.ReferredDepartment,
+                            Urgency = referral.Urgency,
+                            ReasonForReferral = referral.ReasonForReferral,
+                            ProvisionalDiagnosis = referral.ProvisionalDiagnosis,
+                            ClinicalSummary = referral.ClinicalSummary,
+                            CurrentMedications = referral.CurrentMedications,
+                            AttachedDiagnostics = referral.AttachedDiagnostics,
+                            ReferralDate = referral.ReferralDate.ToDateTime(TimeOnly.MinValue),
+                            IssuedAtUtc = signedAt,
+                            VerificationToken = referral.ReferralNumber,
+                            VerificationUrl = verifyUrl
+                        }), cancellationToken);
+                }
             }
         }
 

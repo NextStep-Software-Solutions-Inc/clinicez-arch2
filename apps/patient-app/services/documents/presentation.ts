@@ -279,6 +279,11 @@ const DOCUMENT_ROUTES: Record<string, DocumentRoute> = {
     label: 'View certificate',
     icon: 'document',
   },
+  referralLetter: {
+    screen: 'ReferralLetterDetailScreen',
+    label: 'View referral',
+    icon: 'document',
+  },
 };
 
 /** Maps a document notification payload `{ kind }` to the screen that shows it; null for other kinds. */

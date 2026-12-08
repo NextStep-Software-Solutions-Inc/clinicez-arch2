@@ -26,9 +26,12 @@ public sealed class PatientDocumentPublisher : IPatientDocumentPublisher
         var address = await _addresses.ResolveAsync(draft.ClinicId, draft.ClinicPatientId, ct);
         if (address == null) return false;
 
-        object? normalizedBody = draft.Body is MedicalCertificateIssuedPayload medCert
-            ? medCert with { PatientId = address.SyncPatientId }
-            : draft.Body;
+        object? normalizedBody = draft.Body switch
+        {
+            MedicalCertificateIssuedPayload medCert => medCert with { PatientId = address.SyncPatientId },
+            ReferralLetterIssuedPayload referral => referral with { PatientId = address.SyncPatientId },
+            _ => draft.Body
+        };
 
         var payload = new PatientDocumentIssuedPayload
         {
