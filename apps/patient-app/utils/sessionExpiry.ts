@@ -3,6 +3,38 @@
  * useNavState, RootStackWeb, and unit tests.
  */
 
+export interface ProfileBackgroundFetchParams {
+  internalPatientId: string | null | undefined;
+  isClerkLoaded: boolean;
+  isClerkSignedIn: boolean;
+  isSessionExpired: boolean;
+  hasBackgroundFetched: boolean;
+  inFlight: boolean;
+}
+
+/**
+ * Gates ProfileScreenWeb's one-time background sync until Clerk has finished
+ * loading and an active session is established, avoiding premature latching
+ * during cold boot while `isClerkLoaded === false`.
+ */
+export function canStartProfileBackgroundFetch({
+  internalPatientId,
+  isClerkLoaded,
+  isClerkSignedIn,
+  isSessionExpired,
+  hasBackgroundFetched,
+  inFlight,
+}: ProfileBackgroundFetchParams): boolean {
+  return Boolean(
+    internalPatientId &&
+      isClerkLoaded &&
+      isClerkSignedIn &&
+      !isSessionExpired &&
+      !hasBackgroundFetched &&
+      !inFlight,
+  );
+}
+
 export interface SessionExpiryParams {
   isOnline: boolean;
   isClerkLoaded: boolean;

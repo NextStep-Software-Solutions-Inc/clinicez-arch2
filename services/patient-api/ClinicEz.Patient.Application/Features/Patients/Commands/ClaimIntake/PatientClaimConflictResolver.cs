@@ -60,15 +60,17 @@ public sealed class PatientClaimConflictResolver : IPatientClaimConflictResolver
 
         if (namesMatch && dobMatches)
         {
-            var isDifferentEmail = !string.IsNullOrWhiteSpace(claims.Email) &&
-                                  !string.Equals(claimant.Email?.Trim(), claims.Email.Trim(), StringComparison.OrdinalIgnoreCase);
+            var isDifferentEmail = !string.IsNullOrWhiteSpace(claimant.Email) &&
+                                  !string.IsNullOrWhiteSpace(claims.Email) &&
+                                  !string.Equals(claimant.Email.Trim(), claims.Email.Trim(), StringComparison.OrdinalIgnoreCase);
 
             return new ClaimConflictResult(
                 ClaimConflictOutcome.ExistingSelf,
                 "Self",
                 isDifferentEmail
                     ? "Alternate email linking: Matching name and birthdate linked to personal account without duplicate patient record."
-                    : "Verified self intake claim matching authenticated profile.");
+                    : "Verified self intake claim matching authenticated profile.",
+                RequiresAlternateEmailConfirmation: isDifferentEmail);
         }
 
         // ── Rule 3: Medical Privacy Guardrail (RA 10173) ──────────────────────────

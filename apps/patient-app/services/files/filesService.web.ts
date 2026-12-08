@@ -229,6 +229,17 @@ export async function preparePreviewFile(
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const targetDb = options?.db ?? require('@db/index').db;
     await targetDb.update(filesMetadata).set({ localPath: localKey, isCached: true }).where(eq(filesMetadata.id, file.id));
+    if (options?.flushSnapshot) {
+      await options.flushSnapshot();
+    } else {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const dbModule = require('@db/index');
+        await dbModule.flushDatabaseSnapshot?.();
+      } catch {
+        // Ignored in non-web test runners without @db/index
+      }
+    }
     uri = await storage.getBlobUri(localKey, mimeType);
   }
 

@@ -382,7 +382,7 @@ describe('Issue #152: Government & Insurance IDs Persistence, API Contract & Hyd
       updatedAt: now,
     });
 
-    // Case A: server returns PhilHealth with null category and omits SSS/TIN/PWD/HMO
+    // Case A: server returns PhilHealth with null category and omits SSS/TIN/PWD/HMO -> server-authoritative clears apply when no local pending edit exists
     await hydrateFullRecord(
       makeFullRecordPayload(PATIENT_ID, [
         {
@@ -404,16 +404,16 @@ describe('Issue #152: Government & Insurance IDs Persistence, API Contract & Hyd
       .where(eq(schema.patientGovernmentIds.patientId, PATIENT_ID));
 
     expect(afterPartial.philhealthId).toBe('12-345678901-2');
-    expect(afterPartial.philhealthCategory).toBe('MM');
-    expect(afterPartial.sssNumber).toBe('34-1234567-8');
-    expect(afterPartial.tin).toBe('123-456-789-000');
-    expect(afterPartial.hmoProvider).toBe('Maxicare');
-    expect(afterPartial.hmoPolicyNumber).toBe('HMO-999');
-    expect(afterPartial.hmoPlanType).toBe('Family');
-    expect(afterPartial.pwdIdNumber).toBe(sampleDisabilityCardNumber);
-    expect(JSON.parse(afterPartial.serverId!).SSS).toEqual(existingServerMap.SSS);
+    expect(afterPartial.philhealthCategory).toBeNull();
+    expect(afterPartial.sssNumber).toBeNull();
+    expect(afterPartial.tin).toBeNull();
+    expect(afterPartial.hmoProvider).toBeNull();
+    expect(afterPartial.hmoPolicyNumber).toBeNull();
+    expect(afterPartial.hmoPlanType).toBeNull();
+    expect(afterPartial.pwdIdNumber).toBeNull();
+    expect(JSON.parse(afterPartial.serverId!).SSS).toBeUndefined();
 
-    // Case B: server returns empty governmentIds [] — must not wipe existing local row
+    // Case B: server returns empty governmentIds [] — clears existing row cleanly when no pending edit exists
     await hydrateFullRecord(makeFullRecordPayload(PATIENT_ID, []));
 
     const [afterEmpty] = await rawDb
@@ -421,12 +421,12 @@ describe('Issue #152: Government & Insurance IDs Persistence, API Contract & Hyd
       .from(schema.patientGovernmentIds)
       .where(eq(schema.patientGovernmentIds.patientId, PATIENT_ID));
 
-    expect(afterEmpty.philhealthId).toBe('12-345678901-2');
-    expect(afterEmpty.philhealthCategory).toBe('MM');
-    expect(afterEmpty.sssNumber).toBe('34-1234567-8');
-    expect(afterEmpty.tin).toBe('123-456-789-000');
+    expect(afterEmpty.philhealthId).toBeNull();
+    expect(afterEmpty.philhealthCategory).toBeNull();
+    expect(afterEmpty.sssNumber).toBeNull();
+    expect(afterEmpty.tin).toBeNull();
 
-    // Case C: server returns updated PhilHealth PIN + DD + sponsor details
+    // Case C: server returns updated PhilHealth PIN + DD + sponsor details + HMO + PWD metadata
     await hydrateFullRecord(
       makeFullRecordPayload(PATIENT_ID, [
         {
@@ -442,6 +442,27 @@ describe('Issue #152: Government & Insurance IDs Persistence, API Contract & Hyd
           sponsorSuffix: 'Jr.',
           sponsorDob: '1980-05-15',
           sponsorRelationship: 'S',
+          issuedAt: null,
+          expiresAt: null,
+          updatedAt: now.toISOString(),
+        },
+        {
+          id: 'srv-hmo-1',
+          clientId: 'cli-hmo-1',
+          idType: 'HMO',
+          idNumber: 'HMO-999',
+          hmoProvider: 'Maxicare',
+          hmoPlanType: 'Family',
+          issuedAt: '2026-01-01',
+          expiresAt: '2026-12-31',
+          updatedAt: now.toISOString(),
+        },
+        {
+          id: 'srv-pwd-1',
+          clientId: 'cli-pwd-1',
+          idType: 'PWD',
+          idNumber: sampleDisabilityCardNumber,
+          disabilityType: 'Physical',
           issuedAt: null,
           expiresAt: null,
           updatedAt: now.toISOString(),
@@ -464,6 +485,13 @@ describe('Issue #152: Government & Insurance IDs Persistence, API Contract & Hyd
     expect(afterUpdate.sponsorDob).toBe('1980-05-15');
     expect(afterUpdate.sponsorRelationship).toBe('S');
     expect(afterUpdate.hmoProvider).toBe('Maxicare');
+    expect(afterUpdate.hmoPolicyNumber).toBe('HMO-999');
+    expect(afterUpdate.hmoPlanType).toBe('Family');
+    expect(afterUpdate.hmoCoverageStart).toBe('2026-01-01');
+    expect(afterUpdate.hmoCoverageEnd).toBe('2026-12-31');
+    expect(afterUpdate.isPwd).toBe(true);
+    expect(afterUpdate.pwdIdNumber).toBe(sampleDisabilityCardNumber);
+    expect(afterUpdate.disabilityType).toBe('Physical');
   });
 
   test('hydrateFullRecord skips empty placeholder insert when no local or server IDs exist and honors pending syncQueue items', async () => {

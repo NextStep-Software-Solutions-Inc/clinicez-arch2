@@ -101,6 +101,7 @@ public sealed class PatientRepository : BaseRepository<Patient>, IPatientReposit
             .Include(p => p.DentalVision)
             .Include(p => p.MentalHealthProfile)
             .Include(p => p.NcdQuestionnaire)
+            .Include(p => p.VitalSigns)
             .FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
 
     public async Task<IReadOnlyList<VitalSigns>> GetRecentVitalsAsync(Guid patientId, int take, CancellationToken cancellationToken = default)

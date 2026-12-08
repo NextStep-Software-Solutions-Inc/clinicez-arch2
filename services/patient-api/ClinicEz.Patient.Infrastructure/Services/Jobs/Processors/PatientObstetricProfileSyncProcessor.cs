@@ -76,7 +76,7 @@ internal sealed class PatientObstetricProfileSyncProcessor
         e.Para = p.Para;
         e.AbortusCount = p.Abortion;
         e.LivingChildren = p.LivingChildren;
-        e.LastMenstrualPeriod = ParseDate(p.Lmp) ?? e.LastMenstrualPeriod;
+        e.LastMenstrualPeriod = ParseDate(p.Lmp);
         e.MenstrualCycleLengthDays = p.CycleLength;
         e.HasDysmenorrhea = !string.IsNullOrWhiteSpace(p.DysmenorrheaSeverity)
                             && !string.Equals(p.DysmenorrheaSeverity.Trim(), "None", StringComparison.OrdinalIgnoreCase);
@@ -99,12 +99,21 @@ internal sealed class PatientObstetricProfileSyncProcessor
         var parts = new List<string>();
         if (p.AgeAtMenarche.HasValue) parts.Add($"Age at menarche: {p.AgeAtMenarche.Value}");
         if (p.CycleDuration.HasValue) parts.Add($"Cycle duration: {p.CycleDuration.Value}");
+        if (!string.IsNullOrWhiteSpace(p.Regularity)) parts.Add($"Regularity: {p.Regularity.Trim()}");
         if (p.AgeAtMenopause.HasValue) parts.Add($"Age at menopause: {p.AgeAtMenopause.Value}");
         if (!string.IsNullOrWhiteSpace(p.DysmenorrheaSeverity)) parts.Add($"Dysmenorrhea: {p.DysmenorrheaSeverity.Trim()}");
         if (!string.IsNullOrWhiteSpace(p.MenopausalStatus)) parts.Add($"Menopausal: {p.MenopausalStatus.Trim()}");
-        if (!string.IsNullOrWhiteSpace(p.DeliveryType)) parts.Add($"Delivery type: {p.DeliveryType.Trim()}");
-        if (p.PregnancyInducedHypertension == true) parts.Add("PIH: Yes");
+        if (p.PadsPerDay.HasValue) parts.Add($"Pads per day: {p.PadsPerDay.Value}");
+        if (p.AgeAtOnsetSexualActivity.HasValue) parts.Add($"Sexual activity onset: {p.AgeAtOnsetSexualActivity.Value}");
         if (!string.IsNullOrWhiteSpace(p.CurrentContraceptiveMethod)) parts.Add($"Contraceptive: {p.CurrentContraceptiveMethod.Trim()}");
+        if (p.DeliveryCnt.HasValue) parts.Add($"Deliveries: {p.DeliveryCnt.Value}");
+        if (!string.IsNullOrWhiteSpace(p.DeliveryType)) parts.Add($"Delivery type: {p.DeliveryType.Trim()}");
+        if (p.FullTermDeliveries.HasValue) parts.Add($"Full term: {p.FullTermDeliveries.Value}");
+        if (p.PrematureDeliveries.HasValue) parts.Add($"Premature: {p.PrematureDeliveries.Value}");
+        if (p.PregnancyInducedHypertension.HasValue) parts.Add(p.PregnancyInducedHypertension.Value ? "PIH: Yes" : "PIH: No");
+        if (p.OnFamilyPlanning.HasValue) parts.Add(p.OnFamilyPlanning.Value ? "Family planning: Yes" : "Family planning: No");
+        if (!p.MenstruationApplicable) parts.Add("Menstruation applicable: No");
+        if (!p.PregnancyApplicable) parts.Add("Pregnancy applicable: No");
         return parts.Count > 0 ? string.Join("; ", parts) : null;
     }
 

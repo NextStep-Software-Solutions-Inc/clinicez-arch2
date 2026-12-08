@@ -570,9 +570,22 @@ export default function JoinClient({
         expiresAt: result.expiresAt || result.data?.expiresAt || "48h",
         email: payload.email,
         firstName: payload.firstName,
+        middleName: payload.middleName,
         lastName: payload.lastName,
+        suffix: payload.suffix,
         dateOfBirth: payload.dateOfBirth,
+        sex: payload.sex,
+        civilStatus: payload.civilStatus,
+        contactNumber: payload.contactNumber,
+        philHealthPin: payload.philHealthPin,
+        philhealthCategory: payload.memberType,
         memberType: payload.memberType,
+        principalMemberPin: payload.principalMemberPin,
+        principalFullName: payload.principalFullName,
+        principalRelationship: payload.principalRelationship,
+        principalDateOfBirth: payload.principalDateOfBirth,
+        allergies: payload.allergies,
+        addresses: payload.addresses,
       };
 
       setConfirmedPass(extendedPass);

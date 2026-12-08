@@ -428,6 +428,10 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
                         .HasColumnType("text")
                         .HasColumnName("required_share_fields_json");
 
+                    b.Property<string>("Slug")
+                        .HasColumnType("text")
+                        .HasColumnName("slug");
+
                     b.Property<string>("SpecialtiesJson")
                         .IsRequired()
                         .HasColumnType("text")
@@ -4194,9 +4198,24 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
                         .HasColumnType("text")
                         .HasColumnName("deleted_by");
 
+                    b.Property<string>("DisabilityType")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("disability_type");
+
                     b.Property<DateOnly?>("ExpiresAt")
                         .HasColumnType("date")
                         .HasColumnName("expires_at");
+
+                    b.Property<string>("HmoPlanType")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("hmo_plan_type");
+
+                    b.Property<string>("HmoProvider")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("hmo_provider");
 
                     b.Property<string>("IdNumber")
                         .IsRequired()

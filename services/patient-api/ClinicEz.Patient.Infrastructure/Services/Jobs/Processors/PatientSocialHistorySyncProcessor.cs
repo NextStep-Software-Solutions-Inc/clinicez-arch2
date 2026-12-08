@@ -88,21 +88,21 @@ internal sealed class PatientSocialHistorySyncProcessor
 
     protected override void ApplyUpdate(PatientSocialHistory e, SocialHistoryPayload p)
     {
-        e.SmokingStatus = ParseSmokingStatus(p.TobaccoStatus ?? p.SmokingStatus) ?? e.SmokingStatus;
+        e.SmokingStatus = ParseSmokingStatus(p.TobaccoStatus ?? p.SmokingStatus);
         e.CigsPerDay = p.CigsPerDay; e.PackYears = p.PackYears;
-        e.QuitDate = DateOnly.TryParse(p.QuitDate, out var qd) ? qd : e.QuitDate;
+        e.QuitDate = DateOnly.TryParse(p.QuitDate, out var qd) ? qd : null;
         e.OtherTobaccoProducts = p.OtherTobaccoProducts;
-        e.AlcoholUse = ParseAlcoholUse(p.AlcoholUseLevel ?? p.AlcoholUse) ?? e.AlcoholUse;
+        e.AlcoholUse = ParseAlcoholUse(p.AlcoholUseLevel ?? p.AlcoholUse);
         e.AlcoholType = p.AlcoholType;
         e.AlcoholFrequencyDaysPerWeek = p.AlcoholFrequencyDaysPerWeek;
         e.AlcoholQuantityPerOccasion = p.AlcoholQuantityPerOccasion;
-        e.UsesSubstances = p.SubstanceUse ?? p.UsesSubstances ?? e.UsesSubstances;
+        e.UsesSubstances = p.SubstanceUse ?? p.UsesSubstances ?? false;
         e.SubstanceName = p.SubstanceName; e.SubstanceRoute = p.SubstanceRoute; e.SubstanceFrequency = p.SubstanceFrequency;
-        e.ActivityLevel = ParseActivityLevel(p.ActivityLevel) ?? e.ActivityLevel;
+        e.ActivityLevel = ParseActivityLevel(p.ActivityLevel);
         e.ExerciseType = p.ExerciseType; e.ExerciseFrequencyDaysPerWeek = p.ExerciseFrequencyDaysPerWeek;
         e.DietPattern = p.DietPattern; e.FoodRestrictions = p.FoodRestrictions;
         e.SleepAvgHours = p.SleepAvgHours;
-        e.SleepQuality = ParseSleepQuality(p.SleepQuality) ?? e.SleepQuality;
+        e.SleepQuality = ParseSleepQuality(p.SleepQuality);
         e.IsSexuallyActive = p.IsSexuallyActive; e.WaterIntake = p.WaterIntake;
         e.OccupationalHazards = BuildExtendedNotes(p);
     }

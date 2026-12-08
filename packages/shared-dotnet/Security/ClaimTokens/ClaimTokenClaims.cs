@@ -17,6 +17,7 @@ public sealed record ClaimTokenClaims
     public string? MemberType { get; init; }
     public DateTime IssuedAtUtc { get; init; }
     public DateTime ExpiresAtUtc { get; init; }
+    public Guid? FacilityId { get; init; }
 
     public ClaimTokenClaims(
         Guid joinRequestId,
@@ -27,7 +28,8 @@ public sealed record ClaimTokenClaims
         string lastName,
         DateOnly dateOfBirth,
         string? memberType,
-        DateTime expiresAtUtc)
+        DateTime expiresAtUtc,
+        Guid? facilityId = null)
     {
         JoinRequestId = joinRequestId;
         TenantSlug = tenantSlug;
@@ -39,6 +41,7 @@ public sealed record ClaimTokenClaims
         MemberType = memberType;
         IssuedAtUtc = DateTime.UtcNow;
         ExpiresAtUtc = expiresAtUtc;
+        FacilityId = facilityId;
     }
 
     public ClaimTokenClaims(
@@ -51,7 +54,8 @@ public sealed record ClaimTokenClaims
         DateOnly dateOfBirth,
         string? memberType,
         DateTime issuedAtUtc,
-        DateTime expiresAtUtc)
+        DateTime expiresAtUtc,
+        Guid? facilityId = null)
     {
         JoinRequestId = joinRequestId;
         TenantSlug = tenantSlug;
@@ -63,5 +67,6 @@ public sealed record ClaimTokenClaims
         MemberType = memberType;
         IssuedAtUtc = issuedAtUtc;
         ExpiresAtUtc = expiresAtUtc;
+        FacilityId = facilityId;
     }
 }

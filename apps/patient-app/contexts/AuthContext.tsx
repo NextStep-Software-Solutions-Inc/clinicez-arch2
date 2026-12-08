@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useState, useEffect, useRef, ReactNode } from 'react';
-import { AppState, AppStateStatus, Platform } from 'react-native';
+import { AppState, AppStateStatus, DeviceEventEmitter, Platform } from 'react-native';
 import { useAuth as useClerkAuth, useClerk, useUser } from '@clerk/expo';
 import * as Crypto from 'expo-crypto';
 import CryptoJS from 'crypto-js';
@@ -310,6 +310,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             }
 
             if (reauthPatient?.id && reauthPatient.id === storedId && storedBootstrap === 'true') {
+              await upsertPatientSummary(reauthPatient, userId);
+              if (cancelled) return;
+              DeviceEventEmitter.emit('profile-synced', { patientId: storedId, timestamp: Date.now() });
               setInternalPatientId(storedId);
               setIsInitialized(true);
               setIsReauthenticating(false);
@@ -342,6 +345,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   if (patient?.id && patient.id === storedId) {
                     await upsertPatientSummary(patient, userId);
                     if (cancelled) return;
+                    DeviceEventEmitter.emit('profile-synced', { patientId: storedId, timestamp: Date.now() });
                     pullDocumentChanges(storedId, getTokenRef.current).catch((err) =>
                       console.warn('[AuthContext] Background document pull failed:', err)
                     );

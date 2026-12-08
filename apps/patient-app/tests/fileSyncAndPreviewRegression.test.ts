@@ -844,4 +844,142 @@ describe('File Sync, Backend Document Types Reconciliation, and Reopen Preview R
     expect(uploadSrc).toContain("tabBarStyle: { display: 'none' }");
     expect(consentSrc).toContain("tabBarStyle: { display: 'none' }");
   });
+
+  test('Issue #376: downloadBlobWithAuthRetry retries once with skipCache when initial getToken() returns null or blank', async () => {
+    const tokenCalls: Array<{ skipCache?: boolean } | undefined> = [];
+    const tokensUsed: Array<string | null> = [];
+    const uri = await downloadBlobWithAuthRetry({
+      blobKey: 'pat-1/records/transient.pdf',
+      remoteUrl: 'https://patient-api.dev.clinicez.net/api/v1/patients/pat-1/records/transient/stream',
+      getToken: async (options) => {
+        tokenCalls.push(options);
+        return options?.skipCache ? 'fresh-after-null-jwt' : null;
+      },
+      storage: {
+        async downloadAndSaveBlob(blobKey: string, _url: string, token: string | null) {
+          tokensUsed.push(token);
+          return `file:///sandbox/${blobKey}`;
+        },
+      },
+    });
+
+    expect(uri).toBe('file:///sandbox/pat-1/records/transient.pdf');
+    expect(tokenCalls).toEqual([undefined, { skipCache: true }]);
+    expect(tokensUsed).toEqual(['fresh-after-null-jwt']);
+
+    let doubleNullCalls = 0;
+    let downloadCalled = false;
+    await expect(
+      downloadBlobWithAuthRetry({
+        blobKey: 'pat-1/records/still-null.pdf',
+        remoteUrl: 'https://patient-api.dev.clinicez.net/api/v1/patients/pat-1/records/still-null/stream',
+        getToken: async (options) => {
+          doubleNullCalls += 1;
+          return options?.skipCache ? '   ' : null;
+        },
+        storage: {
+          async downloadAndSaveBlob(blobKey: string) {
+            downloadCalled = true;
+            return blobKey;
+          },
+        },
+      })
+    ).rejects.toThrow(/expired|sign in/i);
+    expect(doubleNullCalls).toBe(2);
+    expect(downloadCalled).toBe(false);
+  });
+
+  test('Issue #376: preparePreviewFile flushes SQLite snapshot on cache miss and skips flush on cache hit', async () => {
+    const { db, sqlite } = createFullSyncTestDb();
+    const originalCreateObjectUrl = URL.createObjectURL;
+    const originalRevokeObjectUrl = URL.revokeObjectURL;
+    let urlCounter = 0;
+    URL.createObjectURL = (() => `blob:https://my.dev.clinicez.net/flush-ok-${++urlCounter}`) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
+    try {
+      const patientId = 'pat-376-flush';
+      const fileId = 'rec-376-flush';
+      const now = new Date();
+      await db.insert(filesMetadata).values({
+        id: fileId,
+        patientId,
+        documentTypeId: DOCUMENT_TYPE_IDS.labResult,
+        name: 'cbc-result.pdf',
+        type: 'pdf',
+        mimeType: 'application/pdf',
+        extension: 'pdf',
+        sizeBytes: 256,
+        isCached: false,
+        syncStatus: 'synced',
+        serverId: fileId,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = (async () =>
+        new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/pdf' },
+        })) as unknown as typeof fetch;
+
+      let flushCount = 0;
+      try {
+        const prepared = await preparePreviewFile(
+          patientId,
+          fileId,
+          async () => 'jwt-valid',
+          {
+            db,
+            blobStorage: webBlobStorage,
+            flushSnapshot: async () => {
+              flushCount += 1;
+            },
+          }
+        );
+        expect(prepared.uri).toBeTruthy();
+        expect(flushCount).toBe(1);
+
+        const row = await db.select().from(filesMetadata).where(eq(filesMetadata.id, fileId));
+        expect(row[0]?.isCached).toBe(true);
+        expect(row[0]?.localPath).toBe(`${patientId}/records/${fileId}.pdf`);
+
+        const cachedPrepared = await preparePreviewFile(
+          patientId,
+          fileId,
+          async () => 'jwt-valid',
+          {
+            db,
+            blobStorage: webBlobStorage,
+            flushSnapshot: async () => {
+              flushCount += 1;
+            },
+          }
+        );
+        expect(cachedPrepared.uri).toBeTruthy();
+        expect(flushCount).toBe(1);
+        revokePreviewUri(fileId, prepared.uri);
+        revokePreviewUri(fileId, cachedPrepared.uri);
+      } finally {
+        globalThis.fetch = originalFetch;
+        await cleanupPreviewCache(patientId, { blobStorage: webBlobStorage });
+      }
+    } finally {
+      URL.createObjectURL = originalCreateObjectUrl;
+      URL.revokeObjectURL = originalRevokeObjectUrl;
+      sqlite.close();
+    }
+  });
+
+  test('Issue #376: FileViewerScreenWeb includes isSignedIn in loadPreview deps and offers Sign in CTA on expired session', () => {
+    const appRoot = path.resolve(import.meta.dir, '..');
+    const webViewer = fs.readFileSync(path.join(appRoot, 'navigation/screens/files/FileViewer.screen.web.tsx'), 'utf8').replace(/\r\n/g, '\n');
+
+    expect(webViewer).toMatch(/useClerkAuth\(\)[\s\S]*isSignedIn/);
+    expect(webViewer).toMatch(/useAuth\(\)/);
+    expect(webViewer).toMatch(/loadPreview\s*=\s*useCallback[\s\S]*\[fileId,\s*isLoaded,\s*isSignedIn,\s*patientId\]/);
+    expect(webViewer).toContain('isSessionExpired');
+    expect(webViewer).toContain('startReauth');
+    expect(webViewer).toContain('label="Sign in"');
+  });
 });

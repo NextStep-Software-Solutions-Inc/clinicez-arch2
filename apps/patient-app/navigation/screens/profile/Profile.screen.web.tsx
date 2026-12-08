@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { DeviceEventEmitter, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import NetInfo from '@react-native-community/netinfo';
 import { db } from '@db/index';
@@ -22,6 +22,7 @@ import {
   consultations,
   prescriptions,
   labResults,
+  inboxLabResults,
   imagingResults,
   vaccinationsAdministered,
   clinicalAssessments,
@@ -42,6 +43,7 @@ import { loadPatientSex, type PatientSexLookupResult } from 'services/profile/pa
 import { useProfileSync } from 'hooks/useProfileSync';
 import { dialog } from '@utils/dialog';
 import { pluralizeCount as plural } from '@utils/pluralize';
+import { canStartProfileBackgroundFetch } from '../../../utils/sessionExpiry';
 
 type Counts = {
   addresses: number;
@@ -92,7 +94,7 @@ async function loadCounts(patientId: string): Promise<Counts> {
     addressCount, emergencyCount, providerCount, allergyCount, medicationCount,
     surgeryCount, illnessCount, chronicCount, disabilityCount, immunizationCount,
     familyCount, travelCount, pregnancyCount,
-    vitalSignRows, telemetryRows, labResultCount, physicalExamCount,
+    vitalSignRows, telemetryRows, labResultCount, inboxLabResultCount, physicalExamCount,
     clinicalAssessmentCount, ncdCount,
   ] = await Promise.all([
     db.select({ c: count() }).from(patientAddresses).where(and(eq(patientAddresses.patientId, patientId), isNull(patientAddresses.deletedAt))),
@@ -111,6 +113,7 @@ async function loadCounts(patientId: string): Promise<Counts> {
     db.select().from(vitalSigns).where(eq(vitalSigns.patientId, patientId)),
     db.select().from(patientVitalTelemetry).where(eq(patientVitalTelemetry.patientId, patientId)),
     db.select({ c: count() }).from(labResults).where(eq(labResults.patientId, patientId)),
+    db.select({ c: count() }).from(inboxLabResults).where(eq(inboxLabResults.patientId, patientId)),
     db.select({ c: count() }).from(patientPhysicalExamProfile).where(eq(patientPhysicalExamProfile.patientId, patientId)),
     db.select({ c: count() }).from(clinicalAssessments).where(eq(clinicalAssessments.patientId, patientId)),
     db.select({ c: count() }).from(patientNcdQuestionnaire).where(eq(patientNcdQuestionnaire.patientId, patientId)),
@@ -136,7 +139,7 @@ async function loadCounts(patientId: string): Promise<Counts> {
     travel: travelCount[0]?.c ?? 0,
     pregnancies: pregnancyCount[0]?.c ?? 0,
     vitalSigns: mergedVitalsCount,
-    labResults: labResultCount[0]?.c ?? 0,
+    labResults: (labResultCount[0]?.c ?? 0) + (inboxLabResultCount[0]?.c ?? 0),
     physicalExams: physicalExamCount[0]?.c ?? 0,
     clinicalAssessments: clinicalAssessmentCount[0]?.c ?? 0,
     ncdQuestionnaire: ncdCount[0]?.c ?? 0,
@@ -145,7 +148,14 @@ async function loadCounts(patientId: string): Promise<Counts> {
 
 export default function ProfileScreenWeb() {
   const navigation = useNavigation<any>();
-  const { internalPatientId, getToken, isSessionExpired, startReauth } = useAuth();
+  const {
+    internalPatientId,
+    getToken,
+    isClerkLoaded,
+    isClerkSignedIn,
+    isSessionExpired,
+    startReauth,
+  } = useAuth();
   const { showOfflineAlert } = useOfflineAlert();
   const { colors, spacing, sizes } = useAppTheme();
   const layout = useScreenLayout();
@@ -154,6 +164,7 @@ export default function ProfileScreenWeb() {
   const [patientSex, setPatientSex] = useState<PatientSexLookupResult>({ sex: null, loaded: false });
   const [isRefreshing, setIsRefreshing] = useState(false);
   const hasBackgroundFetchedRef = useRef(false);
+  const inFlightBackgroundFetchRef = useRef(false);
   const loadSeqRef = useRef(0);
 
   const reloadProfileData = useCallback(() => {
@@ -173,33 +184,62 @@ export default function ProfileScreenWeb() {
   }, [internalPatientId]);
 
   const fetchAndHydrateFullRecord = useCallback(async (): Promise<boolean> => {
-    if (!internalPatientId || isSessionExpired) return false;
+    if (!internalPatientId || !isClerkLoaded || !isClerkSignedIn || isSessionExpired) return false;
     const res = await syncFullProfile(internalPatientId, getToken);
     return res.success;
-  }, [internalPatientId, getToken, isSessionExpired]);
+  }, [internalPatientId, getToken, isClerkLoaded, isClerkSignedIn, isSessionExpired]);
 
   useProfileSync(reloadProfileData);
 
   useEffect(() => {
-    if (isSessionExpired) {
+    const sub = DeviceEventEmitter.addListener('documents-synced', () => {
+      reloadProfileData();
+    });
+    return () => sub.remove();
+  }, [reloadProfileData]);
+
+  useEffect(() => {
+    if (isSessionExpired || !internalPatientId) {
       hasBackgroundFetchedRef.current = false;
     }
-  }, [isSessionExpired]);
+  }, [isSessionExpired, internalPatientId]);
 
   useEffect(() => {
     reloadProfileData();
-    if (!isSessionExpired && !hasBackgroundFetchedRef.current) {
-      hasBackgroundFetchedRef.current = true;
+    if (
+      canStartProfileBackgroundFetch({
+        internalPatientId,
+        isClerkLoaded,
+        isClerkSignedIn,
+        isSessionExpired,
+        hasBackgroundFetched: hasBackgroundFetchedRef.current,
+        inFlight: inFlightBackgroundFetchRef.current,
+      })
+    ) {
+      inFlightBackgroundFetchRef.current = true;
       NetInfo.fetch()
         .then(async (state) => {
           if (state.isConnected) {
             const ok = await fetchAndHydrateFullRecord();
-            if (ok) reloadProfileData();
+            if (ok) {
+              hasBackgroundFetchedRef.current = true;
+              reloadProfileData();
+            }
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          inFlightBackgroundFetchRef.current = false;
+        });
     }
-  }, [fetchAndHydrateFullRecord, isSessionExpired, reloadProfileData]);
+  }, [
+    fetchAndHydrateFullRecord,
+    internalPatientId,
+    isClerkLoaded,
+    isClerkSignedIn,
+    isSessionExpired,
+    reloadProfileData,
+  ]);
 
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);

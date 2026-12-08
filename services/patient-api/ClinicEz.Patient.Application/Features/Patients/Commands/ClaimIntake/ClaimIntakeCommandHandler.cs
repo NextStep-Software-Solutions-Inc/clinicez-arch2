@@ -4,7 +4,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.Extensions.Logging;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
+using ClinicEz.Shared.Interop;
+using ClinicEz.Shared.Interop.Contracts;
 using ClinicEz.Shared.Security.ClaimTokens;
 using ClinicEz.Patient.Application.Common.DTOs;
 using ClinicEz.Patient.Application.Common.Exceptions;
@@ -23,6 +26,7 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
     private readonly IPatientClaimConflictResolver _conflictResolver;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ILogger<ClaimIntakeCommandHandler> _logger;
+    private readonly IInteropPublisher? _interopPublisher;
 
     public ClaimIntakeCommandHandler(
         IPatientRepository patientRepository,
@@ -31,7 +35,8 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
         IClaimTokenService claimTokenService,
         IPatientClaimConflictResolver conflictResolver,
         IUnitOfWork unitOfWork,
-        ILogger<ClaimIntakeCommandHandler> logger)
+        ILogger<ClaimIntakeCommandHandler> logger,
+        IInteropPublisher? interopPublisher = null)
     {
         _patientRepository = patientRepository;
         _clinicRepository = clinicRepository;
@@ -40,11 +45,15 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
         _conflictResolver = conflictResolver;
         _unitOfWork = unitOfWork;
         _logger = logger;
+        _interopPublisher = interopPublisher;
     }
 
     public async Task<ClaimIntakeResultDto> Handle(ClaimIntakeCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        if (!request.ConsentToShareInfo)
+            throw new ValidationException("Consent to share health information is required to claim your patient account.");
 
         // ── 1. Cryptographic Claim Token Validation ───────────────────────────
         var validation = _claimTokenService.ValidateToken(request.ClaimToken);
@@ -82,6 +91,14 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
             throw new MedicalPrivacyGuardrailException();
         }
 
+        if (resolution.Outcome == ClaimConflictOutcome.ExistingSelf &&
+            resolution.RequiresAlternateEmailConfirmation &&
+            !request.ConfirmAlternateEmailLink)
+        {
+            throw new ValidationException(
+                "Alternate email confirmation is required to link this clinic record to your existing account.");
+        }
+
         // ── 3. Resolve Target Patient Entity ──────────────────────────────────
         Domain.Entities.Patient targetPatient;
 
@@ -101,7 +118,7 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
                 Mobile = request.ContactNumber?.Trim(),
                 Email = claims.Email?.Trim(),
                 Nationality = "Filipino",
-                ConsentToShareInfo = true,
+                ConsentToShareInfo = request.ConsentToShareInfo,
                 CreatedBy = request.ClerkUserId
             };
 
@@ -124,7 +141,7 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
             if (string.IsNullOrWhiteSpace(targetPatient.Email) && !string.IsNullOrWhiteSpace(claims.Email))
                 targetPatient.Email = claims.Email.Trim();
 
-            targetPatient.ConsentToShareInfo = true;
+            targetPatient.ConsentToShareInfo = request.ConsentToShareInfo;
             targetPatient.UpdatedAt = DateTime.UtcNow;
             targetPatient.UpdatedBy = request.ClerkUserId;
 
@@ -150,7 +167,7 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
                     LastName = parentLastName ?? claims.LastName,
                     DateOfBirth = request.PrincipalDateOfBirth ?? claims.DateOfBirth.AddYears(-25),
                     Email = claims.Email,
-                    ConsentToShareInfo = true,
+                    ConsentToShareInfo = request.ConsentToShareInfo,
                     Nationality = "Filipino",
                     CreatedBy = request.ClerkUserId
                 };
@@ -180,7 +197,7 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
                 if (string.IsNullOrWhiteSpace(targetPatient.Mobile) && !string.IsNullOrWhiteSpace(request.ContactNumber))
                     targetPatient.Mobile = request.ContactNumber.Trim();
 
-                targetPatient.ConsentToShareInfo = true;
+                targetPatient.ConsentToShareInfo = request.ConsentToShareInfo;
                 targetPatient.UpdatedAt = DateTime.UtcNow;
                 targetPatient.UpdatedBy = request.ClerkUserId;
 
@@ -209,7 +226,7 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
                     Mobile = request.ContactNumber?.Trim(),
                     Email = claims.Email?.Trim(),
                     Nationality = "Filipino",
-                    ConsentToShareInfo = true,
+                    ConsentToShareInfo = request.ConsentToShareInfo,
                     CreatedBy = request.ClerkUserId
                 };
 
@@ -395,7 +412,12 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
 
         // ── 6. Resolve Clinic Facility Catalog Record ─────────────────────────
         Clinic? clinic = null;
-        if (Guid.TryParse(claims.FacilitySlug, out var parsedClinicId))
+        if (claims.FacilityId is { } facilityId && facilityId != Guid.Empty)
+        {
+            clinic = await _clinicRepository.GetByIdAsync(facilityId, cancellationToken);
+        }
+
+        if (clinic == null && Guid.TryParse(claims.FacilitySlug, out var parsedClinicId))
         {
             clinic = await _clinicRepository.GetByIdAsync(parsedClinicId, cancellationToken);
         }
@@ -404,8 +426,15 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
         {
             var allClinics = await _clinicRepository.GetAllAsync(cancellationToken);
             clinic = allClinics.FirstOrDefault(c =>
-                string.Equals(c.Name, claims.FacilitySlug, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(c.TenantId, claims.TenantSlug, StringComparison.OrdinalIgnoreCase));
+                         string.Equals(c.TenantId, claims.TenantSlug, StringComparison.OrdinalIgnoreCase) &&
+                         string.Equals(c.Slug, claims.FacilitySlug, StringComparison.OrdinalIgnoreCase))
+                     ?? allClinics.FirstOrDefault(c =>
+                         string.Equals(c.TenantId, claims.TenantSlug, StringComparison.OrdinalIgnoreCase) &&
+                         string.Equals(c.Name, claims.FacilitySlug, StringComparison.OrdinalIgnoreCase))
+                     ?? allClinics.FirstOrDefault(c =>
+                         string.IsNullOrWhiteSpace(c.TenantId) &&
+                         (string.Equals(c.Slug, claims.FacilitySlug, StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(c.Name, claims.FacilitySlug, StringComparison.OrdinalIgnoreCase)));
         }
 
         if (clinic == null)
@@ -413,8 +442,11 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
             // Auto-provision minimal clinic catalog entry to satisfy FK constraint
             clinic = new Clinic
             {
-                Id = Guid.TryParse(claims.FacilitySlug, out var fGuid) ? fGuid : Guid.NewGuid(),
+                Id = claims.FacilityId is { } fid && fid != Guid.Empty
+                    ? fid
+                    : (Guid.TryParse(claims.FacilitySlug, out var fGuid) ? fGuid : Guid.NewGuid()),
                 TenantId = claims.TenantSlug,
+                Slug = claims.FacilitySlug,
                 Name = claims.FacilitySlug,
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow
@@ -466,7 +498,28 @@ public sealed class ClaimIntakeCommandHandler : IRequestHandler<ClaimIntakeComma
             await _clinicMembershipRepository.AddAsync(membership, cancellationToken);
         }
 
-        // ── 8. Persist All Hydrations Transactionally ─────────────────────────
+        // ── 8. Enqueue Interop Reconciliation & Persist Transactionally ────────
+        if (_interopPublisher is not null && !string.IsNullOrWhiteSpace(clinic.TenantId))
+        {
+            _interopPublisher.Enqueue(
+                InteropTypes.PatientClaimReconciled,
+                Party.ForPatient(targetPatient.Id.ToString()),
+                Party.ForFacility(clinic.TenantId, clinic.Id.ToString(), FacilityType.Clinic),
+                claims.JoinRequestId,
+                new PatientClaimReconciledPayload
+                {
+                    JoinRequestId = claims.JoinRequestId,
+                    CloudPatientId = targetPatient.Id,
+                    ClinicEzId = targetPatient.ClinicEzId,
+                    TenantId = clinic.TenantId,
+                    ClinicId = clinic.Id,
+                    ClinicMembershipId = membership.Id,
+                    VerifiedEmail = targetPatient.Email ?? claims.Email,
+                    RelationshipType = resolution.RelationshipType,
+                    ClaimedAtUtc = DateTime.UtcNow
+                });
+        }
+
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         // ── 9. Construct Response DTO ─────────────────────────────────────────

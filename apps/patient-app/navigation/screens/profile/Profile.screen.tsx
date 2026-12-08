@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { DeviceEventEmitter, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import NetInfo from '@react-native-community/netinfo';
 import { db } from '@db/index';
@@ -22,6 +22,7 @@ import {
   consultations,
   prescriptions,
   labResults,
+  inboxLabResults,
   imagingResults,
   vaccinationsAdministered,
   clinicalAssessments,
@@ -93,7 +94,7 @@ async function loadCounts(patientId: string): Promise<Counts> {
     addressCount, emergencyCount, providerCount, allergyCount, medicationCount,
     surgeryCount, illnessCount, chronicCount, disabilityCount, immunizationCount,
     familyCount, travelCount, pregnancyCount,
-    vitalSignRows, telemetryRows, labResultCount, physicalExamCount,
+    vitalSignRows, telemetryRows, labResultCount, inboxLabResultCount, physicalExamCount,
     clinicalAssessmentCount, ncdCount,
   ] = await Promise.all([
     db.select({ c: count() }).from(patientAddresses).where(and(eq(patientAddresses.patientId, patientId), isNull(patientAddresses.deletedAt))),
@@ -112,6 +113,7 @@ async function loadCounts(patientId: string): Promise<Counts> {
     db.select().from(vitalSigns).where(eq(vitalSigns.patientId, patientId)),
     db.select().from(patientVitalTelemetry).where(eq(patientVitalTelemetry.patientId, patientId)),
     db.select({ c: count() }).from(labResults).where(eq(labResults.patientId, patientId)),
+    db.select({ c: count() }).from(inboxLabResults).where(eq(inboxLabResults.patientId, patientId)),
     db.select({ c: count() }).from(patientPhysicalExamProfile).where(eq(patientPhysicalExamProfile.patientId, patientId)),
     db.select({ c: count() }).from(clinicalAssessments).where(eq(clinicalAssessments.patientId, patientId)),
     db.select({ c: count() }).from(patientNcdQuestionnaire).where(eq(patientNcdQuestionnaire.patientId, patientId)),
@@ -137,7 +139,7 @@ async function loadCounts(patientId: string): Promise<Counts> {
     travel: travelCount[0]?.c ?? 0,
     pregnancies: pregnancyCount[0]?.c ?? 0,
     vitalSigns: mergedVitalsCount,
-    labResults: labResultCount[0]?.c ?? 0,
+    labResults: (labResultCount[0]?.c ?? 0) + (inboxLabResultCount[0]?.c ?? 0),
     physicalExams: physicalExamCount[0]?.c ?? 0,
     clinicalAssessments: clinicalAssessmentCount[0]?.c ?? 0,
     ncdQuestionnaire: ncdCount[0]?.c ?? 0,
@@ -185,6 +187,13 @@ export default function ProfileScreen() {
 
   // Keep counts and patient sex in sync on navigation focus and whenever a background sync completes
   useProfileSync(reloadProfileData);
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('documents-synced', () => {
+      reloadProfileData();
+    });
+    return () => sub.remove();
+  }, [reloadProfileData]);
 
   useEffect(() => {
     if (isSessionExpired) {

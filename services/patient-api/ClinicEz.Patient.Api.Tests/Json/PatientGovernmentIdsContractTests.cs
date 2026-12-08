@@ -168,4 +168,55 @@ public sealed class PatientGovernmentIdsContractTests : IAsyncLifetime
         gov.GetProperty("idNumber").GetString().Should().Be("12-345678901-2");
         gov.GetProperty("philhealthCategory").GetString().Should().Be("MM");
     }
+
+    [Fact]
+    public void UpdatePatientGovernmentIdsRequest_AndDto_RoundTripHmoAndPwdFields()
+    {
+        const string json = """
+        {
+          "items": [
+            {
+              "idType": "HMO",
+              "idNumber": "HMO-555",
+              "issuedAt": "2026-01-01",
+              "expiresAt": "2026-12-31",
+              "hmoProvider": "Maxicare",
+              "hmoPlanType": "Family"
+            },
+            {
+              "idType": "PWD",
+              "idNumber": "PWD-123",
+              "disabilityType": "Physical"
+            }
+          ]
+        }
+        """;
+
+        var request = JsonSerializer.Deserialize<UpdatePatientGovernmentIdsRequest>(json, JsonOptions);
+        request.Should().NotBeNull();
+        request!.Items.Should().HaveCount(2);
+        request.Items[0].HmoProvider.Should().Be("Maxicare");
+        request.Items[0].HmoPlanType.Should().Be("Family");
+        request.Items[0].IssuedAt.Should().Be(new DateOnly(2026, 1, 1));
+        request.Items[0].ExpiresAt.Should().Be(new DateOnly(2026, 12, 31));
+        request.Items[1].DisabilityType.Should().Be("Physical");
+
+        var dto = new PatientGovernmentIdDto(
+            Id: Guid.NewGuid(),
+            ClientId: Guid.NewGuid(),
+            IdType: "HMO",
+            IdNumber: "HMO-555",
+            IssuedAt: new DateOnly(2026, 1, 1),
+            ExpiresAt: new DateOnly(2026, 12, 31),
+            UpdatedAt: DateTime.UtcNow,
+            HmoProvider: "Maxicare",
+            HmoPlanType: "Family");
+
+        var serialized = JsonSerializer.Serialize(dto, JsonOptions);
+        using var doc = JsonDocument.Parse(serialized);
+        doc.RootElement.GetProperty("hmoProvider").GetString().Should().Be("Maxicare");
+        doc.RootElement.GetProperty("hmoPlanType").GetString().Should().Be("Family");
+        doc.RootElement.GetProperty("issuedAt").GetString().Should().Be("2026-01-01");
+        doc.RootElement.GetProperty("expiresAt").GetString().Should().Be("2026-12-31");
+    }
 }

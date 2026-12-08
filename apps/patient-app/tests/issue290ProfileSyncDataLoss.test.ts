@@ -652,21 +652,21 @@ describe('Issue #290: Client interceptor, singleton serverId, partial patients m
       expect(conflictSync.failed).toBe(2);
       expect(conflictSync.reason).toContain('Server version is newer');
 
-      // Local SQLite rows MUST NOT be overwritten or deleted by Pull
+      // Issue #373: ConflictResolved means the server already resolved the conflict and holds canonical state,
+      // so 'conflict' rows in sync_queue must NOT permanently block hydrateFullRecord() from applying server state.
       const [dentalAfterConflict] = await rawDb
         .select()
         .from(schema.patientDentalVision)
         .where(eq(schema.patientDentalVision.patientId, PATIENT_ID));
-      expect(dentalAfterConflict.dentistName).toBe('Dr. Local Unpushed Edit');
+      expect(dentalAfterConflict.dentistName).toBe('Dr. Stale Server');
 
       const pregRows = await rawDb
         .select()
         .from(schema.patientPregnancies)
         .where(eq(schema.patientPregnancies.patientId, PATIENT_ID));
-      expect(pregRows.length).toBe(1);
-      expect(pregRows[0].id).toBe(localPregId);
+      expect(pregRows.length).toBe(0);
 
-      // syncQueue keeps both items in 'conflict' status (never deleted)
+      // syncQueue keeps both items in 'conflict' status for auditability (never deleted)
       const queueAfterConflict = await rawDb.select().from(schema.syncQueue).all();
       expect(queueAfterConflict.length).toBe(2);
       expect(queueAfterConflict.every((q) => q.status === 'conflict')).toBe(true);

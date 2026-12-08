@@ -266,7 +266,7 @@ public sealed class EmpiricalChallengerTokenAndHydrationTests
     // ══════════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task Probe2A_ConsentToShareInfo_IsAlwaysTrueEvenIfRequestSuppliesFalse()
+    public async Task Probe2A_ConsentToShareInfo_RejectsFalseAndPersistsTrueWhenExplicitlyConsented()
     {
         // Arrange
         var tokenService = CreateRealTokenService();
@@ -292,18 +292,23 @@ public sealed class EmpiricalChallengerTokenAndHydrationTests
             uow,
             NullLogger<ClaimIntakeCommandHandler>.Instance);
 
-        var command = new ClaimIntakeCommand(
+        var unconsentedCommand = new ClaimIntakeCommand(
             ClerkUserId: "user_clerk_new_001",
             ClaimToken: token,
-            ConsentToShareInfo: false); // Intentionally false to test guardrail
+            ConsentToShareInfo: false);
 
-        // Act
-        var result = await handler.Handle(command, CancellationToken.None);
+        // Act & Assert 1: ConsentToShareInfo == false is rejected per Issue #372
+        Func<Task> act = () => handler.Handle(unconsentedCommand, CancellationToken.None);
+        await act.Should().ThrowAsync<ClinicEz.Shared.Exceptions.ValidationException>();
+        (await db.Patients.CountAsync()).Should().Be(0);
 
-        // Assert
+        // Act & Assert 2: Explicit ConsentToShareInfo == true succeeds and persists
+        var consentedCommand = unconsentedCommand with { ConsentToShareInfo = true };
+        var result = await handler.Handle(consentedCommand, CancellationToken.None);
+
         result.Should().NotBeNull();
         result.Patient.Should().NotBeNull();
-        result.Patient!.ConsentToShareInfo.Should().BeTrue("ConsentToShareInfo must be unconditionally true");
+        result.Patient!.ConsentToShareInfo.Should().BeTrue();
 
         var persisted = await db.Patients.FirstOrDefaultAsync(p => p.ClerkUserId == "user_clerk_new_001");
         persisted.Should().NotBeNull();

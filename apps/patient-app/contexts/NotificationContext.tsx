@@ -35,6 +35,7 @@ import { mutate } from 'swr';
 import { registerDeviceSessionOnBackend } from 'services/api/sessionsApi';
 import { getDeviceLabel, getOrCreateDeviceId } from 'services/devices/deviceIdentity';
 import { DOCUMENTS_SYNCED_EVENT } from 'services/sync/documentsSyncService';
+import { pullAndHydrateProfile } from 'services/api/syncService';
 
 export interface NotificationContextValue {
   unreadCount: number;
@@ -198,10 +199,14 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
         .catch(() => {});
     }
 
-    // Foreground push listener: revalidate SWR caches, persist locally, and display in-app toast
+    // Foreground push listener: revalidate SWR caches, refresh SQLite on sync_ready, persist locally, and display in-app toast
     const receivedSub = ExpoNotifications.addNotificationReceivedListener(async (notification) => {
       const raw = notification.request.content;
       mutate(() => true, undefined, { revalidate: true });
+
+      if (raw.data?.type === 'sync_ready' && patientId) {
+        void pullAndHydrateProfile(patientId, getTokenRef.current).catch(() => {});
+      }
 
       if (!raw.title && !raw.body) {
         return;
