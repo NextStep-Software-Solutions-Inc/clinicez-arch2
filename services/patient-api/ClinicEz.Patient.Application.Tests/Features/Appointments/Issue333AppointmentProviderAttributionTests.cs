@@ -582,4 +582,112 @@ public sealed class Issue333AppointmentProviderAttributionTests
         confirmedList.Items[0].Provider.Id.Should().Be(doctorId);
         confirmedList.Items[0].Provider.Name.Should().Be("Dr. Elena Mendoza");
     }
+
+    [Fact]
+    public async Task ClinicAppointmentUpdatedInteropHandler_OpenClinicBooking_ActivatesAutoMembershipWithoutOverridingExplicitJoin()
+    {
+        var clinicId = Guid.NewGuid();
+        var patientId = Guid.NewGuid();
+        var doctorId = Guid.NewGuid();
+        var appointmentId = Guid.NewGuid();
+
+        var apptRepo = Substitute.For<IAppointmentRepository>();
+        var clinicRepo = Substitute.For<IClinicRepository>();
+        var patientRepo = Substitute.For<IPatientRepository>();
+        var uow = Substitute.For<IUnitOfWork>();
+        var draftRepo = Substitute.For<IBookingDraftRepository>();
+        var membershipRepo = Substitute.For<IClinicMembershipRepository>();
+
+        var openClinic = new Clinic
+        {
+            Id = clinicId,
+            TenantId = "tenant_a",
+            Name = "Open Care Clinic",
+            IsPublic = true,
+            IsGated = false,
+            HealthcareProviders = []
+        };
+        clinicRepo.GetByIdAsync(clinicId, Arg.Any<CancellationToken>()).Returns(openClinic);
+        patientRepo.GetByIdAsync(patientId, Arg.Any<CancellationToken>())
+            .Returns(new Domain.Entities.Patient { Id = patientId, FirstName = "Juan", LastName = "Dela Cruz" });
+        apptRepo.GetByIdAsync(appointmentId, Arg.Any<CancellationToken>()).Returns((Appointment?)null);
+
+        var payload = new ClinicAppointmentUpdatedEvent
+        {
+            ClinicId = clinicId,
+            TenantId = "tenant_a",
+            PatientId = patientId,
+            Appointments =
+            [
+                new ClinicAppointmentSnapshotDto
+                {
+                    Id = appointmentId.ToString(),
+                    ClinicId = clinicId.ToString(),
+                    ClinicName = "Open Care Clinic",
+                    Provider = new ClinicAppointmentProviderDto { Id = doctorId.ToString(), Name = "Dr. Ana Cruz" },
+                    ScheduledAt = new DateTime(2026, 12, 11, 6, 30, 0, DateTimeKind.Utc).ToString("O"),
+                    DurationMinutes = 30,
+                    Status = "Confirmed"
+                }
+            ]
+        };
+        var envelope = InteropEnvelope.Create(
+            InteropTypes.ClinicAppointmentUpdated,
+            Party.ForFacility("tenant_a", clinicId.ToString(), FacilityType.Clinic),
+            Party.ForPatient(patientId.ToString()),
+            Guid.NewGuid(),
+            payload);
+
+        var handler = new ClinicAppointmentUpdatedInteropHandler(
+            apptRepo, clinicRepo, patientRepo, uow, NullLogger<ClinicAppointmentUpdatedInteropHandler>.Instance, draftRepo, membershipRepo);
+
+        // 1. Missing membership -> creates Active membership
+        membershipRepo.GetByPatientAndClinicAsync(patientId, clinicId, Arg.Any<CancellationToken>())
+            .Returns((ClinicMembership?)null);
+        await handler.HandleAsync(payload, new InteropMessageContext(envelope), CancellationToken.None);
+        await membershipRepo.Received(1).AddAsync(
+            Arg.Is<ClinicMembership>(m => m.PatientId == patientId && m.ClinicId == clinicId && m.Status == ClinicMembershipStatus.Active),
+            Arg.Any<CancellationToken>());
+
+        // 2. Legacy auto-created Pending membership (ConsentedAt == null) -> promotes to Active
+        var legacyMembership = new ClinicMembership
+        {
+            PatientId = patientId,
+            ClinicId = clinicId,
+            Status = ClinicMembershipStatus.Pending,
+            ConsentedAt = null
+        };
+        membershipRepo.GetByPatientAndClinicAsync(patientId, clinicId, Arg.Any<CancellationToken>())
+            .Returns(legacyMembership);
+        await handler.HandleAsync(payload, new InteropMessageContext(envelope), CancellationToken.None);
+        legacyMembership.Status.Should().Be(ClinicMembershipStatus.Active);
+        membershipRepo.Received(1).Update(legacyMembership);
+
+        // 3. Explicit JoinClinic Pending membership (ConsentedAt != null) -> stays Pending
+        var explicitJoin = new ClinicMembership
+        {
+            PatientId = patientId,
+            ClinicId = clinicId,
+            Status = ClinicMembershipStatus.Pending,
+            ConsentedAt = DateTime.UtcNow
+        };
+        membershipRepo.GetByPatientAndClinicAsync(patientId, clinicId, Arg.Any<CancellationToken>())
+            .Returns(explicitJoin);
+        await handler.HandleAsync(payload, new InteropMessageContext(envelope), CancellationToken.None);
+        explicitJoin.Status.Should().Be(ClinicMembershipStatus.Pending);
+
+        // 4. Gated clinic -> never auto-promotes
+        openClinic.IsGated = true;
+        var gatedPending = new ClinicMembership
+        {
+            PatientId = patientId,
+            ClinicId = clinicId,
+            Status = ClinicMembershipStatus.Pending,
+            ConsentedAt = null
+        };
+        membershipRepo.GetByPatientAndClinicAsync(patientId, clinicId, Arg.Any<CancellationToken>())
+            .Returns(gatedPending);
+        await handler.HandleAsync(payload, new InteropMessageContext(envelope), CancellationToken.None);
+        gatedPending.Status.Should().Be(ClinicMembershipStatus.Pending);
+    }
 }

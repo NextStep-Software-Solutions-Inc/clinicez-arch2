@@ -157,7 +157,7 @@ export default function RotatingQr({
         <CountdownRing fraction={fraction} secondsLeft={secondsLeft} />
         <View style={styles.statusText}>
           <ThemedText variant="bodyMedium" style={editorialType.rowTitle}>
-            {expired || isRefreshing ? 'Refreshing pass code…' : 'Show this QR at clinic check-in'}
+            {expired || isRefreshing ? 'Refreshing pass code…' : 'Show this QR to share your records'}
           </ThemedText>
           <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
             {effectiveScans === 1

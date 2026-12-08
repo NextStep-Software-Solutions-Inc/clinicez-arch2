@@ -163,7 +163,7 @@ export default function ShareRecordsScreen() {
               <AppIcon name="qrCode" size={18} color={ce.colors.onPrimary} />
             </View>
             <Text style={[ce.typography.overline, { color: ce.colors.healthPassMuted }]}>
-              CLINIC CHECK-IN HEALTH PASS
+              CLINIC EZ HEALTH PASS
             </Text>
           </View>
 
@@ -343,8 +343,8 @@ export default function ShareRecordsScreen() {
   return (
     <>
       <DetailScreenScaffold
-        headerTitle="Clinic Check-In Health Pass"
-        headerSubtitle={clinicEzId ?? 'Clinic check-in & sharing'}
+        headerTitle="Share Health Pass"
+        headerSubtitle={clinicEzId ?? 'Instant record sharing'}
         maxWidth={isDesktop ? SCREEN_MAX_WIDTH.content : SCREEN_MAX_WIDTH.detail}
         refreshing={qr.isRefreshing}
         onRefresh={qr.refresh}
@@ -362,11 +362,11 @@ export default function ShareRecordsScreen() {
       >
         <View style={{ gap: spacing.xs, marginTop: spacing.xs }}>
           <ThemedText variant="caption" color="primaryText" style={editorialType.eyebrow}>
-            CLINIC CHECK-IN
+            HEALTH PASS
           </ThemedText>
-          <DetailHeroTitle style={editorialType.hero}>Clinic Check-In Health Pass</DetailHeroTitle>
+          <DetailHeroTitle style={editorialType.hero}>Share Health Pass</DetailHeroTitle>
           <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
-            Show your pass at clinic check-in to identify yourself and share the health sections you choose.
+            Let a clinic scan your pass to transfer the health records you choose and skip repetitive intake forms.
           </ThemedText>
         </View>
 
@@ -418,7 +418,7 @@ export default function ShareRecordsScreen() {
             <View style={[styles.modalHeader, { gap: spacing.sm }]}>
               <View style={styles.flex}>
                 <ThemedText variant="caption" color="primaryText" style={editorialType.eyebrow}>
-                  CLINIC CHECK-IN HEALTH PASS
+                  CLINIC EZ HEALTH PASS
                 </ThemedText>
                 <ThemedText variant="h3" style={editorialType.sectionTitle}>
                   {displayFullName}

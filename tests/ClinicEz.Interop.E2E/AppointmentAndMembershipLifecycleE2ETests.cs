@@ -554,6 +554,10 @@ public sealed class AppointmentAndMembershipLifecycleE2ETests
             db.Appointments.SingleAsync(a => a.Id == clinicAppt.Id && a.PatientId == patientId));
         patientAppt.Status.Should().Be(PatientAppointmentStatus.Confirmed);
 
+        var openClinicMembership = await world.Patient.DbAsync(db =>
+            db.ClinicMemberships.SingleAsync(m => m.PatientId == patientId && m.ClinicId == facility.Id));
+        openClinicMembership.Status.Should().Be(ClinicMembershipStatus.Active);
+
         // 3. Patient reschedules to 11:00 Manila -> Clinic moves slot & resets to Pending -> Clinic re-confirms
         var newSlotUtc = ManilaLocalToUtc(targetDate, 11, 0);
         var reschedResult = await world.PumpUntilAsync(

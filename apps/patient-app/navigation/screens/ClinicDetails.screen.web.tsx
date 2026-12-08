@@ -353,15 +353,7 @@ export default function ClinicDetailsScreenWeb() {
         }
         summaryValue={clinic.name}
         secondaryAction={
-          !clinic.isGated && !clinic.isJoined && clinic.membershipStatus !== 'pending' ? (
-            <Button
-              label="Register"
-              variant="outline"
-              size="md"
-              shape="pill"
-              onPress={startJoin}
-            />
-          ) : clinic.isGated && clinic.membershipStatus === 'pending' ? (
+          clinic.isGated && clinic.membershipStatus === 'pending' ? (
             <Button
               label={isCancelling ? 'Cancelling...' : 'Cancel join'}
               variant="dangerGhost"

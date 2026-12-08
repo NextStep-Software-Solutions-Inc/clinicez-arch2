@@ -146,7 +146,7 @@ public sealed class SubmitBookingDraftCommandHandlerTests
             Arg.Is<ClinicMembership>(m =>
                 m.PatientId == _patientId &&
                 m.ClinicId == _clinicId &&
-                m.Status == ClinicMembershipStatus.Pending),
+                m.Status == ClinicMembershipStatus.Active),
             Arg.Any<CancellationToken>());
 
         _draftRepo.Received(1).Update(draft);
@@ -802,5 +802,23 @@ public sealed class SubmitBookingDraftCommandHandlerTests
             Arg.Any<int>(),
             Arg.Any<TimeSpan?>());
         _patientRepo.DidNotReceive().Update(Arg.Any<Patient>());
+    }
+
+    [Fact]
+    public async Task Handle_WhenOpenClinicMembershipAlreadyPending_DoesNotAddDuplicateMembership()
+    {
+        ArrangeDraft();
+        _membershipRepo.GetByPatientAndClinicAsync(_patientId, _clinicId, Arg.Any<CancellationToken>())
+            .Returns(new ClinicMembership
+            {
+                PatientId = _patientId,
+                ClinicId = _clinicId,
+                Status = ClinicMembershipStatus.Pending,
+                ConsentedAt = DateTime.UtcNow
+            });
+
+        await CreateHandler().Handle(new SubmitBookingDraftCommand(_patientId, _draftId), CancellationToken.None);
+
+        await _membershipRepo.DidNotReceive().AddAsync(Arg.Any<ClinicMembership>(), Arg.Any<CancellationToken>());
     }
 }

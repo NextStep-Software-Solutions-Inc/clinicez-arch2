@@ -742,7 +742,7 @@ export function ClinicAccessActionCard({
               : clinic.isGated
                 ? 'Enter the clinic join code or scan the reception QR to send your membership request and book.'
                 : clinic.isPublic
-                  ? 'Book a visit directly or register at this clinic for faster check-ins.'
+                  ? 'No prior registration required — booking automatically sets up your clinic chart, or register ahead anytime.'
                   : 'Join a partner organization to book at this clinic.'}
       </ThemedText>
 
@@ -873,7 +873,7 @@ export function ClinicAccessActionCard({
           {!clinic.isGated && !clinic.isJoined && clinic.membershipStatus !== 'pending' ? (
             <Button
               label="Register"
-              variant="outline"
+              variant={canBook ? 'ghost' : 'outline'}
               size="md"
               shape="pill"
               fullWidth

@@ -137,7 +137,7 @@ const SCREENS: [name: string, component: ComponentType<any>, title: string][] = 
   ['ClinicalAssessmentsScreen', ClinicalAssessmentsScreen, 'Clinical Assessments'],
   ['PhysicalExamScreen', PhysicalExamScreen, 'Physical Exam'],
   ['NcdQuestionnaireScreen', NcdQuestionnaireScreen, 'NCD Questionnaire'],
-  ['ShareRecordsScreen', ShareRecordsScreen, 'Clinic Check-In Health Pass'],
+  ['ShareRecordsScreen', ShareRecordsScreen, 'Share Health Pass'],
   ['ShareCodeScreen', ShareCodeScreen, 'One-Time Check-In Code'],
   ['AccessGrantsScreen', AccessGrantsScreen, 'Who has access'],
   ['AccessLogScreen', AccessLogScreen, 'Access activity'],

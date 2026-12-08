@@ -670,4 +670,21 @@ describe('Patient Booking Capabilities, Membership Gates, Quotas, & Step 3 Conse
     expect(patientAppConfig).toContain("'expo-camera'");
     expect(patientAppConfig).toContain('NSCameraUsageDescription');
   });
+
+  test('13. Open public clinics do not require prior registration and auto-activate membership on booking', () => {
+    const clinicSections = readAppFile('components/clinics/ClinicDetailSections.tsx');
+    expect(clinicSections).toContain('No prior registration required');
+    expect(clinicSections).toContain("variant={canBook ? 'ghost' : 'outline'}");
+
+    const submitSrc = readFileSync(
+      join(
+        APP_ROOT,
+        '../../services/patient-api/ClinicEz.Patient.Application/Features/BookingDrafts/Commands/SubmitBookingDraft/SubmitBookingDraftCommand.cs',
+      ),
+      'utf8',
+    );
+    expect(submitSrc).toContain(
+      'clinic.IsGated ? ClinicMembershipStatus.Pending : ClinicMembershipStatus.Active',
+    );
+  });
 });
