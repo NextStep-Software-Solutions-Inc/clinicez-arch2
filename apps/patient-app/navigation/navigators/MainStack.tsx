@@ -79,6 +79,7 @@ import PrescriptionDetailScreen from '../screens/documents/PrescriptionDetail.sc
 import ExternalDispenseScreen from '../screens/documents/ExternalDispense.screen';
 import LabResultDetailScreen from '../screens/documents/LabResultDetail.screen';
 import MedicalCertificateDetailScreen from '../screens/documents/MedicalCertificateDetail.screen';
+import ReferralLetterDetailScreen from '../screens/documents/ReferralLetterDetail.screen';
 
 // Communications & Teleconsultation
 import MessagesInboxScreen from '../screens/messages/MessagesInbox.screen';
@@ -413,6 +414,10 @@ const MainStack = createNativeStackNavigator({
     MedicalCertificateDetailScreen: createNativeStackScreen({
       screen: MedicalCertificateDetailScreen,
       options: { title: 'Medical certificate', headerShown: false },
+    }),
+    ReferralLetterDetailScreen: createNativeStackScreen({
+      screen: ReferralLetterDetailScreen,
+      options: { title: 'Referral letter', headerShown: false },
     }),
     // ── Communications & Teleconsultation ────────────────────────────────────
     MessagesInboxScreen: createNativeStackScreen({

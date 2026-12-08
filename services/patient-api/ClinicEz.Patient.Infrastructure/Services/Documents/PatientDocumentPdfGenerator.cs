@@ -259,6 +259,97 @@ public sealed class PatientDocumentPdfGenerator : IPatientDocumentPdfGenerator
         return doc.GeneratePdf();
     }
 
+    public byte[] GenerateReferralLetterPdf(ReferralLetter referral, Domain.Entities.Patient? patient)
+    {
+        var qrBytes = !string.IsNullOrWhiteSpace(referral.VerificationUrl)
+            ? _qrCodeService.GenerateQrCodePng(referral.VerificationUrl, 4)
+            : null;
+
+        var doc = Document.Create(container =>
+        {
+            container.Page(page =>
+            {
+                ConfigurePage(page);
+
+                page.Header().Element(c => BuildHeader(c, referral.IssuerName, "REFERRAL LETTER", referral.ReferralNumber, referral.IssuedAt));
+
+                page.Content().PaddingVertical(10).Column(col =>
+                {
+                    col.Spacing(10);
+                    col.Item().Element(c => BuildPatientBanner(c, patient));
+
+                    col.Item().Border(1).BorderColor("#CBD5E1").Background("#F8FAFC").Padding(12).Column(box =>
+                    {
+                        box.Spacing(6);
+                        box.Item().Row(row =>
+                        {
+                            row.RelativeItem().Column(left =>
+                            {
+                                left.Item().Text("REFERRED TO FACILITY").FontSize(7.5f).Bold().FontColor("#64748B");
+                                left.Item().Text(string.IsNullOrWhiteSpace(referral.ReferredToFacility) ? "Receiving Facility" : referral.ReferredToFacility).SemiBold().FontSize(10.5f);
+                            });
+                            row.RelativeItem().Column(right =>
+                            {
+                                right.Item().Text("DEPARTMENT / SPECIALTY").FontSize(7.5f).Bold().FontColor("#64748B");
+                                right.Item().Text(string.IsNullOrWhiteSpace(referral.ReferredDepartment) ? "General Consultation" : referral.ReferredDepartment).SemiBold().FontSize(10.5f);
+                            });
+                        });
+
+                        box.Item().Row(row =>
+                        {
+                            row.RelativeItem().Column(left =>
+                            {
+                                left.Item().Text("REFERRED TO CLINICIAN").FontSize(7.5f).Bold().FontColor("#64748B");
+                                left.Item().Text(string.IsNullOrWhiteSpace(referral.ReferredToDoctor) ? "Any Attending Specialist" : referral.ReferredToDoctor).FontSize(10);
+                            });
+                            row.RelativeItem().Column(right =>
+                            {
+                                right.Item().Text("URGENCY").FontSize(7.5f).Bold().FontColor("#64748B");
+                                var urgencyColor = string.Equals(referral.Urgency, "Emergent", StringComparison.OrdinalIgnoreCase)
+                                    ? "#DC2626"
+                                    : string.Equals(referral.Urgency, "Urgent", StringComparison.OrdinalIgnoreCase)
+                                        ? "#D97706"
+                                        : "#0F766E";
+                                right.Item().Text(string.IsNullOrWhiteSpace(referral.Urgency) ? "Routine" : referral.Urgency).Bold().FontSize(10).FontColor(urgencyColor);
+                            });
+                        });
+
+                        box.Item().PaddingTop(2).Text($"Referral Date: {referral.ReferralDate:MMMM d, yyyy}")
+                            .FontSize(9).FontColor("#475569");
+                    });
+
+                    if (!string.IsNullOrWhiteSpace(referral.ReasonForReferral))
+                        col.Item().Element(c => BuildLabeledBox(c, "REASON FOR REFERRAL", referral.ReasonForReferral));
+
+                    if (!string.IsNullOrWhiteSpace(referral.ProvisionalDiagnosis))
+                        col.Item().Element(c => BuildLabeledBox(c, "PROVISIONAL DIAGNOSIS", referral.ProvisionalDiagnosis));
+
+                    if (!string.IsNullOrWhiteSpace(referral.ClinicalSummary))
+                        col.Item().Element(c => BuildLabeledBox(c, "CLINICAL SUMMARY & PERTINENT FINDINGS", referral.ClinicalSummary));
+
+                    if (!string.IsNullOrWhiteSpace(referral.CurrentMedications))
+                        col.Item().Element(c => BuildLabeledBox(c, "CURRENT MEDICATIONS", referral.CurrentMedications));
+
+                    if (!string.IsNullOrWhiteSpace(referral.AttachedDiagnostics))
+                        col.Item().Element(c => BuildLabeledBox(c, "ATTACHED DIAGNOSTICS", referral.AttachedDiagnostics));
+
+                    col.Item().PaddingTop(8).Element(c => BuildAttestationRow(
+                        c,
+                        referral.ReferringDoctorName,
+                        referral.ReferringDoctorPrcLicense,
+                        null,
+                        referral.VerificationUrl,
+                        qrBytes,
+                        "Scan to verify referral"));
+                });
+
+                page.Footer().Element(c => BuildFooter(c, referral.IssuerName, referral.ReferralNumber));
+            });
+        });
+
+        return doc.GeneratePdf();
+    }
+
     public byte[] GenerateLabResultPdf(LabResultReport report, Domain.Entities.Patient? patient)
     {
         var doc = Document.Create(container =>

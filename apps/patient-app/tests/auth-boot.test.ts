@@ -560,6 +560,7 @@ describe('Milestone 1 (R1): Auth & Offline Bootstrap Automated Test Suite', () =
         'inboxPrescriptions',
         'inboxLabResults',
         'inboxMedicalCertificates',
+        'inboxReferralLetters',
         'syncCursors',
       ];
 
@@ -578,6 +579,7 @@ describe('Milestone 1 (R1): Auth & Offline Bootstrap Automated Test Suite', () =
         CREATE TABLE inbox_prescriptions (id TEXT PRIMARY KEY, patient_id TEXT);
         CREATE TABLE inbox_lab_results (id TEXT PRIMARY KEY, patient_id TEXT);
         CREATE TABLE inbox_medical_certificates (id TEXT PRIMARY KEY, patient_id TEXT);
+        CREATE TABLE inbox_referral_letters (id TEXT PRIMARY KEY, patient_id TEXT);
         CREATE TABLE sync_cursors (patient_id TEXT PRIMARY KEY, cursor TEXT);
         CREATE TABLE patients (id TEXT PRIMARY KEY, first_name TEXT);
       `);
@@ -588,6 +590,7 @@ describe('Milestone 1 (R1): Auth & Offline Bootstrap Automated Test Suite', () =
         INSERT INTO inbox_prescriptions VALUES ('rx-1', 'pat-1');
         INSERT INTO inbox_lab_results VALUES ('res-1', 'pat-1');
         INSERT INTO inbox_medical_certificates VALUES ('cert-1', 'pat-1');
+        INSERT INTO inbox_referral_letters VALUES ('ref-1', 'pat-1');
         INSERT INTO sync_cursors VALUES ('pat-1', 'cursor-token-abc');
         INSERT INTO patients VALUES ('pat-1', 'Maria');
       `);
@@ -603,6 +606,7 @@ describe('Milestone 1 (R1): Auth & Offline Bootstrap Automated Test Suite', () =
         await tx.run(sql`DELETE FROM inbox_prescriptions`);
         await tx.run(sql`DELETE FROM inbox_lab_results`);
         await tx.run(sql`DELETE FROM inbox_medical_certificates`);
+        await tx.run(sql`DELETE FROM inbox_referral_letters`);
         await tx.run(sql`DELETE FROM sync_cursors`);
         await tx.run(sql`DELETE FROM patients`);
       });
@@ -613,6 +617,7 @@ describe('Milestone 1 (R1): Auth & Offline Bootstrap Automated Test Suite', () =
         'inbox_prescriptions',
         'inbox_lab_results',
         'inbox_medical_certificates',
+        'inbox_referral_letters',
         'sync_cursors',
         'patients',
       ];

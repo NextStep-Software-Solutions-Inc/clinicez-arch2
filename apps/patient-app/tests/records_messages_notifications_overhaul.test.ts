@@ -28,6 +28,7 @@ describe('Records, Messages & Notifications Overhaul and Cross-Platform Push', (
       'LabRequestDetailScreen',
       'LabResultDetailScreen',
       'MedicalCertificateDetailScreen',
+      'ReferralLetterDetailScreen',
       'UploadLabResultScreen',
       'ExternalDispenseScreen',
     ]) {
@@ -58,6 +59,7 @@ describe('Records, Messages & Notifications Overhaul and Cross-Platform Push', (
       'LabRequestDetailScreen',
       'LabResultDetailScreen',
       'MedicalCertificateDetailScreen',
+      'ReferralLetterDetailScreen',
       'UploadLabResultScreen',
       'ExternalDispenseScreen',
       'ExternalOpenConsentScreen',

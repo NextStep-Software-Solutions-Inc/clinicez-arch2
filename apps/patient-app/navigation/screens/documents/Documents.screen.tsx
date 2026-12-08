@@ -16,6 +16,7 @@ import { inboxLabRequests, type InboxLabRequest } from '@db/schema/inboxLabReque
 import { inboxLabResults, type InboxLabResult } from '@db/schema/inboxLabResults';
 import { inboxMedicalCertificates, type InboxMedicalCertificate } from '@db/schema/inboxMedicalCertificates';
 import { inboxPrescriptions, type InboxPrescription } from '@db/schema/inboxPrescriptions';
+import { inboxReferralLetters, type InboxReferralLetter } from '@db/schema/inboxReferralLetters';
 import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { usePatientId } from 'hooks/usePatientId';
@@ -31,22 +32,30 @@ import {
 } from 'services/documents/presentation';
 import type { IconName } from 'components/ui/iconNames';
 
-type DocumentTab = 'labRequests' | 'prescriptions' | 'results' | 'certificates';
+type DocumentTab = 'labRequests' | 'prescriptions' | 'results' | 'certificates' | 'referrals';
 
 interface Inbox {
   labRequests: InboxLabRequest[];
   prescriptions: InboxPrescription[];
   results: InboxLabResult[];
   certificates: InboxMedicalCertificate[];
+  referrals: InboxReferralLetter[];
 }
 
 type DocumentDetailScreen =
   | 'LabRequestDetailScreen'
   | 'PrescriptionDetailScreen'
   | 'LabResultDetailScreen'
-  | 'MedicalCertificateDetailScreen';
+  | 'MedicalCertificateDetailScreen'
+  | 'ReferralLetterDetailScreen';
 
-const EMPTY_INBOX: Inbox = { labRequests: [], prescriptions: [], results: [], certificates: [] };
+const EMPTY_INBOX: Inbox = {
+  labRequests: [],
+  prescriptions: [],
+  results: [],
+  certificates: [],
+  referrals: [],
+};
 
 const TABS: { key: DocumentTab; label: string; icon: IconName; emptyTitle: string; emptyMessage: string }[] = [
   {
@@ -77,6 +86,13 @@ const TABS: { key: DocumentTab; label: string; icon: IconName; emptyTitle: strin
     emptyTitle: 'No certificates',
     emptyMessage: 'Medical certificates your doctors issue appear here once they sync.',
   },
+  {
+    key: 'referrals',
+    label: 'Referrals',
+    icon: 'send',
+    emptyTitle: 'No referral letters',
+    emptyMessage: 'Referral letters your doctors issue appear here once they sync.',
+  },
 ];
 
 const DATE_FORMAT = 'MMM d, yyyy';
@@ -84,7 +100,7 @@ const DATE_FORMAT = 'MMM d, yyyy';
 function useInbox(patientId: string) {
   return useLocalQuery<Inbox>(
     async () => {
-      const [labRequests, prescriptions, results, certificates] = await Promise.all([
+      const [labRequests, prescriptions, results, certificates, referrals] = await Promise.all([
         db
           .select()
           .from(inboxLabRequests)
@@ -105,8 +121,13 @@ function useInbox(patientId: string) {
           .from(inboxMedicalCertificates)
           .where(eq(inboxMedicalCertificates.patientId, patientId))
           .orderBy(desc(inboxMedicalCertificates.issuedAt)),
+        db
+          .select()
+          .from(inboxReferralLetters)
+          .where(eq(inboxReferralLetters.patientId, patientId))
+          .orderBy(desc(inboxReferralLetters.issuedAt)),
       ]);
-      return { labRequests, prescriptions, results, certificates };
+      return { labRequests, prescriptions, results, certificates, referrals };
     },
     EMPTY_INBOX,
     [patientId],
@@ -213,6 +234,7 @@ export default function DocumentsScreen() {
     prescriptions: inbox.prescriptions.length,
     results: inbox.results.length,
     certificates: inbox.certificates.length,
+    referrals: inbox.referrals.length,
   };
   const activeTab = TABS.find((item) => item.key === tab) ?? TABS[0];
 
@@ -283,13 +305,36 @@ export default function DocumentsScreen() {
             />
           </MotionCardEnter>
         ));
+      case 'referrals':
+        return inbox.referrals.map((referral, index) => (
+          <MotionCardEnter key={referral.id} index={index}>
+            <DocumentRow
+              title={referral.referredToFacility}
+              subtitle={`${referral.referredDepartment} · ${referral.referralNumber}`}
+              caption={`${referral.referringDoctorName} · ${format(referral.issuedAt, DATE_FORMAT)}`}
+              chips={[
+                {
+                  label: referral.urgency,
+                  tone:
+                    referral.urgency.toLowerCase() === 'emergent'
+                      ? 'danger'
+                      : referral.urgency.toLowerCase() === 'urgent'
+                        ? 'warning'
+                        : 'info',
+                },
+              ]}
+              showDivider={index < inbox.referrals.length - 1}
+              onPress={() => open('ReferralLetterDetailScreen', referral.id)}
+            />
+          </MotionCardEnter>
+        ));
     }
   })();
 
   return (
     <DetailScreenScaffold
       headerTitle="Clinical Documents"
-      headerSubtitle="Prescriptions, lab orders & certificates"
+      headerSubtitle="Prescriptions, lab orders, certificates & referrals"
       maxWidth={SCREEN_MAX_WIDTH.content}
       refreshing={refreshing}
       onRefresh={() => void refresh()}

@@ -2,6 +2,7 @@ import type { NewInboxLabRequest } from '../../db/schema/inboxLabRequests';
 import type { NewInboxLabResult } from '../../db/schema/inboxLabResults';
 import type { NewInboxMedicalCertificate } from '../../db/schema/inboxMedicalCertificates';
 import type { NewInboxPrescription } from '../../db/schema/inboxPrescriptions';
+import type { NewInboxReferralLetter } from '../../db/schema/inboxReferralLetters';
 import type {
   LabObservationDto,
   LabRequestDto,
@@ -10,6 +11,7 @@ import type {
   MedicalCertificateDto,
   PrescriptionDto,
   PrescriptionItemDto,
+  ReferralLetterDto,
 } from '../api/documentsApi';
 
 /** DTO -> Drizzle row mapping for the document inbox. Pure; the sync layer upserts the rows by `id`. */
@@ -112,6 +114,33 @@ export function toMedicalCertificateRow(
     validFrom: toDateOrNull(dto.validFrom),
     validTo: toDateOrNull(dto.validTo),
     verificationUrl: dto.verificationUrl ?? null,
+    issuedAt: toDate(dto.issuedAt),
+    updatedAt: toDate(dto.updatedAt),
+  };
+}
+
+export function toReferralLetterRow(
+  patientId: string,
+  dto: ReferralLetterDto,
+): NewInboxReferralLetter {
+  return {
+    id: dto.id,
+    patientId,
+    referralNumber: dto.referralNumber,
+    issuerName: dto.issuerName,
+    referringDoctorName: dto.referringDoctorName,
+    referringDoctorPrcLicense: dto.referringDoctorPrcLicense ?? null,
+    referredToDoctor: dto.referredToDoctor ?? null,
+    referredToFacility: dto.referredToFacility,
+    referredDepartment: dto.referredDepartment,
+    urgency: dto.urgency ?? 'Routine',
+    reasonForReferral: dto.reasonForReferral,
+    provisionalDiagnosis: dto.provisionalDiagnosis,
+    clinicalSummary: dto.clinicalSummary,
+    currentMedications: dto.currentMedications ?? null,
+    attachedDiagnostics: dto.attachedDiagnostics ?? null,
+    verificationUrl: dto.verificationUrl ?? null,
+    referralDate: toDate(dto.referralDate),
     issuedAt: toDate(dto.issuedAt),
     updatedAt: toDate(dto.updatedAt),
   };

@@ -68,6 +68,7 @@ import PrescriptionDetailScreen from '../screens/documents/PrescriptionDetail.sc
 import ExternalDispenseScreen from '../screens/documents/ExternalDispense.screen';
 import LabResultDetailScreen from '../screens/documents/LabResultDetail.screen';
 import MedicalCertificateDetailScreen from '../screens/documents/MedicalCertificateDetail.screen';
+import ReferralLetterDetailScreen from '../screens/documents/ReferralLetterDetail.screen';
 import MessagesInboxScreen from '../screens/messages/MessagesInbox.screen';
 import ConversationThreadScreen from '../screens/messages/ConversationThread.screen';
 import NewMessageInquiryScreen from '../screens/messages/NewMessageInquiry.screen';
@@ -148,6 +149,7 @@ const SCREENS: [name: string, component: ComponentType<any>, title: string][] = 
   ['ExternalDispenseScreen', ExternalDispenseScreen, 'Dispensed elsewhere'],
   ['LabResultDetailScreen', LabResultDetailScreen, 'Lab result'],
   ['MedicalCertificateDetailScreen', MedicalCertificateDetailScreen, 'Medical certificate'],
+  ['ReferralLetterDetailScreen', ReferralLetterDetailScreen, 'Referral letter'],
   ['MessagesInboxScreen', MessagesInboxScreen, 'Messages'],
   ['ConversationThreadScreen', ConversationThreadScreen, 'Conversation'],
   ['NewMessageInquiryScreen', NewMessageInquiryScreen, 'New Message'],

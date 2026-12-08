@@ -1441,6 +1441,7 @@ export async function clearAllData(currentPatientId?: string, clerkUserId?: stri
         schema.inboxPrescriptions,
         schema.inboxLabResults,
         schema.inboxMedicalCertificates,
+        schema.inboxReferralLetters,
         schema.syncCursors,
     ];
 

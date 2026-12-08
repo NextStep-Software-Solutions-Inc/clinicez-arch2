@@ -48,6 +48,7 @@ export function pageHasDocumentChanges(page: SyncChangesPage): boolean {
     page.prescriptions.length > 0 ||
     page.labResults.length > 0 ||
     page.medicalCertificates.length > 0 ||
+    (page.referralLetters?.length ?? 0) > 0 ||
     page.notifications.length > 0
   );
 }

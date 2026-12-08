@@ -40,6 +40,7 @@ const SELF_HEADER_PUSHED_SCREENS = new Set([
   'LabRequestDetailScreen',
   'LabResultDetailScreen',
   'MedicalCertificateDetailScreen',
+  'ReferralLetterDetailScreen',
   'UploadLabResultScreen',
   'ExternalDispenseScreen',
   'ExternalOpenConsentScreen',

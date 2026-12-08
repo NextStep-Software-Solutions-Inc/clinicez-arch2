@@ -77,6 +77,7 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
             PatientDocumentKind.Prescription => await ApplyPrescriptionAsync(payload, ct),
             PatientDocumentKind.LabResult => await ApplyLabResultAsync(payload, ct),
             PatientDocumentKind.MedicalCertificate => await ApplyCertificateAsync(payload, ct),
+            PatientDocumentKind.ReferralLetter => await ApplyReferralLetterAsync(payload, ct),
             PatientDocumentKind.DispenseReceipt => await ApplyDispenseReceiptAsync(payload, ct),
             _ => false
         };
@@ -337,6 +338,50 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
                 payload.PatientId, NotificationType.System, "Medical certificate issued",
                 $"{body.DoctorName} of {body.IssuerName} issued a medical certificate.",
                 "medicalCertificate", body.CertificateId, ct);
+
+        return true;
+    }
+
+    private async Task<bool> ApplyReferralLetterAsync(PatientDocumentIssuedPayload payload, CancellationToken ct)
+    {
+        var body = ReadBody<ReferralLetterIssuedPayload>(payload);
+        if (body is null || body.ReferralId != payload.DocumentId || body.PatientId != payload.PatientId
+            || !Same(body.IssuerTenantId, payload.IssuerTenantId) || !Same(body.IssuerFacilityId, payload.IssuerFacilityId))
+            return false;
+
+        var referral = await _documents.GetReferralLetterAsync(payload.PatientId, body.ReferralId, ct);
+        var isFirstSight = referral is null;
+        if (referral is null)
+        {
+            referral = new ReferralLetter { PatientId = payload.PatientId, ReferralId = body.ReferralId };
+            await _documents.AddReferralLetterAsync(referral, ct);
+        }
+
+        referral.ReferralNumber = body.ReferralNumber;
+        referral.IssuerTenantId = body.IssuerTenantId;
+        referral.IssuerFacilityId = body.IssuerFacilityId;
+        referral.IssuerName = body.IssuerName;
+        referral.ReferringDoctorName = body.ReferringDoctorName;
+        referral.ReferringDoctorPrcLicense = body.ReferringDoctorPrcLicense;
+        referral.ReferredToDoctor = body.ReferredToDoctor;
+        referral.ReferredToFacility = body.ReferredToFacility;
+        referral.ReferredDepartment = body.ReferredDepartment;
+        referral.Urgency = string.IsNullOrWhiteSpace(body.Urgency) ? "Routine" : body.Urgency;
+        referral.ReasonForReferral = body.ReasonForReferral;
+        referral.ProvisionalDiagnosis = body.ProvisionalDiagnosis;
+        referral.ClinicalSummary = body.ClinicalSummary;
+        referral.CurrentMedications = body.CurrentMedications;
+        referral.AttachedDiagnostics = body.AttachedDiagnostics;
+        referral.ReferralDate = PatientDocumentStore.Utc(body.ReferralDate);
+        referral.IssuedAt = PatientDocumentStore.Utc(body.IssuedAtUtc);
+        referral.VerificationToken = FirstNonEmpty(payload.VerificationToken, body.VerificationToken);
+        referral.VerificationUrl = FirstNonEmpty(payload.VerificationUrl, body.VerificationUrl);
+
+        if (isFirstSight)
+            await _notifier.NotifyAsync(
+                payload.PatientId, NotificationType.System, "Referral letter issued",
+                $"{body.ReferringDoctorName} of {body.IssuerName} issued a referral letter to {body.ReferredToFacility}.",
+                "referralLetter", body.ReferralId, ct);
 
         return true;
     }

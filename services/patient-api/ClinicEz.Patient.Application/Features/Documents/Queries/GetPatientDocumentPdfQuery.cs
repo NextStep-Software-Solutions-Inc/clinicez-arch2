@@ -11,6 +11,7 @@ public enum PatientDocumentPdfKind
     Prescription,
     LabRequest,
     MedicalCertificate,
+    ReferralLetter,
     LabResult,
 }
 
@@ -53,6 +54,7 @@ public sealed class GetPatientDocumentPdfQueryHandler
             PatientDocumentPdfKind.Prescription => await BuildPrescriptionAsync(request, patient, cancellationToken),
             PatientDocumentPdfKind.LabRequest => await BuildLabRequestAsync(request, patient, cancellationToken),
             PatientDocumentPdfKind.MedicalCertificate => await BuildMedicalCertificateAsync(request, patient, cancellationToken),
+            PatientDocumentPdfKind.ReferralLetter => await BuildReferralLetterAsync(request, patient, cancellationToken),
             PatientDocumentPdfKind.LabResult => await BuildLabResultAsync(request, patient, cancellationToken),
             _ => throw new NotFoundException("Document type is not supported.")
         };
@@ -95,6 +97,19 @@ public sealed class GetPatientDocumentPdfQueryHandler
         var bytes = _pdfGenerator.GenerateMedicalCertificatePdf(cert, patient);
         var token = SafeFilenameToken(cert.CertificateNumber, cert.CertificateId.ToString("N")[..8]);
         return new DecryptedFileStreamResult(new MemoryStream(bytes), "application/pdf", $"MedicalCertificate-{token}.pdf");
+    }
+
+    private async Task<DecryptedFileStreamResult> BuildReferralLetterAsync(
+        GetPatientDocumentPdfQuery request,
+        Domain.Entities.Patient? patient,
+        CancellationToken ct)
+    {
+        var referral = await _documents.GetReferralLetterAsync(request.PatientId, request.DocumentId, ct)
+            ?? throw new NotFoundException($"Referral letter '{request.DocumentId}' was not found.");
+
+        var bytes = _pdfGenerator.GenerateReferralLetterPdf(referral, patient);
+        var token = SafeFilenameToken(referral.ReferralNumber, referral.ReferralId.ToString("N")[..8]);
+        return new DecryptedFileStreamResult(new MemoryStream(bytes), "application/pdf", $"ReferralLetter-{token}.pdf");
     }
 
     private async Task<DecryptedFileStreamResult> BuildLabResultAsync(

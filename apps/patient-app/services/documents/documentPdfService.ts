@@ -7,13 +7,15 @@ export type ClinicDocumentPdfKind =
   | 'prescriptions'
   | 'lab-requests'
   | 'medical-certificates'
-  | 'lab-results';
+  | 'lab-results'
+  | 'referral-letters';
 
 const FILENAME_PREFIXES: Record<ClinicDocumentPdfKind, string> = {
   prescriptions: 'Prescription',
   'lab-requests': 'LabRequest',
   'medical-certificates': 'MedicalCertificate',
   'lab-results': 'LabResult',
+  'referral-letters': 'ReferralLetter',
 };
 
 export interface PreparedDocumentPreview {

@@ -175,6 +175,23 @@ public sealed class GetMedicalCertificatePdfEndpoint : IEndpoint
     }
 }
 
+public sealed class GetReferralLetterPdfEndpoint : IEndpoint
+{
+    public void MapEndpoint(IEndpointRouteBuilder app)
+    {
+        app.MapGet("/patients/{patientId:guid}/documents/referral-letters/{referralId:guid}/pdf", (
+                Guid patientId, Guid referralId, [FromQuery] bool? download, HttpContext httpContext, ISender sender, CancellationToken ct) =>
+            DocumentPdfEndpointHelper.ServePdfAsync(patientId, referralId, PatientDocumentPdfKind.ReferralLetter, download, httpContext, sender, ct))
+            .WithTags("Documents")
+            .WithName("GetReferralLetterPdf")
+            .WithSummary("Stream or download an authenticated PDF copy of a patient referral letter")
+            .Produces(StatusCodes.Status200OK, contentType: "application/pdf")
+            .Produces<ApiResponse<object>>(StatusCodes.Status403Forbidden)
+            .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
+            .RequireAuthorization();
+    }
+}
+
 public sealed class GetLabResultPdfEndpoint : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
