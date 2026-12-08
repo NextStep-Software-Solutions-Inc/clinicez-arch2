@@ -31,7 +31,7 @@ const makeCandidate = (
   ...overrides,
 });
 
-describe('Issue #378 — Duplicate Patient Review & Chart Lifecycle Helpers', () => {
+describe('Issue 378 — Duplicate Patient Review & Chart Lifecycle Helpers', () => {
   it('preselects the single high-confidence candidate and never defaults to auto-create', () => {
     const candidates = [makeCandidate({ patientId: 'p1', score: HIGH_CONFIDENCE_THRESHOLD })];
     expect(getDefaultLinkSelection(candidates)).toBe('p1');
