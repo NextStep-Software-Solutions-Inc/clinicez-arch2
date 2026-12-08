@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import NetInfo from '@react-native-community/netinfo';
 import { useIsFocused } from '@react-navigation/native';
 import { useAuth } from 'contexts/AuthContext';
+import { useNetworkOnline } from 'hooks/useNetworkOnline';
 import { ApiError } from 'services/api/apiClient';
 import { createShareToken, type ShareTokenResponse } from 'services/api/sharingApi';
 import {
@@ -21,9 +21,13 @@ export interface ShareQrState {
   /** Last request failure; cleared by the next successful token. */
   error: string | null;
   isOffline: boolean;
+  /** True while a manual refresh request is in flight. */
+  isRefreshing: boolean;
   /** 0..1 of the current token's validity left (1 when there is no token yet). */
   fraction: number;
   secondsLeft: number;
+  /** Immediately requests a fresh rotating token and resets the countdown. */
+  refresh: () => void;
 }
 
 /**
@@ -38,44 +42,65 @@ export function useShareQr(
 ): ShareQrState {
   const { getToken } = useAuth();
   const isFocused = useIsFocused();
+  const { isOnline } = useNetworkOnline();
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
-  const [isOnline, setIsOnline] = useState(true);
   const [session, setSession] = useState<QrSession<ShareTokenResponse> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const lastManualRefreshNonceRef = useRef(0);
   const [now, setNow] = useState(Date.now());
 
   const scopesKey = scopes.join(',');
   const stableScopes = useMemo(() => (scopesKey ? (scopesKey.split(',') as SharingScope[]) : []), [scopesKey]);
-  const active = isFocused && appActive && isOnline && stableScopes.length > 0;
+  const active = Boolean(patientId) && isFocused && appActive && isOnline && stableScopes.length > 0;
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
     return () => subscription.remove();
   }, []);
 
-  useEffect(() => NetInfo.addEventListener((state) => setIsOnline(state.isConnected !== false)), []);
+  const refresh = useCallback(() => {
+    setError(null);
+    if (!active) {
+      setIsRefreshing(false);
+      return;
+    }
+    setIsRefreshing(true);
+    setRefreshNonce((n) => n + 1);
+  }, [active]);
 
   useEffect(() => {
     setSession(null);
-    if (!active) return undefined;
+    setError(null);
+    if (!active) {
+      setIsRefreshing(false);
+      return undefined;
+    }
+
+    const isManualRefresh = refreshNonce !== lastManualRefreshNonceRef.current;
+    lastManualRefreshNonceRef.current = refreshNonce;
+    const delayMs = isManualRefresh ? 0 : SCOPE_CHANGE_DEBOUNCE_MS;
 
     const refresher = createQrRefresher<ShareTokenResponse>({
       request: () => createShareToken(getToken, patientId, stableScopes, { maxRedemptions }),
       onSession: (next) => {
         setError(null);
+        setIsRefreshing(false);
         setNow(Date.now());
         setSession(next);
       },
       onError: (err) => {
+        setIsRefreshing(false);
         setError(err instanceof ApiError ? err.firstMessage : 'Could not create a share code. Retrying…');
       },
     });
-    const startTimer = setTimeout(refresher.start, SCOPE_CHANGE_DEBOUNCE_MS);
+    const startTimer = setTimeout(refresher.start, delayMs);
     return () => {
       clearTimeout(startTimer);
       refresher.stop();
     };
-  }, [active, getToken, patientId, stableScopes, maxRedemptions]);
+  }, [active, getToken, patientId, stableScopes, maxRedemptions, refreshNonce]);
 
   useEffect(() => {
     if (!session) return undefined;
@@ -87,7 +112,9 @@ export function useShareQr(
     session,
     error,
     isOffline: !isOnline,
+    isRefreshing,
     fraction: session ? remainingFraction(session, now) : 1,
     secondsLeft: session ? remainingSeconds(session, now) : 0,
+    refresh,
   };
 }
