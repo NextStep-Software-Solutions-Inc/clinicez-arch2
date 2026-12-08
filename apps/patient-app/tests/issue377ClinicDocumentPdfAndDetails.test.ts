@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   buildClinicDocumentFilename,
   buildClinicDocumentPdfUrl,
+  downloadAuthenticatedDocumentToNativeCache,
   fetchAuthenticatedDocumentBlob,
   resolveAuthenticatedDocumentUrl,
 } from '../services/documents/documentPdfService';
@@ -102,6 +103,68 @@ describe('Issue #377: Authenticated Clinic Document PDFs & Record Details Cleanu
       },
     );
     expect(nullTokenCalls).toEqual([undefined, { skipCache: true }]);
+  });
+
+  test('downloadAuthenticatedDocumentToNativeCache downloads without Blob/ArrayBuffer, retries once on 401, and cleans up failed files', async () => {
+    const authHeadersSeen: Array<string | undefined> = [];
+    const deletedUris: string[] = [];
+
+    let attempt = 0;
+    const res = await downloadAuthenticatedDocumentToNativeCache(
+      'https://patient-api.dev.clinicez.net/api/v1/patients/pat-1/documents/prescriptions/rx-1/pdf',
+      'Prescription-RX-1.pdf',
+      async (opts) => (opts?.skipCache ? 'fresh-native-jwt' : 'stale-native-jwt'),
+      {
+        cacheDirectory: 'file:///cache/',
+        nativeDownloader: async (_url, localUri, opts) => {
+          attempt += 1;
+          authHeadersSeen.push(opts?.headers?.Authorization);
+          if (attempt === 1) {
+            return { uri: localUri, status: 401, headers: {} };
+          }
+          return {
+            uri: localUri,
+            status: 200,
+            headers: { 'Content-Type': 'application/pdf' },
+          };
+        },
+        nativeDeleter: async (uri) => {
+          deletedUris.push(uri);
+        },
+      },
+    );
+
+    expect(res.contentType).toBe('application/pdf');
+    expect(res.uri).toContain('file:///cache/doc_');
+    expect(res.uri).toContain('Prescription-RX-1.pdf');
+    expect(authHeadersSeen).toEqual(['Bearer stale-native-jwt', 'Bearer fresh-native-jwt']);
+    expect(deletedUris).toHaveLength(1);
+
+    // Non-2xx status deletes partial file and throws contextual error
+    const failedDeletes: string[] = [];
+    await expect(
+      downloadAuthenticatedDocumentToNativeCache(
+        'https://patient-api.dev.clinicez.net/api/v1/patients/pat-1/documents/prescriptions/rx-1/pdf',
+        'Prescription-RX-1.pdf',
+        async () => 'valid-jwt',
+        {
+          cacheDirectory: 'file:///cache/',
+          nativeDownloader: async (_url, localUri) => ({ uri: localUri, status: 500 }),
+          nativeDeleter: async (uri) => {
+            failedDeletes.push(uri);
+          },
+        },
+      ),
+    ).rejects.toThrow('Unable to load document (HTTP 500).');
+    expect(failedDeletes).toHaveLength(1);
+
+    // Ensure native path does not invoke blob.arrayBuffer()
+    const svcSrc = fs.readFileSync(
+      path.resolve(import.meta.dir, '../services/documents/documentPdfService.ts'),
+      'utf8',
+    );
+    expect(svcSrc).toContain("import('expo-file-system/legacy')");
+    expect(svcSrc).not.toContain('blob.arrayBuffer');
   });
 
   test('downstream field visibility helpers hide pending blanks during Issued stage and show populated fields', () => {
