@@ -68,14 +68,10 @@ export default function SegmentedControl({ options, selectedIndex, onChange }: S
                 { borderRadius: radii.full },
                 s.hovered && !isActive && { opacity: 0.85 },
                 Platform.OS === 'web'
-                  ? ({ cursor: 'pointer', transition: 'opacity 120ms ease' } as unknown as ViewStyle)
-                  : null,
-                Platform.OS === 'web' && s.focused
                   ? ({
-                      outlineColor: colors.focusRing,
-                      outlineWidth: 2,
-                      outlineOffset: -2,
-                      outlineStyle: 'solid',
+                      cursor: 'pointer',
+                      outlineStyle: 'none',
+                      transition: 'opacity 120ms ease',
                     } as unknown as ViewStyle)
                   : null,
               ];

@@ -1092,7 +1092,7 @@ export default function DirectorySearchScreen() {
           <SquircleThumb
             name={service.name}
             fallbackIcon="heartPulse"
-            tone="solid"
+            tone="secondary"
             size={52}
           />
 

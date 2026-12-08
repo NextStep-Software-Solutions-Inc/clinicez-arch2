@@ -19,7 +19,7 @@ export interface CollapsibleHeaderProps {
   alwaysShowTitle?: boolean;
   /** Float header transparently over a full-bleed top gradient/hero without reserving layout height. */
   overlay?: boolean;
-  maxContentWidth?: number;
+  maxContentWidth?: number | null;
   horizontalPadding?: number;
 }
 
@@ -112,7 +112,13 @@ function CollapsibleHeaderComponent({
         />
       ) : null}
 
-      <View style={[styles.inner, { maxWidth: maxContentWidth, gap: spacing.md }]}>
+      <View
+        style={[
+          styles.inner,
+          maxContentWidth != null ? { maxWidth: maxContentWidth } : null,
+          { gap: spacing.md },
+        ]}
+      >
         <BackButton
           accessibilityLabel={backAccessibilityLabel}
           onPress={onBackPress}

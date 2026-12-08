@@ -18,6 +18,7 @@ import {
 } from '../../../services/notifications/notificationPreferencesService';
 import {
   clearAllNotificationsWithSync,
+  saveNotification,
   scheduleLocalNotification,
   seedMockNotifications,
 } from '../../../services/notifications/notificationService';
@@ -100,11 +101,18 @@ export default function NotificationsSettingsScreenWeb() {
     if (browserSupported && permissionStatus === 'undetermined') {
       await requestPermissions();
     }
-    await scheduleLocalNotification(
-      'Test Notification',
-      'Live in-app banners and browser notifications are active in Clinic EZ.',
-      { type: 'system', category: 'system' },
-    );
+    const title = 'Test Notification';
+    const body = 'Live in-app banners and browser notifications are active in Clinic EZ.';
+    if (patientId) {
+      await saveNotification(patientId, {
+        type: 'system',
+        category: 'system',
+        title,
+        body,
+      });
+      refreshNotifications();
+    }
+    await scheduleLocalNotification(title, body, { type: 'system', category: 'system' });
   };
 
   const getPref = (category: NotificationCategory): NotificationPreference => {

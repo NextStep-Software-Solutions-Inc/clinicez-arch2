@@ -172,6 +172,8 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
         var prevDohLtoExpiryDate = settings.DohLtoExpiryDate;
         var prevLtoEvidenceObjectKey = settings.LtoEvidenceObjectKey;
         var wasVerified = settings.PlatformVerificationStatus == PlatformVerificationStatus.Verified;
+        var prevPrimaryColorHex = settings.PrimaryColorHex;
+        var prevPrimaryLogoUrl = settings.PrimaryLogoUrl;
         var prevSpecialtyMode = settings.SpecialtyMode;
         var prevAccreditationNumber = settings.AccreditationNumber;
         var prevIsPhilHealthConfigured = settings.IsPhilHealthConfigured;
@@ -590,6 +592,7 @@ public sealed class UpdateClinicSettingsCommandHandler : IRequestHandler<UpdateC
             !string.Equals(prevLetterheadDohLto, settings.LetterheadDohLto, StringComparison.Ordinal) ||
             prevDohLtoExpiryDate != settings.DohLtoExpiryDate ||
             !string.Equals(prevLtoEvidenceObjectKey, settings.LtoEvidenceObjectKey, StringComparison.Ordinal) ||
+            !string.Equals(prevPrimaryLogoUrl, settings.PrimaryLogoUrl, StringComparison.Ordinal) ||
             !string.Equals(prevSpecialtyMode, settings.SpecialtyMode, StringComparison.Ordinal) ||
             !string.Equals(prevAccreditationNumber, settings.AccreditationNumber, StringComparison.Ordinal) ||
             prevIsPhilHealthConfigured != settings.IsPhilHealthConfigured ||

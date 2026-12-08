@@ -681,6 +681,18 @@ public class GetPatientChartQueryHandlerTests
                             }
                         }
                     ]
+                },
+                new ClinicEz.Shared.Interoperability.ShareItemDto
+                {
+                    Kind = "consultation",
+                    Name = "Acute Bronchitis",
+                    Detail = "Persistent cough, supportive care"
+                },
+                new ClinicEz.Shared.Interoperability.ShareItemDto
+                {
+                    Kind = "imagingResult",
+                    Name = "XRay - Chest",
+                    Detail = "Normal Chest X-Ray"
                 }
             })
         }, CancellationToken.None);
@@ -709,6 +721,10 @@ public class GetPatientChartQueryHandlerTests
 
         chart.SharedPrescriptions.Should().NotBeNull();
         chart.SharedPrescriptions!.Should().ContainSingle(r => r.PrescriptionNumber == "RX-2026-0099" && r.Lines.Count == 1 && r.Lines[0].MedicationName == "Amoxicillin");
+
+        chart.SharedRecords.Should().NotBeNull();
+        chart.SharedRecords!.Should().ContainSingle(r => r.Kind == "consultation" && r.CategoryLabel == "Past Consultation" && r.Name == "Acute Bronchitis");
+        chart.SharedRecords!.Should().ContainSingle(r => r.Kind == "imagingResult" && r.CategoryLabel == "Imaging Results" && r.Name == "XRay - Chest");
 
         chart.LabOrdersHistory.Should().ContainSingle();
         chart.LabOrdersHistory[0].Observations.Should().ContainSingle(o => o.AnalyteName == "Hemoglobin" && o.ValueText == "13.8");

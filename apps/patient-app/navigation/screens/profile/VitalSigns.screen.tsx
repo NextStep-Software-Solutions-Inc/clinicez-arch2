@@ -1,5 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { useRoute, type StaticScreenProps } from '@react-navigation/native';
 import Button from '@ui/Button';
 import EmptyState from '@ui/EmptyState';
@@ -116,6 +126,87 @@ export default function VitalSignsScreen(props?: VitalSignsScreenProps) {
   );
   const [logModalVisible, setLogModalVisible] = useState(false);
   const [isSavingVitals, setIsSavingVitals] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const [tabLayouts, setTabLayouts] = useState<
+    Partial<Record<PatientVitalsStudioView, { x: number; width: number; height: number }>>
+  >({});
+
+  const pillX = useRef(new Animated.Value(0)).current;
+  const pillW = useRef(new Animated.Value(0)).current;
+  const hasInitializedPillRef = useRef(false);
+  const contentOpacity = useRef(new Animated.Value(1)).current;
+  const contentTranslateY = useRef(new Animated.Value(0)).current;
+  const hasMountedViewRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    AccessibilityInfo?.isReduceMotionEnabled?.()
+      .then((enabled) => {
+        if (active) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo?.addEventListener?.('reduceMotionChanged', (enabled) => {
+      if (active) setReduceMotion(Boolean(enabled));
+    });
+    return () => {
+      active = false;
+      sub?.remove?.();
+    };
+  }, []);
+
+  const activeTabLayout = tabLayouts[activeView];
+
+  useEffect(() => {
+    if (!activeTabLayout) return;
+    if (!hasInitializedPillRef.current || reduceMotion) {
+      pillX.setValue(activeTabLayout.x);
+      pillW.setValue(activeTabLayout.width);
+      hasInitializedPillRef.current = true;
+      return;
+    }
+    Animated.parallel([
+      Animated.timing(pillX, {
+        toValue: activeTabLayout.x,
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+      Animated.timing(pillW, {
+        toValue: activeTabLayout.width,
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+    ]).start();
+  }, [activeTabLayout, pillW, pillX, reduceMotion]);
+
+  useEffect(() => {
+    if (!hasMountedViewRef.current) {
+      hasMountedViewRef.current = true;
+      return;
+    }
+    if (reduceMotion) {
+      contentOpacity.setValue(1);
+      contentTranslateY.setValue(0);
+      return;
+    }
+    contentOpacity.setValue(0);
+    contentTranslateY.setValue(6);
+    Animated.parallel([
+      Animated.timing(contentOpacity, {
+        toValue: 1,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+      Animated.timing(contentTranslateY, {
+        toValue: 0,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+    ]).start();
+  }, [activeView, contentOpacity, contentTranslateY, reduceMotion]);
 
   useEffect(() => {
     if (validInitialView) {
@@ -260,22 +351,51 @@ export default function VitalSignsScreen(props?: VitalSignsScreenProps) {
                 },
               ]}
             >
+              {activeTabLayout ? (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.activeTabPill,
+                    {
+                      backgroundColor: colors.primary,
+                      borderRadius: radii.full,
+                      top: spacing.xxs,
+                      height: activeTabLayout.height,
+                      width: pillW,
+                      transform: [{ translateX: pillX }],
+                    },
+                  ]}
+                />
+              ) : null}
               {VIEW_TABS.map((tab) => {
                 const isActive = activeView === tab.key;
                 return (
                   <Pressable
                     key={tab.key}
+                    onLayout={(e) => {
+                      const { x, width, height } = e.nativeEvent.layout;
+                      setTabLayouts((prev) => {
+                        const cur = prev[tab.key];
+                        if (cur && cur.x === x && cur.width === width && cur.height === height) {
+                          return prev;
+                        }
+                        return { ...prev, [tab.key]: { x, width, height } };
+                      });
+                    }}
                     onPress={() => setActiveView(tab.key)}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: isActive }}
                     style={[
                       styles.viewTab,
                       {
-                        backgroundColor: isActive ? colors.primary : colors.transparent,
+                        backgroundColor: !activeTabLayout && isActive ? colors.primary : colors.transparent,
                         borderRadius: radii.full,
                         paddingHorizontal: isDesktop ? spacing.lg : spacing.sm,
                         paddingVertical: spacing.sm,
                       },
+                      Platform.OS === 'web'
+                        ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                        : null,
                     ]}
                   >
                     <ThemedText
@@ -305,45 +425,52 @@ export default function VitalSignsScreen(props?: VitalSignsScreenProps) {
               />
             </View>
 
-            {/* Active Filter Empty Window Notice */}
-            {filteredReadings.length === 0 ? (
-              <EmptyState
-                icon="filter"
-                title="No Readings in This Filter"
-                message="Try expanding your time range or switching to All Sources to view earlier readings."
-                actionLabel="Show All Readings"
-                onActionPress={() => {
-                  setTimeRange('all');
-                  setSourceFilter('all');
-                }}
-              />
-            ) : activeView === 'overview' ? (
-              <PatientVitalsOverview
-                readings={filteredReadings}
-                insights={insights}
-                hasPediatricGrowth={hasPediatricGrowth}
-                hasVisionAcuity={hasVisionAcuity}
-                onSelectMetric={handleSelectMetricFromOverview}
-                onLogVitals={() => setLogModalVisible(true)}
-              />
-            ) : activeView === 'trends' ? (
-              <PatientVitalsTrendChart
-                readings={filteredReadings}
-                selectedMetric={selectedMetric}
-                onSelectMetric={setSelectedMetric}
-                availableMetrics={
-                  availableMetrics.length > 0 ? availableMetrics : [selectedMetric]
-                }
-                stats={trendStats}
-              />
-            ) : activeView === 'table' ? (
-              <PatientVitalsTableCompare readings={filteredReadings} />
-            ) : (
-              <PatientVitalsTimeline
-                readings={filteredReadings}
-                onLogVitals={() => setLogModalVisible(true)}
-              />
-            )}
+            {/* Active Filter Empty Window Notice or Animated View Panel */}
+            <Animated.View
+              style={{
+                opacity: contentOpacity,
+                transform: [{ translateY: contentTranslateY }],
+              }}
+            >
+              {filteredReadings.length === 0 ? (
+                <EmptyState
+                  icon="filter"
+                  title="No Readings in This Filter"
+                  message="Try expanding your time range or switching to All Sources to view earlier readings."
+                  actionLabel="Show All Readings"
+                  onActionPress={() => {
+                    setTimeRange('all');
+                    setSourceFilter('all');
+                  }}
+                />
+              ) : activeView === 'overview' ? (
+                <PatientVitalsOverview
+                  readings={filteredReadings}
+                  insights={insights}
+                  hasPediatricGrowth={hasPediatricGrowth}
+                  hasVisionAcuity={hasVisionAcuity}
+                  onSelectMetric={handleSelectMetricFromOverview}
+                  onLogVitals={() => setLogModalVisible(true)}
+                />
+              ) : activeView === 'trends' ? (
+                <PatientVitalsTrendChart
+                  readings={filteredReadings}
+                  selectedMetric={selectedMetric}
+                  onSelectMetric={setSelectedMetric}
+                  availableMetrics={
+                    availableMetrics.length > 0 ? availableMetrics : [selectedMetric]
+                  }
+                  stats={trendStats}
+                />
+              ) : activeView === 'table' ? (
+                <PatientVitalsTableCompare readings={filteredReadings} />
+              ) : (
+                <PatientVitalsTimeline
+                  readings={filteredReadings}
+                  onLogVitals={() => setLogModalVisible(true)}
+                />
+              )}
+            </Animated.View>
           </View>
         )}
       </View>
@@ -365,8 +492,15 @@ const styles = StyleSheet.create({
   viewSwitcherTrack: {
     flexDirection: 'row',
     alignItems: 'center',
+    position: 'relative',
   },
-  viewTab: {},
+  activeTabPill: {
+    position: 'absolute',
+    left: 0,
+  },
+  viewTab: {
+    zIndex: 1,
+  },
   footerRowDesktop: {
     flexDirection: 'row',
     alignItems: 'center',

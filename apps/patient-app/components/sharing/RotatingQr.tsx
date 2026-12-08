@@ -219,7 +219,14 @@ function Notice({
         {message}
       </ThemedText>
       {actionLabel && onActionPress ? (
-        <Button label={actionLabel} variant="outline" size="sm" shape="pill" onPress={onActionPress} />
+        <Button
+          label={actionLabel}
+          variant="outline"
+          size="sm"
+          shape="pill"
+          style={styles.noticeAction}
+          onPress={onActionPress}
+        />
       ) : null}
     </View>
   );
@@ -234,4 +241,5 @@ const styles = StyleSheet.create({
   statusText: { flex: 1, minWidth: 0 },
   notice: { alignItems: 'center', width: '100%' },
   noticeText: { textAlign: 'center' },
+  noticeAction: { alignSelf: 'center' },
 });

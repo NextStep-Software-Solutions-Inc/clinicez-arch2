@@ -19,6 +19,7 @@ import { markLegacyWelcomeBannerPending } from '../services/home/legacyWelcomeBa
 import { useNetworkOnline } from '../hooks/useNetworkOnline';
 import { computeIsSessionExpired } from '../utils/sessionExpiry';
 import { clearPendingRedirectPath } from '../navigation/pendingRedirect';
+import { syncPatientProfileToClerk } from '../services/profile/clerkProfileSync';
 
 const PIN_KEY = 'app_pin';
 const PIN_SALT_KEY = 'app_pin_salt';
@@ -212,6 +213,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const getTokenRef = useRef(getToken);
   getTokenRef.current = getToken;
+  const userRef = useRef(user);
+  userRef.current = user;
   // Stabilize identity so effects relying on context `getToken` never loop on Clerk hook re-renders.
   const stableGetToken = useCallback(() => getTokenRef.current(), []);
 
@@ -345,6 +348,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   if (patient?.id && patient.id === storedId) {
                     await upsertPatientSummary(patient, userId);
                     if (cancelled) return;
+                    void syncPatientProfileToClerk(userRef.current, {
+                      firstName: patient.firstName,
+                      lastName: patient.lastName,
+                    });
                     DeviceEventEmitter.emit('profile-synced', { patientId: storedId, timestamp: Date.now() });
                     pullDocumentChanges(storedId, getTokenRef.current).catch((err) =>
                       console.warn('[AuthContext] Background document pull failed:', err)
@@ -434,6 +441,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               console.warn('[AuthContext] Failed to cache patient summary:', err)
             );
             if (cancelled) return;
+
+            void syncPatientProfileToClerk(userRef.current, {
+              firstName: patient.firstName,
+              lastName: patient.lastName,
+            });
 
             if (patient.isLegacyAccountReclaimed) {
               await markLegacyWelcomeBannerPending(patient.id);

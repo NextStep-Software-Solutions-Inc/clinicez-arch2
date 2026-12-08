@@ -18,6 +18,7 @@ import {
 } from '../../../services/notifications/notificationPreferencesService';
 import {
   clearAllNotificationsWithSync,
+  saveNotification,
   scheduleLocalNotification,
   seedMockNotifications,
 } from '../../../services/notifications/notificationService';
@@ -169,11 +170,18 @@ export default function NotificationsSettingsScreen() {
     if (permissionStatus === 'undetermined') {
       await requestPermissions();
     }
-    await scheduleLocalNotification(
-      'Test Notification',
-      'Push and in-app notifications are working on this device.',
-      { type: 'system', category: 'system' },
-    );
+    const title = 'Test Notification';
+    const body = 'Push and in-app notifications are working on this device.';
+    if (patientId) {
+      await saveNotification(patientId, {
+        type: 'system',
+        category: 'system',
+        title,
+        body,
+      });
+      refreshNotifications();
+    }
+    await scheduleLocalNotification(title, body, { type: 'system', category: 'system' });
   };
 
   const getPref = (category: NotificationCategory): NotificationPreference => {

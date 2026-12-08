@@ -2,7 +2,9 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Settings.Services;
+using ClinicEz.Clinic.Application.Features.Staff;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Infrastructure.Persistence;
@@ -74,7 +76,9 @@ internal static class DirectoryInteropSyncHelper
         IInteropPublisher publisher,
         FacilitySettings settings,
         CancellationToken ct,
-        IFacilityLicenseValidator? licenseValidator = null)
+        IFacilityLicenseValidator? licenseValidator = null,
+        IClinicStorageService? storageService = null,
+        IClinicEncryptionService? encryptionService = null)
     {
         if (settings.PlatformVerificationStatus != PlatformVerificationStatus.Verified || !settings.IsDirectoryPublished)
         {
@@ -97,8 +101,10 @@ internal static class DirectoryInteropSyncHelper
             .OrderBy(s => s.Name)
             .ToListAsync(ct);
 
-        var optedInIds = clinicians
-            .Where(s => s.IsDirectoryOptIn)
+        var optedInClinicians = clinicians
+            .Where(s => s.IsDirectoryOptIn && !string.IsNullOrWhiteSpace(s.PrcLicenseNumber))
+            .ToList();
+        var optedInIds = optedInClinicians
             .Select(s => s.Id)
             .ToHashSet();
 
@@ -114,12 +120,19 @@ internal static class DirectoryInteropSyncHelper
                 .ToListAsync(ct)
             : [];
 
+        var avatarPayloads = await PublicDirectoryMediaEncoder.BuildAvatarPayloadsAsync(
+            optedInClinicians,
+            storageService,
+            encryptionService,
+            ct);
+
         var directoryEvent = ClinicDirectorySnapshotBuilder.BuildFacilityDirectoryEvent(
             settings,
             clinicians,
             services,
             schedules,
-            licenseValidator);
+            licenseValidator,
+            avatarPayloads);
 
         var from = ClinicParties.Clinic(settings.TenantId, settings.ClinicId.ToString());
         var to = new Party { Kind = PartyKind.ControlPlane, Service = InteropServices.Patient };

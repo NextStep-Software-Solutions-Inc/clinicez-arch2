@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import type { StaticScreenProps } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -18,10 +18,10 @@ import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import { useShareCode } from 'hooks/useShareCode';
 import { SHARING_SCOPE_KEYS, type SharingScope } from 'services/api/wireEnums';
 import {
-  defaultScopeSelection,
   fromApiScopes,
   resolveScopeSelection,
   scopeLabel,
+  setScopesEnabled,
   stringifyShareScopesParam,
   toApiScopes,
   type ScopeSelection,
@@ -75,12 +75,12 @@ export default function ShareCodeScreen({ route }: Props) {
     setSelection((current) => ({ ...current, [scope]: enabled }));
   }, []);
 
-  const selectAllScopes = useCallback(() => {
-    setSelection(fromApiScopes(SHARING_SCOPE_KEYS));
+  const toggleScopeGroup = useCallback((groupScopes: readonly SharingScope[], enabled: boolean) => {
+    setSelection((current) => setScopesEnabled(current, groupScopes, enabled));
   }, []);
 
-  const resetDefaultScopes = useCallback(() => {
-    setSelection(defaultScopeSelection());
+  const selectAllScopes = useCallback(() => {
+    setSelection(fromApiScopes(SHARING_SCOPE_KEYS));
   }, []);
 
   const copyValue = useCallback(async (value: string, target: Exclude<CopyTarget, null>) => {
@@ -94,19 +94,43 @@ export default function ShareCodeScreen({ route }: Props) {
     }
   }, []);
 
-  const codePanelSection = code ? (
+  const errorBanner = error ? (
     <View
+      accessibilityRole="alert"
       style={[
-        styles.surfaceCard,
-        ce.elevation.card,
+        styles.noticeBanner,
         {
-          backgroundColor: colors.card,
-          borderColor: colors.borderLight,
+          backgroundColor: colors.emergencyBg,
+          borderColor: colors.emergencyBorder,
           borderWidth: sizes.borderWidth,
-          borderRadius: radii.xl,
+          borderRadius: radii.lg,
+          padding: spacing.md,
+          gap: spacing.sm,
         },
       ]}
     >
+      <AppIcon name="alert" size={18} color="emergencyText" />
+      <ThemedText variant="small" color="emergencyText" style={[styles.flex, editorialType.subtitle]}>
+        {error}
+      </ThemedText>
+    </View>
+  ) : null;
+
+  const codePanelSection = code ? (
+    <View style={{ gap: spacing.md }}>
+      {errorBanner}
+      <View
+        style={[
+          styles.surfaceCard,
+          ce.elevation.card,
+          {
+            backgroundColor: colors.card,
+            borderColor: colors.borderLight,
+            borderWidth: sizes.borderWidth,
+            borderRadius: radii.xl,
+          },
+        ]}
+      >
       <LinearGradient
         colors={[ce.colors.primaryGradientStart, ce.colors.primaryGradientEnd]}
         start={{ x: 0, y: 0 }}
@@ -187,7 +211,6 @@ export default function ShareCodeScreen({ route }: Props) {
               borderRadius: radii.lg,
               paddingHorizontal: spacing.md,
               paddingVertical: spacing.sm,
-              gap: spacing.md,
             },
           ]}
         >
@@ -195,18 +218,29 @@ export default function ShareCodeScreen({ route }: Props) {
             <ThemedText variant="caption" color="textMuted">
               YOUR CLINIC EZ ID
             </ThemedText>
-            <ThemedText variant="h3" selectable>
-              {code.clinicEzId}
-            </ThemedText>
+            <Pressable
+              onPress={() => void copyValue(code.clinicEzId, 'id')}
+              accessibilityRole="button"
+              accessibilityLabel={copiedTarget === 'id' ? 'Clinic EZ ID copied' : 'Copy Clinic EZ ID'}
+              style={({ pressed }) => [
+                styles.idInlineCopyRow,
+                {
+                  gap: spacing.xs,
+                  opacity: pressed ? 0.72 : 1,
+                },
+                Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : null,
+              ]}
+            >
+              <ThemedText variant="h3" selectable>
+                {code.clinicEzId}
+              </ThemedText>
+              <AppIcon
+                name={copiedTarget === 'id' ? 'check' : 'copy'}
+                size={15}
+                color={copiedTarget === 'id' ? 'successText' : 'primaryText'}
+              />
+            </Pressable>
           </View>
-          <Button
-            label={copiedTarget === 'id' ? 'Copied' : 'Copy ID'}
-            icon={copiedTarget === 'id' ? 'check' : 'copy'}
-            variant="outline"
-            size="sm"
-            shape="pill"
-            onPress={() => void copyValue(code.clinicEzId, 'id')}
-          />
         </View>
 
         <View style={{ gap: spacing.sm }}>
@@ -238,6 +272,7 @@ export default function ShareCodeScreen({ route }: Props) {
           />
         </View>
       </View>
+      </View>
     </View>
   ) : (
     <View style={{ gap: spacing.md }}>
@@ -268,27 +303,7 @@ export default function ShareCodeScreen({ route }: Props) {
         </View>
       ) : null}
 
-      {error ? (
-        <View
-          accessibilityRole="alert"
-          style={[
-            styles.noticeBanner,
-            {
-              backgroundColor: colors.emergencyBg,
-              borderColor: colors.emergencyBorder,
-              borderWidth: sizes.borderWidth,
-              borderRadius: radii.lg,
-              padding: spacing.md,
-              gap: spacing.sm,
-            },
-          ]}
-        >
-          <AppIcon name="alert" size={18} color="emergencyText" />
-          <ThemedText variant="small" color="emergencyText" style={[styles.flex, editorialType.subtitle]}>
-            {error}
-          </ThemedText>
-        </View>
-      ) : null}
+      {errorBanner}
 
       <View
         style={[
@@ -344,8 +359,8 @@ export default function ShareCodeScreen({ route }: Props) {
     <ShareScopeList
       selection={selection}
       onToggle={toggleScope}
+      onToggleGroup={toggleScopeGroup}
       onSelectAll={selectAllScopes}
-      onResetDefaults={resetDefaultScopes}
       note={code ? 'Changes apply the next time you generate a code.' : undefined}
     />
   );
@@ -394,6 +409,7 @@ const styles = StyleSheet.create({
   countdownPill: { borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   codeText: { fontFamily: 'monospace', letterSpacing: 4, textAlign: 'center' },
   idBox: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  idInlineCopyRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start' },
   noticeBanner: { flexDirection: 'row', alignItems: 'flex-start' },
   readyRow: { flexDirection: 'row', alignItems: 'flex-start' },
   readyIconBox: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },

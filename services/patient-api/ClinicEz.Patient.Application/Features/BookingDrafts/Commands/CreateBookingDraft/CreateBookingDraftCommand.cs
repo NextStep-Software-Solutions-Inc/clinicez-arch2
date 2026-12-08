@@ -34,10 +34,13 @@ public sealed class CreateBookingDraftCommandValidator : AbstractValidator<Creat
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
 
+        const SharingScopes personalIdentityScopes =
+            SharingScopes.Demographics | SharingScopes.GovernmentIds | SharingScopes.Addresses | SharingScopes.EmergencyContacts;
+
         RuleFor(x => x.ShareSections)
-            .Must(sections => sections is null || sections.Count == 0 || (SharingScopeMap.TryParse(sections, out var scopes) && !scopes.HasFlag(SharingScopes.Demographics)))
+            .Must(sections => sections is null || sections.Count == 0 || (SharingScopeMap.TryParse(sections, out var scopes) && (scopes & personalIdentityScopes) == SharingScopes.None))
             .WithErrorCode(ErrorCodes.InvalidEnumValue)
-            .WithMessage("Booking sections must be record categories such as Allergies or Medications; demographics are chosen with the share fields.");
+            .WithMessage("Booking sections must be clinical record categories such as Allergies or Medications; personal details are chosen with the share fields.");
 
         RuleFor(x => x.ChiefComplaint)
             .MaximumLength(1000)

@@ -62,11 +62,11 @@ public class EnumStringConversionTests
 
         var scopes = context.Model.FindEntityType(typeof(ShareImport))!.FindProperty(nameof(ShareImport.Scopes))!;
         scopes.GetProviderClrType().Should().Be(typeof(string));
-        scopes.GetMaxLength().Should().Be(200);
+        scopes.GetMaxLength().Should().Be(512);
 
         var grantScopes = context.Model.FindEntityType(typeof(Patient))!.FindProperty(nameof(Patient.ShareGrantScopes))!;
         grantScopes.GetProviderClrType().Should().Be(typeof(string));
-        grantScopes.GetMaxLength().Should().Be(200);
+        grantScopes.GetMaxLength().Should().Be(512);
     }
 
     [Fact]

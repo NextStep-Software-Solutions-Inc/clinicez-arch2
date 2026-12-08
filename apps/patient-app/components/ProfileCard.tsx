@@ -12,6 +12,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { useProfileSync } from '../hooks/useProfileSync';
 import { useResolvedAvatarUri } from '../hooks/useResolvedAvatarUri';
 import { extractInitials } from '../services/home/homeDashboardService';
+import {
+  resolveProfileAvatar,
+  resolveProfileDisplayName,
+  resolveProfileEmail,
+  syncPatientProfileToClerk,
+} from '../services/profile/clerkProfileSync';
 import { db } from '@db/index';
 import { patients } from '@db/schema/patients';
 import { eq } from 'drizzle-orm';
@@ -49,8 +55,14 @@ export default function ProfileCard() {
   useProfileSync(reloadPatient);
 
   useEffect(() => {
-    reloadPatient();
-  }, [reloadPatient, user?.firstName, user?.lastName, user?.fullName]);
+    void reloadPatient();
+  }, [reloadPatient]);
+
+  useEffect(() => {
+    if (patientRecord && user) {
+      void syncPatientProfileToClerk(user, patientRecord);
+    }
+  }, [patientRecord, user]);
 
   // Locally cached URI — shown immediately on next launch before Clerk image loads
   const [localUri, setLocalUri] = useState<string | null>(null);
@@ -68,22 +80,16 @@ export default function ProfileCard() {
     })();
   }, []);
 
-  const rawAvatarSource = previewUri ?? localUri ?? user?.imageUrl ?? patientRecord?.avatarUrl ?? null;
+  const rawAvatarSource =
+    previewUri ??
+    resolveProfileAvatar(patientRecord?.avatarUrl, localUri, user?.imageUrl);
   const avatarSource = useResolvedAvatarUri(rawAvatarSource, getToken);
 
-  const localDbName = [patientRecord?.firstName, patientRecord?.lastName]
-    .filter(Boolean)
-    .join(' ')
-    .trim() || null;
-
-  const clerkName = user?.fullName || [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim();
-  const email = user?.emailAddresses[0]?.emailAddress ?? patientRecord?.email ?? '';
-
-  const displayName =
-    localDbName ||
-    clerkName ||
-    email ||
-    'Patient';
+  const email = resolveProfileEmail(
+    patientRecord?.email,
+    user?.emailAddresses[0]?.emailAddress,
+  );
+  const displayName = resolveProfileDisplayName(patientRecord, user, email);
 
   const initials = extractInitials(displayName);
 

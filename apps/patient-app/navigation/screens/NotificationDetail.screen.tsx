@@ -301,7 +301,7 @@ export default function NotificationDetailScreen() {
       headerTitle="Notification"
       headerSubtitle={meta.label}
       alwaysShowHeaderTitle={false}
-      maxWidth={760}
+      maxWidth={null}
       footer={footerNode}
       onBackPress={() => {
         if (navigation.canGoBack()) {

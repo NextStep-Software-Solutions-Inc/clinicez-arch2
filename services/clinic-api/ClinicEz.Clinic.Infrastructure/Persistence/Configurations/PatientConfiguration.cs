@@ -34,7 +34,7 @@ public sealed class PatientConfiguration : IEntityTypeConfiguration<Patient>
             entity.HasKey(e => e.Id);
             entity.Property(e => e.TenantId).IsRequired().HasMaxLength(100);
             entity.Property(e => e.PatientCode).IsRequired().HasMaxLength(30);
-            entity.Property(e => e.ShareGrantScopes).HasMaxLength(200);
+            entity.Property(e => e.ShareGrantScopes).HasMaxLength(512);
             entity.Property(e => e.FirstName).IsRequired().HasMaxLength(100);
             entity.Property(e => e.LastName).IsRequired().HasMaxLength(100);
             entity.Property(e => e.MiddleName).HasMaxLength(100);

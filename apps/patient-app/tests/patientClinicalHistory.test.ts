@@ -210,6 +210,18 @@ mock.module('react-native', () => ({
     currentState: 'active',
     addEventListener: () => ({ remove: () => {} }),
   },
+  AccessibilityInfo: {
+    isReduceMotionEnabled: async () => false,
+    addEventListener: () => ({ remove: () => {} }),
+  },
+  Easing: {
+    out: (fn: unknown) => fn,
+    in: (fn: unknown) => fn,
+    inOut: (fn: unknown) => fn,
+    cubic: (t: number) => t,
+    quad: (t: number) => t,
+    linear: (t: number) => t,
+  },
   DeviceEventEmitter: {
     emit: () => {},
     addListener: () => ({ remove: () => {} }),
@@ -242,11 +254,18 @@ mock.module('react-native', () => ({
   Animated: {
     Value: class {
       constructor(public val: number) {}
+      setValue(v: number) {
+        this.val = v;
+      }
+      stopAnimation() {}
     },
     spring: () => ({ start: () => {} }),
+    timing: () => ({ start: (cb?: () => void) => cb?.(), stop: () => {} }),
+    parallel: () => ({ start: (cb?: () => void) => cb?.(), stop: () => {} }),
     View: mockRnComponent('div'),
     ScrollView: mockRnComponent('div'),
   },
+  processColor: (color: unknown) => color,
 }));
 
 mock.module('react-native-svg', () => {
@@ -259,6 +278,7 @@ mock.module('react-native-svg', () => {
     Rect: mk('rect'),
     Circle: mk('circle'),
     Line: mk('line'),
+    Path: mk('path'),
     G: mk('g'),
     Text: mk('text'),
   };

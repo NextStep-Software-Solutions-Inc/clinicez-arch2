@@ -1,3 +1,4 @@
+import { type StyleProp, type TextStyle } from 'react-native';
 import {
   breakpoints,
   colorSchemes,
@@ -10,7 +11,80 @@ import {
   compactTypography,
   type ColorScheme,
   type ColorToken,
+  type TypographyStyle,
+  type TypographyVariant,
 } from '@clinicez/design-tokens';
+
+function roundScaled(value: number, scale: number): number {
+  return Math.round(value * scale * 10) / 10;
+}
+
+export function scaleTypographyMap(
+  base: Record<TypographyVariant, TypographyStyle>,
+  multiplier: number,
+): Record<TypographyVariant, TypographyStyle> {
+  if (multiplier === 1) return base;
+  const scaled = {} as Record<TypographyVariant, TypographyStyle>;
+  for (const key of Object.keys(base) as TypographyVariant[]) {
+    const entry = base[key];
+    scaled[key] = {
+      ...entry,
+      fontSize: roundScaled(entry.fontSize, multiplier),
+      lineHeight: roundScaled(entry.lineHeight, multiplier),
+    };
+  }
+  return scaled;
+}
+
+export function scaleFontSizes(
+  base: typeof fontSizeScale,
+  multiplier: number,
+): Record<keyof typeof fontSizeScale, number> {
+  if (multiplier === 1) return base;
+  const scaled = {} as Record<keyof typeof fontSizeScale, number>;
+  for (const key of Object.keys(base) as Array<keyof typeof fontSizeScale>) {
+    scaled[key] = roundScaled(base[key], multiplier);
+  }
+  return scaled;
+}
+
+function mergeTextStyleMetrics(
+  style: StyleProp<TextStyle> | readonly unknown[] | unknown,
+  acc: { fontSize?: number; lineHeight?: number },
+): void {
+  if (!style || typeof style === 'boolean' || typeof style === 'number') return;
+  if (Array.isArray(style)) {
+    for (const item of style) {
+      mergeTextStyleMetrics(item, acc);
+    }
+    return;
+  }
+  if (typeof style === 'object') {
+    const s = style as TextStyle;
+    if (typeof s.fontSize === 'number') acc.fontSize = s.fontSize;
+    if (typeof s.lineHeight === 'number') acc.lineHeight = s.lineHeight;
+  }
+}
+
+/**
+ * Scales any explicit numeric `fontSize` / `lineHeight` on caller styles (such as `editorialType.*`)
+ * so `<ThemedText>` scales proportionally even when custom typographic styles are passed.
+ */
+export function scaleTextStyle(
+  style: StyleProp<TextStyle>,
+  multiplier: number,
+): TextStyle | null {
+  if (multiplier === 1 || !style) return null;
+  const metrics: { fontSize?: number; lineHeight?: number } = {};
+  mergeTextStyleMetrics(style, metrics);
+  const hasFontSize = typeof metrics.fontSize === 'number';
+  const hasLineHeight = typeof metrics.lineHeight === 'number';
+  if (!hasFontSize && !hasLineHeight) return null;
+  return {
+    ...(hasFontSize ? { fontSize: roundScaled(metrics.fontSize as number, multiplier) } : null),
+    ...(hasLineHeight ? { lineHeight: roundScaled(metrics.lineHeight as number, multiplier) } : null),
+  };
+}
 
 /**
  * Semantic theme for the patient app.
@@ -37,16 +111,17 @@ function buildShadows(dark: boolean) {
   } as const;
 }
 
-function buildTheme(scheme: ColorScheme) {
+function buildTheme(scheme: ColorScheme, textScaleMultiplier = 1) {
   const dark = scheme === 'dark';
   return {
     scheme,
     dark,
     colors: colorSchemes[scheme],
     fonts: fontFamilies,
-    fontSizes: fontSizeScale,
-    typography,
-    compactTypography,
+    fontSizes: scaleFontSizes(fontSizeScale, textScaleMultiplier),
+    typography: scaleTypographyMap(typography, textScaleMultiplier),
+    compactTypography: scaleTypographyMap(compactTypography, textScaleMultiplier),
+    textScaleMultiplier,
     spacing: spaceScale,
     radii: radiusScale,
     shadows: buildShadows(dark),
@@ -56,15 +131,18 @@ function buildTheme(scheme: ColorScheme) {
 }
 
 const themes = {
-  light: buildTheme('light'),
-  dark: buildTheme('dark'),
+  light: buildTheme('light', 1),
+  dark: buildTheme('dark', 1),
 } as const;
 
 export type AppTheme = ReturnType<typeof buildTheme>;
 export type { ColorToken, ColorScheme };
 
-export function createTheme(scheme: ColorScheme): AppTheme {
-  return themes[scheme];
+export function createTheme(scheme: ColorScheme, textScaleMultiplier = 1): AppTheme {
+  if (textScaleMultiplier === 1) {
+    return themes[scheme];
+  }
+  return buildTheme(scheme, textScaleMultiplier);
 }
 
 export const lightTheme = themes.light;

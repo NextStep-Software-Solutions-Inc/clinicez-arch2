@@ -11,7 +11,7 @@ const ThemeContext = createContext<AppTheme | undefined>(undefined);
  */
 export function AppThemeProvider({ children }: { children: ReactNode }) {
   const systemScheme = useColorScheme();
-  const { themePreference } = useAppearance();
+  const { themePreference, textScaleMultiplier } = useAppearance();
 
   const scheme =
     themePreference === 'dark'
@@ -22,7 +22,7 @@ export function AppThemeProvider({ children }: { children: ReactNode }) {
           ? 'dark'
           : 'light';
 
-  const theme = useMemo(() => createTheme(scheme), [scheme]);
+  const theme = useMemo(() => createTheme(scheme, textScaleMultiplier), [scheme, textScaleMultiplier]);
   return <ThemeContext.Provider value={theme}>{children}</ThemeContext.Provider>;
 }
 

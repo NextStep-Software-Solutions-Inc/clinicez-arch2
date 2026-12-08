@@ -238,8 +238,8 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
 
                     b.Property<string>("ShareSections")
                         .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
                         .HasColumnName("share_sections");
 
                     b.Property<string>("Status")
@@ -2918,8 +2918,8 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
 
                     b.Property<string>("Scopes")
                         .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
                         .HasColumnName("scopes");
 
                     b.Property<string>("Source")
@@ -6940,8 +6940,8 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
 
                     b.Property<string>("Scopes")
                         .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
                         .HasColumnName("scopes");
 
                     b.Property<string>("TokenId")

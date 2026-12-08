@@ -42,7 +42,10 @@ export const SUPPORTED_AUDIO_MIME_TYPES = [
   'audio/mpeg'
 ] as const;
 
+export const MAX_ATTACHMENTS_PER_MESSAGE = 5;
+
 export class AttachmentHelper {
+  public static readonly MAX_ATTACHMENTS_PER_MESSAGE = MAX_ATTACHMENTS_PER_MESSAGE;
   public static readonly MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB absolute hard cap
   public static readonly MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB max for clinical images
   public static readonly MAX_AUDIO_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB max for voice messages

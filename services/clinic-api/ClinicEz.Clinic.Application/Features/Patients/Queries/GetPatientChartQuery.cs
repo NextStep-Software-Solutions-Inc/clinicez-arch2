@@ -1098,6 +1098,7 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
         }
 
         List<SharedPrescriptionDto>? sharedPrescriptionDtos = null;
+        List<SharedRecordItemDto>? sharedRecordDtos = null;
         if (_shareImportRepo != null)
         {
             var shareImports = await _shareImportRepo.Query(s =>
@@ -1110,6 +1111,7 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
                 .ToListAsync(cancellationToken);
 
             sharedPrescriptionDtos = ExtractSharedPrescriptions(shareImports);
+            sharedRecordDtos = ExtractSharedRecords(shareImports);
         }
 
         var personalMedNotes = patient != null ? GetCustomFieldString(patient, "personal_medical_history_notes") : null;
@@ -1159,7 +1161,8 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
             HomeMedications: homeMedicationDtos,
             SharedPrescriptions: sharedPrescriptionDtos,
             DraftConsultations: draftConsultationDtos,
-            NcdAssessmentsHistory: ncdHistoryDtos
+            NcdAssessmentsHistory: ncdHistoryDtos,
+            SharedRecords: sharedRecordDtos
         );
     }
 
@@ -1222,6 +1225,67 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
                     item.Notes,
                     item.RecordedAtUtc,
                     lines));
+            }
+        }
+
+        return results;
+    }
+
+    private static readonly IReadOnlyDictionary<string, string> SharedRecordCategoryLabels =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["disability"] = "Disabilities",
+            ["travelHistory"] = "Travel History",
+            ["pregnancy"] = "Pregnancy History",
+            ["contraceptiveHistory"] = "Contraceptive History",
+            ["maleReproductive"] = "Male Reproductive Health",
+            ["mentalHealth"] = "Mental Health",
+            ["dentalVision"] = "Dental & Vision",
+            ["imagingResult"] = "Imaging Results",
+            ["consultation"] = "Past Consultation",
+            ["physicalExam"] = "Physical Exam",
+            ["ncdQuestionnaire"] = "NCD Risk Questionnaire",
+            ["clinicalAssessment"] = "Clinical Assessment"
+        };
+
+    private static List<SharedRecordItemDto> ExtractSharedRecords(List<ShareImport> imports)
+    {
+        var results = new List<SharedRecordItemDto>();
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var import in imports)
+        {
+            if (string.IsNullOrWhiteSpace(import.ItemsJson)) continue;
+            List<ShareItemDto>? items;
+            try
+            {
+                items = JsonSerializer.Deserialize<List<ShareItemDto>>(import.ItemsJson);
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
+            if (items == null) continue;
+            foreach (var item in items)
+            {
+                if (!SharedRecordCategoryLabels.TryGetValue(item.Kind ?? string.Empty, out var categoryLabel))
+                    continue;
+
+                var dedupKey = $"{item.Kind}|{item.Name}|{item.RecordedAtUtc:O}|{item.Detail}";
+                if (!seenKeys.Add(dedupKey)) continue;
+
+                results.Add(new SharedRecordItemDto(
+                    item.Kind ?? string.Empty,
+                    categoryLabel,
+                    item.Name ?? categoryLabel,
+                    item.Detail,
+                    item.Category,
+                    item.Status,
+                    item.Severity,
+                    item.Notes,
+                    item.RecordedAtUtc,
+                    item.Attributes));
             }
         }
 

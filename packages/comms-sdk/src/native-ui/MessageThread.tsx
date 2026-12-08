@@ -29,6 +29,12 @@ import {
   MAX_ATTACHMENT_FILENAME_LENGTH,
   splitAttachmentFileName
 } from '../core/attachmentFileName';
+import { MAX_ATTACHMENTS_PER_MESSAGE } from '../core/attachments/AttachmentHelper';
+import {
+  COMPOSER_EMOJIS,
+  EMOJI_CATEGORIES,
+  type EmojiCategoryId,
+} from '../core/emojiPalette';
 import { OverlayTooltip } from './OverlayTooltip';
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)(\?.*)?$/i;
@@ -423,6 +429,11 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   loadAttachmentPreview,
   loadAttachmentThumbnail,
   onPickAttachment,
+  onPasteFiles,
+  maxAttachments = MAX_ATTACHMENTS_PER_MESSAGE,
+  onAttachmentLimitReached,
+  enableEmojiPicker = true,
+  renderEmojiIcon,
   onRemovePendingAttachment,
   isRecordingVoice = false,
   isUploadingVoice = false,
@@ -524,6 +535,11 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   const [editingAttachmentKey, setEditingAttachmentKey] = useState<string | null>(null);
   const [editingAttachmentDraft, setEditingAttachmentDraft] = useState('');
   const [isPickingAttachment, setIsPickingAttachment] = useState(false);
+  const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
+  const [activeEmojiCategory, setActiveEmojiCategory] = useState<EmojiCategoryId>('smileys');
+  const inputSelectionRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
+  const inputTextRef = useRef('');
+  inputTextRef.current = inputText;
   const [peekingMessageId, setPeekingMessageId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isInputFocused, setIsInputFocused] = useState(false);
@@ -1513,6 +1529,13 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   ]);
 
   const handleKeyPress = (e: any) => {
+    if (e.nativeEvent?.key === 'Escape' && isEmojiPickerOpen) {
+      if (typeof e.preventDefault === 'function') {
+        e.preventDefault();
+      }
+      setIsEmojiPickerOpen(false);
+      return;
+    }
     if (e.nativeEvent?.key === 'Enter' && !e.nativeEvent?.shiftKey) {
       if (typeof e.preventDefault === 'function') {
         e.preventDefault();
@@ -1521,30 +1544,137 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     }
   };
 
+  const appendPendingAttachments = useCallback(
+    (picked: ThreadAttachment | ThreadAttachment[] | null) => {
+      if (!picked) return;
+      const items = Array.isArray(picked) ? picked : [picked];
+      let hitLimit = false;
+      const prev = pendingAttachmentsRef.current;
+      const seen = new Set(prev.map((a) => a.fileKey));
+      const next = [...prev];
+      for (const item of items) {
+        if (!item || seen.has(item.fileKey)) continue;
+        if (next.length >= maxAttachments) {
+          hitLimit = true;
+          break;
+        }
+        seen.add(item.fileKey);
+        next.push(item);
+      }
+      pendingAttachmentsRef.current = next;
+      setPendingAttachments(next);
+      if (hitLimit) {
+        onAttachmentLimitReached?.(maxAttachments);
+      }
+    },
+    [maxAttachments, onAttachmentLimitReached]
+  );
+
   const handlePickAttachment = async () => {
     if (!onPickAttachment || effectiveReadOnly || isPickingAttachment) return;
+    if (pendingAttachmentsRef.current.length >= maxAttachments) {
+      onAttachmentLimitReached?.(maxAttachments);
+      return;
+    }
     setIsPickingAttachment(true);
     try {
       const picked = await onPickAttachment();
-      if (!picked) return;
-      const items = Array.isArray(picked) ? picked : [picked];
-      setPendingAttachments((prev) => {
-        const seen = new Set(prev.map((a) => a.fileKey));
-        const next = [...prev];
-        for (const item of items) {
-          if (item && !seen.has(item.fileKey)) {
-            seen.add(item.fileKey);
-            next.push(item);
-          }
-        }
-        return next;
-      });
+      appendPendingAttachments(picked);
     } catch {
       // Handled by parent
     } finally {
       setIsPickingAttachment(false);
     }
   };
+
+  const handleInsertEmoji = useCallback((emojiChar: string) => {
+    const current = inputTextRef.current;
+    const sel = inputSelectionRef.current;
+    const start = Math.max(0, Math.min(sel.start ?? current.length, current.length));
+    const end = Math.max(start, Math.min(sel.end ?? start, current.length));
+    const updated = `${current.slice(0, start)}${emojiChar}${current.slice(end)}`;
+    const nextCursor = start + emojiChar.length;
+    inputSelectionRef.current = { start: nextCursor, end: nextCursor };
+    setInputText(updated);
+    if (typeof inputRef.current?.focus === 'function') {
+      inputRef.current.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (effectiveReadOnly) {
+      setIsEmojiPickerOpen(false);
+    }
+  }, [effectiveReadOnly]);
+
+  useEffect(() => {
+    if (!isLiveWebDom || !onPasteFiles || effectiveReadOnly || isRecordingVoice) return;
+    const candidate = inputRef.current as any;
+    const domNode =
+      candidate && typeof candidate.addEventListener === 'function'
+        ? candidate
+        : candidate?._node && typeof candidate._node.addEventListener === 'function'
+          ? candidate._node
+          : null;
+    if (!domNode) return;
+
+    const onDomPaste = (event: ClipboardEvent) => {
+      const clipboard = event.clipboardData;
+      if (!clipboard) return;
+      const files: File[] = [];
+      const seenKeys = new Set<string>();
+      const pushFile = (f: File | null) => {
+        if (!f) return;
+        const sig = `${f.name}|${f.size}|${f.type}`;
+        if (seenKeys.has(sig)) return;
+        seenKeys.add(sig);
+        files.push(f);
+      };
+      if (clipboard.items && clipboard.items.length > 0) {
+        for (let i = 0; i < clipboard.items.length; i += 1) {
+          const item = clipboard.items[i];
+          if (item.kind === 'file') {
+            pushFile(item.getAsFile());
+          }
+        }
+      }
+      if (files.length === 0 && clipboard.files && clipboard.files.length > 0) {
+        for (let i = 0; i < clipboard.files.length; i += 1) {
+          pushFile(clipboard.files[i] ?? null);
+        }
+      }
+      if (files.length === 0) return;
+
+      event.preventDefault();
+      const remainingSlots = maxAttachments - pendingAttachmentsRef.current.length;
+      if (remainingSlots <= 0) {
+        onAttachmentLimitReached?.(maxAttachments);
+        return;
+      }
+
+      const filesToUpload = files.slice(0, remainingSlots);
+      if (files.length > remainingSlots) {
+        onAttachmentLimitReached?.(maxAttachments);
+      }
+
+      setIsPickingAttachment(true);
+      void Promise.resolve(onPasteFiles(filesToUpload))
+        .then((uploaded) => {
+          appendPendingAttachments(uploaded);
+        })
+        .catch(() => {
+          // Handled by parent
+        })
+        .finally(() => {
+          setIsPickingAttachment(false);
+        });
+    };
+
+    domNode.addEventListener('paste', onDomPaste);
+    return () => {
+      domNode.removeEventListener('paste', onDomPaste);
+    };
+  }, [appendPendingAttachments, effectiveReadOnly, isRecordingVoice, maxAttachments, onAttachmentLimitReached, onPasteFiles]);
 
   const handleRemovePendingAttachment = (fileKey: string) => {
     const removed = pendingAttachments.find((a) => a.fileKey === fileKey);
@@ -1619,6 +1749,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
       await onSendMessage(trimmed || fallbackText, isInternal, attachmentsToSend);
       pendingAttachmentsRef.current = [];
       setInputText('');
+      setIsEmojiPickerOpen(false);
       setIsInternal(false);
       setPendingAttachments([]);
       setEditingAttachmentKey(null);
@@ -1680,30 +1811,85 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     [brandLabelColor, c.warningText, styles.messageLink, styles.messageLinkInternal]
   );
 
+  const renderDeliveryGlyph = (state: ThreadMessage['state']) => {
+    if (isLiveWebDom) {
+      const stroke =
+        state === 'Received'
+          ? c.primary
+          : state === 'NotReceived'
+            ? c.emergencyText
+            : c.textMuted;
+      const children =
+        state === 'Sending'
+          ? [
+              React.createElement('circle', { key: 'c', cx: 12, cy: 12, r: 9 }),
+              React.createElement('polyline', { key: 'p', points: '12 7 12 12 15.5 14' })
+            ]
+          : state === 'Waiting'
+            ? [React.createElement('polyline', { key: 'p', points: '20 6 9 17 4 12' })]
+            : state === 'Received'
+              ? [
+                  React.createElement('path', { key: 'p1', d: 'M18 6 7 17l-5-5' }),
+                  React.createElement('path', { key: 'p2', d: 'm22 10-7.5 7.5L13 16' })
+                ]
+              : [
+                  React.createElement('circle', { key: 'c', cx: 12, cy: 12, r: 9 }),
+                  React.createElement('line', { key: 'l1', x1: 12, y1: 8, x2: 12, y2: 12 }),
+                  React.createElement('line', { key: 'l2', x1: 12, y1: 16, x2: 12.01, y2: 16 })
+                ];
+      return React.createElement(
+        'svg',
+        {
+          width: 14,
+          height: 14,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke,
+          strokeWidth: 2.2,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true
+        },
+        children
+      );
+    }
+
+    switch (state) {
+      case 'Sending':
+        return <Text style={styles.deliveryIconMuted}>{String.fromCodePoint(0x25f7)}</Text>;
+      case 'Waiting':
+        return <Text style={styles.deliveryIconMuted}>{String.fromCodePoint(0x2713)}</Text>;
+      case 'Received':
+        return <Text style={styles.deliveryIconTeal}>{String.fromCodePoint(0x2713, 0x2713)}</Text>;
+      case 'NotReceived':
+        return <Text style={styles.deliveryIconRed}>!</Text>;
+    }
+  };
+
   const renderDeliveryState = (msg: ThreadMessage) => {
     switch (msg.state) {
       case 'Sending':
         return (
-          <View style={styles.deliveryRow} accessibilityLabel="Sending">
-            <Text style={styles.deliveryIconMuted}>• Sending</Text>
+          <View style={styles.deliveryRow} accessibilityRole="image" accessibilityLabel="Sending">
+            {renderDeliveryGlyph('Sending')}
           </View>
         );
       case 'Waiting':
         return (
-          <View style={styles.deliveryRow} accessibilityLabel="Sent">
-            <Text style={styles.deliveryIconMuted}>• Sent</Text>
+          <View style={styles.deliveryRow} accessibilityRole="image" accessibilityLabel="Sent">
+            {renderDeliveryGlyph('Waiting')}
           </View>
         );
       case 'Received':
         return (
-          <View style={styles.deliveryRow} accessibilityLabel="Delivered">
-            <Text style={styles.deliveryIconTeal}>• Delivered</Text>
+          <View style={styles.deliveryRow} accessibilityRole="image" accessibilityLabel="Delivered">
+            {renderDeliveryGlyph('Received')}
           </View>
         );
       case 'NotReceived':
         return (
-          <View style={styles.deliveryRow} accessibilityLabel="Not delivered">
-            <Text style={styles.deliveryIconRed}>!</Text>
+          <View style={styles.deliveryRow} accessibilityRole="image" accessibilityLabel="Not delivered">
+            {renderDeliveryGlyph('NotReceived')}
             <TouchableOpacity
               style={styles.resendButton}
               onPress={() => onResendMessage(msg.id)}
@@ -2719,11 +2905,70 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
         >
           {/* Quick-reply pills floating directly above the composer box (auto-hides while typing or recording) */}
           {composerTopSlot &&
+          !isEmojiPickerOpen &&
           !isRecordingVoice &&
           !inputText.trim() &&
           pendingAttachments.length === 0 ? (
             <View style={styles.composerTopSlotWrap} testID="composer-top-slot">
               {composerTopSlot}
+            </View>
+          ) : null}
+
+          {isEmojiPickerOpen && enableEmojiPicker !== false && !isRecordingVoice ? (
+            <View style={styles.emojiPickerCard} testID="composer-emoji-picker">
+              <View style={styles.emojiPickerHeader}>
+                <View style={styles.emojiCategoryTabs}>
+                  {EMOJI_CATEGORIES.map((cat) => {
+                    const isCatActive = activeEmojiCategory === cat.id;
+                    return (
+                      <TouchableOpacity
+                        key={cat.id}
+                        testID={`emoji-category-${cat.id}`}
+                        style={[
+                          styles.emojiCategoryTab,
+                          isCatActive && styles.emojiCategoryTabActive
+                        ]}
+                        onPress={() => setActiveEmojiCategory(cat.id)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: isCatActive }}
+                        accessibilityLabel={`${cat.label} emojis`}
+                      >
+                        <Text
+                          style={[
+                            styles.emojiCategoryTabText,
+                            isCatActive && styles.emojiCategoryTabTextActive
+                          ]}
+                        >
+                          {cat.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <TouchableOpacity
+                  testID="composer-emoji-close"
+                  style={styles.emojiPickerCloseBtn}
+                  onPress={() => setIsEmojiPickerOpen(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close emoji picker"
+                >
+                  <Text style={styles.pendingAttachmentRemoveText}>×</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={styles.emojiGrid}>
+                {COMPOSER_EMOJIS.filter((item) => item.category === activeEmojiCategory).map((item) => (
+                  <TouchableOpacity
+                    key={item.id}
+                    testID={`emoji-option-${item.id}`}
+                    style={styles.emojiCellBtn}
+                    onPress={() => handleInsertEmoji(item.char)}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.label}
+                  >
+                    <Text style={styles.emojiCellGlyph}>{item.char}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
           ) : null}
 
@@ -2740,6 +2985,11 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
           >
             {pendingAttachments.length > 0 && (
               <View style={styles.pendingAttachmentsRow} testID="pending-attachments-row">
+                <View style={styles.pendingAttachmentCountBadge} testID="pending-attachments-count">
+                  <Text style={styles.pendingAttachmentCountText}>
+                    {pendingAttachments.length}/{maxAttachments}
+                  </Text>
+                </View>
                 {pendingAttachments.map((att) => {
                   const isEditing = allowAttachmentRename && editingAttachmentKey === att.fileKey;
                   const { extension } = splitAttachmentFileName(att.fileName);
@@ -2939,6 +3189,12 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                   ]}
                   value={inputText}
                   onChangeText={setInputText}
+                  onSelectionChange={(e: any) => {
+                    const sel = e?.nativeEvent?.selection;
+                    if (sel && typeof sel.start === 'number' && typeof sel.end === 'number') {
+                      inputSelectionRef.current = { start: sel.start, end: sel.end };
+                    }
+                  }}
                   onContentSizeChange={(e: any) => {
                     if (isLiveWebDom) return;
                     const h = e?.nativeEvent?.contentSize?.height;
@@ -2964,14 +3220,22 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                       (renderAttachButton ? (
                         renderAttachButton({
                           onPress: handlePickAttachment,
-                          disabled: isPickingAttachment || isSubmitting,
+                          disabled: isPickingAttachment || isSubmitting || pendingAttachments.length >= maxAttachments,
                           loading: isPickingAttachment
                         })
                       ) : (
                         <TouchableOpacity
-                          style={[styles.attachButton, isPickingAttachment && styles.sendButtonDisabled]}
+                          style={[
+                            styles.attachButton,
+                            (isPickingAttachment || pendingAttachments.length >= maxAttachments) &&
+                              styles.sendButtonDisabled
+                          ]}
                           onPress={handlePickAttachment}
-                          disabled={isPickingAttachment || isSubmitting}
+                          disabled={
+                            isPickingAttachment ||
+                            isSubmitting ||
+                            pendingAttachments.length >= maxAttachments
+                          }
                           accessibilityRole="button"
                           accessibilityLabel="Attach file"
                         >
@@ -3001,6 +3265,45 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                   </View>
 
                   <View style={styles.composerBottomRight}>
+                    {enableEmojiPicker !== false ? (
+                      <TouchableOpacity
+                        testID="composer-emoji-button"
+                        style={[styles.emojiButton, isEmojiPickerOpen && styles.emojiButtonActive]}
+                        onPress={() => setIsEmojiPickerOpen((prev) => !prev)}
+                        disabled={isSubmitting}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: isEmojiPickerOpen }}
+                        accessibilityLabel="Insert emoji"
+                      >
+                        {renderEmojiIcon ? (
+                          renderEmojiIcon(isEmojiPickerOpen)
+                        ) : isLiveWebDom ? (
+                          React.createElement(
+                            'svg',
+                            {
+                              width: 18,
+                              height: 18,
+                              viewBox: '0 0 24 24',
+                              fill: 'none',
+                              stroke: isEmojiPickerOpen ? brandLabelColor : c.textSecondary,
+                              strokeWidth: 2,
+                              strokeLinecap: 'round',
+                              strokeLinejoin: 'round',
+                              'aria-hidden': true
+                            },
+                            [
+                              React.createElement('circle', { key: 'c1', cx: 12, cy: 12, r: 10 }),
+                              React.createElement('path', { key: 'p1', d: 'M8 14s1.5 2 4 2 4-2 4-2' }),
+                              React.createElement('line', { key: 'l1', x1: 9, y1: 9, x2: 9.01, y2: 9 }),
+                              React.createElement('line', { key: 'l2', x1: 15, y1: 9, x2: 15.01, y2: 9 })
+                            ]
+                          )
+                        ) : (
+                          <Text style={styles.emojiFallbackGlyph}>:)</Text>
+                        )}
+                      </TouchableOpacity>
+                    ) : null}
+
                     {hasContentToSend ? (
                       renderSendButton ? (
                         renderSendButton({
@@ -4219,6 +4522,7 @@ function createStyles(
     pendingAttachmentsRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
+      alignItems: 'center',
       gap: spaceScale.xs,
       paddingHorizontal: spaceScale.xs,
       paddingTop: 4,
@@ -4228,6 +4532,19 @@ function createStyles(
       borderBottomColor: c.borderLight,
       maxHeight: 96,
       ...(isLiveWebDom ? ({ overflowY: 'auto' } as any) : {}),
+    },
+    pendingAttachmentCountBadge: {
+      paddingHorizontal: spaceScale.xs,
+      paddingVertical: 3,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.surface,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    pendingAttachmentCountText: {
+      fontSize: fontSizeScale.xs,
+      fontWeight: '600',
+      color: c.textMuted,
     },
     pendingAttachmentPill: {
       flexDirection: 'row',
@@ -4331,6 +4648,90 @@ function createStyles(
       fontSize: fontSizeScale.lg,
       fontWeight: '600',
       color: c.textSecondary,
+    },
+    emojiButton: {
+      width: 34,
+      height: 34,
+      minWidth: 34,
+      minHeight: 34,
+      borderRadius: radiusScale.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.transparent,
+    },
+    emojiButtonActive: {
+      backgroundColor: c.primarySubtle,
+    },
+    emojiFallbackGlyph: {
+      fontSize: fontSizeScale.sm,
+      fontWeight: '600',
+      color: c.textSecondary,
+    },
+    emojiPickerCard: {
+      backgroundColor: c.surface,
+      borderRadius: radiusScale.lg,
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: spaceScale.sm,
+      marginBottom: spaceScale.xs,
+      gap: spaceScale.xs,
+      ...s.md,
+    },
+    emojiPickerHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spaceScale.xs,
+    },
+    emojiCategoryTabs: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 4,
+      flex: 1,
+    },
+    emojiCategoryTab: {
+      paddingHorizontal: spaceScale.sm,
+      paddingVertical: 4,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.surfaceSubtle,
+    },
+    emojiCategoryTabActive: {
+      backgroundColor: c.primarySubtle,
+      borderWidth: 1,
+      borderColor: c.primaryBorder,
+    },
+    emojiCategoryTabText: {
+      fontSize: fontSizeScale.xs,
+      fontWeight: '600',
+      color: c.textSecondary,
+    },
+    emojiCategoryTabTextActive: {
+      color: brandLabelColor,
+    },
+    emojiPickerCloseBtn: {
+      width: 26,
+      height: 26,
+      borderRadius: radiusScale.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.surfaceSubtle,
+    },
+    emojiGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 4,
+    },
+    emojiCellBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: radiusScale.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.transparent,
+    },
+    emojiCellGlyph: {
+      fontSize: 20,
+      lineHeight: 24,
     },
     input: {
       width: '100%',

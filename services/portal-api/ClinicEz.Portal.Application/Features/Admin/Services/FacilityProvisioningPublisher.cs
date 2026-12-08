@@ -201,6 +201,11 @@ public sealed class FacilityProvisioningPublisher(IApplicationDbContext context,
             && facility.Status != FacilityStatus.Suspended
             && facility.Status != FacilityStatus.Failed);
 
+        var workspaceSettings = context.WorkspaceSettings.Local.FirstOrDefault(w => w.TenantId == tenant.Id)
+            ?? await context.WorkspaceSettings.AsNoTracking()
+                .FirstOrDefaultAsync(w => w.TenantId == tenant.Id, cancellationToken);
+        var resolvedLogoUrl = FirstNonEmpty(source.LogoUrl, workspaceSettings?.LogoUrl);
+
         return source with
         {
             LicenseToken = null,
@@ -215,6 +220,9 @@ public sealed class FacilityProvisioningPublisher(IApplicationDbContext context,
             ContactEmail = contactEmail,
             OperatingHours = operatingHours,
             Classification = classification,
+            LogoUrl = resolvedLogoUrl,
+            LogoImage = source.LogoImage,
+            ClearLogo = source.ClearLogo || (resolvedLogoUrl is null && source.LogoImage is null),
             IsPhilHealthAccredited = isPhilHealthAccredited,
             IsWorkspaceEligible = facility?.IsPatientDiscoveryEligible,
             IsPublic = isPublic,

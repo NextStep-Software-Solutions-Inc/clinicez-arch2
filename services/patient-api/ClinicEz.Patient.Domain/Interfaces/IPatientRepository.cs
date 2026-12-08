@@ -30,4 +30,16 @@ public interface IPatientRepository : IBaseRepository<ClinicEz.Patient.Domain.En
 
     /// <summary>Vaccinations a facility administered to the patient, newest first.</summary>
     Task<IReadOnlyList<VaccinationAdministered>> GetVaccinationsAdministeredAsync(Guid patientId, CancellationToken cancellationToken = default);
+
+    /// <summary>The patient's most recent completed consultations, newest first.</summary>
+    Task<IReadOnlyList<Consultation>> GetRecentConsultationsAsync(Guid patientId, int take, CancellationToken cancellationToken = default);
+
+    /// <summary>The patient's most recent imaging results, newest first.</summary>
+    Task<IReadOnlyList<ImagingResult>> GetRecentImagingResultsAsync(Guid patientId, int take, CancellationToken cancellationToken = default);
+
+    /// <summary>The patient's documented physical examinations, newest first.</summary>
+    Task<IReadOnlyList<PatientPhysicalExamProfile>> GetPhysicalExamProfilesAsync(Guid patientId, int take, CancellationToken cancellationToken = default);
+
+    /// <summary>The patient's clinical assessments and preventive screenings, newest first.</summary>
+    Task<IReadOnlyList<ClinicalAssessment>> GetClinicalAssessmentsAsync(Guid patientId, int take, CancellationToken cancellationToken = default);
 }

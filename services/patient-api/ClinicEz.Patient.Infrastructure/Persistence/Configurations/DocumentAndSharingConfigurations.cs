@@ -23,7 +23,7 @@ public sealed class PatientAccessGrantConfiguration : IEntityTypeConfiguration<P
         builder.ConfigureAudit();
         builder.Property(g => g.TenantId).HasMaxLength(100).IsRequired();
         builder.Property(g => g.Purpose).HasMaxLength(200).IsRequired();
-        builder.Property(g => g.Scopes).HasConversion<string>().HasMaxLength(200);
+        builder.Property(g => g.Scopes).HasConversion<string>().HasMaxLength(512);
         builder.Property(g => g.Source).HasConversion<string>().HasMaxLength(20);
 
         builder.HasOne(g => g.Patient)
@@ -84,7 +84,7 @@ public sealed class ShareCodeConfiguration : IEntityTypeConfiguration<ShareCode>
         builder.Property(c => c.TokenId).HasMaxLength(64).IsRequired();
         builder.Property(c => c.CodeHash).HasMaxLength(64).IsRequired();
         builder.Property(c => c.Purpose).HasMaxLength(200).IsRequired();
-        builder.Property(c => c.Scopes).HasConversion<string>().HasMaxLength(200);
+        builder.Property(c => c.Scopes).HasConversion<string>().HasMaxLength(512);
 
         builder.HasOne(c => c.Patient)
             .WithMany()

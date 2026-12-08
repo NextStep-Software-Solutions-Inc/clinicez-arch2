@@ -26,6 +26,12 @@ public sealed class PatientShareSnapshotBuilder
         _documents = documents;
     }
 
+    private const SharingScopes PersonalIdentityScopes =
+        SharingScopes.Demographics |
+        SharingScopes.GovernmentIds |
+        SharingScopes.Addresses |
+        SharingScopes.EmergencyContacts;
+
     public async Task<PatientShareContent?> BuildAsync(Guid patientId, SharingScopes scopes, CancellationToken cancellationToken)
     {
         var patient = await _patients.GetWithProfileAsync(patientId, cancellationToken);
@@ -44,52 +50,117 @@ public sealed class PatientShareSnapshotBuilder
         {
             items.AddRange(patient.ChronicConditions.Select(ChronicConditionItem));
             items.AddRange(patient.PastIllnesses.Select(PastIllnessItem));
+        }
+
+        if (scopes.HasFlag(SharingScopes.SurgicalHistory))
             items.AddRange(patient.SurgicalHistories.Select(SurgicalHistoryItem));
+
+        if (scopes.HasFlag(SharingScopes.FamilyHistory))
             items.AddRange(patient.FamilyHistories.Select(FamilyHistoryItem));
-            if (patient.SocialHistory is not null)
-                items.Add(SocialHistoryItem(patient.SocialHistory, patient.Occupation, patient.EducationLevel));
+
+        if (scopes.HasFlag(SharingScopes.SocialHistory) && patient.SocialHistory is not null)
+            items.Add(SocialHistoryItem(patient.SocialHistory, patient.Occupation, patient.EducationLevel));
+
+        if (scopes.HasFlag(SharingScopes.Disabilities))
+            items.AddRange(patient.Disabilities.Select(DisabilityItem));
+
+        if (scopes.HasFlag(SharingScopes.TravelHistory))
+            items.AddRange(patient.TravelHistories.Select(TravelHistoryItem));
+
+        if (scopes.HasFlag(SharingScopes.ReproductiveHealth))
+        {
             if (patient.ObstetricProfile is not null)
                 items.Add(ObstetricProfileItem(patient.ObstetricProfile));
+            items.AddRange(patient.Pregnancies.Select(PregnancyItem));
+            items.AddRange(patient.ContraceptiveHistories.Select(ContraceptiveItem));
+            if (patient.MaleReproductive is not null)
+                items.Add(MaleReproductiveItem(patient.MaleReproductive));
         }
+
+        if (scopes.HasFlag(SharingScopes.MentalHealth) && patient.MentalHealthProfile is not null)
+            items.Add(MentalHealthItem(patient.MentalHealthProfile));
+
+        if (scopes.HasFlag(SharingScopes.DentalVision) && patient.DentalVision is not null)
+            items.Add(DentalVisionItem(patient.DentalVision));
 
         if (scopes.HasFlag(SharingScopes.Immunizations))
         {
             items.AddRange(patient.ImmunizationsSelf.Select(SelfImmunizationItem));
-            var administered = await _patients.GetVaccinationsAdministeredAsync(patientId, cancellationToken);
+            var administered = await _patients.GetVaccinationsAdministeredAsync(patientId, cancellationToken) ?? [];
             items.AddRange(administered.Select(AdministeredVaccinationItem));
         }
 
         if (scopes.HasFlag(SharingScopes.LabResults))
         {
-            var reports = await _documents.GetLabReportsAsync(patientId, cancellationToken);
+            var reports = await _documents.GetLabReportsAsync(patientId, cancellationToken) ?? [];
             items.AddRange(reports.Take(MaxDocuments).Select(ReportItem));
+        }
+
+        if (scopes.HasFlag(SharingScopes.ImagingResults))
+        {
+            var imaging = await _patients.GetRecentImagingResultsAsync(patientId, MaxDocuments, cancellationToken) ?? [];
+            items.AddRange(imaging.Select(ImagingItem));
         }
 
         if (scopes.HasFlag(SharingScopes.Prescriptions))
         {
-            var prescriptions = await _documents.GetPrescriptionsAsync(patientId, cancellationToken);
+            var prescriptions = await _documents.GetPrescriptionsAsync(patientId, cancellationToken) ?? [];
             items.AddRange(prescriptions.Take(MaxDocuments).Select(PrescriptionItem));
         }
 
         if (scopes.HasFlag(SharingScopes.Vitals))
         {
-            var vitals = await _patients.GetRecentVitalsAsync(patientId, MaxVitals, cancellationToken);
+            var vitals = await _patients.GetRecentVitalsAsync(patientId, MaxVitals, cancellationToken) ?? [];
             items.AddRange(vitals.Select(VitalsItem));
         }
 
+        if (scopes.HasFlag(SharingScopes.Consultations))
+        {
+            var consultations = await _patients.GetRecentConsultationsAsync(patientId, MaxVitals, cancellationToken) ?? [];
+            items.AddRange(consultations.Select(ConsultationItem));
+        }
+
+        if (scopes.HasFlag(SharingScopes.PhysicalExams))
+        {
+            var exams = await _patients.GetPhysicalExamProfilesAsync(patientId, MaxVitals, cancellationToken) ?? [];
+            items.AddRange(exams.Select(PhysicalExamItem));
+        }
+
+        if (scopes.HasFlag(SharingScopes.NcdQuestionnaire) && patient.NcdQuestionnaire is not null)
+            items.Add(NcdQuestionnaireItem(patient.NcdQuestionnaire));
+
+        if (scopes.HasFlag(SharingScopes.ClinicalAssessments))
+        {
+            var assessments = await _patients.GetClinicalAssessmentsAsync(patientId, MaxDocuments, cancellationToken) ?? [];
+            items.AddRange(assessments.Select(ClinicalAssessmentItem));
+        }
+
         return new PatientShareContent(
-            scopes.HasFlag(SharingScopes.Demographics) ? Demographics(patient) : null,
+            (scopes & PersonalIdentityScopes) != SharingScopes.None ? Demographics(patient, scopes) : null,
             items);
     }
 
-    private static ShareDemographicsDto Demographics(Domain.Entities.Patient patient)
+    private static ShareDemographicsDto Demographics(Domain.Entities.Patient patient, SharingScopes scopes)
     {
-        var primaryAddress = patient.Addresses.FirstOrDefault(a => a.IsPrimary) ?? patient.Addresses.FirstOrDefault();
-        var philHealth = patient.GovernmentIds.FirstOrDefault(g => g.IdType == GovernmentIdType.PhilHealth);
-        var seniorId = patient.GovernmentIds.FirstOrDefault(g => g.IdType == GovernmentIdType.SeniorCitizen);
-        var disabilityId = patient.GovernmentIds.FirstOrDefault(g => g.IdType == GovernmentIdType.PWD);
+        var includeCore = scopes.HasFlag(SharingScopes.Demographics);
+        var includeGovIds = scopes.HasFlag(SharingScopes.GovernmentIds);
+        var includeAddresses = scopes.HasFlag(SharingScopes.Addresses);
+        var includeEmergencyContacts = scopes.HasFlag(SharingScopes.EmergencyContacts);
 
-        var addresses = patient.Addresses.Count == 0
+        var primaryAddress = includeAddresses
+            ? patient.Addresses.FirstOrDefault(a => a.IsPrimary) ?? patient.Addresses.FirstOrDefault()
+            : null;
+        var philHealth = includeGovIds
+            ? patient.GovernmentIds.FirstOrDefault(g => g.IdType == GovernmentIdType.PhilHealth)
+            : null;
+        var seniorId = includeGovIds
+            ? patient.GovernmentIds.FirstOrDefault(g => g.IdType == GovernmentIdType.SeniorCitizen)
+            : null;
+        var disabilityId = includeGovIds
+            ? patient.GovernmentIds.FirstOrDefault(g => g.IdType == GovernmentIdType.PWD)
+            : null;
+
+        var addresses = !includeAddresses || patient.Addresses.Count == 0
             ? null
             : patient.Addresses
                 .OrderByDescending(a => a.IsPrimary)
@@ -112,7 +183,7 @@ public sealed class PatientShareSnapshotBuilder
                 })
                 .ToList();
 
-        var emergencyContacts = patient.EmergencyContacts.Count == 0
+        var emergencyContacts = !includeEmergencyContacts || patient.EmergencyContacts.Count == 0
             ? null
             : patient.EmergencyContacts
                 .OrderByDescending(c => c.IsPrimary)
@@ -128,23 +199,23 @@ public sealed class PatientShareSnapshotBuilder
 
         return new ShareDemographicsDto
         {
-            FirstName = patient.FirstName,
-            MiddleName = patient.MiddleName,
-            LastName = patient.LastName,
-            Suffix = patient.Suffix,
-            FullName = Join(" ", patient.FirstName, patient.MiddleName, patient.LastName, patient.Suffix) ?? string.Empty,
-            DateOfBirth = patient.DateOfBirth?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            Sex = patient.Sex?.ToString(),
-            BloodType = FormatBloodType(patient.BloodType),
-            CivilStatus = patient.CivilStatus?.ToString(),
-            Nationality = patient.Nationality,
-            Religion = patient.Religion,
-            EducationLevel = patient.EducationLevel?.ToString(),
-            Occupation = patient.Occupation?.Occupation,
-            MobileNumber = patient.Mobile,
-            AlternatePhone = patient.AltPhone,
-            Email = patient.Email,
-            Address = primaryAddress is null
+            FirstName = includeCore ? patient.FirstName : null,
+            MiddleName = includeCore ? patient.MiddleName : null,
+            LastName = includeCore ? patient.LastName : null,
+            Suffix = includeCore ? patient.Suffix : null,
+            FullName = includeCore ? (Join(" ", patient.FirstName, patient.MiddleName, patient.LastName, patient.Suffix) ?? string.Empty) : string.Empty,
+            DateOfBirth = includeCore ? patient.DateOfBirth?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null,
+            Sex = includeCore ? patient.Sex?.ToString() : null,
+            BloodType = includeCore ? FormatBloodType(patient.BloodType) : null,
+            CivilStatus = includeCore ? patient.CivilStatus?.ToString() : null,
+            Nationality = includeCore ? patient.Nationality : null,
+            Religion = includeCore ? patient.Religion : null,
+            EducationLevel = includeCore ? patient.EducationLevel?.ToString() : null,
+            Occupation = includeCore ? patient.Occupation?.Occupation : null,
+            MobileNumber = includeCore ? patient.Mobile : null,
+            AlternatePhone = includeCore ? patient.AltPhone : null,
+            Email = includeCore ? patient.Email : null,
+            Address = !includeAddresses || primaryAddress is null
                 ? null
                 : Join(
                     ", ",
@@ -328,6 +399,173 @@ public sealed class PatientShareSnapshotBuilder
                 ("menstrualCycleLengthDays", ob.MenstrualCycleLengthDays?.ToString(CultureInfo.InvariantCulture)),
                 ("hasDysmenorrhea", ob.HasDysmenorrhea ? "true" : "false")));
     }
+
+    private static ShareItemDto DisabilityItem(PatientDisability d) => Item(
+        "disability",
+        FirstNonEmpty(d.Classification, d.BodyPart) ?? "Disability",
+        Detail(d.BodyPart, d.Classification, d.IsPwdCertified ? "PWD certified" : null),
+        null,
+        category: d.Classification,
+        status: d.IsPwdCertified ? "PWD Certified" : null,
+        attributes: Attrs(
+            ("bodyPart", d.BodyPart),
+            ("classification", d.Classification),
+            ("isPwdCertified", d.IsPwdCertified ? "true" : "false")));
+
+    private static ShareItemDto TravelHistoryItem(PatientTravelHistory t) => Item(
+        "travelHistory",
+        FirstNonEmpty(t.CityProvince, t.Destination) ?? t.Destination,
+        Detail(t.Destination, t.CityProvince, t.Purpose?.ToString(), t.IllnessDuringAfterTravel),
+        AtStartOfDay(t.DepartureDate),
+        category: t.Purpose?.ToString(),
+        notes: t.IllnessDuringAfterTravel,
+        endOrResolvedAtUtc: AtStartOfDay(t.ReturnDate),
+        attributes: Attrs(
+            ("destination", t.Destination),
+            ("cityProvince", t.CityProvince),
+            ("purpose", t.Purpose?.ToString()),
+            ("illnessDuringAfterTravel", t.IllnessDuringAfterTravel)));
+
+    private static ShareItemDto PregnancyItem(PatientPregnancy p) => Item(
+        "pregnancy",
+        p.Year.HasValue ? $"Pregnancy ({p.Year.Value})" : "Pregnancy",
+        Detail(p.Outcome, p.DeliveryType, p.GestationalAgeWeeks.HasValue ? $"{p.GestationalAgeWeeks.Value} wks" : null, p.Facility),
+        p.Year.HasValue ? new DateTime(p.Year.Value, 1, 1, 0, 0, 0, DateTimeKind.Utc) : null,
+        status: p.Outcome,
+        notes: p.Complications,
+        attributes: Attrs(
+            ("year", p.Year?.ToString(CultureInfo.InvariantCulture)),
+            ("outcome", p.Outcome),
+            ("gestationalAgeWeeks", p.GestationalAgeWeeks?.ToString(CultureInfo.InvariantCulture)),
+            ("deliveryType", p.DeliveryType),
+            ("birthWeightKg", p.BirthWeightKg?.ToString(CultureInfo.InvariantCulture)),
+            ("facility", p.Facility)));
+
+    private static ShareItemDto ContraceptiveItem(PatientContraceptiveHistory c) => Item(
+        "contraceptiveHistory",
+        c.Method,
+        Detail(c.IsCurrent ? "Current" : "Past", c.ReasonForStopping),
+        AtStartOfDay(c.DateStarted),
+        status: c.IsCurrent ? "Current" : "Stopped",
+        notes: c.ReasonForStopping,
+        attributes: Attrs(
+            ("isCurrent", c.IsCurrent ? "true" : "false"),
+            ("reasonForStopping", c.ReasonForStopping)));
+
+    private static ShareItemDto MaleReproductiveItem(PatientMaleReproductive m) => Item(
+        "maleReproductive",
+        "Male Reproductive Profile",
+        Detail(m.HasVasectomy ? "Vasectomy" : "No vasectomy", m.VasectomyDate is { } d ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null, m.Conditions),
+        AtStartOfDay(m.VasectomyDate),
+        notes: m.Conditions,
+        attributes: Attrs(
+            ("hasVasectomy", m.HasVasectomy ? "true" : "false"),
+            ("vasectomyDate", m.VasectomyDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+            ("conditions", m.Conditions)));
+
+    private static ShareItemDto MentalHealthItem(PatientMentalHealthProfile m) => Item(
+        "mentalHealth",
+        FirstNonEmpty(m.DiagnosisName, "Mental Health Profile")!,
+        Detail(m.HasDiagnosis ? "Diagnosed" : "No diagnosis", m.IsOnMedication ? Join(" ", "Medicated:", m.MedicationName) : null, m.TherapyType),
+        null,
+        status: m.HasDiagnosis ? "Active" : null,
+        notes: MarkdownTextHelper.ToSingleLinePlainTextOrNull(m.Notes),
+        attributes: Attrs(
+            ("hasDiagnosis", m.HasDiagnosis ? "true" : "false"),
+            ("diagnosisName", m.DiagnosisName),
+            ("isOnMedication", m.IsOnMedication ? "true" : "false"),
+            ("medicationName", m.MedicationName),
+            ("therapistName", m.TherapistName),
+            ("therapyType", m.TherapyType),
+            ("sessionFrequency", m.SessionFrequency)));
+
+    private static ShareItemDto DentalVisionItem(PatientDentalVision dv) => Item(
+        "dentalVision",
+        "Dental & Vision Profile",
+        Detail(
+            dv.OrthodonticDevice is { Length: > 0 } ? $"Ortho: {dv.OrthodonticDevice}" : null,
+            dv.CorrectiveLenses is { } cl ? $"Vision: {cl}" : null,
+            dv.DentistName,
+            dv.EyeDoctorName),
+        null,
+        attributes: Attrs(
+            ("dentistName", dv.DentistName),
+            ("dentistClinic", dv.DentistClinic),
+            ("orthodonticDevice", dv.OrthodonticDevice),
+            ("eyeDoctorName", dv.EyeDoctorName),
+            ("correctiveLenses", dv.CorrectiveLenses?.ToString())));
+
+    private static ShareItemDto ImagingItem(ImagingResult i) => Item(
+        "imagingResult",
+        Join(" - ", i.Modality.ToString(), i.BodyPart) ?? i.Modality.ToString(),
+        Detail(i.Impression, i.Findings),
+        i.PerformedAt,
+        category: i.Modality.ToString(),
+        notes: Join("; ", i.Findings, i.Impression),
+        attributes: Attrs(
+            ("modality", i.Modality.ToString()),
+            ("bodyPart", i.BodyPart),
+            ("findings", i.Findings),
+            ("impression", i.Impression)));
+
+    private static ShareItemDto ConsultationItem(Consultation c) => Item(
+        "consultation",
+        FirstNonEmpty(c.Diagnosis, c.ChiefComplaint, "Past Consultation")!,
+        Detail(c.ChiefComplaint, c.Assessment, c.Plan),
+        c.ConsultedAt,
+        category: c.Icd10Code,
+        notes: MarkdownTextHelper.ToSingleLinePlainTextOrNull(Join("; ", c.Assessment, c.Plan, c.Notes)),
+        attributes: Attrs(
+            ("chiefComplaint", c.ChiefComplaint),
+            ("diagnosis", c.Diagnosis),
+            ("icd10Code", c.Icd10Code),
+            ("assessment", c.Assessment),
+            ("plan", c.Plan)));
+
+    private static ShareItemDto PhysicalExamItem(PatientPhysicalExamProfile pe) => Item(
+        "physicalExam",
+        "Physical Examination",
+        Detail(pe.GenSurveyRem, pe.SkinRem, pe.HeentRem, pe.ChestRem, pe.HeartRem, pe.AbdomenRem, pe.NeuroRem),
+        AtStartOfDay(pe.ExamDate),
+        notes: Join("; ", pe.GenSurveyRem, pe.HeartRem, pe.ChestRem, pe.AbdomenRem, pe.NeuroRem),
+        attributes: Attrs(
+            ("genSurveyId", pe.GenSurveyId),
+            ("genSurveyRem", pe.GenSurveyRem),
+            ("skinRem", pe.SkinRem),
+            ("heentRem", pe.HeentRem),
+            ("chestRem", pe.ChestRem),
+            ("heartRem", pe.HeartRem),
+            ("abdomenRem", pe.AbdomenRem),
+            ("neuroRem", pe.NeuroRem)));
+
+    private static ShareItemDto NcdQuestionnaireItem(PatientNcdQuestionnaire q) => Item(
+        "ncdQuestionnaire",
+        "NCD Risk Questionnaire (PhilPEN)",
+        Detail(
+            q.Qid19FbsMgdl is { } fbs ? $"FBS {fbs.ToString("0.#", CultureInfo.InvariantCulture)} mg/dL" : null,
+            q.Qid20CholeVal is { } chol ? $"Cholesterol {chol.ToString("0.#", CultureInfo.InvariantCulture)}" : null,
+            q.Qid1Yn is { } q1 ? $"Hypertension hx: {q1}" : null,
+            q.Qid2Yn is { } q2 ? $"Diabetes hx: {q2}" : null),
+        null,
+        attributes: Attrs(
+            ("qid1Yn", q.Qid1Yn),
+            ("qid2Yn", q.Qid2Yn),
+            ("qid3Yn", q.Qid3Yn),
+            ("qid19FbsMgdl", q.Qid19FbsMgdl?.ToString(CultureInfo.InvariantCulture)),
+            ("qid20CholeVal", q.Qid20CholeVal?.ToString(CultureInfo.InvariantCulture))));
+
+    private static ShareItemDto ClinicalAssessmentItem(ClinicalAssessment a) => Item(
+        "clinicalAssessment",
+        a.AssessmentType.ToString(),
+        Detail(a.AssessedBy, a.ScoresJson),
+        AtStartOfDay(a.Date),
+        category: a.AssessmentType.ToString(),
+        notes: Join("; ", a.ScoresJson, a.FindingsJson),
+        attributes: Attrs(
+            ("assessmentType", a.AssessmentType.ToString()),
+            ("assessedBy", a.AssessedBy),
+            ("scoresJson", a.ScoresJson),
+            ("findingsJson", a.FindingsJson)));
 
     private static ShareItemDto SelfImmunizationItem(PatientImmunizationSelf i) => Item(
         "immunization",

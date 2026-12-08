@@ -186,7 +186,7 @@ describe('Issue #306 — ShareRecordsScreen to ShareCodeScreen scope preservatio
     expect(shareCodeSrc).not.toContain('useState<ScopeSelection>(defaultScopeSelection)');
   });
 
-  test('web linking round-trips all 8 selected scopes (including Immunizations) through /share/code', () => {
+  test('web linking round-trips all 24 selected scopes (including Immunizations & Consultations) through /share/code', () => {
     const allScopes = [...SHARING_SCOPE_KEYS];
     const url = linking.getPathFromState!(
       {
@@ -209,6 +209,7 @@ describe('Issue #306 — ShareRecordsScreen to ShareCodeScreen scope preservatio
 
     expect(url).toContain('/share/code');
     expect(url).toContain('Immunizations');
+    expect(url).toContain('Consultations');
 
     const parsedState = getStateFromPath(url, linking.config as any);
     const mainRoute = parsedState?.routes?.[0] as any;
@@ -218,7 +219,7 @@ describe('Issue #306 — ShareRecordsScreen to ShareCodeScreen scope preservatio
     expect(toApiScopes(resolveScopeSelection(shareCodeRoute?.params?.scopes))).toEqual(allScopes);
   });
 
-  test('direct /share/code visit without query params falls back to the 4 default scopes', () => {
+  test('direct /share/code visit without query params falls back to the 8 default scopes', () => {
     const parsedState = getStateFromPath('/share/code', linking.config as any);
     const mainRoute = parsedState?.routes?.[0] as any;
     const shareCodeRoute = mainRoute?.state?.routes?.[0];
@@ -226,9 +227,13 @@ describe('Issue #306 — ShareRecordsScreen to ShareCodeScreen scope preservatio
     expect(shareCodeRoute?.params?.scopes).toBeUndefined();
     expect(toApiScopes(resolveScopeSelection(shareCodeRoute?.params?.scopes))).toEqual([
       'Demographics',
+      'GovernmentIds',
+      'Addresses',
+      'EmergencyContacts',
       'Allergies',
       'Medications',
       'Conditions',
+      'SurgicalHistory',
     ]);
   });
 
@@ -258,5 +263,26 @@ describe('Issue #306 — ShareRecordsScreen to ShareCodeScreen scope preservatio
     expect(shareCodeRoute?.name).toBe('ShareCodeScreen');
     expect(shareCodeRoute?.params?.scopes).toEqual([]);
     expect(toApiScopes(resolveScopeSelection(shareCodeRoute?.params?.scopes))).toEqual([]);
+  });
+
+  test('ShareCodeScreen uses inline ID copy icon without standalone Copy ID button and keeps active code visible on error', () => {
+    const screenSrc = fs.readFileSync(
+      path.resolve(import.meta.dir, '../navigation/screens/sharing/ShareCode.screen.tsx'),
+      'utf8',
+    );
+    const hookSrc = fs.readFileSync(
+      path.resolve(import.meta.dir, '../hooks/useShareCode.ts'),
+      'utf8',
+    );
+
+    expect(screenSrc).not.toContain('label="Copy ID"');
+    expect(screenSrc).not.toContain("'Copy ID'");
+    expect(screenSrc).toContain('accessibilityLabel={copiedTarget === \'id\' ? \'Clinic EZ ID copied\' : \'Copy Clinic EZ ID\'}');
+    expect(screenSrc).toContain("name={copiedTarget === 'id' ? 'check' : 'copy'}");
+    expect(screenSrc).toContain('{errorBanner}');
+    const generateStart = hookSrc.indexOf('const generate =');
+    const tryIndex = hookSrc.indexOf('try {', generateStart);
+    const beforeTry = hookSrc.slice(generateStart, tryIndex);
+    expect(beforeTry).not.toContain('setCode(null)');
   });
 });

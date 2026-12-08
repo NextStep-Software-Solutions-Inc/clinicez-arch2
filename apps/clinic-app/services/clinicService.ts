@@ -3227,6 +3227,19 @@ export interface RecordAefiPayload {
   recordedAtUtc: string; // ISO
 }
 
+export interface SharedRecordItemRecord {
+  kind: string;
+  categoryLabel: string;
+  name: string;
+  detail?: string | null;
+  category?: string | null;
+  status?: string | null;
+  severity?: string | null;
+  notes?: string | null;
+  recordedAtUtc?: string | null;
+  attributes?: Record<string, string> | null;
+}
+
 export interface PatientChart {
   patientId: string;
   patientName: string;
@@ -3264,6 +3277,7 @@ export interface PatientChart {
   homeMedications?: PatientHomeMedicationRecord[];
   sharedPrescriptions?: SharedPrescriptionRecord[];
   draftConsultations?: ConsultationRecord[];
+  sharedRecords?: SharedRecordItemRecord[];
 }
 
 export type ToothStatus =

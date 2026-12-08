@@ -12,6 +12,12 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useResolvedAvatarUri } from '../../hooks/useResolvedAvatarUri';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 import { extractInitials } from '../../services/home/homeDashboardService';
+import {
+  resolveProfileAvatar,
+  resolveProfileDisplayName,
+  resolveProfileEmail,
+  syncPatientProfileToClerk,
+} from '../../services/profile/clerkProfileSync';
 import { db } from '@db/index';
 import { patients } from '@db/schema/patients';
 import {
@@ -78,7 +84,13 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
       void reloadPatient();
     });
     return () => sub.remove();
-  }, [reloadPatient, user?.firstName, user?.lastName, user?.fullName]);
+  }, [reloadPatient]);
+
+  useEffect(() => {
+    if (patientRecord && user) {
+      void syncPatientProfileToClerk(user, patientRecord);
+    }
+  }, [patientRecord, user]);
 
   useEffect(() => {
     try {
@@ -89,7 +101,7 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
     }
   }, [user?.imageUrl]);
 
-  const rawAvatarUrl = user?.imageUrl ?? localAvatarUri ?? patientRecord?.avatarUrl ?? null;
+  const rawAvatarUrl = resolveProfileAvatar(patientRecord?.avatarUrl, localAvatarUri, user?.imageUrl);
   const avatarUrl = useResolvedAvatarUri(rawAvatarUrl, getToken);
 
   useEffect(() => {
@@ -100,13 +112,9 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
     .filter(Boolean)
     .join(' ')
     .trim() || null;
-  const email = user?.primaryEmailAddress?.emailAddress ?? patientRecord?.email ?? undefined;
-  const displayName =
-    localDbName ||
-    user?.fullName ||
-    user?.firstName ||
-    email?.split('@')[0] ||
-    'Patient';
+  const email =
+    resolveProfileEmail(patientRecord?.email, user?.primaryEmailAddress?.emailAddress) || undefined;
+  const displayName = localDbName || resolveProfileDisplayName(patientRecord, user, email?.split('@')[0]);
   const initials = useMemo(() => extractInitials(displayName), [displayName]);
 
   const primaryNavItems = useMemo(

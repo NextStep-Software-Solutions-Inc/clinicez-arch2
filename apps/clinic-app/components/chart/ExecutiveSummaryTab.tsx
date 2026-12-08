@@ -838,6 +838,52 @@ export default function ExecutiveSummaryTab({
           })}
         </ScrollView>
       </View>
+
+      {chart?.sharedRecords && chart.sharedRecords.length > 0 ? (
+        <View style={styles.organExamSectionCard}>
+          <View style={styles.quadrantHeader}>
+            <View style={styles.headerTitleGroup}>
+              <Icon name="shield" size={theme.sizes.iconSm} color={theme.colors.primaryDark} />
+              <ThemedText variant="h3" color={theme.colors.text}>
+                Shared via Patient Health Pass
+              </ThemedText>
+              <Badge label={`${chart.sharedRecords.length}`} variant="info" size="sm" />
+            </View>
+          </View>
+          <ThemedText variant="small" color={theme.colors.textSecondary} style={{ marginBottom: theme.spacing.sm }}>
+            Additional health record sections explicitly shared by the patient during check-in.
+          </ThemedText>
+          <View style={{ gap: theme.spacing.xs }}>
+            {chart.sharedRecords.map((item, idx) => (
+              <View key={`${item.kind}-${idx}-${item.name}`} style={styles.sharedRecordRow}>
+                <View style={styles.sharedRecordTop}>
+                  <View style={styles.sharedRecordTitleRow}>
+                    <Badge label={item.categoryLabel} variant="neutral" size="xs" />
+                    <ThemedText variant="bodyBold" color={theme.colors.text}>
+                      {item.name}
+                    </ThemedText>
+                  </View>
+                  {item.recordedAtUtc ? (
+                    <ThemedText variant="caption" color={theme.colors.textMuted}>
+                      {formatClinicDate(item.recordedAtUtc)}
+                    </ThemedText>
+                  ) : null}
+                </View>
+                {item.detail ? (
+                  <ThemedText variant="small" color={theme.colors.textSecondary}>
+                    {item.detail}
+                  </ThemedText>
+                ) : null}
+                {item.notes ? (
+                  <ThemedText variant="caption" color={theme.colors.textMuted}>
+                    {item.notes}
+                  </ThemedText>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
     </ScrollView>
   );
 }
@@ -1083,5 +1129,26 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: theme.spacing.xs,
     marginBottom: 2,
+  },
+  sharedRecordRow: {
+    padding: theme.spacing.sm,
+    backgroundColor: theme.colors.surfaceSubtle,
+    borderRadius: theme.radii.sm,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.borderLight,
+    gap: 2,
+  },
+  sharedRecordTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+  },
+  sharedRecordTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
   },
 });

@@ -29,7 +29,46 @@ public enum AccessScopes
     LabResults = 32,
     Prescriptions = 64,
     Vitals = 128,
-    All = Demographics | Allergies | Medications | Conditions | Immunizations | LabResults | Prescriptions | Vitals
+    GovernmentIds = 256,
+    Addresses = 512,
+    EmergencyContacts = 1024,
+    SurgicalHistory = 2048,
+    FamilyHistory = 4096,
+    SocialHistory = 8192,
+    Disabilities = 16384,
+    TravelHistory = 32768,
+    ReproductiveHealth = 65536,
+    MentalHealth = 131072,
+    DentalVision = 262144,
+    ImagingResults = 524288,
+    Consultations = 1048576,
+    PhysicalExams = 2097152,
+    NcdQuestionnaire = 4194304,
+    ClinicalAssessments = 8388608,
+    All = Demographics
+        | GovernmentIds
+        | Addresses
+        | EmergencyContacts
+        | Allergies
+        | Medications
+        | Conditions
+        | SurgicalHistory
+        | FamilyHistory
+        | SocialHistory
+        | Disabilities
+        | TravelHistory
+        | ReproductiveHealth
+        | MentalHealth
+        | DentalVision
+        | Immunizations
+        | LabResults
+        | ImagingResults
+        | Prescriptions
+        | Vitals
+        | Consultations
+        | PhysicalExams
+        | NcdQuestionnaire
+        | ClinicalAssessments
 }
 
 /// <summary>How a facility came to hold a grant on the patient's data.</summary>

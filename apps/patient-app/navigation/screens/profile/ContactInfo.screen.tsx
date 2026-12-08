@@ -67,7 +67,7 @@ export default function ContactInfoScreen() {
         reset({
           mobile: row.mobile ?? '',
           altPhone: row.altPhone ?? '',
-          email: row.email || accountEmail,
+          email: row.email?.trim() || accountEmail,
           messengerHandle: row.messengerHandle ?? '',
         });
       }
@@ -89,7 +89,7 @@ export default function ContactInfoScreen() {
           reset({
             mobile: row.mobile ?? '',
             altPhone: row.altPhone ?? '',
-            email: row.email || accountEmail,
+            email: row.email?.trim() || accountEmail,
             messengerHandle: row.messengerHandle ?? '',
           });
         }
@@ -107,7 +107,7 @@ export default function ContactInfoScreen() {
               reset({
                 mobile: profile.demographics.mobile ?? '',
                 altPhone: profile.demographics.altPhone ?? '',
-                email: profile.demographics.email || accountEmail,
+                email: profile.demographics.email?.trim() || accountEmail,
                 messengerHandle: profile.demographics.messengerHandle ?? '',
               });
             }

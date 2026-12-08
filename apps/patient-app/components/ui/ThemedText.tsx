@@ -1,9 +1,9 @@
 import React, { forwardRef } from 'react';
 import { Platform, Text as RNText, type ColorValue, type TextProps } from 'react-native';
-import { compactTypography, typography, type TypographyVariant } from '@clinicez/design-tokens';
+import { type TypographyVariant } from '@clinicez/design-tokens';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
-import type { ColorToken } from '../../constants/theme';
+import { scaleTextStyle, type ColorToken } from '../../constants/theme';
 import { applyFontFamily } from '../../constants/fonts';
 import {
   buildWebTooltipProps,
@@ -85,6 +85,9 @@ const ThemedText = forwardRef<RNText, ThemedTextProps>(function ThemedText(
       })
     : {};
 
+  const scaleMultiplier = theme.textScaleMultiplier ?? 1;
+  const scaledOverrideStyle = scaleTextStyle(style, scaleMultiplier);
+
   return (
     <RNText
       ref={ref}
@@ -94,10 +97,11 @@ const ThemedText = forwardRef<RNText, ThemedTextProps>(function ThemedText(
       {...webTooltipProps}
       {...rest}
       style={applyFontFamily([
-        variant ? (useCompactScale ? compactTypography[variant] : typography[variant]) : null,
+        variant ? (useCompactScale ? theme.compactTypography[variant] : theme.typography[variant]) : null,
         { color: resolvedColor },
         isSingleLine ? SINGLE_LINE_TEXT_STYLE : null,
         style,
+        scaledOverrideStyle,
       ])}
     >
       {children}

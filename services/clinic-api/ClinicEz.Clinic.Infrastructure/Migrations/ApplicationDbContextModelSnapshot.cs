@@ -4243,8 +4243,8 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
 
                     b.Property<string>("ShareGrantScopes")
                         .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
 
                     b.Property<string>("Suffix")
                         .HasMaxLength(20)
@@ -9033,8 +9033,8 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
 
                     b.Property<string>("Scopes")
                         .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
 
                     b.Property<string>("Status")
                         .IsRequired()

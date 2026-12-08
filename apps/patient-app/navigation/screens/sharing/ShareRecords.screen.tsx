@@ -30,6 +30,7 @@ import {
   countSelectedScopes,
   defaultScopeSelection,
   fromApiScopes,
+  setScopesEnabled,
   toApiScopes,
   type ScopeSelection,
 } from 'services/sharing/scopes';
@@ -96,6 +97,10 @@ export default function ShareRecordsScreen() {
     setSelection((current) => ({ ...current, [scope]: enabled }));
   }, []);
 
+  const toggleScopeGroup = useCallback((groupScopes: readonly SharingScope[], enabled: boolean) => {
+    setSelection((current) => setScopesEnabled(current, groupScopes, enabled));
+  }, []);
+
   const selectAllScopes = useCallback(() => {
     setSelection(fromApiScopes(SHARING_SCOPE_KEYS));
   }, []);
@@ -115,17 +120,6 @@ export default function ShareRecordsScreen() {
       // Ignore clipboard failures on unsupported environments
     }
   }, [clinicEzId]);
-
-  const statusPillLabel =
-    scopes.length === 0
-      ? 'Select sections'
-      : qr.isOffline
-        ? 'Offline'
-        : !qr.session
-          ? 'Preparing…'
-          : qr.secondsLeft === 0 || qr.isRefreshing
-            ? 'Refreshing…'
-            : 'Ready to scan';
 
   const effectiveScans = qr.session?.token.maxRedemptions ?? maxRedemptions;
   const enlargedQrSize = Math.min(Math.max(width - 112, 220), 300);
@@ -166,23 +160,6 @@ export default function ShareRecordsScreen() {
               CLINIC EZ HEALTH PASS
             </Text>
           </View>
-
-          <View
-            style={[
-              styles.statusPill,
-              {
-                backgroundColor: ce.colors.glassPillBg,
-                borderColor: ce.colors.glassPillBorder,
-                borderRadius: radii.full,
-                paddingHorizontal: spacing.sm + spacing.xxs,
-                paddingVertical: spacing.xxs + 1,
-              },
-            ]}
-          >
-            <Text style={[ce.typography.labelSm, { color: ce.colors.onPrimary }]}>
-              {statusPillLabel}
-            </Text>
-          </View>
         </View>
 
         <Text
@@ -193,32 +170,15 @@ export default function ShareRecordsScreen() {
         </Text>
 
         <View style={[styles.pillsRow, { gap: spacing.sm }]}>
-          <View
-            style={[
-              styles.idPill,
-              {
-                backgroundColor: ce.colors.onPrimary,
-                borderRadius: radii.full,
-                paddingHorizontal: spacing.md,
-                paddingVertical: spacing.xs,
-              },
-            ]}
-          >
-            <Text selectable style={[ce.typography.labelSm, { color: ce.colors.primaryDeep }]}>
-              {clinicEzId ?? '—'}
-            </Text>
-          </View>
-
           <Pressable
             onPress={() => void copyClinicEzId()}
             disabled={!clinicEzId}
             accessibilityRole="button"
             accessibilityLabel={copiedId ? 'Clinic EZ ID copied' : 'Copy Clinic EZ ID'}
             style={({ pressed }) => [
-              styles.glassPill,
+              styles.idPill,
               {
-                backgroundColor: ce.colors.glassPillBg,
-                borderColor: ce.colors.glassPillBorder,
+                backgroundColor: ce.colors.onPrimary,
                 borderRadius: radii.full,
                 paddingHorizontal: spacing.md,
                 paddingVertical: spacing.xs,
@@ -230,14 +190,14 @@ export default function ShareRecordsScreen() {
                 : null,
             ]}
           >
+            <Text selectable numberOfLines={1} style={[ce.typography.labelSm, { color: ce.colors.primaryDeep }]}>
+              {clinicEzId ?? '—'}
+            </Text>
             <AppIcon
               name={copiedId ? 'check' : 'copy'}
-              size={12}
-              color={ce.colors.onPrimary}
+              size={13}
+              color={ce.colors.primaryDeep}
             />
-            <Text style={[ce.typography.labelSm, { color: ce.colors.onPrimary }]}>
-              {copiedId ? 'Copied' : 'Copy ID'}
-            </Text>
           </Pressable>
 
           <Pressable
@@ -263,7 +223,11 @@ export default function ShareRecordsScreen() {
             ]}
           >
             <AppIcon name="droplet" size={12} color={ce.colors.mintAvatarBg} />
-            <Text style={[ce.typography.labelSm, { color: ce.colors.healthPassMuted }]}>
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={[ce.typography.labelSm, styles.pillTextTruncate, { color: ce.colors.healthPassMuted }]}
+            >
               Blood Type:{' '}
               <Text style={[ce.typography.labelSm, { color: ce.colors.mintAvatarBg }]}>
                 {bloodGroupDisplay ?? 'Not added'}
@@ -317,14 +281,6 @@ export default function ShareRecordsScreen() {
         fullWidth
         onPress={() => navigation.navigate('Main', { screen: 'ShareCodeScreen', params: { scopes } })}
       />
-      <Button
-        label="Manage access and activity"
-        icon="shield"
-        variant="secondary"
-        shape="pill"
-        fullWidth
-        onPress={() => navigation.navigate('Main', { screen: 'AccessGrantsScreen' })}
-      />
     </View>
   );
 
@@ -334,8 +290,8 @@ export default function ShareRecordsScreen() {
       <ShareScopeList
         selection={selection}
         onToggle={toggleScope}
+        onToggleGroup={toggleScopeGroup}
         onSelectAll={selectAllScopes}
-        onResetDefaults={resetDefaultScopes}
       />
     </View>
   );
@@ -500,10 +456,17 @@ const styles = StyleSheet.create({
   passHeaderTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   passBrandRow: { flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 },
   waveBadge: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  statusPill: { borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  pillsRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' },
-  idPill: { alignItems: 'center', justifyContent: 'center' },
-  glassPill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1 },
+  pillsRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'nowrap' },
+  idPill: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  glassPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    flexShrink: 1,
+    minWidth: 0,
+    overflow: 'hidden',
+  },
+  pillTextTruncate: { flexShrink: 1 },
   passFooter: { flexDirection: 'row', alignItems: 'flex-start' },
   footerIconWrap: { height: 20, justifyContent: 'center' },
   modalOverlay: { flex: 1, alignItems: 'center', justifyContent: 'center' },

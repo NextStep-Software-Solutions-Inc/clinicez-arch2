@@ -196,8 +196,10 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
             }
         }
 
-        // Only the sections the patient ticked are read, so nothing else can leave in the booking.
-        var sections = (SharingScopes)(int)draft.ShareSections & ~SharingScopes.Demographics;
+        // Only the clinical sections the patient ticked are read; personal-identity sub-scopes stay governed by shareFieldsJson.
+        const SharingScopes personalIdentityScopes =
+            SharingScopes.Demographics | SharingScopes.GovernmentIds | SharingScopes.Addresses | SharingScopes.EmergencyContacts;
+        var sections = (SharingScopes)(int)draft.ShareSections & ~personalIdentityScopes;
         var sharedContent = sections == SharingScopes.None ? null : await _snapshots.BuildAsync(patient.Id, sections, cancellationToken);
 
         var selectedProvider = draft.ProviderId.HasValue

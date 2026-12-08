@@ -13,6 +13,7 @@ import { format, isToday, isTomorrow, parseISO } from 'date-fns';
 import { AppIcon } from '../ui/Icon';
 import { extractInitials } from './HomeHeader';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import { resolvePublicMediaUrl } from '../../services/config/appConfig';
 import type {
   HomeAppointmentCardDto,
   HomeAppointmentsSectionDto,
@@ -133,16 +134,19 @@ function AppointmentCarouselCard({
             },
           ]}
         >
-          {item.providerAvatarUrl ? (
-            <Image
-              source={{ uri: item.providerAvatarUrl }}
-              style={[styles.providerAvatarImg, { borderRadius: radii.full }]}
-            />
-          ) : (
-            <Text style={[typography.labelLg, { color: colors.primary }]}>
-              {providerInitials}
-            </Text>
-          )}
+          {(() => {
+            const avatarUri = resolvePublicMediaUrl(item.providerAvatarUrl);
+            return avatarUri ? (
+              <Image
+                source={{ uri: avatarUri }}
+                style={[styles.providerAvatarImg, { borderRadius: radii.full }]}
+              />
+            ) : (
+              <Text style={[typography.labelLg, { color: colors.primary }]}>
+                {providerInitials}
+              </Text>
+            );
+          })()}
         </View>
 
         <View style={[styles.providerInfo, { gap: spacing.xxs }]}>

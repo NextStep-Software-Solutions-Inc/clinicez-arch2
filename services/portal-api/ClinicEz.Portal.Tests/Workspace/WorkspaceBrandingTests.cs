@@ -1,3 +1,4 @@
+using ClinicEz.Portal.Application.Features.Admin.Services;
 using ClinicEz.Portal.Application.Features.Workspace;
 using ClinicEz.Portal.Domain.Entities;
 using ClinicEz.Portal.Infrastructure.Persistence;
@@ -264,4 +265,38 @@ public class WorkspaceBrandingTests : IDisposable
     [InlineData("", false)]
     public void PublicHttpsUrl_BlocksUnsafeTargets(string url, bool expected) =>
         Assert.Equal(expected, PublicHttpsUrl.IsValid(url));
+
+    [Fact]
+    public async Task UpdateBranding_WhenDirectoryPublisherInjected_PropagatesLogoUrlToFacilityDirectoryUpdated()
+    {
+        var clinic = await AddFacilityAsync();
+        var org = await AddFacilityAsync(type: FacilityType.Organization);
+        var interopMock = new Mock<IInteropPublisher>();
+        var captured = new System.Collections.Generic.List<(string Type, Party To, object Payload)>();
+        interopMock
+            .Setup(p => p.Enqueue(
+                It.IsAny<string>(),
+                It.IsAny<Party>(),
+                It.IsAny<Party>(),
+                It.IsAny<Guid>(),
+                It.IsAny<object>(),
+                It.IsAny<int>(),
+                It.IsAny<TimeSpan?>()))
+            .Callback<string, Party, Party, Guid, object, int, TimeSpan?>((type, _, to, _, payload, _, _) =>
+                captured.Add((type, to, payload)));
+
+        var directoryPublisher = new FacilityProvisioningPublisher(_context, interopMock.Object);
+        var handler = new UpdateWorkspaceBrandingCommandHandler(_context, _publisher, directoryPublisher);
+
+        await handler.Handle(Cmd(logo: "https://cdn.metro.ph/workspace-logo.png"), CancellationToken.None);
+
+        var patientDirectoryEvents = captured
+            .Where(x => x.Type == InteropTypes.FacilityDirectoryUpdated && x.To.Service == InteropServices.Patient)
+            .Select(x => Assert.IsType<FacilityCreatedEvent>(x.Payload))
+            .ToList();
+
+        Assert.Equal(2, patientDirectoryEvents.Count);
+        Assert.Contains(patientDirectoryEvents, e => e.ResourceId == clinic.Id && e.LogoUrl == "https://cdn.metro.ph/workspace-logo.png" && !e.ClearLogo);
+        Assert.Contains(patientDirectoryEvents, e => e.ResourceId == org.Id && e.LogoUrl == "https://cdn.metro.ph/workspace-logo.png" && !e.ClearLogo);
+    }
 }
