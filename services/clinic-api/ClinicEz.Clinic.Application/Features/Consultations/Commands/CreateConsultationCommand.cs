@@ -200,6 +200,21 @@ public sealed class CreateConsultationCommandHandler : IRequestHandler<CreateCon
         var resolvedRosCategory = ResolveEncounterRosCategory(request.RosCategory, request.ReviewOfSystemsItems);
         var repoProvider = _unitOfWork as IRepositoryProvider;
 
+        var patientRepo = repoProvider?.GetRepository<Patient>();
+        if (patientRepo != null)
+        {
+            var patientRecord = await patientRepo.Query(
+                    p => p.Id == request.PatientId && p.ClinicId == _clinicContext.ClinicId && !p.IsDeleted,
+                    ignoreQueryFilters: true)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(cancellationToken);
+            if (patientRecord != null && patientRecord.IsArchived)
+            {
+                throw new ConflictException(
+                    $"Cannot create or update a consultation for archived patient chart '{patientRecord.PatientCode}'. Restore the chart first.");
+            }
+        }
+
         ConsultationEncounter? encounter = null;
 
         if (request.QueueItemId.HasValue)

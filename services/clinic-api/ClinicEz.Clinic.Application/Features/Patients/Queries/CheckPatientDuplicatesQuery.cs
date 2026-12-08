@@ -52,7 +52,7 @@ public sealed class CheckPatientDuplicatesQueryHandler : IRequestHandler<CheckPa
         }
 
         // Query active clinic patients (multi-tenant query filter applied automatically)
-        var query = _patientRepo.Query().AsNoTracking();
+        var query = _patientRepo.Query().AsNoTracking().Where(p => !p.IsArchived);
         if (request.ExcludePatientId.HasValue && request.ExcludePatientId.Value != Guid.Empty)
         {
             var excludeId = request.ExcludePatientId.Value;

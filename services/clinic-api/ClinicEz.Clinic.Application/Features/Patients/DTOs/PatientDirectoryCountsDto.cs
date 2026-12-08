@@ -6,4 +6,5 @@ public sealed record PatientDirectoryCountsDto(
     int Employees,
     int Alerts,
     int SeniorPwd,
-    int MyPatients = 0);
+    int MyPatients = 0,
+    int ArchivedCount = 0);

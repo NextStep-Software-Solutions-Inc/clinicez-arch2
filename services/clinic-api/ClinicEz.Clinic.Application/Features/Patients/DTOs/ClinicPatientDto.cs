@@ -65,7 +65,13 @@ public sealed record ClinicPatientDto(
     string? AvatarUrl = null,
     DateTime? VerifiedAt = null,
     Guid? VerifiedByStaffId = null,
-    string? VerifiedByStaffName = null
+    string? VerifiedByStaffName = null,
+    bool IsArchived = false,
+    DateTime? ArchivedAt = null,
+    Guid? ArchivedByStaffId = null,
+    string? ArchivedByStaffName = null,
+    string? ArchiveReason = null,
+    Guid? MergedIntoPatientId = null
 );
 
 public sealed record PatientActiveQueueTicketDto(

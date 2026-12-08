@@ -37,6 +37,12 @@ export interface PatientLinkCandidateDto {
   contactNumber?: string | null;
   score: number;
   matchedSignals: string[];
+  consultationCount?: number;
+  lastVisitAt?: string | null;
+  hasClinicalRecords?: boolean;
+  createdAt?: string | null;
+  createdBy?: string | null;
+  isEmptyDuplicate?: boolean;
 }
 
 export interface PatientLinkRequestDto {
@@ -3346,6 +3352,8 @@ export interface PatientDirectoryServerFilters {
   sex?: string;
   queueStatus?: string;
   coverage?: string;
+  includeArchived?: boolean;
+  archivedOnly?: boolean;
 }
 
 function appendPatientDirectoryFilters(
@@ -3368,6 +3376,12 @@ function appendPatientDirectoryFilters(
   if (filters.coverage && filters.coverage !== 'ALL') {
     params.append('coverage', filters.coverage);
   }
+  if (filters.includeArchived) {
+    params.append('includeArchived', 'true');
+  }
+  if (filters.archivedOnly) {
+    params.append('archivedOnly', 'true');
+  }
 }
 
 export interface PatientDirectoryCounts {
@@ -3377,6 +3391,7 @@ export interface PatientDirectoryCounts {
   alerts: number;
   seniorPwd: number;
   myPatients?: number;
+  archivedCount?: number;
 }
 
 
@@ -3448,6 +3463,21 @@ export interface ClinicPatient {
   barangayPsgc?: string | null;
   zipCode?: string | null;
   avatarUrl?: string | null;
+  isArchived?: boolean;
+  archivedAt?: string | null;
+  archivedByStaffId?: string | null;
+  archivedByStaffName?: string | null;
+  archiveReason?: string | null;
+  mergedIntoPatientId?: string | null;
+}
+
+export interface MergeClinicPatientsResult {
+  survivorPatientId: string;
+  survivorPatientCode: string;
+  mergedSourcePatientIds: string[];
+  repointedRecordCount: number;
+  transferredCloudLink: boolean;
+  mergedAtUtc: string;
 }
 
 export interface DuplicateMatch {
@@ -5614,9 +5644,17 @@ export const clinicService = {
     });
   },
 
-  async approvePatientLinkRequest(id: string, targetPatientId?: string | null) {
+  async approvePatientLinkRequest(
+    id: string,
+    targetPatientId?: string | null,
+    archiveEmptyDuplicateIds?: string[]
+  ) {
     return clinicApiClient.post<PatientLinkRequestDto>(`/patients/link-requests/${id}/approve`, {
       targetPatientId: targetPatientId ?? null,
+      archiveEmptyDuplicateIds:
+        archiveEmptyDuplicateIds && archiveEmptyDuplicateIds.length > 0
+          ? archiveEmptyDuplicateIds
+          : null,
     });
   },
 
@@ -5626,10 +5664,33 @@ export const clinicService = {
     });
   },
 
-  async verifyPatient(id: string, approve: boolean = true, rejectionReason?: string) {
+  async verifyPatient(
+    id: string,
+    approve: boolean = true,
+    rejectionReason?: string,
+    attachToExistingPatientId?: string | null
+  ) {
     return clinicApiClient.post<ClinicPatient>(`/patients/${id}/verify`, {
       approve,
       rejectionReason: rejectionReason ?? null,
+      attachToExistingPatientId: attachToExistingPatientId ?? null,
+    });
+  },
+
+  async archivePatient(id: string, reason: string) {
+    return clinicApiClient.post<ClinicPatient>(`/patients/${id}/archive`, {
+      reason,
+    });
+  },
+
+  async unarchivePatient(id: string) {
+    return clinicApiClient.post<ClinicPatient>(`/patients/${id}/unarchive`, {});
+  },
+
+  async mergePatients(survivorId: string, sourcePatientIds: string[], notes?: string) {
+    return clinicApiClient.post<MergeClinicPatientsResult>(`/patients/${survivorId}/merge`, {
+      sourcePatientIds,
+      notes: notes ?? null,
     });
   },
 

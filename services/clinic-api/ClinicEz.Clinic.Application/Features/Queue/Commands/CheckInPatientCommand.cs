@@ -161,6 +161,12 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
                 .AsNoTracking()
                 .FirstOrDefaultAsync(cancellationToken);
 
+            if (patient != null && patient.IsArchived)
+            {
+                throw new ConflictException(
+                    $"Patient '{request.PatientName}' (chart {patient.PatientCode}) is archived. Restore the chart before checking them in.");
+            }
+
             if (patient != null &&
                 (patient.VerificationStatus == PatientVerificationStatus.PendingVerification ||
                  patient.VerificationStatus == PatientVerificationStatus.Rejected))

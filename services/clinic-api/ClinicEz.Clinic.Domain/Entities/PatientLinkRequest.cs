@@ -22,7 +22,13 @@ public sealed record PatientLinkCandidateMatch(
     string? Email,
     string? ContactNumber,
     int Score,
-    List<string> MatchedSignals);
+    List<string> MatchedSignals,
+    int ConsultationCount = 0,
+    DateTime? LastVisitAt = null,
+    bool HasClinicalRecords = false,
+    DateTime? CreatedAt = null,
+    string? CreatedBy = null,
+    bool IsEmptyDuplicate = false);
 
 /// <summary>
 /// Persists a patient-initiated request (<c>patient.link.requested</c>) to bind their ClinicEZ cloud account

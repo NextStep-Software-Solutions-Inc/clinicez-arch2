@@ -39,7 +39,9 @@ public sealed record GetClinicPatientsQuery(
     int? MaxAge = null,
     string? Sex = null,
     string? QueueStatus = null,
-    string? Coverage = null) : IRequest<IReadOnlyList<ClinicPatientDto>>
+    string? Coverage = null,
+    bool IncludeArchived = false,
+    bool ArchivedOnly = false) : IRequest<IReadOnlyList<ClinicPatientDto>>
 {
     public string? EffectiveCursorLastName => CursorLastName ?? AfterLastName;
     public string? EffectiveCursorFirstName => CursorFirstName ?? AfterFirstName;
@@ -178,6 +180,15 @@ public sealed class GetClinicPatientsQueryHandler : IRequestHandler<GetClinicPat
     public static IQueryable<Patient> ApplyRelationalBaseFilters(IQueryable<Patient> query, GetClinicPatientsQuery request)
     {
         query = query.WhereMatchesSearchTerm(request.SearchTerm);
+
+        if (request.ArchivedOnly || string.Equals(request.FilterMode, "ARCHIVED", StringComparison.OrdinalIgnoreCase))
+        {
+            query = query.Where(p => p.IsArchived);
+        }
+        else if (!request.IncludeArchived)
+        {
+            query = query.Where(p => !p.IsArchived);
+        }
 
         if (request.HasAlerts == true || string.Equals(request.FilterMode, "ALERTS", StringComparison.OrdinalIgnoreCase))
         {
@@ -561,6 +572,12 @@ public sealed class GetClinicPatientsQueryHandler : IRequestHandler<GetClinicPat
                 p.DeceasedAt,
                 p.HasActiveSafetyAlert,
                 p.CloudPatientId,
+                p.IsArchived,
+                p.ArchivedAt,
+                p.ArchivedByStaffId,
+                p.ArchivedByStaffName,
+                p.ArchiveReason,
+                p.MergedIntoPatientId,
                 AlertTitles = p.Alerts
                     .Where(a => !a.IsDeleted && a.Status == PatientAlertStatus.Active)
                     .Select(a => a.Title)
@@ -769,7 +786,13 @@ public sealed class GetClinicPatientsQueryHandler : IRequestHandler<GetClinicPat
                 AvatarUrl: PatientAvatarUrlResolver.Resolve(p.Id, p.AvatarUrl, p.AvatarEncryptionAlgorithm, p.AvatarEncryptedHash),
                 VerifiedAt: p.VerifiedAt,
                 VerifiedByStaffId: p.VerifiedByStaffId,
-                VerifiedByStaffName: p.VerifiedByStaffName);
+                VerifiedByStaffName: p.VerifiedByStaffName,
+                IsArchived: p.IsArchived,
+                ArchivedAt: p.ArchivedAt,
+                ArchivedByStaffId: p.ArchivedByStaffId,
+                ArchivedByStaffName: p.ArchivedByStaffName,
+                ArchiveReason: p.ArchiveReason,
+                MergedIntoPatientId: p.MergedIntoPatientId);
         }).ToList().AsReadOnly();
     }
 }

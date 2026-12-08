@@ -138,6 +138,13 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
             customFields["primary_address_line"] = message.Address.Trim();
         }
 
+        // Duplicate detection against active unarchived clinic charts (stored strictly clinic-internal for RA 10173 compliance)
+        var duplicateMatches = await DetectPotentialDuplicatesAsync(clinic.ClinicId, message, ct);
+        if (duplicateMatches.Count > 0)
+        {
+            customFields["potential_duplicate_matches"] = duplicateMatches;
+        }
+
         // Create Patient in quarantine
         var clinicPatient = new Patient
         {
@@ -319,6 +326,14 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
 
         if (!joinNotifExists)
         {
+            var dupCount = duplicateMatches.Count;
+            var notifTitle = dupCount > 0
+                ? $"Verification Required ({dupCount} possible duplicate{(dupCount == 1 ? "" : "s")}): {fullPatientName}"
+                : $"Verification Required: {fullPatientName}";
+            var notifBody = dupCount > 0
+                ? $"{fullPatientName} self-registered via reception link/QR ({queueNumber}). {dupCount} existing active chart match(es) detected — review whether to verify as new or attach visit to an existing chart."
+                : $"{fullPatientName} self-registered via reception link/QR ({queueNumber}) and requires staff verification.";
+
             await _dbContext.StaffNotifications.AddAsync(new StaffNotification
             {
                 Id = Guid.NewGuid(),
@@ -326,8 +341,8 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
                 ClinicId = clinic.ClinicId,
                 RecipientStaffId = null,
                 RecipientRole = null,
-                Title = $"Verification Required: {fullPatientName}",
-                Body = $"{fullPatientName} self-registered via reception link/QR ({queueNumber}) and requires staff verification.",
+                Title = notifTitle,
+                Body = notifBody,
                 Category = StaffNotificationCategory.Queue,
                 Urgency = NotificationUrgency.Urgent,
                 ActionRoute = "Patients",
@@ -403,5 +418,132 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
             "immunization" => "ImmunizationRecord",
             _ => "LabResult"
         };
+    }
+
+    private async Task<List<Dictionary<string, object?>>> DetectPotentialDuplicatesAsync(
+        Guid clinicId,
+        PatientJoinRequestedPayload message,
+        CancellationToken ct)
+    {
+        var rawPin = message.PhilHealthPin?.Trim();
+        var digitsPin = !string.IsNullOrWhiteSpace(rawPin) ? FuzzyMatcher.NormalizePhilHealthPin(rawPin) : null;
+        var contact = message.ContactNumber?.Trim();
+        var normContact = !string.IsNullOrWhiteSpace(contact) ? FuzzyMatcher.NormalizePhone(contact) : null;
+        var firstName = message.FirstName?.Trim();
+        var lastName = message.LastName?.Trim();
+        var dob = message.DateOfBirth;
+
+        bool hasPin = !string.IsNullOrWhiteSpace(rawPin);
+        bool hasContact = !string.IsNullOrWhiteSpace(contact) && !string.IsNullOrWhiteSpace(normContact);
+        bool hasNameDob = !string.IsNullOrWhiteSpace(firstName) && !string.IsNullOrWhiteSpace(lastName) && dob != default;
+
+        if (!hasPin && !hasContact && !hasNameDob)
+        {
+            return new List<Dictionary<string, object?>>();
+        }
+
+        var candidates = await _dbContext.Patients
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(p => !p.IsDeleted &&
+                        !p.IsArchived &&
+                        p.ClinicId == clinicId &&
+                        ((hasPin && p.PhilHealthNumber != null && p.PhilHealthNumber.Trim().Length > 0) ||
+                         (hasContact && p.ContactNumber.Length > 0) ||
+                         (hasNameDob && p.DateOfBirth == dob)))
+            .Take(200)
+            .ToListAsync(ct);
+
+        var scored = new List<(Patient Patient, int Score, List<string> Signals)>();
+        foreach (var p in candidates)
+        {
+            var score = 0;
+            var signals = new List<string>();
+
+            if (hasPin && !string.IsNullOrWhiteSpace(p.PhilHealthNumber))
+            {
+                var candPin = FuzzyMatcher.NormalizePhilHealthPin(p.PhilHealthNumber);
+                if (p.PhilHealthNumber.Trim().Equals(rawPin, StringComparison.OrdinalIgnoreCase) ||
+                    (!string.IsNullOrEmpty(digitsPin) && candPin == digitsPin))
+                {
+                    score += 60;
+                    signals.Add("PhilHealth PIN");
+                }
+            }
+
+            if (hasContact && !string.IsNullOrWhiteSpace(p.ContactNumber))
+            {
+                var candPhone = FuzzyMatcher.NormalizePhone(p.ContactNumber);
+                if (!string.IsNullOrEmpty(candPhone) && candPhone == normContact)
+                {
+                    score += 50;
+                    signals.Add("Contact Number");
+                }
+            }
+
+            if (hasNameDob && p.DateOfBirth == dob)
+            {
+                if (p.FirstName.Trim().Equals(firstName, StringComparison.OrdinalIgnoreCase) &&
+                    p.LastName.Trim().Equals(lastName, StringComparison.OrdinalIgnoreCase))
+                {
+                    score += 60;
+                    signals.Add("Full Name + DOB");
+                }
+                else
+                {
+                    var distFirst = FuzzyMatcher.LevenshteinDistance(p.FirstName, firstName!);
+                    var distLast = FuzzyMatcher.LevenshteinDistance(p.LastName, lastName!);
+                    var sim = FuzzyMatcher.CalculateSimilarity($"{p.FirstName} {p.LastName}", $"{firstName} {lastName}");
+                    if ((distFirst <= 2 && distLast <= 2) || sim >= 0.80)
+                    {
+                        score += 50;
+                        signals.Add("Similar Name + DOB");
+                    }
+                }
+            }
+
+            if (score >= 50)
+            {
+                scored.Add((p, score, signals));
+            }
+        }
+
+        if (scored.Count == 0)
+        {
+            return new List<Dictionary<string, object?>>();
+        }
+
+        var top = scored
+            .OrderByDescending(x => x.Score)
+            .ThenBy(x => x.Patient.LastName)
+            .Take(10)
+            .ToList();
+
+        var topIds = top.Select(x => x.Patient.Id).ToList();
+        var consultCounts = await _dbContext.Consultations
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(c => !c.IsDeleted && c.ClinicId == clinicId && topIds.Contains(c.PatientId))
+            .GroupBy(c => c.PatientId)
+            .Select(g => new { PatientId = g.Key, Count = g.Count(), LastAt = g.Max(x => (DateTime?)x.EncounterDate) })
+            .ToDictionaryAsync(x => x.PatientId, ct);
+
+        return top.Select(x =>
+        {
+            consultCounts.TryGetValue(x.Patient.Id, out var cs);
+            return new Dictionary<string, object?>
+            {
+                ["patientId"] = x.Patient.Id,
+                ["patientCode"] = x.Patient.PatientCode,
+                ["fullName"] = $"{x.Patient.LastName}, {x.Patient.FirstName}",
+                ["dateOfBirth"] = x.Patient.DateOfBirth?.ToString("yyyy-MM-dd"),
+                ["contactNumber"] = x.Patient.ContactNumber,
+                ["philHealthNumber"] = x.Patient.PhilHealthNumber,
+                ["score"] = x.Score,
+                ["matchedSignals"] = x.Signals,
+                ["consultationCount"] = cs?.Count ?? 0,
+                ["lastVisitAt"] = cs?.LastAt?.ToString("O")
+            };
+        }).ToList();
     }
 }
