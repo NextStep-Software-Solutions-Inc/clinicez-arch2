@@ -25,6 +25,7 @@ public sealed class ClinicAppointmentUpdatedInteropHandler : IInteropHandler<Cli
     private readonly IUnitOfWork _unitOfWork;
     private readonly ILogger<ClinicAppointmentUpdatedInteropHandler> _logger;
     private readonly IBookingDraftRepository? _bookingDraftRepository;
+    private readonly IClinicMembershipRepository? _membershipRepository;
 
     public ClinicAppointmentUpdatedInteropHandler(
         IAppointmentRepository appointmentRepository,
@@ -32,7 +33,8 @@ public sealed class ClinicAppointmentUpdatedInteropHandler : IInteropHandler<Cli
         IPatientRepository patientRepository,
         IUnitOfWork unitOfWork,
         ILogger<ClinicAppointmentUpdatedInteropHandler> logger,
-        IBookingDraftRepository? bookingDraftRepository = null)
+        IBookingDraftRepository? bookingDraftRepository = null,
+        IClinicMembershipRepository? membershipRepository = null)
     {
         _appointmentRepository = appointmentRepository;
         _clinicRepository = clinicRepository;
@@ -40,6 +42,7 @@ public sealed class ClinicAppointmentUpdatedInteropHandler : IInteropHandler<Cli
         _unitOfWork = unitOfWork;
         _logger = logger;
         _bookingDraftRepository = bookingDraftRepository;
+        _membershipRepository = membershipRepository;
     }
 
     public async Task HandleAsync(ClinicAppointmentUpdatedEvent payload, InteropMessageContext context, CancellationToken ct)
@@ -77,6 +80,7 @@ public sealed class ClinicAppointmentUpdatedInteropHandler : IInteropHandler<Cli
             return;
         }
 
+        var processedAny = false;
         foreach (var dto in payload.Appointments)
         {
             if (!Guid.TryParse(dto.Id, out var id)) continue;
@@ -178,6 +182,7 @@ public sealed class ClinicAppointmentUpdatedInteropHandler : IInteropHandler<Cli
                     RawJson = JsonSerializer.Serialize(effectiveDto),
                     CachedAt = DateTime.UtcNow
                 }, ct);
+                processedAny = true;
                 continue;
             }
 
@@ -198,6 +203,26 @@ public sealed class ClinicAppointmentUpdatedInteropHandler : IInteropHandler<Cli
             appt.CachedAt = DateTime.UtcNow;
 
             _appointmentRepository.Update(appt);
+            processedAny = true;
+        }
+
+        if (processedAny && !clinic.IsGated && clinic.IsPublic && _membershipRepository is not null)
+        {
+            var membership = await _membershipRepository.GetByPatientAndClinicAsync(payload.PatientId, clinic.Id, ct);
+            if (membership is null)
+            {
+                await _membershipRepository.AddAsync(new ClinicMembership
+                {
+                    PatientId = payload.PatientId,
+                    ClinicId = clinic.Id,
+                    Status = ClinicMembershipStatus.Active
+                }, ct);
+            }
+            else if (membership is { Status: ClinicMembershipStatus.Pending, ConsentedAt: null })
+            {
+                membership.Status = ClinicMembershipStatus.Active;
+                _membershipRepository.Update(membership);
+            }
         }
 
         // Appointments the clinic did not mention are left as they are: a push may be partial.

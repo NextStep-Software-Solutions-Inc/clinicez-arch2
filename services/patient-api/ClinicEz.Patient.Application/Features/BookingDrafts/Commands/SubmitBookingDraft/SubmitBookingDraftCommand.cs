@@ -271,12 +271,13 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         if (membership is null && clinic.IsPublic)
         {
             // Consents are never presumed: only an explicit join records them. What a booking shares is
-            // governed by the draft's sharing scope above.
+            // governed by the draft's sharing scope above. Open (non-gated) clinics auto-verify patients
+            // upon booking, so reflect Active membership immediately instead of stranding them in Pending.
             membership = new ClinicMembership
             {
                 PatientId = request.PatientId,
                 ClinicId = clinic.Id,
-                Status = ClinicMembershipStatus.Pending
+                Status = clinic.IsGated ? ClinicMembershipStatus.Pending : ClinicMembershipStatus.Active
             };
             await _membershipRepo.AddAsync(membership, cancellationToken);
         }

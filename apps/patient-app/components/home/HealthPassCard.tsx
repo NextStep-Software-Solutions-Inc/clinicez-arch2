@@ -47,7 +47,7 @@ function HealthPassCardComponent({
         </View>
         <View style={styles.brandStack}>
           <Text style={[typography.overline, { color: colors.healthPassMuted }]}>
-            CLINIC CHECK-IN HEALTH PASS
+            CLINIC EZ HEALTH PASS
           </Text>
         </View>
       </View>
@@ -125,14 +125,14 @@ function HealthPassCardComponent({
             numberOfLines={2}
             style={[typography.bodySm, styles.hintText, { color: colors.healthPassMuted }]}
           >
-            Show QR code at clinic check-in
+            Scan to share your records and skip clinic intake forms
           </Text>
         </View>
 
         <Pressable
           onPress={onViewCardPress}
           accessibilityRole="button"
-          accessibilityLabel="Open Clinic Check-In Health Pass"
+          accessibilityLabel="Share Health Pass QR"
           style={({ pressed }) => [
             styles.viewCardBtn,
             {
@@ -145,7 +145,7 @@ function HealthPassCardComponent({
             },
           ]}
         >
-          <Text style={[typography.labelMd, { color: colors.primary }]}>Open Pass</Text>
+          <Text style={[typography.labelMd, { color: colors.primary }]}>Share QR</Text>
           <AppIcon name="forward" size={14} color={colors.primary} />
         </Pressable>
       </View>

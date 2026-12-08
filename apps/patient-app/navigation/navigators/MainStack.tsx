@@ -367,7 +367,7 @@ const MainStack = createNativeStackNavigator({
     // ── Sharing ───────────────────────────────────────────────────────────────
     ShareRecordsScreen: createNativeStackScreen({
       screen: ShareRecordsScreen,
-      options: { title: 'Clinic Check-In Health Pass', headerShown: false },
+      options: { title: 'Share Health Pass', headerShown: false },
     }),
     ShareCodeScreen: createNativeStackScreen({
       screen: ShareCodeScreen,

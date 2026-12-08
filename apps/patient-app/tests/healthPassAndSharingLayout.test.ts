@@ -55,17 +55,18 @@ describe('Clinic EZ Health Pass & Sharing Screens Layout Parity', () => {
     }
   });
 
-  test('ShareRecordsScreen and HealthPassCard align on Clinic Check-In Health Pass naming and Open Pass CTA', () => {
+  test('ShareRecordsScreen and HealthPassCard align on Health Pass + Share QR copy', () => {
     const src = readAppFile('navigation/screens/sharing/ShareRecords.screen.tsx');
     const cardSrc = readAppFile('components/home/HealthPassCard.tsx');
 
-    expect(cardSrc).toContain('CLINIC CHECK-IN HEALTH PASS');
-    expect(cardSrc).toContain('Open Pass');
+    expect(cardSrc).toContain('CLINIC EZ HEALTH PASS');
+    expect(cardSrc).toContain('Scan to share your records and skip clinic intake forms');
+    expect(cardSrc).toContain('Share QR');
     expect(cardSrc).not.toContain('View Card');
 
     expect(src).toContain('LinearGradient');
-    expect(src).toContain('CLINIC CHECK-IN HEALTH PASS');
-    expect(src).toContain('Clinic Check-In Health Pass');
+    expect(src).toContain('CLINIC EZ HEALTH PASS');
+    expect(src).toContain('Share Health Pass');
     expect(src).toContain('loadLocalHomeDashboardSnapshot');
     expect(src).toContain('Modal');
     expect(src).toContain('onEnlarge');

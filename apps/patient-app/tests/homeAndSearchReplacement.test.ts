@@ -337,7 +337,7 @@ describe('Patient Home & Dedicated Search Replacement Suite', () => {
     const healthPassSrc = readAppFile('components/home/HealthPassCard.tsx');
     expect(healthPassSrc.includes('CLINIC EZ •')).toBe(false);
     expect(healthPassSrc.includes('Tap terminal or present barcode')).toBe(false);
-    expect(healthPassSrc.includes('Show QR code at clinic check-in')).toBe(true);
+    expect(healthPassSrc.includes('Scan to share your records and skip clinic intake forms')).toBe(true);
     expect(healthPassSrc.includes('name="qrCode"')).toBe(true);
 
     const quickActionsSrc = readAppFile('components/home/QuickActionsGrid.tsx');
