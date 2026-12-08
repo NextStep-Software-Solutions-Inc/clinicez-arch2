@@ -4041,6 +4041,20 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<string>("ArchiveReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ArchivedByStaffId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ArchivedByStaffName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<string>("AvatarContentType")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -4147,6 +4161,11 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false);
 
+                    b.Property<bool>("IsArchived")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsDeceased")
                         .HasColumnType("boolean");
 
@@ -4165,6 +4184,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<string>("MaidenLastName")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<Guid?>("MergedIntoPatientId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("MiddleName")
                         .HasMaxLength(100)
@@ -4272,6 +4294,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasIndex("ClinicId", "CloudPatientId")
                         .IsUnique()
                         .HasFilter("\"IsDeleted\" = false AND \"CloudPatientId\" IS NOT NULL");
+
+                    b.HasIndex("ClinicId", "IsArchived")
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.HasIndex("ClinicId", "PatientCode")
                         .HasFilter("\"IsDeleted\" = false");

@@ -80,6 +80,7 @@ public static class DependencyInjection
         services.AddScoped<IRepositoryProvider>(sp => sp.GetRequiredService<UnitOfWork>());
         services.AddSingleton<ClinicEz.Shared.Licensing.IFacilityLicenseValidator, ClinicEz.Shared.Licensing.FacilityLicenseValidator>();
         services.AddScoped<ITenantLookupService, TenantLookupService>();
+        services.AddScoped<IPatientChartMergeService, ClinicEz.Clinic.Infrastructure.Services.PatientChartMergeService>();
 
         // Facility-local authentication (no external identity provider; works offline/LAN)
         services.AddMemoryCache();

@@ -93,6 +93,11 @@ import PatientFilterModal, {
   type PatientDirectoryFilters,
 } from '../../components/patient/PatientFilterModal';
 import PatientJoinRequestsModal from '../../components/patient/PatientJoinRequestsModal';
+import {
+  ArchivePatientModal,
+  MergeDuplicatePatientsModal,
+  VerifyPendingPatientModal,
+} from '../../components/patient/PatientLifecycleModals';
 import ScheduleVisitModal from '../../components/patient/ScheduleVisitModal';
 import ServiceCheckInModal, {
   isSeniorOrPwdEligible,
@@ -154,7 +159,7 @@ const humanizeKey = (key: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-type PatientFilter = 'ALL' | 'MY_PATIENTS' | 'STUDENTS' | 'EMPLOYEES' | 'ALERTS' | 'SENIOR_PWD';
+type PatientFilter = 'ALL' | 'MY_PATIENTS' | 'STUDENTS' | 'EMPLOYEES' | 'ALERTS' | 'SENIOR_PWD' | 'ARCHIVED';
 
 export const isMyPatient = (p: ClinicPatient, currentStaff: StaffMember | null | undefined): boolean => {
   if (!currentStaff || !currentStaff.id) return false;
@@ -324,7 +329,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
   const [filterMode, setFilterMode] = usePersistedTab<PatientFilter>({
     storageKey: 'clinicez_patients_filter_mode',
-    allowedValues: ['ALL', 'MY_PATIENTS', 'STUDENTS', 'EMPLOYEES', 'ALERTS', 'SENIOR_PWD'],
+    allowedValues: ['ALL', 'MY_PATIENTS', 'STUDENTS', 'EMPLOYEES', 'ALERTS', 'SENIOR_PWD', 'ARCHIVED'],
     defaultValue: 'ALL',
     routeParam: (route?.params as any)?.filter,
     queryParam: 'filter',
@@ -703,10 +708,13 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const [offlineFailedCount, setOfflineFailedCount] = useState(offlineSyncService.getFailedCount());
   const [syncingOffline, setSyncingOffline] = useState(false);
 
-  // Patient App join / chart linkage requests
+  // Patient App join / chart linkage requests & chart lifecycle modals
   const [joinRequests, setJoinRequests] = useState<PatientLinkRequestDto[]>([]);
   const [joinRequestsLoading, setJoinRequestsLoading] = useState(false);
   const [joinRequestsModalVisible, setJoinRequestsModalVisible] = useState(openJoinRequests);
+  const [archiveModalPatient, setArchiveModalPatient] = useState<ClinicPatient | null>(null);
+  const [mergeModalPatient, setMergeModalPatient] = useState<ClinicPatient | null>(null);
+  const [verifyPendingModalPatient, setVerifyPendingModalPatient] = useState<ClinicPatient | null>(null);
 
   useEffect(() => {
     if (openJoinRequests) {
@@ -737,7 +745,10 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     const activeSearch = termOverride !== undefined ? termOverride : debouncedSearchTerm;
     const activeFilter = filterOverride !== undefined ? filterOverride : filterMode;
     const activeDirectoryFilters = directoryFiltersOverride !== undefined ? directoryFiltersOverride : directoryFilters;
-    const serverDirectoryFilters = toServerPatientFilters(activeDirectoryFilters);
+    const serverDirectoryFilters = {
+      ...toServerPatientFilters(activeDirectoryFilters),
+      ...(activeFilter === 'ARCHIVED' ? { archivedOnly: true } : {}),
+    };
     const hasAlertsFilter = activeFilter === 'ALERTS' ? true : undefined;
     const serverFilterMode = activeFilter !== 'ALL' ? activeFilter : undefined;
     const staffId = currentStaff?.id || actorStaffId;
@@ -795,7 +806,10 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
 
     const nextPage = page + 1;
     const activeSearch = debouncedSearchTerm;
-    const serverDirectoryFilters = toServerPatientFilters(directoryFilters);
+    const serverDirectoryFilters = {
+      ...toServerPatientFilters(directoryFilters),
+      ...(filterMode === 'ARCHIVED' ? { archivedOnly: true } : {}),
+    };
     const hasAlertsFilter = filterMode === 'ALERTS' ? true : undefined;
     const serverFilterMode = filterMode !== 'ALL' ? filterMode : undefined;
     const staffId = currentStaff?.id || actorStaffId;
@@ -876,6 +890,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
           return countsData.alerts;
         case 'SENIOR_PWD':
           return countsData.seniorPwd;
+        case 'ARCHIVED':
+          return countsData.archivedCount ?? 0;
         case 'ALL':
         default:
           return countsData.all;
@@ -1978,6 +1994,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         return totalCounts.alerts;
       case 'SENIOR_PWD':
         return totalCounts.seniorPwd;
+      case 'ARCHIVED':
+        return totalCounts.archivedCount;
       case 'ALL':
       default:
         return totalCounts.all;
@@ -1989,6 +2007,16 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const activeDemographicFilterCount = countActivePatientFilters(directoryFilters);
   const hasDemographicFilters = activeDemographicFilterCount > 0;
   const displayedPatients = filteredPatients;
+
+  const handleUnarchivePatient = useCallback(async (patient: ClinicPatient) => {
+    const [restored, err] = await clinicService.unarchivePatient(patient.id);
+    if (err || !restored) {
+      notify.error(err?.message || 'Unable to restore archived patient chart.');
+      return;
+    }
+    notify.success(`Restored patient chart ${patient.patientCode}.`);
+    void fetchPatients();
+  }, [fetchPatients]);
 
   const handleClearDemographicFilters = () => {
     setDirectoryFilters(EMPTY_PATIENT_DIRECTORY_FILTERS);
@@ -2242,6 +2270,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                 badgeVariant: (totalCounts?.alerts ?? 0) > 0 ? 'emergency' : undefined,
               },
               { value: 'SENIOR_PWD', label: 'Senior & PWD', count: totalCounts?.seniorPwd },
+              { value: 'ARCHIVED', label: 'Archived', count: totalCounts?.archivedCount },
             ] as TabOption<PatientFilter>[]).filter(
               (opt) =>
                 !(
@@ -2425,6 +2454,10 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                   onRecordVitals={handleRecordVitalsAction}
                   onPerformProcedure={handlePerformProcedureAction}
                   onIssueClearance={handleIssueClearanceAction}
+                  onArchivePatient={canImportPatient ? (p) => setArchiveModalPatient(p) : undefined}
+                  onUnarchivePatient={canImportPatient ? handleUnarchivePatient : undefined}
+                  onMergePatient={canImportPatient ? (p) => setMergeModalPatient(p) : undefined}
+                  onReviewPendingVerification={canImportPatient ? (p) => setVerifyPendingModalPatient(p) : undefined}
                   hasPhilHealthAccreditation={hasPhilHealthAccreditation}
                 />
               ))}
@@ -2474,6 +2507,10 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                   onRecordVitals={handleRecordVitalsAction}
                   onPerformProcedure={handlePerformProcedureAction}
                   onIssueClearance={handleIssueClearanceAction}
+                  onArchivePatient={canImportPatient ? (p) => setArchiveModalPatient(p) : undefined}
+                  onUnarchivePatient={canImportPatient ? handleUnarchivePatient : undefined}
+                  onMergePatient={canImportPatient ? (p) => setMergeModalPatient(p) : undefined}
+                  onReviewPendingVerification={canImportPatient ? (p) => setVerifyPendingModalPatient(p) : undefined}
                   hasPhilHealthAccreditation={hasPhilHealthAccreditation}
                 />
               ))}
@@ -3739,6 +3776,40 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         onRefresh={() => void fetchJoinRequests()}
         onResolved={() => {
           void fetchJoinRequests();
+          void fetchPatients();
+        }}
+      />
+
+      {/* Archive Chart Modal */}
+      <ArchivePatientModal
+        visible={!!archiveModalPatient}
+        patient={archiveModalPatient}
+        onClose={() => setArchiveModalPatient(null)}
+        onArchived={() => {
+          setArchiveModalPatient(null);
+          void fetchPatients();
+        }}
+      />
+
+      {/* Merge Duplicate Charts Modal */}
+      <MergeDuplicatePatientsModal
+        visible={!!mergeModalPatient}
+        survivor={mergeModalPatient}
+        activePatients={patients || []}
+        onClose={() => setMergeModalPatient(null)}
+        onMerged={() => {
+          setMergeModalPatient(null);
+          void fetchPatients();
+        }}
+      />
+
+      {/* PendingVerification Review & Attach-to-Existing Modal */}
+      <VerifyPendingPatientModal
+        visible={!!verifyPendingModalPatient}
+        patient={verifyPendingModalPatient}
+        onClose={() => setVerifyPendingModalPatient(null)}
+        onResolved={() => {
+          setVerifyPendingModalPatient(null);
           void fetchPatients();
         }}
       />

@@ -785,7 +785,13 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
             AvatarUrl: Queries.PatientAvatarUrlResolver.Resolve(p),
             VerifiedAt: p.VerifiedAt,
             VerifiedByStaffId: p.VerifiedByStaffId,
-            VerifiedByStaffName: p.VerifiedByStaffName);
+            VerifiedByStaffName: p.VerifiedByStaffName,
+            IsArchived: p.IsArchived,
+            ArchivedAt: p.ArchivedAt,
+            ArchivedByStaffId: p.ArchivedByStaffId,
+            ArchivedByStaffName: p.ArchivedByStaffName,
+            ArchiveReason: p.ArchiveReason,
+            MergedIntoPatientId: p.MergedIntoPatientId);
     }
 
     public static List<PatientAddressDto>? MapAddresses(IEnumerable<PatientAddress>? addresses)

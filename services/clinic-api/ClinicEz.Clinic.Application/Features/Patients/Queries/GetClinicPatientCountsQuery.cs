@@ -24,7 +24,9 @@ public sealed record GetClinicPatientCountsQuery(
     int? MaxAge = null,
     string? Sex = null,
     string? QueueStatus = null,
-    string? Coverage = null) : IRequest<PatientDirectoryCountsDto>;
+    string? Coverage = null,
+    bool IncludeArchived = false,
+    bool ArchivedOnly = false) : IRequest<PatientDirectoryCountsDto>;
 
 public sealed class GetClinicPatientCountsQueryHandler : IRequestHandler<GetClinicPatientCountsQuery, PatientDirectoryCountsDto>
 {
@@ -113,26 +115,29 @@ public sealed class GetClinicPatientCountsQueryHandler : IRequestHandler<GetClin
                 return aggregated;
             }
 
-            return new PatientDirectoryCountsDto(0, 0, 0, 0, 0, 0);
+            return new PatientDirectoryCountsDto(0, 0, 0, 0, 0, 0, 0);
         }
         catch
         {
             // In-memory fallback for EF InMemory provider and mock repositories in unit tests
-            var allCount = await baseQuery.CountAsync(ct);
+            var archivedCount = await baseQuery.Where(p => p.IsArchived).CountAsync(ct);
+            var activeQuery = baseQuery.Where(p => !p.IsArchived);
 
-            var alertsCount = await baseQuery.Where(p =>
+            var allCount = await activeQuery.CountAsync(ct);
+
+            var alertsCount = await activeQuery.Where(p =>
                 p.HasActiveSafetyAlert ||
                 p.Alerts.Any(a => !a.IsDeleted && a.Status == PatientAlertStatus.Active) ||
                 p.Allergies!.Any(a => !a.IsDeleted && a.Status == AllergyStatus.Active))
                 .CountAsync(ct);
 
-            var seniorPwdCount = await baseQuery.Where(p =>
+            var seniorPwdCount = await activeQuery.Where(p =>
                 (!string.IsNullOrWhiteSpace(p.SeniorCitizenId) && p.SeniorCitizenId.Trim().Length > 0) ||
                 (!string.IsNullOrWhiteSpace(p.PwdId) && p.PwdId.Trim().Length > 0) ||
                 (p.DateOfBirth.HasValue && p.DateOfBirth.Value <= seniorCutoff))
                 .CountAsync(ct);
 
-            var list = await baseQuery.Select(p => p.CustomFields).ToListAsync(ct);
+            var list = await activeQuery.Select(p => p.CustomFields).ToListAsync(ct);
 
             var studentsCount = list.Count(GetClinicPatientsQueryHandler.IsStudentCustomFields);
             var employeesCount = list.Count(GetClinicPatientsQueryHandler.IsEmployeeCustomFields);
@@ -143,7 +148,7 @@ public sealed class GetClinicPatientCountsQueryHandler : IRequestHandler<GetClin
                 var staffId = effectiveStaffId.Value;
                 var staffIdStr = staffId.ToString();
 
-                var patientVitalsAndCustom = await baseQuery
+                var patientVitalsAndCustom = await activeQuery
                     .Select(p => new
                     {
                         p.Id,
@@ -164,7 +169,8 @@ public sealed class GetClinicPatientCountsQueryHandler : IRequestHandler<GetClin
                 Employees: employeesCount,
                 Alerts: alertsCount,
                 SeniorPwd: seniorPwdCount,
-                MyPatients: myPatientsCount);
+                MyPatients: myPatientsCount,
+                ArchivedCount: archivedCount);
         }
     }
 
@@ -186,8 +192,8 @@ public sealed class GetClinicPatientCountsQueryHandler : IRequestHandler<GetClin
         return baseQuery
             .GroupBy(_ => 1)
             .Select(g => new PatientDirectoryCountsDto(
-                g.Count(),
-                g.Count(p =>
+                g.Count(p => !p.IsArchived),
+                g.Count(p => !p.IsArchived && (
                     EF.Functions.JsonContains(p.CustomFields, "{\"classification\":\"Student\"}") ||
                     EF.Functions.JsonContains(p.CustomFields, "{\"classification\":\"student\"}") ||
                     EF.Functions.JsonContains(p.CustomFields, "{\"classification\":\"STUDENT\"}") ||
@@ -196,8 +202,8 @@ public sealed class GetClinicPatientCountsQueryHandler : IRequestHandler<GetClin
                     EF.Functions.JsonContains(p.CustomFields, "{\"category\":\"STUDENT\"}") ||
                     (EF.Functions.JsonExists(p.CustomFields, "student_id") &&
                      !EF.Functions.JsonContains(p.CustomFields, "{\"student_id\":\"\"}") &&
-                     !EF.Functions.JsonContains(p.CustomFields, "{\"student_id\":null}"))),
-                g.Count(p =>
+                     !EF.Functions.JsonContains(p.CustomFields, "{\"student_id\":null}")))),
+                g.Count(p => !p.IsArchived && (
                     EF.Functions.JsonContains(p.CustomFields, "{\"classification\":\"Employee\"}") ||
                     EF.Functions.JsonContains(p.CustomFields, "{\"classification\":\"employee\"}") ||
                     EF.Functions.JsonContains(p.CustomFields, "{\"classification\":\"EMPLOYEE\"}") ||
@@ -206,22 +212,23 @@ public sealed class GetClinicPatientCountsQueryHandler : IRequestHandler<GetClin
                     EF.Functions.JsonContains(p.CustomFields, "{\"category\":\"EMPLOYEE\"}") ||
                     (EF.Functions.JsonExists(p.CustomFields, "employee_id") &&
                      !EF.Functions.JsonContains(p.CustomFields, "{\"employee_id\":\"\"}") &&
-                     !EF.Functions.JsonContains(p.CustomFields, "{\"employee_id\":null}"))),
-                g.Count(p =>
+                     !EF.Functions.JsonContains(p.CustomFields, "{\"employee_id\":null}")))),
+                g.Count(p => !p.IsArchived && (
                     p.HasActiveSafetyAlert ||
                     p.Alerts.Any(a => !a.IsDeleted && a.Status == PatientAlertStatus.Active) ||
-                    p.Allergies!.Any(a => !a.IsDeleted && a.Status == AllergyStatus.Active)),
-                g.Count(p =>
+                    p.Allergies!.Any(a => !a.IsDeleted && a.Status == AllergyStatus.Active))),
+                g.Count(p => !p.IsArchived && (
                     (!string.IsNullOrWhiteSpace(p.SeniorCitizenId) && p.SeniorCitizenId.Trim().Length > 0) ||
                     (!string.IsNullOrWhiteSpace(p.PwdId) && p.PwdId.Trim().Length > 0) ||
-                    (p.DateOfBirth.HasValue && p.DateOfBirth.Value <= seniorCutoff)),
-                !hasStaff ? 0 : g.Count(p =>
+                    (p.DateOfBirth.HasValue && p.DateOfBirth.Value <= seniorCutoff))),
+                !hasStaff ? 0 : g.Count(p => !p.IsArchived && (
                     (relatedPatientIds.Count > 0 && relatedPatientIds.Contains(p.Id)) ||
                     p.Vitals.Any(v => !v.IsDeleted && v.NurseId == staffId) ||
                     EF.Functions.JsonContains(p.CustomFields, assignedDoctorJson) ||
                     EF.Functions.JsonContains(p.CustomFields, doctorJson) ||
                     EF.Functions.JsonContains(p.CustomFields, nurseJson) ||
-                    EF.Functions.JsonContains(p.CustomFields, assignedNurseJson))));
+                    EF.Functions.JsonContains(p.CustomFields, assignedNurseJson))),
+                g.Count(p => p.IsArchived)));
     }
 }
 

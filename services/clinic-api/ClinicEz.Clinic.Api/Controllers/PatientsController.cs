@@ -87,12 +87,15 @@ public sealed class PatientsController : ControllerBase
         [FromQuery] string? sex = null,
         [FromQuery] string? queueStatus = null,
         [FromQuery] string? coverage = null,
+        [FromQuery] bool includeArchived = false,
+        [FromQuery] bool archivedOnly = false,
         CancellationToken ct = default)
     {
         var result = await _sender.Send(new GetClinicPatientsQuery(
             search, hasAlerts, verificationStatus, filterMode, page, pageSize,
             StaffId: staffId, DoctorId: doctorId, RoomIds: roomIds, QueueDate: queueDate,
-            MinAge: minAge, MaxAge: maxAge, Sex: sex, QueueStatus: queueStatus, Coverage: coverage), ct);
+            MinAge: minAge, MaxAge: maxAge, Sex: sex, QueueStatus: queueStatus, Coverage: coverage,
+            IncludeArchived: includeArchived, ArchivedOnly: archivedOnly), ct);
         return Ok(ApiResponse<IReadOnlyList<ClinicPatientDto>>.Success(result));
     }
 
@@ -109,11 +112,14 @@ public sealed class PatientsController : ControllerBase
         [FromQuery] string? sex = null,
         [FromQuery] string? queueStatus = null,
         [FromQuery] string? coverage = null,
+        [FromQuery] bool includeArchived = false,
+        [FromQuery] bool archivedOnly = false,
         CancellationToken ct = default)
     {
         var result = await _sender.Send(new GetClinicPatientCountsQuery(
             search, staffId, doctorId, roomIds, queueDate,
-            MinAge: minAge, MaxAge: maxAge, Sex: sex, QueueStatus: queueStatus, Coverage: coverage), ct);
+            MinAge: minAge, MaxAge: maxAge, Sex: sex, QueueStatus: queueStatus, Coverage: coverage,
+            IncludeArchived: includeArchived, ArchivedOnly: archivedOnly), ct);
         return Ok(ApiResponse<PatientDirectoryCountsDto>.Success(result));
     }
 
@@ -232,7 +238,9 @@ public sealed class PatientsController : ControllerBase
         [FromBody] ApprovePatientLinkBody? body,
         CancellationToken ct)
     {
-        var result = await _sender.Send(new ApprovePatientLinkRequestCommand(id, body?.TargetPatientId), ct);
+        var result = await _sender.Send(
+            new ApprovePatientLinkRequestCommand(id, body?.TargetPatientId, body?.ArchiveEmptyDuplicateIds),
+            ct);
         return Ok(ApiResponse<PatientLinkRequestDto>.Success(result, "Patient cloud account linked to verified clinic chart."));
     }
 
@@ -257,8 +265,50 @@ public sealed class PatientsController : ControllerBase
         CancellationToken ct)
     {
         var approve = body?.Approve ?? true;
-        var result = await _sender.Send(new VerifyClinicPatientCommand(id, approve, body?.RejectionReason), ct);
-        return Ok(ApiResponse<ClinicPatientDto>.Success(result, approve ? "Patient record verified." : "Patient verification declined."));
+        var result = await _sender.Send(
+            new VerifyClinicPatientCommand(id, approve, body?.RejectionReason, body?.AttachToExistingPatientId),
+            ct);
+        var message = approve
+            ? (body?.AttachToExistingPatientId.HasValue == true
+                ? "Pending registration attached to existing patient chart."
+                : "Patient record verified.")
+            : "Patient verification declined.";
+        return Ok(ApiResponse<ClinicPatientDto>.Success(result, message));
+    }
+
+    /// <summary>Archives an inactive patient chart after enforcing clinical, billing, queue, and mobile-link guardrails.</summary>
+    [HttpPost("{id:guid}/archive")]
+    [HasPermission(ClinicPermissions.PatientsWrite)]
+    public async Task<ActionResult<ApiResponse<ClinicPatientDto>>> ArchivePatient(
+        Guid id,
+        [FromBody] ArchiveClinicPatientBody body,
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new ArchiveClinicPatientCommand(id, body.Reason), ct);
+        return Ok(ApiResponse<ClinicPatientDto>.Success(result, "Patient chart archived."));
+    }
+
+    /// <summary>Restores an archived patient chart back to active directory queries unless permanently merged as a tombstone.</summary>
+    [HttpPost("{id:guid}/unarchive")]
+    [HasPermission(ClinicPermissions.PatientsWrite)]
+    public async Task<ActionResult<ApiResponse<ClinicPatientDto>>> UnarchivePatient(
+        Guid id,
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new UnarchiveClinicPatientCommand(id), ct);
+        return Ok(ApiResponse<ClinicPatientDto>.Success(result, "Patient chart restored."));
+    }
+
+    /// <summary>Transactionally merges one or more duplicate patient charts into the surviving chart.</summary>
+    [HttpPost("{id:guid}/merge")]
+    [HasPermission(ClinicPermissions.PatientsWrite)]
+    public async Task<ActionResult<ApiResponse<MergeClinicPatientsResultDto>>> MergePatientCharts(
+        Guid id,
+        [FromBody] MergeClinicPatientsBody body,
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new MergeClinicPatientsCommand(id, body.SourcePatientIds, body.Notes), ct);
+        return Ok(ApiResponse<MergeClinicPatientsResultDto>.Success(result, "Duplicate patient chart(s) merged successfully."));
     }
 
     [HttpPut("{id:guid}")]
@@ -842,9 +892,18 @@ public sealed record UpsertPhilHealthMembershipRequest(
     string? PrincipalMemberMobileNumber = null,
     string? PrincipalMemberEmail = null);
 
-public sealed record ApprovePatientLinkBody(Guid? TargetPatientId = null);
+public sealed record ApprovePatientLinkBody(
+    Guid? TargetPatientId = null,
+    System.Collections.Generic.IReadOnlyList<Guid>? ArchiveEmptyDuplicateIds = null);
 public sealed record RejectPatientLinkBody(string Reason);
-public sealed record VerifyClinicPatientBody(bool Approve = true, string? RejectionReason = null);
+public sealed record VerifyClinicPatientBody(
+    bool Approve = true,
+    string? RejectionReason = null,
+    Guid? AttachToExistingPatientId = null);
+public sealed record ArchiveClinicPatientBody(string Reason);
+public sealed record MergeClinicPatientsBody(
+    System.Collections.Generic.IReadOnlyList<Guid> SourcePatientIds,
+    string? Notes = null);
 
 public sealed record UpdatePatientRequest(
     string FirstName,

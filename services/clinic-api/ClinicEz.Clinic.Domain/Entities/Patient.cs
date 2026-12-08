@@ -67,6 +67,13 @@ public class Patient : ClinicScopedEntity
     public bool IsDeceased { get; set; } = false;
     public DateTime? DeceasedAt { get; set; }
 
+    public bool IsArchived { get; set; } = false;
+    public DateTime? ArchivedAt { get; set; }
+    public Guid? ArchivedByStaffId { get; set; }
+    public string? ArchivedByStaffName { get; set; }
+    public string? ArchiveReason { get; set; }
+    public Guid? MergedIntoPatientId { get; set; }
+
     /// <summary>
     /// Tenant-specific custom properties stored as JSON (e.g., student_id, college, year_level, employee_id).
     /// </summary>
