@@ -177,4 +177,41 @@ public sealed class ClaimIntakeEndpointTests : IAsyncLifetime
         body!.Succeeded.Should().BeFalse();
         body.ErrorCode.Should().Be("VALIDATION_ERROR");
     }
+
+    [Fact]
+    public async Task ClaimIntake_ForwardsAddressesInRequestToCommand()
+    {
+        _host.Sender.Send(Arg.Any<ClaimIntakeCommand>(), Arg.Any<CancellationToken>())
+            .Returns(new ClaimIntakeResultDto(
+                PatientId: Guid.NewGuid(),
+                ClinicEzId: "CE-ADDR-0001",
+                FirstName: "Juan",
+                LastName: "Rizal",
+                RelationshipType: "Self",
+                ClinicMembershipStatus: "Active"));
+
+        var payload = new ClaimIntakeRequest(
+            ClaimToken: "valid.claim.token",
+            Addresses:
+            [
+                new ClaimIntakeAddressDto(
+                    AddressType: "Current",
+                    StreetAddress: "42 Katipunan Ave",
+                    RegionPsgc: "1300000000",
+                    CityMunicipalityName: "Quezon City",
+                    PostalCode: "1108",
+                    IsPrimary: true)
+            ]);
+
+        var response = await PostAsync("/api/v1/patients/claim-intake", payload, AuthenticatedUser);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await _host.Sender.Received(1).Send(
+            Arg.Is<ClaimIntakeCommand>(c =>
+                c.Addresses != null &&
+                c.Addresses.Count == 1 &&
+                c.Addresses[0].PostalCode == "1108" &&
+                c.Addresses[0].CityMunicipalityName == "Quezon City"),
+            Arg.Any<CancellationToken>());
+    }
 }

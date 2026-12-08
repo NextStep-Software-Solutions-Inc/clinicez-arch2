@@ -11,6 +11,7 @@ public sealed class Clinic
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = string.Empty;
+    public string? Slug { get; set; }
     /// <summary>Owning workspace, learned from the portal directory feed. Required to address the clinic on the hub.</summary>
     public string? TenantId { get; set; }
     public string? Description { get; set; }

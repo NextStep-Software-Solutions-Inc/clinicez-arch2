@@ -1351,47 +1351,47 @@ describe('Challenger M2: Empirical Stress Test Suite for PHR Sync & Hydration', 
       // Execute full record hydration
       await hydrateFullRecord(serverPayload);
 
-      // ── VERIFY PRESERVATION IN SQLITE ──────────────────────────────────────
+      // ── VERIFY LOCAL-ONLY RETENTION & SERVER-AUTHORITATIVE HYDRATION (#375) ─
 
-      // 1. Medication dosageForm & prescribingPhysician preserved
+      // 1. Medication route/prescribedBy are server-backed and reflect server nulls
       const meds = await rawDb.select().from(schema.patientMedications).where(eq(schema.patientMedications.patientId, patientId));
       expect(meds.length).toBe(1);
-      expect(meds[0].dosageForm).toBe('Inhaler / Aerosol');
-      expect(meds[0].prescribingPhysician).toBe('Dr. Santiago');
+      expect(meds[0].dosageForm).toBeNull();
+      expect(meds[0].prescribingPhysician).toBeNull();
 
-      // 2. Emergency contact email & address preserved
+      // 2. Emergency contact email & address (true local-only columns) preserved
       const ecs = await rawDb.select().from(schema.emergencyContacts).where(eq(schema.emergencyContacts.patientId, patientId));
       expect(ecs.length).toBe(1);
       expect(ecs[0].email).toBe('oryang@katipunan.ph');
       expect(ecs[0].address).toBe('Caloocan, Manila');
 
-      // 3. Social history caffeineUse & dailyScreenTime preserved
+      // 3. Social history caffeineUse & dailyScreenTime are server-backed (stored in occupationalHazards) and reflect cleared server values
       const sh = await rawDb.select().from(schema.patientSocialHistory).where(eq(schema.patientSocialHistory.patientId, patientId));
       expect(sh.length).toBe(1);
-      expect(sh[0].caffeineUse).toBe('4 mugs barako daily');
-      expect(sh[0].dailyScreenTime).toBe('6 hours');
+      expect(sh[0].caffeineUse).toBeNull();
+      expect(sh[0].dailyScreenTime).toBeNull();
 
-      // 4. Obstetric profile deliveryCnt, cycleDuration, regularity, deliveryType preserved
+      // 4. Obstetric profile extended fields are server-backed (stored in notes) and reflect cleared server values
       const op = await rawDb.select().from(schema.patientObstetricProfile).where(eq(schema.patientObstetricProfile.patientId, patientId));
       expect(op.length).toBe(1);
-      expect(op[0].deliveryCnt).toBe(2);
-      expect(op[0].cycleDuration).toBe(5);
-      expect(op[0].regularity).toBe('Regular');
-      expect(op[0].deliveryType).toBe('Normal Spontaneous Delivery');
-      expect(op[0].fullTermDeliveries).toBe(2);
+      expect(op[0].deliveryCnt).toBeNull();
+      expect(op[0].cycleDuration).toBeNull();
+      expect(op[0].regularity).toBeNull();
+      expect(op[0].deliveryType).toBeNull();
+      expect(op[0].fullTermDeliveries).toBeNull();
 
-      // 5. Family history side, ageAtDeath, causeOfDeath preserved
+      // 5. Family history side, ageAtDeath, causeOfDeath (true local-only columns) preserved
       const fh = await rawDb.select().from(schema.patientFamilyHistory).where(eq(schema.patientFamilyHistory.patientId, patientId));
       expect(fh.length).toBe(1);
       expect(fh[0].side).toBe('Paternal');
       expect(fh[0].ageAtDeath).toBe(62);
       expect(fh[0].causeOfDeath).toBe('Acute Coronary Syndrome');
 
-      // 6. Occupation workEnvironment & hazardExposure preserved
+      // 6. Occupation workEnvironment & hazardExposure are server-backed and reflect cleared server values
       const occ = await rawDb.select().from(schema.patientOccupation).where(eq(schema.patientOccupation.patientId, patientId));
       expect(occ.length).toBe(1);
-      expect(occ[0].workEnvironment).toBe('Outdoors');
-      expect(occ[0].hazardExposure).toBe('Gunfire / Trauma');
+      expect(occ[0].workEnvironment).toBeNull();
+      expect(occ[0].hazardExposure).toBeNull();
     });
   });
 

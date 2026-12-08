@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ShieldAlert, Building2, ArrowRight } from "lucide-react";
 import { ProgressiveClaimCard } from "@/components/join/ProgressiveClaimCard";
+import { parseClaimTokenPayload } from "@/lib/claimToken";
 
 interface ClaimPageProps {
   searchParams: Promise<{ token?: string }>;
@@ -12,19 +13,6 @@ export const metadata: Metadata = {
   title: "Claim Patient Account | Clinic EZ",
   description: "Claim and link your Clinic EZ patient account.",
 };
-
-function tryParseClaimTokenPayload(token: string) {
-  try {
-    const parts = token.split(".");
-    if (parts.length < 2) return null;
-    const base64 = parts[0].replace(/-/g, "+").replace(/_/g, "/");
-    const jsonStr = Buffer.from(base64, "base64").toString("utf-8");
-    const json = JSON.parse(jsonStr);
-    return json;
-  } catch {
-    return null;
-  }
-}
 
 function isClinicalDocumentToken(token: string): boolean {
   const lower = token.toLowerCase();
@@ -54,39 +42,39 @@ export default async function ClaimPage({ searchParams }: ClaimPageProps) {
   const isClinicalDoc = cleanToken ? isClinicalDocumentToken(cleanToken) : false;
 
   if (cleanToken && !isClinicalDoc) {
-    const payload = tryParseClaimTokenPayload(cleanToken);
+    const payload = parseClaimTokenPayload(cleanToken);
     const patientName = payload
-      ? `${payload.FirstName || ""} ${payload.LastName || ""}`.trim()
+      ? `${payload.firstName || ""} ${payload.lastName || ""}`.trim()
       : undefined;
-    const facilityName = payload?.FacilitySlug
-      ? payload.FacilitySlug.toUpperCase()
+    const facilityName = payload?.facilitySlug
+      ? payload.facilitySlug.toUpperCase()
       : undefined;
-    const expiresAt = payload?.ExpiresAtUnix
-      ? new Date(payload.ExpiresAtUnix * 1000).toISOString()
+    const expiresAt = payload?.expiresAtUnix
+      ? new Date(payload.expiresAtUnix * 1000).toISOString()
       : undefined;
 
     const pass = payload
       ? {
-          trackingId: payload.JoinRequestId || "ephemeral-track",
-          registrationPassId: payload.JoinRequestId || "ephemeral-pass",
+          trackingId: payload.joinRequestId || "ephemeral-track",
+          registrationPassId: payload.joinRequestId || "ephemeral-pass",
           queueToken: "CLAIM-PASS",
           patientCode: "PATIENT",
           fullName: patientName || "Patient",
           facilityName: facilityName || "Clinic EZ Facility",
-          facilitySlug: payload.FacilitySlug || "",
-          tenantSlug: payload.TenantSlug || "",
+          facilitySlug: payload.facilitySlug || "",
+          tenantSlug: payload.tenantSlug || "",
           estimatedWaitMinutes: 0,
-          issuedAt: payload.IssuedAtUnix
-            ? new Date(payload.IssuedAtUnix * 1000).toISOString()
+          issuedAt: payload.issuedAtUnix
+            ? new Date(payload.issuedAtUnix * 1000).toISOString()
             : new Date().toISOString(),
           qrDataString: JSON.stringify({ token: cleanToken }),
           claimToken: cleanToken,
           expiresAt,
-          firstName: payload.FirstName,
-          lastName: payload.LastName,
-          dateOfBirth: payload.DateOfBirth,
-          memberType: payload.MemberType,
-          email: payload.Email,
+          firstName: payload.firstName,
+          lastName: payload.lastName,
+          dateOfBirth: payload.dateOfBirth,
+          memberType: payload.memberType,
+          email: payload.email,
         }
       : undefined;
 

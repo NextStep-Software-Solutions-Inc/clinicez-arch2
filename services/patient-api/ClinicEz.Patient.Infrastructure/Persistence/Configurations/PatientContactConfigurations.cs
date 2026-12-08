@@ -19,6 +19,9 @@ public sealed class PatientGovernmentIdConfiguration : IEntityTypeConfiguration<
         builder.Property(g => g.SponsorMiddleName).HasMaxLength(100);
         builder.Property(g => g.SponsorSuffix).HasMaxLength(20);
         builder.Property(g => g.SponsorRelationship).HasMaxLength(50);
+        builder.Property(g => g.DisabilityType).HasMaxLength(150);
+        builder.Property(g => g.HmoProvider).HasMaxLength(150);
+        builder.Property(g => g.HmoPlanType).HasMaxLength(100);
 
         builder.HasOne(g => g.Patient)
             .WithMany(p => p.GovernmentIds)

@@ -13,4 +13,5 @@ public enum ClaimConflictOutcome
 public sealed record ClaimConflictResult(
     ClaimConflictOutcome Outcome,
     string RelationshipType, // "Self" or "Dependent"
-    string Reason);
+    string Reason,
+    bool RequiresAlternateEmailConfirmation = false);

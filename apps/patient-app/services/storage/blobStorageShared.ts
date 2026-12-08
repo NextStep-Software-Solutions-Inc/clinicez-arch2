@@ -27,9 +27,14 @@ export async function downloadBlobWithAuthRetry(params: {
     throw new Error('Sign in and connect to the internet to open this file.');
   }
 
-  const token = await params.getToken();
+  let usedSkipCache = false;
+  let token = await params.getToken();
   if (!token || !token.trim()) {
-    throw new Error('Your session has expired or is not ready. Please sign in again to open this file.');
+    usedSkipCache = true;
+    token = await params.getToken({ skipCache: true });
+    if (!token || !token.trim()) {
+      throw new Error('Your session has expired or is not ready. Please sign in again to open this file.');
+    }
   }
 
   try {
@@ -37,6 +42,10 @@ export async function downloadBlobWithAuthRetry(params: {
   } catch (err) {
     if (!isUnauthorizedBlobError(err)) {
       throw err;
+    }
+
+    if (usedSkipCache) {
+      throw new Error('Unable to authorize file download (HTTP 401). Please sign out and sign back in.');
     }
 
     const freshToken = await params.getToken({ skipCache: true });

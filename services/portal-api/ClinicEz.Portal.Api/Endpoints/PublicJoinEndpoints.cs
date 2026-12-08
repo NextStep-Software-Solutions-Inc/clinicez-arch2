@@ -423,7 +423,8 @@ public sealed class PublicJoinEndpoints : IEndpoint
             lastName: payload.LastName,
             dateOfBirth: payload.DateOfBirth,
             memberType: payload.MemberType,
-            expiresAtUtc: expiresAt));
+            expiresAtUtc: expiresAt,
+            facilityId: facility.Id));
 
         // 4. Enqueue Interop Envelope to target clinic
         publisher.Enqueue(

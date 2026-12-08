@@ -33,7 +33,8 @@ public sealed record ClaimIntakeRequest(
     string? PrincipalFullName = null,
     string? PrincipalRelationship = null,
     DateOnly? PrincipalDateOfBirth = null,
-    List<ClaimAllergyDto>? Allergies = null);
+    List<ClaimAllergyDto>? Allergies = null,
+    List<ClaimIntakeAddressDto>? Addresses = null);
 
 public sealed class ClaimIntakeEndpoint : IEndpoint
 {
@@ -70,7 +71,8 @@ public sealed class ClaimIntakeEndpoint : IEndpoint
                         request.PrincipalFullName,
                         request.PrincipalRelationship,
                         request.PrincipalDateOfBirth,
-                        request.Allergies);
+                        request.Allergies,
+                        request.Addresses);
 
                     var result = await sender.Send(command, ct);
 

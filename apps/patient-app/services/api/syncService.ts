@@ -73,6 +73,35 @@ let activeSyncPromise: Promise<ProfileSyncResult> | null = null;
 let queuedFollowUpPromise: Promise<ProfileSyncResult> | null = null;
 let queuedFollowUpTarget: { patientId: string; getToken: () => Promise<string | null> } | null = null;
 let cancelDebouncedSyncCallback: (() => void) | null = null;
+let isPushInFlight = false;
+
+/**
+ * Recovers orphaned `syncing` rows left in `sync_queue` after an interrupted push
+ * (e.g. browser reload or tab close mid-request) back to `pending` so they are
+ * retried on the next sync cycle and do not permanently block server hydration.
+ */
+export async function recoverOrphanedSyncingQueueItems(): Promise<number> {
+  if (isPushInFlight) {
+    return 0;
+  }
+
+  const orphaned = await originalDb
+    .select({ id: syncQueue.id })
+    .from(syncQueue)
+    .where(eq(syncQueue.status, 'syncing'));
+
+  if (orphaned.length === 0) {
+    return 0;
+  }
+
+  await originalDb
+    .update(syncQueue)
+    .set({ status: 'pending' })
+    .where(eq(syncQueue.status, 'syncing'));
+
+  await flushDatabaseSnapshot();
+  return orphaned.length;
+}
 
 /**
  * Registers a callback (from SyncManager) to cancel any pending write-debounced
@@ -143,6 +172,8 @@ async function executePushSync(
   }
   const resolvedGetToken = () => Promise.resolve(token);
 
+  await recoverOrphanedSyncingQueueItems();
+
   const pendingItems = await originalDb
     .select()
     .from(syncQueue)
@@ -154,23 +185,24 @@ async function executePushSync(
 
   const ids = pendingItems.map((item) => item.id);
 
-  // 1. Mark items as syncing in SQLite
-  await originalDb
-    .update(syncQueue)
-    .set({ status: 'syncing' })
-    .where(inArray(syncQueue.id, ids));
-
-  // 2. Map to backend SyncItemRequest payload format
-  const syncRequests: SyncItemRequest[] = pendingItems.map((item) => ({
-    idempotencyKey: item.id,   // unique per sync-queue entry — used for server-side idempotency
-    entityType: item.entityType,
-    operation: item.operation,
-    clientTimestamp: item.createdAt.toISOString(),
-    payloadJson: item.operation === 'delete' ? null : item.payloadJson,
-    entityId: item.operation === 'create' ? undefined : (item.entityId ?? undefined),
-  }));
-
+  isPushInFlight = true;
   try {
+    // 1. Mark items as syncing in SQLite
+    await originalDb
+      .update(syncQueue)
+      .set({ status: 'syncing' })
+      .where(inArray(syncQueue.id, ids));
+
+    // 2. Map to backend SyncItemRequest payload format
+    const syncRequests: SyncItemRequest[] = pendingItems.map((item) => ({
+      idempotencyKey: item.id,   // unique per sync-queue entry — used for server-side idempotency
+      entityType: item.entityType,
+      operation: item.operation,
+      clientTimestamp: item.createdAt.toISOString(),
+      payloadJson: item.operation === 'delete' ? null : item.payloadJson,
+      entityId: item.operation === 'create' ? undefined : (item.entityId ?? undefined),
+    }));
+
     // 3. Send the batch to backend
     const ack = await pushSyncPayload(resolvedGetToken, patientId, syncRequests);
 
@@ -364,6 +396,8 @@ async function executePushSync(
       skipped: false,
       reason: apiError?.message || 'API call failed',
     };
+  } finally {
+    isPushInFlight = false;
   }
 }
 
@@ -391,6 +425,7 @@ export async function pullAndHydrateProfile(
   const resolvedGetToken = () => Promise.resolve(token);
 
   try {
+    await recoverOrphanedSyncingQueueItems();
     const fullRecord = await getPatientFullRecord(resolvedGetToken, patientId);
     if (fullRecord) {
       await hydrateFullRecord(fullRecord);

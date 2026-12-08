@@ -310,6 +310,7 @@ public static class DependencyInjection
             .Handle<AppointmentBookedEvent, AppointmentBookedHandler>(InteropTypes.PatientAppointmentBooked)
             .Handle<AppointmentCancelledEvent, AppointmentCancelledHandler>(InteropTypes.PatientAppointmentCancelled)
             .Handle<PatientJoinRequestedPayload, PatientJoinRequestedHandler>(InteropTypes.PatientJoinRequested)
+            .Handle<PatientClaimReconciledPayload, PatientClaimReconciledHandler>(InteropTypes.PatientClaimReconciled)
             .Handle<PatientLinkRequestedPayload, PatientLinkRequestedHandler>(InteropTypes.PatientLinkRequested)
             .Handle<DiagnosticReportFinalizedEvent, DiagnosticReportFinalizedHandler>(InteropTypes.LabResultFinalized)
             .Handle<PrescriptionDispensedEvent, PrescriptionDispensedHandler>(InteropTypes.RxDispensed)

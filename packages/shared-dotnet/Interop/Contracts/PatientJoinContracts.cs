@@ -181,3 +181,20 @@ public static class PhilHealthMod11Validator
         return expected == actual;
     }
 }
+
+/// <summary>
+/// Payload carried by <see cref="InteropTypes.PatientClaimReconciled"/> from <c>patient-api</c>
+/// back to <c>clinic-api</c> when a guest intake pass is claimed into a persistent Patient account.
+/// </summary>
+public sealed record PatientClaimReconciledPayload
+{
+    public required Guid JoinRequestId { get; init; }
+    public required Guid CloudPatientId { get; init; }
+    public required string ClinicEzId { get; init; }
+    public required string TenantId { get; init; }
+    public required Guid ClinicId { get; init; }
+    public Guid? ClinicMembershipId { get; init; }
+    public string? VerifiedEmail { get; init; }
+    public string RelationshipType { get; init; } = "Self";
+    public DateTime ClaimedAtUtc { get; init; } = DateTime.UtcNow;
+}

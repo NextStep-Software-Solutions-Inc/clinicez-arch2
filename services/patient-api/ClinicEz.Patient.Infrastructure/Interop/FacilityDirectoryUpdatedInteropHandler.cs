@@ -90,6 +90,7 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
                 {
                     Id = message.ResourceId,
                     Name = message.Name,
+                    Slug = slug,
                     TenantId = message.TenantId,
                     Address = resolvedAddress,
                     Latitude = message.Latitude,
@@ -142,6 +143,7 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
             else
             {
                 existingClinic.Name = message.Name;
+                existingClinic.Slug = slug;
                 existingClinic.TenantId = message.TenantId;
                 if (!string.IsNullOrWhiteSpace(resolvedAddress))
                     existingClinic.Address = resolvedAddress;

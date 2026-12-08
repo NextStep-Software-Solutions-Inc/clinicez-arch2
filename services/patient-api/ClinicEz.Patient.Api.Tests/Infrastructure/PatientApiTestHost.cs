@@ -62,6 +62,7 @@ public sealed class PatientApiTestHost : IAsyncDisposable
         builder.Services.AddApiServices(builder.Configuration, builder.Environment);
         builder.Services.ConfigureHttpJsonOptions(o => ApiJson.Configure(o.SerializerOptions));
         builder.Services.AddHttpContextAccessor();
+        builder.Services.AddHttpClient();
         builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
         builder.Services.AddSingleton(sender);
         builder.Services.AddSingleton(Substitute.For<IMediator>());

@@ -8,6 +8,7 @@ export type GetToken = AuthTokenProvider;
 export interface PreparePreviewOptions {
   db?: any;
   blobStorage?: Pick<IBlobStorage, 'getBlobUri' | 'downloadAndSaveBlob' | 'hasBlob'>;
+  flushSnapshot?: () => Promise<void>;
 }
 
 export const DEFAULT_MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024;

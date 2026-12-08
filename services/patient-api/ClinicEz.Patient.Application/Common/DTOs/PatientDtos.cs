@@ -31,7 +31,10 @@ public sealed record PatientGovernmentIdDto(
     string? SponsorMiddleName = null,
     string? SponsorSuffix = null,
     DateOnly? SponsorDob = null,
-    string? SponsorRelationship = null);
+    string? SponsorRelationship = null,
+    string? DisabilityType = null,
+    string? HmoProvider = null,
+    string? HmoPlanType = null);
 
 public sealed record PatientAddressDto(
     Guid Id, Guid ClientId,
@@ -213,7 +216,8 @@ public sealed record PatientFullRecordDto(
     PatientMaleReproductiveDto? MaleReproductive,
     PatientDentalVisionDto? DentalVision,
     PatientMentalHealthProfileDto? MentalHealthProfile,
-    PatientNcdQuestionnaireDto? NcdQuestionnaire = null);
+    PatientNcdQuestionnaireDto? NcdQuestionnaire = null,
+    IReadOnlyList<VitalSignsEntryDto>? VitalSigns = null);
 
 // ── Caller-scoped Intake Autofill (Me) ───────────────────────────────────
 

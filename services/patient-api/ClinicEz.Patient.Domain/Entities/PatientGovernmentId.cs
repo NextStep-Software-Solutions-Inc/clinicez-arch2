@@ -22,4 +22,8 @@ public sealed class PatientGovernmentId : BaseEntity, ISyncable
     public string? SponsorSuffix { get; set; }
     public DateOnly? SponsorDob { get; set; }
     public string? SponsorRelationship { get; set; }
+
+    public string? DisabilityType { get; set; }
+    public string? HmoProvider { get; set; }
+    public string? HmoPlanType { get; set; }
 }

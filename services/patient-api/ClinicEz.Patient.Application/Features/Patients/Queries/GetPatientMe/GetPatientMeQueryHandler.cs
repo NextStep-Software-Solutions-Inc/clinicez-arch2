@@ -69,7 +69,10 @@ public sealed class GetPatientMeQueryHandler : IRequestHandler<GetPatientMeQuery
         var governmentIds = patient.GovernmentIds
             .Select(g => new PatientGovernmentIdDto(
                 g.Id, g.ClientId, g.IdType.ToString().ToUpperInvariant(), g.IdNumber,
-                g.IssuedAt, g.ExpiresAt, g.UpdatedAt))
+                g.IssuedAt, g.ExpiresAt, g.UpdatedAt,
+                g.PhilhealthCategory, g.SponsorPin, g.SponsorLastName, g.SponsorFirstName,
+                g.SponsorMiddleName, g.SponsorSuffix, g.SponsorDob, g.SponsorRelationship,
+                g.DisabilityType, g.HmoProvider, g.HmoPlanType))
             .ToList().AsReadOnly();
 
         var philHealthPin = patient.GovernmentIds

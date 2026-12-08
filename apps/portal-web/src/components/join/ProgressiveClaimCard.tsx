@@ -15,7 +15,10 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { useUser, useAuth, SignInButton } from "@clerk/nextjs";
-import { type DigitalRegistrationPass } from "./types";
+import {
+  type DigitalRegistrationPass,
+  type PatientJoinAllergyItem,
+} from "./types";
 import { MobileAppStoreBadges } from "./MobileAppStoreBadges";
 import { getPatientApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 
@@ -50,16 +53,111 @@ export const CLAIM_CARD_BENEFITS: ProgressiveClaimBenefit[] = [
   },
 ];
 
+export interface ClaimIntakeAddressPayload {
+  addressType?: string;
+  streetAddress?: string;
+  regionPsgc?: string;
+  provincePsgc?: string;
+  cityMunicipalityPsgc?: string;
+  barangayPsgc?: string;
+  regionName?: string;
+  provinceName?: string;
+  cityMunicipalityName?: string;
+  barangayName?: string;
+  postalCode?: string;
+  isSameAsPermanent?: boolean;
+  isPrimary?: boolean;
+}
+
 export interface ExtendedRegistrationPass extends DigitalRegistrationPass {
   claimToken?: string;
   expiresAt?: string;
   email?: string;
   firstName?: string;
+  middleName?: string;
   lastName?: string;
+  suffix?: string;
   dateOfBirth?: string;
+  sex?: string;
+  civilStatus?: string;
+  contactNumber?: string;
+  philHealthPin?: string;
+  philhealthCategory?: string;
   memberType?: "MM" | "DD";
+  principalMemberPin?: string;
+  principalFullName?: string;
+  principalRelationship?: string;
+  principalDateOfBirth?: string;
+  allergies?: PatientJoinAllergyItem[];
+  addresses?: Array<{
+    addressType?: "Permanent" | "Current" | "Home";
+    isSameAsPermanent?: boolean;
+    regionPsgc?: string;
+    provincePsgc?: string;
+    cityMunicipalityPsgc?: string;
+    barangayPsgc?: string;
+    regionName?: string;
+    provinceName?: string;
+    cityMunicipalityName?: string;
+    barangayName?: string;
+    streetAddress?: string;
+    zipCode?: string;
+    postalCode?: string;
+  }>;
   claimedAt?: string;
   clinicEzId?: string;
+}
+
+export function buildClaimIntakeRequestBody(
+  claimToken: string,
+  pass: ExtendedRegistrationPass | undefined,
+  collision: "ok" | "dependent" | "alternate_email" | "privacy_block",
+) {
+  const isDependent = collision === "dependent";
+  const mappedAddresses: ClaimIntakeAddressPayload[] | undefined =
+    pass?.addresses && pass.addresses.length > 0
+      ? pass.addresses.map((addr, idx) => ({
+          addressType:
+            addr.addressType === "Current"
+              ? "Current"
+              : addr.addressType === "Permanent"
+                ? "Permanent"
+                : "Home",
+          streetAddress: addr.streetAddress,
+          regionPsgc: addr.regionPsgc,
+          provincePsgc: addr.provincePsgc,
+          cityMunicipalityPsgc: addr.cityMunicipalityPsgc,
+          barangayPsgc: addr.barangayPsgc,
+          regionName: addr.regionName,
+          provinceName: addr.provinceName,
+          cityMunicipalityName: addr.cityMunicipalityName,
+          barangayName: addr.barangayName,
+          postalCode: addr.postalCode ?? addr.zipCode,
+          isSameAsPermanent: Boolean(addr.isSameAsPermanent),
+          isPrimary: idx === 0,
+        }))
+      : undefined;
+
+  return {
+    claimToken,
+    isDependent,
+    preferredRelationship: isDependent ? "Dependent" : "Self",
+    consentToShareInfo: true,
+    confirmAlternateEmailLink: collision === "alternate_email",
+    middleName: pass?.middleName,
+    suffix: pass?.suffix,
+    sex: pass?.sex,
+    civilStatus: pass?.civilStatus,
+    contactNumber: pass?.contactNumber,
+    philHealthPin: pass?.philHealthPin,
+    philhealthCategory: pass?.philhealthCategory ?? pass?.memberType,
+    principalMemberPin: pass?.principalMemberPin,
+    principalFullName: pass?.principalFullName,
+    principalRelationship: pass?.principalRelationship,
+    principalDateOfBirth: pass?.principalDateOfBirth,
+    allergies: pass?.allergies,
+    addresses: mappedAddresses,
+  };
 }
 
 export interface ProgressiveClaimCardProps {
@@ -227,12 +325,7 @@ export function ProgressiveClaimCard({
           Accept: "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({
-          claimToken,
-          facilitySlug: pass?.facilitySlug,
-          tenantSlug: pass?.tenantSlug,
-          relationship: collision === "dependent" ? "Dependent" : "Self",
-        }),
+        body: JSON.stringify(buildClaimIntakeRequestBody(claimToken, pass, collision)),
       });
 
       if (!res.ok) {

@@ -2,8 +2,15 @@ import { useAuth } from '../contexts/AuthContext';
 import { useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus, Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import { syncFullProfile, registerCancelDebouncedSync } from '../services/api/syncService';
+import {
+  pullAndHydrateProfile,
+  registerCancelDebouncedSync,
+  syncFullProfile,
+} from '../services/api/syncService';
 import { registerSyncTrigger } from '../db/index';
+import { getApiBaseUrl } from '../services/config/appConfig';
+import { getOrCreateDeviceId } from '../services/devices/deviceIdentity';
+import { createSyncHubConnection, resolveSyncHubUrl, type SyncHubHandle } from '../services/sync/syncHubClient';
 
 const PERIODIC_SYNC_INTERVAL_MS = 60_000; // Poll server every 60s while active to catch other devices' changes
 const WRITE_DEBOUNCE_MS = 1_000; // 1s debounce to batch rapid local writes
@@ -34,6 +41,12 @@ export default function SyncManager() {
     const runSync = () => {
       syncFullProfile(internalPatientId, getTokenRef.current).catch((err) => {
         console.warn('[SyncManager] Profile sync cycle failed:', err);
+      });
+    };
+
+    const runPullOnly = () => {
+      pullAndHydrateProfile(internalPatientId, getTokenRef.current).catch((err) => {
+        console.warn('[SyncManager] Realtime pull-and-hydrate failed:', err);
       });
     };
 
@@ -89,7 +102,39 @@ export default function SyncManager() {
       document.addEventListener('visibilitychange', webVisibilityHandler);
     }
 
-    // 5. Periodic polling interval: sync every 60s while active to catch other devices' updates
+    // 5. Realtime cross-device sync via SignalR /hubs/sync
+    let cancelled = false;
+    let hubHandle: SyncHubHandle | null = null;
+    const apiBaseUrl = getApiBaseUrl();
+    if (apiBaseUrl) {
+      void (async () => {
+        let deviceId: string | undefined;
+        try {
+          deviceId = await getOrCreateDeviceId();
+        } catch {
+          deviceId = undefined;
+        }
+        if (cancelled) return;
+        const hubUrl = resolveSyncHubUrl(apiBaseUrl, deviceId);
+        if (!hubUrl) return;
+        hubHandle = createSyncHubConnection({
+          hubUrl,
+          getToken: () => getTokenRef.current(),
+          onSyncCompleted: () => {
+            runPullOnly();
+          },
+          onReconnected: () => {
+            runPullOnly();
+          },
+        });
+        await hubHandle.start();
+        if (cancelled) {
+          await hubHandle.stop();
+        }
+      })();
+    }
+
+    // 6. Periodic polling interval: sync every 60s while active to catch other devices' updates
     const intervalTimer = setInterval(() => {
       if (Platform.OS === 'web' && typeof document !== 'undefined' && document.hidden) {
         return; // skip periodic sync if browser tab is hidden
@@ -98,6 +143,8 @@ export default function SyncManager() {
     }, PERIODIC_SYNC_INTERVAL_MS);
 
     return () => {
+      cancelled = true;
+      void hubHandle?.stop();
       cancelDebouncedSync();
       clearInterval(intervalTimer);
       unsubscribeNet();
