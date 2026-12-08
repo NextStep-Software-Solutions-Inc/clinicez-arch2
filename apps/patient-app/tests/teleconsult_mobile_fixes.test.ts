@@ -143,14 +143,20 @@ describe('Patient Teleconsult Native Media, Safe Areas & Drawer Polish', () => {
     const nativeHelper = readPatientFile('utils/teleconsult/nativeLiveKit.native.tsx');
     expect(nativeHelper).toContain('registerGlobals');
     expect(nativeHelper).toContain('AudioSession');
+    expect(nativeHelper).toContain('VideoView');
+    expect(nativeHelper).toContain('StyleSheet.absoluteFill');
     expect(nativeHelper).toContain('RTCView');
+    expect(nativeHelper).toContain('LKRNWebRTCModule');
+    expect(nativeHelper).toContain('checkNativeTeleconsultPermissions');
     expect(nativeHelper).toContain('PermissionsAndroid.requestMultiple');
     expect(nativeHelper).toContain('Camera.requestCameraPermissionsAsync');
     expect(nativeHelper).toContain('Camera.requestMicrophonePermissionsAsync');
     expect(nativeHelper).toContain('NativeWaitingRoomCameraView');
 
-    const webHelper = readPatientFile('utils/teleconsult/nativeLiveKit.ts');
+    expect(fs.existsSync(path.join(APP_ROOT, 'utils/teleconsult/nativeLiveKit.ts'))).toBe(false);
+    const webHelper = readPatientFile('utils/teleconsult/nativeLiveKit.tsx');
     expect(webHelper).not.toContain('@livekit/react-native');
+    expect(webHelper).toContain('checkNativeTeleconsultPermissions');
   });
 
   it('wires native permissions, LiveKit mediaAdapter, safeAreaInsets, and compact drawer status hiding in TeleconsultCallScreen', () => {
@@ -255,5 +261,87 @@ describe('Patient Teleconsult Native Media, Safe Areas & Drawer Polish', () => {
     expect(rosterHtml).toContain('2 people');
     expect(rosterHtml).toContain('padding-top:60px');
     expect(rosterHtml).toContain('btn-close-participants');
+  });
+
+  it('resolves ./utils/teleconsult/nativeLiveKit via Metro to nativeLiveKit.native.tsx on Android/iOS and nativeLiveKit.tsx on Web', () => {
+    const { resolve } = require('metro-resolver');
+    const metroConfig = require(path.join(APP_ROOT, 'metro.config.js'));
+    const originModulePath = path.join(APP_ROOT, 'index.ts');
+    const resolveFor = (platform: 'android' | 'ios' | 'web') =>
+      resolve(
+        {
+          originModulePath,
+          allowHaste: false,
+          disableHierarchicalLookup: false,
+          doesFileExist: (p: string) => fs.existsSync(p),
+          extraNodeModules: null,
+          getPackageForModule: () => null,
+          isAssetFile: () => false,
+          mainFields: ['react-native', 'browser', 'main'],
+          nodeModulesPaths: metroConfig.resolver.nodeModulesPaths,
+          // Expo's withMetroResolvers sets preferNativePlatform to false for web
+          preferNativePlatform: platform !== 'web',
+          redirectModulePath: (p: string) => p,
+          resolveHasteModule: () => null,
+          resolveHastePackage: () => null,
+          sourceExts: metroConfig.resolver.sourceExts,
+          unstable_enablePackageExports: true,
+          unstable_conditionNames: ['require', 'import', 'react-native'],
+          unstable_conditionsByPlatform: {
+            android: ['react-native'],
+            ios: ['react-native'],
+            web: ['browser'],
+          },
+          fileSystemLookup: (p: string) => {
+            try {
+              const stat = fs.statSync(p);
+              return { exists: true, type: stat.isDirectory() ? 'd' : 'f', realPath: p };
+            } catch {
+              return { exists: false };
+            }
+          },
+        },
+        './utils/teleconsult/nativeLiveKit',
+        platform,
+      );
+
+    const expectedNative = path.join(APP_ROOT, 'utils/teleconsult/nativeLiveKit.native.tsx');
+    const expectedWeb = path.join(APP_ROOT, 'utils/teleconsult/nativeLiveKit.tsx');
+
+    expect(resolveFor('android')).toEqual({
+      type: 'sourceFile',
+      filePath: expectedNative,
+    });
+    expect(resolveFor('ios')).toEqual({
+      type: 'sourceFile',
+      filePath: expectedNative,
+    });
+    expect(resolveFor('web')).toEqual({
+      type: 'sourceFile',
+      filePath: expectedWeb,
+    });
+  });
+
+  it('prevents *.native.tsx and *.web.tsx files in patient-app from being shadowed by a sibling .ts file', () => {
+    const shadowed: string[] = [];
+    const scanDir = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === 'node_modules' || entry.name === '.expo' || entry.name === 'dist') continue;
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          scanDir(fullPath);
+          continue;
+        }
+        const match = entry.name.match(/^(.*)\.(native|web)\.tsx$/);
+        if (match) {
+          const baseTs = path.join(dir, `${match[1]}.ts`);
+          if (fs.existsSync(baseTs)) {
+            shadowed.push(`${path.relative(APP_ROOT, fullPath)} shadowed by ${path.relative(APP_ROOT, baseTs)}`);
+          }
+        }
+      }
+    };
+    scanDir(APP_ROOT);
+    expect(shadowed).toEqual([]);
   });
 });

@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState, useEffect } from 'react';
 import {
+  AppState,
   Linking,
   Platform,
   Pressable,
@@ -39,6 +40,7 @@ import { teleconsultApi } from '../../../services/api';
 import { dialog } from '../../../utils/dialog';
 import {
   NativeVideoTrackView,
+  checkNativeTeleconsultPermissions,
   registerNativeWebRtcGlobals,
   requestNativeTeleconsultPermissions,
   startNativeAudioSession,
@@ -735,6 +737,37 @@ export default function TeleconsultCallScreen({ route }: Props) {
       setPermissionDeniedInfo(perms);
     }
   }, [mediaAdapter]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !permissionDeniedInfo) return;
+    let active = true;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') return;
+      void checkNativeTeleconsultPermissions().then(async (perms) => {
+        if (!active) return;
+        if (perms.camera && perms.microphone) {
+          setPermissionDeniedInfo(null);
+          setConnectionError(null);
+          if (isRoomConnectedRef.current && mediaAdapter) {
+            await startNativeAudioSession();
+            await mediaAdapter.setMicrophoneEnabled(true).catch(() => {});
+            await mediaAdapter.setCameraEnabled(true).catch(() => {});
+          } else {
+            setPermissionRetryCount((c) => c + 1);
+          }
+        } else if (
+          perms.camera !== permissionDeniedInfo.camera ||
+          perms.microphone !== permissionDeniedInfo.microphone
+        ) {
+          setPermissionDeniedInfo(perms);
+        }
+      });
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [mediaAdapter, permissionDeniedInfo]);
 
   // Verify on mount and poll patient-api so unstarted calls bounce back to Waiting Room and ended calls exit cleanly
   useEffect(() => {

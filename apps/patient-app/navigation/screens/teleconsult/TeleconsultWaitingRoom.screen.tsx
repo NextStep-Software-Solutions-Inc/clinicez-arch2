@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   Linking,
   Platform,
   Pressable,
@@ -36,6 +37,7 @@ import { teleconsultApi, type PatientTeleconsultCallDto } from '../../../service
 import { extractInitials } from '../../../services/home/homeDashboardService';
 import {
   NativeWaitingRoomCameraView,
+  checkNativeTeleconsultPermissions,
   requestNativeTeleconsultPermissions,
 } from '../../../utils/teleconsult/nativeLiveKit';
 
@@ -153,6 +155,34 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
       setHardwareNote('Camera & Mic permission required');
     }
   }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || (hasNativeCameraPermission && hasNativeMicPermission)) {
+      return;
+    }
+    let active = true;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') return;
+      void checkNativeTeleconsultPermissions().then((perms) => {
+        if (!active) return;
+        if (!perms.camera && !perms.microphone) return;
+        setHasNativeCameraPermission(perms.camera);
+        setHasNativeMicPermission(perms.microphone);
+        if (perms.camera && perms.microphone) {
+          setNativePermissionBlocked(false);
+          setHardwareNote('Camera & Mic Ready');
+        } else if (perms.camera) {
+          setHardwareNote('Camera Ready — Microphone permission needed');
+        } else if (perms.microphone) {
+          setHardwareNote('Mic Ready — Camera permission needed');
+        }
+      });
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [hasNativeCameraPermission, hasNativeMicPermission]);
 
   // Acquire local browser camera/microphone self-preview on web, or request native permissions
   useEffect(() => {

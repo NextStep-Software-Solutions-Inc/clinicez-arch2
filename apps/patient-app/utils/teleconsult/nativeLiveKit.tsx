@@ -22,6 +22,10 @@ export function registerNativeWebRtcGlobals(): boolean {
   return false;
 }
 
+export async function checkNativeTeleconsultPermissions(): Promise<NativeTeleconsultPermissionResult> {
+  return { camera: true, microphone: true, canAskAgain: true };
+}
+
 export async function requestNativeTeleconsultPermissions(): Promise<NativeTeleconsultPermissionResult> {
   return { camera: true, microphone: true, canAskAgain: true };
 }
