@@ -2,7 +2,7 @@
 import type { ExpoConfig, ConfigContext } from 'expo/config';
 import * as child_process from 'node:child_process';
 import * as crypto from 'node:crypto';
-import { validateClinicAppBuildEnv } from '../../packages/shared-ts/buildEnvValidation';
+import { validateClinicAppBuildEnv } from '../../packages/shared-ts/buildEnvValidation.cjs';
 
 /**
  * Native + web build configuration for the Clinic app.

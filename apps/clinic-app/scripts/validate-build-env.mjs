@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateClinicAppBuildEnv } from '../../../packages/shared-ts/buildEnvValidation';
+import { validateClinicAppBuildEnv } from '../../../packages/shared-ts/buildEnvValidation.cjs';
 
 const appRoot = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const repoRoot = join(appRoot, '..', '..');
