@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { createNativeStackNavigator, createNativeStackScreen } from '@react-navigation/native-stack';
 import { isLiquidGlassSupported } from '@callstack/liquid-glass';
 import { radiusScale } from '@clinicez/design-tokens';
@@ -87,6 +88,19 @@ import TeleconsultWaitingRoomScreen from '../screens/teleconsult/TeleconsultWait
 import TeleconsultCallScreen from '../screens/teleconsult/TeleconsultCall.screen';
 import PrivacySettingsScreen from '../screens/settings/PrivacySettings.screen';
 
+const sheetPresentationOptions = (sheetAllowedDetents: number[]) =>
+  Platform.OS === 'ios'
+    ? {
+        presentation: 'formSheet' as const,
+        sheetAllowedDetents,
+        sheetGrabberVisible: true,
+        sheetCornerRadius: radiusScale.xl,
+      }
+    : {
+        presentation: 'modal' as const,
+        animation: 'slide_from_bottom' as const,
+      };
+
 const MainStack = createNativeStackNavigator({
   screenOptions: {
     ...unifiedNativeStackHeaderOptions,
@@ -147,10 +161,7 @@ const MainStack = createNativeStackNavigator({
       screen: NotificationDetailScreen,
       options: {
         title: '',
-        presentation: 'formSheet',
-        sheetAllowedDetents: [0.55, 0.85],
-        sheetGrabberVisible: true,
-        sheetCornerRadius: radiusScale.xl,
+        ...sheetPresentationOptions([0.55, 0.85]),
         headerShown: false,
       },
     }),
@@ -206,10 +217,7 @@ const MainStack = createNativeStackNavigator({
       screen: RescheduleScreen,
       options: {
         title: 'Reschedule',
-        presentation: 'formSheet',
-        sheetAllowedDetents: [0.88],
-        sheetGrabberVisible: true,
-        sheetCornerRadius: radiusScale.xl,
+        ...sheetPresentationOptions([0.88]),
         headerShown: false,
       },
     }),
@@ -217,10 +225,7 @@ const MainStack = createNativeStackNavigator({
       screen: AttachFilesScreen,
       options: {
         title: 'Attach Files',
-        presentation: 'formSheet',
-        sheetAllowedDetents: [0.75, 1.0],
-        sheetGrabberVisible: true,
-        sheetCornerRadius: radiusScale.xl,
+        ...sheetPresentationOptions([0.75, 1.0]),
         headerShown: true,
       },
     }),

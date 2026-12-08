@@ -271,6 +271,8 @@ describe('Booking Location Filter, Double-Border Removal, Appointment Detail & R
 
     expect(webFrameSrc).toContain("'RescheduleScreen'");
     expect(stackSrc).toContain('RescheduleScreen');
+    expect(stackSrc).toContain('sheetPresentationOptions');
+    expect(stackSrc).toContain("animation: 'slide_from_bottom'");
     expect(reschedSrc).toContain('CollapsibleHeader');
     expect(reschedSrc).toContain('overlay');
     expect(reschedSrc).toContain('DETAIL_HEADER_OFFSET');
