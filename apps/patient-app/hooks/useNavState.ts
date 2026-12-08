@@ -15,6 +15,7 @@ export function useResolvedNavAccess() {
     hasPIN: auth.hasPIN,
     isLocked: auth.isLocked,
     isLoading: auth.isLoading,
+    isLoggingOut: Boolean(auth.isLoggingOut),
     onboardingComplete: onboarding.isComplete,
     onboardingLoading: onboarding.isLoading,
     isClerkLoaded: Boolean(clerkAuth.isLoaded),
