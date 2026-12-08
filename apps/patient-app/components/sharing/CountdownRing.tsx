@@ -51,8 +51,10 @@ export default function CountdownRing({ fraction, secondsLeft, size = 48 }: Coun
     };
   }, []);
 
+  const animateWave = !reduceMotion && clamped > 0;
+
   useEffect(() => {
-    if (reduceMotion || clamped <= 0) return;
+    if (!animateWave) return;
     let rafId = 0;
     let lastTime = 0;
     const step = (now: number) => {
@@ -66,7 +68,7 @@ export default function CountdownRing({ fraction, secondsLeft, size = 48 }: Coun
     };
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [reduceMotion, clamped]);
+  }, [animateWave]);
 
   const wavePath = buildWavyArcPath({
     size,
