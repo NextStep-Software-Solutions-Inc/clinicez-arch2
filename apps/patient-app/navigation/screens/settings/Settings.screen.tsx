@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import * as Updates from 'expo-updates';
 import { useUser } from '@clerk/expo';
@@ -73,18 +73,17 @@ export default function SettingsScreen() {
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
+      style={{ backgroundColor: colors.background }}
       contentContainerStyle={[
-        styles.container,
+        styles.scrollContent,
         {
           paddingHorizontal: layout.horizontalPadding,
           paddingTop: layout.pageTopPadding,
           paddingBottom: layout.pageBottomPadding,
-          maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
-          alignSelf: 'center',
-          width: '100%',
         },
       ]}
     >
+      <View style={[styles.container, { maxWidth: SCREEN_MAX_WIDTH.content }]}>
       <ProfileCard />
 
       {/* Account */}
@@ -242,10 +241,17 @@ export default function SettingsScreen() {
         }}
         onDismiss={() => setChangePwdPinVisible(false)}
       />
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {},
+  scrollContent: {
+    flexGrow: 1,
+  },
+  container: {
+    width: '100%',
+    alignSelf: 'center',
+  },
 });

@@ -109,6 +109,12 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
     'Patient';
   const initials = useMemo(() => extractInitials(displayName), [displayName]);
 
+  const primaryNavItems = useMemo(
+    () => WEB_PRIMARY_NAV.filter((item) => item.key !== 'ProfileScreen'),
+    [],
+  );
+  const isProfileActive = active === 'ProfileScreen';
+
   const renderItem = (item: WebNavItem) => {
     const isActive = active === item.key;
     const badge = item.key === 'NotificationScreen' ? unreadCount : 0;
@@ -200,7 +206,7 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
       </View>
 
       <ScrollView style={styles.nav} contentContainerStyle={{ gap: spacing.xs, paddingTop: spacing.xl }}>
-        {WEB_PRIMARY_NAV.map(renderItem)}
+        {primaryNavItems.map(renderItem)}
         <View style={[styles.divider, { backgroundColor: colors.sidebarBorder, marginVertical: spacing.md }]} />
         {WEB_SECONDARY_NAV.map(renderItem)}
       </ScrollView>
@@ -210,15 +216,27 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
           onPress={() => navigateToSection(navigation, 'ProfileScreen')}
           accessibilityRole="button"
           accessibilityLabel="Open profile"
+          accessibilityState={{ selected: isProfileActive }}
           // @ts-expect-error react-native-web: native tooltip when the label is hidden
           title={collapsed ? displayName : undefined}
-          style={({ pressed }) => [
-            styles.user,
-            {
-              justifyContent: collapsed ? 'center' : 'flex-start',
-              opacity: pressed ? 0.82 : 1,
-            },
-          ]}
+          style={(s) => {
+            const hovered = (s as { hovered?: boolean }).hovered;
+            return [
+              styles.user,
+              {
+                borderRadius: radii.md,
+                paddingHorizontal: collapsed ? 0 : spacing.sm,
+                paddingVertical: spacing.xs,
+                justifyContent: collapsed ? 'center' : 'flex-start',
+                backgroundColor: isProfileActive
+                  ? colors.sidebarActive
+                  : hovered
+                    ? colors.sidebarHover
+                    : 'transparent',
+                opacity: s.pressed ? 0.82 : 1,
+              },
+            ];
+          }}
         >
           <View
             style={{
@@ -251,7 +269,11 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
           </View>
           {!collapsed && (
             <View style={{ flex: 1, marginLeft: spacing.md, minWidth: 0 }}>
-              <ThemedText variant="bodyBold" numberOfLines={1}>
+              <ThemedText
+                variant="bodyBold"
+                color={isProfileActive ? 'primaryText' : undefined}
+                numberOfLines={1}
+              >
                 {displayName}
               </ThemedText>
               {email ? (

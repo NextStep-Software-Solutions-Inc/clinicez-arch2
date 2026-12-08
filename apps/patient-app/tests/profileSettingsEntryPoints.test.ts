@@ -44,4 +44,22 @@ describe('My Profile Settings Entry Points (Option 1)', () => {
       expect(content).toContain("navigation.navigate('Main', { screen: 'SettingsScreen' })");
     }
   });
+
+  test('Settings.screen.tsx and Settings.screen.web.tsx use SCREEN_MAX_WIDTH.content matching Profile', () => {
+    for (const file of [
+      'navigation/screens/settings/Settings.screen.tsx',
+      'navigation/screens/settings/Settings.screen.web.tsx',
+    ]) {
+      const content = readAppFile(file);
+      expect(content).toContain('SCREEN_MAX_WIDTH.content');
+      expect(content).not.toContain('SCREEN_MAX_WIDTH.form');
+    }
+  });
+
+  test('WebSidebar.web.tsx removes redundant ProfileScreen primary nav item and highlights bottom user menu when active', () => {
+    const content = readAppFile('components/layout/WebSidebar.web.tsx');
+    expect(content).toContain("item.key !== 'ProfileScreen'");
+    expect(content).toContain("active === 'ProfileScreen'");
+    expect(content).toContain('accessibilityState={{ selected: isProfileActive }}');
+  });
 });

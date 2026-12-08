@@ -51,19 +51,18 @@ export default function SettingsScreenWeb() {
 
   return (
     <ScrollView
+      style={[styles.root, { backgroundColor: colors.background }]}
       contentContainerStyle={[
-        styles.container,
+        styles.scrollContent,
         {
           paddingHorizontal: layout.horizontalPadding,
           paddingTop: layout.pageTopPadding,
           paddingBottom: layout.pageBottomPadding,
-          maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
-          alignSelf: 'center',
-          width: '100%',
         },
       ]}
       showsVerticalScrollIndicator={false}
     >
+      <View style={[styles.container, { maxWidth: SCREEN_MAX_WIDTH.content }]}>
       <ProfileCard />
 
       {/* Account */}
@@ -185,10 +184,21 @@ export default function SettingsScreenWeb() {
         }}
         onDismiss={() => setChangePwdPinVisible(false)}
       />
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {},
+  root: {
+    flex: 1,
+    width: '100%',
+  },
+  scrollContent: {
+    flexGrow: 1,
+  },
+  container: {
+    width: '100%',
+    alignSelf: 'center',
+  },
 });
