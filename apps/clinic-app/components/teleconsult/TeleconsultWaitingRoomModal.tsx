@@ -1289,6 +1289,17 @@ export function ActiveTeleconsultModal({
     [],
   );
 
+  const renderOrientationIcon = useCallback(
+    (props?: { color?: string; size?: number; orientation?: 'portrait' | 'landscape' }) => (
+      <Icon
+        name={props?.orientation === 'landscape' ? 'portrait' : 'landscape'}
+        size={props?.size ?? theme.sizes.iconMd}
+        color={props?.color ?? theme.colors.text}
+      />
+    ),
+    [],
+  );
+
   const stopStagingStream = useCallback(() => {
     const stream = stagingStreamRef.current;
     if (stream) {
@@ -2941,6 +2952,7 @@ export function ActiveTeleconsultModal({
           }
           renderIcon={renderCommsIcon}
           renderParticipantsIcon={renderParticipantsIcon}
+          renderOrientationIcon={renderOrientationIcon}
           renderMirrorIcon={renderMirrorIcon}
           isMicEnabled={session.mediaTracks.isMicEnabled}
           isCameraEnabled={session.mediaTracks.isCameraEnabled}
@@ -3412,6 +3424,7 @@ export function ActiveTeleconsultModal({
                 </>
               )}
               renderIcon={renderCommsIcon}
+              renderOrientationIcon={renderOrientationIcon}
               renderMirrorIcon={renderMirrorIcon}
               patientLink={patientInviteUrl}
               onSharePatientLink={handleSharePatientLink}

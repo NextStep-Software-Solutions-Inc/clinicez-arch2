@@ -42,7 +42,8 @@ import {
   ShieldCheck,
   PanelRight,
   PictureInPicture2,
-  RotateCw,
+  RectangleHorizontal,
+  RectangleVertical,
   FlipHorizontal2,
   Share2,
   Users,
@@ -1176,7 +1177,7 @@ export function TeleconsultGuestFlow({
         case "pip":
           return <PictureInPicture2 size={iconSize} color={color} />;
         case "rotate":
-          return <RotateCw size={iconSize} color={color} />;
+          return <RectangleHorizontal size={iconSize} color={color} />;
         case "share":
           return <Share2 size={iconSize} color={color} />;
         default:
@@ -1190,6 +1191,16 @@ export function TeleconsultGuestFlow({
     (props?: { color?: string; size?: number }) => {
       return <Users size={props?.size ?? 18} color={props?.color ?? "currentColor"} />;
     },
+    []
+  );
+
+  const renderOrientationIcon = useCallback(
+    (props?: { color?: string; size?: number; orientation?: "portrait" | "landscape" }) =>
+      props?.orientation === "landscape" ? (
+        <RectangleVertical size={props?.size ?? 18} color={props?.color ?? "currentColor"} />
+      ) : (
+        <RectangleHorizontal size={props?.size ?? 18} color={props?.color ?? "currentColor"} />
+      ),
     []
   );
 
@@ -1535,6 +1546,9 @@ export function TeleconsultGuestFlow({
             ) : null
           }
           renderIcon={renderCommsIcon}
+          renderOrientationIcon={(props) =>
+            renderOrientationIcon({ ...props, size: props?.size ?? 17 })
+          }
           renderMirrorIcon={(props) => (
             <FlipHorizontal2 size={props?.size ?? 17} color={props?.color ?? "currentColor"} />
           )}
@@ -1816,6 +1830,7 @@ export function TeleconsultGuestFlow({
               onTogglePip={isPipSupported && (Boolean(remoteVideoTrack) || isPipActive) ? handleTogglePip : undefined}
               renderIcon={renderCommsIcon}
               renderParticipantsIcon={renderParticipantsIcon}
+              renderOrientationIcon={renderOrientationIcon}
               renderMirrorIcon={(props) => (
                 <FlipHorizontal2 size={props?.size ?? 18} color={props?.color ?? "currentColor"} />
               )}

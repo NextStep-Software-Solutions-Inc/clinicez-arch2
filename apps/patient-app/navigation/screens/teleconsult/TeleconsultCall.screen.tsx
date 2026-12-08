@@ -54,7 +54,8 @@ import {
   SwitchCamera,
   MessageSquare,
   PhoneOff,
-  RotateCw,
+  RectangleHorizontal,
+  RectangleVertical,
   // lucide-react-native v1.52+ maps FlipVertical2 to triangles-centerline-dashed-vertical
   // (left/right triangles across a vertical mirror axis), matching horizontal video mirroring.
   FlipVertical2,
@@ -926,7 +927,11 @@ export default function TeleconsultCallScreen({ route }: Props) {
         case 'switchCamera':
           return <SwitchCamera size={size} color={color} />;
         case 'rotate':
-          return <RotateCw size={size} color={color} />;
+          return videoOrientation === 'landscape' ? (
+            <RectangleVertical size={size} color={color} />
+          ) : (
+            <RectangleHorizontal size={size} color={color} />
+          );
         case 'chat':
           return <MessageSquare size={size} color={color} />;
         case 'phoneOff':
@@ -946,7 +951,7 @@ export default function TeleconsultCallScreen({ route }: Props) {
           return null;
       }
     },
-    [colors.text]
+    [colors.text, videoOrientation]
   );
 
   const isCompactStage = windowDimensions.width < 640;
@@ -1322,6 +1327,13 @@ export default function TeleconsultCallScreen({ route }: Props) {
           renderParticipantsIcon={(props) => (
             <Users size={props?.size ?? 18} color={props?.color ?? colors.textInverted} />
           )}
+          renderOrientationIcon={(props) =>
+            (props?.orientation ?? videoOrientation) === 'landscape' ? (
+              <RectangleVertical size={props?.size ?? 18} color={props?.color ?? colors.textInverted} />
+            ) : (
+              <RectangleHorizontal size={props?.size ?? 18} color={props?.color ?? colors.textInverted} />
+            )
+          }
           renderMirrorIcon={(props) => (
             <FlipVertical2 size={props?.size ?? 18} color={props?.color ?? colors.textInverted} />
           )}

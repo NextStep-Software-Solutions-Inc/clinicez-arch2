@@ -282,6 +282,42 @@ export const RotateCwIcon: React.FC<IconProps> = ({ size = 18, className, style 
   </svg>
 );
 
+export const PortraitIcon: React.FC<IconProps> = ({ size = 18, className, style }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    style={style}
+    aria-hidden="true"
+  >
+    <rect width="12" height="20" x="6" y="2" rx="2" />
+  </svg>
+);
+
+export const LandscapeIcon: React.FC<IconProps> = ({ size = 18, className, style }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    style={style}
+    aria-hidden="true"
+  >
+    <rect width="20" height="12" x="2" y="6" rx="2" />
+  </svg>
+);
+
 export const FlipHorizontalIcon: React.FC<IconProps> = ({ size = 18, className, style }) => (
   <svg
     width={size}

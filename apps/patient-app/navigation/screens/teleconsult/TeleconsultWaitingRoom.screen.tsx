@@ -18,7 +18,8 @@ import {
   Clock,
   Mic,
   MicOff,
-  RotateCw,
+  RectangleHorizontal,
+  RectangleVertical,
   // lucide-react-native v1.52+ maps FlipVertical2 to triangles-centerline-dashed-vertical
   // (left/right triangles across a vertical mirror axis), matching horizontal video mirroring.
   FlipVertical2,
@@ -39,6 +40,9 @@ import {
   NativeWaitingRoomCameraView,
   checkNativeTeleconsultPermissions,
   requestNativeTeleconsultPermissions,
+  startNativeMicMeter,
+  stopNativeWaitingRoomCameraPreview,
+  type NativeTeleconsultPermissionResult,
 } from '../../../utils/teleconsult/nativeLiveKit';
 
 const WebWaitingRoomPreview: React.FC<{
@@ -133,14 +137,15 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
   const [hasNativeMicPermission, setHasNativeMicPermission] = useState<boolean>(false);
   const [nativePermissionBlocked, setNativePermissionBlocked] = useState<boolean>(false);
   const [isLeavingToCall, setIsLeavingToCall] = useState<boolean>(false);
+  const stopNativeMicMeterRef = useRef<(() => void) | null>(null);
   const isDemo =
     process.env.EXPO_PUBLIC_ENABLE_DEMO_TELECONSULT === 'true' ||
     process.env.EXPO_PUBLIC_DEMO_TELECONSULT === 'true';
 
   const clinicianInitials = useMemo(() => extractInitials(clinicianName), [clinicianName]);
 
-  const requestWaitingRoomNativePermissions = useCallback(async () => {
-    if (Platform.OS === 'web') return;
+  const requestWaitingRoomNativePermissions = useCallback(async (): Promise<NativeTeleconsultPermissionResult | null> => {
+    if (Platform.OS === 'web') return null;
     const perms = await requestNativeTeleconsultPermissions();
     setHasNativeCameraPermission(perms.camera);
     setHasNativeMicPermission(perms.microphone);
@@ -154,6 +159,7 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
     } else {
       setHardwareNote('Camera & Mic permission required');
     }
+    return perms;
   }, []);
 
   useEffect(() => {
@@ -318,6 +324,33 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
     };
   }, [localStream]);
 
+  // Native audio waveform sampler via LiveKit volume processors
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    if (!hasNativeMicPermission || !isMicEnabled || isLeavingToCall) {
+      stopNativeMicMeterRef.current?.();
+      stopNativeMicMeterRef.current = null;
+      setMicLevel(0);
+      setMicBands([0, 0, 0, 0]);
+      return;
+    }
+
+    const stop = startNativeMicMeter(({ level, bands }) => {
+      setMicLevel(level);
+      setMicBands(bands);
+    });
+    stopNativeMicMeterRef.current = stop;
+
+    return () => {
+      stop();
+      if (stopNativeMicMeterRef.current === stop) {
+        stopNativeMicMeterRef.current = null;
+      }
+      setMicLevel(0);
+      setMicBands([0, 0, 0, 0]);
+    };
+  }, [hasNativeMicPermission, isMicEnabled, isLeavingToCall]);
+
   const handleToggleCamera = useCallback(() => {
     setIsCameraEnabled((prev) => {
       const next = !prev;
@@ -397,7 +430,7 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
   }, []);
 
   const windowDimensions = useWindowDimensions();
-  const { toggleOrientation, reportVideoDimensions } = useAutoVideoOrientation({
+  const { videoOrientation, toggleOrientation, reportVideoDimensions } = useAutoVideoOrientation({
     defaultOrientation: 'portrait',
     externalDimensions: windowDimensions,
   });
@@ -413,7 +446,10 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
     setIsVideoMirrored((prev) => !prev);
   }, []);
 
-  const handleEnterCall = useCallback(() => {
+  const proceedToCall = useCallback(() => {
+    stopNativeMicMeterRef.current?.();
+    stopNativeMicMeterRef.current = null;
+    stopNativeWaitingRoomCameraPreview();
     setIsLeavingToCall(true);
     navigation.replace('Main', {
       screen: 'TeleconsultCallScreen',
@@ -430,6 +466,93 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
       },
     });
   }, [appointmentId, callId, clinicianName, isVideoMirrored, navigation, patientName, recordingConsent, callSessionData]);
+
+  const handleEnterCall = useCallback(() => {
+    if (Platform.OS !== 'web' && (!hasNativeCameraPermission || !hasNativeMicPermission)) {
+      const missingBoth = !hasNativeCameraPermission && !hasNativeMicPermission;
+      const missingMicOnly = hasNativeCameraPermission && !hasNativeMicPermission;
+      const title = missingBoth
+        ? 'Camera & Microphone Needed'
+        : missingMicOnly
+          ? 'Microphone Access Needed'
+          : 'Camera Access Needed';
+      const message = missingBoth
+        ? 'Camera and microphone access are not enabled. Your clinician will not be able to see or hear you until you allow them. You can still join to listen and use in-call chat.'
+        : missingMicOnly
+          ? 'Microphone access is not enabled, so your clinician will not be able to hear you. You can enable it now or join in listen-and-chat mode.'
+          : 'Camera access is not enabled, so your clinician will not be able to see you. You can enable it now or join with audio only.';
+
+      dialog.alert(
+        title,
+        message,
+        [
+          {
+            text: !hasNativeMicPermission ? 'Join Listen & Chat Only' : 'Join Audio Only',
+            style: 'cancel',
+            onPress: () => {
+              proceedToCall();
+            },
+          },
+          nativePermissionBlocked
+            ? {
+                text: 'Open Settings',
+                style: 'default',
+                onPress: () => {
+                  void Linking.openSettings();
+                },
+              }
+            : {
+                text: 'Enable Permissions',
+                style: 'default',
+                onPress: async () => {
+                  const perms = await requestWaitingRoomNativePermissions();
+                  if (perms?.camera && perms?.microphone) {
+                    proceedToCall();
+                  }
+                },
+              },
+        ],
+        { type: 'warning', cancelable: true },
+      );
+      return;
+    }
+
+    if (
+      Platform.OS === 'web' &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.mediaDevices?.getUserMedia === 'function' &&
+      (!localStream || localStream.getAudioTracks().length === 0)
+    ) {
+      dialog.alert(
+        !localStream ? 'Camera & Microphone Needed' : 'Microphone Access Needed',
+        'Browser camera or microphone access is not enabled. Your clinician may not be able to see or hear you. You can allow access in your browser settings or join in listen-and-chat mode.',
+        [
+          {
+            text: 'Join Anyway',
+            style: 'cancel',
+            onPress: () => {
+              proceedToCall();
+            },
+          },
+          {
+            text: 'Stay in Waiting Room',
+            style: 'default',
+          },
+        ],
+        { type: 'warning', cancelable: true },
+      );
+      return;
+    }
+
+    proceedToCall();
+  }, [
+    hasNativeCameraPermission,
+    hasNativeMicPermission,
+    localStream,
+    nativePermissionBlocked,
+    proceedToCall,
+    requestWaitingRoomNativePermissions,
+  ]);
 
   const handleNavigateBack = useCallback(() => {
     if (typeof navigation.canGoBack === 'function' && navigation.canGoBack()) {
@@ -553,7 +676,11 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
       <Pressable
         testID="btn-toggle-orientation"
         accessibilityRole="button"
-        accessibilityLabel="Toggle video frame fit"
+        accessibilityLabel={
+          videoOrientation === 'landscape'
+            ? 'Switch to portrait view'
+            : 'Switch to landscape view'
+        }
         onPress={handleToggleFrameFit}
         style={({ pressed }) => [
           styles.mediaCircleBtn,
@@ -564,7 +691,11 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
           },
         ]}
       >
-        <RotateCw size={18} color={ce.navyText} />
+        {videoOrientation === 'landscape' ? (
+          <RectangleVertical size={18} color={ce.navyText} />
+        ) : (
+          <RectangleHorizontal size={18} color={ce.navyText} />
+        )}
       </Pressable>
 
       <Pressable
@@ -601,7 +732,11 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
             onIntrinsicDimensions={reportVideoDimensions}
           />
         ) : Platform.OS !== 'web' && isCameraEnabled && hasNativeCameraPermission && !isLeavingToCall ? (
-          <NativeWaitingRoomCameraView facing="front" mirror={isVideoMirrored} />
+          <NativeWaitingRoomCameraView
+            facing="front"
+            mirror={isVideoMirrored}
+            fitMode={fitMode}
+          />
         ) : (
           <View style={styles.previewPlaceholder}>
             <View

@@ -107,6 +107,11 @@ export interface WebCallWaitingRoomProps {
   micBands?: readonly number[];
   renderVideoPreview?: () => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
+  renderOrientationIcon?: (props?: {
+    color?: string;
+    size?: number;
+    orientation?: 'portrait' | 'landscape';
+  }) => React.ReactNode;
   renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
   /** Optional custom header slot rendered by the host app using its canonical branding & UI primitives. */
   renderHeader?: () => React.ReactNode;
@@ -176,6 +181,11 @@ export interface WebCallStageProps {
   renderCustomVideoSurface?: (trackType: 'remote' | 'local') => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
   renderParticipantsIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
+  renderOrientationIcon?: (props?: {
+    color?: string;
+    size?: number;
+    orientation?: 'portrait' | 'landscape';
+  }) => React.ReactNode;
   renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
   isParticipantsOpen?: boolean;
   onToggleParticipants?: () => void;

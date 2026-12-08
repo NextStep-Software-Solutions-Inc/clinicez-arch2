@@ -15,7 +15,8 @@ import {
   PhoneOffIcon,
   DockIcon,
   PipIcon,
-  RotateCwIcon,
+  PortraitIcon,
+  LandscapeIcon,
   FlipHorizontalIcon,
   CopyIcon,
   CheckIcon,
@@ -89,6 +90,7 @@ export const CallStage: React.FC<WebCallStageProps> = ({
   renderCustomVideoSurface,
   renderIcon,
   renderParticipantsIcon,
+  renderOrientationIcon,
   renderMirrorIcon,
   isParticipantsOpen = false,
   onToggleParticipants,
@@ -1178,12 +1180,18 @@ export const CallStage: React.FC<WebCallStageProps> = ({
                     aria-label="Toggle camera orientation"
                     title="Toggle camera orientation"
                   >
-                    {renderIcon ? (
+                    {renderOrientationIcon ? (
+                      renderOrientationIcon({ size: 18, orientation: videoOrientation })
+                    ) : renderIcon ? (
                       renderIcon('rotate', { size: 18 })
                     ) : (
                       <>
-                        <span className="sr-only">ROTATE</span>
-                        <RotateCwIcon size={18} />
+                        <span className="sr-only">{videoOrientation === 'landscape' ? 'PORTRAIT' : 'LANDSCAPE'}</span>
+                        {videoOrientation === 'landscape' ? (
+                          <PortraitIcon size={18} />
+                        ) : (
+                          <LandscapeIcon size={18} />
+                        )}
                       </>
                     )}
                   </button>
@@ -1441,7 +1449,15 @@ export const CallStage: React.FC<WebCallStageProps> = ({
                         }}
                         className="min-h-[44px] w-full px-3 rounded-lg text-xs font-semibold text-white hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
                       >
-                        {renderIcon ? renderIcon('rotate', { size: 16 }) : <RotateCwIcon size={16} />}
+                        {renderOrientationIcon ? (
+                          renderOrientationIcon({ size: 16, orientation: videoOrientation })
+                        ) : renderIcon ? (
+                          renderIcon('rotate', { size: 16 })
+                        ) : videoOrientation === 'landscape' ? (
+                          <PortraitIcon size={16} />
+                        ) : (
+                          <LandscapeIcon size={16} />
+                        )}
                         <span>{videoOrientation === 'landscape' ? 'Portrait view' : 'Landscape view'}</span>
                       </button>
                     )}

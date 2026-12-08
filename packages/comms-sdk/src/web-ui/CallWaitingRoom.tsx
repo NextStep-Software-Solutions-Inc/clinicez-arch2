@@ -8,7 +8,8 @@ import {
   VideoOffIcon,
   MicIcon,
   MicOffIcon,
-  RotateCwIcon,
+  PortraitIcon,
+  LandscapeIcon,
   FlipHorizontalIcon,
   ShareIcon,
   CopyIcon,
@@ -69,6 +70,7 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
   micBands,
   renderVideoPreview,
   renderIcon,
+  renderOrientationIcon,
   renderMirrorIcon,
   renderHeader,
   renderPatientVisitCard,
@@ -480,12 +482,20 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
                     aria-label="Toggle camera orientation"
                     title="Toggle camera orientation"
                   >
-                    {renderIcon ? (
+                    {renderOrientationIcon ? (
+                      renderOrientationIcon({ size: 17, orientation: videoOrientation })
+                    ) : renderIcon ? (
                       renderIcon('rotate', { size: 17 })
                     ) : (
                       <>
-                        <span className="sr-only">{videoOrientation === 'landscape' ? 'PORTRAIT' : 'LANDSCAPE'}</span>
-                        <RotateCwIcon size={17} />
+                        <span className="sr-only">
+                          {videoOrientation === 'landscape' ? 'PORTRAIT' : 'LANDSCAPE'}
+                        </span>
+                        {videoOrientation === 'landscape' ? (
+                          <PortraitIcon size={17} />
+                        ) : (
+                          <LandscapeIcon size={17} />
+                        )}
                       </>
                     )}
                   </button>

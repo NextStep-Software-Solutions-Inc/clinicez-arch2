@@ -69,6 +69,7 @@ export const CallStage: React.FC<CallStageProps> = ({
   renderCustomVideoSurface,
   renderIcon,
   renderParticipantsIcon,
+  renderOrientationIcon,
   renderMirrorIcon,
   isParticipantsOpen = false,
   onToggleParticipants,
@@ -1208,9 +1209,15 @@ export const CallStage: React.FC<CallStageProps> = ({
                     accessibilityRole="button"
                     accessibilityLabel="Toggle video orientation"
                   >
-                    {renderIcon
-                      ? renderIcon('rotate', { size: 16, color: onDarkSurface })
-                      : null}
+                    {renderOrientationIcon
+                      ? renderOrientationIcon({
+                          size: 16,
+                          color: onDarkSurface,
+                          orientation: videoOrientation
+                        })
+                      : renderIcon
+                        ? renderIcon('rotate', { size: 16, color: onDarkSurface })
+                        : null}
                     <Text style={styles.moreControlRowText}>
                       {videoOrientation === 'landscape' ? 'Portrait view' : 'Landscape view'}
                     </Text>
@@ -1423,10 +1430,18 @@ export const CallStage: React.FC<CallStageProps> = ({
                     accessibilityRole="button"
                     accessibilityLabel="Toggle video orientation"
                   >
-                    {renderIcon ? (
+                    {renderOrientationIcon ? (
+                      renderOrientationIcon({
+                        size: 18,
+                        color: onDarkSurface,
+                        orientation: videoOrientation
+                      })
+                    ) : renderIcon ? (
                       renderIcon('rotate', { size: 18, color: onDarkSurface })
                     ) : (
-                      <Text style={styles.controlButtonText}>ROTATE</Text>
+                      <Text style={styles.controlButtonText}>
+                        {videoOrientation === 'landscape' ? 'PORTRAIT' : 'LANDSCAPE'}
+                      </Text>
                     )}
                   </TouchableOpacity>
                 </OverlayTooltip>

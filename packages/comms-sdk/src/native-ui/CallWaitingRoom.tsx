@@ -75,6 +75,7 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
   renderFooterActions,
   renderVideoPreview,
   renderIcon,
+  renderOrientationIcon,
   renderMirrorIcon,
   hideHeader = false,
   mediaModeLabel,
@@ -522,10 +523,18 @@ export const CallWaitingRoom: React.FC<CallWaitingRoomProps> = ({
                         accessibilityRole="button"
                         accessibilityLabel="Toggle video orientation"
                       >
-                        {renderIcon ? (
+                        {renderOrientationIcon ? (
+                          renderOrientationIcon({
+                            size: 18,
+                            color: resolvedColors.text,
+                            orientation: videoOrientation
+                          })
+                        ) : renderIcon ? (
                           renderIcon('rotate', { size: 18, color: resolvedColors.text })
                         ) : (
-                          <Text style={styles.mediaButtonText}>ROTATE</Text>
+                          <Text style={styles.mediaButtonText}>
+                            {videoOrientation === 'landscape' ? 'PORTRAIT' : 'LANDSCAPE'}
+                          </Text>
                         )}
                       </TouchableOpacity>
                     </OverlayTooltip>

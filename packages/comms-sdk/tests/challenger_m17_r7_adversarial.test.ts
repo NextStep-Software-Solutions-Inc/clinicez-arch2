@@ -108,6 +108,8 @@ describe('Milestone M17 Challenger: Empirical Verification of R7.1 & R7.2', () =
         'DockIcon',
         'PipIcon',
         'RotateCwIcon',
+        'PortraitIcon',
+        'LandscapeIcon',
         'ShareIcon',
         'CopyIcon',
         'CloseIcon',
@@ -138,7 +140,7 @@ describe('Milestone M17 Challenger: Empirical Verification of R7.1 & R7.2', () =
       expect(content).toContain('<span className="sr-only">{isScreenSharing ? \'SHARING\' : \'SHARE\'}</span>');
       expect(content).toContain('<span className="sr-only">DOCK</span>');
       expect(content).toContain('<span className="sr-only">PIP</span>');
-      expect(content).toContain('<span className="sr-only">ROTATE</span>');
+      expect(content).toContain("<span className=\"sr-only\">{videoOrientation === 'landscape' ? 'PORTRAIT' : 'LANDSCAPE'}</span>");
       expect(content).toContain('<span className="sr-only">USERS</span>');
       expect(content).toContain('<span className="sr-only">REC</span>');
       expect(content).toContain('<span className="sr-only">END</span>');

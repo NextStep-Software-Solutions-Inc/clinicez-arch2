@@ -148,15 +148,24 @@ describe('Patient Teleconsult Native Media, Safe Areas & Drawer Polish', () => {
     expect(nativeHelper).toContain('RTCView');
     expect(nativeHelper).toContain('LKRNWebRTCModule');
     expect(nativeHelper).toContain('checkNativeTeleconsultPermissions');
+    expect(nativeHelper).toContain('startNativeMicMeter');
+    expect(nativeHelper).toContain('createVolumeProcessor');
+    expect(nativeHelper).toContain('createMultibandVolumeProcessor');
+    expect(nativeHelper).toContain('_setVolume?.(0)');
+    expect(nativeHelper).toContain('enabled = false');
     expect(nativeHelper).toContain('PermissionsAndroid.requestMultiple');
     expect(nativeHelper).toContain('Camera.requestCameraPermissionsAsync');
     expect(nativeHelper).toContain('Camera.requestMicrophonePermissionsAsync');
     expect(nativeHelper).toContain('NativeWaitingRoomCameraView');
+    expect(nativeHelper).toContain('stopNativeWaitingRoomCameraPreview');
+    expect(nativeHelper).toContain('mirror={mirror}');
+    expect(nativeHelper).toContain('objectFit={fitMode}');
 
     expect(fs.existsSync(path.join(APP_ROOT, 'utils/teleconsult/nativeLiveKit.ts'))).toBe(false);
     const webHelper = readPatientFile('utils/teleconsult/nativeLiveKit.tsx');
     expect(webHelper).not.toContain('@livekit/react-native');
     expect(webHelper).toContain('checkNativeTeleconsultPermissions');
+    expect(webHelper).toContain('startNativeMicMeter');
   });
 
   it('wires native permissions, LiveKit mediaAdapter, safeAreaInsets, and compact drawer status hiding in TeleconsultCallScreen', () => {
@@ -167,6 +176,10 @@ describe('Patient Teleconsult Native Media, Safe Areas & Drawer Polish', () => {
     expect(callSrc).toContain('startNativeAudioSession');
     expect(callSrc).toContain('stopNativeAudioSession');
     expect(callSrc).toContain('NativeVideoTrackView');
+    expect(callSrc).toContain('RectangleVertical');
+    expect(callSrc).toContain('RectangleHorizontal');
+    expect(callSrc).not.toContain('RotateCw');
+    expect(callSrc).toContain('renderOrientationIcon');
     expect(callSrc).toContain('const isCompactDrawerOpen = isCompactStage && (isChatOpen || isParticipantsOpen);');
     expect(callSrc).toContain('{!isCompactDrawerOpen ? (');
     expect(callSrc).toContain('safeAreaInsets={insets}');
@@ -175,11 +188,31 @@ describe('Patient Teleconsult Native Media, Safe Areas & Drawer Polish', () => {
     expect(callSrc).toContain('top: insets.top + spacing.md');
   });
 
-  it('requests native permissions and renders NativeWaitingRoomCameraView in TeleconsultWaitingRoomScreen', () => {
+  it('requests native permissions, wires native mic metering, and renders NativeWaitingRoomCameraView in TeleconsultWaitingRoomScreen', () => {
     const waitingSrc = readPatientFile('navigation/screens/teleconsult/TeleconsultWaitingRoom.screen.tsx');
     expect(waitingSrc).toContain('requestNativeTeleconsultPermissions');
+    expect(waitingSrc).toContain('startNativeMicMeter');
+    expect(waitingSrc).toContain('stopNativeMicMeterRef.current?.()');
+    expect(waitingSrc).toContain('stopNativeWaitingRoomCameraPreview()');
     expect(waitingSrc).toContain('NativeWaitingRoomCameraView');
+    expect(waitingSrc).toContain('fitMode={fitMode}');
+    expect(waitingSrc).toContain('RectangleVertical');
+    expect(waitingSrc).toContain('RectangleHorizontal');
+    expect(waitingSrc).not.toContain('RotateCw');
     expect(waitingSrc).toContain('btn-waiting-room-request-permissions');
+  });
+
+  it('soft-gates Enter Room in TeleconsultWaitingRoomScreen when camera or microphone permissions are missing', () => {
+    const waitingSrc = readPatientFile('navigation/screens/teleconsult/TeleconsultWaitingRoom.screen.tsx');
+    expect(waitingSrc).toContain('Camera & Microphone Needed');
+    expect(waitingSrc).toContain('Microphone Access Needed');
+    expect(waitingSrc).toContain('Camera Access Needed');
+    expect(waitingSrc).toContain('Enable Permissions');
+    expect(waitingSrc).toContain('Open Settings');
+    expect(waitingSrc).toContain('Join Listen & Chat Only');
+    expect(waitingSrc).toContain('Join Audio Only');
+    expect(waitingSrc).toContain('proceedToCall()');
+    expect(waitingSrc).not.toContain('if (isBlocked) return;');
   });
 
   it('PatientInCallChatDrawer and PatientParticipantsSidebar support topInset/bottomInset and render cleanly with theme tokens', async () => {

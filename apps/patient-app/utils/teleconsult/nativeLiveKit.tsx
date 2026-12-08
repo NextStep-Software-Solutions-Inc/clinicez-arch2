@@ -16,10 +16,22 @@ export interface NativeVideoTrackViewProps {
 export interface NativeWaitingRoomCameraViewProps {
   facing?: 'front' | 'back';
   mirror?: boolean;
+  fitMode?: 'cover' | 'contain';
+}
+
+export interface NativeMicMeterSample {
+  level: number;
+  bands: readonly [number, number, number, number];
 }
 
 export function registerNativeWebRtcGlobals(): boolean {
   return false;
+}
+
+export function startNativeMicMeter(
+  _onSample: (sample: NativeMicMeterSample) => void,
+): () => void {
+  return () => {};
 }
 
 export async function checkNativeTeleconsultPermissions(): Promise<NativeTeleconsultPermissionResult> {
@@ -39,5 +51,9 @@ export async function stopNativeAudioSession(): Promise<void> {
 }
 
 export const NativeVideoTrackView: React.FC<NativeVideoTrackViewProps> = () => null;
+
+export function stopNativeWaitingRoomCameraPreview(): void {
+  // No-op on web/test runtime
+}
 
 export const NativeWaitingRoomCameraView: React.FC<NativeWaitingRoomCameraViewProps> = () => null;
