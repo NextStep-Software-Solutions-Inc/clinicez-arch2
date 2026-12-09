@@ -3485,6 +3485,19 @@ export interface ClinicPatient {
   mergedIntoPatientId?: string | null;
 }
 
+export const ZERO_GUID = '00000000-0000-0000-0000-000000000000';
+
+export function isPatientCloudAccountLinked(
+  patient: Pick<ClinicPatient, 'syncPatientId' | 'clinicEzId'> | null | undefined
+): boolean {
+  if (!patient) return false;
+  const syncId = patient.syncPatientId?.trim();
+  if (syncId && syncId !== ZERO_GUID) {
+    return true;
+  }
+  return Boolean(patient.clinicEzId && patient.clinicEzId.trim().length > 0);
+}
+
 export interface MergeClinicPatientsResult {
   survivorPatientId: string;
   survivorPatientCode: string;
@@ -5705,6 +5718,12 @@ export const clinicService = {
     return clinicApiClient.post<MergeClinicPatientsResult>(`/patients/${survivorId}/merge`, {
       sourcePatientIds,
       notes: notes ?? null,
+    });
+  },
+
+  async unlinkPatientCloudAccount(id: string, reason: string) {
+    return clinicApiClient.post<ClinicPatient>(`/patients/${id}/unlink-cloud-account`, {
+      reason,
     });
   },
 

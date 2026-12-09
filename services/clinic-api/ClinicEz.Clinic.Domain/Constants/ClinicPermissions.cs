@@ -54,6 +54,7 @@ public static class ClinicPermissions
     // Patients Directory & Master Patient Index
     public const string PatientsRead = "patients:read";
     public const string PatientsWrite = "patients:write";
+    public const string PatientsUnlinkCloudAccount = "patients:unlink-cloud-account";
 
     // Documents & Clinical Certificates
     public const string DocumentsRead = "documents:read";
@@ -121,6 +122,7 @@ public static class ClinicPermissions
         ConsultationsSign,
         PatientsRead,
         PatientsWrite,
+        PatientsUnlinkCloudAccount,
         DocumentsRead,
         DocumentsIssue,
         RecordsRead,

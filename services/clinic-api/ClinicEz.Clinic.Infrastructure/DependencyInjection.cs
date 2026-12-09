@@ -239,6 +239,7 @@ public static class DependencyInjection
         services.AddScoped<IBillingRequestPublisher, BillingRequestPublisher>();
         services.AddScoped<IPatientRecordGateway, PatientRecordGateway>();
         services.AddScoped<IPatientLinkResolutionPublisher, PatientLinkResolutionPublisher>();
+        services.AddScoped<IPatientCloudUnlinkPublisher, PatientCloudUnlinkPublisher>();
         services.AddScoped<ILabResultReviewedPublisher, LabResultReviewedPublisher>();
         services.AddClinicEzDocumentEngine();
         services.AddScoped<IClinicDocumentPdfService, ClinicDocumentPdfService>();

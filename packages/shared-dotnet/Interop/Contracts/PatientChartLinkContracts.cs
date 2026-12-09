@@ -55,3 +55,20 @@ public sealed record ClinicLinkResolvedPayload
     public string? ReviewedByStaffName { get; init; }
     public DateTime ResolvedAtUtc { get; init; } = DateTime.UtcNow;
 }
+
+/// <summary>
+/// Payload carried by <see cref="InteropTypes.ClinicPatientCloudUnlinked"/> from a clinic to <c>patient-api</c>
+/// when authorized clinic staff explicitly unlink a patient's ClinicEZ mobile account from a clinic chart.
+/// </summary>
+public sealed record ClinicPatientCloudUnlinkedPayload
+{
+    public required Guid UnlinkEventId { get; init; }
+    public required Guid PatientId { get; init; }
+    public string? ClinicEzId { get; init; }
+    public required string TenantId { get; init; }
+    public required Guid ClinicId { get; init; }
+    public required Guid ClinicPatientId { get; init; }
+    public required string Reason { get; init; }
+    public string? UnlinkedByStaffName { get; init; }
+    public DateTime UnlinkedAtUtc { get; init; } = DateTime.UtcNow;
+}

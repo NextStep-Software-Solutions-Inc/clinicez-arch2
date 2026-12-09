@@ -1458,7 +1458,7 @@ public sealed class PatientInteropFlowTests
         h.Provider.GetRequiredService<InteropHandlerRegistry>().RegisteredTypes.Should().BeEquivalentTo(
             InteropTypes.FacilityDirectoryUpdated,
             InteropTypes.PractitionerIdentityUpdated, InteropTypes.PractitionerVerificationRevoked,
-            InteropTypes.ClinicRecordVerified, InteropTypes.ClinicLinkResolved, InteropTypes.ClinicAppointmentUpdated,
+            InteropTypes.ClinicRecordVerified, InteropTypes.ClinicLinkResolved, InteropTypes.ClinicPatientCloudUnlinked, InteropTypes.ClinicAppointmentUpdated,
             InteropTypes.PatientShareRedeem, InteropTypes.PatientDocumentIssued, InteropTypes.LabOrderStatusChanged,
             InteropTypes.RxStatusChanged, InteropTypes.LabResultReviewed, InteropTypes.ClinicalImmunizationAdministered,
             InteropTypes.PatientQueueAlert, InteropTypes.PatientAppointmentAlert,

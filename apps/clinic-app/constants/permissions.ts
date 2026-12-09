@@ -27,6 +27,7 @@ export const PERMISSIONS = {
   reportsRead: 'reports:read',
   patientsRead: 'patients:read',
   patientsWrite: 'patients:write',
+  patientsUnlinkCloudAccount: 'patients:unlink-cloud-account',
   documentsRead: 'documents:read',
   documentsIssue: 'documents:issue',
   recordsRead: 'records:read',

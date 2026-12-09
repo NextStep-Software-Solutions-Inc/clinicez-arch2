@@ -26,6 +26,7 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
     onClose,
     onRefreshChart,
     onEditDemographics,
+    onUnlinkCloudAccount,
     currentLayout,
     onSwitchLayout,
   } = props;
@@ -122,6 +123,18 @@ export default function CenteredModalChartLayout(props: ChartLayoutProps) {
               <ChartLayoutSwitcher
                 currentLayout={currentLayout}
                 onSwitchLayout={onSwitchLayout}
+              />
+            ) : null}
+
+            {onUnlinkCloudAccount ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="unlink"
+                iconOnly
+                tooltip="Unlink mobile account"
+                accessibilityLabel="Unlink Mobile Account"
+                onPress={onUnlinkCloudAccount}
               />
             ) : null}
 

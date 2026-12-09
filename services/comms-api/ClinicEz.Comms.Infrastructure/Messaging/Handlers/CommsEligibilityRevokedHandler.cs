@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Comms.Domain.Entities;
@@ -15,6 +16,8 @@ namespace ClinicEz.Comms.Infrastructure.Messaging.Handlers;
 /// <summary>
 /// Ingests <c>comms.eligibility.revoked</c> events from facilities.
 /// Enforces monotonic version ordering and forwards revocation sync to the patient mailbox.
+/// Supports both single-grant revocation (<c>GrantId != Guid.Empty</c>) and relationship-wide
+/// revocation (<c>GrantId == Guid.Empty</c>) when a clinic unlinks a patient's mobile account.
 /// </summary>
 public sealed class CommsEligibilityRevokedHandler : IInteropHandler<CommsEligibilityRevokedPayload>
 {
@@ -34,6 +37,12 @@ public sealed class CommsEligibilityRevokedHandler : IInteropHandler<CommsEligib
 
     public async Task HandleAsync(CommsEligibilityRevokedPayload message, InteropMessageContext context, CancellationToken ct)
     {
+        if (message.GrantId == Guid.Empty)
+        {
+            await HandleRelationshipWideRevocationAsync(message, context, ct);
+            return;
+        }
+
         _logger.LogInformation(
             "[CommsEligibilityRevokedHandler] Revoking grant {GrantId} for Patient {PatientId} ({TenantId}/{FacilityId}, Reason: {Reason}, Version: {Version})",
             message.GrantId, message.PatientId, message.TenantId, message.FacilityId, message.Reason, message.Version);
@@ -114,5 +123,99 @@ public sealed class CommsEligibilityRevokedHandler : IInteropHandler<CommsEligib
 
             await _db.SaveChangesAsync(ct);
         }
+    }
+
+    private async Task HandleRelationshipWideRevocationAsync(
+        CommsEligibilityRevokedPayload message,
+        InteropMessageContext context,
+        CancellationToken ct)
+    {
+        if (message.PatientId == Guid.Empty
+            || string.IsNullOrWhiteSpace(message.TenantId)
+            || string.IsNullOrWhiteSpace(message.FacilityId))
+        {
+            _logger.LogWarning(
+                "[CommsEligibilityRevokedHandler] Ignoring relationship-wide revocation {MessageId}: missing PatientId/TenantId/FacilityId.",
+                context.MessageId);
+            return;
+        }
+
+        if (context.From.Kind != PartyKind.Facility
+            || !string.Equals(context.From.TenantId, message.TenantId, StringComparison.Ordinal)
+            || !string.Equals(context.From.FacilityId, message.FacilityId, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning(
+                "[CommsEligibilityRevokedHandler] Ignoring relationship-wide revocation {MessageId}: sender {From} does not match {TenantId}/{FacilityId}.",
+                context.MessageId, context.From.Address, message.TenantId, message.FacilityId);
+            return;
+        }
+
+        var activeGrants = await _db.EligibilityGrants
+            .IgnoreQueryFilters()
+            .Where(g => g.TenantId == message.TenantId
+                     && g.FacilityId == message.FacilityId
+                     && g.PatientId == message.PatientId
+                     && g.IsActive)
+            .ToListAsync(ct);
+
+        if (activeGrants.Count == 0)
+        {
+            _logger.LogInformation(
+                "[CommsEligibilityRevokedHandler] No active grants to revoke for Patient {PatientId} at {TenantId}/{FacilityId}.",
+                message.PatientId, message.TenantId, message.FacilityId);
+            return;
+        }
+
+        var revokedCount = 0;
+        var to = Party.ForPatient(message.PatientId.ToString());
+
+        foreach (var grant in activeGrants)
+        {
+            if (grant.Version >= message.Version)
+            {
+                continue;
+            }
+
+            grant.IsActive = false;
+            grant.RevokedAtUtc = message.RevokedAtUtc;
+            grant.RevokeReason = message.Reason;
+            grant.Version = message.Version;
+            revokedCount++;
+
+            var facilityType = string.IsNullOrWhiteSpace(grant.FacilityType) ? "Clinic" : grant.FacilityType;
+            if (!Enum.TryParse<FacilityType>(facilityType, ignoreCase: true, out var fType))
+            {
+                fType = FacilityType.Clinic;
+            }
+
+            var from = Party.ForFacility(grant.TenantId, grant.FacilityId, fType, service: InteropServices.Comms);
+            var syncPayload = new CommsEligibilitySyncedPayload(
+                GrantId: grant.Id,
+                TenantId: grant.TenantId,
+                FacilityId: grant.FacilityId,
+                FacilityType: facilityType,
+                PatientId: grant.PatientId,
+                ContextType: grant.ContextType,
+                ContextId: grant.ContextId,
+                IsActive: false,
+                WindowEndUtc: grant.WindowEndUtc,
+                Version: grant.Version);
+
+            _publisher.Enqueue(
+                InteropTypes.CommsEligibilitySynced,
+                from,
+                to,
+                correlationId: grant.Id,
+                syncPayload);
+        }
+
+        if (revokedCount > 0)
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+
+        _logger.LogInformation(
+            "[CommsEligibilityRevokedHandler] Revoked {RevokedCount} active grant(s) for Patient {PatientId} at {TenantId}/{FacilityId} (Reason: {Reason}).",
+            revokedCount, message.PatientId, message.TenantId, message.FacilityId, message.Reason);
     }
 }

@@ -3,7 +3,11 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Badge, Button, Icon, Input, Modal, ThemedText } from '@ui';
 import { theme } from '@constants/theme';
 import { notify } from '../../utils/feedback';
-import { clinicService, type ClinicPatient } from '../../services/clinicService';
+import {
+  clinicService,
+  isPatientCloudAccountLinked,
+  type ClinicPatient,
+} from '../../services/clinicService';
 import { parsePotentialDuplicateMatches } from './patientLinkReviewHelpers';
 
 const ARCHIVE_REASON_PRESETS = [
@@ -12,11 +16,18 @@ const ARCHIVE_REASON_PRESETS = [
   'Entered in error',
 ];
 
+export const UNLINK_CLOUD_ACCOUNT_REASON_PRESETS = [
+  'Duplicate chart linked to wrong mobile account',
+  'Linked chart created in error',
+  'Patient requested mobile account disconnect',
+];
+
 export interface ArchivePatientModalProps {
   visible: boolean;
   patient: ClinicPatient | null;
   onClose: () => void;
   onArchived: (updated: ClinicPatient) => void;
+  onRequestUnlink?: (patient: ClinicPatient) => void;
 }
 
 export function ArchivePatientModal({
@@ -24,9 +35,11 @@ export function ArchivePatientModal({
   patient,
   onClose,
   onArchived,
+  onRequestUnlink,
 }: ArchivePatientModalProps) {
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const isCloudLinked = isPatientCloudAccountLinked(patient);
 
   useEffect(() => {
     if (visible) {
@@ -80,19 +93,47 @@ export function ArchivePatientModal({
             size="md"
             icon="archive"
             loading={submitting}
-            disabled={submitting || !reason.trim()}
+            disabled={submitting || !reason.trim() || isCloudLinked}
             onPress={() => void handleConfirm()}
           />
         </View>
       }
     >
       <View style={styles.stackGap}>
-        <View style={styles.infoNote}>
-          <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.warningText} />
-          <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.flexText}>
-            Archiving blocks active queue tickets, unsigned consultations, open/unpaid invoices, and actively linked ClinicEZ mobile accounts.
-          </ThemedText>
-        </View>
+        {isCloudLinked && patient ? (
+          <View style={styles.dangerNote}>
+            <Icon name="unlink" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
+            <View style={styles.flexText}>
+              <ThemedText variant="captionBold" color={theme.colors.emergencyText}>
+                Linked to ClinicEZ mobile account{patient.clinicEzId ? ` (${patient.clinicEzId})` : ''}
+              </ThemedText>
+              <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                Unlink the mobile account first before archiving this chart. All clinical records remain intact after unlinking.
+              </ThemedText>
+              {onRequestUnlink ? (
+                <View style={styles.inlineActionWrap}>
+                  <Button
+                    title="Unlink Mobile Account First"
+                    variant="dangerOutline"
+                    size="sm"
+                    icon="unlink"
+                    onPress={() => {
+                      onClose();
+                      onRequestUnlink(patient);
+                    }}
+                  />
+                </View>
+              ) : null}
+            </View>
+          </View>
+        ) : (
+          <View style={styles.infoNote}>
+            <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.warningText} />
+            <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.flexText}>
+              Archiving blocks active queue tickets, unsigned consultations, open/unpaid invoices, and actively linked ClinicEZ mobile accounts.
+            </ThemedText>
+          </View>
+        )}
 
         <View style={styles.presetRow}>
           {ARCHIVE_REASON_PRESETS.map((preset) => (
@@ -172,6 +213,23 @@ export function MergeDuplicatePatientsModal({
       .slice(0, 25);
   }, [survivor, activePatients, searchTerm]);
 
+  const hasConflictingCloudAccounts = useMemo(() => {
+    if (!survivor || selectedSourceIds.length === 0) return false;
+    const distinctCloudIds = new Set<string>();
+    const addCloudId = (p?: ClinicPatient | null) => {
+      const id = p?.syncPatientId?.trim();
+      if (id && id !== '00000000-0000-0000-0000-000000000000') {
+        distinctCloudIds.add(id.toLowerCase());
+      }
+    };
+    addCloudId(survivor);
+    for (const id of selectedSourceIds) {
+      const src = activePatients.find((p) => p.id === id);
+      addCloudId(src);
+    }
+    return distinctCloudIds.size > 1;
+  }, [survivor, selectedSourceIds, activePatients]);
+
   const toggleSource = (id: string) => {
     setSelectedSourceIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -223,7 +281,7 @@ export function MergeDuplicatePatientsModal({
             variant="danger"
             size="md"
             loading={submitting}
-            disabled={submitting || selectedSourceIds.length === 0}
+            disabled={submitting || selectedSourceIds.length === 0 || hasConflictingCloudAccounts}
             onPress={() => void handleConfirm()}
           />
         </View>
@@ -236,6 +294,15 @@ export function MergeDuplicatePatientsModal({
             All clinical encounters, queue history, vitals, attachments, and invoices from selected source chart(s) will transfer onto {survivor?.patientCode}, and source chart(s) will be permanently tombstoned as DuplicateMerged.
           </ThemedText>
         </View>
+
+        {hasConflictingCloudAccounts ? (
+          <View style={styles.dangerNote}>
+            <Icon name="unlink" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
+            <ThemedText variant="caption" color={theme.colors.emergencyText} style={styles.flexText}>
+              Selected charts are linked to different ClinicEZ mobile accounts. Unlink the mobile account from one of the charts first, then retry the merge.
+            </ThemedText>
+          </View>
+        ) : null}
 
         <Input
           label="Search duplicate chart to merge"
@@ -270,9 +337,19 @@ export function MergeDuplicatePatientsModal({
                       color={isChecked ? theme.colors.primary : theme.colors.textMuted}
                     />
                     <View style={styles.flexText}>
-                      <ThemedText variant="smallBold" color={theme.colors.text}>
-                        {cand.fullName} ({cand.patientCode})
-                      </ThemedText>
+                      <View style={styles.matchHeader}>
+                        <ThemedText variant="smallBold" color={theme.colors.text}>
+                          {cand.fullName} ({cand.patientCode})
+                        </ThemedText>
+                        {isPatientCloudAccountLinked(cand) ? (
+                          <Badge
+                            label={cand.clinicEzId || 'Mobile Linked'}
+                            variant="primary"
+                            size="sm"
+                            icon="smartphone"
+                          />
+                        ) : null}
+                      </View>
                       <ThemedText variant="caption" color={theme.colors.textMuted}>
                         DOB: {cand.dateOfBirth || 'N/A'} · Phone: {cand.contactNumber || 'N/A'}
                       </ThemedText>
@@ -478,6 +555,125 @@ export function VerifyPendingPatientModal({
   );
 }
 
+export interface UnlinkCloudAccountModalProps {
+  visible: boolean;
+  patient: ClinicPatient | null;
+  onClose: () => void;
+  onUnlinked: (updated: ClinicPatient) => void;
+}
+
+export function UnlinkCloudAccountModal({
+  visible,
+  patient,
+  onClose,
+  onUnlinked,
+}: UnlinkCloudAccountModalProps) {
+  const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      setReason('');
+      setSubmitting(false);
+    }
+  }, [visible, patient?.id]);
+
+  const handleConfirm = async () => {
+    if (!patient || submitting) return;
+    const trimmed = reason.trim();
+    if (!trimmed) {
+      notify.error('Please enter a reason for unlinking this mobile account.');
+      return;
+    }
+    setSubmitting(true);
+    const [updated, err] = await clinicService.unlinkPatientCloudAccount(patient.id, trimmed);
+    setSubmitting(false);
+    if (err || !updated) {
+      notify.error(err?.message || 'Unable to unlink ClinicEZ mobile account.');
+      return;
+    }
+    notify.success(`Unlinked ClinicEZ mobile account from chart ${patient.patientCode}.`);
+    onUnlinked(updated);
+    onClose();
+  };
+
+  return (
+    <Modal
+      visible={visible}
+      onClose={submitting ? undefined : onClose}
+      title="Unlink ClinicEZ Mobile Account"
+      subtitle={
+        patient
+          ? `${patient.fullName} (${patient.patientCode})${patient.clinicEzId ? ` · ${patient.clinicEzId}` : ''}`
+          : ''
+      }
+      maxWidth={560}
+      footer={
+        <View style={styles.footerRow}>
+          <Button
+            title="Cancel"
+            variant="ghost"
+            size="md"
+            disabled={submitting}
+            onPress={onClose}
+          />
+          <Button
+            title="Unlink Mobile Account"
+            variant="danger"
+            size="md"
+            icon="unlink"
+            loading={submitting}
+            disabled={submitting || !reason.trim()}
+            onPress={() => void handleConfirm()}
+          />
+        </View>
+      }
+    >
+      <View style={styles.stackGap}>
+        <View style={styles.dangerNote}>
+          <Icon name="unlink" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
+          <View style={styles.flexText}>
+            <ThemedText variant="captionBold" color={theme.colors.emergencyText}>
+              Disconnects the mobile account while preserving this clinical chart
+            </ThemedText>
+            <ThemedText variant="caption" color={theme.colors.textSecondary}>
+              Unlinking clears the ClinicEZ mobile link, revokes patient messaging eligibility for this clinic, and logs an audit entry. All clinical records stay intact so this chart can be archived or merged without conflict.
+            </ThemedText>
+          </View>
+        </View>
+
+        <View style={styles.presetRow}>
+          {UNLINK_CLOUD_ACCOUNT_REASON_PRESETS.map((preset) => (
+            <Pressable
+              key={preset}
+              onPress={() => setReason(preset)}
+              style={[
+                styles.presetChip,
+                reason === preset && styles.presetChipActive,
+              ]}
+            >
+              <ThemedText
+                variant="caption"
+                color={reason === preset ? theme.colors.primary : theme.colors.textSecondary}
+              >
+                {preset}
+              </ThemedText>
+            </Pressable>
+          ))}
+        </View>
+
+        <Input
+          label="Unlink Reason"
+          required
+          value={reason}
+          onChangeText={setReason}
+          placeholder="Specify why this ClinicEZ mobile account is being unlinked"
+        />
+      </View>
+    </Modal>
+  );
+}
+
 const styles = StyleSheet.create({
   footerRow: {
     flexDirection: 'row',
@@ -505,6 +701,20 @@ const styles = StyleSheet.create({
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.warningBorder,
     backgroundColor: theme.colors.surfaceSubtle,
+  },
+  dangerNote: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+    padding: theme.spacing.sm,
+    borderRadius: theme.radii.md,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.emergencyBorder,
+    backgroundColor: theme.colors.emergencySubtle,
+  },
+  inlineActionWrap: {
+    marginTop: theme.spacing.xs,
+    alignItems: 'flex-start',
   },
   presetRow: {
     flexDirection: 'row',
