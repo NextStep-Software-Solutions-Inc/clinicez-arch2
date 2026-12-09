@@ -25,6 +25,8 @@ import {
 } from '../utils/sessionExpiry';
 import { clearPendingRedirectPath } from '../navigation/pendingRedirect';
 import { syncPatientProfileToClerk } from '../services/profile/clerkProfileSync';
+import { clearScopedWebAvatarCaches } from '../services/profile/avatarCache';
+import { clearResolvedAvatarCache } from '../hooks/useResolvedAvatarUri';
 
 const PIN_KEY = 'app_pin';
 const PIN_SALT_KEY = 'app_pin_salt';
@@ -146,6 +148,8 @@ async function clearLocalVaultData(): Promise<void> {
   await blobStorage.clearCache().catch((err) => {
     console.warn('[AuthContext] Failed to clear blob cache:', err);
   });
+  clearResolvedAvatarCache();
+  clearScopedWebAvatarCaches();
   await Promise.all(LOCAL_VAULT_KEYS.map((key) => SecureStore.deleteItemAsync(key).catch(() => {})));
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
     LOCAL_VAULT_KEYS.forEach((key) => {

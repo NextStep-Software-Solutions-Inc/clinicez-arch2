@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Linking, Platform } from 'react-native';
+import { DeviceEventEmitter, Linking, Platform } from 'react-native';
 import { buildMapsDirectionsUrl } from '@shared/safe';
 import { useNavigation } from '@react-navigation/native';
 import { useUser } from '@clerk/expo';
@@ -200,10 +200,28 @@ export function useHomeDashboard() {
     const unsub = navigation.addListener('focus', () => {
       void loadDashboard(false);
     });
+    const subProfile =
+      typeof DeviceEventEmitter?.addListener === 'function'
+        ? DeviceEventEmitter.addListener('profile-synced', () => {
+            void loadLocalHomeDashboardSnapshot(patientId, fallbackUser)
+              .then((localSnapshot) => {
+                setDashboard((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        healthPass: localSnapshot.healthPass,
+                      }
+                    : localSnapshot,
+                );
+              })
+              .catch(() => {});
+          })
+        : null;
     return () => {
       unsub();
+      subProfile?.remove();
     };
-  }, [loadDashboard, navigation]);
+  }, [fallbackUser, loadDashboard, navigation, patientId]);
 
   const navigateToMainRoute = useCallback(
     (screenName: string, params?: Record<string, unknown>) => {

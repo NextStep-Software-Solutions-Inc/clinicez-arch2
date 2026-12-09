@@ -22,17 +22,7 @@ public sealed class GetPatientFullRecordQueryHandler
             ?? throw new NotFoundException($"Patient '{request.PatientId}' was not found.");
 
         // ── Demographics ─────────────────────────────────────────────────────
-        var demographics = new PatientSummaryDto(
-            p.Id,
-            p.FirstName, p.MiddleName, p.LastName, p.Suffix,
-            p.Sex?.ToString(), p.DateOfBirth, p.PlaceOfBirth,
-            p.BloodType?.ToString(), p.CivilStatus?.ToString(),
-            p.Nationality, p.Ethnicity, p.Religion, p.PrimaryLanguage,
-            p.EducationLevel?.ToString(),
-            p.Mobile, p.AltPhone, p.Email, p.MessengerHandle,
-            ClinicEz.Patient.Application.Common.Helpers.PatientAvatarUrlResolver.Resolve(p),
-            p.ConsentToShareInfo,
-            p.ClinicEzId);
+        var demographics = PatientSummaryMapper.ToDto(p);
 
         // ── Contact & identifiers ────────────────────────────────────────────
         var govIds = p.GovernmentIds

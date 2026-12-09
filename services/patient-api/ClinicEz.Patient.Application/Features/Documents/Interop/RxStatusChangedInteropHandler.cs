@@ -74,7 +74,7 @@ public sealed class RxStatusChangedInteropHandler : IInteropHandler<RxStatusChan
 
         if (stageChanged && NotifiedStages.Contains(payload.Stage))
             await _notifier.NotifyAsync(
-                patientId, NotificationType.System, Title(payload.Stage), Body(payload), "prescription", payload.PrescriptionId, ct);
+                patientId, NotificationType.System, Title(payload.Stage), Body(payload), "prescription", prescription.Id, ct);
 
         await _unitOfWork.SaveChangesAsync(ct);
     }

@@ -1,5 +1,6 @@
 import { DeviceEventEmitter, Platform } from 'react-native';
 import type { NotificationCategory, NotificationType } from '../../db/schema/notifications';
+import { documentRouteForKind } from '../documents/presentation';
 
 export const IN_APP_BANNER_EVENT = 'clinicez-in-app-banner';
 export const NEW_REMOTE_NOTIFICATIONS_EVENT = 'clinicez-new-remote-notifications';
@@ -99,6 +100,11 @@ export function resolveNotificationNavTarget(
 
   if (route === 'SettingsScreen') {
     return { screen: 'SettingsScreen' };
+  }
+
+  const documentRoute = documentRouteForKind(payload.kind);
+  if (documentRoute && typeof payload.documentId === 'string' && payload.documentId.trim().length > 0) {
+    return { screen: documentRoute.screen, params: { id: payload.documentId.trim() } };
   }
 
   if (

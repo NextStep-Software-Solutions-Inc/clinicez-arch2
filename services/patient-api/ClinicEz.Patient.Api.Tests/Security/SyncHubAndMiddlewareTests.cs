@@ -44,7 +44,20 @@ public sealed class SyncHubAndMiddlewareTests
         var hubText = await new StreamReader(hubBody).ReadToEndAsync();
         hubText.Should().Be("{\"ok\":true}");
 
-        // 2. Normal API route must still be encrypted
+        // 2. GET .../avatar binary image stream must bypass encryption middleware
+        var avatarCtx = new DefaultHttpContext();
+        avatarCtx.Request.Method = HttpMethods.Get;
+        avatarCtx.Request.Path = $"/api/v1/patients/{Guid.NewGuid():D}/avatar";
+        await using var avatarBody = new MemoryStream();
+        avatarCtx.Response.Body = avatarBody;
+
+        await middleware.InvokeAsync(avatarCtx);
+
+        avatarBody.Position = 0;
+        var avatarText = await new StreamReader(avatarBody).ReadToEndAsync();
+        avatarText.Should().Be("{\"ok\":true}");
+
+        // 3. Normal API route must still be encrypted
         var apiCtx = new DefaultHttpContext();
         apiCtx.Request.Path = "/api/v1/patients/me";
         await using var apiBody = new MemoryStream();

@@ -67,6 +67,7 @@ public sealed class PatientApiTestHost : IAsyncDisposable
         builder.Services.AddSingleton(sender);
         builder.Services.AddSingleton(Substitute.For<IMediator>());
         builder.Services.AddSingleton(patients);
+        builder.Services.AddSingleton(Substitute.For<IStorageService>());
         builder.Services.AddSingleton(Substitute.For<IUnitOfWork>());
         builder.Services.AddSingleton<IPsgcLocationService, PsgcLocationService>();
         builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseNpgsql(UnreachableDatabase));

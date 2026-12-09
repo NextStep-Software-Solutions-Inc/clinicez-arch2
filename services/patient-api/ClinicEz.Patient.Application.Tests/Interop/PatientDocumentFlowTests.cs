@@ -1,4 +1,6 @@
 using System.Text.Json;
+using ClinicEz.Patient.Application.Features.Documents;
+using ClinicEz.Patient.Application.Features.Sync.Queries.GetSyncChanges;
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.Shared.Common;
@@ -6,6 +8,7 @@ using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interoperability;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ClinicEz.Patient.Application.Tests.Interop;
 
@@ -454,5 +457,195 @@ public sealed class PatientDocumentFlowTests
 
         (await h.WithDbAsync(db => db.LabResultReports.AsNoTracking().SingleAsync())).Verification.Should().Be(ResultVerification.Unverified);
         (await h.WithDbAsync(db => db.Notifications.CountAsync())).Should().Be(0);
+    }
+
+    private static void AssertNotificationMatchesLocalDocument(
+        Notification notification, string expectedKind, Guid expectedLocalId, Guid externalSourceId)
+    {
+        expectedLocalId.Should().NotBe(externalSourceId);
+        notification.SourceId.Should().Be(expectedLocalId.ToString());
+        notification.Payload.Should().NotBeNullOrWhiteSpace();
+
+        using var doc = JsonDocument.Parse(notification.Payload!);
+        doc.RootElement.GetProperty("kind").GetString().Should().Be(expectedKind);
+        doc.RootElement.GetProperty("documentId").GetGuid().Should().Be(expectedLocalId);
+    }
+
+    [Fact]
+    public async Task All_issued_document_notifications_carry_local_entity_id_matching_sync_changes()
+    {
+        using var h = new PatientInteropHarness();
+        var patientId = await SeedPatientAsync(h);
+        var clinicId = Guid.NewGuid();
+        var labId = Guid.NewGuid();
+
+        var requisitionId = Guid.NewGuid();
+        var prescriptionId = Guid.NewGuid();
+        var reportId = Guid.NewGuid();
+        var externalReportId = Guid.NewGuid();
+        var certificateId = Guid.NewGuid();
+        var referralId = Guid.NewGuid();
+
+        await DeliverAsync(h, InteropTypes.PatientDocumentIssued, Clinic(clinicId), patientId, requisitionId,
+            Issued(PatientDocumentKind.LabRequest, requisitionId, patientId, clinicId, Body(Requisition(requisitionId, clinicId))));
+
+        await DeliverAsync(h, InteropTypes.PatientDocumentIssued, Clinic(clinicId), patientId, prescriptionId,
+            Issued(PatientDocumentKind.Prescription, prescriptionId, patientId, clinicId, Body(PrescriptionBody(prescriptionId, clinicId))));
+
+        await DeliverAsync(h, InteropTypes.PatientDocumentIssued, Lab(labId), patientId, reportId,
+            Issued(PatientDocumentKind.LabResult, reportId, patientId, labId, Body(new DiagnosticReportFinalizedEvent
+            {
+                ReportId = reportId,
+                RequisitionId = requisitionId,
+                LaboratoryTenantId = TenantId,
+                LaboratoryFacilityId = labId.ToString(),
+                LaboratoryName = "Metro Lab",
+                PatientId = patientId
+            }), FacilityType.Laboratory));
+
+        await DeliverAsync(h, InteropTypes.PatientDocumentIssued, Clinic(clinicId), patientId, externalReportId,
+            Issued(PatientDocumentKind.LabResult, externalReportId, patientId, clinicId, JsonSerializer.SerializeToElement(new
+            {
+                requisitionId,
+                orderNumber = "EXT-001",
+                source = ResultSource.ExternalLab,
+                verification = VerificationState.Verified,
+                externalLabName = "Outside Diagnostics",
+                submittedAtUtc = DateTime.UtcNow
+            }, InteropJson.Options)));
+
+        await DeliverAsync(h, InteropTypes.PatientDocumentIssued, Clinic(clinicId), patientId, certificateId,
+            Issued(PatientDocumentKind.MedicalCertificate, certificateId, patientId, clinicId, Body(new MedicalCertificateIssuedPayload
+            {
+                CertificateId = certificateId,
+                CertificateNumber = "MC-410",
+                PatientId = patientId,
+                IssuerTenantId = TenantId,
+                IssuerFacilityId = clinicId.ToString(),
+                IssuerName = "Sunrise Clinic",
+                DoctorName = "Dr. Cruz",
+                Purpose = "Work"
+            })));
+
+        await DeliverAsync(h, InteropTypes.PatientDocumentIssued, Clinic(clinicId), patientId, referralId,
+            Issued(PatientDocumentKind.ReferralLetter, referralId, patientId, clinicId, Body(new ReferralLetterIssuedPayload
+            {
+                ReferralId = referralId,
+                ReferralNumber = "REF-410",
+                PatientId = patientId,
+                IssuerTenantId = TenantId,
+                IssuerFacilityId = clinicId.ToString(),
+                IssuerName = "Sunrise Clinic",
+                ReferringDoctorName = "Dr. Cruz",
+                ReferredToFacility = "Metro Heart",
+                ReferredDepartment = "Cardiology",
+                ReasonForReferral = "Evaluation"
+            })));
+
+        var slip = await h.WithDbAsync(db => db.LabRequestSlips.AsNoTracking().SingleAsync());
+        var rx = await h.WithDbAsync(db => db.PrescriptionDocuments.AsNoTracking().SingleAsync());
+        var reports = await h.WithDbAsync(db => db.LabResultReports.AsNoTracking().ToListAsync());
+        var cert = await h.WithDbAsync(db => db.MedicalCertificates.AsNoTracking().SingleAsync());
+        var referral = await h.WithDbAsync(db => db.ReferralLetters.AsNoTracking().SingleAsync());
+        var notifications = await h.WithDbAsync(db => db.Notifications.AsNoTracking().ToListAsync());
+
+        var diagnosticReport = reports.Single(r => r.ReportId == reportId);
+        var externalReport = reports.Single(r => r.ReportId == externalReportId);
+
+        notifications.Should().HaveCount(6);
+        AssertNotificationMatchesLocalDocument(notifications.Single(n => n.Title == "New lab request"), "labRequest", slip.Id, requisitionId);
+        AssertNotificationMatchesLocalDocument(notifications.Single(n => n.Title == "New prescription"), "prescription", rx.Id, prescriptionId);
+        AssertNotificationMatchesLocalDocument(
+            notifications.Single(n => n.Body.Contains("Metro Lab")), "labResult", diagnosticReport.Id, reportId);
+        AssertNotificationMatchesLocalDocument(
+            notifications.Single(n => n.Body.Contains("Outside Diagnostics")), "labResult", externalReport.Id, externalReportId);
+        AssertNotificationMatchesLocalDocument(notifications.Single(n => n.Title == "Medical certificate issued"), "medicalCertificate", cert.Id, certificateId);
+        AssertNotificationMatchesLocalDocument(notifications.Single(n => n.Title == "Referral letter issued"), "referralLetter", referral.Id, referralId);
+
+        using var scope = h.Provider.CreateScope();
+        var sync = await ActivatorUtilities.CreateInstance<GetSyncChangesQueryHandler>(scope.ServiceProvider)
+            .Handle(new GetSyncChangesQuery(patientId, null, 200), default);
+
+        sync.LabRequests.Single().Id.Should().Be(slip.Id);
+        sync.Prescriptions.Single().Id.Should().Be(rx.Id);
+        sync.LabResults.Select(r => r.Id).Should().BeEquivalentTo([diagnosticReport.Id, externalReport.Id]);
+        sync.MedicalCertificates.Single().Id.Should().Be(cert.Id);
+        sync.ReferralLetters.Should().ContainSingle().Which.Id.Should().Be(referral.Id);
+    }
+
+    [Fact]
+    public async Task Status_dispense_and_review_notifications_carry_local_entity_ids()
+    {
+        using var h = new PatientInteropHarness();
+        var patientId = await SeedPatientAsync(h);
+        var clinicId = Guid.NewGuid();
+        var labId = Guid.NewGuid();
+        var pharmacyId = Guid.NewGuid();
+        var requisitionId = Guid.NewGuid();
+        var prescriptionId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+
+        await DeliverAsync(h, InteropTypes.LabOrderStatusChanged, Lab(labId), patientId, requisitionId,
+            LabStatus(requisitionId, patientId, labId, clinicId, LabOrderStage.AwaitingPayment, now));
+
+        await DeliverAsync(h, InteropTypes.RxStatusChanged, Pharmacy(pharmacyId), patientId, prescriptionId, new RxStatusChangedPayload
+        {
+            PrescriptionId = prescriptionId,
+            PatientId = patientId,
+            OrderingTenantId = TenantId,
+            OrderingFacilityId = clinicId.ToString(),
+            PharmacyTenantId = TenantId,
+            PharmacyFacilityId = pharmacyId.ToString(),
+            PharmacyName = "Mercury Pharmacy",
+            Stage = RxStage.Accepted,
+            ChangedAtUtc = now
+        });
+
+        await DeliverAsync(h, InteropTypes.PatientDocumentIssued, Pharmacy(pharmacyId), patientId, prescriptionId,
+            Issued(PatientDocumentKind.DispenseReceipt, prescriptionId, patientId, pharmacyId, Body(new PrescriptionDispensedEvent
+            {
+                PrescriptionId = prescriptionId,
+                OrderingTenantId = TenantId,
+                OrderingFacilityId = clinicId.ToString(),
+                PharmacyTenantId = TenantId,
+                PharmacyFacilityId = pharmacyId.ToString(),
+                PharmacyFacilityName = "Mercury Pharmacy",
+                PatientId = patientId,
+                ReceiptNumber = "OR-410",
+                DispensedAt = now.AddMinutes(1)
+            }), FacilityType.Pharmacy));
+
+        // Review when no LabResultReport exists yet should link to the labRequest slip
+        await DeliverAsync(h, InteropTypes.LabResultReviewed, Clinic(clinicId), patientId, requisitionId, new LabResultReviewedPayload
+        {
+            RequisitionId = requisitionId,
+            PatientId = patientId,
+            State = VerificationState.Verified,
+            ReviewedByName = "Dr. Cruz",
+            ReviewedAtUtc = now.AddMinutes(2)
+        });
+
+        // Review when a LabResultReport exists should link to the labResult report
+        var reviewedReqId = await SeedExternalResultAsync(h, patientId, clinicId);
+        await DeliverAsync(h, InteropTypes.LabResultReviewed, Clinic(clinicId), patientId, reviewedReqId, new LabResultReviewedPayload
+        {
+            RequisitionId = reviewedReqId,
+            PatientId = patientId,
+            State = VerificationState.Verified,
+            ReviewedByName = "Dr. Santos",
+            ReviewedAtUtc = now.AddMinutes(3)
+        });
+
+        var slips = await h.WithDbAsync(db => db.LabRequestSlips.AsNoTracking().ToListAsync());
+        var firstSlip = slips.Single(s => s.RequisitionId == requisitionId);
+        var rx = await h.WithDbAsync(db => db.PrescriptionDocuments.AsNoTracking().SingleAsync());
+        var report = await h.WithDbAsync(db => db.LabResultReports.AsNoTracking().SingleAsync());
+        var notifications = await h.WithDbAsync(db => db.Notifications.AsNoTracking().ToListAsync());
+
+        AssertNotificationMatchesLocalDocument(notifications.Single(n => n.Title == "Lab request awaiting payment"), "labRequest", firstSlip.Id, requisitionId);
+        AssertNotificationMatchesLocalDocument(notifications.Single(n => n.Title == "Prescription accepted"), "prescription", rx.Id, prescriptionId);
+        AssertNotificationMatchesLocalDocument(notifications.Single(n => n.Title == "Prescription dispensed"), "prescription", rx.Id, prescriptionId);
+        AssertNotificationMatchesLocalDocument(notifications.Single(n => n.Body.Contains("Dr. Cruz")), "labRequest", firstSlip.Id, requisitionId);
+        AssertNotificationMatchesLocalDocument(notifications.Single(n => n.Body.Contains("Dr. Santos")), "labResult", report.Id, report.ReportId);
     }
 }

@@ -3,6 +3,7 @@ import { View, Image, Pressable, StyleSheet, ActivityIndicator } from 'react-nat
 import { useUser } from '@clerk/expo';
 import * as ImagePicker from 'expo-image-picker';
 import { File, Paths } from 'expo-file-system';
+import * as FileSystemLegacy from 'expo-file-system/legacy';
 import { appendQueryParams } from '@shared/safe';
 import ThemedText from './ui/ThemedText';
 import { AppIcon } from './ui/Icon';
@@ -18,11 +19,15 @@ import {
   resolveProfileEmail,
   syncPatientProfileToClerk,
 } from '../services/profile/clerkProfileSync';
+import {
+  getScopedNativeAvatarFilename,
+  inferAvatarUploadFile,
+  uploadAndPersistPatientAvatar,
+} from '../services/profile/patientAvatarService';
+import { ApiError } from '../services/api/apiClient';
 import { db } from '@db/index';
 import { patients } from '@db/schema/patients';
 import { eq } from 'drizzle-orm';
-
-const avatarFile = new File(Paths.document, 'profile_avatar.jpg');
 
 export default function ProfileCard() {
   const { colors, radii, shadows } = useAppTheme();
@@ -36,7 +41,10 @@ export default function ProfileCard() {
   } | null>(null);
 
   const reloadPatient = useCallback(async () => {
-    if (!internalPatientId) return;
+    if (!internalPatientId) {
+      setPatientRecord(null);
+      return;
+    }
     try {
       const p = await db.query.patients.findFirst({
         where: eq(patients.id, internalPatientId),
@@ -64,21 +72,30 @@ export default function ProfileCard() {
     }
   }, [patientRecord, user]);
 
-  // Locally cached URI — shown immediately on next launch before Clerk image loads
+  // Locally cached URI scoped per patient — fallback when offline before server URL resolves
   const [localUri, setLocalUri] = useState<string | null>(null);
   // Temporary optimistic preview while uploading
   const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
-  // Hydrate local cache on mount
+  // Hydrate patient-scoped local cache on mount or account switch
   useEffect(() => {
-    (async () => {
-      const info = avatarFile.info();
+    if (!internalPatientId) {
+      setLocalUri(null);
+      return;
+    }
+    try {
+      const scopedFile = new File(Paths.document, getScopedNativeAvatarFilename(internalPatientId));
+      const info = scopedFile.info();
       if (info.exists) {
-        setLocalUri(appendQueryParams(avatarFile.uri, { t: info.modificationTime }));
+        setLocalUri(appendQueryParams(scopedFile.uri, { t: info.modificationTime }));
+      } else {
+        setLocalUri(null);
       }
-    })();
-  }, []);
+    } catch {
+      setLocalUri(null);
+    }
+  }, [internalPatientId]);
 
   const rawAvatarSource =
     previewUri ??
@@ -101,7 +118,7 @@ export default function ProfileCard() {
   }, [avatarSource]);
 
   const handlePickImage = useCallback(async () => {
-    if (!user) {
+    if (!user || !internalPatientId) {
       dialog.alert('Sign In Required', 'Please sign in again to update your profile photo.', [{ text: 'OK' }]);
       return;
     }
@@ -126,38 +143,80 @@ export default function ProfileCard() {
 
     if (result.canceled || !result.assets?.[0]) return;
 
-    const pickedUri = result.assets[0].uri;
+    const asset = result.assets[0];
+    const pickedUri = asset.uri;
+    const uploadFile = inferAvatarUploadFile({
+      uri: pickedUri,
+      fileName: asset.fileName,
+      mimeType: asset.mimeType,
+    });
 
     // Immediate optimistic preview
     setPreviewUri(pickedUri);
     setUploading(true);
 
+    let persistedCacheUri = pickedUri;
     try {
-      // 1. Persist locally for fast loading on next launch
-      avatarFile.exists && avatarFile.delete();
-      await new File(pickedUri).copy(avatarFile);
-      const info = avatarFile.info();
-      setLocalUri(
-        appendQueryParams(avatarFile.uri, { t: info.exists ? info.modificationTime : Date.now() }),
-      );
+      await uploadAndPersistPatientAvatar({
+        getToken,
+        patientId: internalPatientId,
+        uploadFile,
+        clerkUser: user,
+        onAfterPersist: async (updated) => {
+          try {
+            const scopedFile = new File(
+              Paths.document,
+              getScopedNativeAvatarFilename(internalPatientId),
+            );
+            if (scopedFile.exists) scopedFile.delete();
+            try {
+              await new File(pickedUri).copy(scopedFile);
+            } catch {
+              await FileSystemLegacy.copyAsync({ from: pickedUri, to: scopedFile.uri });
+            }
+            const info = scopedFile.info();
+            persistedCacheUri = scopedFile.uri;
+            setLocalUri(
+              appendQueryParams(scopedFile.uri, {
+                t: info.exists ? info.modificationTime : Date.now(),
+              }),
+            );
+          } catch (cacheErr) {
+            console.warn('Failed to persist scoped native avatar cache:', cacheErr);
+          }
 
-      // 2. Upload to Clerk
-      await user?.setProfileImage({ file: avatarFile });
+          setPatientRecord((prev) => ({
+            firstName: prev?.firstName ?? updated.firstName,
+            lastName: prev?.lastName ?? updated.lastName,
+            email: prev?.email ?? updated.email,
+            avatarUrl: updated.avatarUrl,
+          }));
+          await reloadPatient();
+          setPreviewUri(null);
+        },
+        resolveClerkFile: async () => {
+          const base64 = await FileSystemLegacy.readAsStringAsync(persistedCacheUri, {
+            encoding: FileSystemLegacy.EncodingType.Base64,
+          });
+          return `data:${uploadFile.mimeType};base64,${base64}`;
+        },
+      });
+
       dialog.alert('Success', 'Your profile photo has been updated.', [{ text: 'OK' }]);
-
-      // Clear temp preview — Clerk's imageUrl will update via useUser re-render
-      setPreviewUri(null);
     } catch (err) {
       console.warn('Avatar upload failed:', err);
-      dialog.alert(
-        'Upload Failed',
-        'Your photo was saved locally but could not be uploaded. It will retry on your next update.',
-        [{ text: 'OK' }],
-      );
+      setPreviewUri(null);
+      const message =
+        err instanceof ApiError
+          ? err.firstMessage
+          : err instanceof Error && err.message
+            ? err.message
+            : 'Could not update photo with the server. Please try again.';
+      dialog.alert('Upload Failed', message, [{ text: 'OK' }]);
     } finally {
       setUploading(false);
     }
-  }, [user]);
+  }, [getToken, internalPatientId, reloadPatient, user]);
 
   return (
     <View

@@ -5,6 +5,28 @@ const MAX_CACHE_ENTRIES = 64;
 const resolvedCache = new Map<string, string>();
 const inFlight = new Map<string, Promise<string | null>>();
 
+function revokeBlobUriIfNeeded(uri: string | undefined): void {
+  if (uri?.startsWith('blob:') && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    try {
+      URL.revokeObjectURL(uri);
+    } catch {
+      // Ignore revoke errors
+    }
+  }
+}
+
+/**
+ * Clears cached decrypted avatar URIs (and revokes Web object URLs) on sign-out
+ * so switching accounts never leaks a previous patient's cached avatar.
+ */
+export function clearResolvedAvatarCache(): void {
+  for (const uri of resolvedCache.values()) {
+    revokeBlobUriIfNeeded(uri);
+  }
+  resolvedCache.clear();
+  inFlight.clear();
+}
+
 function normalizeApiRelativePath(rawUri: string): string {
   const trimmed = rawUri.trim();
   if (trimmed.startsWith('/api/v1/')) {
@@ -51,13 +73,7 @@ async function fetchProtectedAvatar(
         if (oldestKey) {
           const oldestUri = resolvedCache.get(oldestKey);
           resolvedCache.delete(oldestKey);
-          if (oldestUri?.startsWith('blob:') && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-            try {
-              URL.revokeObjectURL(oldestUri);
-            } catch {
-              // Ignore revoke errors
-            }
-          }
+          revokeBlobUriIfNeeded(oldestUri);
         }
       }
       resolvedCache.set(rawUri, displayUri);

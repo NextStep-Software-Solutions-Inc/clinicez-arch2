@@ -12,6 +12,8 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useResolvedAvatarUri } from '../../hooks/useResolvedAvatarUri';
+import { resolveProfileAvatar } from '../../services/profile/clerkProfileSync';
+import { readScopedWebAvatarCache } from '../../services/profile/avatarCache';
 import { db } from '../../db/index';
 import { patients } from '../../db/schema/patients';
 import { notifications as notificationsTable } from '../../db/schema/notifications';
@@ -53,9 +55,12 @@ function TabHomeHeaderComponent({
   const loadPatientAndBadge = useCallback(async () => {
     if (!patientId) {
       setFullName('Patient');
+      setRawAvatarUrl(null);
       setLocalUnreadCount(0);
       return;
     }
+
+    const webCachedAvatar = Platform.OS === 'web' ? readScopedWebAvatarCache(patientId) : null;
 
     try {
       const [pRows, nRows] = await Promise.all([
@@ -82,20 +87,11 @@ function TabHomeHeaderComponent({
       if (p) {
         const name = [p.firstName, p.lastName].filter(Boolean).join(' ').trim();
         if (name) setFullName(name);
-        if (p.avatarUrl) setRawAvatarUrl(p.avatarUrl);
       }
+      setRawAvatarUrl(resolveProfileAvatar(p?.avatarUrl, webCachedAvatar, null));
       setLocalUnreadCount(Array.isArray(nRows) ? nRows.length : 0);
     } catch {
-      // Safe fallback
-    }
-
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
-      try {
-        const cached = window.localStorage.getItem('patient_avatar_local');
-        if (cached) setRawAvatarUrl((prev) => prev ?? cached);
-      } catch {
-        // Ignore storage restrictions
-      }
+      setRawAvatarUrl(resolveProfileAvatar(null, webCachedAvatar, null));
     }
   }, [patientId]);
 

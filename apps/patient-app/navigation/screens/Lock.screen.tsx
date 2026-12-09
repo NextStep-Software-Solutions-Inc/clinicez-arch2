@@ -6,6 +6,7 @@ import { useAppTheme } from '../../contexts/ThemeContext';
 import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import { useResolvedAvatarUri } from '../../hooks/useResolvedAvatarUri';
+import { resolveProfileAvatar } from '../../services/profile/clerkProfileSync';
 import { db } from '@db/index';
 import { patients } from '@db/schema/patients';
 import ThemedText from '@ui/ThemedText';
@@ -65,7 +66,7 @@ export default function LockScreen({ onUnlockPress }: LockScreenProps) {
     email ||
     'Patient';
 
-  const rawAvatarUri = user?.imageUrl ?? patientRecord?.avatarUrl ?? null;
+  const rawAvatarUri = resolveProfileAvatar(patientRecord?.avatarUrl, null, user?.imageUrl);
   const avatarUri = useResolvedAvatarUri(rawAvatarUri, getToken);
 
   const handleLogout = () => {
