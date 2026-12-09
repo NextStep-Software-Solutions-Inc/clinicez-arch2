@@ -91,7 +91,7 @@ public static class InteropTypes
     public const string ClinicLinkResolved = "clinic.link.resolved";
     /// <summary>Clinic -> patient-api. Payload: <c>ClinicPatientCloudUnlinkedPayload</c> (clinic staff unlinked a mobile account from a clinic chart).</summary>
     public const string ClinicPatientCloudUnlinked = "clinic.patient.cloud-unlinked";
-    /// <summary>Clinic -> patient-api. Payload: <c>PatientQueueAlertPayload</c> (called to room or approaching turn queue alert).</summary>
+    /// <summary>Clinic -> patient-api. Payload: <c>PatientQueueAlertPayload</c> (ticket issued, called to room, or approaching turn queue alert).</summary>
     public const string PatientQueueAlert = "patient.queue.alert";
     /// <summary>Clinic -> patient-api. Payload: <c>PatientAppointmentAlertPayload</c> (appointment lifecycle and reminder push alert).</summary>
     public const string PatientAppointmentAlert = "patient.appointment.alert";

@@ -91,17 +91,20 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
     private readonly ClinicRecipientResolver _recipient;
     private readonly ILogger<PatientShareSnapshotHandler> _logger;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly ClinicEz.Clinic.Application.Features.Queue.Services.IQueueNotificationDispatcher? _queueNotificationDispatcher;
 
     public PatientShareSnapshotHandler(
         ApplicationDbContext dbContext,
         ClinicRecipientResolver recipient,
         ILogger<PatientShareSnapshotHandler> logger,
-        ICommsEligibilityPublisher? eligibilityPublisher = null)
+        ICommsEligibilityPublisher? eligibilityPublisher = null,
+        ClinicEz.Clinic.Application.Features.Queue.Services.IQueueNotificationDispatcher? queueNotificationDispatcher = null)
     {
         _dbContext = dbContext;
         _recipient = recipient;
         _logger = logger;
         _eligibilityPublisher = eligibilityPublisher;
+        _queueNotificationDispatcher = queueNotificationDispatcher;
     }
 
     public async Task HandleAsync(PatientShareSnapshotPayload message, InteropMessageContext context, CancellationToken ct)
@@ -268,9 +271,14 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
 
         if (import.AddToQueue)
         {
-            var queueItem = await QueuePatientAsync(clinic, patient, import, now, ct);
+            var (queueItem, isNewlyMinted) = await QueuePatientAsync(clinic, patient, import, now, ct);
             import.QueueItemId = queueItem.Id;
             import.QueueNumber = queueItem.QueueNumber;
+
+            if (isNewlyMinted && _queueNotificationDispatcher != null)
+            {
+                await _queueNotificationDispatcher.DispatchTicketIssuedAlertAsync(queueItem, ct);
+            }
 
             if (_eligibilityPublisher != null)
             {
@@ -1779,7 +1787,7 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
         return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
     }
 
-    private async Task<QueueItem> QueuePatientAsync(FacilitySettings clinic, Patient patient, ShareImport import, DateTime now, CancellationToken ct)
+    private async Task<(QueueItem QueueItem, bool IsNewlyMinted)> QueuePatientAsync(FacilitySettings clinic, Patient patient, ShareImport import, DateTime now, CancellationToken ct)
     {
         var today = DateOnly.FromDateTime(now);
         var lastSequence = await _dbContext.QueueItems
@@ -1797,6 +1805,7 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
             SequenceNumber = sequence,
             QueueDate = today,
             PatientId = patient.Id,
+            CloudPatientId = patient.CloudPatientId,
             PatientName = DisplayName(patient),
             Priority = QueuePriority.Routine,
             Status = QueueStatus.Waiting,
@@ -1807,7 +1816,7 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
         };
 
         await _dbContext.QueueItems.AddAsync(queueItem, ct);
-        return queueItem;
+        return (queueItem, true);
     }
 
     private static string DisplayName(Patient patient)
