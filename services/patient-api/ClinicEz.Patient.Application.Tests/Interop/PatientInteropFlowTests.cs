@@ -911,6 +911,80 @@ public sealed class PatientInteropFlowTests
     }
 
     [Fact]
+    public async Task Patient_queue_alert_ticket_issued_creates_notification_dispatches_push_and_is_idempotent()
+    {
+        using var h = new PatientInteropHarness();
+        var patientId = Guid.NewGuid();
+        var clinicId = Guid.NewGuid();
+        var ticketId = Guid.NewGuid();
+        const string pushToken = "fcm_ticket_issued_token_408";
+
+        await h.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Patient
+            {
+                Id = patientId,
+                ClerkUserId = "clerk_queue_issued_1",
+                FirstName = "Maria",
+                LastName = "Santos",
+                Mobile = "+639171234560",
+                Email = "maria.issued@example.test",
+                DateOfBirth = new DateOnly(1992, 5, 10)
+            });
+            db.DeviceSessions.Add(new DeviceSession
+            {
+                Id = Guid.NewGuid(),
+                PatientId = patientId,
+                DeviceId = "device_queue_408",
+                DeviceLabel = "Pixel 9",
+                ClerkSessionId = "sess_queue_408",
+                PushToken = pushToken,
+                LastActiveAt = DateTime.UtcNow,
+                IsRevoked = false
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var payload = new PatientQueueAlertPayload(
+            ticketId,
+            "Q-005",
+            QueueAlertKinds.TicketIssued,
+            "You are checked in with ticket Q-005. You are next in line! Please stay nearby.",
+            "Dr. Reyes",
+            "Room 2",
+            0,
+            DateTime.UtcNow);
+
+        var envelope = InteropEnvelope.Create(
+            InteropTypes.PatientQueueAlert,
+            PatientInteropHarness.Clinic(clinicId),
+            PatientInteropHarness.Patient(patientId),
+            ticketId,
+            payload);
+
+        await h.Dispatcher.DispatchAsync(envelope, default);
+        // Duplicate delivery with a new MessageId must be idempotently skipped
+        await h.Dispatcher.DispatchAsync(envelope with { MessageId = Guid.NewGuid() }, default);
+
+        var notifications = await h.WithDbAsync(db => db.Notifications.AsNoTracking().Where(n => n.PatientId == patientId).ToListAsync());
+        notifications.Should().ContainSingle();
+        notifications[0].Title.Should().Be("Checked In: Ticket Q-005");
+        notifications[0].Body.Should().Be("You are checked in with ticket Q-005. You are next in line! Please stay nearby.");
+        notifications[0].Category.Should().Be(NotificationCategory.Clinic);
+        notifications[0].SourceId.Should().Be($"{ticketId}:ticket_issued");
+        notifications[0].Payload.Should().Contain("\"alertKind\":\"ticket_issued\"");
+        notifications[0].Payload.Should().Contain("\"aheadInLine\":0");
+
+        var pushService = h.Provider.GetRequiredService<IPushNotificationService>();
+        await pushService.Received(1).SendPushNotificationAsync(
+            pushToken,
+            "Checked In: Ticket Q-005",
+            "You are checked in with ticket Q-005. You are next in line! Please stay nearby.",
+            "queue",
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Patient_appointment_alert_creates_in_app_notification_and_dispatches_fcm_push()
     {
         using var h = new PatientInteropHarness();

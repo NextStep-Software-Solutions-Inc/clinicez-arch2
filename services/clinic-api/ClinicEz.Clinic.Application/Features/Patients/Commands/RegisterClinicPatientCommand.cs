@@ -84,6 +84,7 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
     private readonly IRepository<FacilitySettings>? _settingsRepo;
     private readonly IRepository<CustomFieldDefinition>? _customFieldRepo;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly Features.Queue.Services.IQueueNotificationDispatcher? _notificationDispatcher;
 
     public RegisterClinicPatientCommandHandler(
         IRepository<Patient> patientRepo,
@@ -98,7 +99,8 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
         IWorkspaceProfileProvider? workspaceProfiles = null,
         IRepository<FacilitySettings>? settingsRepo = null,
         IRepository<CustomFieldDefinition>? customFieldRepo = null,
-        ICommsEligibilityPublisher? eligibilityPublisher = null)
+        ICommsEligibilityPublisher? eligibilityPublisher = null,
+        Features.Queue.Services.IQueueNotificationDispatcher? notificationDispatcher = null)
     {
         _patientRepo = patientRepo;
         _unitOfWork = unitOfWork;
@@ -113,6 +115,7 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
         _settingsRepo = settingsRepo;
         _customFieldRepo = customFieldRepo;
         _eligibilityPublisher = eligibilityPublisher;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     private static IPatientCodeGenerator ResolveFallbackCodeGenerator(
@@ -605,6 +608,11 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
                 };
 
                 await _queueRepo.AddAsync(queueItem, ct);
+
+                if (_notificationDispatcher != null)
+                {
+                    await _notificationDispatcher.DispatchTicketIssuedAlertAsync(queueItem, ct);
+                }
 
                 if (_eligibilityPublisher != null && patient.CloudPatientId is { } cloudId && cloudId != Guid.Empty)
                 {

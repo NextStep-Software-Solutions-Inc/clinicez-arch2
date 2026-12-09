@@ -35,6 +35,78 @@ public sealed class QueueNotificationDispatcher : IQueueNotificationDispatcher
         _logger = logger;
     }
 
+    public async Task DispatchTicketIssuedAlertAsync(QueueItem item, CancellationToken ct)
+    {
+        if (IsSilentDirectVisit(item))
+        {
+            return;
+        }
+
+        var aheadInLine = await CountAheadInLineAsync(item, ct);
+        await DispatchTicketIssuedAlertAsync(item, aheadInLine, ct);
+    }
+
+    public async Task DispatchTicketIssuedAlertAsync(QueueItem item, int aheadInLine, CancellationToken ct)
+    {
+        if (IsSilentDirectVisit(item))
+        {
+            return;
+        }
+
+        var settings = await LoadSettingsAsync(item.ClinicId, ct);
+        if (settings != null && !settings.EnableQueuePushNotifications)
+        {
+            _logger.LogInformation(
+                "Queue push notifications disabled for clinic {ClinicId}. Suppressing {AlertKind} alert for ticket {QueueNumber}.",
+                item.ClinicId, QueueAlertKinds.TicketIssued, item.QueueNumber);
+            return;
+        }
+
+        var syncPatientId = await ResolveCloudPatientIdAsync(item, ct);
+        if (!syncPatientId.HasValue)
+        {
+            _logger.LogInformation(
+                "Ticket {QueueNumber} patient {PatientId} is not linked to mobile app account. Skipping push notification.",
+                item.QueueNumber, item.PatientId);
+            return;
+        }
+
+        int effectiveAhead = Math.Max(0, aheadInLine);
+        int threshold = Math.Clamp(settings?.QueuePushNotificationThreshold ?? 2, 1, 5);
+
+        string message;
+        if (effectiveAhead == 0)
+        {
+            message = $"You are checked in with ticket {item.QueueNumber}. You are next in line! Please stay nearby.";
+        }
+        else if (effectiveAhead <= threshold)
+        {
+            message = $"You are checked in with ticket {item.QueueNumber}. You are {effectiveAhead} patient{(effectiveAhead == 1 ? "" : "s")} away in line. Please be ready.";
+        }
+        else
+        {
+            message = $"You are checked in with ticket {item.QueueNumber}. There {(effectiveAhead == 1 ? "is" : "are")} {effectiveAhead} patient{(effectiveAhead == 1 ? "" : "s")} ahead of you.";
+        }
+
+        EnqueueAlert(
+            item,
+            syncPatientId.Value,
+            QueueAlertKinds.TicketIssued,
+            message,
+            item.DoctorName,
+            item.RoomOrStation,
+            effectiveAhead);
+
+        if (effectiveAhead <= threshold)
+        {
+            item.ApproachingNotificationSent = true;
+        }
+
+        _logger.LogInformation(
+            "Enqueued {AlertKind} push alert for ticket {QueueNumber} (ahead: {AheadInLine}) to patient {CloudPatientId}.",
+            QueueAlertKinds.TicketIssued, item.QueueNumber, effectiveAhead, syncPatientId.Value);
+    }
+
     public async Task DispatchCalledAlertAsync(QueueItem item, string? doctorName, string? roomOrStation, CancellationToken ct)
     {
         if (item.CalledNotificationSent)
@@ -108,8 +180,7 @@ public sealed class QueueNotificationDispatcher : IQueueNotificationDispatcher
 
     public async Task EvaluateAndDispatchApproachingAlertsAsync(Guid clinicId, DateOnly queueDate, CancellationToken ct)
     {
-        var settings = await _settingsRepository.Query(s => s.ClinicId == clinicId)
-            .FirstOrDefaultAsync(ct);
+        var settings = await LoadSettingsAsync(clinicId, ct);
 
         if (settings != null && !settings.EnableQueuePushNotifications)
         {
@@ -120,10 +191,12 @@ public sealed class QueueNotificationDispatcher : IQueueNotificationDispatcher
         threshold = Math.Clamp(threshold, 1, 5);
 
         var waitingCandidates = await _queueRepository.Query(q =>
+            !q.IsDeleted &&
             q.ClinicId == clinicId &&
             q.QueueDate == queueDate &&
             !q.IsDirectVisit &&
-            (q.Status == QueueStatus.Waiting || q.Status == QueueStatus.Triaged))
+            (q.Status == QueueStatus.Waiting || q.Status == QueueStatus.Triaged),
+            ignoreQueryFilters: true)
             .OrderByDescending(q => q.Priority)
             .ThenBy(q => q.SequenceNumber)
             .ToListAsync(ct);
@@ -140,8 +213,8 @@ public sealed class QueueNotificationDispatcher : IQueueNotificationDispatcher
 
             if (aheadInLine <= threshold && !ticket.ApproachingNotificationSent)
             {
-                var syncPatientId = await ResolveSyncPatientIdAsync(ticket, ct);
-                if (!syncPatientId.HasValue || syncPatientId.Value == Guid.Empty)
+                var syncPatientId = await ResolveCloudPatientIdAsync(ticket, ct);
+                if (!syncPatientId.HasValue)
                 {
                     continue;
                 }
@@ -167,13 +240,12 @@ public sealed class QueueNotificationDispatcher : IQueueNotificationDispatcher
         int? aheadInLine,
         CancellationToken ct)
     {
-        if (item.IsDirectVisit)
+        if (IsSilentDirectVisit(item))
         {
             return false;
         }
 
-        var settings = await _settingsRepository.Query(s => s.ClinicId == item.ClinicId)
-            .FirstOrDefaultAsync(ct);
+        var settings = await LoadSettingsAsync(item.ClinicId, ct);
 
         if (settings != null && !settings.EnableQueuePushNotifications)
         {
@@ -181,8 +253,8 @@ public sealed class QueueNotificationDispatcher : IQueueNotificationDispatcher
             return false;
         }
 
-        var syncPatientId = await ResolveSyncPatientIdAsync(item, ct);
-        if (!syncPatientId.HasValue || syncPatientId.Value == Guid.Empty)
+        var syncPatientId = await ResolveCloudPatientIdAsync(item, ct);
+        if (!syncPatientId.HasValue)
         {
             _logger.LogInformation("Ticket {QueueNumber} patient {PatientId} is not linked to mobile app account. Skipping push notification.", item.QueueNumber, item.PatientId);
             return false;
@@ -193,12 +265,21 @@ public sealed class QueueNotificationDispatcher : IQueueNotificationDispatcher
         return true;
     }
 
-    private async Task<Guid?> ResolveSyncPatientIdAsync(QueueItem item, CancellationToken ct)
+    private static bool IsSilentDirectVisit(QueueItem item) =>
+        item.IsDirectVisit || item.QueueNumber.StartsWith("DV-", StringComparison.OrdinalIgnoreCase);
+
+    private Task<FacilitySettings?> LoadSettingsAsync(Guid clinicId, CancellationToken ct) =>
+        _settingsRepository.Query(s => !s.IsDeleted && s.ClinicId == clinicId, ignoreQueryFilters: true)
+            .FirstOrDefaultAsync(ct);
+
+    private async Task<Guid?> ResolveCloudPatientIdAsync(QueueItem item, CancellationToken ct)
     {
         var syncPatientId = item.CloudPatientId;
         if (!syncPatientId.HasValue || syncPatientId.Value == Guid.Empty)
         {
-            syncPatientId = await _patientRepository.Query(p => p.Id == item.PatientId && p.ClinicId == item.ClinicId)
+            syncPatientId = await _patientRepository.Query(
+                    p => !p.IsDeleted && p.Id == item.PatientId && p.ClinicId == item.ClinicId,
+                    ignoreQueryFilters: true)
                 .Select(p => p.CloudPatientId)
                 .FirstOrDefaultAsync(ct);
 
@@ -208,8 +289,23 @@ public sealed class QueueNotificationDispatcher : IQueueNotificationDispatcher
             }
         }
 
-        return syncPatientId;
+        return syncPatientId.HasValue && syncPatientId.Value != Guid.Empty ? syncPatientId : null;
     }
+
+    private Task<int> CountAheadInLineAsync(QueueItem item, CancellationToken ct) =>
+        _queueRepository.Query(q =>
+                !q.IsDeleted &&
+                q.ClinicId == item.ClinicId &&
+                q.QueueDate == item.QueueDate &&
+                !q.IsDirectVisit &&
+                q.Id != item.Id &&
+                (q.Status == QueueStatus.Waiting || q.Status == QueueStatus.Triaged) &&
+                (q.Priority > item.Priority ||
+                 (q.Priority == item.Priority &&
+                  (q.SequenceNumber < item.SequenceNumber ||
+                   (q.SequenceNumber == item.SequenceNumber && q.CheckInTime < item.CheckInTime)))),
+                ignoreQueryFilters: true)
+            .CountAsync(ct);
 
     private void EnqueueAlert(
         QueueItem item,

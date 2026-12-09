@@ -93,6 +93,7 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
     private readonly ClinicRecipientResolver _recipient;
     private readonly ILogger<PatientShareSnapshotHandler> _logger;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly ClinicEz.Clinic.Application.Features.Queue.Services.IQueueNotificationDispatcher? _queueNotificationDispatcher;
     private readonly IWorkspaceProfileProvider? _workspaceProfiles;
 
     public PatientShareSnapshotHandler(
@@ -100,12 +101,14 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
         ClinicRecipientResolver recipient,
         ILogger<PatientShareSnapshotHandler> logger,
         ICommsEligibilityPublisher? eligibilityPublisher = null,
+        ClinicEz.Clinic.Application.Features.Queue.Services.IQueueNotificationDispatcher? queueNotificationDispatcher = null,
         IWorkspaceProfileProvider? workspaceProfiles = null)
     {
         _dbContext = dbContext;
         _recipient = recipient;
         _logger = logger;
         _eligibilityPublisher = eligibilityPublisher;
+        _queueNotificationDispatcher = queueNotificationDispatcher;
         _workspaceProfiles = workspaceProfiles;
     }
 
@@ -286,11 +289,16 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
 
             await ClinicConcurrencyGate.ExecuteAsync(queueGateKey, async () =>
             {
-                var (queueItem, reusedExisting) = await QueuePatientAsync(clinic, patient, import, message.PatientId, today, now, ct);
+                var (queueItem, isNewlyMinted) = await QueuePatientAsync(clinic, patient, import, message.PatientId, today, now, ct);
                 import.QueueItemId = queueItem.Id;
                 import.QueueNumber = queueItem.QueueNumber;
 
-                if (_eligibilityPublisher != null && (!reusedExisting || (wasUnlinked && queueItem.PatientId != patient.Id)))
+                if (isNewlyMinted && _queueNotificationDispatcher != null)
+                {
+                    await _queueNotificationDispatcher.DispatchTicketIssuedAlertAsync(queueItem, ct);
+                }
+
+                if (_eligibilityPublisher != null && (isNewlyMinted || (wasUnlinked && queueItem.PatientId != patient.Id)))
                 {
                     await _eligibilityPublisher.EnqueueGrantAsync(
                         clinic.TenantId,
@@ -1812,7 +1820,7 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
         return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
     }
 
-    private async Task<(QueueItem QueueItem, bool Reused)> QueuePatientAsync(
+    private async Task<(QueueItem QueueItem, bool IsNewlyMinted)> QueuePatientAsync(
         FacilitySettings clinic,
         Patient patient,
         ShareImport import,
@@ -1835,7 +1843,7 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
             _logger.LogInformation(
                 "[ClinicEz.Clinic] Share import {ImportId} reusing existing active queue ticket {QueueNumber} ({QueueItemId}) for patient {PatientId}.",
                 import.Id, existingActive.QueueNumber, existingActive.Id, patient.Id);
-            return (existingActive, true);
+            return (existingActive, false);
         }
 
         var (sequence, queueNumber) = await QueueSeriesHelper.GetNextQueueSequenceAsync(
@@ -1866,7 +1874,7 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
         };
 
         await _dbContext.QueueItems.AddAsync(queueItem, ct);
-        return (queueItem, false);
+        return (queueItem, true);
     }
 
     private static string DisplayName(Patient patient)

@@ -70,6 +70,7 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
     private readonly IRepository<Patient>? _patientRepository;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
     private readonly IInteropPublisher? _publisher;
+    private readonly Features.Queue.Services.IQueueNotificationDispatcher? _notificationDispatcher;
 
     public CheckInPatientCommandHandler(
         IRepository<QueueItem> queueRepository,
@@ -84,7 +85,8 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
         IRepository<FacilitySettings>? settingsRepository = null,
         IRepository<Patient>? patientRepository = null,
         ICommsEligibilityPublisher? eligibilityPublisher = null,
-        IInteropPublisher? publisher = null)
+        IInteropPublisher? publisher = null,
+        Features.Queue.Services.IQueueNotificationDispatcher? notificationDispatcher = null)
     {
         _queueRepository = queueRepository;
         _appointmentRepository = appointmentRepository;
@@ -99,6 +101,7 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
         _patientRepository = patientRepository;
         _eligibilityPublisher = eligibilityPublisher;
         _publisher = publisher;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     public async Task<QueueItemDto> Handle(CheckInPatientCommand request, CancellationToken cancellationToken)
@@ -292,6 +295,11 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
         };
 
         await _queueRepository.AddAsync(queueItem, cancellationToken);
+
+        if (_notificationDispatcher != null)
+        {
+            await _notificationDispatcher.DispatchTicketIssuedAlertAsync(queueItem, cancellationToken);
+        }
 
         // Notify the patient app through the interop outbox, committed together with the check-in. A clinic that has
         // not been provisioned yet has no identity to announce, so there is nothing to notify.
