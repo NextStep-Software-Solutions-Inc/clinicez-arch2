@@ -20,6 +20,7 @@ import {
   resolveProfileEmail,
   syncPatientProfileToClerk,
 } from '../../services/profile/clerkProfileSync';
+import { readScopedWebAvatarCache } from '../../services/profile/avatarCache';
 import { db } from '@db/index';
 import { patients } from '@db/schema/patients';
 import {
@@ -96,13 +97,8 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
   }, [patientRecord, user]);
 
   useEffect(() => {
-    try {
-      const cached = window.localStorage.getItem('patient_avatar_local');
-      setLocalAvatarUri(cached || null);
-    } catch {
-      // Ignore storage errors
-    }
-  }, [user?.imageUrl]);
+    setLocalAvatarUri(readScopedWebAvatarCache(internalPatientId));
+  }, [internalPatientId, patientRecord?.avatarUrl, user?.imageUrl]);
 
   const rawAvatarUrl = resolveProfileAvatar(patientRecord?.avatarUrl, localAvatarUri, user?.imageUrl);
   const avatarUrl = useResolvedAvatarUri(rawAvatarUrl, getToken);

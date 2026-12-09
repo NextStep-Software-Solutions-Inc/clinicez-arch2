@@ -1,4 +1,5 @@
 import { api, ApiError } from './apiClient';
+import { appendFilePart, type UploadFile } from './multipart';
 import type { SyncWireStatus } from './wireEnums';
 
 // ── Base types mirroring PatientApp.Application.Common.DTOs.PatientDtos ──────
@@ -353,6 +354,31 @@ export async function updatePatientDemographics(
         bloodType: toBackendBloodType(payload.bloodType),
     };
     return api.put<void>(getToken, `/patients/${patientId}/demographics`, backendPayload);
+}
+
+/**
+ * Uploads and envelope-encrypts the patient's profile avatar on `patient-api`.
+ * Returns the updated `PatientSummary` whose `avatarUrl` is the versioned
+ * stream path (`/api/v1/patients/{id}/avatar?v={hash12}`).
+ */
+export async function uploadPatientAvatar(
+    getToken: () => Promise<string | null>,
+    patientId: string,
+    file: UploadFile,
+): Promise<PatientSummary> {
+    const form = new FormData();
+    await appendFilePart(form, 'file', file);
+    return api.postForm<PatientSummary>(getToken, `/patients/${patientId}/avatar`, form);
+}
+
+/**
+ * Removes the patient's profile avatar on `patient-api`.
+ */
+export async function deletePatientAvatar(
+    getToken: () => Promise<string | null>,
+    patientId: string,
+): Promise<PatientSummary> {
+    return api.delete<PatientSummary>(getToken, `/patients/${patientId}/avatar`);
 }
 
 // ── NCD Questionnaire (PhilHealth Yakap) ──────────────────────────────────────

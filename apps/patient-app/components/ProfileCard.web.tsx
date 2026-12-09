@@ -16,6 +16,13 @@ import {
   resolveProfileEmail,
   syncPatientProfileToClerk,
 } from '../services/profile/clerkProfileSync';
+import {
+  inferAvatarUploadFile,
+  readScopedWebAvatarCache,
+  uploadAndPersistPatientAvatar,
+  writeScopedWebAvatarCache,
+} from '../services/profile/patientAvatarService';
+import { ApiError } from '../services/api/apiClient';
 import { db } from '@db/index';
 import { patients } from '@db/schema/patients';
 import { eq } from 'drizzle-orm';
@@ -32,7 +39,10 @@ export default function ProfileCardWeb() {
   } | null>(null);
 
   const reloadPatient = useCallback(async () => {
-    if (!internalPatientId) return;
+    if (!internalPatientId) {
+      setPatientRecord(null);
+      return;
+    }
     try {
       const p = await db.query.patients.findFirst({
         where: eq(patients.id, internalPatientId),
@@ -60,22 +70,15 @@ export default function ProfileCardWeb() {
     }
   }, [patientRecord, user]);
 
-  // Locally cached URI — shown immediately before Clerk image loads
+  // Locally cached URI scoped per patient — fallback before server image loads
   const [localUri, setLocalUri] = useState<string | null>(null);
   // Temporary optimistic preview while uploading
   const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
-    try {
-      const cached = window.localStorage.getItem('patient_avatar_local');
-      if (cached) {
-        setLocalUri(cached);
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
+    setLocalUri(readScopedWebAvatarCache(internalPatientId));
+  }, [internalPatientId]);
 
   const rawAvatarSource =
     previewUri ??
@@ -98,7 +101,7 @@ export default function ProfileCardWeb() {
   }, [avatarSource]);
 
   const handlePickImage = useCallback(async () => {
-    if (!user) {
+    if (!user || !internalPatientId) {
       dialog.alert('Sign In Required', 'Please sign in again to update your profile photo.', [{ text: 'OK' }]);
       return;
     }
@@ -114,43 +117,59 @@ export default function ProfileCardWeb() {
 
     const asset = result.assets[0];
     const pickedUri = asset.uri;
+    const uploadFile = inferAvatarUploadFile({
+      uri: pickedUri,
+      fileName: asset.fileName,
+      mimeType: asset.mimeType,
+    });
 
     // Immediate optimistic preview
     setPreviewUri(pickedUri);
     setUploading(true);
 
     try {
-      // 1. Persist in localStorage for fast display next session
-      try {
-        window.localStorage.setItem('patient_avatar_local', pickedUri);
-        setLocalUri(pickedUri);
-      } catch {
-        // Ignore quota errors
-      }
+      await uploadAndPersistPatientAvatar({
+        getToken,
+        patientId: internalPatientId,
+        uploadFile,
+        clerkUser: user,
+        onAfterPersist: async (updated) => {
+          writeScopedWebAvatarCache(internalPatientId, pickedUri);
+          // Set in-memory localUri unconditionally even if localStorage quota is exceeded
+          setLocalUri(pickedUri);
 
-      // 2. Upload to Clerk
-      let fileToUpload: any = (asset as any).file;
-      if (!fileToUpload) {
-        const response = await fetch(pickedUri);
-        fileToUpload = await response.blob();
-      }
+          setPatientRecord((prev) => ({
+            firstName: prev?.firstName ?? updated.firstName,
+            lastName: prev?.lastName ?? updated.lastName,
+            email: prev?.email ?? updated.email,
+            avatarUrl: updated.avatarUrl,
+          }));
+          await reloadPatient();
+          setPreviewUri(null);
+        },
+        resolveClerkFile: async () => {
+          const assetFile = (asset as { file?: File | Blob }).file;
+          if (assetFile) return assetFile;
+          const response = await fetch(pickedUri);
+          return response.blob();
+        },
+      });
 
-      await user?.setProfileImage({ file: fileToUpload });
       dialog.alert('Success', 'Your profile photo has been updated.', [{ text: 'OK' }]);
-
-      // Clear temp preview — Clerk's imageUrl will update via useUser re-render
-      setPreviewUri(null);
     } catch (err) {
       console.warn('Avatar upload failed:', err);
-      dialog.alert(
-        'Upload Failed',
-        'Could not update photo with the server. Please try again.',
-        [{ text: 'OK' }],
-      );
+      setPreviewUri(null);
+      const message =
+        err instanceof ApiError
+          ? err.firstMessage
+          : err instanceof Error && err.message
+            ? err.message
+            : 'Could not update photo with the server. Please try again.';
+      dialog.alert('Upload Failed', message, [{ text: 'OK' }]);
     } finally {
       setUploading(false);
     }
-  }, [user]);
+  }, [getToken, internalPatientId, reloadPatient, user]);
 
   return (
     <View

@@ -47,17 +47,10 @@ public sealed class GetPatientByClerkIdQueryHandler : IRequestHandler<GetPatient
             }
         }
 
-        return patient is null ? null : new PatientSummaryDto(
-            patient.Id,
-            patient.FirstName, patient.MiddleName, patient.LastName, patient.Suffix,
-            patient.Sex?.ToString(), patient.DateOfBirth, patient.PlaceOfBirth,
-            patient.BloodType?.ToString(), patient.CivilStatus?.ToString(),
-            patient.Nationality, patient.Ethnicity, patient.Religion, patient.PrimaryLanguage,
-            patient.EducationLevel?.ToString(),
-            patient.Mobile, patient.AltPhone, patient.Email, patient.MessengerHandle,
-            PatientAvatarUrlResolver.Resolve(patient),
-            patient.ConsentToShareInfo,
-            patient.ClinicEzId,
-            reclaimedNow || string.Equals(patient.UpdatedBy, "System:ClerkEmailReclaim", StringComparison.Ordinal));
+        return patient is null
+            ? null
+            : PatientSummaryMapper.ToDto(
+                patient,
+                reclaimedNow || string.Equals(patient.UpdatedBy, "System:ClerkEmailReclaim", StringComparison.Ordinal));
     }
 }
