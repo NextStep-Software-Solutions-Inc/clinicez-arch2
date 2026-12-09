@@ -81,10 +81,16 @@ public sealed class LabResultReviewedInteropHandler : IInteropHandler<LabResultR
         }
 
         if (payload.State != VerificationState.Unverified)
+        {
+            var (kind, documentId) = report is not null
+                ? ("labResult", report.Id)
+                : ("labRequest", slip.Id);
+
             await _notifier.NotifyAsync(
                 patientId, NotificationType.LabResult,
                 payload.State == VerificationState.Verified ? "Lab result reviewed" : "Lab result not accepted",
-                Body(payload), "labResult", report?.ReportId ?? payload.RequisitionId, ct);
+                Body(payload), kind, documentId, ct);
+        }
 
         await _unitOfWork.SaveChangesAsync(ct);
     }

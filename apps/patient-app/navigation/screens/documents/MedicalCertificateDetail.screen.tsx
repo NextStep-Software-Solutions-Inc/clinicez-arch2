@@ -21,7 +21,7 @@ import QrCodeView from 'components/sharing/QrCodeView';
 import ProfileReadOnlyField from 'components/profile/ProfileReadOnlyField';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { usePatientId } from 'hooks/usePatientId';
-import { useDocumentsPull, useLocalQuery } from 'hooks/useDocuments';
+import { useDocumentsPull, useLocalQuery, useSyncIfMissing } from 'hooks/useDocuments';
 import {
   buildClinicDocumentFilename,
   buildClinicDocumentPdfUrl,
@@ -68,8 +68,9 @@ export default function MedicalCertificateDetailScreen({ route }: Props) {
     : null;
   const pdfFileName = buildClinicDocumentFilename('medical-certificates', certificate?.certificateNumber ?? id);
   const pdfActions = useDocumentPdfActions(pdfUrl, pdfFileName, getToken);
+  const resolving = useSyncIfMissing(loaded, certificate !== null, id);
 
-  if (!loaded) {
+  if (!loaded || resolving) {
     return (
       <DetailScreenScaffold headerTitle="Medical Certificate" alwaysShowHeaderTitle maxWidth={isDesktop ? 1040 : 760}>
         <SkeletonCard />

@@ -21,7 +21,7 @@ import QrCodeView from 'components/sharing/QrCodeView';
 import ProfileReadOnlyField from 'components/profile/ProfileReadOnlyField';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { usePatientId } from 'hooks/usePatientId';
-import { useDocumentsPull, useLocalQuery } from 'hooks/useDocuments';
+import { useDocumentsPull, useLocalQuery, useSyncIfMissing } from 'hooks/useDocuments';
 import {
   buildClinicDocumentFilename,
   buildClinicDocumentPdfUrl,
@@ -53,15 +53,15 @@ export default function ReferralLetterDetailScreen({ route }: Props) {
 
   const { data: referral, loaded } = useLocalQuery<InboxReferralLetter | null>(
     async () => {
-      const rows = await db
+      const [row] = await db
         .select()
         .from(inboxReferralLetters)
         .where(eq(inboxReferralLetters.id, id))
         .limit(1);
-      return rows[0] ?? null;
+      return row && row.patientId === patientId ? row : null;
     },
     null,
-    [id],
+    [id, patientId],
   );
 
   const pdfUrl =
@@ -70,8 +70,9 @@ export default function ReferralLetterDetailScreen({ route }: Props) {
       : null;
   const pdfFileName = buildClinicDocumentFilename('referral-letters', referral?.referralNumber);
   const pdfActions = useDocumentPdfActions(pdfUrl, pdfFileName, getToken);
+  const resolving = useSyncIfMissing(loaded, referral !== null, id);
 
-  if (loaded && !referral) {
+  if (loaded && !resolving && !referral) {
     return (
       <DetailScreenScaffold headerTitle="Referral letter" refreshing={refreshing} onRefresh={() => void refresh()}>
         <EmptyState

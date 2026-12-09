@@ -145,7 +145,7 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
             await _notifier.NotifyAsync(
                 payload.PatientId, NotificationType.LabResult, "New lab request",
                 $"{body.OrderingFacilityName} issued a lab request: {slip.Title}.",
-                "labRequest", body.RequisitionId, ct);
+                "labRequest", slip.Id, ct);
 
         return true;
     }
@@ -280,7 +280,7 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
             await _notifier.NotifyAsync(
                 payload.PatientId, NotificationType.System, "New prescription",
                 $"{body.PrescriberDoctor.DoctorName} of {body.OrderingFacilityName} issued prescription {body.PrescriptionNumber}.",
-                "prescription", body.PrescriptionId, ct);
+                "prescription", rx.Id, ct);
 
         return true;
     }
@@ -360,7 +360,7 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
                 await _notifier.NotifyAsync(
                     payload.PatientId, NotificationType.LabResult, "Lab result available",
                     $"{report.LaboratoryName} released your result: {report.Title}.",
-                    "labResult", body.ReportId, ct);
+                    "labResult", report.Id, ct);
 
             return true;
         }
@@ -415,7 +415,7 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
             await _notifier.NotifyAsync(
                 payload.PatientId, NotificationType.LabResult, "Lab result available",
                 $"{externalReport.LaboratoryName} released your result: {externalReport.Title}.",
-                "labResult", externalReport.ReportId, ct);
+                "labResult", externalReport.Id, ct);
 
         return true;
     }
@@ -560,7 +560,7 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
             await _notifier.NotifyAsync(
                 payload.PatientId, NotificationType.System, "Medical certificate issued",
                 $"{body.DoctorName} of {body.IssuerName} issued a medical certificate.",
-                "medicalCertificate", body.CertificateId, ct);
+                "medicalCertificate", certificate.Id, ct);
 
         return true;
     }
@@ -615,7 +615,7 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
             await _notifier.NotifyAsync(
                 payload.PatientId, NotificationType.System, "Referral letter issued",
                 $"{body.ReferringDoctorName} of {body.IssuerName} issued a referral letter to {body.ReferredToFacility}.",
-                "referralLetter", body.ReferralId, ct);
+                "referralLetter", referral.Id, ct);
 
         return true;
     }
@@ -648,7 +648,7 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
             await _notifier.NotifyAsync(
                 payload.PatientId, NotificationType.System, "Prescription dispensed",
                 $"{body.PharmacyFacilityName} dispensed your prescription{ReceiptSuffix(body.ReceiptNumber)}.",
-                "prescription", body.PrescriptionId, ct);
+                "prescription", rx.Id, ct);
 
         return true;
     }
