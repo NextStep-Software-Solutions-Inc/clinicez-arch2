@@ -158,6 +158,7 @@ export interface ChartLayoutProps {
   onClose: () => void;
   onRefreshChart?: () => void | Promise<void>;
   onEditDemographics: () => void;
+  onUnlinkCloudAccount?: () => void;
 
   // In-modal quick layout switcher
   currentLayout: ChartLayoutMode;
@@ -208,6 +209,7 @@ export interface PatientChartModalProps {
   onRefreshChart?: () => void | Promise<void>;
   onPatientUpdated?: (updated: ClinicPatient) => void;
   onPressEdit?: () => void;
+  onPressUnlinkCloudAccount?: () => void;
   /** Override layout mode; falls back to clinic setting or 'modal' */
   preferredLayout?: ChartLayoutMode;
   availableTabs?: TabOption<ChartTab>[];

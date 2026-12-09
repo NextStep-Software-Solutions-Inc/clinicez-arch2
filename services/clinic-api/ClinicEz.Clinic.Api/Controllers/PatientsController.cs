@@ -311,6 +311,18 @@ public sealed class PatientsController : ControllerBase
         return Ok(ApiResponse<MergeClinicPatientsResultDto>.Success(result, "Duplicate patient chart(s) merged successfully."));
     }
 
+    /// <summary>Unlinks a ClinicEZ mobile account from a patient chart (elevated permission, audit-logged, revokes comms eligibility).</summary>
+    [HttpPost("{id:guid}/unlink-cloud-account")]
+    [HasPermission(ClinicPermissions.PatientsUnlinkCloudAccount)]
+    public async Task<ActionResult<ApiResponse<ClinicPatientDto>>> UnlinkCloudAccount(
+        Guid id,
+        [FromBody] UnlinkClinicPatientCloudAccountBody body,
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new UnlinkClinicPatientCloudAccountCommand(id, body.Reason), ct);
+        return Ok(ApiResponse<ClinicPatientDto>.Success(result, "ClinicEZ mobile account unlinked from patient chart."));
+    }
+
     [HttpPut("{id:guid}")]
     [HasPermission(ClinicPermissions.PatientsWrite)]
     public async Task<ActionResult<ApiResponse<ClinicPatientDto>>> UpdatePatient(
@@ -901,6 +913,7 @@ public sealed record VerifyClinicPatientBody(
     string? RejectionReason = null,
     Guid? AttachToExistingPatientId = null);
 public sealed record ArchiveClinicPatientBody(string Reason);
+public sealed record UnlinkClinicPatientCloudAccountBody(string Reason);
 public sealed record MergeClinicPatientsBody(
     System.Collections.Generic.IReadOnlyList<Guid> SourcePatientIds,
     string? Notes = null);

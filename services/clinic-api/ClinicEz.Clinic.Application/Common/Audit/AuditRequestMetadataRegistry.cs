@@ -340,6 +340,8 @@ public static class AuditRequestMetadataRegistry
                 return (ClinicAuditCategories.Patient, "patient.problem.status_updated", ClinicAuditSeverities.Routine, "PatientProblem", "Updated problem lifecycle status (Active/Resolved)");
             case "GetPatientChartQuery":
                 return (ClinicAuditCategories.Patient, "patient.chart.viewed", ClinicAuditSeverities.Routine, "Patient", "Clinician viewed comprehensive patient medical chart");
+            case "UnlinkClinicPatientCloudAccountCommand":
+                return (ClinicAuditCategories.Patient, "patient.cloud_account.unlinked", ClinicAuditSeverities.Urgent, "Patient", "Unlinked ClinicEZ mobile account from patient chart");
 
             // Appointments & Queue
             case "CreateAppointmentCommand":

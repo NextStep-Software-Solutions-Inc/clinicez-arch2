@@ -82,6 +82,7 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
     onClose,
     onRefreshChart,
     onEditDemographics,
+    onUnlinkCloudAccount,
     currentLayout,
     onSwitchLayout,
     loadingChart,
@@ -423,6 +424,18 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                 <ChartLayoutSwitcher
                   currentLayout={currentLayout}
                   onSwitchLayout={onSwitchLayout}
+                />
+              ) : null}
+
+              {onUnlinkCloudAccount ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon="unlink"
+                  iconOnly
+                  tooltip="Unlink mobile account"
+                  accessibilityLabel="Unlink Mobile Account"
+                  onPress={onUnlinkCloudAccount}
                 />
               ) : null}
 

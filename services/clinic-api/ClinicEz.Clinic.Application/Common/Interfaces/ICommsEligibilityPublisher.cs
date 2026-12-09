@@ -46,6 +46,15 @@ public interface ICommsEligibilityPublisher
         Guid clinicPatientId,
         Guid cloudPatientId,
         CancellationToken ct = default);
+
+    Task RevokeAllEligibilityForPatientAsync(
+        string? tenantId,
+        Guid clinicId,
+        Guid clinicPatientId,
+        Guid cloudPatientId,
+        string reason,
+        DateTime revokedAtUtc,
+        CancellationToken ct = default);
 }
 
 /// <summary>
@@ -137,6 +146,36 @@ public static class CommsEligibilityOutboxHelper
             Version: version);
 
         publisher.Enqueue(InteropTypes.CommsEligibilityRevoked, from, to, correlationId: grantId, payload);
+    }
+
+    public static void EnqueueRevokeAll(
+        IInteropPublisher publisher,
+        string tenantId,
+        Guid clinicId,
+        Guid cloudPatientId,
+        string reason,
+        DateTime revokedAtUtc,
+        int version)
+    {
+        if (string.IsNullOrWhiteSpace(tenantId) || clinicId == Guid.Empty || cloudPatientId == Guid.Empty)
+        {
+            return;
+        }
+
+        var facilityId = clinicId.ToString();
+        var correlationId = Guid.NewGuid();
+        var from = Party.ForFacility(tenantId, facilityId, FacilityType.Clinic);
+        var to = Party.ForFacility(tenantId, facilityId, FacilityType.Clinic, service: InteropServices.Comms);
+        var payload = new CommsEligibilityRevokedPayload(
+            GrantId: Guid.Empty,
+            TenantId: tenantId,
+            FacilityId: facilityId,
+            PatientId: cloudPatientId,
+            Reason: reason,
+            RevokedAtUtc: revokedAtUtc,
+            Version: version);
+
+        publisher.Enqueue(InteropTypes.CommsEligibilityRevoked, from, to, correlationId: correlationId, payload);
     }
 
     public static async Task<Guid?> ResolveCloudPatientIdAsync(

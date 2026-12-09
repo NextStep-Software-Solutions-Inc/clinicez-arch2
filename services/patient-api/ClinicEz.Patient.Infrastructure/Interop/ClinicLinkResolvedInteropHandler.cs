@@ -48,16 +48,28 @@ public sealed class ClinicLinkResolvedInteropHandler : IInteropHandler<ClinicLin
         var now = DateTime.UtcNow;
 
         var membership = await _dbContext.ClinicMemberships
-            .FirstOrDefaultAsync(m => !m.IsDeleted && m.PatientId == message.PatientId && m.ClinicId == message.ClinicId, ct);
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(m => m.PatientId == message.PatientId && m.ClinicId == message.ClinicId, ct);
 
         var transitionedToActive = false;
 
         if (membership is not null)
         {
-            transitionedToActive = isApproved && membership.Status != ClinicMembershipStatus.Active;
-            membership.Status = isApproved ? ClinicMembershipStatus.Active : ClinicMembershipStatus.Rejected;
-            membership.UpdatedAt = now;
-            membership.UpdatedBy = "System:ClinicLinkResolved";
+            var wasActive = !membership.IsDeleted && membership.Status == ClinicMembershipStatus.Active;
+            if (isApproved && membership.IsDeleted)
+            {
+                membership.IsDeleted = false;
+                membership.DeletedAt = null;
+                membership.DeletedBy = null;
+            }
+
+            if (!membership.IsDeleted)
+            {
+                transitionedToActive = isApproved && !wasActive;
+                membership.Status = isApproved ? ClinicMembershipStatus.Active : ClinicMembershipStatus.Rejected;
+                membership.UpdatedAt = now;
+                membership.UpdatedBy = "System:ClinicLinkResolved";
+            }
         }
         else if (isApproved)
         {

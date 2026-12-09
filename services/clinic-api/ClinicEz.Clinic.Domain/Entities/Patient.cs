@@ -99,6 +99,15 @@ public class Patient : ClinicScopedEntity
         }
     }
 
+    public void UnlinkCloudAccount()
+    {
+        CloudPatientId = null;
+        ClinicEzId = null;
+        ShareGrantId = null;
+        ShareGrantScopes = SharingScopes.None;
+        ShareGrantExpiresAt = null;
+    }
+
     public PatientYakapEnlistment? GetActiveYakapEnlistment(DateTime? asOf = null)
     {
         var targetDate = DateOnly.FromDateTime(asOf ?? DateTime.UtcNow);

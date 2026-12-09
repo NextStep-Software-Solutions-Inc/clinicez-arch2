@@ -251,6 +251,7 @@ public static class DependencyInjection
             .Handle<PractitionerVerificationRevokedPayload, PractitionerVerificationRevokedInteropHandler>(InteropTypes.PractitionerVerificationRevoked)
             .Handle<ClinicRecordVerifiedEvent, ClinicRecordVerifiedInteropHandler>(InteropTypes.ClinicRecordVerified)
             .Handle<ClinicLinkResolvedPayload, ClinicLinkResolvedInteropHandler>(InteropTypes.ClinicLinkResolved)
+            .Handle<ClinicPatientCloudUnlinkedPayload, ClinicPatientCloudUnlinkedInteropHandler>(InteropTypes.ClinicPatientCloudUnlinked)
             .Handle<ClinicAppointmentUpdatedEvent, ClinicAppointmentUpdatedInteropHandler>(InteropTypes.ClinicAppointmentUpdated)
             .Handle<PatientShareRedeemPayload, PatientShareRedeemInteropHandler>(InteropTypes.PatientShareRedeem)
             .Handle<PatientDocumentIssuedPayload, PatientDocumentIssuedInteropHandler>(InteropTypes.PatientDocumentIssued)

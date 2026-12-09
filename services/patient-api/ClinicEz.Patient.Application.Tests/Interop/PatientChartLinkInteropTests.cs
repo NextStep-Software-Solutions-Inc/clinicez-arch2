@@ -132,4 +132,92 @@ public sealed class PatientChartLinkInteropTests
         var notif = await db.Notifications.SingleAsync(n => n.PatientId == patientId);
         notif.Title.Should().Contain("Linked");
     }
+
+    [Fact]
+    public async Task ClinicPatientCloudUnlinkedInteropHandler_SoftDeletesMembership_DeactivatesGrants_AndNotifiesPatient()
+    {
+        var opts = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase($"cloud-unlinked-{Guid.NewGuid()}").Options;
+        await using var db = new ApplicationDbContext(opts);
+
+        var patientId = Guid.NewGuid();
+        var clinicId = Guid.NewGuid();
+        var linkId = Guid.NewGuid();
+        var unlinkEventId = Guid.NewGuid();
+
+        db.Clinics.Add(new Clinic
+        {
+            Id = clinicId,
+            TenantId = "ustp-cdo",
+            Name = "USTP Clinic",
+            Slug = "ustp-clinic",
+            ActiveMemberCount = 2
+        });
+        db.ClinicMemberships.Add(new ClinicMembership
+        {
+            Id = linkId,
+            ClientId = Guid.NewGuid(),
+            PatientId = patientId,
+            ClinicId = clinicId,
+            Status = ClinicMembershipStatus.Active,
+            ConsentPrivacyPolicy = true,
+            ConsentTermsAndConditions = true,
+            ConsentDataSharing = true
+        });
+        db.PatientEligibilityGrants.Add(new PatientEligibilityGrant
+        {
+            GrantId = Guid.NewGuid(),
+            PatientId = patientId,
+            TenantId = "ustp-cdo",
+            FacilityId = clinicId.ToString(),
+            FacilityType = "Clinic",
+            FacilityName = "USTP Clinic",
+            ContextType = "Appointment",
+            ContextId = Guid.NewGuid().ToString(),
+            IsActive = true,
+            Version = 1
+        });
+        await db.SaveChangesAsync();
+
+        var handler = new ClinicPatientCloudUnlinkedInteropHandler(
+            db, NullLogger<ClinicPatientCloudUnlinkedInteropHandler>.Instance);
+
+        var payload = new ClinicPatientCloudUnlinkedPayload
+        {
+            UnlinkEventId = unlinkEventId,
+            PatientId = patientId,
+            ClinicEzId = "CE-USTP-9999",
+            TenantId = "ustp-cdo",
+            ClinicId = clinicId,
+            ClinicPatientId = Guid.NewGuid(),
+            Reason = "Duplicate mobile link",
+            UnlinkedByStaffName = "Admin"
+        };
+
+        var env = InteropEnvelope.Create(
+            InteropTypes.ClinicPatientCloudUnlinked,
+            Party.ForFacility("ustp-cdo", clinicId.ToString(), FacilityType.Clinic),
+            Party.ForPatient(patientId.ToString()),
+            unlinkEventId,
+            payload);
+
+        await handler.HandleAsync(payload, new InteropMessageContext(env), CancellationToken.None);
+
+        var membership = await db.ClinicMemberships.IgnoreQueryFilters().SingleAsync(m => m.Id == linkId);
+        membership.IsDeleted.Should().BeTrue();
+
+        var clinic = await db.Clinics.SingleAsync(c => c.Id == clinicId);
+        clinic.ActiveMemberCount.Should().Be(1);
+
+        var grant = await db.PatientEligibilityGrants.SingleAsync(g => g.PatientId == patientId);
+        grant.IsActive.Should().BeFalse();
+
+        var notifications = await db.Notifications.Where(n => n.PatientId == patientId).ToListAsync();
+        notifications.Should().ContainSingle(n => n.Title.Contains("Unlinked"));
+
+        // Re-delivering the same envelope must not double-decrement or duplicate the notification
+        await handler.HandleAsync(payload, new InteropMessageContext(env), CancellationToken.None);
+        (await db.Clinics.SingleAsync(c => c.Id == clinicId)).ActiveMemberCount.Should().Be(1);
+        (await db.Notifications.CountAsync(n => n.PatientId == patientId)).Should().Be(1);
+    }
 }
