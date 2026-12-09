@@ -16,7 +16,7 @@ namespace ClinicEz.Patient.Infrastructure.Interop;
 
 /// <summary>
 /// Handles <see cref="InteropTypes.ClinicPatientCloudUnlinked"/> from a clinic once authorized staff
-/// explicitly unlink a patient's mobile account from their clinic chart. Soft-deletes the clinic
+/// explicitly unlink a patient's ClinicEZ account from their clinic chart. Soft-deletes the clinic
 /// membership, deactivates clinic comms eligibility grants, and notifies the patient idempotently.
 /// </summary>
 public sealed class ClinicPatientCloudUnlinkedInteropHandler : IInteropHandler<ClinicPatientCloudUnlinkedPayload>
@@ -101,7 +101,7 @@ public sealed class ClinicPatientCloudUnlinkedInteropHandler : IInteropHandler<C
                 Type = NotificationType.System,
                 Category = NotificationCategory.Clinic,
                 Title = "Clinic Account Unlinked",
-                Body = $"Your ClinicEZ mobile account was unlinked from your chart at {clinicDisplayName}. Your personal health records remain safe in your app.",
+                Body = $"Your ClinicEZ patient account was unlinked from your chart at {clinicDisplayName}. Your personal health records remain safe in your account.",
                 IsRead = false,
                 SourceId = sourceId,
                 Payload = payloadJson,

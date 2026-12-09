@@ -276,7 +276,7 @@ public sealed class PatientsController : ControllerBase
         return Ok(ApiResponse<ClinicPatientDto>.Success(result, message));
     }
 
-    /// <summary>Archives an inactive patient chart after enforcing clinical, billing, queue, and mobile-link guardrails.</summary>
+    /// <summary>Archives an inactive patient chart after enforcing clinical, billing, queue, and cloud account link guardrails.</summary>
     [HttpPost("{id:guid}/archive")]
     [HasPermission(ClinicPermissions.PatientsWrite)]
     public async Task<ActionResult<ApiResponse<ClinicPatientDto>>> ArchivePatient(
@@ -311,7 +311,7 @@ public sealed class PatientsController : ControllerBase
         return Ok(ApiResponse<MergeClinicPatientsResultDto>.Success(result, "Duplicate patient chart(s) merged successfully."));
     }
 
-    /// <summary>Unlinks a ClinicEZ mobile account from a patient chart (elevated permission, audit-logged, revokes comms eligibility).</summary>
+    /// <summary>Unlinks a ClinicEZ patient account from a patient chart (elevated permission, audit-logged, revokes comms eligibility).</summary>
     [HttpPost("{id:guid}/unlink-cloud-account")]
     [HasPermission(ClinicPermissions.PatientsUnlinkCloudAccount)]
     public async Task<ActionResult<ApiResponse<ClinicPatientDto>>> UnlinkCloudAccount(
@@ -320,7 +320,7 @@ public sealed class PatientsController : ControllerBase
         CancellationToken ct)
     {
         var result = await _sender.Send(new UnlinkClinicPatientCloudAccountCommand(id, body.Reason), ct);
-        return Ok(ApiResponse<ClinicPatientDto>.Success(result, "ClinicEZ mobile account unlinked from patient chart."));
+        return Ok(ApiResponse<ClinicPatientDto>.Success(result, "ClinicEZ patient account unlinked from patient chart."));
     }
 
     [HttpPut("{id:guid}")]

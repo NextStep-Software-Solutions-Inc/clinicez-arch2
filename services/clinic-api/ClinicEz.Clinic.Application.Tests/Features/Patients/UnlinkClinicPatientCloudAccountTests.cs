@@ -10,6 +10,7 @@ using ClinicEz.Clinic.Api.Controllers;
 using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Patients.Commands;
+using ClinicEz.Clinic.Application.Features.Patients.Queries;
 using ClinicEz.Clinic.Domain.Constants;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
@@ -463,5 +464,52 @@ public sealed class UnlinkClinicPatientCloudAccountTests
         var tombstoned = await db.Patients.IgnoreQueryFilters().SingleAsync(p => p.Id == duplicateChartToMerge.Id);
         tombstoned.IsArchived.Should().BeTrue();
         tombstoned.MergedIntoPatientId.Should().Be(survivorChart.Id);
+    }
+
+    [Fact]
+    public async Task GetPatientChartQuery_IncludesClinicEzIdAndSyncPatientId_AndClearsAfterUnlink()
+    {
+        var clinicId = Guid.NewGuid();
+        var cloudId = Guid.NewGuid();
+        var ctx = CreateClinicContext(clinicId);
+        var (db, uow, sieve) = TestDbHelper.CreateTestContext(ctx);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(db, sieve);
+
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            TenantId = "tenant-392",
+            ClinicId = clinicId,
+            PatientCode = "PAT-CHART-392",
+            FirstName = "Marco",
+            LastName = "Reyes",
+            ContactNumber = "09171234567",
+            Sex = BiologicalSex.Male,
+            CloudPatientId = cloudId,
+            ClinicEzId = "CE-3920-ABCD"
+        };
+        await db.Patients.AddAsync(patient);
+        await db.SaveChangesAsync();
+
+        var chartHandler = new GetPatientChartQueryHandler(
+            TestDbHelper.CreateRepository<ConsultationEncounter>(db, sieve),
+            TestDbHelper.CreateRepository<PatientVitals>(db, sieve),
+            TestDbHelper.CreateRepository<Procedure>(db, sieve),
+            TestDbHelper.CreateRepository<LabOrder>(db, sieve),
+            TestDbHelper.CreateRepository<Invoice>(db, sieve),
+            ctx,
+            patientRepo: patientRepo);
+
+        var linkedChart = await chartHandler.Handle(new GetPatientChartQuery(patient.Id), CancellationToken.None);
+        linkedChart.Demographics.Should().NotBeNull();
+        linkedChart.Demographics!.ClinicEzId.Should().Be("CE-3920-ABCD");
+        linkedChart.Demographics.SyncPatientId.Should().Be(cloudId);
+
+        var unlinkHandler = new UnlinkClinicPatientCloudAccountCommandHandler(patientRepo, ctx, uow);
+        await unlinkHandler.Handle(new UnlinkClinicPatientCloudAccountCommand(patient.Id, "Unlink test"), CancellationToken.None);
+
+        var unlinkedChart = await chartHandler.Handle(new GetPatientChartQuery(patient.Id), CancellationToken.None);
+        unlinkedChart.Demographics!.ClinicEzId.Should().BeNull();
+        unlinkedChart.Demographics.SyncPatientId.Should().BeNull();
     }
 }

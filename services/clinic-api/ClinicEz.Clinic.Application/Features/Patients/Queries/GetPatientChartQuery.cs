@@ -509,7 +509,8 @@ public class GetPatientChartQueryHandler : IRequestHandler<GetPatientChartQuery,
                 AlternateContactNumber: patient.AlternateContactNumber,
                 VerifiedAt: patient.VerifiedAt,
                 VerifiedByStaffId: patient.VerifiedByStaffId,
-                VerifiedByStaffName: patient.VerifiedByStaffName
+                VerifiedByStaffName: patient.VerifiedByStaffName,
+                SyncPatientId: patient.CloudPatientId
             );
         }
         else

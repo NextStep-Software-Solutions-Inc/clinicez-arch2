@@ -3098,6 +3098,7 @@ export interface PatientDemographics {
   alerts?: string | null;
   patientCode?: string | null;
   clinicEzId?: string | null;
+  syncPatientId?: string | null;
   verificationStatus?: string;
   verifiedAt?: string | null;
   verifiedByStaffId?: string | null;
@@ -3488,7 +3489,7 @@ export interface ClinicPatient {
 export const ZERO_GUID = '00000000-0000-0000-0000-000000000000';
 
 export function isPatientCloudAccountLinked(
-  patient: Pick<ClinicPatient, 'syncPatientId' | 'clinicEzId'> | null | undefined
+  patient: { syncPatientId?: string | null; clinicEzId?: string | null } | null | undefined
 ): boolean {
   if (!patient) return false;
   const syncId = patient.syncPatientId?.trim();
