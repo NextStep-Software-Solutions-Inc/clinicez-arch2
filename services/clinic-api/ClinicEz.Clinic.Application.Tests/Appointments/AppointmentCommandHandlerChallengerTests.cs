@@ -280,7 +280,7 @@ public sealed class AppointmentCommandHandlerChallengerTests
     }
 
     [Fact]
-    public async Task CreateAppointment_WithoutDoctor_DispatchesOutbox_AndSilentlySkipsDoctorNotification()
+    public async Task CreateAppointment_WithoutDoctor_DispatchesOutbox_AndRoutesTriageInsteadOfDoctor()
     {
         // Arrange
         var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
@@ -344,9 +344,12 @@ public sealed class AppointmentCommandHandlerChallengerTests
             result.Id,
             Arg.Is<PatientAppointmentAlertPayload>(p => p.AlertKind == AppointmentAlertKinds.Booked));
 
-        // 2. No staff notification should be created
+        // 2. No doctor notification should be created; 2-stage triage routes unassigned booking to Receptionist & Admin
         var staffNotifs = await staffNotificationRepo.Query().ToListAsync();
-        staffNotifs.Should().BeEmpty();
+        staffNotifs.Should().HaveCount(2);
+        staffNotifs.Should().NotContain(n => n.RecipientRole == "Doctor" || n.RecipientStaffId != null);
+        staffNotifs.Should().Contain(n => n.RecipientRole == "Receptionist");
+        staffNotifs.Should().Contain(n => n.RecipientRole == "Admin");
     }
 
     [Fact]
