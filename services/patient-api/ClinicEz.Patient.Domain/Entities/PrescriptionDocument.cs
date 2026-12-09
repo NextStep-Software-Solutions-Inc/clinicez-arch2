@@ -4,7 +4,7 @@ using ClinicEz.Patient.Domain.Enums;
 namespace ClinicEz.Patient.Domain.Entities;
 
 /// <summary>Header of a prescription the patient received; its medication lines are <see cref="Prescription"/> rows.</summary>
-public sealed class PrescriptionDocument : BaseEntity
+public sealed class PrescriptionDocument : BaseEntity, IPatientEncryptedDocumentFile
 {
     public Guid PatientId { get; set; }
     public Patient Patient { get; set; } = null!;
@@ -38,6 +38,16 @@ public sealed class PrescriptionDocument : BaseEntity
 
     /// <summary>False while the row only exists because a status update arrived before the prescription itself.</summary>
     public bool HasDetails { get; set; }
+
+    public string? FileStorageKey { get; set; }
+    public string? FileName { get; set; }
+    public string? FileContentType { get; set; }
+    public string? EncryptionAlgorithm { get; set; } = "AES-256-GCM";
+    public string? EncryptionIvBase64 { get; set; }
+    public string? EncryptionTagBase64 { get; set; }
+    public string? EncryptedHash { get; set; }
+    public long? EncryptedSizeBytes { get; set; }
+    public string? WrappedKeyJson { get; set; }
 
     public ICollection<Prescription> Lines { get; set; } = [];
 }

@@ -102,7 +102,7 @@ public sealed class LabResultIntake : ILabResultIntake
             item.Status = LabOrderStatus.CompletedWithExternalReport;
         }
 
-        await _documents.PublishAsync(LabResultDocuments.For(order, result), ct);
+        await _documents.PublishAsync(LabResultDocuments.For(order, result, fileBytes: submission.Content), ct);
         await _db.SaveChangesAsync(ct);
 
         return new LabResultIntakeOutcome(result.Id, order.OrderNumber, now);

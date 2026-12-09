@@ -4,7 +4,7 @@ using ClinicEz.Patient.Domain.Enums;
 namespace ClinicEz.Patient.Domain.Entities;
 
 /// <summary>Header of a lab report the patient received; its analytes are <see cref="LabResult"/> rows. Carries the provenance and verification state.</summary>
-public sealed class LabResultReport : BaseEntity
+public sealed class LabResultReport : BaseEntity, IPatientEncryptedDocumentFile
 {
     public Guid PatientId { get; set; }
     public Patient Patient { get; set; } = null!;

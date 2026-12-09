@@ -69,6 +69,8 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
     private readonly ILabRequisitionPublisher? _labRequisitionPublisher;
     private readonly IDocumentSecurityService? _documentSecurityService;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly IClinicDocumentPdfService? _pdfService;
+    private readonly IRepository<FacilitySettings>? _settingsRepository;
 
     public SignConsultationCommandHandler(
         IRepository<ConsultationEncounter> consultationRepository,
@@ -93,7 +95,9 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
         IUploadGrantService? uploadGrantService = null,
         ILabRequisitionPublisher? labRequisitionPublisher = null,
         IDocumentSecurityService? documentSecurityService = null,
-        ICommsEligibilityPublisher? eligibilityPublisher = null)
+        ICommsEligibilityPublisher? eligibilityPublisher = null,
+        IClinicDocumentPdfService? pdfService = null,
+        IRepository<FacilitySettings>? settingsRepository = null)
     {
         _consultationRepository = consultationRepository;
         _staffRepository = staffRepository;
@@ -118,6 +122,8 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
         _labRequisitionPublisher = labRequisitionPublisher;
         _documentSecurityService = documentSecurityService;
         _eligibilityPublisher = eligibilityPublisher;
+        _pdfService = pdfService;
+        _settingsRepository = settingsRepository;
     }
 
     public Task<ConsultationEncounterDto> Handle(SignConsultationCommand request, CancellationToken cancellationToken)
@@ -385,8 +391,10 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
 
         // Messages are queued in the interop outbox and commit in the same SaveChanges as the signed consultation.
         var clinic = await _clinicIdentity.GetAsync(cancellationToken);
+        var settings = await LoadEffectiveSettingsAsync(clinic, encounter.TenantId, encounter.ClinicId, cancellationToken);
+        var patientWithAllergies = await LoadPatientWithAllergiesAsync(encounter.PatientId, cancellationToken);
 
-        await FinalizePendingConsultationArtifactsAsync(encounter, doctor, clinic, signedAt, cancellationToken);
+        await FinalizePendingConsultationArtifactsAsync(encounter, doctor, clinic, settings, patientWithAllergies, signedAt, cancellationToken);
 
         var labOrderRepo = _labOrderRepository ?? (_unitOfWork as IRepositoryProvider)?.GetRepository<LabOrder>();
         if (labOrderRepo != null && stagedInHouseDiagnostics.Count > 0)
@@ -463,7 +471,7 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
 
         if (encounter.Prescriptions.Any())
         {
-            var rxEvent = await BuildPrescriptionEventAsync(encounter, doctor, clinic, targetPharmacy, cancellationToken);
+            var rxEvent = await BuildPrescriptionEventAsync(encounter, doctor, clinic, patientWithAllergies, targetPharmacy, cancellationToken);
             if (rxEvent != null)
             {
                 if (targetPharmacy != null)
@@ -477,6 +485,14 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                     encounter.RxClaimExpiresAt = claim.ExpiresAtUtc;
                 }
 
+                byte[]? rxPdfBytes = null;
+                string? rxPdfFileName = null;
+                if (_pdfService != null)
+                {
+                    (rxPdfBytes, rxPdfFileName) = ClinicOfficialDocumentPdfHelper.RenderPrescriptionPdf(
+                        _pdfService, encounter, patientWithAllergies, doctor, settings, _configuration, out _);
+                }
+
                 await _documents.PublishAsync(new PatientDocumentDraft(
                     encounter.ClinicId,
                     encounter.PatientId,
@@ -488,7 +504,9 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                     VerificationToken: rxEvent.PublicVerificationToken,
                     VerificationUrl: rxEvent.PublicVerificationUrl,
                     ClaimToken: encounter.RxClaimToken,
-                    Body: rxEvent), cancellationToken);
+                    Body: rxEvent,
+                    OfficialPdfBytes: rxPdfBytes,
+                    OfficialPdfFileName: rxPdfFileName), cancellationToken);
             }
         }
 
@@ -604,10 +622,58 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
     /// claimable when the clinic is provisioned and the patient and the prescriber's PRC license are on file; otherwise it
     /// stays a local paper prescription without a claim.
     /// </summary>
+    private async Task<FacilitySettings> LoadEffectiveSettingsAsync(
+        ClinicIdentity? clinic,
+        string fallbackTenantId,
+        Guid clinicId,
+        CancellationToken cancellationToken)
+    {
+        var settings = _pdfService != null && _settingsRepository != null
+            ? await ClinicOfficialDocumentPdfHelper.FirstOrDefaultSafeAsync(_settingsRepository.Query(), cancellationToken)
+            : null;
+        return settings ?? ClinicOfficialDocumentPdfHelper.BuildDefaultSettings(
+            clinic?.TenantId ?? fallbackTenantId,
+            clinic?.ClinicId ?? clinicId,
+            clinic?.Name);
+    }
+
+    private async Task<Patient?> LoadPatientWithAllergiesAsync(Guid patientId, CancellationToken cancellationToken)
+    {
+        if (_pdfService != null)
+        {
+            var detailed = await ClinicOfficialDocumentPdfHelper.FirstOrDefaultSafeAsync(
+                _patientRepository.Query(p => p.Id == patientId).Include(p => p.Allergies),
+                cancellationToken);
+            if (detailed != null)
+            {
+                return detailed;
+            }
+        }
+
+        return await _patientRepository.GetByIdAsync(patientId, cancellationToken);
+    }
+
+    private async Task<StaffMember?> ResolveStaffAsync(Guid? staffId, StaffMember? encounterDoctor, CancellationToken cancellationToken)
+    {
+        if (!staffId.HasValue || staffId.Value == Guid.Empty)
+        {
+            return encounterDoctor;
+        }
+
+        if (encounterDoctor != null && encounterDoctor.Id == staffId.Value)
+        {
+            return encounterDoctor;
+        }
+
+        return await _staffRepository.Query(s => s.Id == staffId.Value && s.ClinicId == _clinicContext.ClinicId)
+            .FirstOrDefaultAsync(cancellationToken) ?? encounterDoctor;
+    }
+
     private async Task<Interop.PrescriptionIssuedEvent?> BuildPrescriptionEventAsync(
         ConsultationEncounter encounter,
         StaffMember? doctor,
         ClinicIdentity? clinic,
+        Patient? patient,
         (string TenantId, Guid FacilityId)? pharmacy,
         CancellationToken cancellationToken)
     {
@@ -619,7 +685,6 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                 : null;
         }
 
-        var patient = await _patientRepository.GetByIdAsync(encounter.PatientId, cancellationToken);
         if (patient == null)
         {
             return routed
@@ -712,6 +777,8 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
         ConsultationEncounter encounter,
         StaffMember? doctor,
         ClinicIdentity? clinic,
+        FacilitySettings settings,
+        Patient? patient,
         DateTime signedAt,
         CancellationToken cancellationToken)
     {
@@ -753,6 +820,15 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                             ? validFromDate.AddDays(cert.RecommendedRestDays.Value - 1)
                             : (DateOnly?)null);
 
+                    byte[]? certPdfBytes = null;
+                    string? certPdfFileName = null;
+                    if (_pdfService != null)
+                    {
+                        var certDoctor = await ResolveStaffAsync(cert.DoctorId, doctor, cancellationToken);
+                        (certPdfBytes, certPdfFileName) = ClinicOfficialDocumentPdfHelper.RenderMedicalCertificatePdf(
+                            _pdfService, cert, patient, certDoctor, settings);
+                    }
+
                     await _documents.PublishAsync(new PatientDocumentDraft(
                         cert.ClinicId,
                         cert.PatientId,
@@ -784,7 +860,9 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                             IssuedAtUtc = signedAt,
                             VerificationToken = cert.CertificateNumber,
                             VerificationUrl = verifyUrl
-                        }), cancellationToken);
+                        },
+                        OfficialPdfBytes: certPdfBytes,
+                        OfficialPdfFileName: certPdfFileName), cancellationToken);
                 }
             }
         }
@@ -814,6 +892,15 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                 {
                     var verifyUrl = security.GenerateVerificationUrl(
                         VerificationUrlResolver.Resolve(_configuration), "referral", referral.ReferralNumber, referral.SecurityDigest);
+
+                    byte[]? refPdfBytes = null;
+                    string? refPdfFileName = null;
+                    if (_pdfService != null)
+                    {
+                        var refDoctor = await ResolveStaffAsync(referral.ReferringDoctorId, doctor, cancellationToken);
+                        (refPdfBytes, refPdfFileName) = ClinicOfficialDocumentPdfHelper.RenderReferralLetterPdf(
+                            _pdfService, referral, patient, refDoctor, settings);
+                    }
 
                     await _documents.PublishAsync(new PatientDocumentDraft(
                         referral.ClinicId,
@@ -849,7 +936,9 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                             IssuedAtUtc = signedAt,
                             VerificationToken = referral.ReferralNumber,
                             VerificationUrl = verifyUrl
-                        }), cancellationToken);
+                        },
+                        OfficialPdfBytes: refPdfBytes,
+                        OfficialPdfFileName: refPdfFileName), cancellationToken);
                 }
             }
         }
@@ -866,8 +955,6 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
 
             if (pendingOrders.Count > 0)
             {
-                var patient = await _patientRepository.GetByIdAsync(encounter.PatientId, cancellationToken);
-
                 foreach (var order in pendingOrders)
                 {
                     order.ConsultationId ??= encounter.Id;
@@ -879,57 +966,23 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                     {
                         var upload = await _uploadGrantService.MintAsync(order, Interop.UploaderKind.ExternalLab, cancellationToken);
                         var isRouted = order.TargetFacilityId.HasValue && !string.IsNullOrWhiteSpace(order.TargetTenantId);
-                        var prc = encounter.DoctorPrcLicense ?? doctor?.PrcLicenseNumber;
+                        var orderDoctor = await ResolveStaffAsync(order.OrderedByDoctorId, doctor, cancellationToken);
+                        var prc = encounter.DoctorPrcLicense ?? orderDoctor?.PrcLicenseNumber;
 
                         if (clinic != null && patient != null && !string.IsNullOrWhiteSpace(prc))
                         {
-                            var cleanOrderDiagnosis = MarkdownTextHelper.ToSingleLinePlainTextOrNull(order.ClinicalDiagnosis);
-                            var requisition = new Interop.LabRequisitionIssuedEvent
-                            {
-                                RequisitionId = order.Id,
-                                AccessionNumber = order.OrderNumber,
-                                OrderingFacilityId = clinic.ClinicId.ToString(),
-                                OrderingFacilityName = clinic.Name,
-                                TenantId = clinic.TenantId,
-                                BranchId = _clinicContext.BranchId?.ToString(),
-                                VisitKey = (order.QueueItemId ?? encounter.Id).ToString(),
-                                TargetFacilityId = order.TargetFacilityId?.ToString(),
-                                TargetTenantId = order.TargetTenantId,
-                                OrderingDoctor = new Interop.OrderingDoctorDto
-                                {
-                                    DoctorId = (order.OrderedByDoctorId ?? encounter.DoctorId).ToString(),
-                                    DoctorName = order.OrderedByDoctorName ?? encounter.DoctorName,
-                                    PrcLicenseNumber = prc.Trim(),
-                                    PtrNumber = encounter.DoctorPtr ?? doctor?.PtrNumber,
-                                    Specialization = doctor?.Specialty
-                                },
-                                Patient = new Interop.RequisitionPatientDto
-                                {
-                                    PatientId = patient.CloudPatientId ?? Guid.Empty,
-                                    FullName = order.PatientName,
-                                    PhilHealthPin = patient.PhilHealthNumber,
-                                    NationalId = patient.SeniorCitizenId ?? patient.PwdId,
-                                    DateOfBirth = patient.DateOfBirth?.ToString("yyyy-MM-dd") ?? string.Empty,
-                                    Age = patient.DateOfBirth.HasValue ? PatientAge.InYears(patient.DateOfBirth.Value, DateOnly.FromDateTime(DateTime.UtcNow)) : 0,
-                                    Gender = patient.Sex.ToString(),
-                                    ContactNumber = patient.ContactNumber
-                                },
-                                Icd10Code = cleanOrderDiagnosis,
-                                ProvisionalDiagnosis = cleanOrderDiagnosis,
-                                FastingInstructions = order.Notes,
-                                Urgency = "Routine",
-                                Items = order.Items.Select(i => new Interop.RequisitionItemDto
-                                {
-                                    ItemCode = i.TestName.ToUpperInvariant().Replace(" ", "_")[..Math.Min(i.TestName.Length, 15)],
-                                    ItemName = i.TestName,
-                                    Category = i.Category,
-                                    Urgency = "Routine",
-                                    SpecimenRequirement = i.Instructions
-                                }).ToList(),
-                                PublicUploadToken = upload.Token,
-                                PublicUploadUrl = upload.Url,
-                                IssuedAt = signedAt
-                            };
+                            var requisition = ClinicOfficialDocumentPdfHelper.BuildLabRequisitionIssuedEvent(
+                                order,
+                                clinic,
+                                patient,
+                                orderDoctor,
+                                prc,
+                                encounter.DoctorPtr ?? orderDoctor?.PtrNumber,
+                                order.OrderedByDoctorName ?? encounter.DoctorName,
+                                _clinicContext.BranchId?.ToString(),
+                                (order.QueueItemId ?? encounter.Id).ToString(),
+                                upload,
+                                signedAt);
 
                             if (isRouted)
                             {
@@ -942,6 +995,15 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                                 order.ClaimExpiresAt = claim.ExpiresAtUtc;
                             }
 
+                            byte[]? labPdfBytes = null;
+                            string? labPdfFileName = null;
+                            if (_pdfService != null)
+                            {
+                                (labPdfBytes, _) = ClinicOfficialDocumentPdfHelper.RenderLabRequisitionPdf(
+                                    _pdfService, order, patient, orderDoctor, settings, upload.Url);
+                                labPdfFileName = $"LabRequest-{order.OrderNumber}.pdf";
+                            }
+
                             await _documents.PublishAsync(new PatientDocumentDraft(
                                 order.ClinicId,
                                 order.PatientId,
@@ -951,7 +1013,9 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                                 signedAt,
                                 Status: order.Stage.ToString(),
                                 ClaimToken: order.ClaimToken,
-                                Body: requisition), cancellationToken);
+                                Body: requisition,
+                                OfficialPdfBytes: labPdfBytes,
+                                OfficialPdfFileName: labPdfFileName), cancellationToken);
                         }
                     }
 

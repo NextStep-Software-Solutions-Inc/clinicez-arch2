@@ -1632,6 +1632,45 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
                         .HasColumnType("character varying(128)")
                         .HasColumnName("deleted_by");
 
+                    b.Property<string>("EncryptedHash")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("encrypted_hash");
+
+                    b.Property<long?>("EncryptedSizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("encrypted_size_bytes");
+
+                    b.Property<string>("EncryptionAlgorithm")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("encryption_algorithm");
+
+                    b.Property<string>("EncryptionIvBase64")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("encryption_iv_base64");
+
+                    b.Property<string>("EncryptionTagBase64")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("encryption_tag_base64");
+
+                    b.Property<string>("FileContentType")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("file_content_type");
+
+                    b.Property<string>("FileName")
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)")
+                        .HasColumnName("file_name");
+
+                    b.Property<string>("FileStorageKey")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("file_storage_key");
+
                     b.Property<bool>("HasDetails")
                         .HasColumnType("boolean")
                         .HasColumnName("has_details");
@@ -1724,6 +1763,10 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)")
                         .HasColumnName("urgency");
+
+                    b.Property<string>("WrappedKeyJson")
+                        .HasColumnType("text")
+                        .HasColumnName("wrapped_key_json");
 
                     b.Property<uint>("xmin")
                         .IsConcurrencyToken()
@@ -2099,6 +2142,45 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
                         .HasColumnType("character varying(50)")
                         .HasColumnName("doctor_ptr_number");
 
+                    b.Property<string>("EncryptedHash")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("encrypted_hash");
+
+                    b.Property<long?>("EncryptedSizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("encrypted_size_bytes");
+
+                    b.Property<string>("EncryptionAlgorithm")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("encryption_algorithm");
+
+                    b.Property<string>("EncryptionIvBase64")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("encryption_iv_base64");
+
+                    b.Property<string>("EncryptionTagBase64")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("encryption_tag_base64");
+
+                    b.Property<string>("FileContentType")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("file_content_type");
+
+                    b.Property<string>("FileName")
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)")
+                        .HasColumnName("file_name");
+
+                    b.Property<string>("FileStorageKey")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("file_storage_key");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
@@ -2170,6 +2252,10 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("verification_url");
+
+                    b.Property<string>("WrappedKeyJson")
+                        .HasColumnType("text")
+                        .HasColumnName("wrapped_key_json");
 
                     b.Property<uint>("xmin")
                         .IsConcurrencyToken()
@@ -6526,10 +6612,49 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("dispensed_at");
 
+                    b.Property<string>("EncryptedHash")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("encrypted_hash");
+
+                    b.Property<long?>("EncryptedSizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("encrypted_size_bytes");
+
+                    b.Property<string>("EncryptionAlgorithm")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("encryption_algorithm");
+
+                    b.Property<string>("EncryptionIvBase64")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("encryption_iv_base64");
+
+                    b.Property<string>("EncryptionTagBase64")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("encryption_tag_base64");
+
                     b.Property<string>("ExternalPharmacyName")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
                         .HasColumnName("external_pharmacy_name");
+
+                    b.Property<string>("FileContentType")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("file_content_type");
+
+                    b.Property<string>("FileName")
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)")
+                        .HasColumnName("file_name");
+
+                    b.Property<string>("FileStorageKey")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("file_storage_key");
 
                     b.Property<bool>("HasDetails")
                         .HasColumnType("boolean")
@@ -6630,6 +6755,10 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("verification_url");
+
+                    b.Property<string>("WrappedKeyJson")
+                        .HasColumnType("text")
+                        .HasColumnName("wrapped_key_json");
 
                     b.Property<uint>("xmin")
                         .IsConcurrencyToken()
@@ -6762,6 +6891,45 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
                         .HasColumnType("character varying(128)")
                         .HasColumnName("deleted_by");
 
+                    b.Property<string>("EncryptedHash")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("encrypted_hash");
+
+                    b.Property<long?>("EncryptedSizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("encrypted_size_bytes");
+
+                    b.Property<string>("EncryptionAlgorithm")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("encryption_algorithm");
+
+                    b.Property<string>("EncryptionIvBase64")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("encryption_iv_base64");
+
+                    b.Property<string>("EncryptionTagBase64")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("encryption_tag_base64");
+
+                    b.Property<string>("FileContentType")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("file_content_type");
+
+                    b.Property<string>("FileName")
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)")
+                        .HasColumnName("file_name");
+
+                    b.Property<string>("FileStorageKey")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("file_storage_key");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
@@ -6871,6 +7039,10 @@ namespace ClinicEz.Patient.Infrastructure.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("verification_url");
+
+                    b.Property<string>("WrappedKeyJson")
+                        .HasColumnType("text")
+                        .HasColumnName("wrapped_key_json");
 
                     b.Property<uint>("xmin")
                         .IsConcurrencyToken()

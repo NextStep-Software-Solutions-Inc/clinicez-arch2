@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Consultations.Commands;
 using ClinicEz.Clinic.Application.Features.Documents.Commands;
 using ClinicEz.Clinic.Application.Features.LabOrders.Commands;
@@ -16,6 +18,7 @@ using ClinicEz.Shared.Interop.Contracts;
 using ClinicEz.Shared.Interoperability;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using PatientDomain = ClinicEz.Patient.Domain.Enums;
 
 namespace ClinicEz.Interop.E2E;
@@ -345,5 +348,298 @@ public class DocumentPropagationE2ETests
         pdf.ContentType.Should().Be("application/pdf");
         var bytes = await ReadAllBytesAsync(pdf.Stream);
         Encoding.ASCII.GetString(bytes, 0, 5).Should().Be("%PDF-");
+    }
+
+    [Fact]
+    public async Task ClinicIssuedDocuments_PropagateOfficialPdfVerbatim_AndMatchClinicEmailFormat()
+    {
+        await using var cell = new TestCell();
+        var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-official-398", "St. Luke's Specialty Clinic"));
+
+        await cell.Clinic.DbAsync(async db =>
+        {
+            var settings = await db.Settings.IgnoreQueryFilters().SingleAsync(s => s.ClinicId == clinic.Id);
+            settings.LetterheadHeader = "ST. LUKE'S SPECIALTY CLINIC";
+            settings.LetterheadAddress = "123 Rizal Ave, Manila";
+            settings.LetterheadContact = "info@stlukes.test | (02) 8555-0100";
+            settings.LetterheadDohLto = "DOH-LTO-13-0042-2026";
+            settings.AccreditationNumber = "PHIC-ACC-99881";
+            settings.IsPhilHealthConfigured = true;
+            settings.LetterheadFooter = "Official Digital Clinical Record";
+            settings.PrimaryColorHex = "#0D6963";
+            await db.SaveChangesAsync();
+            return 0;
+        });
+
+        var accountId = await PatientSeed.AccountAsync(cell.Patient, "Maria", "Santos");
+        var clinicPatient = await ClinicSeed.PatientAsync(cell.Clinic, clinic, accountId, "Maria", "Santos");
+        await cell.Clinic.DbAsync(async db =>
+        {
+            var p = await db.Patients.IgnoreQueryFilters().SingleAsync(x => x.Id == clinicPatient.Id);
+            p.Email = "maria.santos@example.com";
+            await db.SaveChangesAsync();
+            return 0;
+        });
+
+        var doctor = await ClinicSeed.DoctorAsync(cell.Clinic, clinic);
+        var encounter = await ClinicSeed.EncounterWithPrescriptionAsync(
+            cell.Clinic, clinic, clinicPatient, doctor, "Amoxicillin", 21);
+
+        var labOrder = await cell.Clinic.SendAsync(clinic.Tenant, clinic.Id, new CreateClinicLabOrderCommand(
+            PatientId: clinicPatient.Id,
+            PatientName: "Maria Santos",
+            ConsultationId: encounter.Id,
+            OrderedByDoctorId: doctor.Id,
+            OrderedByDoctorName: "Dr. Ana Cruz",
+            ClinicalDiagnosis: "Acute sinusitis",
+            Notes: "8-hour fasting prior to extraction",
+            Items: [new CreateLabOrderItemRequest("Complete Blood Count", "Hematology", null)]), doctor.Id);
+
+        var medCert = await cell.Clinic.SendAsync(clinic.Tenant, clinic.Id, new IssueMedicalCertificateCommand(
+            PatientId: clinicPatient.Id,
+            PatientName: "Maria Santos",
+            ConsultationId: encounter.Id,
+            DoctorId: doctor.Id,
+            DoctorName: "Dr. Ana Cruz",
+            PrcLicenseNumber: "0123456",
+            PtrNumber: "PTR-99881",
+            Diagnosis: "Acute bacterial sinusitis",
+            ClinicalFindings: "Maxillary tenderness",
+            FitnessStatus: "UnfitForWork",
+            RecommendedRestDays: 3,
+            RestStartDate: DateOnly.FromDateTime(DateTime.UtcNow),
+            RestEndDate: DateOnly.FromDateTime(DateTime.UtcNow).AddDays(2),
+            Purpose: "Sick Leave",
+            Remarks: "Rest advised"), doctor.Id);
+
+        var referral = await cell.Clinic.SendAsync(clinic.Tenant, clinic.Id, new IssueReferralLetterCommand(
+            PatientId: clinicPatient.Id,
+            PatientName: "Maria Santos",
+            ConsultationId: encounter.Id,
+            ReferringDoctorId: doctor.Id,
+            ReferringDoctorName: "Dr. Ana Cruz",
+            ReferredToDoctor: "Dr. Elena Lim",
+            ReferredToFacility: "Metro ENT Specialty Center",
+            ReferredDepartment: "Otolaryngology",
+            Urgency: "Urgent",
+            ReasonForReferral: "Endoscopic evaluation",
+            ProvisionalDiagnosis: "Recurrent sinusitis",
+            ClinicalSummary: "Persistent unilateral pressure"), doctor.Id);
+
+        await cell.Clinic.SendAsync(clinic.Tenant, clinic.Id, new SignConsultationCommand(encounter.Id), doctor.Id);
+        await cell.PumpAsync();
+
+        var outboxPayloads = await cell.Clinic.DbAsync(async db =>
+        {
+            var rows = await db.InteropOutbox.IgnoreQueryFilters()
+                .Where(o => o.Type == InteropTypes.PatientDocumentIssued)
+                .OrderBy(o => o.CreatedAtUtc)
+                .ToListAsync();
+            return rows.Select(r => InteropEnvelope.FromJson(r.EnvelopeJson).GetPayload<PatientDocumentIssuedPayload>()).ToList();
+        });
+
+        var rxPayload = outboxPayloads.Last(p => p.Kind == PatientDocumentKind.Prescription && p.DocumentId == encounter.Id);
+        var reqPayload = outboxPayloads.Last(p => p.Kind == PatientDocumentKind.LabRequest && p.DocumentId == labOrder.Id);
+        var certPayload = outboxPayloads.Last(p => p.Kind == PatientDocumentKind.MedicalCertificate && p.DocumentId == medCert.Id);
+        var refPayload = outboxPayloads.Last(p => p.Kind == PatientDocumentKind.ReferralLetter && p.DocumentId == referral.Id);
+
+        foreach (var (kind, docId, expectedBase64, requiredMarkers) in new[]
+        {
+            (PatientDocumentPdfKind.Prescription, encounter.Id, rxPayload.OfficialPdfBase64!, new[] { "ELECTRONICPRESCRIPTION", "ST.LUKE'SSPECIALTYCLINIC", "DOH-LTO-13-0042-2026", "PHIC-ACC-99881" }),
+            (PatientDocumentPdfKind.LabRequest, labOrder.Id, reqPayload.OfficialPdfBase64!, new[] { "DIAGNOSTIC", "ST.LUKE'SSPECIALTYCLINIC", "DOH-LTO-13-0042-2026" }),
+            (PatientDocumentPdfKind.MedicalCertificate, medCert.Id, certPayload.OfficialPdfBase64!, new[] { "MEDICALCERTIFICATE", "ST.LUKE'SSPECIALTYCLINIC", "DOH-LTO-13-0042-2026", "PHIC-ACC-99881" }),
+            (PatientDocumentPdfKind.ReferralLetter, referral.Id, refPayload.OfficialPdfBase64!, new[] { "REFERRAL", "ST.LUKE'SSPECIALTYCLINIC", "MetroENTSpecialtyCenter" }),
+        })
+        {
+            expectedBase64.Should().NotBeNullOrWhiteSpace();
+            var pdf = await cell.Patient.SendAsync(new GetPatientDocumentPdfQuery(accountId, kind, docId));
+            var downloaded = await ReadAllBytesAsync(pdf.Stream);
+            downloaded.Should().Equal(Convert.FromBase64String(expectedBase64));
+
+            var decoded = DecodeQuestPdfText(downloaded);
+            foreach (var marker in requiredMarkers)
+                decoded.Should().Contain(marker);
+            decoded.Should().NotContain("CLINICALPRESCRIPTION(Rx)");
+        }
+
+        // Verify EmailDocumentCopyCommand for LabRequest with no wet signature re-publishes refreshed official PDF
+        await cell.Clinic.SendAsync(clinic.Tenant, clinic.Id, new EmailDocumentCopyCommand(
+            ClinicEz.Clinic.Application.Features.Documents.DTOs.EmailDocumentKind.LabRequisition,
+            labOrder.Id,
+            WetSignature: false), doctor.Id);
+        await cell.PumpAsync();
+
+        var refreshedReqPayload = await cell.Clinic.DbAsync(async db =>
+        {
+            var rows = await db.InteropOutbox.IgnoreQueryFilters()
+                .Where(o => o.Type == InteropTypes.PatientDocumentIssued)
+                .OrderByDescending(o => o.CreatedAtUtc)
+                .ToListAsync();
+            return rows.Select(r => InteropEnvelope.FromJson(r.EnvelopeJson).GetPayload<PatientDocumentIssuedPayload>())
+                .First(p => p.Kind == PatientDocumentKind.LabRequest && p.DocumentId == labOrder.Id);
+        });
+        refreshedReqPayload.OfficialPdfBase64.Should().NotBeNullOrWhiteSpace();
+
+        var refreshedPdf = await cell.Patient.SendAsync(new GetPatientDocumentPdfQuery(accountId, PatientDocumentPdfKind.LabRequest, labOrder.Id));
+        var refreshedBytes = await ReadAllBytesAsync(refreshedPdf.Stream);
+        refreshedBytes.Should().Equal(Convert.FromBase64String(refreshedReqPayload.OfficialPdfBase64!));
+    }
+
+    [Fact]
+    public async Task ExternalLabResultUpload_PropagatesPdfBytes_ToPatientDocumentDownload()
+    {
+        await using var cell = new TestCell();
+        var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-ext-lab-398", "Sunrise Clinic"));
+        var accountId = await PatientSeed.AccountAsync(cell.Patient, "Pedro", "Reyes");
+        var clinicPatient = await ClinicSeed.PatientAsync(cell.Clinic, clinic, accountId, "Pedro", "Reyes");
+        var doctor = await ClinicSeed.DoctorAsync(cell.Clinic, clinic);
+        var encounter = await ClinicSeed.EncounterWithPrescriptionAsync(cell.Clinic, clinic, clinicPatient, doctor);
+
+        var labOrder = await cell.Clinic.SendAsync(clinic.Tenant, clinic.Id, new CreateClinicLabOrderCommand(
+            PatientId: clinicPatient.Id,
+            PatientName: "Pedro Reyes",
+            ConsultationId: encounter.Id,
+            OrderedByDoctorId: doctor.Id,
+            OrderedByDoctorName: "Dr. Ana Cruz",
+            ClinicalDiagnosis: "Routine screening",
+            Notes: null,
+            Items: [new CreateLabOrderItemRequest("Urinalysis", "Clinical Microscopy", null)]), doctor.Id);
+        await cell.Clinic.SendAsync(clinic.Tenant, clinic.Id, new SignConsultationCommand(encounter.Id), doctor.Id);
+
+        var uploadedPdf = "%PDF-1.4\n%ExternalDiagnosticReport\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF"u8.ToArray();
+        var outcome = await cell.Clinic.AsStaffAsync(clinic.Tenant, clinic.Id, sp =>
+            sp.GetRequiredService<ILabResultIntake>().SubmitAsync(new LabResultSubmission(
+                ClinicId: clinic.Id,
+                LabOrderId: labOrder.Id,
+                Source: ResultSource.ExternalLab,
+                Content: uploadedPdf,
+                FileName: "external-urinalysis.pdf",
+                ContentType: "application/pdf",
+                ExternalLabName: "Metro Diagnostics",
+                Notes: "Scanned outside report"), CancellationToken.None), doctor.Id);
+
+        await cell.PumpAsync();
+
+        var pdf = await cell.Patient.SendAsync(new GetPatientDocumentPdfQuery(accountId, PatientDocumentPdfKind.LabResult, outcome.ResultId));
+        pdf.ContentType.Should().Be("application/pdf");
+        pdf.FileName.Should().Be("external-urinalysis.pdf");
+        var downloaded = await ReadAllBytesAsync(pdf.Stream);
+        downloaded.Should().Equal(uploadedPdf);
+    }
+
+    private static string DecodeQuestPdfText(byte[] pdfBytes)
+    {
+        var span = pdfBytes.AsSpan();
+        var streamToken = "stream"u8;
+        var endStreamToken = "endstream"u8;
+        var decompressedStreams = new List<string>();
+        int pos = 0;
+        while (pos < pdfBytes.Length)
+        {
+            var streamIdx = span.Slice(pos).IndexOf(streamToken);
+            if (streamIdx < 0) break;
+            int streamStart = pos + streamIdx + streamToken.Length;
+            if (streamStart < pdfBytes.Length && pdfBytes[streamStart] == '\r') streamStart++;
+            if (streamStart < pdfBytes.Length && pdfBytes[streamStart] == '\n') streamStart++;
+            var endIdx = span.Slice(streamStart).IndexOf(endStreamToken);
+            if (endIdx < 0) break;
+            int streamLength = endIdx;
+            if (streamLength > 0 && pdfBytes[streamStart + streamLength - 1] == '\n')
+            {
+                streamLength--;
+                if (streamLength > 0 && pdfBytes[streamStart + streamLength - 1] == '\r') streamLength--;
+            }
+            else if (streamLength > 0 && pdfBytes[streamStart + streamLength - 1] == '\r')
+            {
+                streamLength--;
+            }
+            try
+            {
+                using var mem = new MemoryStream(pdfBytes, streamStart, streamLength);
+                using var zlib = new System.IO.Compression.ZLibStream(mem, System.IO.Compression.CompressionMode.Decompress);
+                using var reader = new StreamReader(zlib, Encoding.UTF8);
+                decompressedStreams.Add(reader.ReadToEnd());
+            }
+            catch
+            {
+                if (endIdx > 6)
+                {
+                    try
+                    {
+                        using var deflateMem = new MemoryStream(pdfBytes, streamStart + 2, endIdx - 2);
+                        using var deflate = new System.IO.Compression.DeflateStream(deflateMem, System.IO.Compression.CompressionMode.Decompress);
+                        using var reader = new StreamReader(deflate, Encoding.UTF8);
+                        decompressedStreams.Add(reader.ReadToEnd());
+                    }
+                    catch { }
+                }
+            }
+            pos = streamStart + endIdx + endStreamToken.Length;
+        }
+        var cmaps = new List<Dictionary<string, string>>();
+        foreach (var stream in decompressedStreams)
+        {
+            if (!stream.Contains("begincmap", StringComparison.Ordinal)) continue;
+            var cmap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            int bfCharIdx = 0;
+            while ((bfCharIdx = stream.IndexOf("beginbfchar", bfCharIdx, StringComparison.Ordinal)) >= 0)
+            {
+                int endBfChar = stream.IndexOf("endbfchar", bfCharIdx, StringComparison.Ordinal);
+                if (endBfChar < 0) break;
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(stream[bfCharIdx..endBfChar], @"<([0-9A-Fa-f]{4})>\s*<([0-9A-Fa-f]+)>"))
+                {
+                    var dstSb = new StringBuilder();
+                    for (int i = 0; i + 4 <= m.Groups[2].Value.Length; i += 4)
+                    {
+                        if (int.TryParse(m.Groups[2].Value.Substring(i, 4), System.Globalization.NumberStyles.HexNumber, null, out int cp))
+                            dstSb.Append((char)cp);
+                    }
+                    cmap[m.Groups[1].Value] = dstSb.ToString();
+                }
+                bfCharIdx = endBfChar + 9;
+            }
+            int bfRangeIdx = 0;
+            while ((bfRangeIdx = stream.IndexOf("beginbfrange", bfRangeIdx, StringComparison.Ordinal)) >= 0)
+            {
+                int endBfRange = stream.IndexOf("endbfrange", bfRangeIdx, StringComparison.Ordinal);
+                if (endBfRange < 0) break;
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(stream[bfRangeIdx..endBfRange], @"<([0-9A-Fa-f]{4})>\s*<([0-9A-Fa-f]{4})>\s*<([0-9A-Fa-f]{4})>"))
+                {
+                    if (int.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.HexNumber, null, out int startSrc) &&
+                        int.TryParse(m.Groups[2].Value, System.Globalization.NumberStyles.HexNumber, null, out int endSrc) &&
+                        int.TryParse(m.Groups[3].Value, System.Globalization.NumberStyles.HexNumber, null, out int startDst))
+                    {
+                        for (int s = startSrc, d = startDst; s <= endSrc; s++, d++)
+                            cmap[s.ToString("X4")] = ((char)d).ToString();
+                    }
+                }
+                bfRangeIdx = endBfRange + 10;
+            }
+            if (cmap.Count > 0) cmaps.Add(cmap);
+        }
+        var sb = new StringBuilder();
+        foreach (var stream in decompressedStreams)
+        {
+            if (stream.Contains("begincmap", StringComparison.Ordinal)) continue;
+            var hexMatches = System.Text.RegularExpressions.Regex.Matches(stream, @"<([0-9A-Fa-f]{4,})>");
+            foreach (var cmap in cmaps)
+            {
+                foreach (System.Text.RegularExpressions.Match m in hexMatches)
+                {
+                    for (int i = 0; i + 4 <= m.Groups[1].Value.Length; i += 4)
+                    {
+                        if (cmap.TryGetValue(m.Groups[1].Value.Substring(i, 4), out var ch) && ch.Length > 0 && ch[0] != (char)0)
+                            sb.Append(ch);
+                    }
+                    sb.Append(' ');
+                }
+                sb.AppendLine();
+            }
+        }
+        var raw = sb.ToString();
+        var collapsed = System.Text.RegularExpressions.Regex.Replace(raw, @"(?<=[A-Za-z#:(-]) (?=[A-Za-z0-9#):,.%/-])|(?<=\d) (?=[\d#):,.%/-])", "");
+        var normalized = System.Text.RegularExpressions.Regex.Replace(collapsed, @"\s+", " ");
+        var spaceless = System.Text.RegularExpressions.Regex.Replace(raw, @"\s+", "");
+        return normalized + "\n" + spaceless;
     }
 }

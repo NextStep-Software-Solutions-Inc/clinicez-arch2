@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Documents.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
@@ -53,6 +54,8 @@ public sealed class EmailDocumentCopyCommandHandler
     private readonly IClinicContext _clinicContext;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IConfiguration? _configuration;
+    private readonly IPatientDocumentPublisher? _documents;
+    private readonly IClinicIdentityProvider? _clinicIdentity;
 
     public EmailDocumentCopyCommandHandler(
         IRepository<ConsultationEncounter> encounterRepo,
@@ -69,7 +72,9 @@ public sealed class EmailDocumentCopyCommandHandler
         IPatientDocumentEmailService emailService,
         IClinicContext clinicContext,
         IUnitOfWork unitOfWork,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        IPatientDocumentPublisher? documents = null,
+        IClinicIdentityProvider? clinicIdentity = null)
     {
         _encounterRepo = encounterRepo;
         _medCertRepo = medCertRepo;
@@ -86,6 +91,8 @@ public sealed class EmailDocumentCopyCommandHandler
         _clinicContext = clinicContext;
         _unitOfWork = unitOfWork;
         _configuration = configuration;
+        _documents = documents;
+        _clinicIdentity = clinicIdentity;
     }
 
     public async Task<EmailDocumentsResponseDto> Handle(
@@ -289,6 +296,40 @@ public sealed class EmailDocumentCopyCommandHandler
         var upload = await _uploadGrants.MintAsync(order, UploaderKind.ExternalLab, ct);
         var slip = PatientDocumentEmailBuilder.BuildLabOrderSlip(order, patient, doctor, settings, upload.Url);
         var pdfBytes = _pdfService.GenerateLabRequisitionSlipPdf(slip, settings, doctor: doctor, signatureMode: sigMode);
+
+        if (request.WetSignature == null && _documents != null)
+        {
+            var clinic = _clinicIdentity != null ? await _clinicIdentity.GetAsync(ct) : null;
+            if (clinic != null)
+            {
+                var prc = doctor?.PrcLicenseNumber ?? order.RequestingPhysicianPrcNo ?? "PRC-DOCTOR";
+                var requisition = ClinicOfficialDocumentPdfHelper.BuildLabRequisitionIssuedEvent(
+                    order,
+                    clinic,
+                    patient,
+                    doctor,
+                    prc,
+                    doctor?.PtrNumber,
+                    order.OrderedByDoctorName,
+                    _clinicContext.BranchId?.ToString(),
+                    (order.QueueItemId ?? order.ConsultationId)?.ToString(),
+                    upload,
+                    order.OrderDate);
+
+                await _documents.PublishAsync(new PatientDocumentDraft(
+                    order.ClinicId,
+                    order.PatientId,
+                    order.Id,
+                    PatientDocumentKind.LabRequest,
+                    $"Laboratory request {order.OrderNumber}",
+                    order.OrderDate,
+                    Status: order.Stage.ToString(),
+                    ClaimToken: order.ClaimToken,
+                    Body: requisition,
+                    OfficialPdfBytes: pdfBytes,
+                    OfficialPdfFileName: $"LabRequest-{order.OrderNumber}.pdf"), ct);
+            }
+        }
 
         var attachment = new PatientDocumentAttachment(
             "LabRequisition",
