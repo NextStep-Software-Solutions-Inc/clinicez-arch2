@@ -68,7 +68,7 @@ services:
       - Encryption__Enabled=${PATIENT_ENCRYPTION_ENABLED:-false}
       - Encryption__Base64Key=${PATIENT_ENCRYPTION_KEY:-}
       # Envelope encryption master secret wrapping per-file .cez DEKs (must match v1-sync-api Track 3).
-      - PatientEncryption__MasterSecret=${PATIENT_ENCRYPTION_MASTER_SECRET:-dev-patient-encryption-master-secret-32chars-min-ok!}
+      - PatientEncryption__MasterSecret=${PATIENT_ENCRYPTION_MASTER_SECRET:?PATIENT_ENCRYPTION_MASTER_SECRET must be set (at least 32 characters)}
       - PatientEncryption__PreviousMasterSecrets__0=${PATIENT_ENCRYPTION_PREVIOUS_MASTER_SECRET_0:-}
       - PatientEncryption__PreviousMasterSecrets__1=${PATIENT_ENCRYPTION_PREVIOUS_MASTER_SECRET_1:-}
       # Signs the share tokens patients hand to facilities (at least 32 characters; the service refuses to start without it).
