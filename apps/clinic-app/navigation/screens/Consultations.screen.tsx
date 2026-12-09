@@ -34,6 +34,8 @@ import {
   type TabOption,
 } from '@ui';
 import { ResponsiveLayout } from '@layout';
+import { TourTarget, useOptionalTour } from '@clinicez/guided-tour';
+import { isTourSampleId, SAMPLE_CLINIC_QUEUE_ITEMS } from '../../components/tour';
 import { theme } from '@constants/theme';
 import { motionDurations, motionEasings, webTransition } from '../../constants/motion';
 import { LabOrderStageChip } from '../../components/interop/InteropBadges';
@@ -453,6 +455,8 @@ export default function ConsultationsScreen() {
   // Queue
   const [patients, setPatients] = useState<PatientQueueItem[]>([]);
   const [queueLoading, setQueueLoading] = useState(true);
+  const tour = useOptionalTour();
+  const isTourSample = Boolean(tour?.isActive && tour?.isSampleModeActive);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [selectedPatient, setSelectedPatient] = useState<PatientQueueItem | null>(null);
 
@@ -703,14 +707,15 @@ export default function ConsultationsScreen() {
   };
 
   const displayedPatients = useMemo(() => {
+    const source = isTourSample && patients.length === 0 ? SAMPLE_CLINIC_QUEUE_ITEMS : patients;
     if (queueViewFilter === 'Completed') {
-      return patients.filter((p) => p.status === 'Completed');
+      return source.filter((p) => p.status === 'Completed');
     }
     if (queueViewFilter === 'All') {
-      return patients.filter((p) => p.status !== 'Cancelled' && p.status !== 'NoShow');
+      return source.filter((p) => p.status !== 'Cancelled' && p.status !== 'NoShow');
     }
-    return patients.filter((p) => p.status !== 'Completed' && p.status !== 'Cancelled' && p.status !== 'NoShow');
-  }, [patients, queueViewFilter]);
+    return source.filter((p) => p.status !== 'Completed' && p.status !== 'Cancelled' && p.status !== 'NoShow');
+  }, [isTourSample, patients, queueViewFilter]);
 
   const nextEligiblePatient = useMemo(() => {
     const eligibleStatuses: QueueStatus[] = ['Triaged', 'ReEvaluation', 'Waiting'];
@@ -3199,6 +3204,10 @@ export default function ConsultationsScreen() {
     explicitTab?: ChartReviewTab,
     options?: { preserveResumedDraft?: boolean },
   ) => {
+    if (isTourSampleId(p.id)) {
+      notify.info('Sample preview patient — finish or skip the tour to chart real visits.');
+      return;
+    }
     if (p.id === selectedPatient?.id && !explicitTab && !options?.preserveResumedDraft) return;
     if (!options?.preserveResumedDraft) {
       resumedConsultationIdRef.current = null;
@@ -7696,49 +7705,51 @@ export default function ConsultationsScreen() {
         {/* Patient queue */}
         <View style={styles.queueSection}>
           {/* Queue View Fast Filters & Actions */}
-          <View style={styles.queueToolbarRow}>
-            <Tabs
-              variant="segmented"
-              value={queueViewFilter}
-              onChange={handleQueueViewFilterChange}
-              style={styles.queueSegmentedScroll}
-              accessibilityLabel="Queue view filter"
-              options={[
-                { value: 'WaitingForDoctor', label: 'Waiting for Doctor' },
-                { value: 'MyRoom', label: 'My Room' },
-                { value: 'PendingProcedure', label: 'Pending Procedure' },
-                { value: 'Completed', label: 'Completed' },
-                { value: 'All', label: 'All Queue' },
-                { value: 'PastDrafts', label: 'Past Drafts' },
-              ]}
-            />
-            <View style={styles.queueHeaderActions}>
-              {queueViewFilter !== 'PastDrafts' ? (
-                <Button
-                  title={
-                    nextEligiblePatient
-                      ? (isDesktopWorkstation ? `Call next (${nextEligiblePatient.queueNumber})` : `Call ${nextEligiblePatient.queueNumber}`)
-                      : (isDesktopWorkstation ? 'Call next patient' : 'Call next')
-                  }
-                  icon="bell"
-                  variant="primary"
-                  size="sm"
-                  disabled={!nextEligiblePatient || isCallingNext}
-                  loading={isCallingNext}
-                  onPress={() => handleOpenCallModal()}
-                />
-              ) : null}
-              <Button
-                icon="refresh"
-                iconOnly
-                accessibilityLabel={queueViewFilter === 'PastDrafts' ? 'Refresh past drafts' : 'Refresh queue'}
-                variant="ghost"
-                size="sm"
-                loading={queueViewFilter === 'PastDrafts' ? pastDraftsLoading : queueLoading}
-                onPress={loadQueue}
+          <TourTarget id="clinic.consultations.header">
+            <View style={styles.queueToolbarRow}>
+              <Tabs
+                variant="segmented"
+                value={queueViewFilter}
+                onChange={handleQueueViewFilterChange}
+                style={styles.queueSegmentedScroll}
+                accessibilityLabel="Queue view filter"
+                options={[
+                  { value: 'WaitingForDoctor', label: 'Waiting for Doctor' },
+                  { value: 'MyRoom', label: 'My Room' },
+                  { value: 'PendingProcedure', label: 'Pending Procedure' },
+                  { value: 'Completed', label: 'Completed' },
+                  { value: 'All', label: 'All Queue' },
+                  { value: 'PastDrafts', label: 'Past Drafts' },
+                ]}
               />
+              <View style={styles.queueHeaderActions}>
+                {queueViewFilter !== 'PastDrafts' ? (
+                  <Button
+                    title={
+                      nextEligiblePatient
+                        ? (isDesktopWorkstation ? `Call next (${nextEligiblePatient.queueNumber})` : `Call ${nextEligiblePatient.queueNumber}`)
+                        : (isDesktopWorkstation ? 'Call next patient' : 'Call next')
+                    }
+                    icon="bell"
+                    variant="primary"
+                    size="sm"
+                    disabled={!nextEligiblePatient || isCallingNext}
+                    loading={isCallingNext}
+                    onPress={() => handleOpenCallModal()}
+                  />
+                ) : null}
+                <Button
+                  icon="refresh"
+                  iconOnly
+                  accessibilityLabel={queueViewFilter === 'PastDrafts' ? 'Refresh past drafts' : 'Refresh queue'}
+                  variant="ghost"
+                  size="sm"
+                  loading={queueViewFilter === 'PastDrafts' ? pastDraftsLoading : queueLoading}
+                  onPress={loadQueue}
+                />
+              </View>
             </View>
-          </View>
+          </TourTarget>
 
           {queueViewFilter === 'PastDrafts' ? (
             <View style={styles.pastDraftsSection} testID="consultations-past-drafts-panel">
@@ -7855,6 +7866,7 @@ export default function ConsultationsScreen() {
             })}
           </ScrollView>
 
+          <TourTarget id="clinic.consultations.queueList">
           {queueLoading && displayedPatients.length === 0 ? (
             <SkeletonList rows={2} rowHeight={theme.sizes.controlMd} />
           ) : queueError ? (
@@ -7964,6 +7976,10 @@ export default function ConsultationsScreen() {
                         accessibilityLabel={`Call ${p.patientName} to room`}
                         onPress={(e) => {
                           e.stopPropagation?.();
+                          if (isTourSampleId(p.id)) {
+                            notify.info('Sample preview patient — finish or skip the tour to call real visits.');
+                            return;
+                          }
                           handleOpenCallModal(p);
                         }}
                       />
@@ -7973,6 +7989,7 @@ export default function ConsultationsScreen() {
               })}
             </ScrollView>
           )}
+          </TourTarget>
           </>
           )}
         </View>

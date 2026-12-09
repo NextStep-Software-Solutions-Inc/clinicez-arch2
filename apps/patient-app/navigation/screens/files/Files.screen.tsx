@@ -44,6 +44,8 @@ import {
 } from '../../../services/records/categories';
 import { dialog } from '@utils/dialog';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { TourTarget, useOptionalTour } from '@clinicez/guided-tour';
+import { isPatientTourSampleId, SAMPLE_FILES_LIST } from '../../../components/tour';
 
 export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScreen'>) {
   const { colors, spacing, radii, sizes, shadows } = useAppTheme();
@@ -68,6 +70,12 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
 
   // Browser state
   const { contents, isLoading, isRefreshing, error, refresh, mutate } = useFilesBrowser(patientId, null, '');
+  const tour = useOptionalTour();
+  const isTourSample = Boolean(tour?.isActive && tour?.isSampleModeActive);
+  const effectiveFiles = useMemo(
+    () => (isTourSample && (!contents?.files || contents.files.length === 0) ? SAMPLE_FILES_LIST : (contents?.files ?? [])),
+    [isTourSample, contents?.files],
+  );
 
   const headerTitleText = 'Health Records & Documents';
   const hasActiveSearch = query.trim().length > 0;
@@ -104,7 +112,7 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
 
   // Derive counts per category pill
   const categoryCounts = useMemo(() => {
-    const allFiles = contents?.files ?? [];
+    const allFiles = effectiveFiles;
     const counts: Partial<Record<CategoryFilterId, number>> = {
       all: allFiles.length,
     };
@@ -116,17 +124,17 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
       }
     }
     return counts;
-  }, [contents?.files]);
+  }, [effectiveFiles]);
 
   // Client-side multi-field filter and search
   const filteredRecords = useMemo(() => {
-    return filterAndSearchRecords(contents?.files ?? [], activeCategory, query);
-  }, [contents?.files, activeCategory, query]);
+    return filterAndSearchRecords(effectiveFiles, activeCategory, query);
+  }, [effectiveFiles, activeCategory, query]);
 
   // Count failed uploads for retry alert
   const failedCount = useMemo(() => {
-    return (contents?.files ?? []).filter((f) => f.syncStatus === 'failed').length;
-  }, [contents?.files]);
+    return effectiveFiles.filter((f) => f.syncStatus === 'failed').length;
+  }, [effectiveFiles]);
 
   const handleDelete = async (id: string) => {
     const confirmed = await dialog.confirm({
@@ -248,11 +256,13 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
         ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
         ListHeaderComponent={
           <View style={{ gap: spacing.md, marginBottom: spacing.md }}>
-            <CategoryPillBar
-              selectedCategory={activeCategory}
-              onSelectCategory={setActiveCategory}
-              counts={categoryCounts}
-            />
+            <TourTarget id="patient.records.list">
+              <CategoryPillBar
+                selectedCategory={activeCategory}
+                onSelectCategory={setActiveCategory}
+                counts={categoryCounts}
+              />
+            </TourTarget>
             {hasActiveSearch ? (
               <View style={centeredItemStyle}>
                 <ActiveSearchBanner
@@ -300,6 +310,7 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
             <FileRow
               item={item}
               onPress={() => {
+                if (isPatientTourSampleId(item.id)) return;
                 navigation.navigate('FileViewerScreen', { fileId: item.id });
               }}
               onErrorPress={() => {
@@ -309,13 +320,20 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
                 );
               }}
               onRename={() => {
+                if (isPatientTourSampleId(item.id)) return;
                 setRenameTarget({
                   id: item.id,
                   initialName: formatRecordFileName(item),
                 });
               }}
-              onDelete={() => handleDelete(item.id)}
-              onShare={() => shareFile(item.id)}
+              onDelete={() => {
+                if (isPatientTourSampleId(item.id)) return;
+                handleDelete(item.id);
+              }}
+              onShare={() => {
+                if (isPatientTourSampleId(item.id)) return;
+                shareFile(item.id);
+              }}
             />
           </View>
         )}

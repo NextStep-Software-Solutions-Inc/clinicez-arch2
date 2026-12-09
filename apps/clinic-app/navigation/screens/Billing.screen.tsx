@@ -38,6 +38,13 @@ import {
   type TabOption,
 } from '@ui';
 import { ResponsiveLayout } from '@layout';
+import { TourTarget, useOptionalTour } from '@clinicez/guided-tour';
+import {
+  isTourSampleId,
+  SAMPLE_BILLING_LINE_ITEMS,
+  SAMPLE_BILLING_PATIENT,
+  SAMPLE_BILLING_REMITTANCE,
+} from '../../components/tour';
 import { theme } from '@constants/theme';
 import { useClinic } from '../../context/ClinicContext';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
@@ -373,6 +380,10 @@ export default function BillingScreen() {
 
   // Status
   const [isProcessing, setIsProcessing] = useState(false);
+  const tour = useOptionalTour();
+  const isTourSample = Boolean(tour?.isActive && tour?.isSampleModeActive);
+  const injectedSampleRef = useRef(false);
+  const injectedRemittanceRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [lastReceipt, setLastReceipt] = useState<ReceiptSummary | null>(null);
   const [receiptModalVisible, setReceiptModalVisible] = useState(false);
@@ -485,7 +496,56 @@ export default function BillingScreen() {
     loadInitialData();
   }, [loadInitialData]);
 
+  useEffect(() => {
+    if (isTourSample) {
+      if (billingMode !== 'queue') {
+        setBillingMode('queue');
+      }
+      if (!injectedSampleRef.current && !loading && patients.length === 0 && !selectedPatient) {
+        injectedSampleRef.current = true;
+        const samplePatient: BillingPatient = {
+          ...SAMPLE_BILLING_PATIENT,
+        };
+        setPatients([samplePatient]);
+        setSelectedPatient(samplePatient);
+        setLineItems(SAMPLE_BILLING_LINE_ITEMS);
+        setDiscountType('SeniorCitizen');
+        setDiscountId('OSCA-SAMPLE-1042');
+        setCashTendered('1000');
+      }
+      if (!injectedRemittanceRef.current && !loading && (!remittance || remittance.grossToday === 0)) {
+        injectedRemittanceRef.current = true;
+        setRemittance(SAMPLE_BILLING_REMITTANCE);
+      }
+    } else if (injectedSampleRef.current || injectedRemittanceRef.current) {
+      const hadInjectedPatient = injectedSampleRef.current;
+      const hadInjectedRemittance = injectedRemittanceRef.current;
+      injectedSampleRef.current = false;
+      injectedRemittanceRef.current = false;
+      if (hadInjectedPatient) {
+        setPatients((prev) => prev.filter((p) => !isTourSampleId(p.key)));
+        setSelectedPatient((prev) => (prev && isTourSampleId(prev.key) ? null : prev));
+        setLineItems((prev) => prev.filter((l) => !isTourSampleId(l.id)));
+        setDiscountType('None');
+        setDiscountId('');
+        setCashTendered('');
+      }
+      if (hadInjectedRemittance) {
+        setRemittance(null);
+        void loadInitialData();
+      }
+    }
+  }, [isTourSample, billingMode, loading, patients.length, selectedPatient, remittance, setBillingMode, loadInitialData]);
+
   const handleSelectPatient = useCallback(async (p: BillingPatient) => {
+    if (isTourSampleId(p.key)) {
+      setSelectedPatient(p);
+      setLineItems(SAMPLE_BILLING_LINE_ITEMS);
+      setDiscountType('SeniorCitizen');
+      setDiscountId('OSCA-SAMPLE-1042');
+      setCashTendered('1000');
+      return;
+    }
     setSelectedPatient(p);
     setLastReceipt(null);
     setAllowDuplicate(false);
@@ -1171,6 +1231,10 @@ export default function BillingScreen() {
 
   const handleDeferPayment = async () => {
     if (!selectedPatient) return;
+    if (isTourSampleId(selectedPatient.key)) {
+      notify.info('Sample preview invoice — finish or skip the tour to bill real patients.');
+      return;
+    }
     if (lineItems.length === 0) {
       notify.warning('Empty invoice', {
         description: 'Add at least one billable item before deferring payment.',
@@ -1525,6 +1589,11 @@ export default function BillingScreen() {
       notify.warning('Select a patient', {
         description: 'Choose the patient to bill before collecting payment.',
       });
+      return;
+    }
+
+    if (isTourSampleId(selectedPatient.key)) {
+      notify.info('Sample preview invoice — finish or skip the tour to bill real patients.');
       return;
     }
 
@@ -3839,20 +3908,30 @@ export default function BillingScreen() {
         contentContainerStyle={[styles.content, isMobile && styles.contentMobile]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
       >
-        {renderTotals()}
-        {renderModeSwitcher()}
+        <TourTarget id="clinic.billing.workspace">
+          {renderTotals()}
+          {renderModeSwitcher()}
+        </TourTarget>
 
         <AnimatedChartPanel key={billingMode}>
           {billingMode === 'queue' && (
             <View style={[styles.columns, isWide && styles.columnsWide]}>
               <View style={[styles.column, isWide && styles.mainColumn]}>
-                {renderPatientSelector()}
-                {renderInvoiceItems()}
-                {renderDiscounts()}
+                <TourTarget id="clinic.billing.patientSelector">
+                  {renderPatientSelector()}
+                </TourTarget>
+                <TourTarget id="clinic.billing.invoiceItems">
+                  {renderInvoiceItems()}
+                </TourTarget>
+                <TourTarget id="clinic.billing.discounts">
+                  {renderDiscounts()}
+                </TourTarget>
               </View>
               <View style={[styles.column, isWide && styles.sideColumn]}>
-                {renderPayment()}
-                {renderTotalsAndSettle()}
+                <TourTarget id="clinic.billing.payment" style={styles.column}>
+                  {renderPayment()}
+                  {renderTotalsAndSettle()}
+                </TourTarget>
               </View>
             </View>
           )}

@@ -52,6 +52,7 @@ import { scheduleLocalNotification } from 'services/notifications/notificationSe
 import { PrivacyProvider } from 'contexts/PrivacyContext';
 import { CommsProvider } from '@clinicez/comms-sdk';
 import { communicationsService } from 'services/comms/communicationsService';
+import { PatientTourProvider } from 'components/tour';
 
 // ─── Background notification task ─────────────────────────────────────────────
 // This task runs when a push notification is received while the app is
@@ -319,21 +320,23 @@ function AppWithTheme() {
                   staffDisplayName={user?.fullName ?? 'Patient'}
                   options={{ autoConnect: false }}
                 >
-                  <WebShell>
-                    <NativeSessionExpiredBanner />
-                    {!hasCompletedInitialBoot ? (
-                      <LoadingScreen />
-                    ) : (
-                      <Navigation
-                        ref={navigationRef}
-                        theme={selectedTheme}
-                        linking={linking}
-                        onReady={handleNavReady}
-                        onStateChange={handleNavStateChange}
-                      />
-                    )}
-                    <LockOverlay backgroundColor={selectedTheme.colors.background} />
-                  </WebShell>
+                  <PatientTourProvider>
+                    <WebShell>
+                      <NativeSessionExpiredBanner />
+                      {!hasCompletedInitialBoot ? (
+                        <LoadingScreen />
+                      ) : (
+                        <Navigation
+                          ref={navigationRef}
+                          theme={selectedTheme}
+                          linking={linking}
+                          onReady={handleNavReady}
+                          onStateChange={handleNavStateChange}
+                        />
+                      )}
+                      <LockOverlay backgroundColor={selectedTheme.colors.background} />
+                    </WebShell>
+                  </PatientTourProvider>
                   <DialogHost />
                   <GlobalUiTooltip />
                   <CustomAlertModal

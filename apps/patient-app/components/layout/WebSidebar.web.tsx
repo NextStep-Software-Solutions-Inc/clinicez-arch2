@@ -6,6 +6,8 @@ import { eq } from 'drizzle-orm';
 import ThemedText from '@ui/ThemedText';
 import { AppIcon } from '@ui/Icon';
 import ClinicEzMark from '@ui/ClinicEzMark';
+import { TourTarget } from '@clinicez/guided-tour';
+import { useOptionalPatientTour } from '../tour';
 import { useNotificationContext } from 'contexts/NotificationContext';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -47,6 +49,7 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
   const { user } = useUser();
   const { internalPatientId, getToken } = useAuth();
   const { unreadCount } = useNotificationContext();
+  const patientTour = useOptionalPatientTour();
   const active = resolveActiveSection(state);
 
   const [localAvatarUri, setLocalAvatarUri] = useState<string | null>(null);
@@ -214,9 +217,47 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
       </View>
 
       <ScrollView style={styles.nav} contentContainerStyle={{ gap: spacing.xs, paddingTop: spacing.xl }}>
-        {primaryNavItems.map(renderItem)}
+        <TourTarget id="patient.nav.webSidebar" style={{ gap: spacing.xs }}>
+          {primaryNavItems.map(renderItem)}
+        </TourTarget>
         <View style={[styles.divider, { backgroundColor: colors.sidebarBorder, marginVertical: spacing.md }]} />
         {WEB_SECONDARY_NAV.map(renderItem)}
+        {patientTour ? (
+          <Pressable
+            onPress={() => patientTour.startHomeTour()}
+            accessibilityRole="button"
+            accessibilityLabel="Quick Tour"
+            // @ts-expect-error react-native-web: native tooltip when the label is hidden
+            title={collapsed ? 'Quick Tour' : undefined}
+            style={(s) => {
+              const hovered = (s as { hovered?: boolean }).hovered;
+              return [
+                styles.item,
+                {
+                  borderRadius: radii.md,
+                  paddingHorizontal: collapsed ? 0 : spacing.md,
+                  justifyContent: collapsed ? 'center' : 'flex-start',
+                  minHeight: sizes.controlLg,
+                  backgroundColor: hovered ? colors.sidebarHover : 'transparent',
+                },
+              ];
+            }}
+          >
+            <View>
+              <AppIcon name="helpCircle" size={sizes.iconLg - 4} color="textSecondary" />
+            </View>
+            {!collapsed && (
+              <ThemedText
+                variant="body"
+                color="textSecondary"
+                style={{ flex: 1, marginLeft: spacing.md }}
+                numberOfLines={1}
+              >
+                Quick Tour
+              </ThemedText>
+            )}
+          </Pressable>
+        ) : null}
       </ScrollView>
 
       <View style={[styles.footer, { borderTopColor: colors.sidebarBorder, paddingTop: spacing.md }]}>

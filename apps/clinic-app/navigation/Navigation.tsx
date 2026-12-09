@@ -32,6 +32,7 @@ import TeleconsultWaitingRoomModal from '../components/teleconsult/TeleconsultWa
 import { ClinicNotificationsProvider } from '../context/ClinicNotificationsContext';
 import { useClinicNotifications } from '../hooks/useClinicNotifications';
 import { getLinkingPrefixes } from '../utils/appSchemes';
+import { ClinicTourProvider } from '../components/tour';
 
 /**
  * Bottom tab bar for phones only. Workstation widths use the sidebar instead.
@@ -97,12 +98,14 @@ function NavigatorOverlays({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <View style={navStyles.navigatorRoot}>
-      {children}
-      <ClinicChatDrawerHost />
-      <ClinicNotificationDrawerHost />
-      <TeleconsultWaitingRoomModal onNavigateToChart={handleNavigateToChart} />
-    </View>
+    <ClinicTourProvider>
+      <View style={navStyles.navigatorRoot}>
+        {children}
+        <ClinicChatDrawerHost />
+        <ClinicNotificationDrawerHost />
+        <TeleconsultWaitingRoomModal onNavigateToChart={handleNavigateToChart} />
+      </View>
+    </ClinicTourProvider>
   );
 }
 

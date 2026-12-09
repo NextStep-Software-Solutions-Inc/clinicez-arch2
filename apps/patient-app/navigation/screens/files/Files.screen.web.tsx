@@ -50,6 +50,8 @@ import RenameModal from '../../../components/ui/RenameModal';
 import { dialog } from '@utils/dialog';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import type { ColorToken } from '../../../constants/theme';
+import { TourTarget, useOptionalTour } from '@clinicez/guided-tour';
+import { isPatientTourSampleId, SAMPLE_FILES_LIST } from '../../../components/tour';
 
 type SortOption = 'name-asc' | 'name-desc' | 'date-desc' | 'size-desc';
 
@@ -108,6 +110,12 @@ export default function FilesScreenWeb({ route }: FilesScreenProps<'FilesBrowser
     patientId,
     null,
     ''
+  );
+  const tour = useOptionalTour();
+  const isTourSample = Boolean(tour?.isActive && tour?.isSampleModeActive);
+  const effectiveFiles = useMemo(
+    () => (isTourSample && (!contents?.files || contents.files.length === 0) ? SAMPLE_FILES_LIST : (contents?.files ?? [])),
+    [isTourSample, contents?.files],
   );
 
   const handleRenameSave = async (newName: string) => {
@@ -230,7 +238,7 @@ export default function FilesScreenWeb({ route }: FilesScreenProps<'FilesBrowser
 
   // Derive counts per category pill
   const categoryCounts = useMemo(() => {
-    const allFiles = contents?.files ?? [];
+    const allFiles = effectiveFiles;
     const counts: Partial<Record<CategoryFilterId, number>> = {
       all: allFiles.length,
     };
@@ -242,11 +250,11 @@ export default function FilesScreenWeb({ route }: FilesScreenProps<'FilesBrowser
       }
     }
     return counts;
-  }, [contents?.files]);
+  }, [effectiveFiles]);
 
   // Client-side multi-field filter and search
   const filteredAndSortedRecords = useMemo(() => {
-    const filtered = filterAndSearchRecords(contents?.files ?? [], activeCategory, query);
+    const filtered = filterAndSearchRecords(effectiveFiles, activeCategory, query);
     filtered.sort((a, b) => {
       if (sortBy === 'name-desc') {
         const nameA = formatRecordFileName(a);
@@ -266,12 +274,12 @@ export default function FilesScreenWeb({ route }: FilesScreenProps<'FilesBrowser
       return nameA.localeCompare(nameB);
     });
     return filtered;
-  }, [contents?.files, activeCategory, query, sortBy]);
+  }, [effectiveFiles, activeCategory, query, sortBy]);
 
   // Count failed uploads
   const failedCount = useMemo(() => {
-    return (contents?.files ?? []).filter((f) => f.syncStatus === 'failed').length;
-  }, [contents?.files]);
+    return effectiveFiles.filter((f) => f.syncStatus === 'failed').length;
+  }, [effectiveFiles]);
 
   // Drop events on root area
   const dropHandlers = {
@@ -347,36 +355,37 @@ export default function FilesScreenWeb({ route }: FilesScreenProps<'FilesBrowser
               )}
 
               {/* Category Filter Chips + Desktop View Controls (symmetrical top === bottom spacing) */}
-              {isCompact ? (
-                <CategoryPillBar
-                  selectedCategory={activeCategory}
-                  onSelectCategory={setActiveCategory}
-                  counts={categoryCounts}
-                />
-              ) : (
-                <View style={[styles.chipsAndControlsRow, { gap: spacing.sm }]}>
-                  <View style={styles.chipsFlex}>
-                    <CategoryPillBar
-                      selectedCategory={activeCategory}
-                      onSelectCategory={setActiveCategory}
-                      counts={categoryCounts}
-                    />
-                  </View>
+              <TourTarget id="patient.records.list">
+                {isCompact ? (
+                  <CategoryPillBar
+                    selectedCategory={activeCategory}
+                    onSelectCategory={setActiveCategory}
+                    counts={categoryCounts}
+                  />
+                ) : (
+                  <View style={[styles.chipsAndControlsRow, { gap: spacing.sm }]}>
+                    <View style={styles.chipsFlex}>
+                      <CategoryPillBar
+                        selectedCategory={activeCategory}
+                        onSelectCategory={setActiveCategory}
+                        counts={categoryCounts}
+                      />
+                    </View>
 
-                  <View style={[styles.viewControlsRow, { gap: spacing.sm }]}>
-                    <View
-                      style={[
-                        styles.toggleGroup,
-                        {
-                          borderColor: colors.border,
-                          borderWidth: sizes.borderWidth,
-                          borderRadius: radii.md,
-                          backgroundColor: colors.surfaceSubtle,
-                        },
-                      ]}
-                    >
-                      <IconButton
-                        icon="menu"
+                    <View style={[styles.viewControlsRow, { gap: spacing.sm }]}>
+                      <View
+                        style={[
+                          styles.toggleGroup,
+                          {
+                            borderColor: colors.border,
+                            borderWidth: sizes.borderWidth,
+                            borderRadius: radii.md,
+                            backgroundColor: colors.surfaceSubtle,
+                          },
+                        ]}
+                      >
+                        <IconButton
+                          icon="menu"
                         accessibilityLabel="List view"
                         color={viewMode === 'list' ? 'primary' : 'textMuted'}
                         tone={viewMode === 'list' ? 'filled' : 'plain'}
@@ -430,6 +439,7 @@ export default function FilesScreenWeb({ route }: FilesScreenProps<'FilesBrowser
                   </View>
                 </View>
               )}
+              </TourTarget>
 
               {/* Active Search Pill (shown only when a keyword filter is active) */}
               <ActiveSearchBanner
@@ -493,22 +503,35 @@ export default function FilesScreenWeb({ route }: FilesScreenProps<'FilesBrowser
                           <FileRow
                             key={file.id}
                             item={file}
-                            onPress={() => navigation.navigate('FileViewerScreen', { fileId: file.id })}
-                            onShare={() => handleShareFile(file.id)}
-                            onDownload={() => handleDownloadFile(file.id)}
-                            onRename={() =>
+                            onPress={() => {
+                              if (isPatientTourSampleId(file.id)) return;
+                              navigation.navigate('FileViewerScreen', { fileId: file.id });
+                            }}
+                            onShare={() => {
+                              if (isPatientTourSampleId(file.id)) return;
+                              handleShareFile(file.id);
+                            }}
+                            onDownload={() => {
+                              if (isPatientTourSampleId(file.id)) return;
+                              handleDownloadFile(file.id);
+                            }}
+                            onRename={() => {
+                              if (isPatientTourSampleId(file.id)) return;
                               setRenameTarget({
                                 id: file.id,
                                 initialName: formatRecordFileName(file),
-                              })
-                            }
+                              });
+                            }}
                             onErrorPress={() =>
                               dialog.alert(
                                 'Upload Failed',
                                 file.syncError || file.lastSyncError || 'This record failed to upload to the cloud.'
                               )
                             }
-                            onDelete={() => handleDelete(file.id)}
+                            onDelete={() => {
+                              if (isPatientTourSampleId(file.id)) return;
+                              handleDelete(file.id);
+                            }}
                           />
                         ))}
                       </View>
@@ -522,7 +545,10 @@ export default function FilesScreenWeb({ route }: FilesScreenProps<'FilesBrowser
                           return (
                             <Pressable
                               key={file.id}
-                              onPress={() => navigation.navigate('FileViewerScreen', { fileId: file.id })}
+                              onPress={() => {
+                                if (isPatientTourSampleId(file.id)) return;
+                                navigation.navigate('FileViewerScreen', { fileId: file.id });
+                              }}
                               style={({ pressed }) => [
                                 styles.fileGridCard,
                                 {
@@ -560,6 +586,7 @@ export default function FilesScreenWeb({ route }: FilesScreenProps<'FilesBrowser
                                     size={sizes.iconSm}
                                     onPress={(e) => {
                                       e.stopPropagation();
+                                      if (isPatientTourSampleId(file.id)) return;
                                       handleDownloadFile(file.id);
                                     }}
                                   />
@@ -570,6 +597,7 @@ export default function FilesScreenWeb({ route }: FilesScreenProps<'FilesBrowser
                                     size={sizes.iconSm}
                                     onPress={(e) => {
                                       e.stopPropagation();
+                                      if (isPatientTourSampleId(file.id)) return;
                                       handleDelete(file.id);
                                     }}
                                   />

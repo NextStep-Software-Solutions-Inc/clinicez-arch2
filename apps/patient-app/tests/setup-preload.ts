@@ -175,3 +175,11 @@ mock.module('expo-secure-store', () => ({
     else delete (store as Record<string, unknown>)[key];
   },
 }));
+
+mock.module('@clinicez/guided-tour', () => ({
+  TourProvider: ({ children }: { children?: unknown }) => children ?? null,
+  TourTarget: ({ children }: { children?: unknown }) => children ?? null,
+  SpotlightTourOverlay: () => null,
+  useOptionalTour: () => null,
+  useTour: () => null,
+}));

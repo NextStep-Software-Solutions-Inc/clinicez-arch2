@@ -39,6 +39,8 @@ import { useRegisterHeaderSearch } from '../../contexts/HeaderSearchContext';
 import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useNetworkOnline } from '../../hooks/useNetworkOnline';
 import { usePatientId } from '../../hooks/usePatientId';
+import { TourTarget, useOptionalTour } from '@clinicez/guided-tour';
+import { isPatientTourSampleId, SAMPLE_APPOINTMENTS_LIST } from '../../components/tour';
 import { db } from '../../db/index';
 import { bookingDrafts } from '../../db/schema/bookingDrafts';
 import { clinics as clinicsTable } from '../../db/schema/clinics';
@@ -108,6 +110,12 @@ export default function AppointmentsScreenWeb() {
   const scrollY = useRef(new Animated.Value(0)).current;
 
   const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
+  const tour = useOptionalTour();
+  const isTourSample = Boolean(tour?.isActive && tour?.isSampleModeActive);
+  const effectiveAppointments = useMemo(
+    () => (isTourSample && appointments.length === 0 ? SAMPLE_APPOINTMENTS_LIST : appointments),
+    [isTourSample, appointments],
+  );
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<AppointmentFilterTab>('all');
@@ -394,7 +402,7 @@ export default function AppointmentsScreenWeb() {
   );
 
   const filteredAppointments = useMemo(() => {
-    let result = appointments;
+    let result = effectiveAppointments;
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
@@ -417,7 +425,7 @@ export default function AppointmentsScreenWeb() {
       return [];
     }
     return result;
-  }, [appointments, searchQuery, activeTab]);
+  }, [effectiveAppointments, searchQuery, activeTab]);
 
   const upcomingList = useMemo(
     () => filteredAppointments.filter(isUpcoming),
@@ -429,11 +437,12 @@ export default function AppointmentsScreenWeb() {
     [filteredAppointments],
   );
 
-  const countUpcoming = useMemo(() => appointments.filter(isUpcoming).length, [appointments]);
-  const countPast = useMemo(() => appointments.filter(isPastItem).length, [appointments]);
+  const countUpcoming = useMemo(() => effectiveAppointments.filter(isUpcoming).length, [effectiveAppointments]);
+  const countPast = useMemo(() => effectiveAppointments.filter(isPastItem).length, [effectiveAppointments]);
 
   const handleCardPress = useCallback(
     (id: string) => {
+      if (isPatientTourSampleId(id)) return;
       navigateToMainRoute('AppointmentDetailScreen', { id, appointmentId: id });
     },
     [navigateToMainRoute],
@@ -549,7 +558,7 @@ export default function AppointmentsScreenWeb() {
             activeTab={activeTab}
             onSelectTab={setActiveTab}
             counts={{
-              all: appointments.length,
+              all: effectiveAppointments.length,
               upcoming: countUpcoming,
               past: countPast,
               drafts: drafts.length,
@@ -659,81 +668,95 @@ export default function AppointmentsScreenWeb() {
                 )}
               </View>
             ) : filteredAppointments.length === 0 ? (
-              <EmptyAppointmentsView
-                title={
-                  searchQuery.trim().length > 0
-                    ? 'No Matching Appointments'
-                    : activeTab === 'past'
-                      ? 'No Past Consultations'
-                      : undefined
-                }
-                subtitle={
-                  searchQuery.trim().length > 0
-                    ? 'Try adjusting your search keyword or switching filter tabs.'
-                    : activeTab === 'past'
-                      ? 'Completed and past visits across your care network will appear here.'
-                      : undefined
-                }
-                onFindDoctorPress={() => navigateToMainRoute('BookingDraftScreen')}
-                suggestedServices={suggestedServices}
-              />
+              <TourTarget id="patient.appointments.list">
+                <EmptyAppointmentsView
+                  title={
+                    searchQuery.trim().length > 0
+                      ? 'No Matching Appointments'
+                      : activeTab === 'past'
+                        ? 'No Past Consultations'
+                        : undefined
+                  }
+                  subtitle={
+                    searchQuery.trim().length > 0
+                      ? 'Try adjusting your search keyword or switching filter tabs.'
+                      : activeTab === 'past'
+                        ? 'Completed and past visits across your care network will appear here.'
+                        : undefined
+                  }
+                  onFindDoctorPress={() => navigateToMainRoute('BookingDraftScreen')}
+                  suggestedServices={suggestedServices}
+                />
+              </TourTarget>
             ) : (
-              <View style={{ gap: spacing.xl }}>
-                {upcomingList.length > 0 ? (
-                  <View style={{ gap: spacing.md }}>
-                    <View style={styles.sectionHeaderRow}>
-                      <ThemedText variant="h3" accessibilityRole="header">
-                        Upcoming Visits
-                      </ThemedText>
-                      <ThemedText variant="small" color="textSecondary">
-                        {upcomingList.length} {upcomingList.length === 1 ? 'Visit' : 'Visits'}
-                      </ThemedText>
-                    </View>
-
+              <TourTarget id="patient.appointments.list">
+                <View style={{ gap: spacing.xl }}>
+                  {upcomingList.length > 0 ? (
                     <View style={{ gap: spacing.md }}>
-                      {upcomingList.map((item, index) => (
-                        <MotionCardEnter key={item.id} index={index}>
-                          <UpcomingAppointmentCard
-                            appointment={item}
-                            onPressCard={() => handleCardPress(item.id)}
-                            onCheckInPassPress={() => handleCardPress(item.id)}
-                            onGetDirectionsPress={() =>
-                              handleGetDirections(item.clinic.name, item.clinic.address)
-                            }
-                            onReschedulePress={() => handleReschedule(item)}
-                          />
-                        </MotionCardEnter>
-                      ))}
-                    </View>
-                  </View>
-                ) : null}
+                      <View style={styles.sectionHeaderRow}>
+                        <ThemedText variant="h3" accessibilityRole="header">
+                          Upcoming Visits
+                        </ThemedText>
+                        <ThemedText variant="small" color="textSecondary">
+                          {upcomingList.length} {upcomingList.length === 1 ? 'Visit' : 'Visits'}
+                        </ThemedText>
+                      </View>
 
-                {pastList.length > 0 ? (
-                  <View style={{ gap: spacing.md }}>
-                    <View style={styles.sectionHeaderRow}>
-                      <ThemedText variant="h3" accessibilityRole="header">
-                        Past Consultations
-                      </ThemedText>
-                      <ThemedText variant="small" color="textSecondary">
-                        {pastList.length} {pastList.length === 1 ? 'Record' : 'Records'}
-                      </ThemedText>
+                      <View style={{ gap: spacing.md }}>
+                        {upcomingList.map((item, index) => (
+                          <MotionCardEnter key={item.id} index={index}>
+                            <UpcomingAppointmentCard
+                              appointment={item}
+                              onPressCard={() => handleCardPress(item.id)}
+                              onCheckInPassPress={() => handleCardPress(item.id)}
+                              onGetDirectionsPress={() => {
+                                if (!isPatientTourSampleId(item.id)) {
+                                  handleGetDirections(item.clinic.name, item.clinic.address);
+                                }
+                              }}
+                              onReschedulePress={() => {
+                                if (!isPatientTourSampleId(item.id)) {
+                                  handleReschedule(item);
+                                }
+                              }}
+                            />
+                          </MotionCardEnter>
+                        ))}
+                      </View>
                     </View>
+                  ) : null}
 
+                  {pastList.length > 0 ? (
                     <View style={{ gap: spacing.md }}>
-                      {pastList.map((item, index) => (
-                        <MotionCardEnter key={item.id} index={index}>
-                          <PastAppointmentCard
-                            appointment={item}
-                            onPressCard={() => handleCardPress(item.id)}
-                            onViewSummaryPress={() => handleCardPress(item.id)}
-                            onBookAgainPress={() => handleBookAgain(item)}
-                          />
-                        </MotionCardEnter>
-                      ))}
+                      <View style={styles.sectionHeaderRow}>
+                        <ThemedText variant="h3" accessibilityRole="header">
+                          Past Consultations
+                        </ThemedText>
+                        <ThemedText variant="small" color="textSecondary">
+                          {pastList.length} {pastList.length === 1 ? 'Record' : 'Records'}
+                        </ThemedText>
+                      </View>
+
+                      <View style={{ gap: spacing.md }}>
+                        {pastList.map((item, index) => (
+                          <MotionCardEnter key={item.id} index={index}>
+                            <PastAppointmentCard
+                              appointment={item}
+                              onPressCard={() => handleCardPress(item.id)}
+                              onViewSummaryPress={() => handleCardPress(item.id)}
+                              onBookAgainPress={() => {
+                                if (!isPatientTourSampleId(item.id)) {
+                                  handleBookAgain(item);
+                                }
+                              }}
+                            />
+                          </MotionCardEnter>
+                        ))}
+                      </View>
                     </View>
-                  </View>
-                ) : null}
-              </View>
+                  ) : null}
+                </View>
+              </TourTarget>
             )}
           </MotionTransitionStage>
         </View>

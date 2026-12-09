@@ -10,6 +10,7 @@
     "@clerk/expo": "^3.3.0",
     "@clinicez/comms-sdk": "workspace:*",
     "@clinicez/design-tokens": "workspace:*",
+    "@clinicez/guided-tour": "workspace:*",
     "@config-plugins/react-native-webrtc": "^15.0.2",
     "@expo-google-fonts/geist": "^0.4.2",
     "@expo-google-fonts/geist-mono": "^0.4.3",

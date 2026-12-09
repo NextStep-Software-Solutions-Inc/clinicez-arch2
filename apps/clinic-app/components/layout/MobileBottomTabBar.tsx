@@ -17,6 +17,7 @@ import { theme } from '../../constants/theme';
 import { useAuth } from '../../context/AuthContext';
 import { WORKSTATION_NAV_ITEMS, NavItem } from './WorkstationSidebar';
 import { applyFontFamily } from '../../constants/fonts';
+import { TourTarget } from '@clinicez/guided-tour';
 
 const MOBILE_LABELS: Record<string, string> = {
   Dashboard: 'Dashboard',
@@ -132,14 +133,15 @@ export default function MobileBottomTabBar({
 
   return (
     <>
-      <View
-        style={[
-          styles.barContainer,
-          {
-            paddingBottom: safeBottom,
-          },
-        ]}
-      >
+      <TourTarget id="clinic.nav.bottomBar">
+        <View
+          style={[
+            styles.barContainer,
+            {
+              paddingBottom: safeBottom,
+            },
+          ]}
+        >
         {primaryRoutes.map((route) => {
           const isFocused = currentRouteName === route.name;
           const { options } = descriptors[route.key] || {};
@@ -213,7 +215,8 @@ export default function MobileBottomTabBar({
             </ThemedText>
           </Pressable>
         ) : null}
-      </View>
+        </View>
+      </TourTarget>
 
       {/* Overflow Bottom Sheet Modal */}
       {overflowRoutes.length > 0 ? (
