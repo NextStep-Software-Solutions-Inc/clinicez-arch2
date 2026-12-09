@@ -178,7 +178,13 @@ export default function DocumentPdfPreviewModal({
               <ThemedText variant="body" color="textMuted" style={{ textAlign: 'center', maxWidth: 420 }}>
                 {error}
               </ThemedText>
-              <Button label="Try again" variant="outline" shape="pill" onPress={onRetry} />
+              <Button
+                label="Try again"
+                variant="outline"
+                shape="pill"
+                onPress={onRetry}
+                style={styles.centeredAction}
+              />
             </View>
           ) : preview ? (
             Platform.OS === 'web' ? (
@@ -213,6 +219,7 @@ export default function DocumentPdfPreviewModal({
                   shape="pill"
                   loading={isDownloading}
                   onPress={onDownload}
+                  style={styles.centeredAction}
                 />
               </View>
             )
@@ -235,6 +242,7 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center', flexShrink: 0 },
   body: { flex: 1 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  centeredAction: { alignSelf: 'center' },
   webMediaWrapper: {
     flex: 1,
     alignItems: 'center',
