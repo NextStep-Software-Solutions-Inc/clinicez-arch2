@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using ClinicEz.Patient.Application.Features.Appointments;
+using ClinicEz.Patient.Domain.Entities;
+using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.V1Sync.Api.Models;
 using ClinicEz.V1Sync.Api.Services;
 using FluentAssertions;
@@ -703,5 +706,80 @@ public sealed class SyncTransformsAndDeterminismTests
     public void MapContraceptiveMethod_MapsV1BirthControlMethodsToV2Options(string? raw, string? expected)
     {
         SyncTransforms.MapContraceptiveMethod(raw).Should().Be(expected);
+    }
+
+    [Fact]
+    public void BuildPatientAppointmentRawJson_PopulatesProviderSnapshotThatResolvesToDoctorName()
+    {
+        var appointmentId = Guid.Parse("aaaaaaaa-1111-2222-3333-444444444444");
+        var clinicId = Guid.Parse("bbbbbbbb-1111-2222-3333-444444444444");
+        var v1SyntheticProviderId = DeterministicUuid.Create(DeterministicUuid.ClinicNamespace, "v1_hp:701");
+        var scheduledAt = new DateTimeOffset(2026, 3, 1, 1, 0, 0, TimeSpan.Zero);
+
+        var rawJson = Track2PatientSyncEngine.BuildPatientAppointmentRawJson(
+            appointmentId,
+            clinicId,
+            "Clinic 101 Main",
+            v1SyntheticProviderId,
+            "Dr. ClinicianOne MD",
+            "Primary Care",
+            scheduledAt,
+            30,
+            "Completed",
+            "Legacy Case #: CASE-801",
+            "Annual Check",
+            "Cough");
+
+        var snapshot = AppointmentProviderResolver.TryDeserializeSnapshot(rawJson);
+        snapshot.Should().NotBeNull();
+        snapshot!.Provider.Id.Should().Be(v1SyntheticProviderId.ToString("D"));
+        snapshot.Provider.Name.Should().Be("Dr. ClinicianOne MD");
+
+        // Even when clinicProviders is empty or contains unrelated V2 StaffMember IDs,
+        // patient-api resolves the migrated appointment's doctor name from raw_json instead of "Attending Physician".
+        var unrelatedProviders = new[]
+        {
+            new ClinicHealthcareProvider { Id = Guid.NewGuid(), ClinicId = clinicId, Name = "Dr. Other V2 Doctor" }
+        };
+        var resolvedFromEmpty = AppointmentProviderResolver.ResolveProviderSnapshot(
+            v1SyntheticProviderId, AppointmentStatus.Completed, [], snapshot);
+        var resolvedFromUnrelated = AppointmentProviderResolver.ResolveProviderSnapshot(
+            v1SyntheticProviderId, AppointmentStatus.Completed, unrelatedProviders, snapshot);
+
+        resolvedFromEmpty.Name.Should().Be("Dr. ClinicianOne MD");
+        resolvedFromUnrelated.Name.Should().Be("Dr. ClinicianOne MD");
+    }
+
+    [Fact]
+    public void BuildPatientAppointmentRawJson_ReturnsEmptyObjectWhenProviderNameMissing()
+    {
+        var rawJson = Track2PatientSyncEngine.BuildPatientAppointmentRawJson(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Clinic 101 Main",
+            Guid.Empty,
+            null,
+            "Primary Care",
+            DateTimeOffset.UtcNow,
+            30,
+            "Confirmed",
+            null,
+            "Checkup",
+            null);
+
+        rawJson.Should().Be("{}");
+    }
+
+    [Theory]
+    [InlineData("""{"Provider":{"Id":"11111111-1111-1111-1111-111111111111","Name":"Dr. ClinicianOne MD"}}""", "Dr. ClinicianOne MD")]
+    [InlineData("""{"provider":{"id":"11111111-1111-1111-1111-111111111111","name":"Dr. Jose Rizal"}}""", "Dr. Jose Rizal")]
+    [InlineData("""{"providerName":"Dr. Legacy Name"}""", "Dr. Legacy Name")]
+    [InlineData("{}", null)]
+    [InlineData("", null)]
+    [InlineData("not-json", null)]
+    public void ExtractAppointmentProviderNameFromRawJson_ExtractsNestedOrLegacyNameSafely(
+        string rawJson, string? expected)
+    {
+        Track2PatientSyncEngine.ExtractAppointmentProviderNameFromRawJson(rawJson).Should().Be(expected);
     }
 }

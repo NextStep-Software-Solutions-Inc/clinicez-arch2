@@ -973,7 +973,7 @@ public static class V1SyncMappingGuideCatalog
                 Key: "BoundClinicAppointments",
                 DisplayName: "Mirrored Clinic Appointments",
                 Category: "Mirrored Clinic Records",
-                V1SourceTables: "public.\"Appointment\" (+ AppointmentRequester, AppointmentAttribute, AppointmentRouting, Service)",
+                V1SourceTables: "public.\"Appointment\" (+ AppointmentRequester, AppointmentAttribute, AppointmentRouting, AppointmentTag, ConsultationTicketHP, HPProfile, Service)",
                 V2TargetTable: "public.appointments",
                 Summary: "Mirrors bound-clinic appointment history into the Patient App so patients can review past and upcoming visits.",
                 Rules:
@@ -983,6 +983,7 @@ public static class V1SyncMappingGuideCatalog
                 Columns:
                 [
                     Col("Appointment.id, AppointmentRequester.userId", "id, patient_id, clinic_id", "Deterministic UUIDv5"),
+                    Col("preferredAppointee / AppointmentRouting / AppointmentTag / ConsultationTicketHP + HPProfile", "provider_id, raw_json", "Resolved provider UUID and snapshot name for Patient App attribution"),
                     Col("Appointment.subject, complaint, Service.name", "subject, chief_complaint, service_type, notes", "Includes routing notes"),
                     Col("AppointmentAttribute.date, timeStart, maxDuration, status, receivedAt", "scheduled_at, duration_minutes, status, checked_in_at", "UTC timestamp & patient-facing status")
                 ],

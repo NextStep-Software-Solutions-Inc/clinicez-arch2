@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Shared.Interoperability;
 using ClinicEz.V1Sync.Api.Data;
 using ClinicEz.V1Sync.Api.Models;
 using Microsoft.Extensions.Logging;
@@ -3572,7 +3573,8 @@ public sealed class Track2PatientSyncEngine
         var hasApptCaseNumber = RunSection("PatientAppointment") && await ColumnExistsAsync(v1, "Appointment", "caseNumber", ct);
         var hasApptReceivedAt = RunSection("PatientAppointment") && await ColumnExistsAsync(v1, "AppointmentAttribute", "receivedAt", ct);
 
-        var hasConsultHp = RunSection("PatientConsultation") && await TableExistsAsync(v1, "ConsultationTicketHP", ct);
+        var hasConsultTicket = (RunSection("PatientAppointment") || RunSection("PatientConsultation")) && await TableExistsAsync(v1, "ConsultationTicket", ct);
+        var hasConsultHp = (RunSection("PatientAppointment") || RunSection("PatientConsultation")) && await TableExistsAsync(v1, "ConsultationTicketHP", ct);
         var hasConsultNote = RunSection("PatientConsultation") && await TableExistsAsync(v1, "ConsultationNote", ct);
         var hasConsultDiag = (RunSection("PatientConsultation") || RunSection("PatientPrescriptionDocument")) &&
                              await TableExistsAsync(v1, "ConsultationDiagnosis", ct);
@@ -3673,6 +3675,8 @@ public sealed class Track2PatientSyncEngine
                     hpCoalesceParts.Add("""(SELECT ar2."routedTo" FROM public."AppointmentRouting" ar2 WHERE ar2."appointmentId" = a.id AND ar2.status = 'ACCEPTED' AND ar2."routedTo" IS NOT NULL ORDER BY ar2.id DESC LIMIT 1)""");
                 if (hasApptTag)
                     hpCoalesceParts.Add("""(SELECT at2."healthcareProviderId" FROM public."AppointmentTag" at2 WHERE at2."appointmentId" = a.id AND at2."healthcareProviderId" IS NOT NULL ORDER BY at2.id DESC LIMIT 1)""");
+                if (hasConsultTicket && hasConsultHp)
+                    hpCoalesceParts.Add("""(SELECT thp."hpId" FROM public."ConsultationTicket" ct_hp JOIN public."ConsultationTicketHP" thp ON thp."consultationTicketId" = ct_hp.id WHERE ct_hp."appointmentId" = a.id AND ct_hp."isActive" = true AND thp."hpId" IS NOT NULL ORDER BY ct_hp.id ASC, thp.id ASC LIMIT 1)""");
                 var hpExpr = hpCoalesceParts.Count > 0 ? $"COALESCE({string.Join(", ", hpCoalesceParts)})" : "NULL::int";
 
                 var apptSql = $"""
@@ -3718,11 +3722,16 @@ public sealed class Track2PatientSyncEngine
                         var providerId = resolvedHpId.HasValue
                             ? DeterministicUuid.Create(DeterministicUuid.ClinicNamespace, $"v1_hp:{resolvedHpId.Value}")
                             : Guid.Empty;
+                        var resolvedProviderName = ResolveConcreteClinicianName(resolvedHpId, clinicians);
                         var notes = caseNum is not null ? SyncTransforms.Clean($"Legacy Case #: {caseNum}", 1000) : null;
+                        var rawJson = BuildPatientAppointmentRawJson(
+                            detId, v2ClinicId, cleanFacility, providerId, resolvedProviderName,
+                            serviceType, schedAt, dur, status, notes, subject, complaint);
 
                         var canonical = new Dictionary<string, string?>(StringComparer.Ordinal)
                         {
                             ["provider_id"] = FmtGuid(providerId),
+                            ["provider_name"] = resolvedProviderName,
                             ["subject"] = subject,
                             ["chief_complaint"] = complaint,
                             ["service_type"] = serviceType,
@@ -3744,7 +3753,7 @@ public sealed class Track2PatientSyncEngine
                                 ) VALUES (
                                     @id, @pid, @cid, @prov, @subj, @cc,
                                     @notes, '[]', @svc, @sched, @dur,
-                                    @status, now(), '{}', @chkin,
+                                    @status, now(), @rawJson, @chkin,
                                     @cat, @actor, @uat, @actor, false
                                 ) ON CONFLICT (id) DO UPDATE SET
                                     provider_id = EXCLUDED.provider_id,
@@ -3755,6 +3764,7 @@ public sealed class Track2PatientSyncEngine
                                     scheduled_at = EXCLUDED.scheduled_at,
                                     duration_minutes = EXCLUDED.duration_minutes,
                                     status = EXCLUDED.status,
+                                    raw_json = EXCLUDED.raw_json,
                                     checked_in_at = EXCLUDED.checked_in_at,
                                     updated_at = now(),
                                     updated_by = @actor
@@ -3770,6 +3780,7 @@ public sealed class Track2PatientSyncEngine
                             c.Parameters.AddWithValue("sched", schedAt);
                             c.Parameters.AddWithValue("dur", dur);
                             c.Parameters.AddWithValue("status", status);
+                            c.Parameters.AddWithValue("rawJson", rawJson);
                             c.Parameters.Add(new NpgsqlParameter("chkin", NpgsqlDbType.TimestampTz) { Value = checkedInAt.HasValue ? checkedInAt.Value : DBNull.Value });
                             c.Parameters.AddWithValue("cat", createdAt);
                             c.Parameters.AddWithValue("uat", updatedAt);
@@ -3782,12 +3793,13 @@ public sealed class Track2PatientSyncEngine
                 await ExecuteChildSyncBatchAsync(
                     v2, binding, runId, "PatientAppointment", v2Pids, candidates,
                     tIds => LoadStringMapRowsAsync(v2, """
-                        SELECT id, provider_id, subject, chief_complaint, service_type, notes, scheduled_at, duration_minutes, status, checked_in_at
+                        SELECT id, provider_id, subject, chief_complaint, service_type, notes, scheduled_at, duration_minutes, status, checked_in_at, raw_json
                         FROM public.appointments
                         WHERE id = ANY(@ids) AND is_deleted = false
                         """, tIds, r => new Dictionary<string, string?>(StringComparer.Ordinal)
                         {
                             ["provider_id"] = FmtGuid(r.GetGuid(1)),
+                            ["provider_name"] = ExtractAppointmentProviderNameFromRawJson(GetStr(r, 10)),
                             ["subject"] = GetStr(r, 2),
                             ["chief_complaint"] = GetStr(r, 3),
                             ["service_type"] = GetStr(r, 4),
@@ -3797,7 +3809,9 @@ public sealed class Track2PatientSyncEngine
                             ["status"] = GetStr(r, 8),
                             ["checked_in_at"] = FmtUtc(GetUtc(r, 9))
                         }, ct),
-                    isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct, shieldedInRun: shieldedInRun);
+                    isDryRun, forceV1OnConflict, targetV1IdFilter, summary, ct,
+                    shieldedInRun: shieldedInRun,
+                    schemaEvolutionOmittedKey: "provider_name");
             }
 
             // B3. consultations (SharedConsultationId + provider_id + ConsultationNote + ConsultationDiagnosis)
@@ -4770,7 +4784,8 @@ public sealed class Track2PatientSyncEngine
         CancellationToken ct,
         HashSet<string>? overrideActiveV1Ids = null,
         bool skipChildDeletionShield = false,
-        HashSet<(string EntityType, string V1Id)>? shieldedInRun = null)
+        HashSet<(string EntityType, string V1Id)>? shieldedInRun = null,
+        string? schemaEvolutionOmittedKey = null)
     {
         var writtenV1Ids = new HashSet<string>(StringComparer.Ordinal);
         var counter = summary.For(entityType);
@@ -4814,7 +4829,30 @@ public sealed class Track2PatientSyncEngine
 
                     var liveV2Hash = DeterministicUuid.ComputeCanonicalHash(liveFields!);
                     var changedFields = DeterministicUuid.ComputeChangedFieldNames(liveFields!, c.CanonicalFields);
-                    if (!forceV1OnConflict && !IsForceRemigrate && !string.Equals(liveV2Hash, prevHash.V2ExpectedHash, StringComparison.Ordinal))
+                    var matchesExpected = string.Equals(liveV2Hash, prevHash.V2ExpectedHash, StringComparison.Ordinal);
+
+                    if (!matchesExpected &&
+                        !string.IsNullOrEmpty(schemaEvolutionOmittedKey) &&
+                        (!liveFields!.TryGetValue(schemaEvolutionOmittedKey, out var liveEvolvedValue) || string.IsNullOrEmpty(liveEvolvedValue)))
+                    {
+                        var legacyLiveV2Hash = ComputeCanonicalHashWithoutKey(liveFields!, schemaEvolutionOmittedKey);
+                        if (string.Equals(legacyLiveV2Hash, prevHash.V2ExpectedHash, StringComparison.Ordinal))
+                        {
+                            matchesExpected = true;
+                            if (!forceV1OnConflict && !IsForceRemigrate && changedFields.Count == 0)
+                            {
+                                counter.Unchanged++;
+                                if (!isDryRun)
+                                {
+                                    ledgerUpdates.Add((c.V1Id, targetId, v1Hash, v1Hash));
+                                    fieldHistoryUpdates?.Add(new FieldHistoryBatchItem(c.V1Id, c.CanonicalFields, c.CanonicalFields));
+                                }
+                                continue;
+                            }
+                        }
+                    }
+
+                    if (!forceV1OnConflict && !IsForceRemigrate && !matchesExpected)
                     {
                         counter.SkippedV2Wins++;
                         if (diffBatch.Count < 500)
@@ -5807,5 +5845,103 @@ public sealed class Track2PatientSyncEngine
             long lv => (decimal)lv,
             _ => null
         };
+    }
+
+    private static string? ResolveConcreteClinicianName(int? resolvedHpId, Dictionary<int, ClinicianSnapshot> clinicians)
+    {
+        if (!resolvedHpId.HasValue || !clinicians.TryGetValue(resolvedHpId.Value, out var docSnap))
+            return null;
+
+        var trimmed = docSnap.Name?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed) ||
+            string.Equals(trimmed, "Clinic Physician", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return SyncTransforms.Clean(trimmed, 200);
+    }
+
+    public static string BuildPatientAppointmentRawJson(
+        Guid appointmentId,
+        Guid clinicId,
+        string clinicName,
+        Guid providerId,
+        string? providerName,
+        string? serviceType,
+        DateTimeOffset scheduledAtUtc,
+        int durationMinutes,
+        string status,
+        string? notes,
+        string? subject,
+        string? chiefComplaint)
+    {
+        if (string.IsNullOrWhiteSpace(providerName))
+            return "{}";
+
+        var snapshot = new ClinicAppointmentSnapshotDto
+        {
+            Id = appointmentId.ToString("D"),
+            ClinicId = clinicId.ToString("D"),
+            ClinicName = clinicName,
+            Provider = new ClinicAppointmentProviderDto
+            {
+                Id = providerId.ToString("D"),
+                Name = providerName.Trim()
+            },
+            ServiceType = serviceType,
+            ScheduledAt = scheduledAtUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            DurationMinutes = durationMinutes,
+            Status = status,
+            Notes = notes,
+            Subject = subject,
+            ChiefComplaint = chiefComplaint
+        };
+
+        return JsonSerializer.Serialize(snapshot);
+    }
+
+    public static string? ExtractAppointmentProviderNameFromRawJson(string? rawJson)
+    {
+        if (string.IsNullOrWhiteSpace(rawJson))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
+
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, "provider", StringComparison.OrdinalIgnoreCase) &&
+                    prop.Value.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var nested in prop.Value.EnumerateObject())
+                    {
+                        if (string.Equals(nested.Name, "name", StringComparison.OrdinalIgnoreCase) &&
+                            nested.Value.ValueKind == JsonValueKind.String)
+                        {
+                            return SyncTransforms.Clean(nested.Value.GetString(), 200);
+                        }
+                    }
+                }
+            }
+
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, "providerName", StringComparison.OrdinalIgnoreCase) &&
+                    prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    return SyncTransforms.Clean(prop.Value.GetString(), 200);
+                }
+            }
+
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 }
