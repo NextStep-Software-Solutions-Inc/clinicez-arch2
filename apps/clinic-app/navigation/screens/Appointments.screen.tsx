@@ -28,6 +28,7 @@ import {
 } from '@ui';
 import type { BadgeVariant } from '@ui';
 import { ResponsiveLayout } from '@layout';
+import { TourTarget } from '@clinicez/guided-tour';
 import { theme } from '@constants/theme';
 import { motionDurations, motionEasings, webTransition } from '../../constants/motion';
 import { useBreakpoint } from '../../utils/useBreakpoint';
@@ -1117,23 +1118,25 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
         contentContainerStyle={[styles.content, isCompact && styles.contentCompact]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
       >
-        <CalendarHeader
-          viewMode={viewMode}
-          currentDate={currentDateObj}
-          onViewModeChange={setViewMode}
-          onPrev={handlePrev}
-          onNext={handleNext}
-          onToday={handleToday}
-          onSelectDate={handleSelectDate}
-          activeDoctorId={calendarDoctorId === 'ALL' ? undefined : calendarDoctorId}
-          onDoctorChange={(docId) => setCalendarDoctorId(docId || 'ALL')}
-          doctors={activeDoctors.map((d) => ({
-            id: d.id,
-            name: formatStaffName(d),
-            avatarUrl: d.avatarUrl,
-          }))}
-          onOpenRosters={() => setRosterModalVisible(true)}
-        />
+        <TourTarget id="clinic.appointments.workspace">
+          <CalendarHeader
+            viewMode={viewMode}
+            currentDate={currentDateObj}
+            onViewModeChange={setViewMode}
+            onPrev={handlePrev}
+            onNext={handleNext}
+            onToday={handleToday}
+            onSelectDate={handleSelectDate}
+            activeDoctorId={calendarDoctorId === 'ALL' ? undefined : calendarDoctorId}
+            onDoctorChange={(docId) => setCalendarDoctorId(docId || 'ALL')}
+            doctors={activeDoctors.map((d) => ({
+              id: d.id,
+              name: formatStaffName(d),
+              avatarUrl: d.avatarUrl,
+            }))}
+            onOpenRosters={() => setRosterModalVisible(true)}
+          />
+        </TourTarget>
 
         {renderCalendarView()}
       </ScrollView>

@@ -1,11 +1,15 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { useOptionalTour } from '@clinicez/guided-tour';
 import ThemedText from '../ui/ThemedText';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
 import { Card, CardContent } from '../ui/Card';
 import { SkeletonList } from '../ui/Skeleton';
 import { theme } from '../../constants/theme';
+import { notify } from '@utils/feedback';
+import { useOptionalClinicTour } from '../tour';
 import type { TextScalePreset } from '../../context/TextScaleContext';
 import type { ThemeMode } from '../../context/ThemeModeContext';
 import type { UiDensity } from '../../context/UiDensityContext';
@@ -49,6 +53,15 @@ export interface ProfilePreferencesTabProps {
   onRetrySync: () => void;
 }
 
+function useOptionalNav(): any {
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    return useNavigation<any>();
+  } catch {
+    return null;
+  }
+}
+
 export default function ProfilePreferencesTab({
   density,
   scale,
@@ -83,6 +96,10 @@ export default function ProfilePreferencesTab({
   onRemoveCustomAudio,
   onRetrySync,
 }: ProfilePreferencesTabProps) {
+  const tour = useOptionalTour();
+  const clinicTour = useOptionalClinicTour();
+  const navigation = useOptionalNav();
+
   if (showSkeletons) {
     return (
       <View style={styles.tabContainer}>
@@ -160,6 +177,58 @@ export default function ProfilePreferencesTab({
         onSelectCustomAudio={onSelectCustomAudio}
         onRemoveCustomAudio={onRemoveCustomAudio}
       />
+
+      {tour ? (
+        <Card>
+          <CardContent style={styles.tourCardContent}>
+            <View style={styles.tourCopy}>
+              <ThemedText variant="h3">Guided Tours & Walkthroughs</ThemedText>
+              <ThemedText variant="small" color={theme.colors.textSecondary}>
+                Replay the Workstation Quick Tour or reset first-time tips and setup checklists.
+              </ThemedText>
+            </View>
+            <View style={styles.tourActions}>
+              <Button
+                title="Replay Quick Tour"
+                variant="secondary"
+                size="sm"
+                icon="play"
+                onPress={() => {
+                  navigation?.navigate?.('Dashboard', { tab: 'QUEUE' });
+                  setTimeout(() => {
+                    tour.startTour('clinic-welcome', { force: true });
+                  }, 150);
+                }}
+              />
+              {tour.availableTours.some((t) => t.id === 'clinic-full-workflow') ? (
+                <Button
+                  title="Full Workflow Tour"
+                  variant="secondary"
+                  size="sm"
+                  icon="bookOpen"
+                  onPress={() => {
+                    navigation?.navigate?.('Dashboard', { tab: 'QUEUE' });
+                    setTimeout(() => {
+                      tour.startTour('clinic-full-workflow', { force: true });
+                    }, 150);
+                  }}
+                />
+              ) : null}
+              <Button
+                title="Reset Tour Tips"
+                variant="ghost"
+                size="sm"
+                icon="rotateCcw"
+                onPress={() => {
+                  void tour.resetAllTours();
+                  clinicTour?.restoreChecklist();
+                  notify.success('All guided tours and tips have been reset.');
+                }}
+              />
+            </View>
+          </CardContent>
+        </Card>
+      ) : null}
     </View>
   );
 }
@@ -192,5 +261,16 @@ const styles = StyleSheet.create({
   flex1: {
     flex: 1,
     minWidth: 0,
+  },
+  tourCardContent: {
+    gap: theme.spacing.md,
+  },
+  tourCopy: {
+    gap: theme.spacing.xs,
+  },
+  tourActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
   },
 });

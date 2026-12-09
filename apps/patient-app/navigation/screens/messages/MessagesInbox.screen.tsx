@@ -55,6 +55,7 @@ import {
 } from '@clinicez/comms-sdk/core';
 import { getPatientStatusBadgeTone } from '../../../services/comms/threadHelpers';
 import { dialog } from '../../../utils/dialog';
+import { TourTarget } from '@clinicez/guided-tour';
 
 function facilityInitials(name: string): string {
   const words = name
@@ -551,34 +552,36 @@ export default function MessagesInboxScreen() {
       >
         <View style={styles.maxContainer}>
           {/* Hero Header & Primary CTA Row (aligned with Health Records) */}
-          <View style={[styles.compactTitleRow, { marginBottom: spacing.lg }]}>
-            <View style={styles.titleCol}>
-              <ThemedText variant="h1" numberOfLines={1} style={[fluidHeroStyle, editorialType.hero]}>
-                Messages
-              </ThemedText>
-              <ThemedText
-                variant="small"
-                color="textSecondary"
-                numberOfLines={2}
-                style={[editorialType.subtitle, { marginTop: spacing.xxs }]}
-              >
-                Direct inquiries & care updates with connected facilities
-              </ThemedText>
-            </View>
+          <TourTarget id="patient.messages.inbox">
+            <View style={[styles.compactTitleRow, { marginBottom: spacing.lg }]}>
+              <View style={styles.titleCol}>
+                <ThemedText variant="h1" numberOfLines={1} style={[fluidHeroStyle, editorialType.hero]}>
+                  Messages
+                </ThemedText>
+                <ThemedText
+                  variant="small"
+                  color="textSecondary"
+                  numberOfLines={2}
+                  style={[editorialType.subtitle, { marginTop: spacing.xxs }]}
+                >
+                  Direct inquiries & care updates with connected facilities
+                </ThemedText>
+              </View>
 
-            <Button
-              label="New Message"
-              variant="primary"
-              size="md"
-              shape="pill"
-              accessibilityLabel="Start a new message inquiry"
-              onPress={() =>
-                navigation.navigate('Main', {
-                  screen: 'NewMessageInquiryScreen',
-                })
-              }
-            />
-          </View>
+              <Button
+                label="New Message"
+                variant="primary"
+                size="md"
+                shape="pill"
+                accessibilityLabel="Start a new message inquiry"
+                onPress={() =>
+                  navigation.navigate('Main', {
+                    screen: 'NewMessageInquiryScreen',
+                  })
+                }
+              />
+            </View>
+          </TourTarget>
 
           {/* Search & Facility Filter Controls */}
           <View style={{ gap: spacing.md }}>

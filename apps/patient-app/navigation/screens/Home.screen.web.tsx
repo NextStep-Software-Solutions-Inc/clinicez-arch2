@@ -1,4 +1,5 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useHomeDashboard } from '../../hooks/useHomeDashboard';
@@ -17,6 +18,14 @@ import RecentVitalsGrid from '../../components/home/RecentVitalsGrid';
 import LogVitalsModal from '../../components/home/LogVitalsModal';
 import TodayScheduleSection from '../../components/home/TodayScheduleSection';
 import HomeOfflinePillBanner from '../../components/home/HomeOfflinePillBanner';
+import { TourTarget, useOptionalTour } from '@clinicez/guided-tour';
+import {
+  isPatientTourSampleId,
+  SAMPLE_HOME_APPOINTMENTS,
+  SAMPLE_HOME_SCHEDULE,
+  SAMPLE_HOME_VITALS,
+  useOptionalPatientTour,
+} from '../../components/tour';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 
 export default function HomeScreenWeb() {
@@ -56,6 +65,28 @@ export default function HomeScreenWeb() {
     handleSaveVitals,
     handleLogMedication,
   } = useHomeDashboard();
+  const patientTour = useOptionalPatientTour();
+  const tour = useOptionalTour();
+  const isTourSample = Boolean(tour?.isActive && tour?.isSampleModeActive);
+  const isFocused = useIsFocused();
+  const setHomeReady = patientTour?.setHomeReady;
+
+  const displayAppointments =
+    isTourSample && dashboard && dashboard.appointments.upcomingItems.length === 0
+      ? SAMPLE_HOME_APPOINTMENTS
+      : dashboard?.appointments;
+  const displayVitals =
+    isTourSample && dashboard && !dashboard.recentVitals.hasAnyReadings
+      ? SAMPLE_HOME_VITALS
+      : dashboard?.recentVitals;
+  const displaySchedule =
+    isTourSample && dashboard && dashboard.todaySchedule.items.length === 0
+      ? SAMPLE_HOME_SCHEDULE
+      : dashboard?.todaySchedule;
+
+  useEffect(() => {
+    setHomeReady?.(isFocused && !isLoading && Boolean(dashboard));
+  }, [isFocused, isLoading, dashboard, setHomeReady]);
 
   return (
     <View style={[styles.root, { backgroundColor: colors.canvas }]}>
@@ -73,11 +104,13 @@ export default function HomeScreenWeb() {
         horizontalPadding={layout.horizontalPadding}
         centerSlot={
           isWorkstation ? (
-            <HomeSearchBar
-              compact
-              onPressSearch={() => openSearchScreen({ autoFocus: true })}
-              onPressFilter={() => openSearchScreen({ openFilters: true })}
-            />
+            <TourTarget id="patient.home.search">
+              <HomeSearchBar
+                compact
+                onPressSearch={() => openSearchScreen({ autoFocus: true })}
+                onPressFilter={() => openSearchScreen({ openFilters: true })}
+              />
+            </TourTarget>
           ) : undefined
         }
         onNotificationsPress={() => navigateToMainRoute('NotificationScreen')}
@@ -104,10 +137,12 @@ export default function HomeScreenWeb() {
       >
         <View style={[styles.maxContainer, { gap: spacing.lg }]}>
           {!isWorkstation ? (
-            <HomeSearchBar
-              onPressSearch={() => openSearchScreen({ autoFocus: true })}
-              onPressFilter={() => openSearchScreen({ openFilters: true })}
-            />
+            <TourTarget id="patient.home.search">
+              <HomeSearchBar
+                onPressSearch={() => openSearchScreen({ autoFocus: true })}
+                onPressFilter={() => openSearchScreen({ openFilters: true })}
+              />
+            </TourTarget>
           ) : null}
 
           {dashboardError ? (
@@ -172,11 +207,13 @@ export default function HomeScreenWeb() {
                   { gap: spacing.lg },
                 ]}
               >
-                <HealthPassCard
-                  healthPass={dashboard.healthPass}
-                  onViewCardPress={() => navigateToMainRoute('ShareRecordsScreen')}
-                  onBloodTypePress={() => navigateToMainRoute('PersonalDemographicsScreen')}
-                />
+                <TourTarget id="patient.home.healthPass">
+                  <HealthPassCard
+                    healthPass={dashboard.healthPass}
+                    onViewCardPress={() => navigateToMainRoute('ShareRecordsScreen')}
+                    onBloodTypePress={() => navigateToMainRoute('PersonalDemographicsScreen')}
+                  />
+                </TourTarget>
 
                 <LegacyRecordsLinkedBanner
                   visible={showLegacyBanner}
@@ -194,22 +231,32 @@ export default function HomeScreenWeb() {
                   onDismiss={() => void handleDismissWelcomeChecklist()}
                 />
 
-                <QuickActionsGrid onSelectAction={handleQuickAction} />
+                <TourTarget id="patient.home.quickActions">
+                  <QuickActionsGrid onSelectAction={handleQuickAction} />
+                </TourTarget>
 
-                <AppointmentCarouselSection
-                  section={dashboard.appointments}
-                  onBookAppointmentPress={() => navigateToMainRoute('BookingDraftScreen')}
-                  onExploreClinicsPress={() => navigateToMainRoute('ExploreClinicsScreen')}
-                  onViewAllPress={() => navigateToTab('AppointmentsScreen')}
-                  onViewHistoryPress={() => navigateToTab('AppointmentsScreen')}
-                  onAppointmentPress={(item) =>
-                    navigateToMainRoute('AppointmentDetailScreen', {
-                      appointmentId: item.id,
-                      id: item.id,
-                    })
-                  }
-                  onDirectionsPress={(item) => void handleDirections(item)}
-                />
+                <TourTarget id="patient.home.appointments">
+                  <AppointmentCarouselSection
+                    section={displayAppointments ?? dashboard.appointments}
+                    onBookAppointmentPress={() => navigateToMainRoute('BookingDraftScreen')}
+                    onExploreClinicsPress={() => navigateToMainRoute('ExploreClinicsScreen')}
+                    onViewAllPress={() => navigateToTab('AppointmentsScreen')}
+                    onViewHistoryPress={() => navigateToTab('AppointmentsScreen')}
+                    onAppointmentPress={(item) => {
+                      if (!isPatientTourSampleId(item.id)) {
+                        navigateToMainRoute('AppointmentDetailScreen', {
+                          appointmentId: item.id,
+                          id: item.id,
+                        });
+                      }
+                    }}
+                    onDirectionsPress={(item) => {
+                      if (!isPatientTourSampleId(item.id)) {
+                        void handleDirections(item);
+                      }
+                    }}
+                  />
+                </TourTarget>
 
                 {recentConsultation ? (
                   <View style={{ gap: spacing.sm }}>
@@ -231,24 +278,32 @@ export default function HomeScreenWeb() {
                   { gap: spacing.lg },
                 ]}
               >
-                <RecentVitalsGrid
-                  vitals={dashboard.recentVitals}
-                  onHistoryPress={() => navigateToMainRoute('VitalSignsScreen')}
-                  onMetricPress={(metric) =>
-                    navigateToMainRoute('VitalSignsScreen', {
-                      initialView: 'trends',
-                      initialMetric: metric,
-                    })
-                  }
-                  onConnectOrLogPress={() => setVitalsModalVisible(true)}
-                />
+                <TourTarget id="patient.home.vitals">
+                  <RecentVitalsGrid
+                    vitals={displayVitals ?? dashboard.recentVitals}
+                    onHistoryPress={() => navigateToMainRoute('VitalSignsScreen')}
+                    onMetricPress={(metric) =>
+                      navigateToMainRoute('VitalSignsScreen', {
+                        initialView: 'trends',
+                        initialMetric: metric,
+                      })
+                    }
+                    onConnectOrLogPress={() => setVitalsModalVisible(true)}
+                  />
+                </TourTarget>
 
-                <TodayScheduleSection
-                  schedule={dashboard.todaySchedule}
-                  loggingMedicationId={loggingMedicationId}
-                  onAddOrManagePress={() => navigateToMainRoute('MedicationsScreen')}
-                  onLogMedicationPress={(item) => void handleLogMedication(item)}
-                />
+                <TourTarget id="patient.home.medications">
+                  <TodayScheduleSection
+                    schedule={displaySchedule ?? dashboard.todaySchedule}
+                    loggingMedicationId={loggingMedicationId}
+                    onAddOrManagePress={() => navigateToMainRoute('MedicationsScreen')}
+                    onLogMedicationPress={(item) => {
+                      if (!isPatientTourSampleId(item.medicationId)) {
+                        void handleLogMedication(item);
+                      }
+                    }}
+                  />
+                </TourTarget>
               </View>
             </View>
           ) : null}

@@ -71,6 +71,7 @@
       "dependencies": {
         "@clinicez/comms-sdk": "workspace:*",
         "@clinicez/design-tokens": "workspace:*",
+        "@clinicez/guided-tour": "workspace:*",
         "@dnd-kit/core": "^6.3.1",
         "@dnd-kit/modifiers": "^9.0.0",
         "@dnd-kit/sortable": "^10.0.0",
@@ -209,6 +210,7 @@
         "@clerk/expo": "^3.3.0",
         "@clinicez/comms-sdk": "workspace:*",
         "@clinicez/design-tokens": "workspace:*",
+        "@clinicez/guided-tour": "workspace:*",
         "@config-plugins/react-native-webrtc": "^15.0.2",
         "@expo-google-fonts/geist": "^0.4.2",
         "@expo-google-fonts/geist-mono": "^0.4.3",
@@ -417,6 +419,32 @@
       "name": "@clinicez/design-tokens",
       "version": "1.0.0",
     },
+    "packages/guided-tour": {
+      "name": "@clinicez/guided-tour",
+      "version": "1.0.0",
+      "devDependencies": {
+        "@clinicez/design-tokens": "workspace:*",
+        "@types/node": "^24.19.2",
+        "@types/react": "~19.2.3",
+        "typescript": "~6.0.3",
+      },
+      "peerDependencies": {
+        "@clinicez/design-tokens": "workspace:*",
+        "lucide-react-native": "*",
+        "react": ">=18.0.0",
+        "react-native": "*",
+        "react-native-safe-area-context": "*",
+        "react-native-svg": "*",
+      },
+      "optionalPeers": [
+        "@clinicez/design-tokens",
+        "lucide-react-native",
+        "react",
+        "react-native",
+        "react-native-safe-area-context",
+        "react-native-svg",
+      ],
+    },
     "packages/shared-ts": {
       "name": "@shared/safe",
       "version": "1.0.0",
@@ -602,6 +630,8 @@
     "@clinicez/comms-sdk": ["@clinicez/comms-sdk@workspace:packages/comms-sdk"],
 
     "@clinicez/design-tokens": ["@clinicez/design-tokens@workspace:packages/design-tokens"],
+
+    "@clinicez/guided-tour": ["@clinicez/guided-tour@workspace:packages/guided-tour"],
 
     "@clinicez/laboratory-app": ["@clinicez/laboratory-app@workspace:apps/laboratory-app"],
 

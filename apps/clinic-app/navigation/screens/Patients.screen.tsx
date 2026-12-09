@@ -49,6 +49,7 @@ import { useStaff, formatStaffName } from '@context/StaffContext';
 import { openDocument } from '../../services/documentOpener';
 import { notify } from '@utils/feedback';
 import { ResponsiveLayout } from '@layout';
+import { TourTarget } from '@clinicez/guided-tour';
 import { theme } from '@constants/theme';
 import { PERMISSIONS } from '@constants/permissions';
 import { useAuth, usePermission } from '@context/AuthContext';
@@ -2184,7 +2185,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       )}
 
       {/* Search & Demographic Filters Toggle */}
-      <View style={styles.searchToolbarRow}>
+      <TourTarget id="clinic.patients.workspace">
+        <View style={styles.searchToolbarRow}>
         <SearchBar
           value={searchTerm}
           onChangeText={setSearchTerm}
@@ -2249,7 +2251,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
             </View>
           ) : null}
         </View>
-      </View>
+        </View>
+      </TourTarget>
 
       {/* Filters & Workstation View Switcher Toolbar */}
       <View style={styles.toolbarRow}>

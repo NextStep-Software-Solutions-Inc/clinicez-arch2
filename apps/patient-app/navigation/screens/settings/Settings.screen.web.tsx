@@ -10,6 +10,7 @@ import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
 import PinModal from '@ui/PinModal';
 import ProfileCard from '../../../components/ProfileCard';
 import { dialog } from '@utils/dialog';
+import { useOptionalPatientTour } from '../../../components/tour';
 
 const THEME_LABELS: Record<string, string> = {
   system: 'System',
@@ -24,6 +25,7 @@ export default function SettingsScreenWeb() {
   const { user, isLoaded: isUserLoaded } = useUser();
   const { logout, hasPIN } = useAuth();
   const { themePreference } = useAppearance();
+  const patientTour = useOptionalPatientTour();
   const [changePwdPinVisible, setChangePwdPinVisible] = useState(false);
 
   const isPasswordEnabled = isUserLoaded ? user?.passwordEnabled !== false : true;
@@ -145,6 +147,51 @@ export default function SettingsScreenWeb() {
           onPress={() => navigation.navigate('Main', { screen: 'NotificationsSettingsScreen' })}
         />
       </SettingsSection>
+
+      {/* Help & Guided Tour */}
+      {patientTour && (
+        <SettingsSection title="Help & Guided Tour">
+          <SettingsRow
+            title="Take a Quick Tour"
+            subtitle="Full walkthrough of Home, Records, Appointments & Messages"
+            icon={{ android: 'helpCircle', ios: 'questionmark.circle.fill' }}
+            iconColor={colors.primary}
+            right={{ type: 'chevron' }}
+            onPress={() => patientTour.startHomeTour()}
+          />
+          <SettingsRow
+            title="Records & Sharing Guide"
+            subtitle="Preview health records & category filters"
+            icon={{ android: 'folder', ios: 'folder.fill' }}
+            iconColor={colors.success}
+            right={{ type: 'chevron' }}
+            onPress={() => patientTour.startTourById('patient-records-tour')}
+          />
+          <SettingsRow
+            title="Appointments & Teleconsult Guide"
+            subtitle="Preview clinic visits & video consultations"
+            icon={{ android: 'calendar', ios: 'calendar' }}
+            iconColor={colors.warning}
+            right={{ type: 'chevron' }}
+            onPress={() => patientTour.startTourById('patient-appointments-tour')}
+          />
+          <SettingsRow
+            title="Reset Tour Tips"
+            subtitle="Show first-time spotlight tips again"
+            icon={{ android: 'rotateCcw', ios: 'arrow.counterclockwise' }}
+            iconColor={colors.info}
+            right={{ type: 'none' }}
+            onPress={() => {
+              void patientTour.resetAllPatientTours().then(() => {
+                dialog.alert(
+                  'Tour Tips Reset',
+                  'First-time guided tour tips will appear again on your next visit to Home.',
+                );
+              });
+            }}
+          />
+        </SettingsSection>
+      )}
 
       {/* About */}
       <SettingsSection title="About">
