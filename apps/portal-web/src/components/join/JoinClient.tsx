@@ -20,8 +20,9 @@ import {
   Sparkles,
   UserCheck,
   Smartphone,
+  LogOut,
 } from "lucide-react";
-import { useUser, SignInButton, useAuth } from "@clerk/nextjs";
+import { useUser, SignInButton, useAuth, useClerk } from "@clerk/nextjs";
 import { publicRoutes } from "@shared/safe";
 import { SelectField } from "@/components/ui/select";
 import {
@@ -189,6 +190,7 @@ export default function JoinClient({
   let isSignedIn = false;
   let isInsideClerk = false;
   let getToken: (() => Promise<string | null>) | null = null;
+  let signOut: ((signOutCallback?: () => void | Promise<unknown>) => Promise<void>) | null = null;
   try {
     const userHook = useUser();
     const authHook = useAuth();
@@ -196,6 +198,12 @@ export default function JoinClient({
     isSignedIn = Boolean(userHook.isSignedIn);
     getToken = authHook.getToken;
     isInsideClerk = true;
+    try {
+      const clerkHook = useClerk();
+      signOut = clerkHook.signOut;
+    } catch {
+      signOut = null;
+    }
   } catch {
     // Graceful fallback outside ClerkProvider (e.g. testing)
     isInsideClerk = false;
@@ -203,6 +211,7 @@ export default function JoinClient({
 
   const [isAutofilled, setIsAutofilled] = useState(false);
   const [isHydratingProfile, setIsHydratingProfile] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const [patientApiConfigError, setPatientApiConfigError] = useState<string | null>(null);
   const [clinicMemberships, setClinicMemberships] = useState<PatientClinicMembershipSummary[]>([]);
   const hasAutoHydratedRef = useRef(false);
@@ -413,7 +422,7 @@ export default function JoinClient({
     };
   }, [confirmedPass?.trackingId, confirmedPass?.assignmentStatus, pollJoinStatus]);
 
-  const handleClearAutofill = () => {
+  const handleClearAutofill = useCallback(() => {
     setFirstName("");
     setMiddleName("");
     setLastName("");
@@ -424,9 +433,45 @@ export default function JoinClient({
     setContactNumber("");
     setEmail("");
     setAddress("");
+    setPsgcAddress({});
+    setMemberType("MM");
     setPhilHealthPin("");
+    setPrincipalFullName("");
+    setPrincipalRelationship("C");
+    setPrincipalPin("");
+    setPrincipalDob("");
+    setSeniorCitizenId("");
+    setPwdId("");
     setAllergies([]);
+    setNoKnownAllergies(false);
     setIsAutofilled(false);
+  }, []);
+
+  const resetPostSignOutState = useCallback(() => {
+    handleClearAutofill();
+    setClinicMemberships([]);
+    hasAutoHydratedRef.current = false;
+    setPatientApiConfigError(null);
+    setFormError(null);
+  }, [handleClearAutofill]);
+
+  const handleSignOut = async () => {
+    if (!signOut || isSigningOut) return;
+    setIsSigningOut(true);
+    setFormError(null);
+    try {
+      // Pass callback without redirectUrl so Clerk clears the session in-place
+      // instead of navigating away to ClerkProvider's afterSignOutUrl ("/").
+      await signOut(() => {
+        resetPostSignOutState();
+      });
+      resetPostSignOutState();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFormError(`Unable to sign out right now: ${msg}`);
+    } finally {
+      setIsSigningOut(false);
+    }
   };
 
   // PhilHealth Mod-11 Validations
@@ -811,7 +856,7 @@ export default function JoinClient({
               {facilityName}
             </h1>
             <p className="text-xs text-muted-foreground">
-              {tenantName} {facilityAddress && `&bull; ${facilityAddress}`}
+              {tenantName} {facilityAddress && `• ${facilityAddress}`}
             </p>
           </div>
         </div>
@@ -903,12 +948,12 @@ export default function JoinClient({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={hydrateProfileFromPatientRecord}
-                disabled={isHydratingProfile}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold rounded-xl text-xs transition-colors cursor-pointer"
+                disabled={isHydratingProfile || isSigningOut}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold rounded-xl text-xs transition-colors disabled:opacity-60 cursor-pointer"
               >
                 {isHydratingProfile ? (
                   <>
@@ -926,12 +971,32 @@ export default function JoinClient({
                 <button
                   type="button"
                   onClick={handleClearAutofill}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground font-medium rounded-xl text-xs transition-colors cursor-pointer"
+                  disabled={isSigningOut}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground font-medium rounded-xl text-xs transition-colors disabled:opacity-60 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                   Clear Autofill
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                disabled={isSigningOut || !signOut}
+                data-testid="join-sign-out-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground font-medium rounded-xl text-xs transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                {isSigningOut ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Signing out...
+                  </>
+                ) : (
+                  <>
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out
+                  </>
+                )}
+              </button>
             </div>
           </div>
         )}
