@@ -440,6 +440,7 @@ public sealed class PatientArchivingAndDuplicateHandlingTests
 
         var stub = await db.Patients.IgnoreQueryFilters()
             .SingleAsync(p => p.ClinicId == clinicId && p.VerificationStatus == PatientVerificationStatus.PendingVerification);
+        stub.CloudPatientId.Should().BeNull("unclaimed join stub must not overload CloudPatientId with JoinRequestId");
         stub.CustomFields.Should().ContainKey("potential_duplicate_matches");
         var notif = await db.StaffNotifications.IgnoreQueryFilters()
             .SingleAsync(n => n.ClinicId == clinicId && n.SourceType == "PatientJoin");
@@ -454,7 +455,33 @@ public sealed class PatientArchivingAndDuplicateHandlingTests
 
         attachedResult.Id.Should().Be(existingPatient.Id);
         attachedResult.MiddleName.Should().Be("Santos");
-        attachedResult.SyncPatientId.Should().Be(joinReqId);
+        attachedResult.SyncPatientId.Should().BeNull("unclaimed join stub must not transfer JoinRequestId as CloudPatientId");
+
+        // Subsequent claim reconciliation for the archived stub must follow MergedIntoPatientId onto existingPatient
+        var realCloudPatientId = Guid.NewGuid();
+        var reconcileHandler = new PatientClaimReconciledHandler(
+            db, MessagingTestKit.Recipient(db), NullLogger<PatientClaimReconciledHandler>.Instance);
+        var reconcilePayload = new PatientClaimReconciledPayload
+        {
+            JoinRequestId = joinReqId,
+            CloudPatientId = realCloudPatientId,
+            ClinicEzId = "CE-MARCO-01",
+            TenantId = tenantId,
+            ClinicId = clinicId,
+        };
+        await reconcileHandler.HandleAsync(
+            reconcilePayload,
+            MessagingTestKit.Delivered(
+                InteropTypes.PatientClaimReconciled,
+                Party.ForPatient(realCloudPatientId.ToString()),
+                MessagingTestKit.ClinicParty(tenantId, clinicId),
+                joinReqId,
+                reconcilePayload),
+            CancellationToken.None);
+
+        var surviving = await db.Patients.IgnoreQueryFilters().SingleAsync(p => p.Id == existingPatient.Id);
+        surviving.CloudPatientId.Should().Be(realCloudPatientId);
+        surviving.ClinicEzId.Should().Be("CE-MARCO-01");
 
         var stubReloaded = await db.Patients.IgnoreQueryFilters().SingleAsync(p => p.Id == stub.Id);
         stubReloaded.IsArchived.Should().BeTrue();

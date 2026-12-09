@@ -100,15 +100,14 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
             }
         }
 
-        // Check idempotency: check by CloudPatientId matching correlation ID or JoinRequestId
+        // Check idempotency using JoinRequestId / CorrelationId (never overload CloudPatientId)
         var correlationIdStr = context.CorrelationId.ToString();
-        var existingPatient = await _dbContext.Patients
-            .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(p =>
-                !p.IsDeleted && p.ClinicId == clinic.ClinicId &&
-                (p.CloudPatientId == context.CorrelationId ||
-                 (message.JoinRequestId.HasValue && (p.Id == message.JoinRequestId.Value || p.CloudPatientId == message.JoinRequestId.Value))),
-                ct);
+        var existingPatient = await ClinicJoinPatientLookup.FindByJoinIdentifiersAsync(
+            _dbContext,
+            clinic.ClinicId,
+            message.JoinRequestId,
+            context.CorrelationId,
+            ct);
 
         if (existingPatient != null)
         {
@@ -132,6 +131,10 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
             : new Dictionary<string, object?>();
 
         customFields["join_tracking_id"] = correlationIdStr;
+        if (message.JoinRequestId.HasValue && message.JoinRequestId.Value != Guid.Empty)
+        {
+            customFields["join_request_id"] = message.JoinRequestId.Value.ToString();
+        }
 
         if (!string.IsNullOrWhiteSpace(message.Address) && !customFields.ContainsKey("primary_address_line"))
         {
@@ -145,13 +148,13 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
             customFields["potential_duplicate_matches"] = duplicateMatches;
         }
 
-        // Create Patient in quarantine
+        // Create Patient in quarantine (CloudPatientId remains null until claimed/linked)
         var clinicPatient = new Patient
         {
             Id = patientId,
             TenantId = clinic.TenantId,
             ClinicId = clinic.ClinicId,
-            CloudPatientId = message.JoinRequestId ?? context.CorrelationId,
+            CloudPatientId = null,
             PatientCode = patientCode,
             FirstName = message.FirstName.Trim(),
             LastName = message.LastName.Trim(),

@@ -53,6 +53,7 @@ export default async function JoinPage({ searchParams }: JoinPageProps) {
         tenantName={validation.tenantName || validation.tenantSlug.toUpperCase()}
         facilityName={validation.facilityName || validation.facilitySlug.toUpperCase()}
         facilityAddress={validation.facilityAddress}
+        facilityId={validation.facilityId}
         initialJoinCode={cleanCode}
       />
     );

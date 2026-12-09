@@ -79,6 +79,10 @@ public static class InteropTypes
     public const string ClinicalImmunizationAdministered = "clinical.immunization.administered";
     /// <summary>Portal -> clinic. Payload: <c>PatientJoinRequestedPayload</c> (public join link registration request with document quarantine).</summary>
     public const string PatientJoinRequested = "patient.join.requested";
+    /// <summary>Portal -> clinic. Queries assigned PatientCode and QueueNumber by join TrackingId. Reply type: <see cref="PatientJoinStatusResponded"/>.</summary>
+    public const string PatientJoinStatusRequested = "patient.join.status.requested";
+    /// <summary>Clinic -> portal. Zero-PHI assignment status for a join request. Payload: <c>PatientJoinStatusRespondedPayload</c>.</summary>
+    public const string PatientJoinStatusResponded = "patient.join.status.responded";
     /// <summary>Patient-api -> clinic. Payload: <c>PatientClaimReconciledPayload</c> (binds claimed CloudPatientId/ClinicEzId to a clinic's join request patient record).</summary>
     public const string PatientClaimReconciled = "patient.claim.reconciled";
     /// <summary>Patient-api -> clinic. Payload: <c>PatientLinkRequestedPayload</c> (staff-verified patient-to-clinic chart linkage request).</summary>
