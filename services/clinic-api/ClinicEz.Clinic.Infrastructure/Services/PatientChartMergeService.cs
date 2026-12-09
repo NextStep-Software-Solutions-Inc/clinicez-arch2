@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Audit;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Common;
 using ClinicEz.Clinic.Domain.Entities;
@@ -59,7 +60,8 @@ public sealed class PatientChartMergeService : IPatientChartMergeService
         Guid survivorPatientId,
         IReadOnlyList<Guid> sourcePatientIds,
         string? notes,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        DuplicateActiveQueueHandling duplicateQueueHandling = DuplicateActiveQueueHandling.Reject)
     {
         if (sourcePatientIds is null || sourcePatientIds.Count == 0)
         {
@@ -151,6 +153,22 @@ public sealed class PatientChartMergeService : IPatientChartMergeService
             }
         }
 
+        var sourceIdSet = distinctSourceIds.ToHashSet();
+        var effectiveCloudId = (survivor.CloudPatientId is { } sc && sc != Guid.Empty)
+            ? sc
+            : transferredCloudId;
+
+        // Check duplicate active queue ticket conflicts BEFORE mutating source CloudPatientId / saving early
+        var preparedQueueMerge = await QueueMergeHelper.PrepareAsync(
+            _dbContext.QueueItems.IgnoreQueryFilters(),
+            _dbContext.Patients.IgnoreQueryFilters(),
+            clinicId,
+            survivor.Id,
+            effectiveCloudId,
+            sourceIdSet,
+            duplicateQueueHandling,
+            ct);
+
         // Release unique (ClinicId, CloudPatientId) index before setting CloudPatientId on survivor
         var releasedAnyCloudId = false;
         foreach (var src in sources)
@@ -187,12 +205,18 @@ public sealed class PatientChartMergeService : IPatientChartMergeService
 
         BackfillDemographics(survivor, sources);
 
-        var sourceIdSet = distinctSourceIds.ToHashSet();
         var repointedCount = 0;
 
         // Multi-record child entities
         repointedCount += await RepointWhereAsync(_dbContext.Appointments, e => !e.IsDeleted && e.ClinicId == clinicId && sourceIdSet.Contains(e.PatientId), e => e.PatientId = survivor.Id, staffName, now, ct);
-        repointedCount += await RepointWhereAsync(_dbContext.QueueItems, e => !e.IsDeleted && e.ClinicId == clinicId && sourceIdSet.Contains(e.PatientId), e => e.PatientId = survivor.Id, staffName, now, ct);
+        repointedCount += QueueMergeHelper.Apply(
+            preparedQueueMerge,
+            survivor.Id,
+            effectiveCloudId,
+            duplicateQueueHandling,
+            staffName,
+            _clinicContext.StaffId,
+            now);
         repointedCount += await RepointWhereAsync(_dbContext.PatientVitals, e => !e.IsDeleted && e.ClinicId == clinicId && sourceIdSet.Contains(e.PatientId), e => e.PatientId = survivor.Id, staffName, now, ct);
         repointedCount += await RepointWhereAsync(_dbContext.HealthScreenings, e => !e.IsDeleted && e.ClinicId == clinicId && sourceIdSet.Contains(e.PatientId), e => e.PatientId = survivor.Id, staffName, now, ct);
         repointedCount += await RepointWhereAsync(_dbContext.Consultations, e => !e.IsDeleted && e.ClinicId == clinicId && sourceIdSet.Contains(e.PatientId), e => e.PatientId = survivor.Id, staffName, now, ct);

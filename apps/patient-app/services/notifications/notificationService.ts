@@ -49,7 +49,9 @@ export async function waitForPendingNotificationSyncs(): Promise<void> {
 }
 
 function emitNotificationsChanged(): void {
-  DeviceEventEmitter.emit(NOTIFICATIONS_CHANGED_EVENT);
+  if (typeof DeviceEventEmitter?.emit === 'function') {
+    DeviceEventEmitter.emit(NOTIFICATIONS_CHANGED_EVENT);
+  }
 }
 
 // ─── Push Permission & Token ─────────────────────────────────────────────────
@@ -475,6 +477,10 @@ export async function upsertRemoteNotifications(
 
   if (newlyArrivedUnread.length > 0 && typeof DeviceEventEmitter?.emit === 'function') {
     DeviceEventEmitter.emit(NEW_REMOTE_NOTIFICATIONS_EVENT, newlyArrivedUnread);
+  }
+
+  if (items.length > 0) {
+    emitNotificationsChanged();
   }
 }
 

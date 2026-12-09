@@ -13,13 +13,21 @@ public sealed record MergeClinicPatientsResultDto(
     bool TransferredCloudLink,
     DateTime MergedAtUtc);
 
+public enum DuplicateActiveQueueHandling
+{
+    Reject = 0,
+    ConsolidateKeepExisting = 1,
+    AllowBoth = 2
+}
+
 public interface IPatientChartMergeService
 {
     Task<MergeClinicPatientsResultDto> MergeAsync(
         Guid survivorPatientId,
         IReadOnlyList<Guid> sourcePatientIds,
         string? notes,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        DuplicateActiveQueueHandling duplicateQueueHandling = DuplicateActiveQueueHandling.Reject);
 
     Task<bool> HasClinicalOrBillingRecordsAsync(Guid patientId, CancellationToken ct = default);
 }

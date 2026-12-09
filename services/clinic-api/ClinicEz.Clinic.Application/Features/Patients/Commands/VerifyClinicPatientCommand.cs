@@ -1,8 +1,13 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.DTOs;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Patients.DTOs;
+using ClinicEz.Clinic.Application.Features.Queue.Services;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
@@ -16,7 +21,8 @@ public sealed record VerifyClinicPatientCommand(
     Guid PatientId,
     bool Approve = true,
     string? RejectionReason = null,
-    Guid? AttachToExistingPatientId = null) : IRequest<ClinicPatientDto>;
+    Guid? AttachToExistingPatientId = null,
+    DuplicateActiveQueueHandling DuplicateQueueHandling = DuplicateActiveQueueHandling.Reject) : IRequest<ClinicPatientDto>;
 
 public sealed class VerifyClinicPatientCommandHandler : IRequestHandler<VerifyClinicPatientCommand, ClinicPatientDto>
 {
@@ -26,6 +32,12 @@ public sealed class VerifyClinicPatientCommandHandler : IRequestHandler<VerifyCl
     private readonly IRepository<PatientLinkRequest>? _linkRequestRepo;
     private readonly IPatientLinkResolutionPublisher? _linkResolutionPublisher;
     private readonly IPatientChartMergeService? _chartMergeService;
+    private readonly IRepository<QueueItem>? _queueRepo;
+    private readonly IQueueNotificationDispatcher? _notificationDispatcher;
+    private readonly IPatientAppointmentPublisher? _appointmentPublisher;
+    private readonly IClinicIdentityProvider? _clinicIdentity;
+    private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly IRepository<Appointment>? _appointmentRepo;
 
     public VerifyClinicPatientCommandHandler(
         IRepository<Patient> patientRepo,
@@ -33,7 +45,13 @@ public sealed class VerifyClinicPatientCommandHandler : IRequestHandler<VerifyCl
         IUnitOfWork unitOfWork,
         IRepository<PatientLinkRequest>? linkRequestRepo = null,
         IPatientLinkResolutionPublisher? linkResolutionPublisher = null,
-        IPatientChartMergeService? chartMergeService = null)
+        IPatientChartMergeService? chartMergeService = null,
+        IRepository<QueueItem>? queueRepo = null,
+        IQueueNotificationDispatcher? notificationDispatcher = null,
+        IPatientAppointmentPublisher? appointmentPublisher = null,
+        IClinicIdentityProvider? clinicIdentity = null,
+        ICommsEligibilityPublisher? eligibilityPublisher = null,
+        IRepository<Appointment>? appointmentRepo = null)
     {
         _patientRepo = patientRepo;
         _clinicContext = clinicContext;
@@ -41,6 +59,12 @@ public sealed class VerifyClinicPatientCommandHandler : IRequestHandler<VerifyCl
         _linkRequestRepo = linkRequestRepo;
         _linkResolutionPublisher = linkResolutionPublisher;
         _chartMergeService = chartMergeService;
+        _queueRepo = queueRepo;
+        _notificationDispatcher = notificationDispatcher;
+        _appointmentPublisher = appointmentPublisher;
+        _clinicIdentity = clinicIdentity;
+        _eligibilityPublisher = eligibilityPublisher;
+        _appointmentRepo = appointmentRepo;
     }
 
     public async Task<ClinicPatientDto> Handle(VerifyClinicPatientCommand request, CancellationToken ct)
@@ -72,6 +96,33 @@ public sealed class VerifyClinicPatientCommandHandler : IRequestHandler<VerifyCl
         var reason = request.RejectionReason?.Trim();
         Patient resultingPatient = patient;
 
+        var repoProvider = _unitOfWork as IRepositoryProvider;
+        var queueRepo = _queueRepo ?? repoProvider?.GetRepository<QueueItem>();
+        var appointmentRepo = _appointmentRepo ?? repoProvider?.GetRepository<Appointment>();
+
+        var candidateQueueIds = new HashSet<Guid>();
+        if (request.Approve && queueRepo != null)
+        {
+            var pendingTickets = await queueRepo.Query(ignoreQueryFilters: true)
+                .Where(q => !q.IsDeleted &&
+                            q.ClinicId == patient.ClinicId &&
+                            q.PatientId == patient.Id &&
+                            (q.Status == QueueStatus.Waiting || q.Status == QueueStatus.Triaged) &&
+                            !q.IsDirectVisit)
+                .Select(q => new { q.Id, q.QueueNumber })
+                .ToListAsync(ct);
+
+            foreach (var ticket in pendingTickets)
+            {
+                if (!ticket.QueueNumber.StartsWith("DV-", StringComparison.OrdinalIgnoreCase))
+                {
+                    candidateQueueIds.Add(ticket.Id);
+                }
+            }
+        }
+
+        var fallbackMerged = false;
+
         if (request.Approve && request.AttachToExistingPatientId.HasValue && request.AttachToExistingPatientId.Value != Guid.Empty)
         {
             var existingId = request.AttachToExistingPatientId.Value;
@@ -96,13 +147,39 @@ public sealed class VerifyClinicPatientCommandHandler : IRequestHandler<VerifyCl
                 throw new ConflictException("The selected existing chart is already linked to a different ClinicEZ mobile account.");
             }
 
+            // If the target chart was unlinked and receives a CloudPatientId from the pending stub,
+            // also consider any existing unlinked waiting/triaged tickets on the target chart.
+            if (queueRepo != null &&
+                (!existingTarget.CloudPatientId.HasValue || existingTarget.CloudPatientId.Value == Guid.Empty) &&
+                patient.CloudPatientId is { } stubCloud && stubCloud != Guid.Empty)
+            {
+                var existingUnlinkedTickets = await queueRepo.Query(ignoreQueryFilters: true)
+                    .Where(q => !q.IsDeleted &&
+                                q.ClinicId == existingTarget.ClinicId &&
+                                q.PatientId == existingTarget.Id &&
+                                (!q.CloudPatientId.HasValue || q.CloudPatientId == Guid.Empty) &&
+                                (q.Status == QueueStatus.Waiting || q.Status == QueueStatus.Triaged) &&
+                                !q.IsDirectVisit)
+                    .Select(q => new { q.Id, q.QueueNumber })
+                    .ToListAsync(ct);
+
+                foreach (var ticket in existingUnlinkedTickets)
+                {
+                    if (!ticket.QueueNumber.StartsWith("DV-", StringComparison.OrdinalIgnoreCase))
+                    {
+                        candidateQueueIds.Add(ticket.Id);
+                    }
+                }
+            }
+
             if (_chartMergeService != null)
             {
                 await _chartMergeService.MergeAsync(
                     existingTarget.Id,
                     new[] { patient.Id },
                     "Attached pending reception join request onto existing active clinic chart.",
-                    ct);
+                    ct,
+                    request.DuplicateQueueHandling);
 
                 existingTarget = await _patientRepo.Query()
                     .Include(p => p.MedicalHistories)
@@ -116,6 +193,24 @@ public sealed class VerifyClinicPatientCommandHandler : IRequestHandler<VerifyCl
             }
             else
             {
+                var effectiveCloudId = (existingTarget.CloudPatientId is { } tc && tc != Guid.Empty)
+                    ? tc
+                    : patient.CloudPatientId;
+
+                QueueMergeHelper.PreparedQueueMerge? preparedQueue = null;
+                if (queueRepo != null)
+                {
+                    preparedQueue = await QueueMergeHelper.PrepareAsync(
+                        queueRepo.Query(ignoreQueryFilters: true),
+                        _patientRepo.Query(ignoreQueryFilters: true),
+                        patient.ClinicId,
+                        existingTarget.Id,
+                        effectiveCloudId,
+                        new[] { patient.Id },
+                        request.DuplicateQueueHandling,
+                        ct);
+                }
+
                 if (patient.CloudPatientId.HasValue && (!existingTarget.CloudPatientId.HasValue || existingTarget.CloudPatientId.Value == Guid.Empty))
                 {
                     var cloudId = patient.CloudPatientId.Value;
@@ -126,19 +221,17 @@ public sealed class VerifyClinicPatientCommandHandler : IRequestHandler<VerifyCl
                     existingTarget.LinkCloudAccount(cloudId, ezId);
                 }
 
-                var repoProvider = _unitOfWork as IRepositoryProvider;
-                var queueRepo = repoProvider?.GetRepository<QueueItem>();
-                if (queueRepo != null)
+                if (queueRepo != null && preparedQueue != null)
                 {
-                    var items = await queueRepo.Query()
-                        .Where(q => !q.IsDeleted && q.ClinicId == patient.ClinicId && q.PatientId == patient.Id)
-                        .ToListAsync(ct);
-                    foreach (var q in items)
-                    {
-                        q.PatientId = existingTarget.Id;
-                        q.UpdatedAt = now;
-                        q.UpdatedBy = staffName;
-                    }
+                    QueueMergeHelper.Apply(
+                        preparedQueue,
+                        existingTarget.Id,
+                        effectiveCloudId,
+                        request.DuplicateQueueHandling,
+                        staffName,
+                        _clinicContext.StaffId,
+                        now,
+                        q => queueRepo.Update(q));
                 }
 
                 var attachmentRepo = repoProvider?.GetRepository<RecordAttachment>();
@@ -163,6 +256,7 @@ public sealed class VerifyClinicPatientCommandHandler : IRequestHandler<VerifyCl
                 patient.MergedIntoPatientId = existingTarget.Id;
                 patient.UpdatedAt = now;
                 patient.UpdatedBy = staffName;
+                fallbackMerged = true;
             }
 
             existingTarget.VerificationStatus = PatientVerificationStatus.Verified;
@@ -184,6 +278,24 @@ public sealed class VerifyClinicPatientCommandHandler : IRequestHandler<VerifyCl
             patient.VerifiedByStaffName = staffName;
             patient.UpdatedAt = now;
             patient.UpdatedBy = staffName;
+        }
+
+        if (request.Approve &&
+            queueRepo != null &&
+            candidateQueueIds.Count > 0 &&
+            resultingPatient.CloudPatientId is { } linkedCloudId &&
+            linkedCloudId != Guid.Empty)
+        {
+            await DispatchAttachedQueueNotificationsAsync(
+                resultingPatient,
+                linkedCloudId,
+                candidateQueueIds,
+                fallbackMerged,
+                queueRepo,
+                appointmentRepo,
+                staffName,
+                now,
+                ct);
         }
 
         PatientLinkRequest? linkReq = null;
@@ -226,5 +338,135 @@ public sealed class VerifyClinicPatientCommandHandler : IRequestHandler<VerifyCl
 
         await _unitOfWork.SaveChangesAsync(ct);
         return RegisterClinicPatientCommandHandler.MapToDto(resultingPatient);
+    }
+
+    private async Task DispatchAttachedQueueNotificationsAsync(
+        Patient resultingPatient,
+        Guid linkedCloudId,
+        HashSet<Guid> candidateQueueIds,
+        bool flushPendingChangesFirst,
+        IRepository<QueueItem> queueRepo,
+        IRepository<Appointment>? appointmentRepo,
+        string staffName,
+        DateTime now,
+        CancellationToken ct)
+    {
+        if (flushPendingChangesFirst)
+        {
+            // Persist fallback merge mutations (PatientId repointing & CloudPatientId transfer) so LINQ queries and AsNoTracking() resolvers see them.
+            await _unitOfWork.SaveChangesAsync(ct);
+        }
+
+        var activeTickets = await queueRepo.Query(ignoreQueryFilters: true)
+            .Where(q => !q.IsDeleted &&
+                        q.ClinicId == resultingPatient.ClinicId &&
+                        q.PatientId == resultingPatient.Id &&
+                        candidateQueueIds.Contains(q.Id) &&
+                        (q.Status == QueueStatus.Waiting || q.Status == QueueStatus.Triaged) &&
+                        !q.IsDirectVisit)
+            .ToListAsync(ct);
+
+        var eligibleTickets = activeTickets
+            .Where(q => !q.QueueNumber.StartsWith("DV-", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (eligibleTickets.Count == 0)
+        {
+            return;
+        }
+
+        var clinic = _clinicIdentity != null ? await _clinicIdentity.GetAsync(ct) : null;
+        var grantTenantId = !string.IsNullOrWhiteSpace(clinic?.TenantId)
+            ? clinic!.TenantId
+            : (!string.IsNullOrWhiteSpace(resultingPatient.TenantId) ? resultingPatient.TenantId : _clinicContext.TenantId);
+
+        foreach (var queueItem in eligibleTickets)
+        {
+            if (!queueItem.CloudPatientId.HasValue || queueItem.CloudPatientId.Value == Guid.Empty)
+            {
+                queueItem.CloudPatientId = linkedCloudId;
+                queueItem.UpdatedAt = now;
+                queueItem.UpdatedBy = staffName;
+            }
+
+            if (_notificationDispatcher != null)
+            {
+                await _notificationDispatcher.DispatchTicketIssuedAlertAsync(queueItem, ct);
+            }
+
+            queueRepo.Update(queueItem);
+
+            if (_appointmentPublisher != null && clinic != null)
+            {
+                Appointment? appointment = null;
+                if (queueItem.AppointmentId.HasValue && appointmentRepo != null)
+                {
+                    appointment = await appointmentRepo.Query(
+                            a => !a.IsDeleted && a.Id == queueItem.AppointmentId.Value && a.ClinicId == resultingPatient.ClinicId,
+                            ignoreQueryFilters: true)
+                        .FirstOrDefaultAsync(ct);
+
+                    if (appointment != null &&
+                        appointment.Status != AppointmentStatus.CheckedIn &&
+                        appointment.Status != AppointmentStatus.Completed)
+                    {
+                        appointment.Status = AppointmentStatus.CheckedIn;
+                        appointment.UpdatedAt = now;
+                        appointment.UpdatedBy = staffName;
+                        appointmentRepo.Update(appointment);
+                    }
+                }
+
+                var apptId = appointment?.Id ?? queueItem.Id;
+                var scheduledAtUtc = appointment?.ScheduledAt ?? queueItem.CheckInTime;
+                if (scheduledAtUtc.Kind != DateTimeKind.Utc)
+                {
+                    scheduledAtUtc = scheduledAtUtc.Kind == DateTimeKind.Local
+                        ? scheduledAtUtc.ToUniversalTime()
+                        : DateTime.SpecifyKind(scheduledAtUtc, DateTimeKind.Utc);
+                }
+
+                var pushPayload = new ClinicPushAppointmentsPayload(
+                    resultingPatient.ClinicId,
+                    resultingPatient.Id,
+                    new List<ClinicAppointmentWebhookDto>
+                    {
+                        new(
+                            apptId.ToString(),
+                            resultingPatient.ClinicId.ToString(),
+                            clinic.Name,
+                            new ClinicProviderSnapshotDto(
+                                (queueItem.DoctorId ?? Guid.Empty).ToString(),
+                                !string.IsNullOrWhiteSpace(queueItem.DoctorName) ? queueItem.DoctorName.Trim() : "Attending Physician",
+                                null,
+                                null),
+                            appointment?.ServiceType ?? "Consultation",
+                            scheduledAtUtc.ToString("O"),
+                            appointment?.DurationMinutes ?? 30,
+                            AppointmentStatus.CheckedIn.ToString(),
+                            $"Checked in at {queueItem.CheckInTime:HH:mm} (Queue {queueItem.QueueNumber})",
+                            !string.IsNullOrWhiteSpace(queueItem.DoctorName) ? queueItem.DoctorName.Trim() : "Consultation",
+                            queueItem.ChiefComplaint,
+                            DraftId: appointment?.DraftId)
+                    });
+
+                await _appointmentPublisher.PublishAppointmentUpdatedAsync(pushPayload, ct);
+            }
+
+            if (_eligibilityPublisher != null && !string.IsNullOrWhiteSpace(grantTenantId))
+            {
+                await _eligibilityPublisher.EnqueueGrantAsync(
+                    grantTenantId,
+                    resultingPatient.ClinicId,
+                    resultingPatient.Id,
+                    "QueueVisit",
+                    queueItem.Id.ToString(),
+                    now,
+                    now.AddDays(7),
+                    CommsEligibilityVersions.Initial,
+                    cloudPatientIdOverride: linkedCloudId,
+                    ct: ct);
+            }
+        }
     }
 }

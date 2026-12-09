@@ -67,6 +67,7 @@ export interface PatientLinkRequestDto {
 }
 
 export type QueuePriority = 'Routine' | 'Urgent' | 'Emergency';
+export type DuplicateActiveQueueHandling = 'Reject' | 'ConsolidateKeepExisting' | 'AllowBoth';
 export type QueueStatus =
   | 'Waiting'
   | 'Triaged'
@@ -5698,12 +5699,14 @@ export const clinicService = {
     id: string,
     approve: boolean = true,
     rejectionReason?: string,
-    attachToExistingPatientId?: string | null
+    attachToExistingPatientId?: string | null,
+    duplicateQueueHandling?: DuplicateActiveQueueHandling
   ) {
     return clinicApiClient.post<ClinicPatient>(`/patients/${id}/verify`, {
       approve,
       rejectionReason: rejectionReason ?? null,
       attachToExistingPatientId: attachToExistingPatientId ?? null,
+      ...(duplicateQueueHandling ? { duplicateQueueHandling } : {}),
     });
   },
 

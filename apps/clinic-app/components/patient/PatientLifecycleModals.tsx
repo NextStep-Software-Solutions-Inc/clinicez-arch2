@@ -8,6 +8,7 @@ import {
   clinicService,
   isPatientCloudAccountLinked,
   type ClinicPatient,
+  type DuplicateActiveQueueHandling,
 } from '../../services/clinicService';
 import { parsePotentialDuplicateMatches } from './patientLinkReviewHelpers';
 
@@ -380,6 +381,45 @@ export interface VerifyPendingPatientModalProps {
   onResolved: (updated: ClinicPatient) => void;
 }
 
+interface AttachQueueConflictState {
+  existingId: string;
+  code: string;
+  queueNumber: string;
+  status: string;
+  message: string;
+}
+
+function parseAttachQueueConflict(
+  err: any,
+  existingId: string,
+  code: string,
+): AttachQueueConflictState | null {
+  if (!err) return null;
+  const msg = typeof err.message === 'string' ? err.message : '';
+  const isQueueConflict =
+    err.errorCode === 'active_queue_ticket_exists' ||
+    (err.status === 409 && /already checked in as/i.test(msg));
+  if (!isQueueConflict) return null;
+
+  const match = msg.match(/is already checked in as\s+([^\s(]+)\s*\(([^)]+)\)/i);
+  const queueNumber =
+    err?.data?.queueNumber ||
+    (match ? match[1] : null) ||
+    'Active Ticket';
+  const status =
+    err?.data?.status ||
+    (match ? match[2] : null) ||
+    'Active';
+
+  return {
+    existingId,
+    code,
+    queueNumber,
+    status,
+    message: msg || `Chart ${code} already has an active ticket (${queueNumber} · ${status}) today.`,
+  };
+}
+
 export function VerifyPendingPatientModal({
   visible,
   patient,
@@ -388,6 +428,7 @@ export function VerifyPendingPatientModal({
 }: VerifyPendingPatientModalProps) {
   const [declining, setDeclining] = useState(false);
   const [declineReason, setDeclineReason] = useState('');
+  const [queueConflict, setQueueConflict] = useState<AttachQueueConflictState | null>(null);
   const { isBusy, runAction, busyMap } = useIsolatedActionState();
   const inFlightRef = useRef(false);
 
@@ -399,6 +440,7 @@ export function VerifyPendingPatientModal({
     if (visible) {
       setDeclining(false);
       setDeclineReason('');
+      setQueueConflict(null);
       inFlightRef.current = false;
     }
   }, [visible, patient?.id]);
@@ -427,16 +469,37 @@ export function VerifyPendingPatientModal({
     }
   };
 
-  const handleAttachToExisting = async (existingId: string, code: string) => {
+  const handleAttachToExisting = async (
+    existingId: string,
+    code: string,
+    duplicateQueueHandling?: DuplicateActiveQueueHandling,
+  ) => {
     if (!patient || inFlightRef.current || isAnyBusy) return;
     inFlightRef.current = true;
+    const actionKey =
+      duplicateQueueHandling === 'ConsolidateKeepExisting'
+        ? `consolidate:${existingId}`
+        : duplicateQueueHandling === 'AllowBoth'
+          ? `allowBoth:${existingId}`
+          : `attach:${existingId}`;
+
     try {
-      await runAction(`attach:${existingId}`, async () => {
-        const [updated, err] = await clinicService.verifyPatient(patient.id, true, undefined, existingId);
+      await runAction(actionKey, async () => {
+        const [updated, err] = duplicateQueueHandling
+          ? await clinicService.verifyPatient(patient.id, true, undefined, existingId, duplicateQueueHandling)
+          : await clinicService.verifyPatient(patient.id, true, undefined, existingId);
         if (err || !updated) {
+          const parsedConflict = !duplicateQueueHandling
+            ? parseAttachQueueConflict(err, existingId, code)
+            : null;
+          if (parsedConflict) {
+            setQueueConflict(parsedConflict);
+            return;
+          }
           notify.error(err?.message || 'Unable to attach registration to existing chart.');
           return;
         }
+        setQueueConflict(null);
         notify.success(`Attached pending visit and linked records onto existing chart ${code}.`);
         onResolved(updated);
         onClose();
@@ -536,6 +599,54 @@ export function VerifyPendingPatientModal({
                 {matches.length} potential duplicate active chart(s) matched. You can attach this walk-in/QR registration directly onto an existing chart (moving queue ticket, documents &amp; patient account link without creating a duplicate) or verify it as a new chart.
               </ThemedText>
             </View>
+
+            {queueConflict ? (
+              <View style={styles.conflictBox} testID="verify-pending-queue-conflict-box">
+                <View style={styles.conflictHeader}>
+                  <Icon name="alert" size={theme.sizes.iconSm} color={theme.colors.warningText} />
+                  <View style={styles.flexText}>
+                    <ThemedText variant="smallBold" color={theme.colors.warningText}>
+                      Active Queue Ticket Already Exists ({queueConflict.queueNumber} · {queueConflict.status})
+                    </ThemedText>
+                    <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                      {queueConflict.code} already holds an active ticket today. Choose whether to keep {queueConflict.queueNumber} and consolidate the pending reception ticket, or keep both active.
+                    </ThemedText>
+                  </View>
+                </View>
+                <View style={styles.conflictActions}>
+                  <Button
+                    title={`Keep ${queueConflict.queueNumber} & Merge`}
+                    variant="primary"
+                    size="sm"
+                    loading={isBusy(`consolidate:${queueConflict.existingId}`)}
+                    disabled={isAnyBusy}
+                    onPress={() =>
+                      void handleAttachToExisting(
+                        queueConflict.existingId,
+                        queueConflict.code,
+                        'ConsolidateKeepExisting',
+                      )
+                    }
+                    testID="verify-pending-consolidate-btn"
+                  />
+                  <Button
+                    title="Keep Both Active Tickets"
+                    variant="secondary"
+                    size="sm"
+                    loading={isBusy(`allowBoth:${queueConflict.existingId}`)}
+                    disabled={isAnyBusy}
+                    onPress={() =>
+                      void handleAttachToExisting(
+                        queueConflict.existingId,
+                        queueConflict.code,
+                        'AllowBoth',
+                      )
+                    }
+                    testID="verify-pending-allow-both-btn"
+                  />
+                </View>
+              </View>
+            ) : null}
 
             {matches.map((m) => (
               <View key={m.patientId} style={styles.selectRow}>
@@ -784,5 +895,23 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: theme.spacing.xs,
     flexWrap: 'wrap',
+  },
+  conflictBox: {
+    gap: theme.spacing.sm,
+    padding: theme.spacing.sm,
+    borderRadius: theme.radii.md,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.warningBorder,
+    backgroundColor: theme.colors.warningBg,
+  },
+  conflictHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+  },
+  conflictActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
   },
 });

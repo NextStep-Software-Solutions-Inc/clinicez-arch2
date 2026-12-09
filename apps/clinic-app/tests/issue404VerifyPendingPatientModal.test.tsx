@@ -503,3 +503,117 @@ describe('Issue #404 — VerifyPendingPatientModal isolated loading state', () =
     });
   });
 });
+
+describe('Issue #427 — VerifyPendingPatientModal active queue ticket conflict reconciliation', () => {
+  let container: any;
+  let root: any;
+  const originalVerifyPatient = clinicService.verifyPatient;
+
+  beforeEach(() => {
+    container = fakeDoc.createElement('div');
+    fakeDoc.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    clinicService.verifyPatient = originalVerifyPatient;
+    await act(async () => {
+      root.unmount();
+    });
+    fakeDoc.body.childNodes.length = 0;
+  });
+
+  test('renders inline conflict box on 409 active_queue_ticket_exists and retries with ConsolidateKeepExisting or AllowBoth', async () => {
+    const verifyCalls: any[] = [];
+    let callCount = 0;
+    clinicService.verifyPatient = (async (...args: any[]) => {
+      verifyCalls.push(args);
+      callCount += 1;
+      if (callCount === 1) {
+        return [
+          null,
+          {
+            status: 409,
+            errorCode: 'active_queue_ticket_exists',
+            message: 'Patient Dela Cruz, Juan is already checked in as Q-006 (InConsultation)',
+          },
+        ];
+      }
+      return [{ ...samplePendingPatient, id: 'existing-1', verificationStatus: 'Verified' }, null];
+    }) as any;
+
+    const onClose = mock(() => {});
+    const onResolved = mock(() => {});
+
+    await act(async () => {
+      root.render(
+        <VerifyPendingPatientModal
+          visible
+          patient={samplePendingPatient}
+          onClose={onClose}
+          onResolved={onResolved}
+        />,
+      );
+    });
+
+    const attachBtn1 = findByTestId(container, 'verify-pending-attach-btn-existing-1');
+    await act(async () => {
+      clickNode(attachBtn1);
+    });
+
+    expect(verifyCalls).toEqual([['pending-pat-1', true, undefined, 'existing-1']]);
+    expect(onResolved).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    const conflictBox = findByTestId(container, 'verify-pending-queue-conflict-box');
+    const consolidateBtn = findByTestId(container, 'verify-pending-consolidate-btn');
+    const allowBothBtn = findByTestId(container, 'verify-pending-allow-both-btn');
+    expect(conflictBox).toBeTruthy();
+    expect(consolidateBtn).toBeTruthy();
+    expect(allowBothBtn).toBeTruthy();
+
+    await act(async () => {
+      clickNode(consolidateBtn);
+    });
+
+    expect(verifyCalls[1]).toEqual([
+      'pending-pat-1',
+      true,
+      undefined,
+      'existing-1',
+      'ConsolidateKeepExisting',
+    ]);
+    expect(onResolved).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Re-trigger conflict and verify AllowBoth path
+    callCount = 0;
+    verifyCalls.length = 0;
+    await act(async () => {
+      root.render(
+        <VerifyPendingPatientModal
+          visible
+          patient={{ ...samplePendingPatient, id: 'pending-pat-2' }}
+          onClose={onClose}
+          onResolved={onResolved}
+        />,
+      );
+    });
+
+    await act(async () => {
+      clickNode(findByTestId(container, 'verify-pending-attach-btn-existing-1'));
+    });
+    await act(async () => {
+      clickNode(findByTestId(container, 'verify-pending-allow-both-btn'));
+    });
+
+    expect(verifyCalls[1]).toEqual([
+      'pending-pat-2',
+      true,
+      undefined,
+      'existing-1',
+      'AllowBoth',
+    ]);
+    expect(onResolved).toHaveBeenCalledTimes(2);
+  });
+});
