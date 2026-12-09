@@ -26,6 +26,8 @@ public interface IPatientDocumentRepository
     Task AddPrescriptionAsync(PrescriptionDocument prescription, CancellationToken cancellationToken = default);
     void RemovePrescriptionLines(IEnumerable<Prescription> lines);
     void AddPrescriptionLines(IEnumerable<Prescription> lines);
+    Task<IReadOnlyList<Prescription>> GetPrescriptionLinesByIdsAsync(Guid patientId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<Prescription>>(Array.Empty<Prescription>());
     Task<IReadOnlyList<PrescriptionDocument>> GetPrescriptionsAsync(Guid patientId, CancellationToken cancellationToken = default);
 
     /// <summary>The report with its analytes (tracked), looked up by its source id.</summary>

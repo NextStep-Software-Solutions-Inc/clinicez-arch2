@@ -178,25 +178,92 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
         rx.IssuedAt = issuedAt;
         rx.HasDetails = true;
 
-        _documents.RemovePrescriptionLines(rx.Lines.ToList());
         var clinicId = Guid.TryParse(body.OrderingFacilityId, out var parsed) ? parsed : Guid.Empty;
-        _documents.AddPrescriptionLines(body.Items.Select((item, index) => new Prescription
+        var existingLinesById = rx.Lines.ToDictionary(l => l.Id);
+        var missingLineIds = body.Items
+            .Select(i => i.ItemId)
+            .Where(id => id != Guid.Empty && !existingLinesById.ContainsKey(id))
+            .Distinct()
+            .ToArray();
+
+        if (missingLineIds.Length > 0)
         {
-            PrescriptionDocumentId = rx.Id,
-            PatientId = payload.PatientId,
-            ClinicId = clinicId,
-            MedicationName = item.GenericName,
-            GenericName = item.GenericName,
-            BrandName = item.BrandName,
-            Form = item.Form,
-            SortOrder = index,
-            Dosage = item.Dosage,
-            Frequency = item.Sig,
-            Duration = item.DurationDays?.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            Instructions = item.Remarks,
-            Quantity = item.Quantity,
-            IssuedAt = issuedAt
-        }).ToList());
+            var recoveredLines = await _documents.GetPrescriptionLinesByIdsAsync(payload.PatientId, missingLineIds, ct);
+            foreach (var recovered in recoveredLines)
+            {
+                existingLinesById[recovered.Id] = recovered;
+            }
+        }
+
+        var retainedIds = new HashSet<Guid>();
+        var newLines = new List<Prescription>();
+        for (var index = 0; index < body.Items.Count; index++)
+        {
+            var item = body.Items[index];
+            var candidateId = item.ItemId != Guid.Empty && !retainedIds.Contains(item.ItemId)
+                ? item.ItemId
+                : Guid.NewGuid();
+
+            var medicationName = Truncate(item.GenericName, 200) ?? string.Empty;
+            var genericName = Truncate(item.GenericName, 200);
+            var brandName = Truncate(item.BrandName, 200);
+            var form = Truncate(item.Form, 50);
+            var dosage = Truncate(item.Dosage, 100);
+            var frequency = Truncate(item.Sig, 100);
+            var duration = Truncate(item.DurationDays?.ToString(System.Globalization.CultureInfo.InvariantCulture), 100);
+            var instructions = Truncate(item.Remarks, 500);
+
+            if (existingLinesById.TryGetValue(candidateId, out var existing))
+            {
+                existing.PrescriptionDocumentId = rx.Id;
+                existing.ClinicId = clinicId;
+                existing.MedicationName = medicationName;
+                existing.GenericName = genericName;
+                existing.BrandName = brandName;
+                existing.Form = form;
+                existing.SortOrder = index;
+                existing.Dosage = dosage;
+                existing.Frequency = frequency;
+                existing.Duration = duration;
+                existing.Instructions = instructions;
+                existing.Quantity = item.Quantity;
+                existing.IssuedAt = issuedAt;
+                retainedIds.Add(existing.Id);
+            }
+            else
+            {
+                retainedIds.Add(candidateId);
+                newLines.Add(new Prescription
+                {
+                    Id = candidateId,
+                    PrescriptionDocumentId = rx.Id,
+                    PatientId = payload.PatientId,
+                    ClinicId = clinicId,
+                    MedicationName = medicationName,
+                    GenericName = genericName,
+                    BrandName = brandName,
+                    Form = form,
+                    SortOrder = index,
+                    Dosage = dosage,
+                    Frequency = frequency,
+                    Duration = duration,
+                    Instructions = instructions,
+                    Quantity = item.Quantity,
+                    IssuedAt = issuedAt
+                });
+            }
+        }
+
+        var staleLines = rx.Lines.Where(l => !retainedIds.Contains(l.Id)).ToList();
+        if (staleLines.Count > 0)
+        {
+            _documents.RemovePrescriptionLines(staleLines);
+        }
+
+        if (newLines.Count > 0)
+        {
+            _documents.AddPrescriptionLines(newLines);
+        }
 
         await AttachOfficialDocumentFileAsync(
             rx,
@@ -617,6 +684,12 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
         string.IsNullOrWhiteSpace(payload.Title) ? fallback : payload.Title;
 
     private static string? FirstNonEmpty(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+
+    private static string? Truncate(string? value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value)) return value;
+        return value.Length <= maxLength ? value : value[..maxLength];
+    }
 
     private static string ReceiptSuffix(string? receiptNumber) =>
         string.IsNullOrWhiteSpace(receiptNumber) ? string.Empty : $" (receipt {receiptNumber})";

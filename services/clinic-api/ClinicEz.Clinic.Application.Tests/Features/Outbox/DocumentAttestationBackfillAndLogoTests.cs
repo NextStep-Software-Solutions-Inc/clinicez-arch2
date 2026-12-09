@@ -7,13 +7,16 @@ using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Controllers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Clinic.Infrastructure.Common;
+using ClinicEz.Clinic.Infrastructure.Messaging;
 using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Clinic.Infrastructure.Persistence.Interceptors;
 using ClinicEz.Clinic.Infrastructure.Services;
 using ClinicEz.Shared.Documents.Security;
 using ClinicEz.Shared.Interop;
+using ClinicEz.Shared.Interop.Persistence;
 using ClinicEz.Shared.Interoperability;
 using ClinicEz.Shared.Workspace;
 using FluentAssertions;
@@ -616,5 +619,271 @@ public sealed class DocumentAttestationBackfillAndLogoTests
 
         // Idempotent second run enqueues 0 more messages
         (await hostedService.BackfillPendingDocumentAttestationsAsync(CancellationToken.None)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task BackfillPendingPatientDocuments_GeneratesOfficialPdfsForLinkedPatients_SkipsUnlinked_AndIsIdempotent()
+    {
+        var dbName = $"Issue398_PatientDocBackfill_{Guid.NewGuid():N}";
+        var clinicId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid().ToString("D");
+        var securityService = new DocumentSecurityService();
+
+        var services = new ServiceCollection();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new[] { new KeyValuePair<string, string?>("DbSchema", "public") })
+            .Build();
+
+        var clinicContext = Substitute.For<IClinicContext>();
+        clinicContext.ClinicId.Returns(clinicId);
+        clinicContext.TenantId.Returns(tenantId);
+
+        services.AddSingleton<IConfiguration>(config);
+        services.AddSingleton(clinicContext);
+        services.AddSingleton<IDocumentSecurityService>(securityService);
+        services.AddScoped(_ => new ClinicPortalProjectionInterceptor(securityService));
+        services.AddDbContext<ApplicationDbContext>((sp, options) =>
+        {
+            options.UseInMemoryDatabase(dbName);
+            options.AddInterceptors(sp.GetRequiredService<ClinicPortalProjectionInterceptor>());
+        });
+        services.AddScoped<IInteropDbContext>(sp => sp.GetRequiredService<ApplicationDbContext>());
+        services.AddScoped<IClinicDocumentPdfService>(_ => new ClinicDocumentPdfService());
+        services.AddScoped<ClinicPatientAddressResolver>();
+        services.AddScoped<IInteropPublisher, InteropPublisher>();
+        services.AddScoped<IPatientDocumentPublisher, PatientDocumentPublisher>();
+
+        await using var provider = services.BuildServiceProvider();
+
+        var linkedPatientId = Guid.NewGuid();
+        var linkedCloudPatientId = Guid.NewGuid();
+        var walkInPatientId = Guid.NewGuid();
+        var doctorId = Guid.NewGuid();
+        var consultId = Guid.NewGuid();
+        var certId = Guid.NewGuid();
+        var referralId = Guid.NewGuid();
+        var labOrderId = Guid.NewGuid();
+        var walkInConsultId = Guid.NewGuid();
+
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.Settings.Add(new FacilitySettings
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                ClinicName = "Grace Medical Clinic & Diagnostic Center",
+                LetterheadAddress = "123 Bonifacio St, Davao City",
+                PrimaryLogoUrl = ValidOnePixelPngDataUri
+            });
+
+            db.Patients.AddRange(
+                new Patient
+                {
+                    Id = linkedPatientId,
+                    TenantId = tenantId,
+                    ClinicId = clinicId,
+                    FirstName = "Maria",
+                    LastName = "Clara",
+                    ContactNumber = "0917-123-4567",
+                    CloudPatientId = linkedCloudPatientId,
+                    PatientCode = "PAT-LINKED"
+                },
+                new Patient
+                {
+                    Id = walkInPatientId,
+                    TenantId = tenantId,
+                    ClinicId = clinicId,
+                    FirstName = "WalkIn",
+                    LastName = "Patient",
+                    ContactNumber = "0917-765-4321",
+                    CloudPatientId = null,
+                    PatientCode = "PAT-WALKIN"
+                });
+
+            db.StaffMembers.Add(new StaffMember
+            {
+                Id = doctorId,
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                FirstName = "Elena",
+                LastName = "Reyes",
+                Title = "Dr.",
+                PrcLicenseNumber = "0099887",
+                PtrNumber = "PTR-77665",
+                Role = StaffRole.Doctor
+            });
+
+            var linkedConsult = new ConsultationEncounter
+            {
+                Id = consultId,
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                PatientId = linkedPatientId,
+                PatientName = "Maria Clara",
+                DoctorId = doctorId,
+                DoctorName = "Dr. Elena Reyes",
+                DoctorPrcLicense = "0099887",
+                EncounterDate = new DateTime(2026, 9, 1, 9, 0, 0, DateTimeKind.Utc),
+                PrescriptionNumber = "EZN3LIZH0",
+                IsSigned = true,
+                SignedAt = new DateTime(2026, 9, 1, 9, 5, 0, DateTimeKind.Utc)
+            };
+            linkedConsult.Prescriptions.Add(new PrescriptionItem
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                ConsultationEncounterId = consultId,
+                GenericName = "Losartan",
+                Dosage = "50 mg",
+                Form = "tablet",
+                Sig = "50 mg As directed",
+                Quantity = 30
+            });
+            db.Consultations.Add(linkedConsult);
+
+            var walkInConsult = new ConsultationEncounter
+            {
+                Id = walkInConsultId,
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                PatientId = walkInPatientId,
+                PatientName = "WalkIn Patient",
+                DoctorId = doctorId,
+                DoctorName = "Dr. Elena Reyes",
+                DoctorPrcLicense = "0099887",
+                EncounterDate = DateTime.UtcNow,
+                PrescriptionNumber = "RX-WALKIN-1",
+                IsSigned = true,
+                SignedAt = DateTime.UtcNow
+            };
+            walkInConsult.Prescriptions.Add(new PrescriptionItem
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                ConsultationEncounterId = walkInConsultId,
+                GenericName = "Paracetamol",
+                Dosage = "500 mg",
+                Form = "tablet",
+                Sig = "500 mg q6h PRN",
+                Quantity = 10
+            });
+            db.Consultations.Add(walkInConsult);
+
+            db.MedicalCertificates.Add(new MedicalCertificate
+            {
+                Id = certId,
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                CertificateNumber = "MC-V1-001",
+                PatientId = linkedPatientId,
+                PatientName = "Maria Clara",
+                DoctorId = doctorId,
+                DoctorName = "Dr. Elena Reyes",
+                PrcLicenseNumber = "0099887",
+                Diagnosis = "Acute upper respiratory infection",
+                FitnessStatus = "UnfitForWork",
+                RecommendedRestDays = 2,
+                IsSigned = true,
+                SignedAt = DateTime.UtcNow.AddDays(-10)
+            });
+
+            db.ReferralLetters.Add(new ReferralLetter
+            {
+                Id = referralId,
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                ReferralNumber = "REF-V1-001",
+                PatientId = linkedPatientId,
+                PatientName = "Maria Clara",
+                ReferringDoctorId = doctorId,
+                ReferringDoctorName = "Dr. Elena Reyes",
+                ReferringDoctorPrcNumber = "0099887",
+                ReferredToFacility = "Regional Medical Center",
+                ReferredDepartment = "Internal Medicine",
+                Urgency = "Routine",
+                ReasonForReferral = "Further cardiopulmonary workup",
+                ProvisionalDiagnosis = "Hypertension",
+                ClinicalSummary = "Elevated BP on repeat visits",
+                IsSigned = true,
+                SignedAt = DateTime.UtcNow.AddDays(-10)
+            });
+
+            var labOrder = new LabOrder
+            {
+                Id = labOrderId,
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                OrderNumber = "LAB-V1-001",
+                PatientId = linkedPatientId,
+                PatientName = "Maria Clara",
+                OrderedByDoctorId = doctorId,
+                OrderedByDoctorName = "Dr. Elena Reyes",
+                RequestingPhysicianPrcNo = "0099887",
+                ClinicalDiagnosis = "Routine metabolic screening",
+                OrderDate = DateTime.UtcNow.AddDays(-10),
+                IsSigned = true,
+                Stage = LabOrderStage.Issued,
+                StageChangedAt = DateTime.UtcNow.AddDays(-10)
+            };
+            labOrder.Items.Add(new LabOrderItem
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                ClinicId = clinicId,
+                LabOrderId = labOrderId,
+                TestName = "Lipid Profile",
+                Category = "Chemistry"
+            });
+            db.LabOrders.Add(labOrder);
+
+            await db.SaveChangesAsync();
+        }
+
+        var hostedService = new ClinicPortalStartupBackfillHostedService(
+            provider,
+            NullLogger<ClinicPortalStartupBackfillHostedService>.Instance);
+
+        var syncedCount = await hostedService.BackfillPendingPatientDocumentsAsync(CancellationToken.None);
+        syncedCount.Should().Be(4);
+
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var docMessages = await db.InteropOutbox
+                .Where(m => m.Type == InteropTypes.PatientDocumentIssued)
+                .ToListAsync();
+
+            docMessages.Should().HaveCount(4);
+            var payloads = docMessages
+                .Select(m => InteropEnvelope.FromJson(m.EnvelopeJson).GetPayload<PatientDocumentIssuedPayload>())
+                .ToList();
+
+            payloads.Select(p => p.DocumentId).Should().BeEquivalentTo(new[] { consultId, certId, referralId, labOrderId });
+            payloads.Should().OnlyContain(p =>
+                p.PatientId == linkedCloudPatientId &&
+                !string.IsNullOrWhiteSpace(p.OfficialPdfBase64) &&
+                Encoding.ASCII.GetString(Convert.FromBase64String(p.OfficialPdfBase64!)).StartsWith("%PDF-", StringComparison.Ordinal));
+
+            (await db.Consultations.IgnoreQueryFilters().SingleAsync(c => c.Id == walkInConsultId))
+                .PatientDocumentSyncedAt.Should().BeNull("walk-in patient without CloudPatientId must wait until linked");
+        }
+
+        // Second run is strictly idempotent
+        (await hostedService.BackfillPendingPatientDocumentsAsync(CancellationToken.None)).Should().Be(0);
+
+        // Linking the walk-in patient later unblocks backfill on the next sweep
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var walkIn = await db.Patients.IgnoreQueryFilters().SingleAsync(p => p.Id == walkInPatientId);
+            walkIn.CloudPatientId = Guid.NewGuid();
+            await db.SaveChangesAsync();
+        }
+
+        (await hostedService.BackfillPendingPatientDocumentsAsync(CancellationToken.None)).Should().Be(1);
     }
 }

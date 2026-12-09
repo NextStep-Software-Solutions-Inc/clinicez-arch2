@@ -175,12 +175,166 @@ public static class ClinicOfficialDocumentPdfHelper
         );
     }
 
+    public static PrescriptionIssuedEvent BuildPrescriptionIssuedEvent(
+        ConsultationEncounter encounter,
+        ClinicIdentity clinic,
+        Patient? patient,
+        StaffMember? doctor,
+        string effectivePrc,
+        string? branchId,
+        (string TenantId, Guid FacilityId)? pharmacy,
+        IConfiguration? configuration)
+    {
+        var diagnosisSummary = !string.IsNullOrWhiteSpace(encounter.Assessment)
+            ? encounter.Assessment.Trim()
+            : encounter.Diagnoses != null && encounter.Diagnoses.Count > 0
+                ? string.Join("; ", encounter.Diagnoses.Select(d =>
+                    string.IsNullOrWhiteSpace(d.Icd10Code) ? d.Description : $"{d.Icd10Code} - {d.Description}"))
+                : !string.IsNullOrWhiteSpace(encounter.SpecificDiagnosisCodes)
+                    ? encounter.SpecificDiagnosisCodes.Trim()
+                    : null;
+
+        var rxNumber = !string.IsNullOrWhiteSpace(encounter.PrescriptionNumber)
+            ? encounter.PrescriptionNumber
+            : $"RX-{encounter.EncounterDate:yyyyMMdd}-{encounter.Id.ToString("N")[..6].ToUpperInvariant()}";
+
+        var portalBase = VerificationUrlResolver.Resolve(configuration);
+        var rxVerifyUrl = !string.IsNullOrWhiteSpace(encounter.RxPublicVerificationToken)
+            ? PublicRoutes.VerifyRx(encounter.RxPublicVerificationToken, portalBase)
+            : null;
+
+        return new PrescriptionIssuedEvent
+        {
+            PrescriptionId = encounter.Id,
+            PrescriptionNumber = rxNumber,
+            OrderingFacilityId = clinic.ClinicId.ToString(),
+            OrderingFacilityName = clinic.Name,
+            TenantId = clinic.TenantId,
+            BranchId = branchId,
+            VisitKey = (encounter.QueueItemId ?? encounter.Id).ToString(),
+            TargetPharmacyFacilityId = pharmacy?.FacilityId.ToString(),
+            TargetPharmacyTenantId = pharmacy?.TenantId,
+            PrescriberDoctor = new PrescriberDoctorDto
+            {
+                DoctorId = encounter.DoctorId.ToString(),
+                DoctorName = encounter.DoctorName,
+                PrcLicenseNumber = effectivePrc,
+                PtrNumber = encounter.DoctorPtr ?? doctor?.PtrNumber,
+                S2LicenseNumber = encounter.DoctorS2License ?? doctor?.S2LicenseNumber,
+                Specialization = doctor?.Specialty
+            },
+            Patient = new PrescriptionPatientDto
+            {
+                PatientId = patient?.CloudPatientId ?? Guid.Empty,
+                FullName = encounter.PatientName,
+                PhilHealthPin = patient?.PhilHealthNumber,
+                NationalId = patient?.SeniorCitizenId ?? patient?.PwdId,
+                DateOfBirth = patient?.DateOfBirth?.ToString("yyyy-MM-dd") ?? string.Empty,
+                Age = patient?.DateOfBirth is { } dob ? PatientAge.InYears(dob, DateOnly.FromDateTime(DateTime.UtcNow)) : 0,
+                Gender = patient?.Sex.ToString() ?? "Unknown",
+                Allergies = patient?.Allergies != null && patient.Allergies.Count > 0
+                    ? string.Join(", ", patient.Allergies.Select(a => a.Allergen))
+                    : "None"
+            },
+            ClinicalDiagnosis = diagnosisSummary,
+            SpecialInstructions = !string.IsNullOrWhiteSpace(encounter.Plan) ? encounter.Plan.Trim() : null,
+            PublicVerificationToken = encounter.RxPublicVerificationToken ?? string.Empty,
+            PublicVerificationUrl = rxVerifyUrl ?? string.Empty,
+            QrPayload = rxVerifyUrl ?? string.Empty,
+            IssuedAt = encounter.SignedAt ?? DateTime.UtcNow,
+            Items = encounter.Prescriptions.Select(p => new PrescriptionItemDto
+            {
+                ItemId = p.Id,
+                GenericName = p.GenericName,
+                BrandName = p.BrandName,
+                Dosage = p.Dosage,
+                Form = p.Form,
+                Sig = p.Sig,
+                Quantity = p.Quantity,
+                DurationDays = p.DurationDays,
+                Refills = p.Refills,
+                IsDangerousDrug = p.IsDangerousDrug,
+                Remarks = p.Remarks
+            }).ToList()
+        };
+    }
+
+    public static MedicalCertificateIssuedPayload BuildMedicalCertificateIssuedPayload(
+        MedicalCertificate cert,
+        ClinicIdentity clinic,
+        DateTime issuedAtUtc,
+        string verifyUrl)
+    {
+        var validFromDate = cert.RestStartDate ?? cert.IssueDate;
+        var validToDate = cert.RestEndDate
+            ?? (cert.RecommendedRestDays is > 0
+                ? validFromDate.AddDays(cert.RecommendedRestDays.Value - 1)
+                : (DateOnly?)null);
+
+        return new MedicalCertificateIssuedPayload
+        {
+            CertificateId = cert.Id,
+            CertificateNumber = cert.CertificateNumber,
+            PatientId = cert.PatientId,
+            PatientName = cert.PatientName,
+            IssuerTenantId = clinic.TenantId,
+            IssuerFacilityId = clinic.ClinicId.ToString(),
+            IssuerName = clinic.Name,
+            DoctorName = cert.DoctorName,
+            DoctorPrcLicense = cert.PrcLicenseNumber,
+            DoctorPtrNumber = cert.PtrNumber,
+            Purpose = cert.Purpose,
+            Diagnosis = cert.Diagnosis,
+            Remarks = cert.Remarks,
+            RestDays = cert.RecommendedRestDays,
+            ValidFrom = validFromDate.ToDateTime(TimeOnly.MinValue),
+            ValidTo = validToDate?.ToDateTime(TimeOnly.MinValue),
+            IssuedAtUtc = issuedAtUtc,
+            VerificationToken = cert.CertificateNumber,
+            VerificationUrl = verifyUrl
+        };
+    }
+
+    public static ReferralLetterIssuedPayload BuildReferralLetterIssuedPayload(
+        ReferralLetter referral,
+        string tenantId,
+        Guid clinicId,
+        string clinicName,
+        string prc,
+        DateTime issuedAtUtc,
+        string verifyUrl) =>
+        new()
+        {
+            ReferralId = referral.Id,
+            ReferralNumber = referral.ReferralNumber,
+            PatientId = referral.PatientId,
+            PatientName = referral.PatientName,
+            IssuerTenantId = tenantId,
+            IssuerFacilityId = clinicId.ToString(),
+            IssuerName = clinicName,
+            ReferringDoctorName = referral.ReferringDoctorName,
+            ReferringDoctorPrcLicense = prc,
+            ReferredToDoctor = referral.ReferredToDoctor,
+            ReferredToFacility = referral.ReferredToFacility,
+            ReferredDepartment = referral.ReferredDepartment,
+            Urgency = referral.Urgency,
+            ReasonForReferral = referral.ReasonForReferral,
+            ProvisionalDiagnosis = referral.ProvisionalDiagnosis,
+            ClinicalSummary = referral.ClinicalSummary,
+            CurrentMedications = referral.CurrentMedications,
+            AttachedDiagnostics = referral.AttachedDiagnostics,
+            ReferralDate = referral.ReferralDate.ToDateTime(TimeOnly.MinValue),
+            IssuedAtUtc = issuedAtUtc,
+            VerificationToken = referral.ReferralNumber,
+            VerificationUrl = verifyUrl
+        };
+
     public static LabRequisitionIssuedEvent BuildLabRequisitionIssuedEvent(
         LabOrder order,
         ClinicIdentity clinic,
-        Patient patient,
+        Patient? patient,
         StaffMember? doctor,
-        string prcLicense,
+        string? prcLicense,
         string? ptrNumber,
         string? doctorName,
         string? branchId,
@@ -207,22 +361,22 @@ public static class ClinicOfficialDocumentPdfHelper
                 DoctorName = !string.IsNullOrWhiteSpace(doctorName)
                     ? doctorName.Trim()
                     : (doctor != null ? $"{doctor.Title} {doctor.FirstName} {doctor.LastName}".Trim() : string.Empty),
-                PrcLicenseNumber = prcLicense.Trim(),
+                PrcLicenseNumber = (prcLicense ?? string.Empty).Trim(),
                 PtrNumber = ptrNumber,
                 Specialization = doctor?.Specialty
             },
             Patient = new RequisitionPatientDto
             {
-                PatientId = patient.CloudPatientId ?? Guid.Empty,
+                PatientId = patient?.CloudPatientId ?? Guid.Empty,
                 FullName = order.PatientName,
-                PhilHealthPin = patient.PhilHealthNumber,
-                NationalId = patient.SeniorCitizenId ?? patient.PwdId,
-                DateOfBirth = patient.DateOfBirth?.ToString("yyyy-MM-dd") ?? string.Empty,
-                Age = patient.DateOfBirth.HasValue
-                    ? PatientAge.InYears(patient.DateOfBirth.Value, DateOnly.FromDateTime(DateTime.UtcNow))
+                PhilHealthPin = patient?.PhilHealthNumber,
+                NationalId = patient?.SeniorCitizenId ?? patient?.PwdId,
+                DateOfBirth = patient?.DateOfBirth?.ToString("yyyy-MM-dd") ?? string.Empty,
+                Age = patient?.DateOfBirth is { } dob
+                    ? PatientAge.InYears(dob, DateOnly.FromDateTime(DateTime.UtcNow))
                     : 0,
-                Gender = patient.Sex.ToString(),
-                ContactNumber = patient.ContactNumber
+                Gender = patient?.Sex.ToString() ?? "Unknown",
+                ContactNumber = patient?.ContactNumber
             },
             Icd10Code = cleanDiagnosis,
             ProvisionalDiagnosis = cleanDiagnosis,

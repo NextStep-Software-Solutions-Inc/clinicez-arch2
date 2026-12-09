@@ -39,6 +39,14 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
 
     public void AddPrescriptionLines(IEnumerable<Prescription> lines) => _context.Prescriptions.AddRange(lines);
 
+    public async Task<IReadOnlyList<Prescription>> GetPrescriptionLinesByIdsAsync(Guid patientId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default)
+    {
+        if (ids.Count == 0) return Array.Empty<Prescription>();
+        return await _context.Prescriptions
+            .Where(p => p.PatientId == patientId && ids.Contains(p.Id))
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<PrescriptionDocument>> GetPrescriptionsAsync(Guid patientId, CancellationToken cancellationToken = default) =>
         await _context.PrescriptionDocuments.AsNoTracking()
             .Include(p => p.Lines)

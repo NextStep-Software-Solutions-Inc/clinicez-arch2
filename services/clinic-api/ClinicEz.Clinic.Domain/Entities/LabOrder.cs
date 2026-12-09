@@ -72,6 +72,7 @@ public class LabOrder : ClinicScopedEntity
     public string? SignOffPhysicianPrcNo { get; set; }
     public string? SignOffPhysicianPan { get; set; }
     public DateTime? PortalAttestedAt { get; set; }
+    public DateTime? PatientDocumentSyncedAt { get; set; }
 
     public ICollection<LabOrderItem> Items { get; set; } = new List<LabOrderItem>();
     public ICollection<LabObservation> Observations { get; set; } = new List<LabObservation>();

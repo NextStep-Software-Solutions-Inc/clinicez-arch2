@@ -331,7 +331,7 @@ public sealed class IssueReferralLetterCommandHandler : IRequestHandler<IssueRef
                 _pdfService, referral, patient, doctor, settings);
         }
 
-        await _documents!.PublishAsync(new PatientDocumentDraft(
+        if (await _documents!.PublishAsync(new PatientDocumentDraft(
             referral.ClinicId,
             referral.PatientId,
             referral.Id,
@@ -341,32 +341,12 @@ public sealed class IssueReferralLetterCommandHandler : IRequestHandler<IssueRef
             Status: "Issued",
             VerificationToken: referral.ReferralNumber,
             VerificationUrl: verifyUrl,
-            Body: new ReferralLetterIssuedPayload
-            {
-                ReferralId = referral.Id,
-                ReferralNumber = referral.ReferralNumber,
-                PatientId = referral.PatientId,
-                PatientName = referral.PatientName,
-                IssuerTenantId = tenantId,
-                IssuerFacilityId = clinicId.ToString(),
-                IssuerName = clinicName,
-                ReferringDoctorName = referral.ReferringDoctorName,
-                ReferringDoctorPrcLicense = prc,
-                ReferredToDoctor = referral.ReferredToDoctor,
-                ReferredToFacility = referral.ReferredToFacility,
-                ReferredDepartment = referral.ReferredDepartment,
-                Urgency = referral.Urgency,
-                ReasonForReferral = referral.ReasonForReferral,
-                ProvisionalDiagnosis = referral.ProvisionalDiagnosis,
-                ClinicalSummary = referral.ClinicalSummary,
-                CurrentMedications = referral.CurrentMedications,
-                AttachedDiagnostics = referral.AttachedDiagnostics,
-                ReferralDate = referral.ReferralDate.ToDateTime(TimeOnly.MinValue),
-                IssuedAtUtc = issuedAt,
-                VerificationToken = referral.ReferralNumber,
-                VerificationUrl = verifyUrl
-            },
+            Body: ClinicOfficialDocumentPdfHelper.BuildReferralLetterIssuedPayload(
+                referral, tenantId, clinicId, clinicName, prc, issuedAt, verifyUrl),
             OfficialPdfBytes: pdfBytes,
-            OfficialPdfFileName: pdfFileName), ct);
+            OfficialPdfFileName: pdfFileName), ct))
+        {
+            referral.PatientDocumentSyncedAt = issuedAt;
+        }
     }
 }

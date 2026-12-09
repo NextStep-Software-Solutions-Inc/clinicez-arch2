@@ -724,6 +724,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
+                    b.Property<DateTime?>("PatientDocumentSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid");
 
@@ -3317,6 +3320,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<string>("PathologistPrcLicense")
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("PatientDocumentSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid");
 
@@ -3756,6 +3762,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
 
                     b.Property<DateOnly>("IssueDate")
                         .HasColumnType("date");
+
+                    b.Property<DateTime?>("PatientDocumentSyncedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid");
@@ -8503,6 +8512,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<string>("OthersSpecify")
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)");
+
+                    b.Property<DateTime?>("PatientDocumentSyncedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid");
