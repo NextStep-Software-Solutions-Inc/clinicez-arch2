@@ -210,7 +210,8 @@ public static class DependencyInjection
             .HandleReply(InteropTypes.YakapSubmissionResponded)
             .HandleReply(InteropTypes.VerificationEvidenceResponded)
             .HandleReply(InteropTypes.PatientIdentityDirectoryResponded)
-            .HandleReply(InteropTypes.PatientIdentityReconcileResponded));
+            .HandleReply(InteropTypes.PatientIdentityReconcileResponded)
+            .HandleReply(InteropTypes.PatientJoinStatusResponded));
 
         // The PhilHealth proxy asks the portal for the credentials it holds; the key ring protects them at rest.
         services.AddSingleton<IPhilHealthSecretProtector, ClinicEz.Portal.Infrastructure.PhilHealth.PhilHealthSecretProtector>();

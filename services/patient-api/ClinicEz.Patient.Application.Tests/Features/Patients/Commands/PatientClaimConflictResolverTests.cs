@@ -180,4 +180,48 @@ public sealed class PatientClaimConflictResolverTests
         result.Outcome.Should().Be(ClaimConflictOutcome.ExistingSelf);
         result.RelationshipType.Should().Be("Self");
     }
+
+    [Theory]
+    [InlineData("MM")]
+    [InlineData("DD")]
+    public void Resolve_WhenAuthenticatedMinorClaimsOwnProfile_ReturnsExistingSelf(string memberType)
+    {
+        var minorDob = DateOnly.FromDateTime(DateTime.UtcNow.AddYears(-16));
+        var claims = CreateClaims(
+            firstName: "Anna",
+            lastName: "Rizal",
+            dob: minorDob,
+            memberType: memberType,
+            email: "anna.rizal@example.ph");
+
+        var minorClaimant = new ClinicEz.Patient.Domain.Entities.Patient
+        {
+            Id = Guid.NewGuid(),
+            ClerkUserId = "user_clerk_minor",
+            ClinicEzId = "CE-X0DF-HAEG",
+            FirstName = "Anna",
+            LastName = "Rizal",
+            DateOfBirth = minorDob,
+            Email = "anna.rizal@example.ph",
+            ConsentToShareInfo = true
+        };
+
+        var result = _resolver.Resolve(minorClaimant, claims, isDependentClaim: false);
+
+        result.Outcome.Should().Be(ClaimConflictOutcome.ExistingSelf);
+        result.RelationshipType.Should().Be("Self");
+    }
+
+    [Fact]
+    public void Resolve_WhenAuthenticatedMinorClaimsSameNameAndDob_WithIsDependentTrue_ReturnsManagedDependentProxy()
+    {
+        var minorDob = DateOnly.FromDateTime(DateTime.UtcNow.AddYears(-16));
+        var claims = CreateClaims(firstName: "Anna", lastName: "Rizal", dob: minorDob, memberType: "MM");
+        var claimant = CreateAdultPatient(firstName: "Anna", lastName: "Rizal", dob: minorDob);
+
+        var result = _resolver.Resolve(claimant, claims, isDependentClaim: true);
+
+        result.Outcome.Should().Be(ClaimConflictOutcome.ManagedDependentProxy);
+        result.RelationshipType.Should().Be("Dependent");
+    }
 }

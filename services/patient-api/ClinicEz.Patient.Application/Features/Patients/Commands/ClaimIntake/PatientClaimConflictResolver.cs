@@ -32,7 +32,33 @@ public sealed class PatientClaimConflictResolver : IPatientClaimConflictResolver
         var isIntakeMinor = claims.DateOfBirth > today.AddYears(-18);
         var isDD = string.Equals(claims.MemberType, "DD", StringComparison.OrdinalIgnoreCase);
 
-        // ── Rule 1: Parent / Dependent Proxy ──────────────────────────────────────
+        // ── Rule 1: Verified Self / Alternate Email Linking ──────────────────────
+        // Evaluate ExistingSelf BEFORE minor/dependent proxy rules so an authenticated patient
+        // (including minors < 18 or PhilHealth DD dependents claiming their own profile)
+        // links to their primary ClinicEzId instead of creating a duplicate self-dependent.
+        if (claimant != null && !isDependentClaim)
+        {
+            var namesMatchSelf = string.Equals(claimant.FirstName.Trim(), claims.FirstName.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                                 string.Equals(claimant.LastName.Trim(), claims.LastName.Trim(), StringComparison.OrdinalIgnoreCase);
+            var dobMatchesSelf = claimant.DateOfBirth == claims.DateOfBirth;
+
+            if (namesMatchSelf && dobMatchesSelf)
+            {
+                var isDifferentEmail = !string.IsNullOrWhiteSpace(claimant.Email) &&
+                                      !string.IsNullOrWhiteSpace(claims.Email) &&
+                                      !string.Equals(claimant.Email.Trim(), claims.Email.Trim(), StringComparison.OrdinalIgnoreCase);
+
+                return new ClaimConflictResult(
+                    ClaimConflictOutcome.ExistingSelf,
+                    "Self",
+                    isDifferentEmail
+                        ? "Alternate email linking: Matching name and birthdate linked to personal account without duplicate patient record."
+                        : "Verified self intake claim matching authenticated profile.",
+                    RequiresAlternateEmailConfirmation: isDifferentEmail);
+            }
+        }
+
+        // ── Rule 2: Parent / Dependent Proxy ──────────────────────────────────────
         // Minors (< 18), PhilHealth statutory dependents (DD), or user-requested dependent claims
         if (isDependentClaim || isDD || isIntakeMinor)
         {
@@ -53,40 +79,11 @@ public sealed class PatientClaimConflictResolver : IPatientClaimConflictResolver
                 "New patient account self-intake claim.");
         }
 
-        // ── Rule 2: Alternate Email Linking / Verified Self Match ───────────────────
-        var namesMatch = string.Equals(claimant.FirstName.Trim(), claims.FirstName.Trim(), StringComparison.OrdinalIgnoreCase) &&
-                         string.Equals(claimant.LastName.Trim(), claims.LastName.Trim(), StringComparison.OrdinalIgnoreCase);
-        var dobMatches = claimant.DateOfBirth == claims.DateOfBirth;
-
-        if (namesMatch && dobMatches)
-        {
-            var isDifferentEmail = !string.IsNullOrWhiteSpace(claimant.Email) &&
-                                  !string.IsNullOrWhiteSpace(claims.Email) &&
-                                  !string.Equals(claimant.Email.Trim(), claims.Email.Trim(), StringComparison.OrdinalIgnoreCase);
-
-            return new ClaimConflictResult(
-                ClaimConflictOutcome.ExistingSelf,
-                "Self",
-                isDifferentEmail
-                    ? "Alternate email linking: Matching name and birthdate linked to personal account without duplicate patient record."
-                    : "Verified self intake claim matching authenticated profile.",
-                RequiresAlternateEmailConfirmation: isDifferentEmail);
-        }
-
         // ── Rule 3: Medical Privacy Guardrail (RA 10173) ──────────────────────────
         // An adult attempting to merge an unrelated adult pass into their account
-        if (!isIntakeMinor && (!namesMatch || !dobMatches))
-        {
-            return new ClaimConflictResult(
-                ClaimConflictOutcome.MedicalPrivacyBlocked,
-                "Blocked",
-                "For medical privacy, foreign health records cannot be merged into your personal account.");
-        }
-
-        // Default self claim
         return new ClaimConflictResult(
-            ClaimConflictOutcome.ExistingSelf,
-            "Self",
-            "Default self claim.");
+            ClaimConflictOutcome.MedicalPrivacyBlocked,
+            "Blocked",
+            "For medical privacy, foreign health records cannot be merged into your personal account.");
     }
 }

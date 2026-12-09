@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { CheckCircle2, Printer, RotateCcw, Clock, Building2, User, Ticket } from "lucide-react";
+import { CheckCircle2, Printer, RotateCcw, Clock, Building2, User, Ticket, Loader2, RefreshCw } from "lucide-react";
 import { type DigitalRegistrationPass } from "./types";
 import { generateQrMatrix, buildQrPathData } from "./qrGenerator";
 import { ProgressiveClaimCard } from "./ProgressiveClaimCard";
@@ -9,12 +9,23 @@ import { ProgressiveClaimCard } from "./ProgressiveClaimCard";
 interface DigitalPassCardProps {
   pass: DigitalRegistrationPass;
   onReset: () => void;
+  onRefreshStatus?: () => void;
+  isRefreshingStatus?: boolean;
 }
 
-export function DigitalPassCard({ pass, onReset }: DigitalPassCardProps) {
+export function DigitalPassCard({
+  pass,
+  onReset,
+  onRefreshStatus,
+  isRefreshingStatus = false,
+}: DigitalPassCardProps) {
   const qrMatrix = useMemo(() => generateQrMatrix(pass.qrDataString), [pass.qrDataString]);
   const qrPath = useMemo(() => buildQrPathData(qrMatrix.modules), [qrMatrix]);
   const qrSize = qrMatrix.size + 4; // Including quiet zone
+  const hasAssignedQueueToken = Boolean(pass.queueToken && pass.queueToken.trim().length > 0);
+  const hasAssignedPatientCode = Boolean(pass.patientCode && pass.patientCode.trim().length > 0);
+  const isPendingAssignment =
+    pass.assignmentStatus === "pending" || (!hasAssignedQueueToken && !hasAssignedPatientCode);
 
   const handlePrint = () => {
     window.print();
@@ -64,17 +75,44 @@ export function DigitalPassCard({ pass, onReset }: DigitalPassCardProps) {
         </div>
 
         {/* Hero Queue Token Display */}
-        <div className="text-center py-5 bg-primary/5 rounded-2xl border border-primary/15 my-4">
+        <div className="text-center py-5 bg-primary/5 rounded-2xl border border-primary/15 my-4 px-4">
           <span className="text-xs font-bold text-muted-foreground uppercase tracking-widest block">
             Queue Token
           </span>
-          <span className="text-5xl sm:text-6xl font-black text-primary tracking-tight block my-1">
-            {pass.queueToken}
-          </span>
-          <span className="inline-flex items-center gap-1.5 bg-primary/15 text-primary text-xs font-semibold px-3 py-1 rounded-full">
-            <Clock className="w-3.5 h-3.5" />
-            Est. Wait: ~{pass.estimatedWaitMinutes} mins
-          </span>
+          {hasAssignedQueueToken ? (
+            <>
+              <span className="text-5xl sm:text-6xl font-black text-primary tracking-tight block my-1">
+                {pass.queueToken}
+              </span>
+              {typeof pass.estimatedWaitMinutes === "number" && (
+                <span className="inline-flex items-center gap-1.5 bg-primary/15 text-primary text-xs font-semibold px-3 py-1 rounded-full">
+                  <Clock className="w-3.5 h-3.5" />
+                  Est. Wait: ~{pass.estimatedWaitMinutes} mins
+                </span>
+              )}
+            </>
+          ) : (
+            <div className="my-2 space-y-2" data-testid="queue-token-pending">
+              <span className="inline-flex items-center gap-2 text-lg sm:text-xl font-black text-primary">
+                <Loader2 className="w-5 h-5 animate-spin" />
+                Pending Assignment
+              </span>
+              <p className="text-xs text-muted-foreground">
+                Awaiting clinic intake confirmation for your queue number.
+              </p>
+              {onRefreshStatus && (
+                <button
+                  type="button"
+                  onClick={onRefreshStatus}
+                  disabled={isRefreshingStatus}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-primary/15 hover:bg-primary/20 text-primary transition-colors cursor-pointer disabled:opacity-60 print:hidden"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingStatus ? "animate-spin" : ""}`} />
+                  {isRefreshingStatus ? "Checking clinic..." : "Refresh Queue Token"}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Scannable SVG QR Code */}
@@ -90,9 +128,18 @@ export function DigitalPassCard({ pass, onReset }: DigitalPassCardProps) {
               </g>
             </svg>
           </div>
-          <span className="text-xs font-mono font-bold text-foreground mt-2">
-            {pass.patientCode}
-          </span>
+          {hasAssignedPatientCode ? (
+            <span className="text-xs font-mono font-bold text-foreground mt-2">
+              {pass.patientCode}
+            </span>
+          ) : (
+            <span
+              className="text-xs font-mono font-semibold text-muted-foreground mt-2"
+              data-testid="patient-code-pending"
+            >
+              Chart Code: Pending Clinic Assignment ({pass.registrationPassId})
+            </span>
+          )}
         </div>
 
         {/* Patient & Clinic Details */}
@@ -124,7 +171,15 @@ export function DigitalPassCard({ pass, onReset }: DigitalPassCardProps) {
 
         {/* Reception Instructions Notice */}
         <div className="mt-5 p-3 bg-muted/50 rounded-xl text-center text-xs text-muted-foreground">
-          Please present this digital pass or state token <strong className="text-foreground">{pass.queueToken}</strong> at the clinic reception desk when called.
+          {isPendingAssignment ? (
+            <>
+              Please present this digital pass or reference <strong className="text-foreground">{pass.registrationPassId}</strong> at the clinic reception desk while your queue token is being assigned.
+            </>
+          ) : (
+            <>
+              Please present this digital pass or state token <strong className="text-foreground">{pass.queueToken}</strong> at the clinic reception desk when called.
+            </>
+          )}
         </div>
       </div>
 

@@ -198,3 +198,24 @@ public sealed record PatientClaimReconciledPayload
     public string RelationshipType { get; init; } = "Self";
     public DateTime ClaimedAtUtc { get; init; } = DateTime.UtcNow;
 }
+
+/// <summary>
+/// Zero-PHI request carried by <see cref="InteropTypes.PatientJoinStatusRequested"/> from Portal to Clinic
+/// to check whether a <c>patient.join.requested</c> intake has been assigned a real <c>PatientCode</c> and <c>QueueNumber</c>.
+/// </summary>
+public sealed record PatientJoinStatusRequestedPayload
+{
+    public required Guid TrackingId { get; init; }
+}
+
+/// <summary>
+/// Zero-PHI response carried by <see cref="InteropTypes.PatientJoinStatusResponded"/> from Clinic to Portal.
+/// </summary>
+public sealed record PatientJoinStatusRespondedPayload
+{
+    public bool Found { get; init; }
+    public string? PatientCode { get; init; }
+    public string? QueueNumber { get; init; }
+    public string? VerificationStatus { get; init; }
+    public DateTime? IngestedAtUtc { get; init; }
+}

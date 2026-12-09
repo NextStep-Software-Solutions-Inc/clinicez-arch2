@@ -61,9 +61,15 @@ public sealed class PatientRepository : BaseRepository<Patient>, IPatientReposit
     public Task<Patient?> GetForMeByClerkUserIdAsync(string clerkUserId, CancellationToken cancellationToken = default)
         => Context.Patients
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(p => p.Addresses)
             .Include(p => p.GovernmentIds)
             .Include(p => p.Allergies)
+            .Include(p => p.ClinicMemberships)
+                .ThenInclude(m => m.Clinic)
+            .Include(p => p.ManagedDependents)
+                .ThenInclude(d => d.ClinicMemberships)
+                    .ThenInclude(m => m.Clinic)
             .FirstOrDefaultAsync(p => p.ClerkUserId == clerkUserId, cancellationToken);
 
     public Task<Patient?> GetByClinicEzIdAsync(string clinicEzId, CancellationToken cancellationToken = default)

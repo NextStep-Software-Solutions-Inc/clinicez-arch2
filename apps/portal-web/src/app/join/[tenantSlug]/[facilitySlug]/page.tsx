@@ -54,6 +54,7 @@ export default async function FacilityJoinPage({
       tenantName={validation.tenantName || validation.tenantSlug.toUpperCase()}
       facilityName={validation.facilityName || validation.facilitySlug.toUpperCase()}
       facilityAddress={validation.facilityAddress}
+      facilityId={validation.facilityId}
       initialJoinCode={initialCode}
       requiresJoinCode={validation.requiresJoinCode}
     />

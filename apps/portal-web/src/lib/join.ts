@@ -14,6 +14,78 @@ export interface PublicFacilityJoinData {
   operatingHours?: string;
   expiresAt?: string;
   requiresJoinCode: boolean;
+  facilityId?: string;
+}
+
+export interface PatientClinicMembershipSummary {
+  clinicId: string;
+  clinicSlug?: string | null;
+  clinicName?: string | null;
+  status: string;
+  isSelf: boolean;
+  patientId: string;
+  patientFirstName: string;
+  patientLastName: string;
+  patientDateOfBirth?: string | null;
+  clinicEzId?: string | null;
+}
+
+export interface ExistingFacilityRegistrationMatch {
+  selfMembership: PatientClinicMembershipSummary | null;
+  matchingCandidateMembership: PatientClinicMembershipSummary | null;
+}
+
+function normalizeDobString(dob?: string | null): string {
+  if (!dob) return "";
+  return dob.split("T")[0].trim();
+}
+
+export function findExistingFacilityRegistration(
+  memberships: PatientClinicMembershipSummary[] | null | undefined,
+  target: { facilityId?: string; facilitySlug: string },
+  candidate?: { firstName?: string; lastName?: string; dateOfBirth?: string }
+): ExistingFacilityRegistrationMatch {
+  if (!memberships || memberships.length === 0) {
+    return { selfMembership: null, matchingCandidateMembership: null };
+  }
+
+  const targetFacilityId = (target.facilityId || "").trim().toLowerCase();
+  const targetSlug = (target.facilitySlug || "").trim().toLowerCase();
+
+  const facilityMemberships = memberships.filter((m) => {
+    const status = (m.status || "").trim().toLowerCase();
+    if (status !== "active" && status !== "pending") {
+      return false;
+    }
+    const mClinicId = (m.clinicId || "").trim().toLowerCase();
+    const mSlug = (m.clinicSlug || "").trim().toLowerCase();
+    if (targetFacilityId && mClinicId === targetFacilityId) {
+      return true;
+    }
+    if (targetSlug && mSlug && mSlug === targetSlug) {
+      return true;
+    }
+    return false;
+  });
+
+  const selfMembership = facilityMemberships.find((m) => m.isSelf) ?? null;
+
+  const candFirst = (candidate?.firstName || "").trim().toLowerCase();
+  const candLast = (candidate?.lastName || "").trim().toLowerCase();
+  const candDob = normalizeDobString(candidate?.dateOfBirth);
+
+  let matchingCandidateMembership: PatientClinicMembershipSummary | null = null;
+  if (candFirst && candLast && candDob) {
+    matchingCandidateMembership =
+      facilityMemberships.find(
+        (m) =>
+          (m.patientFirstName || "").trim().toLowerCase() === candFirst &&
+          (m.patientLastName || "").trim().toLowerCase() === candLast &&
+          normalizeDobString(m.patientDateOfBirth) === candDob
+      ) ?? null;
+  }
+
+  return { selfMembership, matchingCandidateMembership };
 }
 
 export function isProxyPublicRoute(pathname: string): boolean {
