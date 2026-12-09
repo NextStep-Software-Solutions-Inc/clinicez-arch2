@@ -60,8 +60,12 @@ jobs:
 
       - name: Verify no pending EF Core model changes
         env:
-          ConnectionStrings__DefaultConnection: ${{ secrets.PATIENT_DB_CONNECTION_STRING || 'Host=127.0.0.1;Database=patient_ci' }}
+          ConnectionStrings__DefaultConnection: ${{ secrets.PATIENT_DB_CONNECTION_STRING }}
         run: |
+          if [ -z "${ConnectionStrings__DefaultConnection:-}" ]; then
+            echo "::error::PATIENT_DB_CONNECTION_STRING is not configured. Set it in Production environment secrets (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
           dotnet ef migrations has-pending-model-changes \
             --project services/patient-api/ClinicEz.Patient.Infrastructure \
             --startup-project services/patient-api/ClinicEz.Patient.Api \
@@ -132,7 +136,7 @@ jobs:
           CLERK_AUDIENCE: ${{ secrets.PATIENT_CLERK_AUDIENCE || '' }}
           CLERK_WEBHOOK_SECRET: ${{ secrets.PATIENT_CLERK_WEBHOOK_SECRET }}
           R2_ACCOUNT_ID: ${{ secrets.PATIENT_R2_ACCOUNT_ID || vars.PATIENT_R2_ACCOUNT_ID || secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET_NAME: ${{ vars.PATIENT_R2_BUCKET_NAME || secrets.PATIENT_R2_BUCKET_NAME || 'clinicez-patient-uploads-prod' }}
+          R2_BUCKET_NAME: ${{ vars.PATIENT_R2_BUCKET_NAME || secrets.PATIENT_R2_BUCKET_NAME }}
           R2_ACCESS_KEY_ID: ${{ secrets.PATIENT_R2_ACCESS_KEY_ID || secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.PATIENT_R2_SECRET_ACCESS_KEY || secrets.R2_SECRET_ACCESS_KEY }}
           R2_PUBLIC_URL: ${{ secrets.PATIENT_R2_PUBLIC_URL || vars.PATIENT_R2_PUBLIC_URL }}
